@@ -1,5 +1,5 @@
 #include "SimilarityWorkflow.h"
-#include "PerformanceMonitor.h"
+#include "InfoPerformanceMonitor.h"
 
 #include <utility>
 

@@ -1,8 +1,15 @@
 #pragma once
+#include "BuildConfig.h"
 #include "InfoPageNavigation.h"
 #include "InfoEditSession.h"
 #include "ThemeScheduleClock.h"
 #include "LibraryStatisticsWorker.h"
+#include "LibraryTaskProgress.h"
+#if AURA_BUILD_DIAGNOSTICS
+#include "PerformanceMonitor.h"
+#endif
+#include "DockTabGroups.h"
+#include "DawSendFeedback.h"
 // SoundManager - 应用状态模块
 // AppState.h - 应用状态、设置、标签页结构
 // 注意：这是权威定义，main.cpp 中不再重复定义这些类型
@@ -210,6 +217,7 @@ namespace HarkenSearch {
 }
 #include "FileBrowser.h"
 #include "Database.h"
+#include "PlaylistCollectionIndex.h"
 #include "AsyncWorker.h"
 #include "SimilaritySearch.h"
 #include "SimilarityWorkflow.h"
@@ -224,6 +232,7 @@ namespace HarkenSearch {
 #include "MusicQueue.h"
 #include "GaplessEngine.h"
 #include "ProToolsBridge.h"
+#include "DawTarget.h"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -239,7 +248,7 @@ namespace HarkenSearch {
 
 // Typography Scale
 
-inline constexpr int kFontSteps[]      = { 10, 11, 12, 13, 14, 16, 18, 20, 22, 24 };
+inline constexpr int kFontSteps[]      = { 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36 };
 inline constexpr int kFontStepCount    = (int)(sizeof(kFontSteps) / sizeof(kFontSteps[0]));
 inline constexpr float kTypographyBasePx = 14.0f;
 
@@ -247,8 +256,18 @@ inline constexpr float kTypographyBasePx = 14.0f;
 // style.ScaleAllSizes(kChromeFontPx / kTypographyBasePx) == ScaleAllSizes(1.0),
 // i.e. chrome geometry is byte-for-byte identical regardless of reading font.
 inline constexpr int kChromeFontPx = 14;
-inline constexpr int kDefaultReadingFontPx = 16;
+inline constexpr int kDefaultReadingFontPx = 18;
+// 菜单字号基准：系统字号 18 px 时菜单 16 px，再按系统字号比例缩放。
+inline constexpr int kDefaultMenuFontPx = 16;
 inline constexpr int kDefaultListFontPx = 18;
+// Reading/system font and the independent list font can both grow to 36 px.
+inline constexpr int kMaxReadingFontPx = 36;
+inline constexpr int kMaxListFontPx = 36;
+
+// Keep loaded and displayed sizes safe without rewriting the settings file here.
+inline constexpr int ClampSettingsFontSize(int sizePx) {
+    return std::clamp(sizePx, 10, kMaxReadingFontPx);
+}
 
 // Reading-list rows: extra vertical px added to the reading font height before
 // comparing against the density floor. Matches the existing list cell padding.
@@ -260,10 +279,8 @@ inline int ResolveReadingFontSize(bool hasReading, int readingVal,
                                   bool hasList, int listVal,
                                   bool hasFont, int fontVal,
                                   int defaultPx) {
-    if (hasReading) return readingVal;
-    if (hasList)    return listVal;
-    if (hasFont)    return fontVal;
-    return defaultPx;
+    const int value = hasReading ? readingVal : hasList ? listVal : hasFont ? fontVal : defaultPx;
+    return ClampSettingsFontSize(value);
 }
 
 // Reading-surface row height: never shorter than the density floor, grows with
@@ -577,6 +594,22 @@ struct CoverWallTabSnapshot {
     std::unordered_map<std::string, CoverWallFailedTextureEntry> failedTexCache;
 };
 
+// Incremental sort for the file browser. Large roots (hundreds of thousands
+// of entries) are sorted in frame-budgeted blocks and merged across frames so
+// the first load never blocks the UI for seconds.
+struct BrowserSortJob {
+    bool active = false;
+    std::vector<int> indices;
+    std::vector<int> scratch;
+    size_t blockSorted = 0;
+    size_t mergeWidth = 0;
+    size_t mergePos = 0;
+    uint64_t startedMs = 0;
+    int pumps = 0;
+    int sortColumn = 0;
+    bool sortAscending = true;
+};
+
 struct ListTab {
     int id = 0;
     std::string name;
@@ -628,6 +661,7 @@ struct ListTab {
     bool showM4A = true;
     bool showWMA = true;
     bool showOther = true;
+    bool showLosslessWavPack = false;
     
     // Pagination
     int64_t totalFileCount = 0;
@@ -750,6 +784,7 @@ struct TabPresetEntry {
     bool        showM4A = true;
     bool        showWMA = true;
     bool        showOther = true;
+    bool        showLosslessWavPack = false;
     std::string findSameFilenameQuery;
     bool        findSameFilenameActive = false;
     int64_t     selectedPlaylistId = -1;
@@ -770,36 +805,6 @@ struct SavedSearchEntry {
     int64_t createdAt = 0;   // unix seconds
     int64_t lastUsed = 0;    // unix seconds
     bool pinned = false;
-};
-
-// Send-to-DAW target configuration
-
-// Send mode: unified enum replacing old sendMethod + planned protocol fields
-enum class DawSendMode : int {
-    Clipboard  = 0,   // Copy path to clipboard (fallback, universal)
-    LaunchExe  = 1,   // Launch exe with file args (only when DAW not running)
-    HttpApi    = 2,   // REAPER Web Interface HTTP API (spot to timeline)
-    NamedPipe  = 3,   // Custom extension IPC (reserved)
-};
-
-struct DawTarget {
-    std::string name;           // Display name, e.g. "REAPER"
-    std::string exePath;        // Full path to DAW executable
-    std::string processName;    // Process name for detection, e.g. "reaper.exe"
-    DawSendMode mode = DawSendMode::Clipboard;
-    int httpPort = 8080;              // HttpApi mode: REAPER web interface port
-    std::string reaperActionId;       // REAPER action command ID for Aura_InsertMedia script
-    bool enabled = true;
-    bool fallbackToClipboard = true;  // Legacy field (Send no longer uses clipboard fallback)
-    bool autoDetect = true;           // Auto-detect if process is running
-
-// Pro Tools spot settings (persisted, Pro Tools targets only)
-    HarkenSearch::ProTools::SpotMode ptSpotMode = HarkenSearch::ProTools::SpotMode::AtCursor;
-    HarkenSearch::ProTools::TrackFallback ptTrackFallback = HarkenSearch::ProTools::TrackFallback::AutoCreateNew;
-
-// Runtime state (not persisted)
-    bool isRunning = false;
-    double lastDetectTime = 0.0;
 };
 
 // Application Settings
@@ -867,6 +872,9 @@ struct AppSettings {
     int fontSize = 13;
     int listFontSize = kDefaultListFontPx;
     int readingFontSize = kDefaultReadingFontPx;   // unified reading-surface font size (replaces listFontSize for reading)
+    // Application-level interface scale (80-200). Multiplies the monitor DPI so the
+    // whole UI can grow or shrink without changing Windows scaling.
+    int uiScalePercent = 100;
     float settingsDialogWidth = 860.0f;
     float settingsDialogHeight = 560.0f;
     float waveformPanelHeight = 200.0f;
@@ -1037,6 +1045,7 @@ struct AppSettings {
 
     // --- Send to DAW ---
     std::vector<DawTarget> dawTargets;  // 数据层不限数量，UI/快捷键只暴露前 3 槽位
+    bool reaperSetupNoticeDismissed = false;
 
     // --- Shell integration ---
     bool defaultPlayerPrompted = false; // F-034: one-time "set as default player?" prompt shown
@@ -1605,6 +1614,15 @@ struct AppState {
     bool pendingReverseRestore = false;
     FileBrowser fileBrowser;
     Database database;
+    HarkenSearch::FolderRemovalTask<FolderSubtreeRemovalResult> folderRemoval;
+    HarkenSearch::LibraryTaskNotice folderRemovalNotice;
+    HarkenSearch::LibraryTaskNotice scanTaskNotice;
+    HarkenSearch::LibraryTaskNotice manualSimilarityNotice;
+    HarkenSearch::LibraryTaskPhase folderRemovalPhase = HarkenSearch::LibraryTaskPhase::Idle;
+    uint64_t folderRemovalSerial = 0;
+    int folderRemovalCount = 0;
+    std::string folderRemovalError;
+    bool folderRemovalDetails = false;
     // AppState owns these workers; shared_ptr keeps unrelated state-only test
     // targets independent of the optional worker implementation at link time.
     std::shared_ptr<HarkenSearch::LibraryStatisticsWorker> featureIndexStatistics;
@@ -1615,6 +1633,9 @@ struct AppState {
     aura::BackfillQueue backfillQueue;
     int64_t backfillDbGeneration = 0;
     AppSettings settings;
+#if AURA_BUILD_DIAGNOSTICS
+    harken::performance_monitor::Monitor diagnosticOverlayMonitor;
+#endif
     UILocalState uiState;  // [Unified UI State]
     CoverWallState coverWall;  // 封面墙集中状态（原 main.cpp 46+ static）
 
@@ -1678,6 +1699,7 @@ struct AppState {
     bool showCreateFolderDialog = false;
     bool showSettingsDialog = false;
     aura::ui::StandaloneWindowState performanceMonitorWindow;
+    bool openDawIntegrationSettings = false;
 
     // 子播放列表 dialog state (transient, F-017 v2)
     bool   pendingNewSubDialog = false;
@@ -1809,9 +1831,6 @@ struct AppState {
     std::vector<Playlist> playlists;
     bool showPlaylistRenameDialog = false;
     bool showDawTargetSettings = false;   // DAW target configuration dialog
-    std::string lastSendToDAWStatus;      // Status toast after send
-    bool lastSendToDAWKeyed = false;      // H1b: row renders from g_lastSendToDAWBridgeStatus (UI-thread L())
-    double lastSendToDAWTime = 0.0;       // For timed status display
     std::vector<HarkenSearch::UI::SendTargetHistoryItem> sendTargetHistory;
     std::string lastProToolsConnectionStatus;
     std::string lastProToolsConnectionDetail;
@@ -1819,10 +1838,7 @@ struct AppState {
     bool lastProToolsConnectionOk = false;
     bool showProToolsCloseConfirm = false;
 
-    enum class DawSendState { Idle, Sending, Done };
-    std::atomic<DawSendState> dawSendState{DawSendState::Idle};
-    std::atomic<int> dawSendSent{0};
-    std::atomic<int> dawSendTotal{0};
+    HarkenSearch::UI::DawSendFeedback dawSendFeedback;
     std::thread dawSendThread;
     int64_t editingPlaylistId = -1;
     int selectedResultIndex = -1;
@@ -1940,6 +1956,7 @@ struct AppState {
     std::atomic<HarkenSearch::ScanStopDisposition> scanStopDisposition{
         HarkenSearch::ScanStopDisposition::None
     };
+    std::atomic<bool> scanKeepCommittedOnCancel{false};
     bool scanWasCancelled = false;
     bool scanWasPaused = false;
     double scanSummaryToastUntil = 0.0;
@@ -2072,6 +2089,7 @@ struct AppState {
     std::string lastScannedPath;
     std::vector<std::string> lastScannedFolders; // UI retry retains every selected root.
     std::vector<std::string> pendingScanFolders; // 拖入但尚未开始扫描的文件夹
+    bool pendingScanIsDirectDriveRootDrop = false;
     std::string pendingOpenFilePath;             // argv/IPC 传入的音频文件路径，主循环消费后清空
     bool filePlayerFastPathActive = false;       // 双击音频/IPC 打开时跳过素材库预热，优先进入播放
     std::thread scanThread;
@@ -2333,7 +2351,7 @@ struct AppState {
     std::function<void(AppState&, const std::string&, uint64_t)> relinkBannerSearchFn;
     std::function<void(AppState&, const std::vector<std::string>&, uint64_t)> relinkToolSearchFn;
 
-    uint64_t beginNewScanTask() {
+    uint64_t beginNewScanTask(bool keepCommittedOnCancel = false) {
         std::lock_guard<std::mutex> lk(scanTaskMutex);
         // 废弃当前任务：置 cancel，并把线程句柄转入待回收列表（避免 UI 线程 join 卡顿）
         scanStopDisposition.store(
@@ -2350,6 +2368,7 @@ struct AppState {
         scanStopDisposition.store(
             HarkenSearch::ScanStopDisposition::None,
             std::memory_order_release);
+        scanKeepCommittedOnCancel.store(keepCommittedOnCancel, std::memory_order_release);
         scanTaskCancelToken = std::make_shared<std::atomic<bool>>(false);
         beginScanTiming();
         return scanTaskGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
@@ -2367,8 +2386,12 @@ struct AppState {
         return token && token->load(std::memory_order_acquire);
     }
     void requestCancelScanTask() {
+        const HarkenSearch::ScanStopDisposition cancelDisposition =
+            scanKeepCommittedOnCancel.load(std::memory_order_acquire)
+                ? HarkenSearch::ScanStopDisposition::CancelKeepCommitted
+                : HarkenSearch::ScanStopDisposition::CancelRollback;
         scanStopDisposition.store(
-            HarkenSearch::ScanStopDisposition::CancelRollback,
+            cancelDisposition,
             std::memory_order_release);
         scanCancelRequested.store(true, std::memory_order_release);
         std::shared_ptr<std::atomic<bool>> token;
@@ -2478,15 +2501,27 @@ struct AppState {
     FolderInfo playlistFolderHierarchy;
     bool folderHierarchyShowingPlaylistScope = false;
     int64_t playlistFolderHierarchyPlaylistId = -1;
+    uint64_t playlistFolderHierarchyDataRevision = 0;
     int64_t expandedPlaylistFolderTreePlaylistId = -1;
+    uint64_t playlistQuickBarAppliedOrderSignature = 0;
+    aura::playlist::PlaylistCollectionIndex playlistCollectionIndex;
+    void EnsurePlaylistCollectionIndex() {
+        const uint64_t signature = aura::playlist::PlaylistCollectionSignature(
+            playlists, settings.playlistQuickBarHiddenIds);
+        if (signature == playlistCollectionIndex.signature) return;
+        playlistCollectionIndex.Rebuild(playlists, settings.playlistQuickBarHiddenIds);
+        playlistCollectionIndex.signature = signature;
+    }
     void setFolderHierarchy(FolderInfo&& tree, const std::string& /*dbPath*/) {
         databaseFolderHierarchy = tree;
         folderHierarchy = std::move(tree);
         folderHierarchyShowingPlaylistScope = false;
     }
-    void setPlaylistFolderHierarchy(FolderInfo&& tree, int64_t playlistId) {
+    void setPlaylistFolderHierarchy(FolderInfo&& tree, int64_t playlistId,
+                                    uint64_t dataRevision = 0) {
         playlistFolderHierarchy = std::move(tree);
         playlistFolderHierarchyPlaylistId = playlistId;
+        playlistFolderHierarchyDataRevision = dataRevision;
         folderHierarchy = playlistFolderHierarchy;
         folderHierarchyShowingPlaylistScope = true;
     }
@@ -2501,9 +2536,11 @@ struct AppState {
         playlistFolderHierarchy = FolderInfo{};
         folderHierarchyShowingPlaylistScope = false;
         playlistFolderHierarchyPlaylistId = -1;
+        playlistFolderHierarchyDataRevision = 0;
         expandedPlaylistFolderTreePlaylistId = -1;
     }
     std::string pendingRemoveFolderDbPath;
+    int64_t pendingRemoveFolderDbGeneration = -1;
     bool pendingRemoveFolderDbDeleteFiles = false;
     bool showRemoveFolderDbConfirm = false;
     std::string selectedFolderPath;
@@ -2556,8 +2593,9 @@ struct AppState {
     bool showM4A = true;
     bool showWMA = true;
     bool showOther = true;
+    bool showLosslessWavPack = false;
     
-    bool shouldShowFile(const std::string& extension) const;
+    bool shouldShowFile(const AudioRecord& record) const;
 
     // Playback history tracking
     std::set<std::string> playedFiles;
@@ -2691,6 +2729,34 @@ struct AppState {
     int embedBatchProgress = 0;
 
     // Rebuild all covers (重建当前数据库的所有封面) - 流式分批处理
+    // 右下角任务浮层用的派生任务边沿状态（3 秒成功短报）
+    bool waveformTaskWasActive = false;
+    double waveformTaskDoneAt = 0.0;
+    bool coverTaskWasActive = false;
+    double coverTaskDoneAt = 0.0;
+    bool backfillTaskWasActive = false;
+    double backfillTaskDoneAt = 0.0;
+    bool updateTaskWasActive = false;
+    double updateTaskDoneAt = 0.0;
+    bool updateTaskDismissed = false;
+    HarkenSearch::LibraryTaskPhase waveformTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
+    HarkenSearch::LibraryTaskPhase coverTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
+    HarkenSearch::LibraryTaskPhase backfillTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
+    bool exportTaskWasActive = false;
+    double exportTaskDoneAt = 0.0;
+    bool pauseBackfillResumeDone = false;
+    double lastBackfillWatchdogSeconds = -1000.0;
+    bool backfillWatchdogArmed = false;
+    int backfillWatchdogAttempts = 0;
+    int backfillWatchdogStarts = 0;
+    int backfillWatchdogLastQueued = 0;
+    std::string backfillWatchdogLastPath;
+    int64_t backfillWatchdogLastGeneration = 0;
+    bool wwiseTaskWasActive = false;
+    double wwiseTaskDoneAt = 0.0;
+    bool wwiseTaskDismissed = false;
+    int waveformMenuVisibleFrame = -1;
+
     bool coverRebuildActive = false;
     int64_t coverRebuildTotal = 0;
     int64_t coverRebuildProgress = 0;
@@ -2743,6 +2809,7 @@ struct AppState {
     void removePendingWaveform(const std::string& path);
 
     // Panel states
+    aura::ui::dock::DockTabGroups dockTabGroups;
     PanelState panelSidebar;
     PanelState panelFileInfo = [] {
         PanelState panel;
@@ -2905,6 +2972,11 @@ struct AppState {
     std::string browserSortPath;
     int browserSortEntryCount = 0;
     std::vector<int> browserSortedIndices;
+    // Cached display rows for the file browser quick filter. Rebuilding these
+    // every frame copies every entry name and stalls on huge folders.
+    std::vector<int> browserFilteredRows;
+    uint64_t browserFilteredRowsKey = 0;
+    BrowserSortJob browserSortJob;
 
     // Browser scope & bridging state
     char browserFilterBuffer[256] = "";                // in-view quick filter
@@ -3061,10 +3133,15 @@ struct AppState {
         std::string errorMessage;
     };
 
+    struct ChannelExportProgress {
+        std::atomic<std::uint64_t> writtenFrames{0};
+        std::atomic<std::uint64_t> totalFrames{0};
+    };
     struct ChannelExportJob {
         std::future<ChannelExportJobResult> future;
         std::string sourceName;
         std::string channelLabel;
+        std::shared_ptr<ChannelExportProgress> progress;
     };
     std::vector<ChannelExportJob> channelExportJobs;
 
@@ -3152,6 +3229,7 @@ struct AppState {
     std::atomic<bool> batchFeatureCancelRequested{false};
     std::atomic<bool> batchFeatureCompletionNotice{false}; // Dismissed on the next window opening.
     std::atomic<uint64_t> batchFeatureStartGeneration{0}; // Advances only when a new batch starts.
+    uint64_t similarityAnalysisClearGeneration = 0; // UI-thread-only; invalidate displayed coverage after maintenance.
     std::atomic<int>  batchFeatureProgress{0};
     std::atomic<int>  batchFeatureTotal{0};
     std::atomic<int>  batchFeatureSkipped{0};
@@ -3161,6 +3239,9 @@ struct AppState {
     HarkenSearch::SimilarityIndexResult batchFeatureResult;
     bool showSimilarAnalysisReport = false;
     HarkenSearch::BatchFeatureResultState batchFeatureResults;
+    bool manualSimilarityTask = false;
+    int manualSimilarityProgressVisibleFrame = -2;
+    int manualSimilarityResultVisibleFrame = -2;
     bool scanSimilarityOwned = false; // UI-thread-only; post-scan analysis surface.
     bool showScanSimilarityDialog = false;
 
@@ -3261,6 +3342,12 @@ struct AppState {
     unsigned int qaSendTargetMenuRenderedId = 0;
     int qaSendTargetMenuFrame = -1;
     std::vector<QaSendTargetMenuRow> qaSendTargetMenuRows;
+    // Reads the bottom-bar send widget menu without clicking it.
+    bool qaSendWidgetMenuRequested = false;
+    bool qaSendWidgetMenuOpen = false;
+    int qaSendWidgetMenuRows = 0;
+    int qaSendWidgetMenuFrame = -1;
+    unsigned int qaSendWidgetMenuId = 0;
 #endif
 
     // QA harness: UI region coordinates (client-relative, updated each frame)
@@ -3276,16 +3363,32 @@ struct AppState {
 #if ARIS_PREVIEW_ISOLATION
         int listTextFrame = -1;
         float listTextFontPixels = 0, listTextLineHeight = 0;
+        // Draw-time probes for the results table: numeric cells and column
+        // headers record the font size they actually render with.
+        float listNumericFontPixels = 0, listHeaderFontPixels = 0;
+        float listDurationColWidth = 0, listSampleRateColWidth = 0;
+        std::string listNumericSample, listHeaderSample;
         float listTextRowHeight = 0;
         std::string listTextSample;
         std::vector<float> listRowOrigins, listRowHitHeights;
         std::vector<std::string> listRawNames, listRenderedNames;
         std::vector<bool> listRowDirectories;
         int waveDrawFrame=-1, waveDrawStyle=-1, spectrumDrawFrame=-1;
+        int menuBarFrame = -1, workspaceTopFrame = -1;
+        struct MenuBarItemProbe { std::string label; float x0, y0, x1, y1; };
+        std::vector<MenuBarItemProbe> menuBarItems;
+        float menuBarFontPixels = 0, menuBarHeight = 0, menuBarRight = 0, menuBarTop = 0, menuBarLastItemRight = 0;
+        float workspaceTop = 0;
         ImVec4 waveDrawBounds{};
 #endif
     } qaRegions;
 };
+
+#if ARIS_PREVIEW_ISOLATION
+// QA-only: records one top-level menu-bar item (label + rect) for the
+// acceptance script, so it can assert the real grid instead of guessing clicks.
+void QaProbeMenuBarItem(AppState& state, const char* label);
+#endif
 
 // Global app state pointer
 extern AppState* g_appState;

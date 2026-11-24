@@ -1,5 +1,5 @@
 #include "BackfillWorkerPool.h"
-#include "PerformanceMonitor.h"
+#include "InfoPerformanceMonitor.h"
 
 #include "AppState.h"
 #include "BackfillQueue.h"

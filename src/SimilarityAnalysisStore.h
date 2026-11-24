@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 struct sqlite3;
+struct sqlite3_stmt;
 namespace HarkenSearch {
 struct SimilarityFile {
     int64_t id = -1;
@@ -33,15 +34,22 @@ public:
     bool Open(const std::string& databasePath, const FeatureExtractionCancelCheck& cancel = {});
     void Close();
     bool Files(std::vector<SimilarityFile>& files);
+    // Count the well-formed rows accepted by PendingFiles() on the caller's read-only connection.
+    static bool CountValidCoverage(sqlite3* readOnlyDatabase, int& acoustic, int& semantic,
+                                   const FeatureExtractionCancelCheck& cancel = {});
     // Select work from stored coverage without opening already indexed audio.
     bool PendingFiles(std::vector<SimilarityFile>& files, bool requireSemantic);
     bool GetFile(int64_t id, SimilarityFile& file);
     bool Publish(const SimilarityAnalysisEntry& entry);
     bool Load(int64_t id, SimilarityAnalysisEntry& entry, bool detailed = true);
     bool LoadSummaries(std::vector<SimilarityAnalysisEntry>& entries);
+    static bool DecodeStoredSummary(sqlite3_stmt* summaryRow, SimilarityAnalysisEntry& entry);
     int64_t SegmentCount();
     bool VisitSegments(const std::function<bool(int64_t, const AudioEmbeddingSegment&)>& visitor);
     bool Invalidate(int64_t id);
+    // Removes only this database's V2 analysis and segment rows. Returns -1
+    // on failure; a failed transaction leaves both tables unchanged.
+    int64_t ClearAll();
     int64_t Revision();
     std::string LibraryIdentity();
     SimilarityCoverage Coverage();

@@ -3,7 +3,7 @@
 #endif
 #define STB_VORBIS_HEADER_ONLY
 #include "../thirdparty/whisper.cpp/examples/stb_vorbis.c"
-#include "PerformanceMonitor.h"
+#include "InfoPerformanceMonitor.h"
 #define MINIAUDIO_IMPLEMENTATION
 #include "../thirdparty/miniaudio.h"
 #undef STB_VORBIS_HEADER_ONLY
@@ -2763,6 +2763,7 @@ bool AudioEngine::loadFile(const std::string& filePath) {
     else if (ext == ".m4a") m_fileInfo.format = "M4A";
     else if (ext == ".aac") m_fileInfo.format = "AAC";
     else if (ext == ".wma") m_fileInfo.format = "WMA";
+    else if (ext == ".wv") m_fileInfo.format = "WV";
     else m_fileInfo.format = "Unknown";
 
     Platform::AudioPlayback::SetVolume(m_sound->Borrow(), std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)));
@@ -3179,6 +3180,7 @@ void AudioEngine::loadFileWorkerLoop() {
             else if (ext == ".m4a") result.fileInfo.format = "M4A";
             else if (ext == ".aac") result.fileInfo.format = "AAC";
             else if (ext == ".wma") result.fileInfo.format = "WMA";
+            else if (ext == ".wv") result.fileInfo.format = "WV";
             else result.fileInfo.format = "Unknown";
             result.decodeCompletedAt = std::chrono::steady_clock::now();
             DIAG_SYSTEM_FMT("Audio",
@@ -6729,7 +6731,8 @@ bool AudioEngine::switchOutputDevice(int deviceIndex) {
 bool AudioEngine::exportSingleChannel(const std::string& inputPath,
                                        int channelIndex,
                                        const std::string& outputPath,
-                                       std::string* outError)
+                                       std::string* outError,
+                                       const std::function<void(uint64_t, uint64_t)>* progress)
 {
     auto setErr = [&](const std::string& msg) {
         if (outError) *outError = msg;
@@ -6747,6 +6750,9 @@ bool AudioEngine::exportSingleChannel(const std::string& inputPath,
         Platform::AudioDataSource::BorrowDataSource(probeDecoder));
     const uint32_t nativeChannels = probeFormat.channels;
     const uint32_t sampleRate     = probeFormat.sampleRate;
+    const uint64_t sourceTotalFrames =
+        Platform::AudioDataSource::QueryLength(
+            Platform::AudioDataSource::BorrowDataSource(probeDecoder)).frames;
     Platform::AudioDataSource::UninitializeDecoder(probeDecoder);
 
 #ifdef _WIN32
@@ -6781,6 +6787,8 @@ bool AudioEngine::exportSingleChannel(const std::string& inputPath,
 
     // 4. Decode, extract channel, convert f32→s24, write
     const int kBlockFrames = 4096;
+    uint64_t writtenFrames = 0;
+    uint64_t progressTick = 0;
     std::vector<float> inBuf(kBlockFrames * nativeChannels);
     std::vector<uint8_t> s24Buf(kBlockFrames * 3); // mono s24: 3 bytes per frame
 
@@ -6814,7 +6822,17 @@ bool AudioEngine::exportSingleChannel(const std::string& inputPath,
             break;
         }
 
+        writtenFrames += written;
+        if (progress && *progress && (++progressTick % 8) == 0) {
+            try { (*progress)(writtenFrames, sourceTotalFrames); } catch (...) {}
+        }
+
         if (res == MA_AT_END) break;
+    }
+
+    // 收尾补发一次，保证界面能到 100%，不依赖块数是否为 8 的倍数。
+    if (ok && progress && *progress) {
+        try { (*progress)(writtenFrames, sourceTotalFrames); } catch (...) {}
     }
 
     encoder.Close();

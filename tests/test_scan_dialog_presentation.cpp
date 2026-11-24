@@ -4,11 +4,53 @@
 
 #if __has_include("ScanDialogPresentation.h")
 #include "ScanDialogPresentation.h"
+#include "LibraryTaskProgress.h"
 using namespace HarkenSearch;
 static void Check(bool ok, const char* message) {
     if (!ok) { std::cerr << "FAIL: " << message << "\n"; std::exit(1); }
 }
 int main(int argc, char** argv) {
+    if (argc == 1 || std::string(argv[1]) == "--library-task-progress") {
+        using Phase = LibraryTaskPhase;
+        LibraryTaskNotice removal, scan, similarity;
+        Check(!removal.Update(0, Phase::Idle, false, 0), "idle footer needs no space");
+        Check(!scan.Update(1, Phase::Running, true, 1), "foreground progress suppresses fallback");
+        const int fallbackRows = removal.Update(1, Phase::Running, false, 2) +
+            scan.Update(1, Phase::Running, false, 2) +
+            similarity.Update(1, Phase::Running, false, 2);
+        Check(fallbackRows == 3, "all hidden progress owners get independent stacked rows");
+        Check(!scan.Update(1, Phase::Running, true, 3), "returning to foreground removes its row");
+        Check(scan.Update(1, Phase::Stopped, false, 4), "background stop is reported");
+        Check(!scan.Update(1, Phase::Stopped, false, 8), "stop row expires");
+        Check(removal.Update(1, Phase::Succeeded, false, 4), "hidden committed result is reported");
+        Check(!removal.Update(1, Phase::Succeeded, false, 8), "success row expires");
+        Check(removal.Update(2, Phase::NoMatch, false, 8), "no-match is a separate result");
+        Check(similarity.Update(1, Phase::Failed, false, 4), "unread failure gets a row");
+        Check(similarity.Update(1, Phase::Failed, false, 120), "unread failure does not expire");
+        Check(!similarity.Update(1, Phase::Failed, true, 121), "opening details suppresses the fallback");
+        Check(!similarity.Update(1, Phase::Failed, false, 122), "seen failure does not return");
+        Check(similarity.Update(2, Phase::Failed, false, 123), "a new job failure is not suppressed");
+        similarity.Dismiss();
+        Check(!similarity.Update(2, Phase::Failed, false, 124), "explicit dismissal hides unread failure");
+
+        FolderRemovalTask<int> task;
+        std::promise<void> allowCommit;
+        auto ready = allowCommit.get_future();
+        Check(task.Start(7, "fixture", [&ready](const std::string&) { ready.wait(); return 0; }),
+            "start returns without waiting for the transaction");
+        Check(task.Active() && !task.Poll(7), "poll does not wait for unfinished work");
+        Check(!task.Start(7, "second", [](const std::string&) { return 1; }), "duplicate task is not started");
+        allowCommit.set_value();
+        task.Wait();
+        Check(!task.Poll(8) && !task.Active(), "stale library completion cannot be applied");
+        Check(task.Start(8, "empty-root", [](const std::string&) { return 0; }), "new library starts safely");
+        task.Wait();
+        const auto result = task.Poll(8);
+        Check(result && result->path == "empty-root" && result->result == 0 && !task.Active(),
+            "same-library completion is delivered once even with zero audio rows");
+        std::cout << "PASS: library task visibility, result lifetimes and bound completion\n";
+        if (argc > 1) return 0;
+    }
     if (argc == 1 || std::string(argv[1]) == "--sampling-gap") {
         ScanDialogMetrics metrics;
         ScanDialogView view; view.surface = ScanDialogSurface::Progress;
@@ -143,6 +185,10 @@ int main(int argc, char** argv) {
     input.stopDisposition = ScanStopDisposition::CancelRollback;
     view = BuildScanDialogView(input);
     Check(view.phase == ScanDialogPhase::Revoking && !view.canClose, "revocation is not completion");
+    input.stopDisposition = ScanStopDisposition::CancelKeepCommitted;
+    view = BuildScanDialogView(input);
+    Check(view.phase == ScanDialogPhase::CancellingKeepingCommitted && !view.canClose,
+          "drive-root cancellation keeps committed items without entering pause or rollback");
     input.scanning = false; input.workflow.stage = ScanWorkflowStage::Paused;
     input.stopDisposition = ScanStopDisposition::PauseKeepCommitted;
     input.workflow.processed = 4823; input.workflow.succeeded = 4800;
@@ -154,6 +200,9 @@ int main(int argc, char** argv) {
     input.stopDisposition = ScanStopDisposition::CancelRollback;
     view = BuildScanDialogView(input);
     Check(view.phase == ScanDialogPhase::Cancelled, "rollback terminal");
+    input.stopDisposition = ScanStopDisposition::CancelKeepCommitted;
+    view = BuildScanDialogView(input);
+    Check(view.phase == ScanDialogPhase::Cancelled, "keep-committed cancellation remains a cancelled result");
     input.fatalFailure = true;
     view = BuildScanDialogView(input);
     Check(view.phase == ScanDialogPhase::Failed, "rollback failure cannot say revoked");
@@ -161,6 +210,14 @@ int main(int argc, char** argv) {
     input.workflow.foregroundTasksDrained = true;
     view = BuildScanDialogView(input);
     Check(view.phase == ScanDialogPhase::Empty, "zero files is an empty result");
+    input = {};
+    input.reportedErrors = 1;
+    view = BuildScanDialogView(input);
+    Check(view.surface == ScanDialogSurface::Result && view.phase == ScanDialogPhase::Partial && view.failed == 1,
+          "missing-root failure shows a result even with zero discovered audio");
+    input = {};
+    input.workflow.stage = ScanWorkflowStage::Completed;
+    input.workflow.foregroundTasksDrained = true;
     input.workflow.discovered = input.workflow.processed = 7093;
     input.workflow.succeeded = 7022; input.workflow.failed = 42; input.workflow.skipped = 29;
     view = BuildScanDialogView(input);
@@ -169,6 +226,8 @@ int main(int argc, char** argv) {
     view = BuildScanDialogView(input);
     Check(view.surface == ScanDialogSurface::Progress && !view.progressKnown, "pending work cannot show result");
     Check(ClassifyScanFailure("Cannot read directory entry path under: X:/audio") == ScanFailureCategory::Path, "path reason");
+    Check(ClassifyScanFailure("Scan folder is unavailable or is not a directory: X:/missing") == ScanFailureCategory::Path,
+          "missing scan root is a path failure");
     Check(ClassifyScanFailure("Failed to decode audio: X:/a.wav") == ScanFailureCategory::Read, "decode reason");
     Check(ClassifyScanFailure("No audio samples: X:/a.wav") == ScanFailureCategory::Empty, "empty reason");
     Check(ClassifyScanFailure("Audio file too small to decode: X:/zero.wav") == ScanFailureCategory::Empty, "real scanner empty-file reason");

@@ -120,7 +120,15 @@ ImFont* GetUIFontRegular();
 ImFont* GetUIFontEmphasis();
 ImFont* GetUIFontMono();
 ImFont* GetUIListFont();
+ImFont* GetUIListEmphasis();  // list-sized emphasis face for results-table headers
+ImFont* GetUIListMono();      // list-sized mono face for numeric list cells
 ImFont* GetUIMeterFont();  // F-018: 10px ASCII-only, for narrow loudness meter bars
+
+// Top-menu typography. The menu bar follows the system/reading font size, never
+// smaller than the pinned chrome size, capped at kMaxReadingFontPx.
+float GetMenuFontSizePx();
+ImFont* GetMenuUIFont();
+ImFont* GetMenuUIFontEmphasis();
 
 // Reading-surface scope. While alive, GetUIFont*() return the reading-sized
 // faces, and the reading-regular face is pushed so plain text scales too.
@@ -138,8 +146,17 @@ struct ReadingTextScope {
 // button embedded in a reading surface).
 struct ChromeTextScope {
     bool prev;
+    bool pushedFont = false;
     ChromeTextScope();
     ~ChromeTextScope();
+};
+
+// Menu font scope: reading faces at the menu font size, so the top menu bar and
+// its dropdowns/cascades stay on one grid while still following the setting.
+struct MenuTextScope {
+    bool prev;
+    MenuTextScope();
+    ~MenuTextScope();
 };
 
 // OpenGL Context

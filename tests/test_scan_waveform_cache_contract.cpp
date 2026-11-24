@@ -5,6 +5,7 @@
 #include "Database.h"
 #include "DiagnosticsLogger.h"
 #include "PathUtils.h"
+#include "ScanInterruption.h"
 #include "WaveformCachePolicy.h"
 #include "WaveformExtractor.h"
 #include "sqlite3.h"
@@ -17,7 +18,10 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iostream>
+#include <iterator>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -576,6 +580,39 @@ static int testScanPrecomputeWritesCompleteWaveformCache() {
     return failures;
 }
 
+static int testMissingScanRootReportsPathFailure() {
+    int failures = 0;
+    const fs::path root = makeTempRoot("missing_scan_root");
+    const fs::path dbPath = root / "missing_scan_root.db";
+    const fs::path missing = root / "does-not-exist";
+    Database db;
+    if (!db.open(dbPath.u8string())) {
+        std::cerr << "FAIL: open db: " << db.getLastError() << "\n";
+        return 1;
+    }
+    int callbackCurrent = -1, callbackTotal = -1;
+    const ScanStats stats = db.scanDirectoryEx(
+        missing.u8string(), true, false, false,
+        [&](int current, int total, const std::string&, bool) {
+            callbackCurrent = current;
+            callbackTotal = total;
+        }, nullptr, 1, false);
+    check(stats.errors == 1 && stats.total == 0,
+          "missing scan root reports one failure without discovered audio", failures);
+    check(stats.errorCategoryCounts[static_cast<size_t>(HarkenSearch::ScanFailureCategory::Path)] == 1,
+          "missing scan root is classified as a path failure", failures);
+    check(!stats.errorMessages.empty() &&
+              stats.errorMessages.front().find(missing.u8string()) != std::string::npos,
+          "missing scan root retains its path for result details", failures);
+    check(callbackCurrent == 0 && callbackTotal == 1,
+          "missing scan root publishes a bounded terminal callback", failures);
+    db.close();
+    removeDbArtifacts(dbPath);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return failures;
+}
+
 static int testCompleteImportSkipsPersistentDetailForOverFiveMinutes() {
     int failures = 0;
     const fs::path root = makeTempRoot("long_file_mini_only");
@@ -673,6 +710,56 @@ static int testScanStatsReportIngestSummary() {
     check(stats.ingested == 1, "scan stats reports this-run ingested count", failures);
     check(stats.failedFiles == 0, "successful scan reports no failed files", failures);
     check(stats.ingestDurationMs >= 0, "scan stats reports ingest duration", failures);
+
+    db.close();
+    removeDbArtifacts(dbPath);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return failures;
+}
+
+static int testScanCollectsUppercaseExtensions() {
+    int failures = 0;
+    const fs::path root = makeTempRoot("uppercase_ext");
+    const fs::path dbPath = root / "uppercase_ext.db";
+    writeSilentMonoWav(root / "UPPER.WAV");
+    writeSilentMonoWav(root / "Mixed.WaV");
+    writeSilentMonoWav(root / "lower.wav");
+    {
+        std::ofstream note(root / "readme.TXT", std::ios::binary | std::ios::trunc);
+        note << "not audio";
+    }
+
+    Database db;
+    if (!db.open(dbPath.u8string())) {
+        std::cerr << "FAIL: open db: " << db.getLastError() << "\n";
+        fs::remove_all(root);
+        return 1;
+    }
+
+    const ScanStats stats = db.scanDirectoryEx(root.u8string(), true, false, false, nullptr, nullptr, 1, false);
+    check(stats.added == 3, "scan collects every case spelling of an audio extension", failures);
+
+    const auto records = db.getAllFiles();
+    check(records.size() == 3, "scan stores all three case-spelled audio files", failures);
+    bool sawUpper = false;
+    bool sawMixed = false;
+    for (const auto& record : records) {
+        if (record.fileName == "UPPER.WAV") {
+            sawUpper = true;
+            check(record.extension == ".wav", "uppercase extension is stored lowercased", failures);
+        } else if (record.fileName == "Mixed.WaV") {
+            sawMixed = true;
+            check(record.extension == ".wav", "mixed-case extension is stored lowercased", failures);
+        }
+    }
+    check(sawUpper, "UPPER.WAV record is present", failures);
+    check(sawMixed, "Mixed.WaV record is present", failures);
+
+    SearchFilter knownAudioOnly;
+    knownAudioOnly.includeOnlyKnownExts = true;
+    const auto filtered = db.searchFiles(knownAudioOnly, 100, 0);
+    check(filtered.size() == 3, "file-type filter keeps case-spelled WAV rows", failures);
 
     db.close();
     removeDbArtifacts(dbPath);
@@ -1959,6 +2046,241 @@ static int testRemoveMissingDeletesWaveformRows() {
     return failures;
 }
 
+static int testCancelledDriveRootScanKeepsCommittedRowsAndFolderTree() {
+    int failures = 0;
+    const fs::path root = makeTempRoot("cancelled_drive_root_keep_committed");
+    const fs::path dbPath = root / "cancelled_drive_root_keep_committed.db";
+    const fs::path scanRoot = root / "drive_root";
+    const fs::path committedFolder = scanRoot / "committed_folder";
+    fs::create_directories(committedFolder);
+
+    const int inputFileCount = 12;
+    for (int fileIndex = 0; fileIndex < inputFileCount; ++fileIndex) {
+        writeSilentMonoWav(
+            committedFolder / ("stall_cancel_keep_" + std::to_string(fileIndex) + ".wav"),
+            8000,
+            12000);
+    }
+
+    Database db;
+    if (!db.open(dbPath.u8string())) {
+        std::cerr << "FAIL: open db: " << db.getLastError() << "\n";
+        fs::remove_all(root);
+        return 1;
+    }
+
+    aura::BackfillQueue queue;
+    queue.onDbOpened(dbPath.u8string(), 19);
+
+    std::atomic<bool> cancelFlag{false};
+    std::atomic<HarkenSearch::ScanStopDisposition> stopDisposition{
+        HarkenSearch::ScanStopDisposition::CancelKeepCommitted};
+    const auto progressCallback = [&cancelFlag](int,
+                                                int,
+                                                const std::string&,
+                                                bool dataCommitted) {
+        if (dataCommitted) cancelFlag.store(true, std::memory_order_release);
+    };
+    const ScanStats stats = db.scanDirectoryEx(scanRoot.u8string(),
+                                               true,
+                                               false,
+                                               false,
+                                               progressCallback,
+                                               &cancelFlag,
+                                               1,
+                                               false,
+                                               true,
+                                               &queue,
+                                               dbPath.u8string(),
+                                               19,
+                                               0,
+                                               &stopDisposition);
+
+    const int committedCount = querySingleInt(db.db(), "SELECT COUNT(*) FROM audio_files", -1);
+    check(cancelFlag.load(std::memory_order_acquire),
+          "drive-root scan cancels immediately after a committed batch",
+          failures);
+    check(stats.cancelled && !stats.paused,
+          "keep-committed drive-root cancellation remains cancelled rather than paused",
+          failures);
+    check(committedCount > 0 && committedCount < inputFileCount,
+          "drive-root cancellation keeps only the committed subset",
+          failures);
+    check(stats.added == committedCount,
+          "drive-root cancellation reports committed rows instead of rolling their counts back",
+          failures);
+
+    check(db.rebuildFolderIndex(),
+          "drive-root cancellation rebuilds the folder index from committed rows",
+          failures);
+    const FolderInfo tree = db.getFolderHierarchyFromIndex();
+    const std::string expectedFolderPath =
+        HarkenSearch::CanonicalFolderPath(committedFolder.u8string());
+    std::function<bool(const FolderInfo&)> containsFolder;
+    containsFolder = [&](const FolderInfo& folder) {
+        if (folder.path == expectedFolderPath) return true;
+        return std::any_of(folder.subfolders.begin(), folder.subfolders.end(), containsFolder);
+    };
+    check(containsFolder(tree),
+          "drive-root cancellation leaves the committed folder browseable in the indexed tree",
+          failures);
+
+    queue.shutdown();
+    db.close();
+    removeDbArtifacts(dbPath);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return failures;
+}
+
+static int testRolledBackDriveRootScanKeepsLibraryRootInFolderTree() {
+    int failures = 0;
+    const fs::path root = makeTempRoot("rolled_back_drive_root_tree");
+    const fs::path dbPath = root / "rolled_back_drive_root_tree.db";
+    const fs::path scanRoot = root / "drive_root";
+    const fs::path audioFolder = scanRoot / "audio_folder";
+    fs::create_directories(audioFolder);
+
+    const int inputFileCount = 12;
+    for (int fileIndex = 0; fileIndex < inputFileCount; ++fileIndex) {
+        writeSilentMonoWav(
+            audioFolder / ("rollback_cancel_" + std::to_string(fileIndex) + ".wav"),
+            8000,
+            12000);
+    }
+
+    Database db;
+    if (!db.open(dbPath.u8string())) {
+        std::cerr << "FAIL: open db: " << db.getLastError() << "\n";
+        fs::remove_all(root);
+        return 1;
+    }
+
+    aura::BackfillQueue queue;
+    queue.onDbOpened(dbPath.u8string(), 23);
+
+    // Mirrors the shipping drop path: the dropped root is registered before
+    // the rollback journal opens, then the import is cancelled with
+    // CancelRollback, which discards every imported row but not the root.
+    db.mergeLibraryRoots({scanRoot.u8string()});
+    db.beginScanRollbackSession();
+
+    std::atomic<bool> cancelFlag{false};
+    std::atomic<HarkenSearch::ScanStopDisposition> stopDisposition{
+        HarkenSearch::ScanStopDisposition::CancelRollback};
+    const auto progressCallback = [&cancelFlag](int,
+                                                int,
+                                                const std::string&,
+                                                bool dataCommitted) {
+        if (dataCommitted) cancelFlag.store(true, std::memory_order_release);
+    };
+    const ScanStats stats = db.scanDirectoryEx(scanRoot.u8string(),
+                                               true,
+                                               false,
+                                               false,
+                                               progressCallback,
+                                               &cancelFlag,
+                                               1,
+                                               false,
+                                               true,
+                                               &queue,
+                                               dbPath.u8string(),
+                                               23,
+                                               0,
+                                               &stopDisposition);
+
+    check(stats.cancelled && !stats.paused,
+          "rollback cancellation of a drive-root import reports cancelled",
+          failures);
+    check(querySingleInt(db.db(), "SELECT COUNT(*) FROM audio_files", -1) == 0,
+          "rollback cancellation discards every imported row",
+          failures);
+    const auto roots = db.getLibraryRoots();
+    check(roots.size() == 1,
+          "rollback cancellation keeps the registered library root",
+          failures);
+
+    const std::string expectedRootPath =
+        HarkenSearch::CanonicalFolderPath(scanRoot.u8string());
+    std::function<bool(const FolderInfo&)> containsRoot;
+    containsRoot = [&](const FolderInfo& folder) {
+        if (HarkenSearch::CanonicalFolderPath(folder.path) == expectedRootPath) return true;
+        return std::any_of(folder.subfolders.begin(), folder.subfolders.end(), containsRoot);
+    };
+
+    const FolderInfo fullTree = db.getFolderHierarchy();
+    check(containsRoot(fullTree),
+          "rollback cancellation keeps the registered root in the folder tree",
+          failures);
+
+    check(db.rebuildFolderIndex(),
+          "rollback cancellation rebuilds the empty folder index",
+          failures);
+    const FolderInfo indexedTree = db.getFolderHierarchyFromIndex();
+    check(containsRoot(indexedTree),
+          "rollback cancellation keeps the registered root in the indexed tree",
+          failures);
+
+    queue.shutdown();
+    db.close();
+    removeDbArtifacts(dbPath);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return failures;
+}
+
+static int testDriveRootLibraryRootBrowsesIndexedFolders() {
+    int failures = 0;
+    const fs::path root = makeTempRoot("drive_root_library_root");
+    const fs::path dbPath = root / "drive_root_library_root.db";
+
+    Database db;
+    if (!db.open(dbPath.u8string())) {
+        std::cerr << "FAIL: open db: " << db.getLastError() << "\n";
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        return 1;
+    }
+
+    // Rows exactly as a drive-root scan stores them while the drive root is the
+    // registered library root (mergeLibraryRoots keeps the trailing separator).
+    check(execSqlite(db.db(),
+          "INSERT INTO audio_files(file_path, file_name, folder_path) VALUES "
+          "('Z:\\pack-01\\a.wav','a.wav','z:\\pack-01');"),
+          "drive-root fixture row inserts", failures);
+    check(execSqlite(db.db(),
+          "INSERT INTO audio_files(file_path, file_name, folder_path) VALUES "
+          "('Z:\\pack-01\\sub\\b.wav','b.wav','z:\\pack-01\\sub');"),
+          "drive-root nested fixture row inserts", failures);
+    db.mergeLibraryRoots({"Z:\\"});
+    const auto roots = db.getLibraryRoots();
+    check(roots.size() == 1, "drive root registers one library root", failures);
+
+    check(db.rebuildFolderIndex(), "drive-root library rebuilds folder index", failures);
+    const FolderInfo tree = db.getFolderHierarchyFromIndex();
+    const std::string expectedFolderPath = HarkenSearch::CanonicalFolderPath("z:\\pack-01");
+    std::function<bool(const FolderInfo&)> containsFolder;
+    containsFolder = [&](const FolderInfo& folder) {
+        if (folder.path == expectedFolderPath) return true;
+        return std::any_of(folder.subfolders.begin(), folder.subfolders.end(), containsFolder);
+    };
+    check(containsFolder(tree),
+          "drive-root library root keeps indexed folders browseable in the tree",
+          failures);
+    check(db.pruneEntriesOutsideLibraryRoots() == 0,
+          "drive-root library prune keeps rows below the drive root",
+          failures);
+    check(querySingleInt(db.db(), "SELECT COUNT(*) FROM audio_files", -1) == 2,
+          "drive-root library prune leaves both rows in place",
+          failures);
+
+    db.close();
+    removeDbArtifacts(dbPath);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return failures;
+}
+
 static int testCoverWallIgnoresStaleOrphanRegistryRows() {
     int failures = 0;
     const fs::path root = makeTempRoot("orphan_cover_wall");
@@ -1983,6 +2305,242 @@ static int testCoverWallIgnoresStaleOrphanRegistryRows() {
     std::error_code ec;
     fs::remove_all(root, ec);
     return failures;
+}
+
+static std::string readRemovalFixtureBytes(const fs::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+static bool hasRegisteredRemovalRoot(const Database& db, const fs::path& path) {
+    const auto key = HarkenSearch::CanonicalFolderPath(path.u8string());
+    const auto roots = db.getLibraryRoots();
+    return std::any_of(roots.begin(), roots.end(), [&](const auto& root) {
+        return HarkenSearch::CanonicalFolderPath(root) == key;
+    });
+}
+
+static bool hasRemovalTreeFolder(const FolderInfo& tree, const std::string& key) {
+    return tree.path == key || std::any_of(tree.subfolders.begin(), tree.subfolders.end(), [&](const auto& child) {
+        return hasRemovalTreeFolder(child, key);
+    });
+}
+
+static int testRemoveRegisteredFolderSubtreePreservesOtherRoots(bool useWorker = false) {
+    int failures = 0;
+    const auto root = makeTempRoot("remove_registered_root");
+    const auto target = root / "Outsourcer";
+    const auto nearby = root / "Outsourcer Database";
+    const auto nested = target / "AnotherRoot";
+    fs::create_directories(target / "Child");
+    fs::create_directories(nearby);
+    fs::create_directories(nested);
+    const auto targetFile = target / "Remove.wav";
+    const auto childFile = target / "Child" / "RemoveChild.wav";
+    const auto nearbyFile = nearby / "Keep.wav";
+    const auto nestedFile = nested / "KeepNested.wav";
+    for (const auto& path : {targetFile, childFile, nearbyFile, nestedFile}) {
+        writeSilentMonoWav(path);
+    }
+    const auto source = readRemovalFixtureBytes(targetFile);
+    const auto childSource = readRemovalFixtureBytes(childFile);
+    check(!source.empty() && !childSource.empty(), "registered-root fixture has real WAV bytes", failures);
+
+    Database db;
+    Database otherDb;
+    if (!db.open((root / "active.db").u8string()) || !otherDb.open((root / "other.db").u8string())) {
+        std::cerr << "FAIL: fixture databases did not open\n";
+        return 1;
+    }
+    db.mergeLibraryRoots({target.u8string(), nearby.u8string(), nested.u8string()});
+    otherDb.mergeLibraryRoots({target.u8string()});
+    check(db.scanDirectoryEx(root.u8string(), true, false, false, nullptr, nullptr, 1, false).added == 4,
+          "registered-root fixture indexed four WAVs", failures);
+    check(otherDb.scanDirectoryEx(target.u8string(), true, false, false, nullptr, nullptr, 1, false).added == 3,
+          "other library indexed the same physical files independently", failures);
+    check(otherDb.saveWaveformByPath(targetFile.u8string(), {0.4f}, -20.0f, 1),
+          "other library has its own waveform", failures);
+    check(db.saveWaveformByPath(targetFile.u8string(), {0.2f}, -22.0f, 1) &&
+          db.saveWaveformByPath(nestedFile.u8string(), {0.3f}, -24.0f, 1),
+          "target and nested root have independent waveform rows", failures);
+    const auto targetId = db.getFileByPath(targetFile.u8string()).id;
+    const auto nestedId = db.getFileByPath(nestedFile.u8string()).id;
+    const auto playlist = db.createPlaylist("Keep other roots");
+    check(db.addToPlaylist(playlist, targetId) && db.addToPlaylist(playlist, nestedId),
+          "playlist refers to the target and nested-root files", failures);
+    const std::string targetKey = HarkenSearch::CanonicalFolderPath(target.u8string());
+    const std::string equivalentPath = "\\\\?\\" + targetKey + "\\";
+    const auto revision = db.dataRevision();
+    const auto removed = useWorker ? db.removeFolderSubtreeFromLibraryOnWorker(equivalentPath)
+                                   : db.removeFolderSubtreeFromLibrary(equivalentPath);
+    check(removed.status == FolderSubtreeRemovalStatus::Removed && removed.removedFiles == 2 &&
+          removed.removedPaths.size() == 2 && removed.error.empty() && db.dataRevision() > revision,
+          "extended mixed-case equivalent removes the target without touching a nested independent root", failures);
+    check(!hasRegisteredRemovalRoot(db, target) && hasRegisteredRemovalRoot(db, nearby) &&
+          hasRegisteredRemovalRoot(db, nested) && db.getLibraryRoots().size() == 2,
+          "exact registration is removed but other roots stay registered", failures);
+    check(!db.fileExists(targetFile.u8string()) && !db.fileExists(childFile.u8string()) &&
+          db.fileExists(nearbyFile.u8string()) && db.fileExists(nestedFile.u8string()),
+          "target rows are gone and nested and same-prefix neighbors are retained", failures);
+    check(db.getWaveformByPath(targetFile.u8string()).empty() &&
+          !db.getWaveformByPath(nestedFile.u8string()).empty() && db.getPlaylistFileCount(playlist) == 1,
+          "target cache and playlist reference clear without removing the nested file references", failures);
+    check(hasRegisteredRemovalRoot(otherDb, target) && otherDb.fileExists(targetFile.u8string()) &&
+          !otherDb.getWaveformByPath(targetFile.u8string()).empty(),
+          "other library retains its roots, indexed files and cache", failures);
+    check(readRemovalFixtureBytes(targetFile) == source && readRemovalFixtureBytes(childFile) == childSource,
+          "registered removal leaves source WAV bytes unchanged", failures);
+    check(db.removeFolderSubtreeFromDb(target.u8string()) == 0 && db.getLastError().empty() &&
+          db.fileExists(nestedFile.u8string()),
+          "repeating removal does not remove an independent nested root", failures);
+
+    db.close();
+    otherDb.close();
+    return failures;
+}
+
+static int testRemoveLastEmptyRegisteredFolderRoot() {
+    int failures = 0;
+    const auto root = makeTempRoot("remove_last_empty_root");
+    const auto emptyRoot = root / "EmptyRoot";
+    fs::create_directories(emptyRoot);
+    const auto dbPath = root / "empty.db";
+    Database db;
+    if (!db.open(dbPath.u8string())) {
+        std::cerr << "FAIL: open db: " << db.getLastError() << "\n";
+        return 1;
+    }
+    db.mergeLibraryRoots({emptyRoot.u8string()});
+    const auto key = HarkenSearch::CanonicalFolderPath(emptyRoot.u8string());
+    check(db.getFileCount() == 0 && hasRemovalTreeFolder(db.getFolderHierarchyFromIndex(), key),
+          "empty registered root is initially visible", failures);
+    const auto removed = db.removeFolderSubtreeFromLibrary(emptyRoot.u8string());
+    check(removed.status == FolderSubtreeRemovalStatus::Removed && removed.removedFiles == 0 &&
+          removed.unregisteredRoot && removed.error.empty() && db.getLibraryRoots().empty(),
+          "remove unregisters the last root even with zero indexed files", failures);
+    check(!hasRemovalTreeFolder(db.getFolderHierarchyFromIndex(), key) &&
+          !hasRemovalTreeFolder(db.getFolderHierarchy(), key), "both tree paths omit the unregistered empty root", failures);
+    check(execSqlite(db.db(), "INSERT INTO waveforms_db.waveforms(file_id, status) VALUES(99999991, 'done')"),
+          "repeat fixture has an unrelated orphan waveform", failures);
+    const auto repeated = db.removeFolderSubtreeFromLibrary(emptyRoot.u8string());
+    check(repeated.status == FolderSubtreeRemovalStatus::NoMatch && repeated.removedFiles == 0 &&
+          !repeated.unregisteredRoot && repeated.error.empty() &&
+          querySingleInt(db.db(), "SELECT count(*) FROM waveforms_db.waveforms WHERE file_id=99999991") == 1,
+          "no match leaves even unrelated stale cache data unmodified", failures);
+    db.close();
+    check(db.open(dbPath.u8string()) && db.getLibraryRoots().empty() &&
+          !hasRemovalTreeFolder(db.getFolderHierarchyFromIndex(), key),
+          "reopen does not restore the last unregistered root", failures);
+    db.close();
+    return failures;
+}
+
+static int testRemoveRegisteredFolderRollbackOnRootWriteFailure() {
+    int failures = 0;
+    const auto root = makeTempRoot("remove_registered_root_rollback");
+    const auto target = root / "Target";
+    fs::create_directories(target);
+    const auto file = target / "Keep.wav";
+    writeSilentMonoWav(file);
+    const auto original = readRemovalFixtureBytes(file);
+    Database db;
+    if (!db.open((root / "rollback.db").u8string())) {
+        std::cerr << "FAIL: open db: " << db.getLastError() << "\n";
+        return 1;
+    }
+    db.mergeLibraryRoots({target.u8string()});
+    check(db.scanDirectoryEx(target.u8string(), true, false, false, nullptr, nullptr, 1, false).added == 1,
+          "rollback fixture indexed target WAV", failures);
+    check(db.rebuildFolderIndex(), "rollback fixture stores a folder index row", failures);
+    const auto fileId = db.getFileByPath(file.u8string()).id;
+    const auto playlist = db.createPlaylist("Rollback fixture");
+    check(db.saveWaveformByPath(file.u8string(), {0.4f}, -18.0f, 1) &&
+          db.addToPlaylist(playlist, fileId) && db.addTagToFile(fileId, "rollback") &&
+          db.markBackfillPending(fileId, static_cast<int>(aura::BackfillJobKind::WaveformL1Overview)),
+          "rollback fixture stores waveform, playlist, tag and backfill references", failures);
+    check(execSqlite(db.db(),
+                     "CREATE TRIGGER fail_root_update BEFORE UPDATE ON app_meta "
+                     "WHEN old.key='library_roots_v1' "
+                     "BEGIN SELECT RAISE(ABORT, 'injected root update failure'); END;"),
+          "rollback fixture installs a root-registration write failure", failures);
+    const auto result = db.removeFolderSubtreeFromLibrary(target.u8string());
+    check(result.status == FolderSubtreeRemovalStatus::Failed && result.removedFiles == 0 &&
+          !result.unregisteredRoot &&
+          result.error.find("injected root update failure") != std::string::npos &&
+          db.getLastError() == result.error,
+          "root-registration write failure keeps the database error and reports no removal", failures);
+    check(hasRegisteredRemovalRoot(db, target) && db.fileExists(file.u8string()) &&
+          querySingleInt(db.db(), "SELECT count(*) FROM folder_index") == 1,
+          "registration, audio file and folder index survive the failed transaction", failures);
+    check(!db.getWaveformByPath(file.u8string()).empty() && db.getPlaylistFileCount(playlist) == 1 &&
+          querySingleInt(db.db(), "SELECT count(*) FROM file_tags") == 1 && db.countBackfillPending() == 1,
+          "failed transaction preserves waveform, playlist, tag and backfill on disk", failures);
+    check(!original.empty() && readRemovalFixtureBytes(file) == original,
+          "failed transaction leaves WAV bytes unchanged", failures);
+    const auto workerResult = db.removeFolderSubtreeFromLibraryOnWorker(target.u8string());
+    check(workerResult.status == FolderSubtreeRemovalStatus::Failed &&
+          workerResult.error.find("injected root update failure") != std::string::npos &&
+          hasRegisteredRemovalRoot(db, target) && db.fileExists(file.u8string()) &&
+          !db.getWaveformByPath(file.u8string()).empty() && db.getPlaylistFileCount(playlist) == 1 &&
+          readRemovalFixtureBytes(file) == original,
+          "background connection reports transaction failure and leaves primary rows and caches intact", failures);
+    check(execSqlite(db.db(),
+                     "DROP TRIGGER fail_root_update; "
+                     "CREATE TRIGGER fail_folder_index_clear BEFORE DELETE ON folder_index "
+                     "WHEN (SELECT value FROM app_meta WHERE key='library_roots_v1')='' "
+                     "BEGIN SELECT RAISE(ABORT, 'injected failure after unregister'); END;"),
+          "rollback fixture installs an error after the root was already cleared", failures);
+    const auto lateFailure = db.removeFolderSubtreeFromLibrary(target.u8string());
+    check(lateFailure.status == FolderSubtreeRemovalStatus::Failed && lateFailure.removedFiles == 0 &&
+          !lateFailure.unregisteredRoot &&
+          lateFailure.error.find("injected failure after unregister") != std::string::npos,
+          "failure after root write is not reported as success", failures);
+    check(hasRegisteredRemovalRoot(db, target) && db.fileExists(file.u8string()) &&
+          querySingleInt(db.db(), "SELECT count(*) FROM folder_index") == 1 &&
+          !db.getWaveformByPath(file.u8string()).empty() && db.getPlaylistFileCount(playlist) == 1 &&
+          querySingleInt(db.db(), "SELECT count(*) FROM file_tags") == 1 && db.countBackfillPending() == 1 &&
+          readRemovalFixtureBytes(file) == original,
+          "late failure restores the registration, index and all references without changing the WAV", failures);
+    check(execSqlite(db.db(),
+                     "DROP TRIGGER fail_folder_index_clear; "
+                     "UPDATE audio_files SET embedded_cover_key='E|remove-root-fixture'; "
+                     "CREATE TRIGGER fail_backfill_cleanup BEFORE DELETE ON backfill_pending "
+                     "BEGIN SELECT RAISE(ABORT, 'injected backfill cleanup failure'); END;"),
+          "rollback fixture installs an error on an existing backfill table", failures);
+    db.upsertCoverRegistry("E|remove-root-fixture", file.u8string(), true, "E|remove-root-fixture");
+    check(db.saveCoverThumb("E|remove-root-fixture", std::vector<uint8_t>(64, 0x42), "image/png"),
+          "rollback fixture stores an attached cover thumbnail", failures);
+    const auto backfillFailure = db.removeFolderSubtreeFromLibrary(target.u8string());
+    check(backfillFailure.status == FolderSubtreeRemovalStatus::Failed &&
+          backfillFailure.error.find("injected backfill cleanup failure") != std::string::npos &&
+          hasRegisteredRemovalRoot(db, target) && db.fileExists(file.u8string()) && db.countBackfillPending() == 1,
+          "existing backfill table errors roll back instead of using the missing-table compatibility path", failures);
+    check(execSqlite(db.db(),
+                     "DROP TRIGGER fail_backfill_cleanup; "
+                     "CREATE TRIGGER blobs_db.fail_cover_prune BEFORE DELETE ON cover_thumbs "
+                     "BEGIN SELECT RAISE(ABORT, 'injected cover cleanup failure'); END;"),
+          "rollback fixture installs a failure in the cover sidecar", failures);
+    const auto coverFailure = db.removeFolderSubtreeFromLibrary(target.u8string());
+    check(coverFailure.status == FolderSubtreeRemovalStatus::Failed &&
+          coverFailure.error.find("injected cover cleanup failure") != std::string::npos &&
+          hasRegisteredRemovalRoot(db, target) && db.fileExists(file.u8string()) &&
+          querySingleInt(db.db(), "SELECT count(*) FROM cover_cache_registry WHERE cover_key='E|remove-root-fixture'") == 1 &&
+          querySingleInt(db.db(), "SELECT count(*) FROM blobs_db.cover_thumbs WHERE cover_key='E|remove-root-fixture'") == 1 &&
+          db.getPlaylistFileCount(playlist) == 1 && readRemovalFixtureBytes(file) == original,
+          "cover-sidecar failure restores the main library, associated cache and reference changes", failures);
+    db.close();
+    return failures;
+}
+
+static int testRemoveFolderRootRegistrations() {
+    std::cout << "-- testRemoveRegisteredFolderSubtreePreservesOtherRoots\n";
+    int failures = testRemoveRegisteredFolderSubtreePreservesOtherRoots();
+    std::cout << "-- testRemoveRegisteredFolderSubtreePreservesOtherRoots (worker connection)\n";
+    failures += testRemoveRegisteredFolderSubtreePreservesOtherRoots(true);
+    std::cout << "-- testRemoveLastEmptyRegisteredFolderRoot\n";
+    failures += testRemoveLastEmptyRegisteredFolderRoot();
+    std::cout << "-- testRemoveRegisteredFolderRollbackOnRootWriteFailure\n";
+    return failures + testRemoveRegisteredFolderRollbackOnRootWriteFailure();
 }
 
 static int testRemoveFolderSubtreeFromDbKeepsDiskFilesByDefault() {
@@ -2045,6 +2603,7 @@ static int testRemoveFolderSubtreeFromDbKeepsDiskFilesByDefault() {
     check(db.getFolderFileCount(targetCanon) == 2, "target subtree starts with two db rows", failures);
     const int removed = db.removeFolderSubtreeFromDb(target.u8string(), false);
     check(removed == 2, "db-only folder subtree removal reports two rows", failures);
+    check(hasRegisteredRemovalRoot(db, root), "removing an ordinary subdirectory preserves its registered ancestor", failures);
     check(db.getFileCount() == 1, "db-only folder subtree removal invalidates total file count immediately", failures);
     check(!db.fileExists(targetFile.u8string()), "target root file db row removed", failures);
     check(!db.fileExists(childFile.u8string()), "target child file db row removed", failures);
@@ -2736,6 +3295,238 @@ static int testRemoveFolderSubtreeRecoversMalformedFtsIndexes() {
     return failures;
 }
 
+static std::string readIntegrityCheck(const std::string& dbPath) {
+    sqlite3* raw = nullptr;
+    if (sqlite3_open(dbPath.c_str(), &raw) != SQLITE_OK) {
+        if (raw) {
+            sqlite3_close(raw);
+        }
+        return "open-failed";
+    }
+    std::string result;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(raw, "PRAGMA integrity_check;", -1, &stmt, nullptr) == SQLITE_OK) {
+        int step = sqlite3_step(stmt);
+        while (step == SQLITE_ROW) {
+            const unsigned char* text = sqlite3_column_text(stmt, 0);
+            if (!result.empty()) {
+                result += " | ";
+            }
+            result += text ? reinterpret_cast<const char*>(text) : "";
+            step = sqlite3_step(stmt);
+        }
+        if (result.empty() && step != SQLITE_DONE) {
+            result = std::string("integrity_check failed: ") + sqlite3_errmsg(raw);
+        }
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(raw);
+    return result;
+}
+
+// Makes one audio_files index page unreadable by claiming a cell count the page cannot hold,
+// which breaks the b-tree structure without touching the table rows. This records how far the
+// REINDEX-and-retry fallback reaches: damage it cannot rebuild must still surface as a readable
+// error with every row rolled back, never as silent data loss.
+static bool corruptIndexPageCellCount(const std::string& dbPath, std::string* indexName, long long* rootPage) {
+    sqlite3* raw = nullptr;
+    if (sqlite3_open(dbPath.c_str(), &raw) != SQLITE_OK) {
+        if (raw) {
+            sqlite3_close(raw);
+        }
+        return false;
+    }
+    std::string name;
+    long long rootpage = 0;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(raw,
+                           "SELECT name, rootpage FROM sqlite_master "
+                           "WHERE type='index' AND tbl_name='audio_files' AND rootpage>0 "
+                           "ORDER BY name LIMIT 1",
+                           -1,
+                           &stmt,
+                           nullptr) == SQLITE_OK &&
+        sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char* text = sqlite3_column_text(stmt, 0);
+        name = text ? reinterpret_cast<const char*>(text) : "";
+        rootpage = sqlite3_column_int64(stmt, 1);
+    }
+    sqlite3_finalize(stmt);
+
+    int pageSize = 0;
+    stmt = nullptr;
+    if (sqlite3_prepare_v2(raw, "PRAGMA page_size;", -1, &stmt, nullptr) == SQLITE_OK &&
+        sqlite3_step(stmt) == SQLITE_ROW) {
+        pageSize = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(raw);
+
+    if (name.empty() || rootpage <= 0 || pageSize <= 0) {
+        return false;
+    }
+
+    std::fstream file(fs::u8path(dbPath), std::ios::in | std::ios::out | std::ios::binary);
+    if (!file) {
+        return false;
+    }
+    file.seekp(static_cast<std::streamoff>((rootpage - 1) * pageSize + 3));
+    const unsigned char zeroCells[2] = {0xff, 0xff};
+    file.write(reinterpret_cast<const char*>(zeroCells), sizeof(zeroCells));
+    file.flush();
+    const bool written = file.good();
+    file.close();
+
+    *indexName = name;
+    *rootPage = rootpage;
+    return written;
+}
+
+static int testRemoveFolderSubtreeReportsUnrecoverableIndexDamage() {
+    int failures = 0;
+    const fs::path root = makeTempRoot("remove_folder_unrecoverable_index");
+    const fs::path dbPath = root / "remove_folder_unrecoverable_index.db";
+
+    AudioRecord target;
+    target.filePath = "H:\\Sound effect\\CorruptCase\\hit.wav";
+    target.folderPath = "H:\\Sound effect\\CorruptCase";
+    target.fileName = "hit.wav";
+    target.extension = ".wav";
+    target.format = "WAV";
+    target.fileSize = 10;
+    target.sampleRate = 48000;
+    target.channels = 1;
+    target.totalFrames = 48000;
+    target.durationSeconds = 1.0f;
+
+    AudioRecord sibling = target;
+    sibling.filePath = "I:\\Sound effect\\KeepCase\\keep.wav";
+    sibling.folderPath = "I:\\Sound effect\\KeepCase";
+    sibling.fileName = "keep.wav";
+    sibling.fileSize = 20;
+    sibling.totalFrames = 96000;
+    sibling.durationSeconds = 2.0f;
+
+    {
+        Database seed;
+        if (!seed.open(dbPath.u8string())) {
+            std::cerr << "FAIL: open db: " << seed.getLastError() << "\n";
+            fs::remove_all(root);
+            return 1;
+        }
+        check(seed.addFile(target), "index-damage fixture inserts target row", failures);
+        check(seed.addFile(sibling), "index-damage fixture inserts sibling row", failures);
+        seed.close();
+    }
+
+    std::string indexName;
+    long long rootPage = 0;
+    const bool patched = corruptIndexPageCellCount(dbPath.u8string(), &indexName, &rootPage);
+    check(patched, "index-damage fixture rewrites an audio_files index page header", failures);
+    if (!patched) {
+        removeDbArtifacts(dbPath);
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        return failures;
+    }
+    std::cout << "   index-damage fixture index=" << indexName << " rootpage=" << rootPage << "\n";
+
+    const std::string damagedCheck = readIntegrityCheck(dbPath.u8string());
+    std::cout << "   integrity_check on damaged library: " << damagedCheck << "\n";
+
+    Database db;
+    if (!db.open(dbPath.u8string())) {
+        std::cerr << "FAIL: reopen damaged db: " << db.getLastError() << "\n";
+        removeDbArtifacts(dbPath);
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        return failures + 1;
+    }
+
+    const int removed = db.removeFolderSubtreeFromDb("h:\\sound effect\\corruptcase", false);
+    const std::string error = db.getLastError();
+    std::cout << "   removal error: " << error << "\n";
+    check(removed == 0, "index-damage removal reports zero rows removed", failures);
+    check(error.find("removeFolderSubtreeFromDb") != std::string::npos,
+          "index-damage error names the failing operation", failures);
+    check(error.find("malformed") != std::string::npos,
+          "index-damage error keeps the underlying sqlite message", failures);
+    check(error.find("reindex=") != std::string::npos,
+          "index-damage error reports the failed REINDEX attempt", failures);
+    check(db.fileExists(target.filePath), "index-damage rollback keeps the target row", failures);
+    check(querySingleInt(db.db(), "SELECT COUNT(*) FROM audio_files", -1) == 2,
+          "index-damage rollback keeps every row", failures);
+    db.close();
+
+    removeDbArtifacts(dbPath);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return failures;
+}
+static int testRemoveFolderSubtreeDeleteFailureReportsReadableError() {
+    int failures = 0;
+    const fs::path root = makeTempRoot("remove_folder_delete_failure");
+    const fs::path dbPath = root / "remove_folder_delete_failure.db";
+
+    Database db;
+    if (!db.open(dbPath.u8string())) {
+        std::cerr << "FAIL: open db: " << db.getLastError() << "\n";
+        fs::remove_all(root);
+        return 1;
+    }
+
+    AudioRecord target;
+    target.filePath = "H:\\Sound effect\\综合\\BoomLibrary\\hit.wav";
+    target.folderPath = "H:\\Sound effect\\综合\\BoomLibrary";
+    target.fileName = "hit.wav";
+    target.extension = ".wav";
+    target.format = "WAV";
+    target.fileSize = 10;
+    target.sampleRate = 48000;
+    target.channels = 1;
+    target.totalFrames = 48000;
+    target.durationSeconds = 1.0f;
+    check(db.addFile(target), "delete-failure fixture inserts target row", failures);
+
+    AudioRecord sibling = target;
+    sibling.filePath = "I:\\Sound effect\\KeepCase\\keep.wav";
+    sibling.folderPath = "I:\\Sound effect\\KeepCase";
+    sibling.fileName = "keep.wav";
+    sibling.fileSize = 20;
+    sibling.totalFrames = 96000;
+    sibling.durationSeconds = 2.0f;
+    check(db.addFile(sibling), "delete-failure fixture inserts sibling row", failures);
+
+    check(execSqlite(db.db(),
+                     "CREATE TRIGGER fail_audio_delete BEFORE DELETE ON audio_files "
+                     "BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END;"),
+          "delete-failure fixture installs blocking delete trigger", failures);
+
+    const int removed = db.removeFolderSubtreeFromDb("h:\\sound effect\\综合", false);
+    check(removed == 0, "delete-failure removal reports zero rows removed", failures);
+    const std::string error = db.getLastError();
+    check(error.find("removeFolderSubtreeFromDb") != std::string::npos,
+          "delete-failure error names the failing operation", failures);
+    check(error.find("injected delete failure") != std::string::npos,
+          "delete-failure error keeps the underlying sqlite message", failures);
+    check(db.fileExists(target.filePath),
+          "delete-failure rollback keeps the target row", failures);
+    check(querySingleInt(db.db(), "SELECT COUNT(*) FROM audio_files", -1) == 2,
+          "delete-failure rollback keeps every row", failures);
+
+    check(execSqlite(db.db(), "DROP TRIGGER fail_audio_delete;"),
+          "delete-failure fixture drops the blocking trigger", failures);
+    const int retried = db.removeFolderSubtreeFromDb("h:\\sound effect\\综合", false);
+    check(retried == 1, "delete-failure removal succeeds after the trigger is gone", failures);
+    check(!db.fileExists(target.filePath), "delete-failure retry deletes the target row", failures);
+
+    db.close();
+    removeDbArtifacts(dbPath);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return failures;
+}
+
 static int testClearWaveformCacheByFolderUsesCanonicalFolderPath() {
     int failures = 0;
     const fs::path root = makeTempRoot("clear_waveform_folder_canon");
@@ -3207,6 +3998,100 @@ static int testScanWriteFailurePreservesDiagnosticWhenEveryFileAlreadyFailed() {
     removeDbArtifacts(dbPath);
     std::error_code ec;
     fs::remove_all(root, ec);
+    return failures;
+}
+
+static int testWaveformFailureWriterKeepsUiConnectionIndependent() {
+    using namespace std::chrono_literals;
+    int failures = 0;
+    const fs::path root = makeTempRoot("failure_writer_lock");
+    const fs::path dbPath = root / "failure_writer_lock.db";
+    Database db;
+    AudioRecord record;
+    record.filePath = (root / "decode_failure.wav").u8string();
+    const bool opened = db.open(dbPath.u8string());
+    const bool added = opened && db.addFile(record);
+    if (!check(opened && added,
+               "failure writer opens a fixture with an indexed audio path", failures)) {
+        std::cerr << "fixture detail: open=" << opened << " add=" << added
+                  << " error=" << db.getLastError() << "\n";
+        return failures;
+    }
+    const auto paths = db.waveformFailureWritePaths();
+    sqlite3* rawBlocker = nullptr;
+    const int openResult = sqlite3_open_v2(paths.waveforms.c_str(), &rawBlocker,
+                                           SQLITE_OPEN_READWRITE, nullptr);
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> blocker(rawBlocker, sqlite3_close);
+    if (!check(openResult == SQLITE_OK && execSqlite(blocker.get(), "BEGIN IMMEDIATE;"),
+               "fixture holds a sidecar write lock", failures)) {
+        return failures;
+    }
+
+    const auto observedAt = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::atomic<bool> cancelled{false};
+    auto startWrite = [&](const char* reason) {
+        return std::async(std::launch::async, [&, reason] {
+            Database::WaveformFailureWriter writer(cancelled);
+            return writer.open(paths) &&
+                   writer.writeFailure(record.filePath, reason, 3, observedAt);
+        });
+    };
+    auto pending = startWrite("encode_error");
+    check(pending.wait_for(100ms) == std::future_status::timeout,
+          "failure writer waits while another connection holds the sidecar lock", failures);
+    const auto readStart = std::chrono::steady_clock::now();
+    const auto audio = db.getFileByPath(record.filePath);
+    check(audio.id > 0 && std::chrono::steady_clock::now() - readStart < 1s,
+          "UI connection can read the indexed file while the writer waits", failures);
+    check(execSqlite(blocker.get(), "COMMIT;") && pending.get(),
+          "failure writer succeeds once the competing lock releases", failures);
+    WaveformCacheState state;
+    check(db.getWaveformCacheStateByPath(record.filePath, state) &&
+              state.status == "failed" && state.errorCode == "encode_error" && state.retryCount == 3,
+          "failure writer preserves the reason and count", failures);
+
+    {
+        Database::WaveformFailureWriter writer(cancelled);
+        check(writer.open(paths) &&
+                  writer.writeFailure(record.filePath, "encode_error", 3, observedAt + 1) &&
+                  db.getWaveformCacheStateByPath(record.filePath, state) && state.updatedAt == observedAt,
+              "an identical failure does not update the row again", failures);
+    }
+    check(execSqlite(blocker.get(), "BEGIN IMMEDIATE;"),
+          "fixture reacquires the sidecar write lock", failures);
+    auto exiting = startWrite("decode_failed");
+    check(exiting.wait_for(100ms) == std::future_status::timeout,
+          "second write is waiting before cancellation", failures);
+    cancelled.store(true);
+    check(exiting.wait_for(1s) == std::future_status::ready,
+          "cancellation interrupts the busy wait without the other writer releasing its lock", failures);
+    check(execSqlite(blocker.get(), "ROLLBACK;") && !exiting.get() &&
+              db.getWaveformCacheStateByPath(record.filePath, state) && state.errorCode == "encode_error",
+          "a cancelled write cannot land later", failures);
+
+    cancelled.store(false);
+    {
+        Database::WaveformFailureWriter writer(cancelled);
+        check(db.saveWaveformByPath(record.filePath, {0.25f}) && writer.open(paths),
+              "fixture records a successful mini waveform", failures);
+        check(execSqlite(blocker.get(), "UPDATE waveforms SET updated_at = 101;") &&
+                  writer.writeFailure(record.filePath, "encode_error", 3, 100) &&
+                  db.getWaveformCacheStateByPath(record.filePath, state) &&
+                  state.status == "done" && state.updatedAt == 101,
+              "a failure produced at t100 cannot override a success at t101", failures);
+        check(execSqlite(blocker.get(), "UPDATE waveforms SET updated_at = 100;") &&
+                  writer.writeFailure(record.filePath, "encode_error", 3, 100) &&
+                  db.getWaveformCacheStateByPath(record.filePath, state) &&
+                  state.status == "done" && state.updatedAt == 100,
+              "a usable same-second mini waveform is not replaced by a failure", failures);
+    }
+
+    blocker.reset();
+    db.close();
+    check(db.openReadOnly(dbPath.u8string()) && db.waveformFailureWritePaths().main.empty(),
+          "a read-only library cannot hand out an asynchronous failure write target", failures);
+    db.close();
+    fs::remove_all(root);
     return failures;
 }
 
@@ -4271,10 +5156,17 @@ static int testUnchangedFullScanWithConcurrentCacheWrite(bool cached) {
 int main(int argc, char** argv) {
     std::cout << std::unitbuf;
     std::cout << "=== Scan/Waveform Cache Contract Tests ===\n";
+    if (argc == 2 && std::string(argv[1]) == "--remove-root-registrations") {
+        return testRemoveFolderRootRegistrations() == 0 ? 0 : 1;
+    }
     if (argc == 2 && std::string(argv[1]) == "--concurrent-rescan") {
         return testUnchangedFullScanWithConcurrentCacheWrite(false) +
                testUnchangedFullScanWithConcurrentCacheWrite(true) == 0 ? 0 : 1;
     }
+    if (argc == 2 && std::string(argv[1]) == "--missing-root")
+        return testMissingScanRootReportsPathFailure() == 0 ? 0 : 1;
+    if (argc == 2 && std::string(argv[1]) == "--failure-writer")
+        return testWaveformFailureWriterKeepsUiConnectionIndependent() == 0 ? 0 : 1;
 
     int failures = 0;
     std::cout << "-- testWpk2PeakEnvelopeCodecRoundTripsStereo\n";
@@ -4285,10 +5177,13 @@ int main(int argc, char** argv) {
     failures += testWpk2PeakEnvelopeCodecPreservesQuietTail();
     std::cout << "-- testScanPrecomputeWritesCompleteWaveformCache\n";
     failures += testScanPrecomputeWritesCompleteWaveformCache();
+    failures += testMissingScanRootReportsPathFailure();
     std::cout << "-- testCompleteImportSkipsPersistentDetailForOverFiveMinutes\n";
     failures += testCompleteImportSkipsPersistentDetailForOverFiveMinutes();
     std::cout << "-- testScanStatsReportIngestSummary\n";
     failures += testScanStatsReportIngestSummary();
+    std::cout << "-- testScanCollectsUppercaseExtensions";
+    failures += testScanCollectsUppercaseExtensions();
     std::cout << "-- testMultiFolderScanProgressAggregatesLocalCallbacks\n";
     failures += testMultiFolderScanProgressAggregatesLocalCallbacks();
     std::cout << "-- testCompleteWaveformExtractionReturnsAllScanArtifacts\n";
@@ -4343,6 +5238,7 @@ int main(int argc, char** argv) {
     failures += testRemoveMissingDeletesWaveformRows();
     std::cout << "-- testRemoveFolderSubtreeFromDbKeepsDiskFilesByDefault\n";
     failures += testRemoveFolderSubtreeFromDbKeepsDiskFilesByDefault();
+    failures += testRemoveFolderRootRegistrations();
     std::cout << "-- testRemoveDriveRootSubtreeCleansHiddenIndexedRows\n";
     failures += testRemoveDriveRootSubtreeCleansHiddenIndexedRows();
     std::cout << "-- testRemoveFolderSubtreeMatchesLegacyCaseFolderPaths\n";
@@ -4355,6 +5251,10 @@ int main(int argc, char** argv) {
     failures += testRemoveFolderSubtreeLeavesPackageCompactable();
     std::cout << "-- testRemoveFolderSubtreeRecoversMalformedFtsIndexes\n";
     failures += testRemoveFolderSubtreeRecoversMalformedFtsIndexes();
+    std::cout << "-- testRemoveFolderSubtreeReportsUnrecoverableIndexDamage" << std::endl;
+    failures += testRemoveFolderSubtreeReportsUnrecoverableIndexDamage();
+    std::cout << "-- testRemoveFolderSubtreeDeleteFailureReportsReadableError";
+    failures += testRemoveFolderSubtreeDeleteFailureReportsReadableError();
     std::cout << "-- testFolderHierarchyFromIndexRepairsStaleIndex\n";
     failures += testPilotFolderHierarchyKeepsNestedRootsTogether();
     failures += testFolderHierarchyFromIndexRepairsStaleIndex();
@@ -4375,6 +5275,8 @@ int main(int argc, char** argv) {
     failures += testScanWriteFailurePreservesDiagnosticWhenEveryFileAlreadyFailed();
     std::cout << "-- testScanBatchRetriesWhenDatabaseIsTemporarilyLocked\n";
     failures += testScanBatchRetriesWhenDatabaseIsTemporarilyLocked();
+    std::cout << "-- testWaveformFailureWriterKeepsUiConnectionIndependent\n";
+    failures += testWaveformFailureWriterKeepsUiConnectionIndependent();
     std::cout << "-- testScanBatchFailsFastWhenDatabaseLockPersists\n";
     failures += testScanBatchFailsFastWhenDatabaseLockPersists();
     std::cout << "-- testSlowScanWorkerDoesNotDropCompletedResultAfterStallWarning\n";
@@ -4406,6 +5308,12 @@ int main(int argc, char** argv) {
     failures += testUnchangedFullScanWithConcurrentCacheWrite(true);
     std::cout << "-- testCancelledScanRollsBackCommittedRowsAndQueueDebt\n";
     failures += testCancelledScanRollsBackCommittedRowsAndQueueDebt();
+    std::cout << "-- testCancelledDriveRootScanKeepsCommittedRowsAndFolderTree\n";
+    failures += testCancelledDriveRootScanKeepsCommittedRowsAndFolderTree();
+    std::cout << "-- testRolledBackDriveRootScanKeepsLibraryRootInFolderTree\n";
+    failures += testRolledBackDriveRootScanKeepsLibraryRootInFolderTree();
+    std::cout << "-- testDriveRootLibraryRootBrowsesIndexedFolders\n";
+    failures += testDriveRootLibraryRootBrowsesIndexedFolders();
     std::cout << "-- testCoverWallIgnoresStaleOrphanRegistryRows\n";
     failures += testCoverWallIgnoresStaleOrphanRegistryRows();
 

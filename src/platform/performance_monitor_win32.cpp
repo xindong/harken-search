@@ -1,4 +1,4 @@
-#include "../PerformanceMonitor.h"
+#include "../InfoPerformanceMonitor.h"
 #include "system.h"
 
 #ifndef NOMINMAX

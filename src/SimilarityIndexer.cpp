@@ -1,5 +1,5 @@
 #include "SimilarityIndexer.h"
-#include "PerformanceMonitor.h"
+#include "InfoPerformanceMonitor.h"
 namespace HarkenSearch {
 bool AnalyzeSimilarityEntry(const SimilarityFile& file, AudioEmbeddingService* model, SimilarityAnalysisEntry& out,
                             SimilarityIndexFailure& failure, const FeatureExtractionCancelCheck& cancel) {
