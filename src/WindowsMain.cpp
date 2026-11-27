@@ -5899,6 +5899,17 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"pending_search_request_id\":" + std::to_string((unsigned long long)state.pendingSearchRequestId) + ",";
         result += "\"pending_facet_request_id\":" + std::to_string((unsigned long long)state.pendingFacetRequestId) + ",";
         result += "\"async_search_in_progress\":" + std::string(state.asyncSearchInProgress ? "true" : "false") + ",";
+#if ARIS_PREVIEW_ISOLATION
+        {
+            const double elapsed = state.asyncSearchInProgress
+                ? std::max(0.0, std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - state.lastSearchStartedAt).count())
+                : 0.0;
+            char elapsedBuf[48];
+            snprintf(elapsedBuf, sizeof(elapsedBuf), "%.3f", elapsed);
+            result += std::string("\"search_elapsed_seconds\":") + elapsedBuf + ",";
+        }
+#endif
         result += "\"pending_count_follow_up\":" + std::string(state.pendingCountFollowUp ? "true" : "false") + ",";
         result += "\"main_ui_ready\":" + std::string(s_mainUiReady.load(std::memory_order_acquire) ? "true" : "false") + ",";
         const char* startupWarmupPhase = "ready";
@@ -8648,6 +8659,73 @@ static void PollQaCommandFile(AppState& state) {
             qr.listX, qr.listY, qr.listW, qr.listH,
             qr.listRowHeight, qr.listVisibleRows, qr.listScrollTopRow, qr.playingRowIndex);
         result = buf;
+
+#if ARIS_PREVIEW_ISOLATION
+    } else if (cmd == "results_feedback_state") {
+        auto& qr = state.qaRegions;
+        char emptyText[96], clearAll[96], searchWhole[96], searchingText[96];
+        snprintf(emptyText, sizeof(emptyText), "[%.1f,%.1f,%.1f,%.1f]",
+                 qr.resultsFeedbackEmptyText.x, qr.resultsFeedbackEmptyText.y,
+                 qr.resultsFeedbackEmptyText.z, qr.resultsFeedbackEmptyText.w);
+        snprintf(clearAll, sizeof(clearAll), "[%.1f,%.1f,%.1f,%.1f]",
+                 qr.resultsFeedbackEmptyClearAll.x, qr.resultsFeedbackEmptyClearAll.y,
+                 qr.resultsFeedbackEmptyClearAll.z, qr.resultsFeedbackEmptyClearAll.w);
+        snprintf(searchWhole, sizeof(searchWhole), "[%.1f,%.1f,%.1f,%.1f]",
+                 qr.resultsFeedbackEmptySearchWhole.x, qr.resultsFeedbackEmptySearchWhole.y,
+                 qr.resultsFeedbackEmptySearchWhole.z, qr.resultsFeedbackEmptySearchWhole.w);
+        snprintf(searchingText, sizeof(searchingText), "[%.1f,%.1f,%.1f,%.1f]",
+                 qr.resultsFeedbackSearchingText.x, qr.resultsFeedbackSearchingText.y,
+                 qr.resultsFeedbackSearchingText.z, qr.resultsFeedbackSearchingText.w);
+        char buf[768];
+        snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"cmd\":\"results_feedback_state\","
+            "\"frame\":%d,\"current_frame\":%d,"
+            "\"empty_visible\":%s,\"searching_visible\":%s,"
+            "\"window_hovered\":%s,\"clear_hovered\":%s,"
+            "\"search_whole_hovered\":%s,"
+            "\"mouse\":[%.1f,%.1f],\"viewport\":[%.1f,%.1f],"
+            "\"empty_text\":%s,\"clear_all\":%s,\"search_whole\":%s,"
+            "\"searching_text\":%s}",
+            qr.resultsFeedbackFrame, ImGui::GetFrameCount(),
+            qr.resultsFeedbackEmptyVisible ? "true" : "false",
+            qr.resultsFeedbackSearchingVisible ? "true" : "false",
+            qr.resultsFeedbackWindowHovered ? "true" : "false",
+            qr.resultsFeedbackClearHovered ? "true" : "false",
+            qr.resultsFeedbackSearchWholeHovered ? "true" : "false",
+            ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y,
+            ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y,
+            emptyText, clearAll, searchWhole, searchingText);
+        result = buf;
+
+    } else if (cmd == "results_feedback_pointer") {
+        static std::string heldKey;
+        const std::string phase = getStr(raw, "phase");
+        const std::string key = getStr(raw, "key");
+        const auto& qr = state.qaRegions;
+        const ImVec4* target = nullptr;
+        if (key == "clear_all") target = &qr.resultsFeedbackEmptyClearAll;
+        else if (key == "search_whole") target = &qr.resultsFeedbackEmptySearchWhole;
+        const bool validTarget = target && qr.resultsFeedbackFrame == ImGui::GetFrameCount() &&
+            qr.resultsFeedbackEmptyVisible && target->z > target->x && target->w > target->y;
+        if (!validTarget || s_magicEqQaPointer.pending ||
+            (phase != "hover" && phase != "down" && phase != "up") ||
+            ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
+            (phase == "up" && (!s_magicEqQaPointer.held || heldKey != key))) {
+            result = R"({"ok":false,"error":"invalid_results_feedback_pointer_transition"})";
+        } else {
+            // QA rects are client-relative for screenshots. With multi-viewport
+            // enabled, ImGui mouse events use absolute screen coordinates.
+            const float x = (target->x + target->z) * 0.5f +
+                ImGui::GetMainViewport()->Pos.x;
+            const float y = (target->y + target->w) * 0.5f +
+                ImGui::GetMainViewport()->Pos.y;
+            s_magicEqQaPointer = {true, phase != "hover", phase == "down", x, y,
+                                  ImGui::GetMainViewport()->ID};
+            if (phase == "up") { s_magicEqQaPointer.held = false; heldKey.clear(); }
+            if (phase == "down") heldKey = key;
+            result = R"({"ok":true})";
+        }
+#endif
 
     } else if (cmd == "ping") {
         result = "{\"ok\":true,\"cmd\":\"ping\"}";

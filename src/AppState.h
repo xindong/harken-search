@@ -3244,6 +3244,10 @@ struct AppState {
     uint64_t pendingSearchRequestId = 0;
     uint64_t pendingFacetRequestId = 0;
     bool asyncSearchInProgress = false;
+    // Monotonic start of the newest async search request. The results pane
+    // uses it to suppress a "searching" hint for fast queries instead of
+    // flashing it on every keystroke.
+    std::chrono::steady_clock::time_point lastSearchStartedAt{};
     bool pendingCountFollowUp = false;  // 滚动/输入中曾用 deferCount，稳定后需补 count+facets
     std::string lastSearchSubmitted; // 上次提交的搜索关键字（用于检测变化）
     std::string lastAppliedSearchText; // 上次实际执行搜索的关键词（用于去重）
@@ -3449,6 +3453,18 @@ struct AppState {
         float menuBarFontPixels = 0, menuBarHeight = 0, menuBarRight = 0, menuBarTop = 0, menuBarLastItemRight = 0;
         float workspaceTop = 0;
         ImVec4 waveDrawBounds{};
+        // Results-pane empty/progress feedback, client-relative, updated only
+        // when the feedback is actually rendered in the current frame.
+        int resultsFeedbackFrame = -1;
+        bool resultsFeedbackEmptyVisible = false;
+        bool resultsFeedbackSearchingVisible = false;
+        bool resultsFeedbackWindowHovered = false;
+        bool resultsFeedbackClearHovered = false;
+        bool resultsFeedbackSearchWholeHovered = false;
+        ImVec4 resultsFeedbackEmptyText{};
+        ImVec4 resultsFeedbackEmptyClearAll{};
+        ImVec4 resultsFeedbackEmptySearchWhole{};
+        ImVec4 resultsFeedbackSearchingText{};
 #endif
     } qaRegions;
 };
