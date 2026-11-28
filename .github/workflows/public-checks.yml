@@ -25,6 +25,25 @@ jobs:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: requirements-ci.txt
+      - name: Check Cuevi card paths
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.base.ref == 'qa/current' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          startsWith(github.head_ref, 'cuevi/')
+        shell: pwsh
+        env:
+          CUEVI_ALLOWED_PATHS: ${{ vars.CUEVI_ALLOWED_PATHS }}
+          CUEVI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CUEVI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CUEVI_HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if ((git rev-parse --is-shallow-repository) -eq 'true') {
+            git fetch --unshallow --no-tags origin $env:CUEVI_BASE_SHA $env:CUEVI_HEAD_SHA
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          python tools/check_allowed_paths.py --base $env:CUEVI_BASE_SHA --head $env:CUEVI_HEAD_SHA --ci-scope $env:CUEVI_HEAD_REF
+          exit $LASTEXITCODE
       - run: python -m pip install -r requirements-ci.txt
       - name: Check public source, licenses, localization and update contracts
         run: python tools/run_public_checks.py
