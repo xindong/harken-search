@@ -16,6 +16,7 @@
 
 #include <string>
 #include <cstdio>  // H2b: getScanFile snprintf
+#include <functional>
 #include <vector>
 #include <set>
 #include <map>
@@ -1622,6 +1623,20 @@ struct AppState {
     FileBrowser fileBrowser;
     Database database;
     HarkenSearch::FolderRemovalTask<FolderSubtreeRemovalResult> folderRemoval;
+    // 批量改元数据的后台会话：一次只跑一批，完成后由界面线程取走结果回填。
+    HarkenSearch::BatchBackgroundTask<BatchMetadataApplyResult> metadataBatch;
+    std::function<void(const BatchMetadataApplyResult&, bool)> metadataBatchDone;
+    std::string metadataBatchMessage;
+    bool metadataBatchMessageFailed = false;
+    using MetadataBatchSink =
+        HarkenSearch::BatchBackgroundTask<BatchMetadataApplyResult>::ProgressSink;
+    using MetadataBatchWork =
+        std::function<BatchMetadataApplyResult(MetadataBatchSink&, std::atomic<bool>*)>;
+    // 把一批元数据写入挪到后台；已有一批在跑时不排队也不合并，直接返回 false。
+    bool StartMetadataBatch(MetadataBatchWork work, std::function<void(const BatchMetadataApplyResult&, bool)> done);
+    // 每帧开头调用：完成后在界面线程取一次结果并交给提交点自己的收尾。
+    void PumpMetadataBatch();
+    void RequestMetadataBatchCancel();
     HarkenSearch::LibraryTaskNotice folderRemovalNotice;
     HarkenSearch::LibraryTaskNotice scanTaskNotice;
     HarkenSearch::LibraryTaskNotice manualSimilarityNotice;
@@ -2783,6 +2798,16 @@ struct AppState {
     bool wwiseTaskWasActive = false;
     double wwiseTaskDoneAt = 0.0;
     bool wwiseTaskDismissed = false;
+    bool metadataTaskWasActive = false;
+    double metadataTaskDoneAt = 0.0;
+    bool metadataTaskDismissed = false;
+    // 批量编辑弹窗的会话号：提交保存时记下来，完成时只关“同一次弹窗”，不关后来新开的草稿。
+    int metadataEditDialogGeneration = 0;
+    // 批量编辑弹窗：写入完成后由它下一帧自己关掉。
+    bool metadataEditDialogCloseRequested = false;
+    HarkenSearch::LibraryTaskPhase metadataTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
+    // 完成时的读法：写入成功／取消／失败各记一次，供浮层说明这次到底改没改库。
+    int metadataTaskAppliedCount = 0;
     int waveformMenuVisibleFrame = -1;
 
     bool coverRebuildActive = false;
@@ -3247,6 +3272,10 @@ struct AppState {
     uint64_t pendingSearchRequestId = 0;
     uint64_t pendingFacetRequestId = 0;
     bool asyncSearchInProgress = false;
+    // Monotonic start of the newest async search request. The results pane
+    // uses it to suppress a "searching" hint for fast queries instead of
+    // flashing it on every keystroke.
+    std::chrono::steady_clock::time_point lastSearchStartedAt{};
     bool pendingCountFollowUp = false;  // 滚动/输入中曾用 deferCount，稳定后需补 count+facets
     std::string lastSearchSubmitted; // 上次提交的搜索关键字（用于检测变化）
     std::string lastAppliedSearchText; // 上次实际执行搜索的关键词（用于去重）
@@ -3452,6 +3481,12 @@ struct AppState {
         float menuBarFontPixels = 0, menuBarHeight = 0, menuBarRight = 0, menuBarTop = 0, menuBarLastItemRight = 0;
         float workspaceTop = 0;
         ImVec4 waveDrawBounds{};
+        // Results-pane empty/progress feedback, client-relative, updated only
+        // when the feedback is actually rendered in the current frame.
+        int resultsFeedbackFrame = -1;
+        bool resultsFeedbackEmptyVisible = false;
+        bool resultsFeedbackSearchingVisible = false;
+        ImVec4 resultsFeedbackSearchingText{};
 #endif
     } qaRegions;
 };
