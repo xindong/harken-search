@@ -9019,13 +9019,6 @@
       "ja": "%d 件のフィルタが有効"
     },
     {
-      "id": "Results_EmptySearchWholeLibrary",
-      "type": "ui",
-      "zh": "在整个库中搜索",
-      "en": "Search the whole library",
-      "ja": "ライブラリ全体を検索"
-    },
-    {
       "id": "Results_SearchingFmt",
       "type": "ui",
       "zh": "正在搜索… 已用 %.1f 秒",
