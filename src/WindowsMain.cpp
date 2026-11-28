@@ -6787,7 +6787,8 @@ static void PollQaCommandFile(AppState& state) {
 #if ARIS_PREVIEW_ISOLATION
         const std::string phase = getStr(raw, "phase");
         const std::string buttonName = getStr(raw, "button");
-        const ImGuiMouseButton button = buttonName == "right" ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+        const ImGuiMouseButton button = buttonName == "right" ? ImGuiMouseButton_Right
+            : buttonName == "middle" ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left;
         const float x = static_cast<float>(getDouble(raw, "x", -1.0));
         const float y = static_cast<float>(getDouble(raw, "y", -1.0));
         const ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -6798,7 +6799,7 @@ static void PollQaCommandFile(AppState& state) {
             !Platform::WindowIsVisible(g_hwnd) || IsIconic(g_hwnd) ||
             !std::isfinite(x) || !std::isfinite(y) ||
             x < 0.0f || y < 0.0f || x >= display.x || y >= display.y ||
-            (!buttonName.empty() && buttonName != "left" && buttonName != "right") ||
+            (!buttonName.empty() && buttonName != "left" && buttonName != "right" && buttonName != "middle") ||
             s_magicEqQaPointer.pending ||
             ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
             (phase == "up" && (!s_magicEqQaPointer.active || !s_magicEqQaPointer.held ||

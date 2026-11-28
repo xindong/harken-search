@@ -51574,9 +51574,12 @@ void RenderUI(AppState& state) {
                 }
             }
 
-            // Tooltip by region
-            if (waveformHelpHovered && !ImGui::IsAnyMouseDown() && !io.KeyCtrl && !io.KeyShift) {
-                if (HarkenSearch::BeginTooltip()) {
+            // Tooltip by region. 波形本体只提交 overlay 做命中，BeginTooltip() 会重新检查“最后提交的控件”
+            //（此时已变成底栏按钮），这里沿用波形区域自己的驻留判定再开提示，延迟与其它纯文字提示一致。
+            static const int s_mainWaveformHelpRegionKey = 0;
+            if (waveformHelpHovered && !ImGui::IsAnyMouseDown() && !io.KeyCtrl && !io.KeyShift &&
+                HarkenSearch::TooltipRegionHoverDwelled(&s_mainWaveformHelpRegionKey)) {
+                if (HarkenSearch::BeginTooltipImmediate()) {
                 ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
                 if (dawTopZone) {
                     ImGui::TextUnformatted(L(Main_DragTopDawHint));
