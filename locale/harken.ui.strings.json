@@ -5904,13 +5904,6 @@
       "ja": "ショートカットを削除"
     },
     {
-      "id": "Misc_CleanGlobalMissing",
-      "type": "ui",
-      "zh": "清理全局缺失文件...",
-      "en": "Cleaning global missing files...",
-      "ja": "グローバル欠損ファイルをクリーンアップ中..."
-    },
-    {
       "id": "Misc_CleanGlobalPreparing",
       "type": "ui",
       "zh": "准备清理...",
@@ -8667,13 +8660,6 @@
       "zh": "重置所有快捷键为默认值",
       "en": "Reset all shortcuts to defaults",
       "ja": "すべてのショートカットを既定値にリセット"
-    },
-    {
-      "id": "Main_NonEmptyDbRequiredTip",
-      "type": "ui",
-      "zh": "需要已打开且非空的数据库，且当前无扫描任务。",
-      "en": "Requires an open, non-empty database with no scan running.",
-      "ja": "空でないデータベースが開かれており、スキャン実行中でない必要があります。"
     },
     {
       "id": "Main_RebuildingWaveform",
