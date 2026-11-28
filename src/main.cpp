@@ -127,7 +127,8 @@
 // Audio drag card (waveform mini card that follows the cursor)
 #include "AudioDragCard.h"
 #include "platform/animation_preferences.h"
-#include "HarkenSearchWidgets.h"        // Aris shared controls for core product flows
+#include "HarkenSearchWidgets.h"
+#include "ui/UiScale.h"        // Aris shared controls for core product flows
 #include "HarkenSearchIcons.h"          // 官方品牌字标（菜单栏/启动页同源）
 #include "../thirdparty/lucide/IconsLucide.h"
 #include "ThemeMascot.h"        // 主题精灵系统
@@ -14335,6 +14336,89 @@ static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rul
     return L(Batch_RuleEditUnsupportedRule);
 }
 
+// Queue action icons must read as one set: the Lucide glyphs have different ink
+// boxes (the trash is taller than the arrows), so text-line centring leaves them
+// visibly off. Draw each glyph from the font atlas scaled to one ink height and
+// centred on its button, so the three share one size and one line in every state
+// (this is the same helper the batch editor used before it was merged upstream).
+static unsigned int BatchIconCodepoint(const char* utf8) {
+    if (!utf8 || !*utf8) return 0;
+    const unsigned char c0 = static_cast<unsigned char>(utf8[0]);
+    if (c0 < 0x80) return c0;
+    if ((c0 & 0xE0) == 0xC0) return ((c0 & 0x1Fu) << 6) | (utf8[1] & 0x3Fu);
+    if ((c0 & 0xF0) == 0xE0) {
+        return ((c0 & 0x0Fu) << 12) | ((utf8[1] & 0x3Fu) << 6) | (utf8[2] & 0x3Fu);
+    }
+    if ((c0 & 0xF8) == 0xF0) {
+        return ((c0 & 0x07u) << 18) | ((utf8[1] & 0x3Fu) << 12) |
+               ((utf8[2] & 0x3Fu) << 6) | (utf8[3] & 0x3Fu);
+    }
+    return 0;
+}
+
+static void DrawInkCenteredGlyph(ImDrawList* draw, const char* glyphUtf8,
+                                const ImVec2& rectMin, const ImVec2& rectMax,
+                                ImU32 color, float boxHeight) {
+    if (!draw || !glyphUtf8 || !*glyphUtf8) return;
+    ImFontBaked* baked = ImGui::GetFontBaked();
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    if (!baked || !atlas) return;
+    const ImWchar codepoint = static_cast<ImWchar>(BatchIconCodepoint(glyphUtf8));
+    const ImFontGlyph* glyph = baked->FindGlyph(codepoint);
+    if (!glyph || !glyph->Visible) return;
+    const float quadWidth = glyph->X1 - glyph->X0;
+    const float quadHeight = glyph->Y1 - glyph->Y0;
+    if (quadWidth <= 0.0f || quadHeight <= 0.0f) return;
+    // The atlas quad carries padding, and each Lucide icon fills it differently
+    // (arrow-up 0.78, trash-2 1.03 measured on this font). Scaling by that ratio
+    // gives every icon the same ink height on the same centre line.
+    static constexpr float kArrowInkRatio = 0.78f;
+    static constexpr float kTrashInkRatio = 1.03f;
+    const float inkRatio = (codepoint == BatchIconCodepoint(ICON_LC_TRASH))
+        ? kTrashInkRatio : kArrowInkRatio;
+    const float scale = (boxHeight / inkRatio) / quadHeight;
+    const float halfW = quadWidth * scale * 0.5f;
+    const float halfH = quadHeight * scale * 0.5f;
+    // The arrows sit 1px above the quad centre on this font (measured at the
+    // queue's 11.6px ink); the trash is already centred.
+    const float opticalNudge = (codepoint == BatchIconCodepoint(ICON_LC_TRASH))
+        ? 0.0f : (boxHeight / 11.6f);
+    const ImVec2 center((rectMin.x + rectMax.x) * 0.5f,
+                        (rectMin.y + rectMax.y) * 0.5f + opticalNudge);
+    draw->AddImage(atlas->TexRef, ImVec2(center.x - halfW, center.y - halfH),
+                   ImVec2(center.x + halfW, center.y + halfH),
+                   ImVec2(glyph->U0, glyph->V0), ImVec2(glyph->U1, glyph->V1), color);
+}
+
+// Icon button for the rule queue: the shared secondary frame, with the glyph
+// drawn ink-centred so the arrows and the trash share one optical centre.
+static bool BatchQueueIconButton(const char* id, const char* glyph, const char* tooltip,
+                                 bool enabled) {
+    using namespace aura::ui;
+    const ActionButtonStyle::Palette palette = ActionButtonStyle::Make(
+        ThemeColors::current(), ActionButtonStyle::CurrentSurface(),
+        ButtonVariant::Secondary);
+    // Scale the design token with the same composed multiplier the rest of the UI
+    // uses, so the button and its glyph grow with DPI / interface scale instead of
+    // staying a 20px target at 150%.
+    const float side = aris::design::kControlHeightSm * aura::ui::dpi::UiScale();
+    bool clicked = false;
+    if (!enabled) ImGui::BeginDisabled();
+    {
+        ActionButtonStyle::Scope scope(palette);
+        clicked = ImGui::Button(id, ImVec2(side, side));
+    }
+    DrawFocusRing();
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    DrawInkCenteredGlyph(ImGui::GetWindowDrawList(), glyph, min, max,
+                         ImGui::GetColorU32(palette.text), side * 0.58f);
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+    if (!enabled) ImGui::EndDisabled();
+    if (hovered && tooltip && *tooltip) ImGui::SetTooltip("%s", tooltip);
+    return clicked;
+}
+
 template <typename Rule, typename DrawLabel>
 static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLabel drawLabel) {
     const int count = static_cast<int>(rules.size());
@@ -14354,37 +14438,38 @@ static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLab
     }
     ImGui::EndChild();
 
-    const auto action = [](const char* label, bool enabled, bool destructive = false) {
-        ImGui::BeginDisabled(!enabled);
-        const bool pressed = destructive
-            ? aura::ui::ActionButton(label, ImVec2(0, 0), aura::ui::ButtonVariant::Danger)
-            : aura::ui::ActionButton(label);
-        ImGui::EndDisabled();
-        return pressed;
-    };
-    if (action(L(Main_MoveUpBtn), selection > 0)) {
+    // Reorder/remove are icon buttons in a fixed row under the list: their place
+    // never depends on which row is selected. 清空 stays a text action because it
+    // clears the whole queue rather than acting on the selection.
+    if (BatchQueueIconButton("##BatchQueueUp", ICON_LC_ARROW_UP, L(Main_MoveUpBtn),
+                             selection > 0)) {
         std::swap(rules[selection], rules[selection - 1]);
         --selection;
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_MoveDownBtn), selection >= 0 && selection + 1 < count)) {
+    if (BatchQueueIconButton("##BatchQueueDown", ICON_LC_ARROW_DOWN, L(Main_MoveDownBtn),
+                             selection >= 0 && selection + 1 < count)) {
         std::swap(rules[selection], rules[selection + 1]);
         ++selection;
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_RemoveBtn2), selection >= 0, true)) {
+    if (BatchQueueIconButton("##BatchQueueRemove", ICON_LC_TRASH, L(Main_RemoveBtn2),
+                             selection >= 0)) {
         rules.erase(rules.begin() + selection);
         selection = rules.empty() ? -1 : std::min(selection, static_cast<int>(rules.size()) - 1);
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_ClearQueueBtn), !rules.empty(), true)) {
+    ImGui::BeginDisabled(rules.empty());
+    if (aura::ui::ActionButton(L(Main_ClearQueueBtn), ImVec2(0, 0),
+                               aura::ui::ButtonVariant::Danger)) {
         rules.clear();
         selection = -1;
         changed = true;
     }
+    ImGui::EndDisabled();
     return changed;
 }
 
