@@ -4086,6 +4086,22 @@ set_tests_properties(TestPlayStatsRecorderBoundary PROPERTIES
 )
 aura_set_test_labels(TestPlayStatsRecorderBoundary core stage4)
 
+add_executable(TestAuditionHeat EXCLUDE_FROM_ALL tests/test_audition_heat.cpp)
+target_include_directories(TestAuditionHeat PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_features(TestAuditionHeat PRIVATE cxx_std_17)
+add_test(NAME TestAuditionHeat COMMAND TestAuditionHeat)
+aura_set_test_labels(TestAuditionHeat core audio)
+
+add_test(
+    NAME TestAuditionHeatContract
+    COMMAND ${Python3_EXECUTABLE} -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_audition_heat_contract.py"
+)
+set_tests_properties(TestAuditionHeatContract PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    TIMEOUT 60
+)
+aura_set_test_labels(TestAuditionHeatContract core audio)
+
 add_test(
     NAME TestWaveformDetailSchedulingStateAdapterBoundary
     COMMAND ${Python3_EXECUTABLE} -m pytest
@@ -4996,6 +5012,23 @@ if(MSVC)
 endif()
 add_test(NAME TestMetadataFields COMMAND TestMetadataFields)
 aura_set_test_labels(TestMetadataFields core)
+
+add_executable(TestHarkenMeta EXCLUDE_FROM_ALL
+    tests/test_harken_meta.cpp
+)
+target_include_directories(TestHarkenMeta PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(TestHarkenMeta PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestHarkenMeta PRIVATE /W3 /utf-8)
+    set_target_properties(TestHarkenMeta PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestHarkenMeta COMMAND TestHarkenMeta)
+aura_set_test_labels(TestHarkenMeta core)
 
 # F-013: EmbedScript unit tests
 
