@@ -27,7 +27,7 @@ python tools/check_allowed_paths.py
 1. 在本机现有 pre-commit 的分支保护和其他检查之后、正常退出之前加下列片段，保留原 hook；不要全局改 `core.hooksPath`。在对应卡目录写好声明。
 
    ```sh
-   case "$branch" in
+   case "$(git rev-parse --abbrev-ref HEAD)" in
      cuevi/*) python tools/check_allowed_paths.py --pre-commit || exit $? ;;
    esac
    ```
