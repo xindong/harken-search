@@ -127,7 +127,8 @@
 // Audio drag card (waveform mini card that follows the cursor)
 #include "AudioDragCard.h"
 #include "platform/animation_preferences.h"
-#include "HarkenSearchWidgets.h"        // Aris shared controls for core product flows
+#include "HarkenSearchWidgets.h"
+#include "ui/UiScale.h"        // Aris shared controls for core product flows
 #include "HarkenSearchIcons.h"          // 官方品牌字标（菜单栏/启动页同源）
 #include "../thirdparty/lucide/IconsLucide.h"
 #include "ThemeMascot.h"        // 主题精灵系统
@@ -14397,13 +14398,17 @@ static bool BatchQueueIconButton(const char* id, const char* glyph, const char* 
     const ActionButtonStyle::Palette palette = ActionButtonStyle::Make(
         ThemeColors::current(), ActionButtonStyle::CurrentSurface(),
         ButtonVariant::Secondary);
-    const float side = aris::design::kControlHeightSm;
+    // Scale the design token with the same composed multiplier the rest of the UI
+    // uses, so the button and its glyph grow with DPI / interface scale instead of
+    // staying a 20px target at 150%.
+    const float side = aris::design::kControlHeightSm * aura::ui::dpi::UiScale();
     bool clicked = false;
     if (!enabled) ImGui::BeginDisabled();
     {
         ActionButtonStyle::Scope scope(palette);
         clicked = ImGui::Button(id, ImVec2(side, side));
     }
+    DrawFocusRing();
     const ImVec2 min = ImGui::GetItemRectMin();
     const ImVec2 max = ImGui::GetItemRectMax();
     DrawInkCenteredGlyph(ImGui::GetWindowDrawList(), glyph, min, max,
