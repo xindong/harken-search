@@ -8690,6 +8690,41 @@
       "ja": "現在の再構築をキャンセル"
     },
     {
+      "id": "Misc_CleanGlobalMissingConfirmTitle",
+      "type": "ui",
+      "zh": "清理缺失记录？",
+      "en": "Clean up missing records?",
+      "ja": "欠損レコードを整理しますか？"
+    },
+    {
+      "id": "Misc_CleanGlobalMissingConfirmFmt",
+      "type": "ui",
+      "zh": "将移除 %d 条记录（源文件不受影响）。此操作不可撤销。",
+      "en": "%d records will be removed (source files are not touched). This cannot be undone.",
+      "ja": "%d 件のレコードを削除します（元ファイルは変更されません）。元に戻せません。"
+    },
+    {
+      "id": "Misc_CleanGlobalMissingCounting",
+      "type": "ui",
+      "zh": "正在统计缺失条数…",
+      "en": "Counting missing records…",
+      "ja": "欠損件数を集計中…"
+    },
+    {
+      "id": "Main_RebuildWaveCacheConfirm",
+      "type": "ui",
+      "zh": "重建波形缓存？",
+      "en": "Rebuild waveform cache?",
+      "ja": "波形キャッシュを再構築しますか？"
+    },
+    {
+      "id": "Main_RebuildWaveCacheConfirmDetail",
+      "type": "ui",
+      "zh": "已有波形会被覆盖，重建期间这些文件显示为占位。",
+      "en": "Existing waveforms will be overwritten and show placeholders while rebuilding.",
+      "ja": "既存の波形は上書きされ、再構築中はプレースホルダ表示になります。"
+    },
+    {
       "id": "Main_MenuFillMissingWave",
       "type": "ui",
       "zh": "补齐缺失波形缓存（保留已有）",
