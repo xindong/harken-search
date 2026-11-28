@@ -43528,7 +43528,7 @@ void RenderUI(AppState& state) {
                     ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
                     ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoDocking |
                     ImGuiWindowFlags_NoInputs;
-                if (ImGui::Begin("##ResultsSearchingFeedback", nullptr, feedbackFlags)) {
+                if (BeginTransientScrollbarWindow("##ResultsSearchingFeedback", nullptr, feedbackFlags)) {
                     // The table owns a later child draw list; bring the hint
                     // above it without taking input or keyboard focus.
                     bringFeedbackToFront();
@@ -43583,7 +43583,7 @@ void RenderUI(AppState& state) {
                 ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
                 ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoDocking |
                 ImGuiWindowFlags_NoInputs;
-            if (ImGui::Begin("##ResultsEmptyFeedback", nullptr, feedbackFlags)) {
+            if (BeginTransientScrollbarWindow("##ResultsEmptyFeedback", nullptr, feedbackFlags)) {
                 bringFeedbackToFront();
                 const float leftInset = workspacePx(18.0f);
                 const float rightInset = workspacePx(18.0f);

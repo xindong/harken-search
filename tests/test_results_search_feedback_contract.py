@@ -102,6 +102,8 @@ def test_filter_bar_keeps_the_only_clear_entry() -> None:
 
 def test_feedback_is_drawn_above_the_table_but_not_above_other_windows() -> None:
     block = _overlay_block()
+    assert block.count("BeginTransientScrollbarWindow(") == 2
+    assert "ImGui::Begin(" not in block
     assert "BringWindowToDisplayFront" in block
     assert block.count("bringFeedbackToFront();") == 2
     assert "GetTopMostPopupModal" in block
