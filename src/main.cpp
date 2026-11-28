@@ -10111,6 +10111,7 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     }
     state.pendingSearchRequestId = id;
     state.asyncSearchInProgress = true;
+    state.lastSearchStartedAt = std::chrono::steady_clock::now();
     // The same follow-up channel carries either facets or a deferred count.
     // Navigation can suppress facets while still deferring the total count.
     const bool expectsFollowUp = req.kind == AsyncSearchKind::Refresh &&
@@ -41510,6 +41511,11 @@ void RenderUI(AppState& state) {
         const auto& resultsTheme = ThemeColors::current();
         const ThemeModuleColors resultsModules = ResolveThemeModuleColors(resultsTheme);
         const auto& results = resultsModules.results;
+#if ARIS_PREVIEW_ISOLATION
+        state.qaRegions.resultsFeedbackFrame = -1;
+        state.qaRegions.resultsFeedbackEmptyVisible = false;
+        state.qaRegions.resultsFeedbackSearchingVisible = false;
+#endif
         ImGui::PushStyleColor(ImGuiCol_Tab, results.tabBackground);
         ImGui::PushStyleColor(ImGuiCol_TabHovered, results.tabHover);
         ImGui::PushStyleColor(ImGuiCol_TabActive, results.tabActive);
@@ -42989,6 +42995,7 @@ void RenderUI(AppState& state) {
             state.viewMode == ViewMode::Playlist ||
             state.viewMode == ViewMode::PlaylistLibrary;
         const bool showDatabaseOnlyFilterChips = state.viewMode == ViewMode::Database;
+        int activeResultFilterCount = 0;
         if (showSearchQueryChips) {
             enum class FilterChipType {
                 Keyword,
@@ -43185,6 +43192,23 @@ void RenderUI(AppState& state) {
             // Check key filter
             if (state.keyFilterBuffer[0] != '\0') {
                 activeFilters.push_back({FilterChipType::Key, std::string(u8"调性: ") + state.keyFilterBuffer});
+            }
+
+            // Count structural filters for the zero-result explanation. The
+            // search keywords are already named in the main empty-state line,
+            // so they are not repeated as "filters".
+            activeResultFilterCount = 0;
+            for (const auto& filter : activeFilters) {
+                switch (filter.type) {
+                    case FilterChipType::Keyword:
+                    case FilterChipType::ExcludeKeyword:
+                    case FilterChipType::FieldKeyword:
+                    case FilterChipType::ExcludeField:
+                        break;
+                    default:
+                        ++activeResultFilterCount;
+                        break;
+                }
             }
 
             }
@@ -43490,6 +43514,190 @@ void RenderUI(AppState& state) {
             }
         }
 
+        // TASK-20261127-009E81: the result pane now explains two silent states
+        // without adding a reserved panel or touching the transport strip.
+        // Both surfaces are transparent overlays inside the existing table
+        // body, so they cannot change row height, scroll extent or layout.
+        auto DrawResultsFeedbackOverlay = [&](const ImRect& bodyRect) {
+#if ARIS_PREVIEW_ISOLATION
+            state.qaRegions.resultsFeedbackFrame = -1;
+            state.qaRegions.resultsFeedbackEmptyVisible = false;
+            state.qaRegions.resultsFeedbackSearchingVisible = false;
+#endif
+            if (state.viewMode == ViewMode::Browser || !state.database.isOpen() ||
+                state.startupNeedsDatabaseSetup || state.dbSwitchAwaitingResults ||
+                bodyRect.GetWidth() < 80.0f || bodyRect.GetHeight() < 60.0f) {
+                return;
+            }
+
+            // This surface lives inside the reading-sized results list, so it
+            // follows the list font instead of the smaller chrome face.
+            struct ResultsFeedbackFontScope {
+                ImFont* font = GetUIListFont();
+                ResultsFeedbackFontScope() { if (font) ImGui::PushFont(font); }
+                ~ResultsFeedbackFontScope() { if (font) ImGui::PopFont(); }
+            } feedbackFontScope;
+
+            const auto searchElapsed = std::max(0.0, std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - state.lastSearchStartedAt).count());
+            // Do not query the database count every frame. During a scan the
+            // two-second getFileCount cache is invalidated by every batch; a
+            // short UI-side throttle keeps the count out of the frame path.
+            static std::string s_feedbackCountDbPath;
+            static int64_t s_feedbackLibraryCount = -1;
+            static double s_feedbackLibraryCountCheckedAt = -1.0;
+            const double now = ImGui::GetTime();
+            if (s_feedbackCountDbPath != state.currentDbPathUtf8 ||
+                s_feedbackLibraryCountCheckedAt < 0.0 ||
+                now - s_feedbackLibraryCountCheckedAt >= 2.0) {
+                s_feedbackCountDbPath = state.currentDbPathUtf8;
+                s_feedbackLibraryCount = state.database.getFileCount();
+                s_feedbackLibraryCountCheckedAt = now;
+            }
+            const bool emptyLibrary = s_feedbackLibraryCount <= 0;
+            constexpr double kSearchFeedbackDelaySeconds = 0.4;
+            const bool searching =
+                !emptyLibrary && state.asyncSearchInProgress &&
+                searchElapsed >= kSearchFeedbackDelaySeconds;
+            const bool noResults =
+                state.viewMode == ViewMode::Database &&
+                !emptyLibrary &&
+                !state.asyncSearchInProgress &&
+                !state.loadingMore &&
+                state.searchResults.empty() &&
+                state.searchBuffer[0] != '\0' &&
+                state.filterQueryState != FilterQueryState::Debouncing &&
+                state.filterQueryState != FilterQueryState::Error;
+
+            const ImVec2 bodyPos = bodyRect.Min;
+            const ImVec2 bodySize(bodyRect.GetWidth(), bodyRect.GetHeight());
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+#if ARIS_PREVIEW_ISOLATION
+            const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+#endif
+
+            if (searching) {
+                char status[256] = {};
+                snprintf(status, sizeof(status), L(Results_SearchingFmt), searchElapsed);
+                const ImVec2 textSize = ImGui::CalcTextSize(status);
+                const ImVec2 overlaySize((std::max)(120.0f, textSize.x + 24.0f),
+                                         textSize.y + 12.0f);
+                const ImVec2 overlayPos(
+                    bodyPos.x + (bodySize.x - overlaySize.x) * 0.5f,
+                    bodyPos.y + workspacePx(26.0f));
+                drawList->AddRectFilled(
+                    overlayPos,
+                    ImVec2(overlayPos.x + overlaySize.x, overlayPos.y + overlaySize.y),
+                    ImGui::GetColorU32(uiWithAlpha(results.background, 0.94f)), 6.0f);
+                drawList->AddRect(
+                    overlayPos,
+                    ImVec2(overlayPos.x + overlaySize.x, overlayPos.y + overlaySize.y),
+                    ImGui::GetColorU32(uiWithAlpha(results.outline, 0.72f)), 6.0f);
+                const ImVec2 textPos(overlayPos.x + 12.0f, overlayPos.y + 6.0f);
+                drawList->AddText(textPos, ImGui::GetColorU32(results.text), status);
+#if ARIS_PREVIEW_ISOLATION
+                state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
+                state.qaRegions.resultsFeedbackSearchingVisible = true;
+                state.qaRegions.resultsFeedbackSearchingText = ImVec4(
+                    textPos.x - origin.x, textPos.y - origin.y,
+                    textPos.x + textSize.x - origin.x,
+                    textPos.y + textSize.y - origin.y);
+#endif
+                return;
+            }
+
+            if (!noResults) return;
+
+            const std::string query = state.lastAppliedSearchText.empty()
+                ? std::string(state.searchBuffer) : state.lastAppliedSearchText;
+            char noMatch[512] = {};
+            snprintf(noMatch, sizeof(noMatch), L(Results_EmptyNoMatchFmt), query.c_str());
+            char filterLine[160] = {};
+            if (activeResultFilterCount > 0) {
+                snprintf(filterLine, sizeof(filterLine), L(Results_EmptyFiltersActiveFmt),
+                         activeResultFilterCount);
+            }
+
+            const float leftInset = workspacePx(18.0f);
+            const float rightInset = workspacePx(18.0f);
+            const float topInset = workspacePx(26.0f);
+            const float wrapWidth = (std::max)(
+                workspacePx(40.0f), bodySize.x - leftInset - rightInset);
+            const float lineHeight = ImGui::GetTextLineHeight();
+            const std::string separator = u8" · ";
+
+            std::string message = noMatch;
+            if (filterLine[0]) {
+                message += separator;
+                message += filterLine;
+            }
+
+            // Lay out the sentence ourselves so the narrow-window wrap never
+            // clips the trailing filter sentence.
+            std::vector<std::string> lines;
+            std::string currentLine;
+            auto trimRight = [](std::string value) {
+                while (!value.empty() && value.back() == ' ') {
+                    value.pop_back();
+                }
+                return value;
+            };
+            auto pushLine = [&]() {
+                std::string line = trimRight(currentLine);
+                if (!line.empty()) lines.push_back(std::move(line));
+                currentLine.clear();
+            };
+            auto isAsciiWord = [](unsigned char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                       (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+            };
+            for (size_t i = 0; i < message.size();) {
+                const unsigned char lead = static_cast<unsigned char>(message[i]);
+                size_t unitLength = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+                if (lead < 0x80 && isAsciiWord(lead)) {
+                    size_t end = i + unitLength;
+                    while (end < message.size() &&
+                           static_cast<unsigned char>(message[end]) < 0x80 &&
+                           isAsciiWord(static_cast<unsigned char>(message[end]))) {
+                        ++end;
+                    }
+                    unitLength = end - i;
+                }
+                unitLength = (std::min)(unitLength, message.size() - i);
+                const std::string unit = message.substr(i, unitLength);
+                const std::string candidate = currentLine + unit;
+                if (!currentLine.empty() &&
+                    ImGui::CalcTextSize(candidate.c_str()).x > wrapWidth) {
+                    pushLine();
+                    if (unit == " ") {
+                        i += unitLength;
+                        continue;
+                    }
+                }
+                if (currentLine.empty() && unit == " ") {
+                    i += unitLength;
+                    continue;
+                }
+                currentLine += unit;
+                i += unitLength;
+            }
+            pushLine();
+            if (lines.empty()) lines.push_back(std::string{});
+
+            const ImVec2 lineOrigin(bodyPos.x + leftInset, bodyPos.y + topInset);
+            const ImU32 lineColor = ImGui::GetColorU32(results.secondaryText);
+            for (size_t i = 0; i < lines.size(); ++i) {
+                drawList->AddText(
+                    ImVec2(lineOrigin.x, lineOrigin.y + lineHeight * static_cast<float>(i)),
+                    lineColor, lines[i].c_str());
+            }
+
+#if ARIS_PREVIEW_ISOLATION
+            state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
+            state.qaRegions.resultsFeedbackEmptyVisible = true;
+#endif
+        };
+
 // File table with sortable columns
         const bool browserFileTable = state.viewMode == ViewMode::Browser;
         const bool needsDbSetup =
@@ -43501,7 +43709,6 @@ void RenderUI(AppState& state) {
                                       ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
                                       ImGuiTableFlags_SizingStretchProp |
                                       ImGuiTableFlags_Sortable | ImGuiTableFlags_SortMulti;
-
         const int coverColumnCount = state.settings.showCoverColumn ? 1 : 0;
         const int legacyColumnCount = kResultsLegacyColumnCount + coverColumnCount;
         const int totalColumns = legacyColumnCount + (browserFileTable ? 0 : kResultsNewMetadataColumnCount);
@@ -43688,6 +43895,7 @@ void RenderUI(AppState& state) {
         // UX #109 follow-up (TASK-20261028-NO-EMPTY-SURFACE): the standalone
         // empty-results surface was removed at the user's request, so the
         // results table keeps its full height even with zero rows.
+        ImRect resultsFeedbackBounds{};
         ImDrawList* const auditionHeatDrawList = showAuditionHeat ? ImGui::GetWindowDrawList() : nullptr;
         if (BeginTransientScrollbarTable(resultsTableName, totalColumns, tableFlags, ImVec2(resultsTableOuterWidth, 0.0f), resultsTableInnerWidth)) {
             const ImGuiTable* const resultsTable = ImGui::GetCurrentTable();
@@ -46876,6 +47084,8 @@ void RenderUI(AppState& state) {
             // inner item's rect.
             ImRect librarySwitchBounds = ImGui::GetCurrentTable()->InnerClipRect;
             librarySwitchBounds.Min.y = std::max(librarySwitchBounds.Min.y, librarySwitchBodyTop);
+            resultsFeedbackBounds = ImGui::GetCurrentTable()->InnerClipRect;
+            DrawResultsFeedbackOverlay(resultsFeedbackBounds);
             ImDrawList* librarySwitchDrawList = ImGui::GetWindowDrawList();
             ImGui::EndTable();
             if (state.dbSwitchAwaitingResults) {
@@ -51640,9 +51850,12 @@ void RenderUI(AppState& state) {
                 }
             }
 
-            // Tooltip by region
-            if (waveformHelpHovered && !ImGui::IsAnyMouseDown() && !io.KeyCtrl && !io.KeyShift) {
-                if (HarkenSearch::BeginTooltip()) {
+            // Tooltip by region. 波形本体只提交 overlay 做命中，BeginTooltip() 会重新检查“最后提交的控件”
+            //（此时已变成底栏按钮），这里沿用波形区域自己的驻留判定再开提示，延迟与其它纯文字提示一致。
+            static const int s_mainWaveformHelpRegionKey = 0;
+            if (waveformHelpHovered && !ImGui::IsAnyMouseDown() && !io.KeyCtrl && !io.KeyShift &&
+                HarkenSearch::TooltipRegionHoverDwelled(&s_mainWaveformHelpRegionKey)) {
+                if (HarkenSearch::BeginTooltipImmediate()) {
                 ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
                 if (dawTopZone) {
                     ImGui::TextUnformatted(L(Main_DragTopDawHint));

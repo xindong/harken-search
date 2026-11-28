@@ -9040,6 +9040,27 @@
       "ja": "すべてクリア"
     },
     {
+      "id": "Results_EmptyNoMatchFmt",
+      "type": "ui",
+      "zh": "没有匹配「%s」的素材",
+      "en": "No assets match \"%s\"",
+      "ja": "「%s」に一致する素材はありません"
+    },
+    {
+      "id": "Results_EmptyFiltersActiveFmt",
+      "type": "ui",
+      "zh": "%d 个筛选生效",
+      "en": "%d filters active",
+      "ja": "%d 件のフィルタが有効"
+    },
+    {
+      "id": "Results_SearchingFmt",
+      "type": "ui",
+      "zh": "正在搜索… 已用 %.1f 秒",
+      "en": "Searching… %.1f s",
+      "ja": "検索中… %.1f 秒"
+    },
+    {
       "id": "Main_RemoveFromPlaylistMenu",
       "type": "ui",
       "zh": "从播放列表移除",
@@ -9175,9 +9196,9 @@
     {
       "id": "Main_MainAreaSelectHint",
       "type": "ui",
-      "zh": "主波形区: 拖拽框选 | 单击跳播",
-      "en": "Main area: drag to select | click to seek",
-      "ja": "メイン領域: ドラッグで範囲選択 | クリックでシーク"
+      "zh": "主波形区: 拖拽框选 | 单击跳播\n右键: 设出点 | 中键: 设入点",
+      "en": "Main area: drag to select | click to seek\nRight-click: set OUT | Middle-click: set IN",
+      "ja": "メイン領域: ドラッグで範囲選択 | クリックでシーク\n右クリック: OUT 設定 | 中クリック: IN 設定"
     },
     {
       "id": "Main_FadeHandlesHint",
