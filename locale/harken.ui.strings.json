@@ -9140,9 +9140,9 @@
     {
       "id": "Main_MainAreaSelectHint",
       "type": "ui",
-      "zh": "主波形区: 拖拽框选 | 单击跳播",
-      "en": "Main area: drag to select | click to seek",
-      "ja": "メイン領域: ドラッグで範囲選択 | クリックでシーク"
+      "zh": "主波形区: 拖拽框选 | 单击跳播\n右键: 设出点 | 中键: 设入点",
+      "en": "Main area: drag to select | click to seek\nRight-click: set OUT | Middle-click: set IN",
+      "ja": "メイン領域: ドラッグで範囲選択 | クリックでシーク\n右クリック: OUT 設定 | 中クリック: IN 設定"
     },
     {
       "id": "Main_FadeHandlesHint",
