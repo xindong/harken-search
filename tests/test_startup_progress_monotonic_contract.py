@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 import unittest
 
@@ -19,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
 LOADING_HTML = SOURCE.split("static std::wstring BuildFlashUiLoadingHtml(", 1)[1].split("\n}\n", 1)[0]
 LOADING_SCREEN = SOURCE.split("static void RunWebView2LoadingScreen(", 1)[1].split("\n}\n", 1)[0]
+JS_HARNESS = Path(__file__).with_name("startup_progress_behavior.js")
 LEDGER = json.loads((ROOT / "locale" / "harken.ui.strings.json").read_text(encoding="utf-8"))
 ENTRIES = {entry["id"]: entry for entry in LEDGER["entries"]}
 
@@ -63,6 +67,23 @@ class StartupProgressSequenceContract(unittest.TestCase):
         self.assertIn('detail.textContent = stageDetail + " · " + slowHint;', LOADING_HTML)
         self.assertIn("const slowHint = ", LOADING_HTML)
         self.assertIn("Splash_StageSlowHint", ENTRIES)
+
+    @unittest.skipUnless(shutil.which("node"), "node is required for the page behavior test")
+    def test_loading_page_behavior_matches_the_contract(self) -> None:
+        # Run the real updateProgress() with fake DOM elements and a fake clock:
+        # five-second hint, repeated reports and stage switches must all hold.
+        start = SOURCE.index("    let exitStarted = false;")
+        end = SOURCE.index("    window.startExitTransition = function", start)
+        snippet = SOURCE[start:end]
+        self.assertIn("window.updateProgress", snippet)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "snippet.js"
+            path.write_text(snippet, encoding="utf-8")
+            result = subprocess.run(
+                [shutil.which("node"), str(JS_HARNESS), str(path)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok", result.stdout)
 
     def test_mount_copy_does_not_claim_an_integrity_check(self) -> None:
         mount = ENTRIES["Splash_StageMountIntegrity"]
