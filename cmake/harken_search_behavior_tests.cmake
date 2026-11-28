@@ -6841,6 +6841,15 @@ if(Python3_Interpreter_FOUND)
     aura_set_test_labels(TestEmptyResultsPresetOverlapContract core)
 
     add_test(
+        NAME TestResultsSearchFeedbackContract
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_results_search_feedback_contract.py"
+    )
+    set_tests_properties(TestResultsSearchFeedbackContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestResultsSearchFeedbackContract core)
+
+    add_test(
         NAME TestEmptyListInnerChromeContract
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_empty_list_inner_chrome_contract.py"
     )
