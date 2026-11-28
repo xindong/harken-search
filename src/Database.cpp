@@ -5622,6 +5622,36 @@ int Database::removeMissingFilesDatabaseWide(ScanProgressCallback callback, std:
     return removed;
 }
 
+int Database::countMissingFilesOnDisk(ScanProgressCallback callback, std::atomic<bool>* cancelFlag) {
+    if (!m_db) return -1;
+    const int total = (int)getFileCount();
+    if (total <= 0) return 0;
+
+    const char* sql = "SELECT file_path FROM audio_files;";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(m_db, sql, -1, &st, nullptr) != SQLITE_OK) {
+        m_lastError = sqlite3_errmsg(m_db);
+        return -1;
+    }
+
+    int checked = 0;
+    int missing = 0;
+    const int reportInterval = 500;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) break;
+        const std::string fp = safeGetText(st, 0);
+        if (!fp.empty() && Platform::FileSystem::ProbePath(fp) == Platform::FileSystem::PathStatus::Missing)
+            ++missing;
+        checked++;
+        if (callback && (checked % reportInterval) == 0)
+            callback(checked, total, u8"正在统计缺失文件... (" + std::to_string(checked) + u8"/" + std::to_string(total) + u8")", false);
+    }
+    sqlite3_finalize(st);
+    if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) return -1;
+    if (callback) callback(checked, total, u8"", false);
+    return missing;
+}
+
 // Map column names once so each row avoids O(N*M) string comparisons.
 enum class ColId : uint8_t {
     Unknown = 0,

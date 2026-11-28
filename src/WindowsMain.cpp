@@ -3964,6 +3964,7 @@ static void ApplyMagicEqQaPointerBeforeFrame() {
     }
 }
 
+extern void StopCleanMissingCountProbe(AppState&);
 extern std::string ControlUpdateNoticeForQa(AppState&, const std::string&);
 extern std::string ControlAboutWindowForQa(AppState&, const std::string&);
 #if ARIS_PREVIEW_ISOLATION
@@ -8889,6 +8890,42 @@ static void PollQaCommandFile(AppState& state) {
                + ",\"batch_found\":" + std::to_string(state.musicAnalyzer.m_batchFound.load())
                + ",\"items\":" + items + "}";
 
+    } else if (cmd == "qa_ui_pointer") {
+#if ARIS_PREVIEW_ISOLATION
+        // QA seam for cards that must activate real buttons (menus, confirmation
+        // dialogs) without touching the user's input desktop. Feeds ImGui's own
+        // mouse queue; the pointer events are only accepted in this fixed
+        // isolation build. TASK-20261127-DBF8AD.
+        const std::string phase = getStr(raw, "phase");
+        const float x = static_cast<float>(getDouble(raw, "x", -1.0));
+        const float y = static_cast<float>(getDouble(raw, "y", -1.0));
+        if (!MagicEqQaIsolationReady() || x < 0.0f || y < 0.0f) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else {
+            // A modal lives in its own ImGui viewport, so the pointer must carry that
+            // viewport ID or the click never reaches the dialog.
+            const ImGuiViewport* viewport = ImGui::GetMainViewport();
+            if (const ImGuiWindow* modal = ImGui::GetTopMostPopupModal()) viewport = modal->Viewport;
+            const unsigned int viewportId = viewport ? viewport->ID : 0;
+        if (phase == "reset") {
+            s_magicEqQaPointer = {};
+            result = R"({"ok":true,"phase":"reset"})";
+        } else if (phase == "hover" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+            s_magicEqQaPointer = {true, false, false, x, y, viewportId, ImGuiMouseButton_Left};
+            result = R"({"ok":true,"phase":"hover"})";
+        } else if (phase == "down" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+            s_magicEqQaPointer = {true, true, true, x, y, viewportId, ImGuiMouseButton_Left};
+            result = R"({"ok":true,"phase":"down"})";
+        } else if (phase == "up" && s_magicEqQaPointer.active && !s_magicEqQaPointer.pending) {
+            s_magicEqQaPointer = {true, false, true, x, y, viewportId, ImGuiMouseButton_Left};
+            result = R"({"ok":true,"phase":"up"})";
+        } else {
+            result = R"({"ok":false,"error":"invalid_pointer_transition"})";
+        }
+        }
+#else
+        result = R"({"ok":false,"error":"preview_isolation_disabled"})";
+#endif
     } else if (cmd == "get_ui_regions") {
         auto& qr = state.qaRegions;
         char buf[512];
@@ -16050,6 +16087,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         state.batchFeatureThread.join();
     }
     logShutdownStage("BatchFeatureThreadJoinEnd");
+    logShutdownStage("CleanMissingProbeJoinBegin");
+    StopCleanMissingCountProbe(state);
+    logShutdownStage("CleanMissingProbeJoinEnd");
     state.requestCancelScanTask();
     logShutdownStage("ScanThreadJoinBegin");
     if (state.scanThread.joinable()) {
