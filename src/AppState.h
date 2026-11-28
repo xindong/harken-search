@@ -1763,6 +1763,7 @@ struct AppState {
     std::atomic<int> cleanMissingCandidateCount{-1};  // -1 = 尚未探测/探测中，>=0 = 可移除条数
     std::atomic<bool> cleanMissingCountActive{false};
     std::atomic<bool> cleanMissingCountCancel{false};
+    std::thread cleanMissingCountThread;   // 可 join：切库/退出前必须收掉，不能让它碰到已关闭的连接
     // 完全重建波形缓存：二次确认（入口仍在文件菜单，TASK-20261127-DBF8AD）。
     bool showWaveformRebuildConfirm = false;
 

@@ -52,23 +52,24 @@ def test_incremental_fill_has_no_prompt_and_full_rebuild_asks_first():
 
 def test_library_manager_cleanup_is_confirmed_and_shows_the_count():
     text = read("main.cpp")
-    manager = text[text.index("const bool canPurgeMissingSelection"):]
-    manager = manager[: manager.index("ImGui::EndDisabled();", manager.index("Main_CleanMissingRecords"))]
-    assert "BeginCleanMissingCountProbe(state);" in manager
-    assert "showCleanMissingConfirmDialog = true;" in manager
-    assert "StartGlobalMissingRecordsCleanup(state);" in manager
-    # Suppressing confirmations keeps the old one-click behaviour.
-    assert "suppressConfirmDialogs" in manager
+    click_start = text.index("const bool canPurgeMissingSelection")
+    click_block = text[click_start:text.index("ImGui::Spacing();", click_start)]
+    assert "BeginCleanMissingCountProbe(state);" in click_block
+    assert "showCleanMissingConfirmDialog = true;" in click_block
+    assert "suppressConfirmDialogs" in click_block, "the skip-confirmations switch must still work"
 
-    start = text.index("static void BeginCleanMissingCountProbe")
-    probe = text[start:start + 900]
-    assert "countMissingFilesOnDisk()" in probe
-    assert ".detach()" in probe, "the count must not run on the UI thread"
+    dialog_start = text.index("if (state.showCleanMissingConfirmDialog)")
+    dialog = text[dialog_start:text.index("aura::ui::EndAlertDialog();", dialog_start)]
+    assert "Misc_CleanGlobalMissingConfirmFmt" in dialog, "the dialog must show the affected row count"
+    assert "Main_ConfirmBtn" in dialog and "L(Cancel)" in dialog
+    assert "StartGlobalMissingRecordsCleanup(state);" in dialog
+    assert "StopCleanMissingCountProbe(state);" in dialog, "the count thread must be joined on close"
 
-    dialog = text.index("Misc_CleanGlobalMissingConfirmTitle")
-    body = text[dialog:dialog + 1600]
-    assert "Misc_CleanGlobalMissingConfirmFmt" in body, "the dialog must show the affected row count"
-    assert "Main_ConfirmBtn" in body and "L(Cancel)" in body
+    start = text.index("void StopCleanMissingCountProbe(AppState& state) {")
+    probe = text[start:start + 1400]
+    assert "countMissingFilesOnDisk(" in probe
+    assert ".join()" in probe, "the count thread must be joinable"
+    assert ".detach()" not in probe
 
 
 def test_settings_maintenance_does_not_duplicate_the_rebuilds():
@@ -89,3 +90,23 @@ def test_new_copy_exists_in_every_language():
         entry = entries[key]
         for language in ("zh", "en", "ja"):
             assert entry.get(language), f"{key} is missing {language}"
+
+
+def main():
+    failures = 0
+    tests = [value for name, value in sorted(globals().items())
+             if name.startswith("test_") and callable(value)]
+    for test in tests:
+        try:
+            test()
+        except AssertionError as error:
+            failures += 1
+            print(f"FAIL {test.__name__}: {error}")
+        else:
+            print(f"PASS {test.__name__}")
+    print(f"{len(tests) - failures}/{len(tests)} passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -352,11 +352,13 @@ def phase_rebuild(session, samples):
     with Image.open(shot) as handle:
         title_bar = handle.size[1] - int(ui.get("work_size", [0, handle.size[1]])[1])
     bands, _ = menu_rows(shot, popup, title_bar)
-    session.check("file menu keeps both rebuild entries", len(bands) >= 6, rows=len(bands),
-                  note="rows: 打开文件夹/扫描文件夹到数据库/重建当前文件波形/补齐缺失波形缓存/完全重建波形缓存/数据库/退出")
-    for label, index in (("rebuild-current row", 2), ("fill-missing row", 3), ("rebuild-all row", 4)):
-        if index < len(bands):
-            session.check(f"{label} present", True, y=(bands[index][0] + bands[index][1]) // 2)
+    # Band counting is a layout probe, not label recognition: it can only tell you
+    # the dropdown was captured. Claiming "this row exists" from pixel bands would
+    # pass even when a row was removed and another inserted, so the rows are
+    # reported for human review instead of being asserted here.
+    session.check("file menu captured for row review", (session.out / shot.name).exists(),
+                  row_bands=len(bands),
+                  rows_expected="打开文件夹/扫描文件夹到数据库/重建当前文件波形/补齐缺失波形缓存/完全重建波形缓存/数据库/退出")
 
 
 def phase_maintain(session, samples):

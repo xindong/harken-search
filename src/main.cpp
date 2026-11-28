@@ -11714,6 +11714,8 @@ void GuardInfoMetadataContext(AppState& state) {
     }
 }
 
+void StopCleanMissingCountProbe(AppState& state);
+
 static bool SwitchDatabase(AppState& state,
                            const std::string& newDbPathUtf8,
                            bool allowCreate,
@@ -11721,6 +11723,7 @@ static bool SwitchDatabase(AppState& state,
                            int initialWaveformCacheMode,
                            bool overwriteExisting,
                            std::function<void(bool, const std::string&)> afterDeferredStart) {
+    StopCleanMissingCountProbe(state);   // 统计线程必须在连接切换前结束
     if (RequestInfoMetadataLeave(state,[&state,newDbPathUtf8,allowCreate,initialWaveformCacheMode,overwriteExisting,afterDeferredStart=std::move(afterDeferredStart)] {
         std::string error;
         const bool started=SwitchDatabase(state,newDbPathUtf8,allowCreate,&error,initialWaveformCacheMode,overwriteExisting);
@@ -11932,14 +11935,25 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
 
 // 清理缺失记录的二次确认：确认框打开前异步统计一次可移除条数并缓存（TASK-20261127-DBF8AD）。
 // 只读探测，不修改数据库；统计结果只用于确认框显示影响范围。
+// 线程必须可 join：切库、关闭弹窗和应用退出前都先取消并等待，避免它在数据库连接关闭后继续读。
+void StopCleanMissingCountProbe(AppState& state) {
+    state.cleanMissingCountCancel.store(true, std::memory_order_release);
+    if (state.cleanMissingCountThread.joinable()) state.cleanMissingCountThread.join();
+    state.cleanMissingCountCancel.store(false, std::memory_order_release);
+    state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
+}
+
 static void BeginCleanMissingCountProbe(AppState& state) {
-    if (state.cleanMissingCountActive.exchange(true)) return;
+    StopCleanMissingCountProbe(state);   // 复用前先收掉上一轮
     state.cleanMissingCandidateCount.store(-1, std::memory_order_relaxed);
-    std::thread([&state]() {
-        const int count = state.database.countMissingFilesOnDisk();
-        state.cleanMissingCandidateCount.store(count, std::memory_order_relaxed);
+    state.cleanMissingCountActive.store(true, std::memory_order_relaxed);
+    state.cleanMissingCountThread = std::thread([&state]() {
+        const int count = state.database.countMissingFilesOnDisk(
+            nullptr, &state.cleanMissingCountCancel);
+        if (!state.cleanMissingCountCancel.load(std::memory_order_acquire))
+            state.cleanMissingCandidateCount.store(count, std::memory_order_relaxed);
         state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
-    }).detach();
+    });
 }
 
 #if ARIS_PREVIEW_ISOLATION
@@ -36006,12 +36020,14 @@ void RenderUI(AppState& state) {
             ImGui::BeginDisabled(candidateCount < 0);
             if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
                 ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
                 StartGlobalMissingRecordsCleanup(state);
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
             if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
                 ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
             }
             }
             aura::ui::EndAlertDialog();

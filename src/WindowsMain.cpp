@@ -3964,6 +3964,7 @@ static void ApplyMagicEqQaPointerBeforeFrame() {
     }
 }
 
+extern void StopCleanMissingCountProbe(AppState&);
 extern std::string ControlUpdateNoticeForQa(AppState&, const std::string&);
 extern std::string ControlAboutWindowForQa(AppState&, const std::string&);
 #if ARIS_PREVIEW_ISOLATION
@@ -16086,6 +16087,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         state.batchFeatureThread.join();
     }
     logShutdownStage("BatchFeatureThreadJoinEnd");
+    logShutdownStage("CleanMissingProbeJoinBegin");
+    StopCleanMissingCountProbe(state);
+    logShutdownStage("CleanMissingProbeJoinEnd");
     state.requestCancelScanTask();
     logShutdownStage("ScanThreadJoinBegin");
     if (state.scanThread.joinable()) {
