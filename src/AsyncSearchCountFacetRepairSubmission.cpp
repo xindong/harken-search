@@ -35,6 +35,7 @@ std::uint64_t SubmitCountAndFacetRepair(
     const std::uint64_t id = state.searchWorker.submitSearch(req);
     state.pendingFacetRequestId = id;
     state.asyncSearchInProgress = true;
+    state.lastSearchStartedAt = std::chrono::steady_clock::now();
     queryTiming.begin(id);
     return id;
 }

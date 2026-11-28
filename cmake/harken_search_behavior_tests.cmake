@@ -1992,6 +1992,10 @@ if(WIN32)
     aura_set_test_labels(TestMagicEQCaptureLoss core)
 endif()
 
+add_test(NAME TestDestructiveMaintenanceGuard
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_destructive_maintenance_guard.py)
+aura_set_test_labels(TestDestructiveMaintenanceGuard ui)
+
 add_test(NAME TestMagicEQUiContract
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_magic_eq_ui_contract.py)
 aura_set_test_labels(TestMagicEQUiContract core)
@@ -4085,6 +4089,22 @@ set_tests_properties(TestPlayStatsRecorderBoundary PROPERTIES
     TIMEOUT 60
 )
 aura_set_test_labels(TestPlayStatsRecorderBoundary core stage4)
+
+add_executable(TestAuditionHeat EXCLUDE_FROM_ALL tests/test_audition_heat.cpp)
+target_include_directories(TestAuditionHeat PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_features(TestAuditionHeat PRIVATE cxx_std_17)
+add_test(NAME TestAuditionHeat COMMAND TestAuditionHeat)
+aura_set_test_labels(TestAuditionHeat core audio)
+
+add_test(
+    NAME TestAuditionHeatContract
+    COMMAND ${Python3_EXECUTABLE} -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_audition_heat_contract.py"
+)
+set_tests_properties(TestAuditionHeatContract PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    TIMEOUT 60
+)
+aura_set_test_labels(TestAuditionHeatContract core audio)
 
 add_test(
     NAME TestWaveformDetailSchedulingStateAdapterBoundary
@@ -6823,6 +6843,15 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     aura_set_test_labels(TestEmptyResultsPresetOverlapContract core)
+
+    add_test(
+        NAME TestResultsSearchFeedbackContract
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_results_search_feedback_contract.py"
+    )
+    set_tests_properties(TestResultsSearchFeedbackContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestResultsSearchFeedbackContract core)
 
     add_test(
         NAME TestEmptyListInnerChromeContract

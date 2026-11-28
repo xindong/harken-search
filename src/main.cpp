@@ -129,6 +129,7 @@
 #include "platform/animation_preferences.h"
 #include "HarkenSearchWidgets.h"        // Aris shared controls for core product flows
 #include "HarkenSearchMetrics.h"
+#include "ui/UiScale.h"
 #include "HarkenSearchIcons.h"          // 官方品牌字标（菜单栏/启动页同源）
 #include "../thirdparty/lucide/IconsLucide.h"
 #include "ThemeMascot.h"        // 主题精灵系统
@@ -162,6 +163,7 @@
 #include "ui/CoreWorkspaceStyle.h"
 #include "ui/DatabaseBreadcrumbScroll.h"
 #include "ui/ResultsPanelLayout.h"
+#include "ui/AuditionHeat.h"
 #include "ui/ResultRowFilenameLayout.h"
 #include "ui/ToolbarSearchControls.h"
 #include "ui/ModuleWindowShell.h"
@@ -279,6 +281,7 @@
 #include "SingleChannelExportCompletionWorkflow.h"
 #include "CueviFeedbackBuildConfig.h"
 #include "Version.h"
+#include "HarkenSearchUpdateProductIdentity.h"
 #include "update/HarkenSearchUpdateComposition.h"
 #include "update/HarkenSearchUpdateNoticeUi.h"
 
@@ -485,8 +488,7 @@ static void LoadThesaurusJson();
 using ReleaseNotesItem = aris::update::ReleaseNotesItem;
 using ReleaseNotesEntry = aris::update::ReleaseNotesEntry;
 static aris::update::ReleaseNotesUiState g_releaseNotesUiState;
-static constexpr const char* kReleaseNotesFilename = "aris_release_notes.json";
-static constexpr const char* kLegacyReleaseNotesFilename = "auro_release_notes.json";
+static constexpr const char* kPreArisReleaseNotesFilename = "auro_release_notes.json";
 static constexpr const char* kUpdateCenterWindowId = u8"更新中心##HarkenSearchUpdateCenter";
 static aris::update::HarkenSearchUpdateUiState g_lastHarkenSearchUpdateUiState{};
 static void LoadReleaseNotesFromExeDir(bool forceReload = false);
@@ -675,21 +677,16 @@ static void LoadReleaseNotesFromExeDir(bool forceReload) {
     g_releaseNotesUiState.message.clear();
     g_releaseNotesUiState.releases.clear();
 
-    std::string notesPath = GetExeDirUtf8() + "\\" + kReleaseNotesFilename;
+    const std::string notesDir = GetExeDirUtf8() + "\\";
     std::string jsonText;
-    if (!Platform::FileSystem::ReadFileText(notesPath, jsonText)) {
-        // Silent compatibility read for release notes shipped before Aris was
-        // established as the formal product identity.
-        notesPath = GetExeDirUtf8() + "\\" + kLegacyReleaseNotesFilename;
-        if (!Platform::FileSystem::ReadFileText(notesPath, jsonText)) {
-            g_releaseNotesUiState.message.clear();
-            return;
-        }
-    }
-    if (jsonText.empty()) {
-        g_releaseNotesUiState.message.clear();
-        return;
-    }
+    const auto readNotes = [&](const char* filename) {
+        const std::string notesPath = notesDir + filename;
+        return Platform::FileSystem::ReadFileText(notesPath, jsonText);
+    };
+    if ((!readNotes(aris::update::kUpdateReleaseNotesFilename) &&
+         !readNotes(aris::update::kLegacyUpdateReleaseNotesFilename) &&
+         !readNotes(kPreArisReleaseNotesFilename)) ||
+        jsonText.empty()) return;
 
     g_releaseNotesUiState.hasData = aris::update::ParseHarkenSearchReleaseNotes(
         jsonText, g_releaseNotesUiState.releases);
@@ -6486,10 +6483,14 @@ void LoadAppSettings(AppState& state) {
                 if (it != kv.end()) state.columnPresets[i].name = it->second;
                 state.columnPresets[i].showMeter = ParseBool(kv[p + "meter"],   false);
                 state.columnPresets[i].builtIn   = ParseBool(kv[p + "builtIn"], false);
+                const bool hasTrialUseColumn = kv.find(p + "col15") != kv.end();
                 const bool hasKeywordsSlot = kv.find(p + "col14") != kv.end();
                 if (hasKeywordsSlot) {
-                    for (int c = 0; c < kColumnViewPresetFieldCount; ++c)
-                        state.columnPresets[i].col[c] = ParseBool(kv[p + "col" + std::to_string(c)], false);
+                    for (int column = 0; column < kColumnViewPresetFieldCount; ++column) {
+                        const int savedColumn = column + (hasTrialUseColumn && column > 0 ? 1 : 0);
+                        state.columnPresets[i].col[column] =
+                            ParseBool(kv[p + "col" + std::to_string(savedColumn)], false);
+                    }
                 } else {
                     for (int c = 0; c < 5; ++c)
                         state.columnPresets[i].col[c] = ParseBool(kv[p + "col" + std::to_string(c)], false);
@@ -10112,6 +10113,7 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     }
     state.pendingSearchRequestId = id;
     state.asyncSearchInProgress = true;
+    state.lastSearchStartedAt = std::chrono::steady_clock::now();
     // The same follow-up channel carries either facets or a deferred count.
     // Navigation can suppress facets while still deferring the total count.
     const bool expectsFollowUp = req.kind == AsyncSearchKind::Refresh &&
@@ -11714,6 +11716,8 @@ void GuardInfoMetadataContext(AppState& state) {
     }
 }
 
+void StopCleanMissingCountProbe(AppState& state);
+
 static bool SwitchDatabase(AppState& state,
                            const std::string& newDbPathUtf8,
                            bool allowCreate,
@@ -11721,6 +11725,7 @@ static bool SwitchDatabase(AppState& state,
                            int initialWaveformCacheMode,
                            bool overwriteExisting,
                            std::function<void(bool, const std::string&)> afterDeferredStart) {
+    StopCleanMissingCountProbe(state);   // 统计线程必须在连接切换前结束
     if (RequestInfoMetadataLeave(state,[&state,newDbPathUtf8,allowCreate,initialWaveformCacheMode,overwriteExisting,afterDeferredStart=std::move(afterDeferredStart)] {
         std::string error;
         const bool started=SwitchDatabase(state,newDbPathUtf8,allowCreate,&error,initialWaveformCacheMode,overwriteExisting);
@@ -11751,6 +11756,8 @@ static bool SwitchDatabase(AppState& state,
     if (state.isScanning.load()) return failNow(L(Db_SwitchBusyScan));
     if (state.dbSwitchInProgress) return failNow(L(Db_SwitchBusy));
     if (state.folderRemoval.Active()) return failNow(L(Task_RemoveBusy));
+    // 批量改元数据在后台写库：切库会关掉同一个连接，必须先等它结束。
+    if (state.metadataBatch.Active()) return failNow(L(Task_MetadataBusy));
     const auto libraryState = ClassifyDatabaseLibraryPath(effectiveDbPathUtf8);
     if (!allowCreate && !IsDatabaseLibrarySelectable(libraryState)) {
         return failNow(std::string("database path is not available: ") +
@@ -11926,6 +11933,29 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
         }
     });
     return true;
+}
+
+// 清理缺失记录的二次确认：确认框打开前异步统计一次可移除条数并缓存（TASK-20261127-DBF8AD）。
+// 只读探测，不修改数据库；统计结果只用于确认框显示影响范围。
+// 线程必须可 join：切库、关闭弹窗和应用退出前都先取消并等待，避免它在数据库连接关闭后继续读。
+void StopCleanMissingCountProbe(AppState& state) {
+    state.cleanMissingCountCancel.store(true, std::memory_order_release);
+    if (state.cleanMissingCountThread.joinable()) state.cleanMissingCountThread.join();
+    state.cleanMissingCountCancel.store(false, std::memory_order_release);
+    state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
+}
+
+static void BeginCleanMissingCountProbe(AppState& state) {
+    StopCleanMissingCountProbe(state);   // 复用前先收掉上一轮
+    state.cleanMissingCandidateCount.store(-1, std::memory_order_relaxed);
+    state.cleanMissingCountActive.store(true, std::memory_order_relaxed);
+    state.cleanMissingCountThread = std::thread([&state]() {
+        const int count = state.database.countMissingFilesOnDisk(
+            nullptr, &state.cleanMissingCountCancel);
+        if (!state.cleanMissingCountCancel.load(std::memory_order_acquire))
+            state.cleanMissingCandidateCount.store(count, std::memory_order_relaxed);
+        state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
+    });
 }
 
 #if ARIS_PREVIEW_ISOLATION
@@ -14153,7 +14183,7 @@ bool ApplyBatchRuleEdit(AppState& state) {
     const std::string column = aura::metadata::RuleEditColumnName(preview.column);
     std::vector<std::pair<int64_t, MetadataEditPatch>> items;
     std::unordered_map<int64_t, std::string> expected;
-    auto undoOp = std::make_unique<MetadataPatchOp>();
+    auto undoOp = std::make_shared<MetadataPatchOp>();
     undoOp->editKind = MetadataUndoKind::BatchEdit;
     undoOp->targetColumn = column;
     items.reserve(preview.rows.size());
@@ -14173,27 +14203,55 @@ bool ApplyBatchRuleEdit(AppState& state) {
         return false;
     }
 
-    BatchMetadataApplyResult result =
-        state.database.applyMetadataPatchManyGuarded(items, column, expected);
-    if (result.failed == 0 && result.success > 0) {
-        state.undoStack.push(std::move(undoOp));
-        char buffer[256];
-        std::snprintf(buffer, sizeof(buffer), L(Batch_RuleEditAppliedFmt), result.success);
-        state.batchRuleEditMessage = buffer;
-        state.batchRuleEditFailed = false;
-        state.batchRuleEditPreview = {};
-        state.batchRuleEditStale = false;
-        RefreshSearchResults(state, false);
+    BatchMetadataApplyResult result;
+    auto* appState = &state;
+    auto undoHold = undoOp;
+    const auto finish = [appState, undoHold](const BatchMetadataApplyResult& res) {
+        if (res.failed == 0 && res.success > 0) {
+            appState->undoStack.push(
+                std::unique_ptr<UndoOperation>(new MetadataPatchOp(std::move(*undoHold))));
+            char buffer[256];
+            std::snprintf(buffer, sizeof(buffer), L(Batch_RuleEditAppliedFmt), res.success);
+            appState->batchRuleEditMessage = buffer;
+            appState->batchRuleEditFailed = false;
+            appState->batchRuleEditPreview = {};
+            appState->batchRuleEditStale = false;
+            RefreshSearchResults(*appState, false);
+            return;
+        }
+        const std::string reason =
+            res.errors.empty() ? std::string(L(Batch_RuleEditStale)) : res.errors.front();
+        char buffer[512];
+        std::snprintf(buffer, sizeof(buffer), L(Batch_RuleEditFailedFmt), reason.c_str());
+        appState->batchRuleEditMessage = buffer;
+        appState->batchRuleEditFailed = true;
+        appState->batchRuleEditPreview = {};
+        appState->batchRuleEditStale = true;
+    };
+    // 按规则批量改也是批量改元数据：写入走同一套后台会话，浮层因此能看到进度。
+    if (state.StartMetadataBatch(
+            [appState, items = std::move(items), column, expected = std::move(expected)]
+            (AppState::MetadataBatchSink& sink, std::atomic<bool>* cancelFlag) {
+                return appState->database.applyMetadataPatchManyGuarded(
+                    items, column, expected,
+                    [&sink](const MetadataPatchProgress& progress) {
+                        sink(progress.done, progress.total, progress.verifying);
+                    },
+                    cancelFlag);
+            },
+            [finish](const BatchMetadataApplyResult& res, bool crashed) {
+                if (crashed) {
+                    BatchMetadataApplyResult failed = res;
+                    failed.errors.push_back("cancelled by failure");
+                    finish(failed);
+                    return;
+                }
+                finish(res);
+            })) {
         return true;
     }
-    const std::string reason =
-        result.errors.empty() ? std::string(L(Batch_RuleEditStale)) : result.errors.front();
-    char buffer[512];
-    std::snprintf(buffer, sizeof(buffer), L(Batch_RuleEditFailedFmt), reason.c_str());
-    state.batchRuleEditMessage = buffer;
+    state.batchRuleEditMessage = L(Task_MetadataBusy);
     state.batchRuleEditFailed = true;
-    state.batchRuleEditPreview = {};
-    state.batchRuleEditStale = true;
     return false;
 }
 
@@ -14305,6 +14363,89 @@ static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rul
     return L(Batch_RuleEditUnsupportedRule);
 }
 
+// Queue action icons must read as one set: the Lucide glyphs have different ink
+// boxes (the trash is taller than the arrows), so text-line centring leaves them
+// visibly off. Draw each glyph from the font atlas scaled to one ink height and
+// centred on its button, so the three share one size and one line in every state
+// (this is the same helper the batch editor used before it was merged upstream).
+static unsigned int BatchIconCodepoint(const char* utf8) {
+    if (!utf8 || !*utf8) return 0;
+    const unsigned char c0 = static_cast<unsigned char>(utf8[0]);
+    if (c0 < 0x80) return c0;
+    if ((c0 & 0xE0) == 0xC0) return ((c0 & 0x1Fu) << 6) | (utf8[1] & 0x3Fu);
+    if ((c0 & 0xF0) == 0xE0) {
+        return ((c0 & 0x0Fu) << 12) | ((utf8[1] & 0x3Fu) << 6) | (utf8[2] & 0x3Fu);
+    }
+    if ((c0 & 0xF8) == 0xF0) {
+        return ((c0 & 0x07u) << 18) | ((utf8[1] & 0x3Fu) << 12) |
+               ((utf8[2] & 0x3Fu) << 6) | (utf8[3] & 0x3Fu);
+    }
+    return 0;
+}
+
+static void DrawInkCenteredGlyph(ImDrawList* draw, const char* glyphUtf8,
+                                const ImVec2& rectMin, const ImVec2& rectMax,
+                                ImU32 color, float boxHeight) {
+    if (!draw || !glyphUtf8 || !*glyphUtf8) return;
+    ImFontBaked* baked = ImGui::GetFontBaked();
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    if (!baked || !atlas) return;
+    const ImWchar codepoint = static_cast<ImWchar>(BatchIconCodepoint(glyphUtf8));
+    const ImFontGlyph* glyph = baked->FindGlyph(codepoint);
+    if (!glyph || !glyph->Visible) return;
+    const float quadWidth = glyph->X1 - glyph->X0;
+    const float quadHeight = glyph->Y1 - glyph->Y0;
+    if (quadWidth <= 0.0f || quadHeight <= 0.0f) return;
+    // The atlas quad carries padding, and each Lucide icon fills it differently
+    // (arrow-up 0.78, trash-2 1.03 measured on this font). Scaling by that ratio
+    // gives every icon the same ink height on the same centre line.
+    static constexpr float kArrowInkRatio = 0.78f;
+    static constexpr float kTrashInkRatio = 1.03f;
+    const float inkRatio = (codepoint == BatchIconCodepoint(ICON_LC_TRASH))
+        ? kTrashInkRatio : kArrowInkRatio;
+    const float scale = (boxHeight / inkRatio) / quadHeight;
+    const float halfW = quadWidth * scale * 0.5f;
+    const float halfH = quadHeight * scale * 0.5f;
+    // The arrows sit 1px above the quad centre on this font (measured at the
+    // queue's 11.6px ink); the trash is already centred.
+    const float opticalNudge = (codepoint == BatchIconCodepoint(ICON_LC_TRASH))
+        ? 0.0f : (boxHeight / 11.6f);
+    const ImVec2 center((rectMin.x + rectMax.x) * 0.5f,
+                        (rectMin.y + rectMax.y) * 0.5f + opticalNudge);
+    draw->AddImage(atlas->TexRef, ImVec2(center.x - halfW, center.y - halfH),
+                   ImVec2(center.x + halfW, center.y + halfH),
+                   ImVec2(glyph->U0, glyph->V0), ImVec2(glyph->U1, glyph->V1), color);
+}
+
+// Icon button for the rule queue: the shared secondary frame, with the glyph
+// drawn ink-centred so the arrows and the trash share one optical centre.
+static bool BatchQueueIconButton(const char* id, const char* glyph, const char* tooltip,
+                                 bool enabled) {
+    using namespace aura::ui;
+    const ActionButtonStyle::Palette palette = ActionButtonStyle::Make(
+        ThemeColors::current(), ActionButtonStyle::CurrentSurface(),
+        ButtonVariant::Secondary);
+    // Scale the design token with the same composed multiplier the rest of the UI
+    // uses, so the button and its glyph grow with DPI / interface scale instead of
+    // staying a 20px target at 150%.
+    const float side = aris::design::kControlHeightSm * aura::ui::dpi::UiScale();
+    bool clicked = false;
+    if (!enabled) ImGui::BeginDisabled();
+    {
+        ActionButtonStyle::Scope scope(palette);
+        clicked = ImGui::Button(id, ImVec2(side, side));
+    }
+    DrawFocusRing();
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    DrawInkCenteredGlyph(ImGui::GetWindowDrawList(), glyph, min, max,
+                         ImGui::GetColorU32(palette.text), side * 0.58f);
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+    if (!enabled) ImGui::EndDisabled();
+    if (hovered && tooltip && *tooltip) ImGui::SetTooltip("%s", tooltip);
+    return clicked;
+}
+
 template <typename Rule, typename DrawLabel>
 static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLabel drawLabel) {
     const int count = static_cast<int>(rules.size());
@@ -14324,37 +14465,38 @@ static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLab
     }
     ImGui::EndChild();
 
-    const auto action = [](const char* label, bool enabled, bool destructive = false) {
-        ImGui::BeginDisabled(!enabled);
-        const bool pressed = destructive
-            ? aura::ui::ActionButton(label, ImVec2(0, 0), aura::ui::ButtonVariant::Danger)
-            : aura::ui::ActionButton(label);
-        ImGui::EndDisabled();
-        return pressed;
-    };
-    if (action(L(Main_MoveUpBtn), selection > 0)) {
+    // Reorder/remove are icon buttons in a fixed row under the list: their place
+    // never depends on which row is selected. 清空 stays a text action because it
+    // clears the whole queue rather than acting on the selection.
+    if (BatchQueueIconButton("##BatchQueueUp", ICON_LC_ARROW_UP, L(Main_MoveUpBtn),
+                             selection > 0)) {
         std::swap(rules[selection], rules[selection - 1]);
         --selection;
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_MoveDownBtn), selection >= 0 && selection + 1 < count)) {
+    if (BatchQueueIconButton("##BatchQueueDown", ICON_LC_ARROW_DOWN, L(Main_MoveDownBtn),
+                             selection >= 0 && selection + 1 < count)) {
         std::swap(rules[selection], rules[selection + 1]);
         ++selection;
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_RemoveBtn2), selection >= 0, true)) {
+    if (BatchQueueIconButton("##BatchQueueRemove", ICON_LC_TRASH, L(Main_RemoveBtn2),
+                             selection >= 0)) {
         rules.erase(rules.begin() + selection);
         selection = rules.empty() ? -1 : std::min(selection, static_cast<int>(rules.size()) - 1);
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_ClearQueueBtn), !rules.empty(), true)) {
+    ImGui::BeginDisabled(rules.empty());
+    if (aura::ui::ActionButton(L(Main_ClearQueueBtn), ImVec2(0, 0),
+                               aura::ui::ButtonVariant::Danger)) {
         rules.clear();
         selection = -1;
         changed = true;
     }
+    ImGui::EndDisabled();
     return changed;
 }
 
@@ -19444,6 +19586,15 @@ static void BeginInfoMetadataEdit(AppState& state, const AudioRecord& record) {
     state.metadataEditMode=true;
 }
 
+// 离开 Info 编辑时的收尾：保存成功和「不保存」走同一段。
+static void FinishInfoMetadataLeave(AppState& state) {
+    state.metadataEditMode=false; state.metadataBatchMode=false; state.metadataBatchIds.clear();
+    state.infoEditRecords.clear(); state.infoEditError.clear();
+    auto after=std::move(state.infoEditAfterLeave); state.infoEditAfterLeave={};
+    if(after) after();
+}
+
+// 返回 true 表示已经把写入交给后台会话；false 表示同步校验没过。
 static bool SaveInfoMetadataDraft(AppState& state) {
     state.infoEditError.clear();
     if (state.database.getMainDbPath()!=state.infoEditDatabasePath || state.infoEditRecords.empty()) return false;
@@ -19456,7 +19607,7 @@ static bool SaveInfoMetadataDraft(AppState& state) {
     if(desc) basePatch.setDescription(values.description);
     if(keys) basePatch.setKeywords(values.keywords);
     if(cat) basePatch.setCategory(values.category);
-    auto undo=std::make_unique<MetadataPatchOp>();
+    auto undo=std::make_shared<MetadataPatchOp>();
     undo->editKind = state.metadataBatchMode ? MetadataUndoKind::BatchEdit : MetadataUndoKind::Edit;
     if (basePatch.fields.size() == 1) undo->targetColumn = basePatch.fields.begin()->first;
     else if (basePatch.fields.empty() && harkenChanged) undo->targetColumn = "harken_meta";
@@ -19495,44 +19646,81 @@ static bool SaveInfoMetadataDraft(AppState& state) {
         undo->entries.push_back(std::move(entry)); ids.push_back(original.id);
         perFile.emplace_back(original.id, std::move(filePatch));
     }
-    const BatchMetadataApplyResult result = harkenChanged
-        ? state.database.applyMetadataPatchMany(perFile)
-        : state.database.applyMetadataPatchBatch(ids,basePatch);
-    if(result.failed || result.success!=(int)ids.size()) return false;
-    state.undoStack.push(std::move(undo));
-    state.database.invalidateFacetQueryCache();
-    g_forceMetaCacheInvalidate=true;
-    RefreshSearchResults(state,false);
+    if (ids.empty()) return false;
+    auto* appState = &state;
+    // 多选时这条就是批量改元数据；写库搬到后台，提示框等完成回调再解。
+    // perFile 与 ids/basePatch 二选一，与上面的 harkenChanged 分支一致。
+    const bool perFilePatch = harkenChanged;
+    if (!state.StartMetadataBatch(
+            [appState, idsToApply = std::move(ids), appliedPatch = basePatch,
+             perFileItems = std::move(perFile), perFilePatch]
+            (AppState::MetadataBatchSink& sink, std::atomic<bool>* cancelFlag) {
+                const auto report = [&sink](const MetadataPatchProgress& progress) {
+                    sink(progress.done, progress.total, progress.verifying);
+                };
+                if (perFilePatch) {
+                    return appState->database.applyMetadataPatchMany(
+                        perFileItems, report, cancelFlag);
+                }
+                return appState->database.applyMetadataPatchBatch(
+                    idsToApply, appliedPatch, report, cancelFlag);
+            },
+            [appState, undo](const BatchMetadataApplyResult& res, bool crashed) {
+                if (crashed || res.cancelled || res.failed != 0 || res.success != res.total) {
+                    appState->infoEditError = res.errors.empty()
+                        ? std::string(L(Info_SaveFailedKeepEditing)) : res.errors.front();
+                    return;
+                }
+                appState->undoStack.push(std::unique_ptr<UndoOperation>(
+                    new MetadataPatchOp(std::move(*undo))));
+                appState->database.invalidateFacetQueryCache();
+                g_forceMetaCacheInvalidate=true;
+                RefreshSearchResults(*appState,false);
+                if (appState->infoEditSession.Resolve(true, true)) FinishInfoMetadataLeave(*appState);
+            })) {
+        state.infoEditError = L(Task_MetadataBusy);
+        return false;
+    }
     return true;
 }
 
 void RenderInfoMetadataLeavePrompt(AppState& state) {
-    if (!state.infoEditSession.awaitingChoice) return;
     const char* title=L(Info_SaveBeforeLeaving);
-    if (!ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
+    // 后台保存完成时状态已经解了，这一帧只负责把弹窗收掉。
+    if (!state.infoEditSession.awaitingChoice && !ImGui::IsPopupOpen(title)) return;
+    if (state.infoEditSession.awaitingChoice && !ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
     bool resolved=false;
     if (aura::ui::BeginAlertDialog(title,title,ImGuiWindowFlags_AlwaysAutoResize,false)) {
+        if (!state.infoEditSession.awaitingChoice) {
+            ImGui::CloseCurrentPopup();
+        } else {
         ImGui::TextUnformatted(L(Info_SaveBeforeLeavingBody));
         if (!state.infoEditError.empty()) ImGui::TextWrapped("%s",state.infoEditError.c_str());
+        const bool saving = state.metadataBatch.Active();
+        if (saving) {
+            const auto live = state.metadataBatch.Snapshot();
+            ImGui::TextDisabled("%s  %d / %d", L(Task_MetadataBatch), live.done, live.total);
+        }
+        if (saving) ImGui::BeginDisabled();
         const bool yes=aura::ui::ActionButton(L(Info_SaveYes),ImVec2(140,0), aura::ui::ButtonVariant::PrimarySearch);
         ThemeInspector::RegisterLastItem("info.saveYes",L(Info_SaveYes),"src/main.cpp");
         ImGui::SameLine();
         const bool no=aura::ui::ActionButton(L(Info_SaveNo),ImVec2(140,0), aura::ui::ButtonVariant::Quiet);
         ThemeInspector::RegisterLastItem("info.saveNo",L(Info_SaveNo),"src/main.cpp");
-        if (yes || no) {
-            const bool saved=yes && SaveInfoMetadataDraft(state);
-            resolved=state.infoEditSession.Resolve(yes,saved);
-            if(resolved) ImGui::CloseCurrentPopup();
-            else if (state.infoEditError.empty()) state.infoEditError=L(Info_SaveFailedKeepEditing);
+        if (saving) ImGui::EndDisabled();
+        if (!saving && (yes || no)) {
+            if (!yes) {
+                resolved=state.infoEditSession.Resolve(false,true);
+                if(resolved) ImGui::CloseCurrentPopup();
+            } else if (!SaveInfoMetadataDraft(state)) {
+                if (state.infoEditError.empty()) state.infoEditError=L(Info_SaveFailedKeepEditing);
+            }
+            // 保存已交给后台会话：结果回来时由完成回调 Resolve，这里不先解。
+        }
         }
         aura::ui::EndAlertDialog();
     }
-    if (resolved) {
-        state.metadataEditMode=false; state.metadataBatchMode=false; state.metadataBatchIds.clear();
-        state.infoEditRecords.clear(); state.infoEditError.clear();
-        auto after=std::move(state.infoEditAfterLeave); state.infoEditAfterLeave={};
-        if(after) after();
-    }
+    if (resolved) FinishInfoMetadataLeave(state);
 }
 
 void RenderFileInfoPanelTabContents(
@@ -31634,7 +31822,7 @@ static void DrawScanSimilarityDialogs(AppState& state) {
     ImGui::PopStyleVar(2); ImGui::PopStyleColor(3);
 }
 
-enum class LibraryTaskKind { Removal, Scan, Similarity, Waveform, Cover, Backfill, Update, Export, Wwise };
+enum class LibraryTaskKind { Removal, Scan, Similarity, Waveform, Cover, Backfill, Update, Export, Wwise, Metadata };
 
 struct LibraryTaskRow {
     LibraryTaskKind kind;
@@ -31839,6 +32027,52 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
         }
     }
 
+    // 批量改元数据：后台会话执行，这里只读进度快照。
+    // 起止边界由 StartMetadataBatch / PumpMetadataBatch 记，不靠这里是否恰好看到运行中。
+    {
+        const auto batch = state.metadataBatch.Snapshot();
+        if (batch.active) {
+            std::string detail;
+            float fraction = -1.0f;
+            if (batch.verifying) {
+                // 预检阶段没有可信百分比：走等待条，只说清在核对哪一条。
+                char verifying[96];
+                std::snprintf(verifying, sizeof(verifying), L(Task_MetadataPreparingFmt),
+                              batch.done, std::max(batch.total, batch.done));
+                detail = verifying;
+            } else if (batch.total > 0) {
+                detail = std::to_string(batch.done) + " / " + std::to_string(batch.total);
+                fraction = std::clamp(static_cast<float>(batch.done) /
+                                      static_cast<float>(batch.total), 0.0f, 1.0f);
+            } else {
+                detail = std::to_string(batch.done);
+            }
+            if (batch.cancelRequested) detail = std::string(L(Task_MetadataCancelRequested)) + "  " + detail;
+            rows.push_back({LibraryTaskKind::Metadata, Phase::Running, L(Task_MetadataBatch),
+                            std::move(detail), fraction});
+        } else {
+            // 失败一直留着等人读；成功和取消 3 秒淡出。
+            const bool keptFailure = state.metadataTaskLastPhase == Phase::Failed;
+            if (!state.metadataTaskDismissed && state.metadataTaskDoneAt > 0.0 &&
+                (keptFailure || now - state.metadataTaskDoneAt < 3.0)) {
+                std::string detail;
+                const Phase last = state.metadataTaskLastPhase;
+                if (last == Phase::Succeeded) {
+                    char applied[96];
+                    std::snprintf(applied, sizeof(applied), L(Task_MetadataAppliedFmt),
+                                  state.metadataTaskAppliedCount);
+                    detail = applied;
+                } else if (last == Phase::Stopped) {
+                    detail = L(Task_MetadataCancelled);
+                } else {
+                    detail = L(Task_Failed);
+                }
+                rows.push_back({LibraryTaskKind::Metadata, last, L(Task_MetadataBatch),
+                                std::move(detail), -1.0f});
+            }
+        }
+    }
+
     // 单通道导出：聚合进行中作业的写样本进度。
     {
         uint64_t exportDone = 0;
@@ -31992,12 +32226,15 @@ static void DrawLibraryTaskToasts(AppState& state, const std::vector<LibraryTask
             ImGui::PushID(static_cast<int>(row.kind));
             const bool running = row.phase == Phase::Running;
             const bool failed = row.phase == Phase::Failed;
+            // 批量改元数据跑着时，× 就是这个任务的停止按钮；其他行保持原样。
+            const bool stoppable = running && row.kind == LibraryTaskKind::Metadata;
+            const bool closable = failed || stoppable;
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             const float rowWidth = ImGui::GetContentRegionAvail().x;
             auto* draw = ImGui::GetWindowDrawList();
 
-            // 标题行：标题 + 右侧状态（失败时可点 ×）
-            const float textWidth = rowWidth - (failed ? 18.0f : 0.0f);
+            // 标题行：标题 + 右侧状态（失败可收起，元数据运行中可停止）
+            const float textWidth = rowWidth - (closable ? 18.0f : 0.0f);
             draw->PushClipRect(ImVec2(origin.x, origin.y),
                                ImVec2(std::max(origin.x, origin.x + textWidth), origin.y + 20.0f), true);
             draw->AddText(origin, ImGui::GetColorU32(ImGuiCol_Text), row.title);
@@ -32011,16 +32248,19 @@ static void DrawLibraryTaskToasts(AppState& state, const std::vector<LibraryTask
             // 失败行的 × 与整行按钮不能叠在一起：ImGui 里同一块矩形只能有一个 item
             // 拿到 hover，谁先谁后都会让提示文案互相覆盖，点击也会跟着飘。
             // 所以 × 先提交，整行按钮在失败行缩短 18px，两边矩形不重叠。
-            if (failed) {
+            if (closable) {
                 ImGui::SetCursorScreenPos(ImVec2(origin.x + rowWidth - 16.0f, origin.y + 2.0f));
                 if (ImGui::InvisibleButton("##close", ImVec2(16.0f, 16.0f))) {
-                    if (row.kind == LibraryTaskKind::Scan) state.scanTaskNotice.Dismiss();
+                    if (stoppable) state.RequestMetadataBatchCancel();
+                    else if (row.kind == LibraryTaskKind::Scan) state.scanTaskNotice.Dismiss();
                     else if (row.kind == LibraryTaskKind::Similarity) state.manualSimilarityNotice.Dismiss();
                     else if (row.kind == LibraryTaskKind::Update) state.updateTaskDismissed = true;
                     else if (row.kind == LibraryTaskKind::Wwise) state.wwiseTaskDismissed = true;
+                    else if (row.kind == LibraryTaskKind::Metadata) state.metadataTaskDismissed = true;
                     else state.folderRemovalNotice.Dismiss();
                 }
-                if (ImGui::IsItemHovered()) HarkenSearch::SetTooltipUngated("%s", L(Task_Dismiss));
+                if (ImGui::IsItemHovered())
+                    HarkenSearch::SetTooltipUngated("%s", stoppable ? L(Task_MetadataStop) : L(Task_Dismiss));
                 const ImVec2 closeMin = ImGui::GetItemRectMin();
                 const ImVec2 closeMax = ImGui::GetItemRectMax();
                 const ImU32 color = ImGui::GetColorU32(ImGuiCol_TextDisabled);
@@ -32031,9 +32271,9 @@ static void DrawLibraryTaskToasts(AppState& state, const std::vector<LibraryTask
             }
 
             ImGui::SetCursorScreenPos(origin);
-            ImGui::InvisibleButton("##row", ImVec2(failed ? rowWidth - 18.0f : rowWidth, 20.0f));
+            ImGui::InvisibleButton("##row", ImVec2(closable ? rowWidth - 18.0f : rowWidth, 20.0f));
             if (ImGui::IsItemHovered()) HarkenSearch::SetTooltipUngated("%s  ·  %s", row.title, row.detail.c_str());
-            if (ImGui::IsItemClicked() && !failed) {
+            if (ImGui::IsItemClicked() && !closable) {
                 if (row.kind == LibraryTaskKind::Scan) state.showScanDialog = true;
                 else if (row.kind == LibraryTaskKind::Similarity) state.showScanSimilarityDialog = true;
             }
@@ -32067,7 +32307,8 @@ static void DrawLibraryTaskToasts(AppState& state, const std::vector<LibraryTask
                 row.kind == LibraryTaskKind::Cover ? "task.toast.cover" :
                 row.kind == LibraryTaskKind::Update ? "task.toast.update" :
                 row.kind == LibraryTaskKind::Export ? "task.toast.export" :
-                row.kind == LibraryTaskKind::Wwise ? "task.toast.wwise" : "task.toast.backfill");
+                row.kind == LibraryTaskKind::Wwise ? "task.toast.wwise" :
+                row.kind == LibraryTaskKind::Metadata ? "task.toast.metadata" : "task.toast.backfill");
             ImGui::PopID();
         }
     }
@@ -32159,8 +32400,44 @@ static std::string ExternalAiSettingsDirectory() {
 
 // External AI write bridge: keep one local pipe per authorized library and run
 // queued Playlist writes here, on the thread that owns the database.
-static void PumpExternalAiWriteBridge(AppState& state) {
-    static int frameSkip = 0;
+bool AppState::StartMetadataBatch(MetadataBatchWork work, std::function<void(const BatchMetadataApplyResult&, bool)> done) {
+    if (metadataBatch.Active()) return false;
+    if (!metadataBatch.Start(std::move(work))) return false;
+    metadataBatchDone = std::move(done);
+    metadataBatchMessage.clear();
+    metadataBatchMessageFailed = false;
+    metadataTaskDismissed = false;
+    // 起点在这里记：停靠面板在浮层行构建之后才提交任务，靠绘制时恰好看运行中会漏报。
+    metadataTaskDoneAt = 0.0;
+    return true;
+}
+
+void AppState::PumpMetadataBatch() {
+    if (!metadataBatch.Active()) return;
+    auto result = metadataBatch.Poll();
+    if (!result) return;
+    using Phase = HarkenSearch::LibraryTaskPhase;
+    const bool crashed = metadataBatch.Failed();
+    if (crashed || result->failed != 0 || (!result->cancelled && result->success == 0)) {
+        metadataTaskLastPhase = Phase::Failed;
+    } else if (result->cancelled) {
+        metadataTaskLastPhase = Phase::Stopped;
+    } else {
+        metadataTaskLastPhase = Phase::Succeeded;
+        metadataTaskAppliedCount = result->success;
+    }
+    // 终点也在这里记：即使整批在一帧内跑完，终态行仍然会出现。
+    metadataTaskDoneAt = ImGui::GetTime();
+    auto done = std::move(metadataBatchDone);
+    metadataBatchDone = {};
+    if (done) done(*result, crashed);
+}
+
+void AppState::RequestMetadataBatchCancel() {
+    if (metadataBatch.Active()) metadataBatch.RequestCancel();
+}
+
+static void PumpExternalAiWriteBridge(AppState& state) {    static int frameSkip = 0;
     if (++frameSkip % 60 == 0) {
         const std::string library = state.currentDbPathUtf8;
         if (library.empty()) {
@@ -32203,6 +32480,8 @@ static std::string RenderUndoMenuLabel(LStr emptyLabel, LStr actionFormat, std::
 
 void RenderUI(AppState& state) {
     PumpExternalAiWriteBridge(state);
+    // 批量改元数据是后台会话：每帧开头取一次结果，回填必须发生在界面线程。
+    state.PumpMetadataBatch();
     if (state.pendingReverseRestore && state.settings.transportEffectVisibility.reverse &&
         state.audioEngine.isLoaded()) {
         state.pendingReverseRestore = false;
@@ -35578,6 +35857,28 @@ void RenderUI(AppState& state) {
         aura::ui::EndAlertDialog();
     }
 
+    // 完全重建波形缓存：二次确认（入口留在文件菜单原位）
+    if (state.showWaveformRebuildConfirm) {
+        ImGui::OpenPopup(L(Main_RebuildWaveCacheConfirm));
+        state.showWaveformRebuildConfirm = false;
+    }
+    if (aura::ui::BeginAlertDialog(L(Main_RebuildWaveCacheConfirm), L(Main_RebuildWaveCacheConfirm))) {
+        { ReadingTextScope _readingPopup;  // dialog body is a reading surface
+        ImGui::TextWrapped(L(Main_RebuildWaveCacheConfirmDetail));
+        ImGui::Spacing();
+        if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
+            ImGui::CloseCurrentPopup();
+            state.audioEngine.stop();
+            StartFullWaveformRebuild(state);
+        }
+        ImGui::SameLine();
+        if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
+            ImGui::CloseCurrentPopup();
+        }
+        }
+        aura::ui::EndAlertDialog();
+    }
+
     // ⚙️ 资产库管理中心
 
     if (state.showDbManagerDialog) {
@@ -35705,7 +36006,13 @@ void RenderUI(AppState& state) {
                 state.database.isOpen() && !state.isScanning.load() && state.database.getFileCount() > 0;
             ImGui::BeginDisabled(!canPurgeMissingSelection);
             if (aura::ui::ActionButton(L(Main_CleanMissingRecords), ImVec2(-1, 35), aura::ui::ButtonVariant::Danger)) {
-                StartGlobalMissingRecordsCleanup(state);
+                // 不可撤销的全库清理不再点即执行：先统计影响条数，再弹二次确认。
+                if (state.settings.suppressConfirmDialogs) {
+                    StartGlobalMissingRecordsCleanup(state);
+                } else {
+                    state.showCleanMissingConfirmDialog = true;
+                    BeginCleanMissingCountProbe(state);
+                }
             }
             ImGui::EndDisabled();
             if (!canPurgeMissingSelection && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -35778,6 +36085,36 @@ void RenderUI(AppState& state) {
             }
             ImGui::SameLine();
             if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) { state.dbDestroyErrorMsg.clear(); ImGui::CloseCurrentPopup(); }
+            }
+            aura::ui::EndAlertDialog();
+        }
+
+        // 清理全库缺失记录：二次确认（与删除库确认同一嵌套位置与 alert 样式）
+        if (state.showCleanMissingConfirmDialog) {
+            ImGui::OpenPopup(L(Misc_CleanGlobalMissingConfirmTitle));
+            state.showCleanMissingConfirmDialog = false;
+        }
+        if (aura::ui::BeginAlertDialog(L(Misc_CleanGlobalMissingConfirmTitle), L(Misc_CleanGlobalMissingConfirmTitle))) {
+            { ReadingTextScope _readingPopup;  // dialog body is a reading surface
+            const int candidateCount = state.cleanMissingCandidateCount.load(std::memory_order_relaxed);
+            if (candidateCount >= 0) {
+                ImGui::TextWrapped(L(Misc_CleanGlobalMissingConfirmFmt), candidateCount);
+            } else {
+                ImGui::TextUnformatted(L(Misc_CleanGlobalMissingCounting));
+            }
+            ImGui::Spacing();
+            ImGui::BeginDisabled(candidateCount < 0);
+            if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+                StartGlobalMissingRecordsCleanup(state);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+            }
             }
             aura::ui::EndAlertDialog();
         }
@@ -36597,6 +36934,9 @@ void RenderUI(AppState& state) {
                 sMeRating = 0;
                 sMeNav = 0;
                 sMeSaveMsg.clear();
+                // 上一次关了弹窗才完成的后台写入不能把重新打开的弹窗直接关掉。
+                state.metadataEditDialogCloseRequested = false;
+                ++state.metadataEditDialogGeneration;
 
                 if (!state.metadataBatchMode && state.metadataEditFileId > 0) {
                     for (const auto& r : state.searchResults) {
@@ -36629,6 +36969,14 @@ void RenderUI(AppState& state) {
                         break;
                     }
                 }
+            }
+
+            if (state.metadataEditDialogCloseRequested) {
+                state.metadataEditDialogCloseRequested = false;
+                state.metadataEditMode = false;
+                state.metadataBatchMode = false;
+                state.metadataBatchIds.clear();
+                ImGui::CloseCurrentPopup();
             }
 
             // Caption bar carries the title; the body only adds the batch count.
@@ -36701,13 +37049,20 @@ void RenderUI(AppState& state) {
             ImGui::EndChild();
 
             // Bottom bar: save result + buttons
-            if (!sMeSaveMsg.empty()) {
+            if (state.metadataBatch.Active()) {
+                const auto live = state.metadataBatch.Snapshot();
+                ImGui::TextDisabled("%s  %d / %d", L(Task_MetadataBatch), live.done, live.total);
+                ImGui::SameLine();
+            } else if (!sMeSaveMsg.empty()) {
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1.0f), "%s", sMeSaveMsg.c_str());
                 ImGui::SameLine();
             }
 
             const float meBtnW = 100.0f;
             ImGui::SetCursorPosX(ImGui::GetWindowWidth() - meBtnW * 2 - 24);
+            // 写入在后台跑：同一时刻只允许一批，按钮置灰避免重入。
+            const bool meBusy = state.metadataBatch.Active();
+            if (meBusy) ImGui::BeginDisabled();
             if (aura::ui::ActionButton(L(Main_SaveMeBtn), ImVec2(meBtnW, 0), aura::ui::ButtonVariant::PrimarySearch)) {
                 // Collect all field defs
                 const MetaEditField* allGroups[] = { kBasicFields, kLibraryFields, kMusicFields, kBWFFields };
@@ -36722,9 +37077,9 @@ void RenderUI(AppState& state) {
                 if (!state.metadataBatchMode || sMeRating > 0)
                     patch.setRating(sMeRating);
 
-                int svOk = 0, svSkip = 0, svFail = 0;
+                int svSkip = 0, svFail = 0;
                 if (!patch.isEmpty()) {
-                    auto undoOp = std::make_unique<MetadataPatchOp>();
+                    auto undoOp = std::make_shared<MetadataPatchOp>();
                     undoOp->editKind = state.metadataBatchMode ? MetadataUndoKind::BatchEdit : MetadataUndoKind::Edit;
                     if (patch.fields.size() == 1) undoOp->targetColumn = patch.fields.begin()->first;
 
@@ -36757,33 +37112,69 @@ void RenderUI(AppState& state) {
 
                             applyIds.push_back(fid);
                         }
-                    if (!applyIds.empty()) {
-                        BatchMetadataApplyResult res = state.database.applyMetadataPatchBatch(applyIds, patch);
-                        if (res.failed == 0) {
-                            svOk = res.success;
-                        } else {
-                            svOk = 0;
-                            svFail += (int)applyIds.size();
-                            undoOp->entries.clear();
-                        }
-                    }
-                    if (svOk > 0) {
-                        state.undoStack.push(std::move(undoOp));
-                        state.database.invalidateFacetQueryCache();
-                        RefreshSearchResults(state, false);
+                    // 写入本人就在后台跑：逐条走数据库不变，只是不再堵界面。
+                    auto* appState = &state;
+                    auto* saveMsg = &sMeSaveMsg;
+                    const int dialogGeneration = state.metadataEditDialogGeneration;
+                    const int skipped = svFail;
+                    if (!applyIds.empty() &&
+                        appState->StartMetadataBatch(
+                            [appState, idsToApply = std::move(applyIds), appliedPatch = patch]
+                            (AppState::MetadataBatchSink& sink, std::atomic<bool>* cancelFlag) {
+                                return appState->database.applyMetadataPatchBatch(
+                                    idsToApply, appliedPatch,
+                                    [&sink](const MetadataPatchProgress& progress) {
+                                        sink(progress.done, progress.total, progress.verifying);
+                                    },
+                                    cancelFlag);
+                            },
+                            [appState, undoOp, skipped, saveMsg, dialogGeneration]
+                            (const BatchMetadataApplyResult& res, bool crashed) {
+                                char resultMsg[160];
+                                if (crashed) {
+                                    *saveMsg = L(Task_Failed);
+                                    return;
+                                }
+                                if (res.cancelled) {
+                                    *saveMsg = L(Task_MetadataCancelled);
+                                    return;
+                                }
+                                const bool wholeBatchOk = res.failed == 0;
+                                if (wholeBatchOk && res.success > 0) {
+                                    appState->undoStack.push(std::unique_ptr<UndoOperation>(
+                                        new MetadataPatchOp(std::move(*undoOp))));
+                                    appState->database.invalidateFacetQueryCache();
+                                    RefreshSearchResults(*appState, false);
+                                }
+                                // 一批不落一半：有失败就是整批回滚，失败数按整批算。
+                                const int ok = wholeBatchOk ? res.success : 0;
+                                const int fail = wholeBatchOk ? skipped : skipped + res.total;
+                                std::snprintf(resultMsg, sizeof(resultMsg), L(MetaEdit_SaveResult), ok, 0, fail);
+                                *saveMsg = resultMsg;
+                                // 只关发起保存的那一次弹窗：期间用户可能又开了一条新草稿。
+                                if (fail == 0 &&
+                                    appState->metadataEditDialogGeneration == dialogGeneration)
+                                    appState->metadataEditDialogCloseRequested = true;
+                            })) {
+                        sMeSaveMsg.clear();
+                    } else if (!applyIds.empty()) {
+                        sMeSaveMsg = L(Task_MetadataBusy);
+                        svFail = skipped;
                     }
                 }
-                char resultMsg[128];
-                snprintf(resultMsg, sizeof(resultMsg), L(MetaEdit_SaveResult), svOk, svSkip, svFail);
-                sMeSaveMsg = resultMsg;
-
-                if (svFail == 0) {
+                if (patch.isEmpty()) {
+                    char resultMsg[160];
+                    std::snprintf(resultMsg, sizeof(resultMsg), L(MetaEdit_SaveResult), 0, svSkip, 0);
+                    sMeSaveMsg = resultMsg;
+                }
+                if (svFail == 0 && !state.metadataBatch.Active() && !sMeSaveMsg.empty()) {
                     state.metadataEditMode = false;
                     state.metadataBatchMode = false;
                     state.metadataBatchIds.clear();
                     ImGui::CloseCurrentPopup();
                 }
             }
+            if (meBusy) ImGui::EndDisabled();
             ImGui::SameLine();
             if (aura::ui::ActionButton(L(Main_MeCancelBtn), ImVec2(meBtnW, 0), aura::ui::ButtonVariant::Quiet)) {
                 state.metadataEditMode = false;
@@ -37388,15 +37779,8 @@ void RenderUI(AppState& state) {
                 state.scanDialogAutoStart = false;
                 state.showScanDialog = true;
             }
-            const bool canCleanMissingDb = state.database.isOpen() && !state.isScanning.load() && state.database.getFileCount() > 0;
-            ImGui::BeginDisabled(!canCleanMissingDb);
-            if (ImGui::MenuItem(L(Misc_CleanGlobalMissing))) {
-                StartGlobalMissingRecordsCleanup(state);
-            }
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !canCleanMissingDb) {
-                HarkenSearch::SetTooltip(L(Main_NonEmptyDbRequiredTip));
-            }
+            // 清理全库缺失记录已归位到素材库管理器维护区（同一动作只保留一个入口）。
+            // 波形重建两个入口按用户 2026-11-28 口径留在本菜单。见 TASK-20261127-DBF8AD。
 
             ImGui::Separator();
 
@@ -37406,7 +37790,6 @@ void RenderUI(AppState& state) {
                 const bool canRebuildCurrent = canRebuild &&
                     state.audioEngine.isLoaded() &&
                     !state.audioEngine.getLoadedFilePath().empty();
-
                 ImGui::BeginDisabled(!canRebuildCurrent);
                 if (ImGui::MenuItem(L(Misc_RebuildCurrentWave))) {
                     RebuildCurrentFileMainWaveform(state);
@@ -37422,13 +37805,19 @@ void RenderUI(AppState& state) {
                 }
 
                 ImGui::BeginDisabled(!canRebuild || state.waveformRebuildActive);
+                // 补齐缺失：增量补齐、已有条目不变，保持一键执行。
                 if (ImGui::MenuItem(L(Main_MenuFillMissingWave))) {
                     state.audioEngine.stop();
                     StartIncrementalWaveformRebuild(state);
                 }
+                // 完全重建会覆盖已有波形，先问一句（入口仍留在文件菜单原位）。
                 if (ImGui::MenuItem(L(Main_MenuRebuildAllWave))) {
-                    state.audioEngine.stop();
-                    StartFullWaveformRebuild(state);
+                    if (state.settings.suppressConfirmDialogs) {
+                        state.audioEngine.stop();
+                        StartFullWaveformRebuild(state);
+                    } else {
+                        state.showWaveformRebuildConfirm = true;
+                    }
                 }
                 ImGui::EndDisabled();
                 if (state.waveformRebuildActive) {
@@ -41224,6 +41613,11 @@ void RenderUI(AppState& state) {
         const auto& resultsTheme = ThemeColors::current();
         const ThemeModuleColors resultsModules = ResolveThemeModuleColors(resultsTheme);
         const auto& results = resultsModules.results;
+#if ARIS_PREVIEW_ISOLATION
+        state.qaRegions.resultsFeedbackFrame = -1;
+        state.qaRegions.resultsFeedbackEmptyVisible = false;
+        state.qaRegions.resultsFeedbackSearchingVisible = false;
+#endif
         ImGui::PushStyleColor(ImGuiCol_Tab, results.tabBackground);
         ImGui::PushStyleColor(ImGuiCol_TabHovered, results.tabHover);
         ImGui::PushStyleColor(ImGuiCol_TabActive, results.tabActive);
@@ -42703,6 +43097,7 @@ void RenderUI(AppState& state) {
             state.viewMode == ViewMode::Playlist ||
             state.viewMode == ViewMode::PlaylistLibrary;
         const bool showDatabaseOnlyFilterChips = state.viewMode == ViewMode::Database;
+        int activeResultFilterCount = 0;
         if (showSearchQueryChips) {
             enum class FilterChipType {
                 Keyword,
@@ -42899,6 +43294,23 @@ void RenderUI(AppState& state) {
             // Check key filter
             if (state.keyFilterBuffer[0] != '\0') {
                 activeFilters.push_back({FilterChipType::Key, std::string(u8"调性: ") + state.keyFilterBuffer});
+            }
+
+            // Count structural filters for the zero-result explanation. The
+            // search keywords are already named in the main empty-state line,
+            // so they are not repeated as "filters".
+            activeResultFilterCount = 0;
+            for (const auto& filter : activeFilters) {
+                switch (filter.type) {
+                    case FilterChipType::Keyword:
+                    case FilterChipType::ExcludeKeyword:
+                    case FilterChipType::FieldKeyword:
+                    case FilterChipType::ExcludeField:
+                        break;
+                    default:
+                        ++activeResultFilterCount;
+                        break;
+                }
             }
 
             }
@@ -43204,6 +43616,190 @@ void RenderUI(AppState& state) {
             }
         }
 
+        // TASK-20261127-009E81: the result pane now explains two silent states
+        // without adding a reserved panel or touching the transport strip.
+        // Both surfaces are transparent overlays inside the existing table
+        // body, so they cannot change row height, scroll extent or layout.
+        auto DrawResultsFeedbackOverlay = [&](const ImRect& bodyRect) {
+#if ARIS_PREVIEW_ISOLATION
+            state.qaRegions.resultsFeedbackFrame = -1;
+            state.qaRegions.resultsFeedbackEmptyVisible = false;
+            state.qaRegions.resultsFeedbackSearchingVisible = false;
+#endif
+            if (state.viewMode == ViewMode::Browser || !state.database.isOpen() ||
+                state.startupNeedsDatabaseSetup || state.dbSwitchAwaitingResults ||
+                bodyRect.GetWidth() < 80.0f || bodyRect.GetHeight() < 60.0f) {
+                return;
+            }
+
+            // This surface lives inside the reading-sized results list, so it
+            // follows the list font instead of the smaller chrome face.
+            struct ResultsFeedbackFontScope {
+                ImFont* font = GetUIListFont();
+                ResultsFeedbackFontScope() { if (font) ImGui::PushFont(font); }
+                ~ResultsFeedbackFontScope() { if (font) ImGui::PopFont(); }
+            } feedbackFontScope;
+
+            const auto searchElapsed = std::max(0.0, std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - state.lastSearchStartedAt).count());
+            // Do not query the database count every frame. During a scan the
+            // two-second getFileCount cache is invalidated by every batch; a
+            // short UI-side throttle keeps the count out of the frame path.
+            static std::string s_feedbackCountDbPath;
+            static int64_t s_feedbackLibraryCount = -1;
+            static double s_feedbackLibraryCountCheckedAt = -1.0;
+            const double now = ImGui::GetTime();
+            if (s_feedbackCountDbPath != state.currentDbPathUtf8 ||
+                s_feedbackLibraryCountCheckedAt < 0.0 ||
+                now - s_feedbackLibraryCountCheckedAt >= 2.0) {
+                s_feedbackCountDbPath = state.currentDbPathUtf8;
+                s_feedbackLibraryCount = state.database.getFileCount();
+                s_feedbackLibraryCountCheckedAt = now;
+            }
+            const bool emptyLibrary = s_feedbackLibraryCount <= 0;
+            constexpr double kSearchFeedbackDelaySeconds = 0.4;
+            const bool searching =
+                !emptyLibrary && state.asyncSearchInProgress &&
+                searchElapsed >= kSearchFeedbackDelaySeconds;
+            const bool noResults =
+                state.viewMode == ViewMode::Database &&
+                !emptyLibrary &&
+                !state.asyncSearchInProgress &&
+                !state.loadingMore &&
+                state.searchResults.empty() &&
+                state.searchBuffer[0] != '\0' &&
+                state.filterQueryState != FilterQueryState::Debouncing &&
+                state.filterQueryState != FilterQueryState::Error;
+
+            const ImVec2 bodyPos = bodyRect.Min;
+            const ImVec2 bodySize(bodyRect.GetWidth(), bodyRect.GetHeight());
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+#if ARIS_PREVIEW_ISOLATION
+            const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+#endif
+
+            if (searching) {
+                char status[256] = {};
+                snprintf(status, sizeof(status), L(Results_SearchingFmt), searchElapsed);
+                const ImVec2 textSize = ImGui::CalcTextSize(status);
+                const ImVec2 overlaySize((std::max)(120.0f, textSize.x + 24.0f),
+                                         textSize.y + 12.0f);
+                const ImVec2 overlayPos(
+                    bodyPos.x + (bodySize.x - overlaySize.x) * 0.5f,
+                    bodyPos.y + workspacePx(26.0f));
+                drawList->AddRectFilled(
+                    overlayPos,
+                    ImVec2(overlayPos.x + overlaySize.x, overlayPos.y + overlaySize.y),
+                    ImGui::GetColorU32(uiWithAlpha(results.background, 0.94f)), 6.0f);
+                drawList->AddRect(
+                    overlayPos,
+                    ImVec2(overlayPos.x + overlaySize.x, overlayPos.y + overlaySize.y),
+                    ImGui::GetColorU32(uiWithAlpha(results.outline, 0.72f)), 6.0f);
+                const ImVec2 textPos(overlayPos.x + 12.0f, overlayPos.y + 6.0f);
+                drawList->AddText(textPos, ImGui::GetColorU32(results.text), status);
+#if ARIS_PREVIEW_ISOLATION
+                state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
+                state.qaRegions.resultsFeedbackSearchingVisible = true;
+                state.qaRegions.resultsFeedbackSearchingText = ImVec4(
+                    textPos.x - origin.x, textPos.y - origin.y,
+                    textPos.x + textSize.x - origin.x,
+                    textPos.y + textSize.y - origin.y);
+#endif
+                return;
+            }
+
+            if (!noResults) return;
+
+            const std::string query = state.lastAppliedSearchText.empty()
+                ? std::string(state.searchBuffer) : state.lastAppliedSearchText;
+            char noMatch[512] = {};
+            snprintf(noMatch, sizeof(noMatch), L(Results_EmptyNoMatchFmt), query.c_str());
+            char filterLine[160] = {};
+            if (activeResultFilterCount > 0) {
+                snprintf(filterLine, sizeof(filterLine), L(Results_EmptyFiltersActiveFmt),
+                         activeResultFilterCount);
+            }
+
+            const float leftInset = workspacePx(18.0f);
+            const float rightInset = workspacePx(18.0f);
+            const float topInset = workspacePx(26.0f);
+            const float wrapWidth = (std::max)(
+                workspacePx(40.0f), bodySize.x - leftInset - rightInset);
+            const float lineHeight = ImGui::GetTextLineHeight();
+            const std::string separator = u8" · ";
+
+            std::string message = noMatch;
+            if (filterLine[0]) {
+                message += separator;
+                message += filterLine;
+            }
+
+            // Lay out the sentence ourselves so the narrow-window wrap never
+            // clips the trailing filter sentence.
+            std::vector<std::string> lines;
+            std::string currentLine;
+            auto trimRight = [](std::string value) {
+                while (!value.empty() && value.back() == ' ') {
+                    value.pop_back();
+                }
+                return value;
+            };
+            auto pushLine = [&]() {
+                std::string line = trimRight(currentLine);
+                if (!line.empty()) lines.push_back(std::move(line));
+                currentLine.clear();
+            };
+            auto isAsciiWord = [](unsigned char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                       (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+            };
+            for (size_t i = 0; i < message.size();) {
+                const unsigned char lead = static_cast<unsigned char>(message[i]);
+                size_t unitLength = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+                if (lead < 0x80 && isAsciiWord(lead)) {
+                    size_t end = i + unitLength;
+                    while (end < message.size() &&
+                           static_cast<unsigned char>(message[end]) < 0x80 &&
+                           isAsciiWord(static_cast<unsigned char>(message[end]))) {
+                        ++end;
+                    }
+                    unitLength = end - i;
+                }
+                unitLength = (std::min)(unitLength, message.size() - i);
+                const std::string unit = message.substr(i, unitLength);
+                const std::string candidate = currentLine + unit;
+                if (!currentLine.empty() &&
+                    ImGui::CalcTextSize(candidate.c_str()).x > wrapWidth) {
+                    pushLine();
+                    if (unit == " ") {
+                        i += unitLength;
+                        continue;
+                    }
+                }
+                if (currentLine.empty() && unit == " ") {
+                    i += unitLength;
+                    continue;
+                }
+                currentLine += unit;
+                i += unitLength;
+            }
+            pushLine();
+            if (lines.empty()) lines.push_back(std::string{});
+
+            const ImVec2 lineOrigin(bodyPos.x + leftInset, bodyPos.y + topInset);
+            const ImU32 lineColor = ImGui::GetColorU32(results.secondaryText);
+            for (size_t i = 0; i < lines.size(); ++i) {
+                drawList->AddText(
+                    ImVec2(lineOrigin.x, lineOrigin.y + lineHeight * static_cast<float>(i)),
+                    lineColor, lines[i].c_str());
+            }
+
+#if ARIS_PREVIEW_ISOLATION
+            state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
+            state.qaRegions.resultsFeedbackEmptyVisible = true;
+#endif
+        };
+
 // File table with sortable columns
         const bool browserFileTable = state.viewMode == ViewMode::Browser;
         const bool needsDbSetup =
@@ -43215,10 +43811,18 @@ void RenderUI(AppState& state) {
                                       ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
                                       ImGuiTableFlags_SizingStretchProp |
                                       ImGuiTableFlags_Sortable | ImGuiTableFlags_SortMulti;
-
         const int coverColumnCount = state.settings.showCoverColumn ? 1 : 0;
         const int legacyColumnCount = kResultsLegacyColumnCount + coverColumnCount;
         const int totalColumns = legacyColumnCount + (browserFileTable ? 0 : kResultsNewMetadataColumnCount);
+        const bool showAuditionHeat = !browserFileTable;
+        const char* auditionHeatLabel = showAuditionHeat ? L(Col_AuditionHeat) : nullptr;
+        float auditionHeatWidth = 0.0f;
+        if (showAuditionHeat) {
+            ImGui::PushFont(GetUIListEmphasis());
+            auditionHeatWidth = (std::max)(workspacePx(72.0f),
+                ImGui::CalcTextSize(auditionHeatLabel).x + workspacePx(16.0f));
+            ImGui::PopFont();
+        }
 
         // Table ID V5 - 移除历史列 (已播放文件用文字颜色高亮)
         // inner_width 动态计算：取可用宽度和最小宽度的较大值
@@ -43229,8 +43833,11 @@ void RenderUI(AppState& state) {
         if (state.settings.showTruePeakMeter) fixedColsWidth += 70.0f;
         float minInnerWidth = fixedColsWidth + 600.0f;  // 至少600px给文件名+波形
         float availWidth = ImGui::GetContentRegionAvail().x;
-        float innerWidth = (std::max)(minInnerWidth, availWidth);
-        float flexibleColsWidth = (std::max)(600.0f, innerWidth - fixedColsWidth);
+        const auto auditionHeatRail = harken::results::LayoutAuditionHeatRail(
+            ImGui::GetCursorScreenPos().x, availWidth, auditionHeatWidth);
+        const float resultsTableOuterWidth = showAuditionHeat ? auditionHeatRail.tableWidth : 0.0f;
+        float innerWidth = (std::max)(minInnerWidth, auditionHeatRail.tableWidth);
+        float flexibleColsWidth = (std::max)(600.0f, availWidth - fixedColsWidth);
         float fileNameColW = flexibleColsWidth * (5.2f / (5.2f + 3.2f));
         float waveformColW = flexibleColsWidth - fileNameColW;
         // mini 波形峰值分辨率有限，列过宽会严重拉伸失真；超出上限的宽度划给文件名列
@@ -43271,6 +43878,26 @@ void RenderUI(AppState& state) {
         constexpr int kResultsFilePathColumnIndex = 16;
         const char* const resultsTableName = harken::results::TableName(browserFileTable);
         const ImGuiID resultsTableId = ImGui::GetID(resultsTableName);
+        if (ImGuiTableSettings* savedTable = ImGui::TableSettingsFindByID(resultsTableId);
+            savedTable && savedTable->ColumnsCount > kResultsFilePathColumnIndex + 1) {
+            auto* savedColumns = savedTable->GetColumnSettings();
+            if (!savedColumns[kResultsFilePathColumnIndex].IsStretch &&
+                savedColumns[kResultsFilePathColumnIndex + 1].IsStretch) {
+                constexpr int trialColumnIndex = 3;
+                const int removedOrder = savedColumns[trialColumnIndex].DisplayOrder;
+                const int removedSort = savedColumns[trialColumnIndex].SortOrder;
+                --savedTable->ColumnsCount;
+                for (int index = 0; index < savedTable->ColumnsCount; ++index) {
+                    auto& column = savedColumns[index];
+                    if (index >= trialColumnIndex) {
+                        column = savedColumns[index + 1];
+                        if (column.Index >= 0) column.Index = static_cast<ImGuiTableColumnIdx>(index);
+                    }
+                    if (removedOrder >= 0 && column.DisplayOrder > removedOrder) --column.DisplayOrder;
+                    if (removedSort >= 0 && column.SortOrder > removedSort) --column.SortOrder;
+                }
+            }
+        }
         const ImGuiTable* previousResultsTable = ImGui::TableFindByID(resultsTableId);
         if (!browserFileTable && !needsDbSetup &&
             (!previousResultsTable || previousResultsTable->ColumnsCount != totalColumns ||
@@ -43370,7 +43997,14 @@ void RenderUI(AppState& state) {
         // UX #109 follow-up (TASK-20261028-NO-EMPTY-SURFACE): the standalone
         // empty-results surface was removed at the user's request, so the
         // results table keeps its full height even with zero rows.
-        if (BeginTransientScrollbarTable(resultsTableName, totalColumns, tableFlags, ImVec2(0.0f, 0.0f), resultsTableInnerWidth)) {
+        ImRect resultsFeedbackBounds{};
+        ImDrawList* const auditionHeatDrawList = showAuditionHeat ? ImGui::GetWindowDrawList() : nullptr;
+        if (BeginTransientScrollbarTable(resultsTableName, totalColumns, tableFlags, ImVec2(resultsTableOuterWidth, 0.0f), resultsTableInnerWidth)) {
+            const ImGuiTable* const resultsTable = ImGui::GetCurrentTable();
+            const float heatLeftX = resultsTable->OuterRect.Max.x;
+            const float heatRightX = auditionHeatRail.rightX;
+            const float heatBottomY = resultsTable->InnerClipRect.Max.y;
+            float heatHeaderBottomY = resultsTable->OuterRect.Min.y;
             // The scrollable table owns a later regular draw list than the
             // surrounding CenterFileList child. Anchor the frame there so it
             // sits above headers/scrollbars but remains below popup windows.
@@ -43388,7 +44022,7 @@ void RenderUI(AppState& state) {
                 state.isSmoothScrolling = false;
             }
 
-            auto drawRowChrome = [&](const ImVec2& rowTopLeft, float rowHeight, bool isSelected, bool isHovered) {
+            auto drawRowChrome = [&](const ImVec2& rowTopLeft, float rowHeight, bool isSelected, bool isHovered, int playCount = 0) {
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 ImVec2 rowMin = rowTopLeft;
                 rowMin.x = ImGui::GetWindowPos().x + 1.0f;
@@ -43423,6 +44057,35 @@ void RenderUI(AppState& state) {
                 }
                 dl->AddLine(ImVec2(rowMin.x, rowMax.y - 0.5f), ImVec2(rowMax.x, rowMax.y - 0.5f),
                             rowSep, 1.0f);
+                if (!auditionHeatDrawList || heatRightX <= heatLeftX ||
+                    heatBottomY <= heatHeaderBottomY ||
+                    rowMax.y <= heatHeaderBottomY || rowMin.y >= heatBottomY) {
+                    return;
+                }
+                auditionHeatDrawList->PushClipRect(
+                    ImVec2(heatLeftX, heatHeaderBottomY), ImVec2(heatRightX, heatBottomY), true);
+                const ImVec2 heatRowMin(heatLeftX, rowMin.y);
+                const ImVec2 heatRowMax(heatRightX, rowMax.y);
+                if (isSelected) {
+                    auditionHeatDrawList->AddRectFilled(heatRowMin, heatRowMax, rowSelFill);
+                    auditionHeatDrawList->AddRect(
+                        ImVec2(heatRowMin.x - 1.0f, heatRowMin.y + 0.5f),
+                        ImVec2(heatRowMax.x - 0.5f, heatRowMax.y - 0.5f), rowSelOutline);
+                } else if (isHovered) {
+                    auditionHeatDrawList->AddRectFilled(heatRowMin, heatRowMax, rowHoverFill);
+                }
+                auditionHeatDrawList->AddLine(ImVec2(heatLeftX, rowMax.y - 0.5f),
+                                              ImVec2(heatRightX, rowMax.y - 0.5f), rowSep);
+                const auto rgb = harken::results::AuditionHeatRgb(playCount, kUseLightResultsChrome);
+                if (rgb != 0) {
+                    const float radius = (std::min)(listFontPx * 0.25f, (heatRightX - heatLeftX) * 0.5f);
+                    if (radius > 0.0f) {
+                        auditionHeatDrawList->AddCircleFilled(
+                            ImVec2((heatLeftX + heatRightX) * 0.5f, rowTopLeft.y + rowHeight * 0.5f),
+                            radius, IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255));
+                    }
+                }
+                auditionHeatDrawList->PopClipRect();
             };
 
             // 1. 设置表头
@@ -43574,6 +44237,22 @@ void RenderUI(AppState& state) {
             const ImVec4 kListHeaderText = uiWithAlpha(uiMix(results.text, results.secondaryText, 0.66f), 0.95f);
             ImGui::PushFont(GetUIListEmphasis());
             ImGui::PushStyleColor(ImGuiCol_Text, kListHeaderText);
+            if (auditionHeatDrawList && heatRightX > heatLeftX) {
+                const float headerTopY = resultsTable->RowPosY1;
+                const float headerTextY = headerTopY + resultsTable->RowCellPaddingY;
+                heatHeaderBottomY = (std::min)(
+                    heatBottomY, headerTextY + ImGui::CalcTextSize(auditionHeatLabel).y + resultsTable->RowCellPaddingY);
+                if (heatHeaderBottomY > headerTopY) {
+                    const ImVec2 headerMin(heatLeftX, headerTopY);
+                    const ImVec2 headerMax(heatRightX, heatHeaderBottomY);
+                    auditionHeatDrawList->PushClipRect(headerMin, headerMax, true);
+                    auditionHeatDrawList->AddRectFilled(headerMin, headerMax, ImGui::GetColorU32(ImGuiCol_TableHeaderBg));
+                    auditionHeatDrawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
+                        ImVec2(heatLeftX + fileTableStyle.CellPadding.x, headerTextY),
+                        ImGui::GetColorU32(ImGuiCol_Text), auditionHeatLabel);
+                    auditionHeatDrawList->PopClipRect();
+                }
+            }
             for (int col = 0; col < totalColumns; col++) {
                 ImGui::TableSetColumnIndex(col);
                 const char* colName = ImGui::TableGetColumnName(col);
@@ -44837,7 +45516,7 @@ void RenderUI(AppState& state) {
                     bool rowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
                                       m.x >= rowMinX && m.x <= rowMaxX &&
                                       m.y >= rowVisualTopLeft.y && m.y <= (rowVisualTopLeft.y + rowVisualHeight);
-                    drawRowChrome(rowVisualTopLeft, rowVisualHeight, isSelected, rowHovered);
+                    drawRowChrome(rowVisualTopLeft, rowVisualHeight, isSelected, rowHovered, record.playCount);
 
                     // F-007: track_colour left-edge strip — drawn via foreground DL so it renders above cover art
                     {
@@ -46507,6 +47186,8 @@ void RenderUI(AppState& state) {
             // inner item's rect.
             ImRect librarySwitchBounds = ImGui::GetCurrentTable()->InnerClipRect;
             librarySwitchBounds.Min.y = std::max(librarySwitchBounds.Min.y, librarySwitchBodyTop);
+            resultsFeedbackBounds = ImGui::GetCurrentTable()->InnerClipRect;
+            DrawResultsFeedbackOverlay(resultsFeedbackBounds);
             ImDrawList* librarySwitchDrawList = ImGui::GetWindowDrawList();
             ImGui::EndTable();
             if (state.dbSwitchAwaitingResults) {
@@ -51271,9 +51952,12 @@ void RenderUI(AppState& state) {
                 }
             }
 
-            // Tooltip by region
-            if (waveformHelpHovered && !ImGui::IsAnyMouseDown() && !io.KeyCtrl && !io.KeyShift) {
-                if (HarkenSearch::BeginTooltip()) {
+            // Tooltip by region. 波形本体只提交 overlay 做命中，BeginTooltip() 会重新检查“最后提交的控件”
+            //（此时已变成底栏按钮），这里沿用波形区域自己的驻留判定再开提示，延迟与其它纯文字提示一致。
+            static const int s_mainWaveformHelpRegionKey = 0;
+            if (waveformHelpHovered && !ImGui::IsAnyMouseDown() && !io.KeyCtrl && !io.KeyShift &&
+                HarkenSearch::TooltipRegionHoverDwelled(&s_mainWaveformHelpRegionKey)) {
+                if (HarkenSearch::BeginTooltipImmediate()) {
                 ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
                 if (dawTopZone) {
                     ImGui::TextUnformatted(L(Main_DragTopDawHint));

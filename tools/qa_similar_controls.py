@@ -53,7 +53,7 @@ def run(args):
         def observe(theme):
             current = audit(driver, theme)
             row_controls = [x for x in current['checks'] if 'SimilarActionRow' in x['window']]
-            footer_controls = [x for x in current['checks'] if 'SimilarSoundsWindow' in x['window'] or 'FloatingSimilarSounds' in x['window']]
+            footer_controls = [x for x in current['checks'] if x['window'].endswith('##FloatingSimilarSounds') or x['window'].endswith('###SimilarSoundsWindow')]
             controls = row_controls + footer_controls
             combo = next(x for x in row_controls if abs((x['bounds'][2] - x['bounds'][0]) - 132) < 1)
             # The primary Find/Next action moved to the shell footer; it is the

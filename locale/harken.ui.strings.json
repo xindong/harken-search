@@ -232,6 +232,13 @@
     {"id":"Task_RemoveBusy","type":"ui","zh":"正在移除路径，请完成后再切换库。","en":"Wait for path removal before switching libraries.","ja":"パスの削除が終わってからライブラリを切り替えてください。"},
     {"id":"Task_RemoveLibraryChanged","type":"ui","zh":"库已切换，请在当前库重新确认。","en":"Library changed. Confirm again in the current library.","ja":"ライブラリが変わりました。現在のライブラリで再確認してください。"},
     {"id":"Task_Stopped","type":"ui","zh":"已停止","en":"Stopped","ja":"停止しました"},
+    {"id":"Task_MetadataBatch","type":"ui","zh":"批量改元数据","en":"Updating metadata","ja":"メタデータを一括更新"},
+    {"id":"Task_MetadataAppliedFmt","type":"ui","zh":"已更新 %d 条","en":"Updated %d","ja":"%d 件を更新"},
+    {"id":"Task_MetadataPreparingFmt","type":"ui","zh":"校验中 %d / %d","en":"Checking %d / %d","ja":"確認中 %d / %d"},
+    {"id":"Task_MetadataCancelRequested","type":"ui","zh":"正在取消","en":"Cancelling","ja":"キャンセル中"},
+    {"id":"Task_MetadataCancelled","type":"ui","zh":"已取消，未改动","en":"Cancelled, nothing changed","ja":"キャンセルしました（変更なし）"},
+    {"id":"Task_MetadataBusy","type":"ui","zh":"另一批元数据还在写入，等它结束再试","en":"Another metadata update is still running. Wait for it to finish.","ja":"別のメタデータ更新が実行中です。終わってから再試行してください。"},
+    {"id":"Task_MetadataStop","type":"ui","zh":"停止这批写入","en":"Stop this update","ja":"この更新を停止"},
     {"id":"Task_Failed","type":"ui","zh":"未完成","en":"Failed","ja":"完了できませんでした"},
     {"id":"Task_Dismiss","type":"ui","zh":"收起","en":"Dismiss","ja":"閉じる"},
     {"id":"ScanUi_Title","type":"ui","zh":"扫描入库","en":"Scan library","ja":"ライブラリに取り込む"},
@@ -2312,6 +2319,13 @@
       "zh": "评级",
       "en": "Rating",
       "ja": "評価"
+    },
+    {
+      "id": "Col_AuditionHeat",
+      "type": "ui",
+      "zh": "试听热度",
+      "en": "Audition Heat",
+      "ja": "試聴頻度"
     },
     {
       "id": "Col_FilePath",
@@ -5890,13 +5904,6 @@
       "ja": "ショートカットを削除"
     },
     {
-      "id": "Misc_CleanGlobalMissing",
-      "type": "ui",
-      "zh": "清理全局缺失文件...",
-      "en": "Cleaning global missing files...",
-      "ja": "グローバル欠損ファイルをクリーンアップ中..."
-    },
-    {
       "id": "Misc_CleanGlobalPreparing",
       "type": "ui",
       "zh": "准备清理...",
@@ -8655,13 +8662,6 @@
       "ja": "すべてのショートカットを既定値にリセット"
     },
     {
-      "id": "Main_NonEmptyDbRequiredTip",
-      "type": "ui",
-      "zh": "需要已打开且非空的数据库，且当前无扫描任务。",
-      "en": "Requires an open, non-empty database with no scan running.",
-      "ja": "空でないデータベースが開かれており、スキャン実行中でない必要があります。"
-    },
-    {
       "id": "Main_RebuildingWaveform",
       "type": "ui",
       "zh": "正在重建当前文件波形",
@@ -8674,6 +8674,41 @@
       "zh": "取消当前文件重建",
       "en": "Cancel current file rebuild",
       "ja": "現在の再構築をキャンセル"
+    },
+    {
+      "id": "Misc_CleanGlobalMissingConfirmTitle",
+      "type": "ui",
+      "zh": "清理缺失记录？",
+      "en": "Clean up missing records?",
+      "ja": "欠損レコードを整理しますか？"
+    },
+    {
+      "id": "Misc_CleanGlobalMissingConfirmFmt",
+      "type": "ui",
+      "zh": "将移除 %d 条记录（源文件不受影响）。此操作不可撤销。",
+      "en": "%d records will be removed (source files are not touched). This cannot be undone.",
+      "ja": "%d 件のレコードを削除します（元ファイルは変更されません）。元に戻せません。"
+    },
+    {
+      "id": "Misc_CleanGlobalMissingCounting",
+      "type": "ui",
+      "zh": "正在统计缺失条数…",
+      "en": "Counting missing records…",
+      "ja": "欠損件数を集計中…"
+    },
+    {
+      "id": "Main_RebuildWaveCacheConfirm",
+      "type": "ui",
+      "zh": "重建波形缓存？",
+      "en": "Rebuild waveform cache?",
+      "ja": "波形キャッシュを再構築しますか？"
+    },
+    {
+      "id": "Main_RebuildWaveCacheConfirmDetail",
+      "type": "ui",
+      "zh": "已有波形会被覆盖，重建期间这些文件显示为占位。",
+      "en": "Existing waveforms will be overwritten and show placeholders while rebuilding.",
+      "ja": "既存の波形は上書きされ、再構築中はプレースホルダ表示になります。"
     },
     {
       "id": "Main_MenuFillMissingWave",
@@ -8991,6 +9026,27 @@
       "ja": "すべてクリア"
     },
     {
+      "id": "Results_EmptyNoMatchFmt",
+      "type": "ui",
+      "zh": "没有匹配「%s」的素材",
+      "en": "No assets match \"%s\"",
+      "ja": "「%s」に一致する素材はありません"
+    },
+    {
+      "id": "Results_EmptyFiltersActiveFmt",
+      "type": "ui",
+      "zh": "%d 个筛选生效",
+      "en": "%d filters active",
+      "ja": "%d 件のフィルタが有効"
+    },
+    {
+      "id": "Results_SearchingFmt",
+      "type": "ui",
+      "zh": "正在搜索… 已用 %.1f 秒",
+      "en": "Searching… %.1f s",
+      "ja": "検索中… %.1f 秒"
+    },
+    {
       "id": "Main_RemoveFromPlaylistMenu",
       "type": "ui",
       "zh": "从播放列表移除",
@@ -9126,9 +9182,9 @@
     {
       "id": "Main_MainAreaSelectHint",
       "type": "ui",
-      "zh": "主波形区: 拖拽框选 | 单击跳播",
-      "en": "Main area: drag to select | click to seek",
-      "ja": "メイン領域: ドラッグで範囲選択 | クリックでシーク"
+      "zh": "主波形区: 拖拽框选 | 单击跳播\n右键: 设出点 | 中键: 设入点",
+      "en": "Main area: drag to select | click to seek\nRight-click: set OUT | Middle-click: set IN",
+      "ja": "メイン領域: ドラッグで範囲選択 | クリックでシーク\n右クリック: OUT 設定 | 中クリック: IN 設定"
     },
     {
       "id": "Main_FadeHandlesHint",
@@ -11689,9 +11745,9 @@
     {
       "id": "Splash_StageMountIntegrity",
       "type": "ui",
-      "zh": "正在挂载数据库并校验完整性…",
-      "en": "Mounting Database & Checking Integrity...",
-      "ja": "データベースのマウントと整合性チェック中…"
+      "zh": "正在打开数据库…",
+      "en": "Opening database…",
+      "ja": "データベースを開いています…"
     },
     {
       "id": "Splash_StageWaitDb",
@@ -11776,6 +11832,13 @@
       "zh": "即将完成…",
       "en": "Almost Ready...",
       "ja": "まもなく準備完了…"
+    },
+    {
+      "id": "Splash_StageSlowHint",
+      "type": "ui",
+      "zh": "仍在进行…",
+      "en": "Still working…",
+      "ja": "進行中…"
     },
     {
      "id": "ScanPost_CleanMissing",

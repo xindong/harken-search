@@ -172,6 +172,8 @@ void PumpFolderSubtreeRemoval(AppState& state);
 // regressing to the old WebView loading screen.
 static constexpr bool kShowStartupLogin = HarkenSearch::BetaFeatureFlags::kShowStartupLogin;
 static constexpr bool kUseBetaSplash = HarkenSearch::BetaFeatureFlags::kUseBetaSplashLoading;
+// 启动加载页的阶段总数。所有进度上报共用这一个分母，禁止再出现 0/1 这类临时分母。
+static constexpr int kStartupPhaseTotal = 7;
 static std::atomic<bool> s_mainUiReady{false};
 static bool bootstrapHealthAcknowledged = false;
 
@@ -187,6 +189,7 @@ static void AcknowledgeBootstrapHealthAfterUiPresented() {
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <limits>
 #include <filesystem>
 #include <thread>
 #include <mutex>
@@ -3963,6 +3966,7 @@ static void ApplyMagicEqQaPointerBeforeFrame() {
     }
 }
 
+extern void StopCleanMissingCountProbe(AppState&);
 extern std::string ControlUpdateNoticeForQa(AppState&, const std::string&);
 extern std::string ControlAboutWindowForQa(AppState&, const std::string&);
 #if ARIS_PREVIEW_ISOLATION
@@ -4157,6 +4161,9 @@ static void PollQaCommandFile(AppState& state) {
         item += ",\"embedded_cover_key\":\"" + jsonEscape(r.embeddedCoverKey) + "\"";
         item += ",\"folder_cover_key\":\"" + jsonEscape(r.folderCoverKey) + "\"";
         item += ",\"cover_key\":\"" + jsonEscape(!r.embeddedCoverKey.empty() ? r.embeddedCoverKey : r.folderCoverKey) + "\"";
+#if ARIS_PREVIEW_ISOLATION
+        item += ",\"play_count\":" + std::to_string(r.playCount);
+#endif
         item += ",\"selected\":" + std::string(state.selectedIndicesSet.count(rowIndex) ? "true" : "false");
         item += "}";
         return item;
@@ -5801,7 +5808,13 @@ static void PollQaCommandFile(AppState& state) {
                 aura::ui::RefreshBatchRuleEditPreview(state);
                 result = previewJson("preview", false);
             } else if (action == "apply") {
-                const bool applied = aura::ui::ApplyBatchRuleEdit(state);
+                bool applied = aura::ui::ApplyBatchRuleEdit(state);
+                // 批量改元数据已改成后台会话；QA 脚本要同步回执，这里等它落完再读。
+                if (state.metadataBatch.Active()) {
+                    state.metadataBatch.Join();
+                    state.PumpMetadataBatch();
+                    if (state.batchRuleEditFailed) applied = false;
+                }
                 result = previewJson("apply", applied);
             } else if (action == "race") {
                 // Preview, then let another writer change the same column, then
@@ -5817,7 +5830,12 @@ static void PollQaCommandFile(AppState& state) {
                     outsidePatch.set(column, std::string("outside race"));
                     changedOutside = state.database.applyMetadataPatchBatch(ids, outsidePatch).success > 0;
                 }
-                const bool applied = aura::ui::ApplyBatchRuleEdit(state);
+                const bool appliedBefore = aura::ui::ApplyBatchRuleEdit(state);
+                if (state.metadataBatch.Active()) {
+                    state.metadataBatch.Join();
+                    state.PumpMetadataBatch();
+                }
+                const bool applied = appliedBefore && !state.batchRuleEditFailed;
                 nlohmann::json reply = nlohmann::json::parse(previewJson("race", applied), nullptr, false);
                 reply["changed_outside"] = changedOutside;
                 result = reply.dump();
@@ -6021,6 +6039,17 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"pending_search_request_id\":" + std::to_string((unsigned long long)state.pendingSearchRequestId) + ",";
         result += "\"pending_facet_request_id\":" + std::to_string((unsigned long long)state.pendingFacetRequestId) + ",";
         result += "\"async_search_in_progress\":" + std::string(state.asyncSearchInProgress ? "true" : "false") + ",";
+#if ARIS_PREVIEW_ISOLATION
+        {
+            const double elapsed = state.asyncSearchInProgress
+                ? std::max(0.0, std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - state.lastSearchStartedAt).count())
+                : 0.0;
+            char elapsedBuf[48];
+            snprintf(elapsedBuf, sizeof(elapsedBuf), "%.3f", elapsed);
+            result += std::string("\"search_elapsed_seconds\":") + elapsedBuf + ",";
+        }
+#endif
         result += "\"pending_count_follow_up\":" + std::string(state.pendingCountFollowUp ? "true" : "false") + ",";
         result += "\"main_ui_ready\":" + std::string(s_mainUiReady.load(std::memory_order_acquire) ? "true" : "false") + ",";
         const char* startupWarmupPhase = "ready";
@@ -6774,7 +6803,8 @@ static void PollQaCommandFile(AppState& state) {
 #if ARIS_PREVIEW_ISOLATION
         const std::string phase = getStr(raw, "phase");
         const std::string buttonName = getStr(raw, "button");
-        const ImGuiMouseButton button = buttonName == "right" ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+        const ImGuiMouseButton button = buttonName == "right" ? ImGuiMouseButton_Right
+            : buttonName == "middle" ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left;
         const float x = static_cast<float>(getDouble(raw, "x", -1.0));
         const float y = static_cast<float>(getDouble(raw, "y", -1.0));
         const ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -6785,7 +6815,7 @@ static void PollQaCommandFile(AppState& state) {
             !Platform::WindowIsVisible(g_hwnd) || IsIconic(g_hwnd) ||
             !std::isfinite(x) || !std::isfinite(y) ||
             x < 0.0f || y < 0.0f || x >= display.x || y >= display.y ||
-            (!buttonName.empty() && buttonName != "left" && buttonName != "right") ||
+            (!buttonName.empty() && buttonName != "left" && buttonName != "right" && buttonName != "middle") ||
             s_magicEqQaPointer.pending ||
             ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
             (phase == "up" && (!s_magicEqQaPointer.active || !s_magicEqQaPointer.held ||
@@ -8157,6 +8187,110 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"error\":\"" + jsonEscape(error) + "\"";
         result += "}";
 
+    } else if (cmd == "metadata_batch_probe") {
+        // QA-only: 真实跑一次批量改元数据，把进度序列和终态记下来。
+        // 起停走产品路径（AppState::StartMetadataBatch），不另建一套。
+#if ARIS_PREVIEW_ISOLATION
+        static std::mutex s_probeMu;
+        static std::vector<std::string> s_probeTrace;
+        static std::string s_probeOutcome = "none";
+        static int s_probePolls = 0;
+        static double s_probeStartedAt = 0.0;
+        static double s_probeFinishedAt = 0.0;
+        const std::string action = getStr(raw, "action");
+        if (action == "start") {
+            {
+                std::lock_guard<std::mutex> lock(s_probeMu);
+                s_probeTrace.clear();
+                s_probeOutcome = "running";
+                s_probePolls = 0;
+                s_probeStartedAt = ImGui::GetTime();
+                s_probeFinishedAt = 0.0;
+            }
+            std::string column = getStr(raw, "column");
+            if (column.empty()) column = "user_comments";
+            const std::string marker = getStr(raw, "value");
+            int limit = getInt(raw, "count", 2000);
+            if (limit < 1) limit = 1;
+            std::vector<int64_t> ids;
+            ids.reserve((size_t)std::min(limit, (int)state.searchResults.size()));
+            for (const auto& rec : state.searchResults) {
+                if ((int)ids.size() >= limit) break;
+                ids.push_back(rec.id);
+            }
+            // 页面只有一页时，用同一套查库 API 把整库 id 补齐，才能验证长任务的进度与取消。
+            if ((int)ids.size() < limit && state.database.isOpen()) {
+                SearchFilter probeFilter;
+                while ((int)ids.size() < limit) {
+                    const auto page = state.database.searchFiles(
+                        probeFilter, std::min(500, limit - (int)ids.size()), (int)ids.size());
+                    if (page.empty()) break;
+                    for (const auto& rec : page) ids.push_back(rec.id);
+                }
+            }
+            MetadataEditPatch patch;
+            patch.set(column, marker.empty() ? std::string("metadata batch probe") : marker);
+            auto* appState = &state;
+            const bool started = !ids.empty() && appState->StartMetadataBatch(
+                [appState, idsToApply = ids, appliedPatch = patch]
+                (AppState::MetadataBatchSink& sink, std::atomic<bool>* cancelFlag) {
+                    return appState->database.applyMetadataPatchBatch(
+                        idsToApply, appliedPatch,
+                        [&sink](const MetadataPatchProgress& progress) {
+                            std::lock_guard<std::mutex> lock(s_probeMu);
+                            if (s_probeTrace.size() < 4096) {
+                                s_probeTrace.push_back(std::to_string(progress.done) + "/" +
+                                    std::to_string(progress.total) +
+                                    (progress.verifying ? "/verify" : "/write"));
+                            }
+                            sink(progress.done, progress.total, progress.verifying);
+                        },
+                        cancelFlag);
+                },
+                [](const BatchMetadataApplyResult& res, bool crashed) {
+                    std::lock_guard<std::mutex> lock(s_probeMu);
+                    s_probeFinishedAt = ImGui::GetTime();
+                    s_probeOutcome = crashed ? "crashed" :
+                        res.cancelled ? "cancelled" :
+                        res.failed != 0 ? "failed" : "succeeded";
+                    s_probeTrace.push_back(std::string("final:") + s_probeOutcome +
+                        ":total=" + std::to_string(res.total) +
+                        ":success=" + std::to_string(res.success) +
+                        ":failed=" + std::to_string(res.failed));
+                });
+            result = std::string("{\"ok\":") + (started ? "true" : "false") +
+                ",\"cmd\":\"metadata_batch_probe\",\"action\":\"start\",\"items\":" +
+                std::to_string(ids.size()) + "}";
+        } else if (action == "cancel") {
+            state.RequestMetadataBatchCancel();
+            result = "{\"ok\":true,\"cmd\":\"metadata_batch_probe\",\"action\":\"cancel\"}";
+        } else {
+            ++s_probePolls;
+            const auto live = state.metadataBatch.Snapshot();
+            std::string trace;
+            {
+                std::lock_guard<std::mutex> lock(s_probeMu);
+                for (size_t i = 0; i < s_probeTrace.size(); ++i) {
+                    if (i) trace += ",";
+                    trace += "\"" + jsonEscape(s_probeTrace[i]) + "\"";
+                }
+                result = std::string("{\"ok\":true,\"cmd\":\"metadata_batch_probe\",") +
+                    "\"active\":" + (live.active ? "true" : "false") +
+                    ",\"verifying\":" + (live.verifying ? "true" : "false") +
+                    ",\"cancel_requested\":" + (live.cancelRequested ? "true" : "false") +
+                    ",\"done\":" + std::to_string(live.done) +
+                    ",\"total\":" + std::to_string(live.total) +
+                    ",\"outcome\":\"" + s_probeOutcome + "\"" +
+                    ",\"polls_during_batch\":" + std::to_string(s_probePolls) +
+                    ",\"started_at\":" + std::to_string(s_probeStartedAt) +
+                    ",\"finished_at\":" + std::to_string(s_probeFinishedAt) +
+                    ",\"trace\":[" + trace + "]}";
+            }
+        }
+#else
+        result = R"({"ok":false,"error":"preview_isolation_disabled"})";
+#endif
+
     } else if (cmd == "wwise_import_selected") {
         std::vector<int> rows;
         const int requestedRow = getInt(raw, "row", -1);
@@ -8760,6 +8894,42 @@ static void PollQaCommandFile(AppState& state) {
                + ",\"batch_found\":" + std::to_string(state.musicAnalyzer.m_batchFound.load())
                + ",\"items\":" + items + "}";
 
+    } else if (cmd == "qa_ui_pointer") {
+#if ARIS_PREVIEW_ISOLATION
+        // QA seam for cards that must activate real buttons (menus, confirmation
+        // dialogs) without touching the user's input desktop. Feeds ImGui's own
+        // mouse queue; the pointer events are only accepted in this fixed
+        // isolation build. TASK-20261127-DBF8AD.
+        const std::string phase = getStr(raw, "phase");
+        const float x = static_cast<float>(getDouble(raw, "x", -1.0));
+        const float y = static_cast<float>(getDouble(raw, "y", -1.0));
+        if (!MagicEqQaIsolationReady() || x < 0.0f || y < 0.0f) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else {
+            // A modal lives in its own ImGui viewport, so the pointer must carry that
+            // viewport ID or the click never reaches the dialog.
+            const ImGuiViewport* viewport = ImGui::GetMainViewport();
+            if (const ImGuiWindow* modal = ImGui::GetTopMostPopupModal()) viewport = modal->Viewport;
+            const unsigned int viewportId = viewport ? viewport->ID : 0;
+        if (phase == "reset") {
+            s_magicEqQaPointer = {};
+            result = R"({"ok":true,"phase":"reset"})";
+        } else if (phase == "hover" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+            s_magicEqQaPointer = {true, false, false, x, y, viewportId, ImGuiMouseButton_Left};
+            result = R"({"ok":true,"phase":"hover"})";
+        } else if (phase == "down" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+            s_magicEqQaPointer = {true, true, true, x, y, viewportId, ImGuiMouseButton_Left};
+            result = R"({"ok":true,"phase":"down"})";
+        } else if (phase == "up" && s_magicEqQaPointer.active && !s_magicEqQaPointer.pending) {
+            s_magicEqQaPointer = {true, false, true, x, y, viewportId, ImGuiMouseButton_Left};
+            result = R"({"ok":true,"phase":"up"})";
+        } else {
+            result = R"({"ok":false,"error":"invalid_pointer_transition"})";
+        }
+        }
+#else
+        result = R"({"ok":false,"error":"preview_isolation_disabled"})";
+#endif
     } else if (cmd == "get_ui_regions") {
         auto& qr = state.qaRegions;
         char buf[512];
@@ -8770,6 +8940,55 @@ static void PollQaCommandFile(AppState& state) {
             qr.listX, qr.listY, qr.listW, qr.listH,
             qr.listRowHeight, qr.listVisibleRows, qr.listScrollTopRow, qr.playingRowIndex);
         result = buf;
+
+#if ARIS_PREVIEW_ISOLATION
+    } else if (cmd == "results_feedback_state") {
+        auto& qr = state.qaRegions;
+        char searchingText[96];
+        snprintf(searchingText, sizeof(searchingText), "[%.1f,%.1f,%.1f,%.1f]",
+                 qr.resultsFeedbackSearchingText.x, qr.resultsFeedbackSearchingText.y,
+                 qr.resultsFeedbackSearchingText.z, qr.resultsFeedbackSearchingText.w);
+        char buf[512];
+        snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"cmd\":\"results_feedback_state\","
+            "\"frame\":%d,\"current_frame\":%d,"
+            "\"empty_visible\":%s,\"searching_visible\":%s,"
+            "\"mouse\":[%.1f,%.1f],\"viewport\":[%.1f,%.1f],"
+            "\"searching_text\":%s}",
+            qr.resultsFeedbackFrame, ImGui::GetFrameCount(),
+            qr.resultsFeedbackEmptyVisible ? "true" : "false",
+            qr.resultsFeedbackSearchingVisible ? "true" : "false",
+            ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y,
+            ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y,
+            searchingText);
+        result = buf;
+
+    } else if (cmd == "filter_clear_pointer") {
+        static std::string heldKey;
+        const std::string phase = getStr(raw, "phase");
+        const auto it = state.qaFilterUiRects.find("clear_all");
+        const bool validTarget = it != state.qaFilterUiRects.end() &&
+            state.searchBuffer[0] != '\0' &&
+            it->second.z > it->second.x && it->second.w > it->second.y;
+        if (!validTarget || s_magicEqQaPointer.pending ||
+            (phase != "hover" && phase != "down" && phase != "up") ||
+            ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
+            (phase == "up" && (!s_magicEqQaPointer.held || heldKey != "clear_all"))) {
+            result = R"({"ok":false,"error":"invalid_filter_clear_pointer_transition"})";
+        } else {
+            // QA rects are client-relative while ImGui mouse events use
+            // absolute screen coordinates under multi-viewport.
+            const float x = (it->second.x + it->second.z) * 0.5f +
+                ImGui::GetMainViewport()->Pos.x;
+            const float y = (it->second.y + it->second.w) * 0.5f +
+                ImGui::GetMainViewport()->Pos.y;
+            s_magicEqQaPointer = {true, phase != "hover", phase == "down", x, y,
+                                  ImGui::GetMainViewport()->ID};
+            if (phase == "up") { s_magicEqQaPointer.held = false; heldKey.clear(); }
+            if (phase == "down") heldKey = "clear_all";
+            result = R"({"ok":true})";
+        }
+#endif
 
     } else if (cmd == "ping") {
         result = "{\"ok\":true,\"cmd\":\"ping\"}";
@@ -11176,7 +11395,7 @@ static std::wstring BuildFlashUiLoadingHtml(const AppSettings& settings) {
       <div class="progress-bar-track">
         <div class="progress-bar-fill" id="progressBar"></div>
       </div>
-      <div class="progress-detail" id="progressDetail">0 / 0</div>
+      <div class="progress-detail" id="progressDetail">&nbsp;</div>
     </div>
   </div>
 
@@ -11198,6 +11417,7 @@ static std::wstring BuildFlashUiLoadingHtml(const AppSettings& settings) {
     html += L"    const themeTextGlow = \"" + themeTextGlow + L"\";\n";
     html += L"    const canvasWash = \"" + tokenCanvasWash + L"\";\n";
     html += L"    const themedParticleChance = " + themedParticleChance + L";\n";
+    html += L"    const slowHint = \"" + Utf8ToWide(JsonEscape(std::string(L(Splash_StageSlowHint)))) + L"\";\n";
     html += LR"HTML_L3(
     const canvas = document.getElementById("fx");
     const ctx = canvas.getContext("2d");
@@ -11337,16 +11557,34 @@ static std::wstring BuildFlashUiLoadingHtml(const AppSettings& settings) {
     animate();
 
     let exitStarted = false;
+    // 进度只允许前进：shownPct 取历史最大值，任何回调都不会把进度条往回拉。
+    let shownPct = 0;
+    let slowTimer = 0;
+    let stageKey = "";
+    const SLOW_HINT_MS = 5000;
 
     // 进度更新 API —— C++ 通过 ExecuteScript 调用
     // loaded/total：进度数值，message：阶段说明
     window.updateProgress = function(loaded, total, message) {
-      const pct = total > 0 ? (loaded / total * 100) : 0;
-      document.getElementById("progressBar").style.width = pct + "%";
-      document.getElementById("progressDetail").textContent = loaded + " / " + total;
+      const pct = total > 0 ? Math.min(100, Math.max(0, loaded / total * 100)) : 0;
+      shownPct = Math.max(shownPct, pct);
+      document.getElementById("progressBar").style.width = shownPct + "%";
       if (typeof message === "string" && message.length > 0) {
         document.getElementById("statusText").textContent = message;
       }
+      // 同一阶段停留超过 5 秒时补一句「仍在进行」，阶段一变化就清除。
+      const key = loaded + "/" + total + "/" + (typeof message === "string" ? message : "");
+      if (key === stageKey) return;
+      stageKey = key;
+      if (slowTimer) { clearTimeout(slowTimer); slowTimer = 0; }
+      const detail = document.getElementById("progressDetail");
+      detail.textContent = loaded + " / " + total;
+      const stageDetail = detail.textContent;
+      slowTimer = setTimeout(function() {
+        slowTimer = 0;
+        if (stageKey !== key) return;
+        detail.textContent = stageDetail + " · " + slowHint;
+      }, SLOW_HINT_MS);
     };
     window.startExitTransition = function(message) {
       if (exitStarted) return;
@@ -13313,8 +13551,9 @@ static void RunWebView2LoadingScreen(
     }
     flushProgressQueue();
 
-    // 等待首包搜索结果（含 facet），以便进主界面时封面墙已有列表
-    presentProgress(0, 1, L(Splash_PrepareCoverList));
+    // 等待首包搜索结果（含 facet），以便进主界面时封面墙已有列表。
+    // 封面预热属于最后一个阶段，沿用 6/7 分母只换文案，不再另起 0/1 分母抬高数字。
+    presentProgress(6, kStartupPhaseTotal, L(Splash_PrepareCoverList));
     flushProgressQueue();
     (void)WaitForStartupCoverSourceForQa(
         state,
@@ -13323,14 +13562,12 @@ static void RunWebView2LoadingScreen(
             flushProgressQueue();
         },
         std::chrono::seconds(15));
-    presentProgress(1, 1, L(Splash_PrepareCoverList));
-    flushProgressQueue();
 
     // Keep the startup/preheat screen visible until the first artwork band is
     // warmed. The registry/facet list is already ready here; without this
     // bounded texture warmup the main UI opens on black placeholder cells and
     // slowly fills them after the user can see the wall.
-    presentProgress(0, 1, L(Splash_WarmFirstCover));
+    presentProgress(6, kStartupPhaseTotal, L(Splash_WarmFirstCover));
     flushProgressQueue();
     WarmStartupFirstScreenCoversForQa(
         state,
@@ -13338,8 +13575,6 @@ static void RunWebView2LoadingScreen(
             pumpUi();
             flushProgressQueue();
         });
-    presentProgress(1, 1, L(Splash_WarmFirstCover));
-    flushProgressQueue();
 
     if (finalizeUiFunc) {
         finalizeUiFunc(presentProgress);
@@ -13359,6 +13594,12 @@ static void RunWebView2LoadingScreen(
         payload += JsonEscape(std::string(L(Done)));
         payload += "\");";
         webview->ExecuteScript(Utf8ToWide(payload).c_str(), nullptr);
+    }
+    // ExecuteScript 是异步的，页面要到下一帧才会重绘；立即关闭 WebView 会让
+    // 进度停在最后一个阶段。泵几帧消息，让“完成 / 100%”真正画出来。
+    for (int i = 0; i < 20; ++i) {
+        pumpUi();
+        Platform::SleepMilliseconds(16);
     }
 }
 
@@ -14181,10 +14422,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 return;
             }
 
-            constexpr int kStartupPhaseTotal = 7;
-
-// Phase 0: 挂载数据库（异步执行，避免登录后主线程阻塞）
-            report(0, kStartupPhaseTotal, L(Splash_StageMountIntegrity));
+// Phase 0: 打开数据库（异步执行，避免登录后主线程阻塞）
             {
                 std::string dbPathUtf8;
                 AppState::StartupDatabaseSetupReason startupDbReason =
@@ -14205,6 +14443,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 state.startupDatabaseSetupReason =
                     AppState::StartupDatabaseSetupReason::None;
                 const auto dataLayout = Platform::HarkenUserData::EnsureLayout();
+                // 0/7 紧贴真正的 database.open 上报，不在选库、建目录阶段提前发。
+                report(0, kStartupPhaseTotal, L(Splash_StageMountIntegrity));
                 bool opened = dataLayout.readOnly
                     ? state.database.openReadOnly(dbPathUtf8)
                     : state.database.open(dbPathUtf8, true);
@@ -14357,7 +14597,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     progressCb(6, 7, L(Splash_StageScanIngest));
                     DIAG_SYSTEM("IngestMode",
                                 "Skipping AI engine init and module warmup for dedicated scan ingestion.");
-                    progressCb(7, 7, L(Splash_StageAlmostReady));
+                    progressCb(6, 7, L(Splash_StageAlmostReady));
                     DIAG_SYSTEM("App", "StartupLoadingComplete — entering main UI (ingest mode)");
                     AppendDiagLogLine(L"STARTUP: finalizeStartupOnUi ingest fast-path done");
                     return;
@@ -14382,7 +14622,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 InitializeModules();
                 AppendDiagLogLine(L"STARTUP: finalizeStartupOnUi after InitializeModules");
 
-                progressCb(7, 7, L(Splash_StageAlmostReady));
+                progressCb(6, 7, L(Splash_StageAlmostReady));
                 DIAG_SYSTEM("App", "StartupLoadingComplete — entering main UI");
                 AppendDiagLogLine(L"STARTUP: finalizeStartupOnUi complete");
             };
@@ -14899,14 +15139,28 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             state.audioEngine.playIfLoadReady();
             static aura::playback::PlayStatsGate s_playStatsGate;
             static std::uint64_t s_playStatsLoadToken = 0;
-            aura::playback::RecordSuccessfulPlayStats(
+            const auto playedFileId = state.currentFileId;
+            if (aura::playback::RecordSuccessfulPlayStats(
                 state.database,
                 s_playStatsGate,
                 aura::playback::PlayStatsEvent{
                     true,
                     state.audioEngine.isPlaying(),
-                    state.currentFileId,
-                    ++s_playStatsLoadToken});
+                    playedFileId,
+                    ++s_playStatsLoadToken})) {
+                const auto updateCachedCount = [playedFileId](std::vector<AudioRecord>& rows) {
+                    for (auto& record : rows) {
+                        if (record.id == playedFileId && record.playCount < (std::numeric_limits<int>::max)()) {
+                            ++record.playCount;
+                        }
+                    }
+                };
+                updateCachedCount(state.searchResults);
+                updateCachedCount(state.albumGrid.expandedTracks);
+                for (auto& tab : state.listTabs) {
+                    if (tab.searchResultsSnapshotValid) updateCachedCount(tab.searchResults);
+                }
+            }
         } else {
             std::string loadErr = state.audioEngine.getLastLoadError();
             if (!loadErr.empty()) {
@@ -15858,6 +16112,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         state.batchFeatureThread.join();
     }
     logShutdownStage("BatchFeatureThreadJoinEnd");
+    logShutdownStage("CleanMissingProbeJoinBegin");
+    StopCleanMissingCountProbe(state);
+    logShutdownStage("CleanMissingProbeJoinEnd");
     state.requestCancelScanTask();
     logShutdownStage("ScanThreadJoinBegin");
     if (state.scanThread.joinable()) {
@@ -15923,6 +16180,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     logShutdownStage("BackfillQueueClosingEnd");
     logShutdownStage("DatabaseCloseBegin");
     state.folderRemoval.Wait();
+    // 批量改元数据的后台线程同样拿着这个连接：先叫停再等它退出，然后才关库。
+    state.metadataBatch.RequestCancel();
+    state.metadataBatch.Join();
     state.database.close();
     logShutdownStage("DatabaseCloseEnd");
     aura::cover_cache::FlushPersistence();
