@@ -8986,9 +8986,9 @@
     {
       "id": "Results_EmptyFiltersActiveFmt",
       "type": "ui",
-      "zh": "当前还有 %d 个筛选条件在生效",
-      "en": "%d filters are still active",
-      "ja": "%d 件のフィルタが有効です"
+      "zh": "%d 个筛选生效",
+      "en": "%d filters active",
+      "ja": "%d 件のフィルタが有効"
     },
     {
       "id": "Results_EmptySearchWholeLibrary",

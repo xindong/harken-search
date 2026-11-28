@@ -3460,10 +3460,7 @@ struct AppState {
         bool resultsFeedbackSearchingVisible = false;
         bool resultsFeedbackWindowHovered = false;
         bool resultsFeedbackClearHovered = false;
-        bool resultsFeedbackSearchWholeHovered = false;
-        ImVec4 resultsFeedbackEmptyText{};
         ImVec4 resultsFeedbackEmptyClearAll{};
-        ImVec4 resultsFeedbackEmptySearchWhole{};
         ImVec4 resultsFeedbackSearchingText{};
 #endif
     } qaRegions;

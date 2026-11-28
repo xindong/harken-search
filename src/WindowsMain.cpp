@@ -8663,38 +8663,29 @@ static void PollQaCommandFile(AppState& state) {
 #if ARIS_PREVIEW_ISOLATION
     } else if (cmd == "results_feedback_state") {
         auto& qr = state.qaRegions;
-        char emptyText[96], clearAll[96], searchWhole[96], searchingText[96];
-        snprintf(emptyText, sizeof(emptyText), "[%.1f,%.1f,%.1f,%.1f]",
-                 qr.resultsFeedbackEmptyText.x, qr.resultsFeedbackEmptyText.y,
-                 qr.resultsFeedbackEmptyText.z, qr.resultsFeedbackEmptyText.w);
+        char clearAll[96], searchingText[96];
         snprintf(clearAll, sizeof(clearAll), "[%.1f,%.1f,%.1f,%.1f]",
                  qr.resultsFeedbackEmptyClearAll.x, qr.resultsFeedbackEmptyClearAll.y,
                  qr.resultsFeedbackEmptyClearAll.z, qr.resultsFeedbackEmptyClearAll.w);
-        snprintf(searchWhole, sizeof(searchWhole), "[%.1f,%.1f,%.1f,%.1f]",
-                 qr.resultsFeedbackEmptySearchWhole.x, qr.resultsFeedbackEmptySearchWhole.y,
-                 qr.resultsFeedbackEmptySearchWhole.z, qr.resultsFeedbackEmptySearchWhole.w);
         snprintf(searchingText, sizeof(searchingText), "[%.1f,%.1f,%.1f,%.1f]",
                  qr.resultsFeedbackSearchingText.x, qr.resultsFeedbackSearchingText.y,
                  qr.resultsFeedbackSearchingText.z, qr.resultsFeedbackSearchingText.w);
-        char buf[768];
+        char buf[640];
         snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"cmd\":\"results_feedback_state\","
             "\"frame\":%d,\"current_frame\":%d,"
             "\"empty_visible\":%s,\"searching_visible\":%s,"
             "\"window_hovered\":%s,\"clear_hovered\":%s,"
-            "\"search_whole_hovered\":%s,"
             "\"mouse\":[%.1f,%.1f],\"viewport\":[%.1f,%.1f],"
-            "\"empty_text\":%s,\"clear_all\":%s,\"search_whole\":%s,"
-            "\"searching_text\":%s}",
+            "\"clear_all\":%s,\"searching_text\":%s}",
             qr.resultsFeedbackFrame, ImGui::GetFrameCount(),
             qr.resultsFeedbackEmptyVisible ? "true" : "false",
             qr.resultsFeedbackSearchingVisible ? "true" : "false",
             qr.resultsFeedbackWindowHovered ? "true" : "false",
             qr.resultsFeedbackClearHovered ? "true" : "false",
-            qr.resultsFeedbackSearchWholeHovered ? "true" : "false",
             ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y,
             ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y,
-            emptyText, clearAll, searchWhole, searchingText);
+            clearAll, searchingText);
         result = buf;
 
     } else if (cmd == "results_feedback_pointer") {
@@ -8704,7 +8695,6 @@ static void PollQaCommandFile(AppState& state) {
         const auto& qr = state.qaRegions;
         const ImVec4* target = nullptr;
         if (key == "clear_all") target = &qr.resultsFeedbackEmptyClearAll;
-        else if (key == "search_whole") target = &qr.resultsFeedbackEmptySearchWhole;
         const bool validTarget = target && qr.resultsFeedbackFrame == ImGui::GetFrameCount() &&
             qr.resultsFeedbackEmptyVisible && target->z > target->x && target->w > target->y;
         if (!validTarget || s_magicEqQaPointer.pending ||

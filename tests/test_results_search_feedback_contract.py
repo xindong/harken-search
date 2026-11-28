@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
 APPSTATE = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
 REPAIR = (ROOT / "src/AsyncSearchCountFacetRepairSubmission.cpp").read_text(encoding="utf-8")
+WINDOWS_MAIN = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
 LEDGER = json.loads((ROOT / "locale/harken.ui.strings.json").read_text(encoding="utf-8"))
 CMAKE = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 
@@ -26,11 +27,10 @@ def _entry(key: str) -> dict:
 
 def test_locale_copy_matches_the_approved_wording() -> None:
     assert _entry("Results_EmptyNoMatchFmt")["zh"] == "没有匹配「%s」的素材"
-    assert _entry("Results_EmptyFiltersActiveFmt")["zh"] == "当前还有 %d 个筛选条件在生效"
-    assert _entry("Results_EmptySearchWholeLibrary")["zh"] == "在整个库中搜索"
+    assert _entry("Results_EmptyFiltersActiveFmt")["zh"] == "%d 个筛选生效"
     assert _entry("Results_SearchingFmt")["zh"] == "正在搜索… 已用 %.1f 秒"
-    assert all(item["id"] != "Results_EmptyClearFilters" for item in LEDGER["entries"])
     assert _entry("Main_ClearAllBtn2")["zh"] == "清除全部"
+    assert all(item["id"] != "Results_EmptyClearFilters" for item in LEDGER["entries"])
 
 
 def test_search_start_timestamp_covers_both_submit_paths() -> None:
@@ -40,7 +40,7 @@ def test_search_start_timestamp_covers_both_submit_paths() -> None:
     assert REPAIR.count(stamp) == 1
 
 
-def test_empty_state_is_inline_and_never_reserves_layout() -> None:
+def test_empty_state_is_one_line_in_the_list_reading_flow() -> None:
     block = _overlay_block()
     assert "constexpr double kSearchFeedbackDelaySeconds = 0.4;" in block
     assert "state.viewMode == ViewMode::Database" in block
@@ -50,6 +50,22 @@ def test_empty_state_is_inline_and_never_reserves_layout() -> None:
     assert "state.filterQueryState != FilterQueryState::Debouncing" in block
     assert "state.filterQueryState != FilterQueryState::Error" in block
     assert "state.database.getFileCount() <= 0" in block
+
+    # Reading-flow placement: list font, first-column inset, 24-30 px below
+    # the header, no vertical centering and no emphasis face.
+    assert "GetUIListEmphasis" not in block
+    assert "GetUIListFont" in block
+    assert "workspacePx(18.0f)" in block
+    assert "workspacePx(26.0f)" in block
+    assert "(bodySize.y - contentHeight) * 0.5f" not in block
+    assert "std::vector<std::string> lines" in block
+    assert "wrapWidth" in block
+    assert "lines.push_back(separator + linkLabel)" in block
+    assert "InvisibleButton(\"##ClearAllFiltersLink\"" in block
+    assert "drawList->AddText" in block
+    assert "ImGui::SetMouseCursor(ImGuiMouseCursor_Hand)" in block
+
+    # Same inline constraints as before.
     assert "TableNextRow" not in block
     assert "SetScrollY" not in block
     for forbidden in (
@@ -60,17 +76,20 @@ def test_empty_state_is_inline_and_never_reserves_layout() -> None:
         assert forbidden not in MAIN
 
 
-def test_two_actions_reuse_the_existing_filter_and_search_paths() -> None:
+def test_clear_action_is_an_inline_text_link_on_the_existing_path() -> None:
     block = _overlay_block()
     assert 'L(Main_ClearAllBtn2)' in block
     assert "ClearAllFiltersForShowAll(state);" in block
     assert "RefreshSearchResults(state, true);" in block
-    assert 'L(Results_EmptySearchWholeLibrary)' in block
-    assert "state.searchBuffer[0] = '\\0';" in block
-    assert "state.focusSearchBar = true;" in block
-    assert "state.searchDebounce.reset();" in block
-    assert "AutoRenameTabBySearch(state, \"\");" in block
-    assert block.count("aura::ui::ActionButton(") == 2
+    assert "state.syncToTab();" in block
+    assert "aura::ui::ActionButton(" not in block
+    assert "Results_EmptySearchWholeLibrary" not in block
+    assert "searchBuffer[0] = '\\0'" not in block
+    assert "focusSearchBar = true" not in block
+    assert "resultsFeedbackSearchWholeHovered" not in APPSTATE
+    assert "resultsFeedbackEmptySearchWhole" not in APPSTATE
+    assert "resultsFeedbackEmptyText" not in APPSTATE
+    assert "search_whole" not in WINDOWS_MAIN
 
 
 def test_feedback_is_drawn_above_the_table_but_not_above_other_windows() -> None:
@@ -90,8 +109,8 @@ def test_contract_is_registered() -> None:
 if __name__ == "__main__":
     test_locale_copy_matches_the_approved_wording()
     test_search_start_timestamp_covers_both_submit_paths()
-    test_empty_state_is_inline_and_never_reserves_layout()
-    test_two_actions_reuse_the_existing_filter_and_search_paths()
+    test_empty_state_is_one_line_in_the_list_reading_flow()
+    test_clear_action_is_an_inline_text_link_on_the_existing_path()
     test_feedback_is_drawn_above_the_table_but_not_above_other_windows()
     test_contract_is_registered()
     print("PASS")

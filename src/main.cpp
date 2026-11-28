@@ -43128,7 +43128,6 @@ void RenderUI(AppState& state) {
             state.qaRegions.resultsFeedbackSearchingVisible = false;
             state.qaRegions.resultsFeedbackWindowHovered = false;
             state.qaRegions.resultsFeedbackClearHovered = false;
-            state.qaRegions.resultsFeedbackSearchWholeHovered = false;
 #endif
             if (state.viewMode == ViewMode::Browser || !state.database.isOpen() ||
                 state.startupNeedsDatabaseSetup || state.dbSwitchAwaitingResults ||
@@ -43255,106 +43254,136 @@ void RenderUI(AppState& state) {
                 ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
                 ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoDocking;
             if (ImGui::Begin("##ResultsEmptyFeedback", nullptr, feedbackFlags)) {
-                // Keep the empty-state window above the results table without
-                // stealing keyboard focus from the search box.
                 bringFeedbackToFront();
-                const float maxTextW = (std::max)(80.0f, (std::min)(bodySize.x - 32.0f, 640.0f));
-                ImFont* emphasisFont = GetUIListEmphasis();
-                if (emphasisFont) ImGui::PushFont(emphasisFont);
-                const ImVec2 mainSize = ImGui::CalcTextSize(noMatch, nullptr, false, maxTextW);
-                if (emphasisFont) ImGui::PopFont();
-                const ImVec2 detailSize = filterLine[0]
-                    ? ImGui::CalcTextSize(filterLine, nullptr, false, maxTextW)
-                    : ImVec2(0.0f, 0.0f);
-                const ImGuiStyle& style = ImGui::GetStyle();
-                const float buttonHeight = 34.0f;
-                const float buttonPadX = 14.0f;
-                const float clearWidth = ImGui::CalcTextSize(L(Main_ClearAllBtn2)).x +
-                    2.0f * buttonPadX;
-                const float wholeLibraryWidth =
-                    ImGui::CalcTextSize(L(Results_EmptySearchWholeLibrary)).x +
-                    2.0f * buttonPadX;
-                const float buttonGap = style.ItemSpacing.x;
-                const float buttonsWidth = clearWidth + buttonGap + wholeLibraryWidth;
-                const float detailGap = 8.0f;
-                const float buttonsGap = 18.0f;
-                const float contentHeight = mainSize.y +
-                    (filterLine[0] ? detailGap + detailSize.y : 0.0f) +
-                    buttonsGap + buttonHeight;
-                const float contentTop = (std::max)(
-                    12.0f, (bodySize.y - contentHeight) * 0.5f);
-
 #if ARIS_PREVIEW_ISOLATION
                 state.qaRegions.resultsFeedbackWindowHovered =
                     ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
-#endif
-                const float mainX = (bodySize.x - mainSize.x) * 0.5f;
-                ImGui::SetCursorPos(ImVec2(mainX, contentTop));
-                if (emphasisFont) ImGui::PushFont(emphasisFont);
-                ImGui::PushTextWrapPos(mainX + maxTextW);
-                ImGui::TextColored(results.text, "%s", noMatch);
-                ImGui::PopTextWrapPos();
-                if (emphasisFont) ImGui::PopFont();
-#if ARIS_PREVIEW_ISOLATION
                 const ImVec2 origin = ImGui::GetMainViewport()->Pos;
-                auto recordQaRect = [&](ImVec4& target) {
-                    const ImVec2 min = ImGui::GetItemRectMin();
-                    const ImVec2 max = ImGui::GetItemRectMax();
-                    target = ImVec4(min.x - origin.x, min.y - origin.y,
-                                    max.x - origin.x, max.y - origin.y);
-                };
-                state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
-                state.qaRegions.resultsFeedbackEmptyVisible = true;
-                recordQaRect(state.qaRegions.resultsFeedbackEmptyText);
 #endif
+                const float leftInset = workspacePx(18.0f);
+                const float rightInset = workspacePx(18.0f);
+                const float topInset = workspacePx(26.0f);
+                const float wrapWidth = (std::max)(
+                    workspacePx(40.0f), bodySize.x - leftInset - rightInset);
+                const float lineHeight = ImGui::GetTextLineHeight();
+                const std::string linkLabel = L(Main_ClearAllBtn2);
+                const std::string separator = u8" · ";
 
+                std::string message = noMatch;
                 if (filterLine[0]) {
-                    const float detailX = (bodySize.x - detailSize.x) * 0.5f;
-                    ImGui::SetCursorPos(ImVec2(detailX,
-                        contentTop + mainSize.y + detailGap));
-                    ImGui::TextColored(results.secondaryText, "%s", filterLine);
-#if ARIS_PREVIEW_ISOLATION
-                    // The detail line is informative only; the main text rect
-                    // remains the anchor for the empty state.
-#endif
+                    message += separator;
+                    message += filterLine;
                 }
 
-                const float buttonsX = (bodySize.x - buttonsWidth) * 0.5f;
-                const float buttonsY = contentTop + mainSize.y +
-                    (filterLine[0] ? detailGap + detailSize.y : 0.0f) + buttonsGap;
-                ImGui::SetCursorPos(ImVec2(buttonsX, buttonsY));
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(buttonPadX, 6.0f));
-                if (aura::ui::ActionButton(L(Main_ClearAllBtn2),
-                        ImVec2(clearWidth, buttonHeight),
-                        aura::ui::ButtonVariant::PrimarySearch)) {
+                // Lay out the sentence ourselves so the link always stays
+                // visible after a wrap. ImGui's SameLine-after-wrap can put the
+                // link on the first line and clip it at narrow widths.
+                std::vector<std::string> lines;
+                std::string currentLine;
+                auto trimRight = [](std::string value) {
+                    while (!value.empty() && value.back() == ' ') {
+                        value.pop_back();
+                    }
+                    return value;
+                };
+                auto pushLine = [&]() {
+                    std::string line = trimRight(currentLine);
+                    if (!line.empty()) lines.push_back(std::move(line));
+                    currentLine.clear();
+                };
+                auto isAsciiWord = [](unsigned char c) {
+                    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                           (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+                };
+                for (size_t i = 0; i < message.size();) {
+                    const unsigned char lead = static_cast<unsigned char>(message[i]);
+                    size_t unitLength = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+                    if (lead < 0x80 && isAsciiWord(lead)) {
+                        size_t end = i + unitLength;
+                        while (end < message.size() &&
+                               static_cast<unsigned char>(message[end]) < 0x80 &&
+                               isAsciiWord(static_cast<unsigned char>(message[end]))) {
+                            ++end;
+                        }
+                        unitLength = end - i;
+                    }
+                    unitLength = (std::min)(unitLength, message.size() - i);
+                    const std::string unit = message.substr(i, unitLength);
+                    const std::string candidate = currentLine + unit;
+                    if (!currentLine.empty() &&
+                        ImGui::CalcTextSize(candidate.c_str()).x > wrapWidth) {
+                        pushLine();
+                        if (unit == " ") continue;
+                    }
+                    if (currentLine.empty() && unit == " ") continue;
+                    currentLine += unit;
+                    i += unitLength;
+                }
+                pushLine();
+                if (lines.empty()) lines.push_back(std::string{});
+
+                size_t linkLine = lines.size() - 1;
+                float linkPrefixWidth = 0.0f;
+                const std::string lastLineWithLink =
+                    lines.back() + separator + linkLabel;
+                if (ImGui::CalcTextSize(lastLineWithLink.c_str()).x <= wrapWidth) {
+                    lines.back() = lastLineWithLink;
+                    linkPrefixWidth = ImGui::CalcTextSize(
+                        lines.back().substr(0, lines.back().size() - linkLabel.size()).c_str()).x;
+                } else {
+                    lines.push_back(separator + linkLabel);
+                    linkLine = lines.size() - 1;
+                    linkPrefixWidth = ImGui::CalcTextSize(separator.c_str()).x;
+                }
+
+                ImGui::SetCursorPos(ImVec2(leftInset, topInset));
+                const ImVec2 lineOrigin = ImGui::GetCursorScreenPos();
+                ImDrawList* drawList = ImGui::GetWindowDrawList();
+                const ImU32 lineColor = ImGui::GetColorU32(results.secondaryText);
+                for (size_t i = 0; i < lines.size(); ++i) {
+                    const ImVec2 pos(lineOrigin.x, lineOrigin.y + lineHeight * static_cast<float>(i));
+                    if (i == linkLine) {
+                        const std::string prefix =
+                            lines[i].substr(0, lines[i].size() - linkLabel.size());
+                        drawList->AddText(pos, lineColor, prefix.c_str());
+                    } else {
+                        drawList->AddText(pos, lineColor, lines[i].c_str());
+                    }
+                }
+
+                const ImVec2 linkPos(lineOrigin.x + linkPrefixWidth,
+                                     lineOrigin.y + lineHeight * static_cast<float>(linkLine));
+                const ImVec2 linkSize = ImGui::CalcTextSize(linkLabel.c_str());
+                ImGui::SetCursorScreenPos(linkPos);
+                const bool linkClicked =
+                    ImGui::InvisibleButton("##ClearAllFiltersLink", linkSize);
+                const bool linkHovered = ImGui::IsItemHovered();
+                const ImVec4 linkColor = linkHovered
+                    ? ThemeColors::current().controlAccent : results.secondaryText;
+                drawList->AddText(linkPos, ImGui::GetColorU32(linkColor), linkLabel.c_str());
+                if (linkHovered) {
+                    drawList->AddLine(
+                        ImVec2(linkPos.x, linkPos.y + linkSize.y - 1.0f),
+                        ImVec2(linkPos.x + linkSize.x, linkPos.y + linkSize.y - 1.0f),
+                        ImGui::GetColorU32(linkColor), 1.0f);
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                }
+
+#if ARIS_PREVIEW_ISOLATION
+                const ImVec2 linkMin = ImGui::GetItemRectMin();
+                const ImVec2 linkMax = ImGui::GetItemRectMax();
+                state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
+                state.qaRegions.resultsFeedbackEmptyVisible = true;
+                state.qaRegions.resultsFeedbackClearHovered = linkHovered;
+                state.qaRegions.resultsFeedbackEmptyClearAll = ImVec4(
+                    linkMin.x - origin.x, linkMin.y - origin.y,
+                    linkMax.x - origin.x, linkMax.y - origin.y);
+#endif
+                if (linkClicked) {
                     ClearAllFiltersForShowAll(state);
                     RefreshSearchResults(state, true);
                     state.syncToTab();
                 }
-#if ARIS_PREVIEW_ISOLATION
-                state.qaRegions.resultsFeedbackClearHovered = ImGui::IsItemHovered();
-                recordQaRect(state.qaRegions.resultsFeedbackEmptyClearAll);
-#endif
-                ImGui::SameLine(0.0f, buttonGap);
-                if (aura::ui::ActionButton(L(Results_EmptySearchWholeLibrary),
-                        ImVec2(wholeLibraryWidth, buttonHeight),
-                        aura::ui::ButtonVariant::Quiet)) {
-                    state.searchBuffer[0] = '\0';
-                    state.searchDebounce.reset();
-                    state.lastAppliedSearchText.clear();
-                    state.filterQueryGeneration++;
-                    state.suppressNextRealtimeSearchCommit = true;
-                    state.focusSearchBar = true;
-                    state.clearPendingWaveforms();
-                    RefreshSearchResults(state, true);
-                    state.syncToTab();
-                    AutoRenameTabBySearch(state, "");
-                }
-#if ARIS_PREVIEW_ISOLATION
-                state.qaRegions.resultsFeedbackSearchWholeHovered = ImGui::IsItemHovered();
-                recordQaRect(state.qaRegions.resultsFeedbackEmptySearchWhole);
-#endif
-                ImGui::PopStyleVar();
             }
             ImGui::End();
             ImGui::PopStyleVar(3);
