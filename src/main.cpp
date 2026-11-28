@@ -43126,8 +43126,6 @@ void RenderUI(AppState& state) {
             state.qaRegions.resultsFeedbackFrame = -1;
             state.qaRegions.resultsFeedbackEmptyVisible = false;
             state.qaRegions.resultsFeedbackSearchingVisible = false;
-            state.qaRegions.resultsFeedbackWindowHovered = false;
-            state.qaRegions.resultsFeedbackClearHovered = false;
 #endif
             if (state.viewMode == ViewMode::Browser || !state.database.isOpen() ||
                 state.startupNeedsDatabaseSetup || state.dbSwitchAwaitingResults ||
@@ -43252,21 +43250,16 @@ void RenderUI(AppState& state) {
                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                 ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
-                ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoDocking;
+                ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoDocking |
+                ImGuiWindowFlags_NoInputs;
             if (ImGui::Begin("##ResultsEmptyFeedback", nullptr, feedbackFlags)) {
                 bringFeedbackToFront();
-#if ARIS_PREVIEW_ISOLATION
-                state.qaRegions.resultsFeedbackWindowHovered =
-                    ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
-                const ImVec2 origin = ImGui::GetMainViewport()->Pos;
-#endif
                 const float leftInset = workspacePx(18.0f);
                 const float rightInset = workspacePx(18.0f);
                 const float topInset = workspacePx(26.0f);
                 const float wrapWidth = (std::max)(
                     workspacePx(40.0f), bodySize.x - leftInset - rightInset);
                 const float lineHeight = ImGui::GetTextLineHeight();
-                const std::string linkLabel = L(Main_ClearAllBtn2);
                 const std::string separator = u8" · ";
 
                 std::string message = noMatch;
@@ -43275,9 +43268,8 @@ void RenderUI(AppState& state) {
                     message += filterLine;
                 }
 
-                // Lay out the sentence ourselves so the link always stays
-                // visible after a wrap. ImGui's SameLine-after-wrap can put the
-                // link on the first line and clip it at narrow widths.
+                // Lay out the sentence ourselves so the narrow-window wrap
+                // never clips the trailing filter sentence.
                 std::vector<std::string> lines;
                 std::string currentLine;
                 auto trimRight = [](std::string value) {
@@ -43322,68 +43314,26 @@ void RenderUI(AppState& state) {
                 pushLine();
                 if (lines.empty()) lines.push_back(std::string{});
 
-                size_t linkLine = lines.size() - 1;
-                float linkPrefixWidth = 0.0f;
-                const std::string lastLineWithLink =
-                    lines.back() + separator + linkLabel;
-                if (ImGui::CalcTextSize(lastLineWithLink.c_str()).x <= wrapWidth) {
-                    lines.back() = lastLineWithLink;
-                    linkPrefixWidth = ImGui::CalcTextSize(
-                        lines.back().substr(0, lines.back().size() - linkLabel.size()).c_str()).x;
-                } else {
-                    lines.push_back(separator + linkLabel);
-                    linkLine = lines.size() - 1;
-                    linkPrefixWidth = ImGui::CalcTextSize(separator.c_str()).x;
-                }
-
                 ImGui::SetCursorPos(ImVec2(leftInset, topInset));
                 const ImVec2 lineOrigin = ImGui::GetCursorScreenPos();
                 ImDrawList* drawList = ImGui::GetWindowDrawList();
                 const ImU32 lineColor = ImGui::GetColorU32(results.secondaryText);
                 for (size_t i = 0; i < lines.size(); ++i) {
-                    const ImVec2 pos(lineOrigin.x, lineOrigin.y + lineHeight * static_cast<float>(i));
-                    if (i == linkLine) {
-                        const std::string prefix =
-                            lines[i].substr(0, lines[i].size() - linkLabel.size());
-                        drawList->AddText(pos, lineColor, prefix.c_str());
-                    } else {
-                        drawList->AddText(pos, lineColor, lines[i].c_str());
-                    }
+                    drawList->AddText(
+                        ImVec2(lineOrigin.x, lineOrigin.y + lineHeight * static_cast<float>(i)),
+                        lineColor, lines[i].c_str());
                 }
-
-                const ImVec2 linkPos(lineOrigin.x + linkPrefixWidth,
-                                     lineOrigin.y + lineHeight * static_cast<float>(linkLine));
-                const ImVec2 linkSize = ImGui::CalcTextSize(linkLabel.c_str());
-                ImGui::SetCursorScreenPos(linkPos);
-                const bool linkClicked =
-                    ImGui::InvisibleButton("##ClearAllFiltersLink", linkSize);
-                const bool linkHovered = ImGui::IsItemHovered();
-                const ImVec4 linkColor = linkHovered
-                    ? ThemeColors::current().controlAccent : results.secondaryText;
-                drawList->AddText(linkPos, ImGui::GetColorU32(linkColor), linkLabel.c_str());
-                if (linkHovered) {
-                    drawList->AddLine(
-                        ImVec2(linkPos.x, linkPos.y + linkSize.y - 1.0f),
-                        ImVec2(linkPos.x + linkSize.x, linkPos.y + linkSize.y - 1.0f),
-                        ImGui::GetColorU32(linkColor), 1.0f);
-                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                }
+                // SetCursorPos + draw-list text alone looks like an attempt to
+                // extend the window bounds without submitting an item, which
+                // trips the Debug boundary assert. Submit an invisible item at
+                // the same origin; NoInputs keeps the whole overlay inert.
+                ImGui::SetCursorPos(ImVec2(leftInset, topInset));
+                ImGui::Dummy(ImVec2(wrapWidth, lineHeight * static_cast<float>(lines.size())));
 
 #if ARIS_PREVIEW_ISOLATION
-                const ImVec2 linkMin = ImGui::GetItemRectMin();
-                const ImVec2 linkMax = ImGui::GetItemRectMax();
                 state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
                 state.qaRegions.resultsFeedbackEmptyVisible = true;
-                state.qaRegions.resultsFeedbackClearHovered = linkHovered;
-                state.qaRegions.resultsFeedbackEmptyClearAll = ImVec4(
-                    linkMin.x - origin.x, linkMin.y - origin.y,
-                    linkMax.x - origin.x, linkMax.y - origin.y);
 #endif
-                if (linkClicked) {
-                    ClearAllFiltersForShowAll(state);
-                    RefreshSearchResults(state, true);
-                    state.syncToTab();
-                }
             }
             ImGui::End();
             ImGui::PopStyleVar(3);

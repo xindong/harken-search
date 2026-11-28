@@ -8663,56 +8663,48 @@ static void PollQaCommandFile(AppState& state) {
 #if ARIS_PREVIEW_ISOLATION
     } else if (cmd == "results_feedback_state") {
         auto& qr = state.qaRegions;
-        char clearAll[96], searchingText[96];
-        snprintf(clearAll, sizeof(clearAll), "[%.1f,%.1f,%.1f,%.1f]",
-                 qr.resultsFeedbackEmptyClearAll.x, qr.resultsFeedbackEmptyClearAll.y,
-                 qr.resultsFeedbackEmptyClearAll.z, qr.resultsFeedbackEmptyClearAll.w);
+        char searchingText[96];
         snprintf(searchingText, sizeof(searchingText), "[%.1f,%.1f,%.1f,%.1f]",
                  qr.resultsFeedbackSearchingText.x, qr.resultsFeedbackSearchingText.y,
                  qr.resultsFeedbackSearchingText.z, qr.resultsFeedbackSearchingText.w);
-        char buf[640];
+        char buf[512];
         snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"cmd\":\"results_feedback_state\","
             "\"frame\":%d,\"current_frame\":%d,"
             "\"empty_visible\":%s,\"searching_visible\":%s,"
-            "\"window_hovered\":%s,\"clear_hovered\":%s,"
             "\"mouse\":[%.1f,%.1f],\"viewport\":[%.1f,%.1f],"
-            "\"clear_all\":%s,\"searching_text\":%s}",
+            "\"searching_text\":%s}",
             qr.resultsFeedbackFrame, ImGui::GetFrameCount(),
             qr.resultsFeedbackEmptyVisible ? "true" : "false",
             qr.resultsFeedbackSearchingVisible ? "true" : "false",
-            qr.resultsFeedbackWindowHovered ? "true" : "false",
-            qr.resultsFeedbackClearHovered ? "true" : "false",
             ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y,
             ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y,
-            clearAll, searchingText);
+            searchingText);
         result = buf;
 
-    } else if (cmd == "results_feedback_pointer") {
+    } else if (cmd == "filter_clear_pointer") {
         static std::string heldKey;
         const std::string phase = getStr(raw, "phase");
-        const std::string key = getStr(raw, "key");
-        const auto& qr = state.qaRegions;
-        const ImVec4* target = nullptr;
-        if (key == "clear_all") target = &qr.resultsFeedbackEmptyClearAll;
-        const bool validTarget = target && qr.resultsFeedbackFrame == ImGui::GetFrameCount() &&
-            qr.resultsFeedbackEmptyVisible && target->z > target->x && target->w > target->y;
+        const auto it = state.qaFilterUiRects.find("clear_all");
+        const bool validTarget = it != state.qaFilterUiRects.end() &&
+            state.searchBuffer[0] != '\0' &&
+            it->second.z > it->second.x && it->second.w > it->second.y;
         if (!validTarget || s_magicEqQaPointer.pending ||
             (phase != "hover" && phase != "down" && phase != "up") ||
             ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
-            (phase == "up" && (!s_magicEqQaPointer.held || heldKey != key))) {
-            result = R"({"ok":false,"error":"invalid_results_feedback_pointer_transition"})";
+            (phase == "up" && (!s_magicEqQaPointer.held || heldKey != "clear_all"))) {
+            result = R"({"ok":false,"error":"invalid_filter_clear_pointer_transition"})";
         } else {
-            // QA rects are client-relative for screenshots. With multi-viewport
-            // enabled, ImGui mouse events use absolute screen coordinates.
-            const float x = (target->x + target->z) * 0.5f +
+            // QA rects are client-relative while ImGui mouse events use
+            // absolute screen coordinates under multi-viewport.
+            const float x = (it->second.x + it->second.z) * 0.5f +
                 ImGui::GetMainViewport()->Pos.x;
-            const float y = (target->y + target->w) * 0.5f +
+            const float y = (it->second.y + it->second.w) * 0.5f +
                 ImGui::GetMainViewport()->Pos.y;
             s_magicEqQaPointer = {true, phase != "hover", phase == "down", x, y,
                                   ImGui::GetMainViewport()->ID};
             if (phase == "up") { s_magicEqQaPointer.held = false; heldKey.clear(); }
-            if (phase == "down") heldKey = key;
+            if (phase == "down") heldKey = "clear_all";
             result = R"({"ok":true})";
         }
 #endif

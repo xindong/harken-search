@@ -60,10 +60,16 @@ def test_empty_state_is_one_line_in_the_list_reading_flow() -> None:
     assert "(bodySize.y - contentHeight) * 0.5f" not in block
     assert "std::vector<std::string> lines" in block
     assert "wrapWidth" in block
-    assert "lines.push_back(separator + linkLabel)" in block
-    assert "InvisibleButton(\"##ClearAllFiltersLink\"" in block
     assert "drawList->AddText" in block
-    assert "ImGui::SetMouseCursor(ImGuiMouseCursor_Hand)" in block
+
+    # Empty-state surface is now purely informational.
+    assert "Main_ClearAllBtn2" not in block
+    assert "ClearAllFiltersForShowAll" not in block
+    assert "ClearAllFiltersLink" not in block
+    assert "InvisibleButton" not in block
+    assert "SetMouseCursor(ImGuiMouseCursor_Hand)" not in block
+    assert "ImGuiWindowFlags_NoInputs" in block
+    assert "ImGui::Dummy(" in block
 
     # Same inline constraints as before.
     assert "TableNextRow" not in block
@@ -76,20 +82,22 @@ def test_empty_state_is_one_line_in_the_list_reading_flow() -> None:
         assert forbidden not in MAIN
 
 
-def test_clear_action_is_an_inline_text_link_on_the_existing_path() -> None:
+def test_filter_bar_keeps_the_only_clear_entry() -> None:
     block = _overlay_block()
-    assert 'L(Main_ClearAllBtn2)' in block
-    assert "ClearAllFiltersForShowAll(state);" in block
-    assert "RefreshSearchResults(state, true);" in block
-    assert "state.syncToTab();" in block
-    assert "aura::ui::ActionButton(" not in block
-    assert "Results_EmptySearchWholeLibrary" not in block
-    assert "searchBuffer[0] = '\\0'" not in block
-    assert "focusSearchBar = true" not in block
-    assert "resultsFeedbackSearchWholeHovered" not in APPSTATE
-    assert "resultsFeedbackEmptySearchWhole" not in APPSTATE
-    assert "resultsFeedbackEmptyText" not in APPSTATE
-    assert "search_whole" not in WINDOWS_MAIN
+    assert "resultsFeedbackEmptyClearAll" not in APPSTATE
+    assert "resultsFeedbackClearHovered" not in APPSTATE
+    assert "resultsFeedbackWindowHovered" not in APPSTATE
+    assert "results_feedback_pointer" not in WINDOWS_MAIN
+    assert "filter_clear_pointer" in WINDOWS_MAIN
+    assert 'state.qaFilterUiRects.find("clear_all")' in WINDOWS_MAIN
+
+    # The existing filter bar remains the one clear entry.
+    filter_bar = MAIN[MAIN.index("// Display filter bar if any filters are active"):
+                      MAIN.index("// File table with sortable columns")]
+    assert "ImGui::Button(L(Main_ClearAllBtn2))" in filter_bar
+    assert "ClearAllFiltersForShowAll(state);" in filter_bar
+    assert "RefreshSearchResults(state, true);" in filter_bar
+    assert "state.syncToTab();" in filter_bar
 
 
 def test_feedback_is_drawn_above_the_table_but_not_above_other_windows() -> None:
@@ -110,7 +118,7 @@ if __name__ == "__main__":
     test_locale_copy_matches_the_approved_wording()
     test_search_start_timestamp_covers_both_submit_paths()
     test_empty_state_is_one_line_in_the_list_reading_flow()
-    test_clear_action_is_an_inline_text_link_on_the_existing_path()
+    test_filter_bar_keeps_the_only_clear_entry()
     test_feedback_is_drawn_above_the_table_but_not_above_other_windows()
     test_contract_is_registered()
     print("PASS")

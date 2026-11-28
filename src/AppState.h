@@ -3458,9 +3458,6 @@ struct AppState {
         int resultsFeedbackFrame = -1;
         bool resultsFeedbackEmptyVisible = false;
         bool resultsFeedbackSearchingVisible = false;
-        bool resultsFeedbackWindowHovered = false;
-        bool resultsFeedbackClearHovered = false;
-        ImVec4 resultsFeedbackEmptyClearAll{};
         ImVec4 resultsFeedbackSearchingText{};
 #endif
     } qaRegions;
