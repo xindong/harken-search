@@ -127,7 +127,8 @@
 // Audio drag card (waveform mini card that follows the cursor)
 #include "AudioDragCard.h"
 #include "platform/animation_preferences.h"
-#include "HarkenSearchWidgets.h"        // Aris shared controls for core product flows
+#include "HarkenSearchWidgets.h"
+#include "ui/UiScale.h"        // Aris shared controls for core product flows
 #include "HarkenSearchIcons.h"          // 官方品牌字标（菜单栏/启动页同源）
 #include "../thirdparty/lucide/IconsLucide.h"
 #include "ThemeMascot.h"        // 主题精灵系统
@@ -11714,6 +11715,8 @@ void GuardInfoMetadataContext(AppState& state) {
     }
 }
 
+void StopCleanMissingCountProbe(AppState& state);
+
 static bool SwitchDatabase(AppState& state,
                            const std::string& newDbPathUtf8,
                            bool allowCreate,
@@ -11721,6 +11724,7 @@ static bool SwitchDatabase(AppState& state,
                            int initialWaveformCacheMode,
                            bool overwriteExisting,
                            std::function<void(bool, const std::string&)> afterDeferredStart) {
+    StopCleanMissingCountProbe(state);   // 统计线程必须在连接切换前结束
     if (RequestInfoMetadataLeave(state,[&state,newDbPathUtf8,allowCreate,initialWaveformCacheMode,overwriteExisting,afterDeferredStart=std::move(afterDeferredStart)] {
         std::string error;
         const bool started=SwitchDatabase(state,newDbPathUtf8,allowCreate,&error,initialWaveformCacheMode,overwriteExisting);
@@ -11928,6 +11932,29 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
         }
     });
     return true;
+}
+
+// 清理缺失记录的二次确认：确认框打开前异步统计一次可移除条数并缓存（TASK-20261127-DBF8AD）。
+// 只读探测，不修改数据库；统计结果只用于确认框显示影响范围。
+// 线程必须可 join：切库、关闭弹窗和应用退出前都先取消并等待，避免它在数据库连接关闭后继续读。
+void StopCleanMissingCountProbe(AppState& state) {
+    state.cleanMissingCountCancel.store(true, std::memory_order_release);
+    if (state.cleanMissingCountThread.joinable()) state.cleanMissingCountThread.join();
+    state.cleanMissingCountCancel.store(false, std::memory_order_release);
+    state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
+}
+
+static void BeginCleanMissingCountProbe(AppState& state) {
+    StopCleanMissingCountProbe(state);   // 复用前先收掉上一轮
+    state.cleanMissingCandidateCount.store(-1, std::memory_order_relaxed);
+    state.cleanMissingCountActive.store(true, std::memory_order_relaxed);
+    state.cleanMissingCountThread = std::thread([&state]() {
+        const int count = state.database.countMissingFilesOnDisk(
+            nullptr, &state.cleanMissingCountCancel);
+        if (!state.cleanMissingCountCancel.load(std::memory_order_acquire))
+            state.cleanMissingCandidateCount.store(count, std::memory_order_relaxed);
+        state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
+    });
 }
 
 #if ARIS_PREVIEW_ISOLATION
@@ -14335,6 +14362,89 @@ static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rul
     return L(Batch_RuleEditUnsupportedRule);
 }
 
+// Queue action icons must read as one set: the Lucide glyphs have different ink
+// boxes (the trash is taller than the arrows), so text-line centring leaves them
+// visibly off. Draw each glyph from the font atlas scaled to one ink height and
+// centred on its button, so the three share one size and one line in every state
+// (this is the same helper the batch editor used before it was merged upstream).
+static unsigned int BatchIconCodepoint(const char* utf8) {
+    if (!utf8 || !*utf8) return 0;
+    const unsigned char c0 = static_cast<unsigned char>(utf8[0]);
+    if (c0 < 0x80) return c0;
+    if ((c0 & 0xE0) == 0xC0) return ((c0 & 0x1Fu) << 6) | (utf8[1] & 0x3Fu);
+    if ((c0 & 0xF0) == 0xE0) {
+        return ((c0 & 0x0Fu) << 12) | ((utf8[1] & 0x3Fu) << 6) | (utf8[2] & 0x3Fu);
+    }
+    if ((c0 & 0xF8) == 0xF0) {
+        return ((c0 & 0x07u) << 18) | ((utf8[1] & 0x3Fu) << 12) |
+               ((utf8[2] & 0x3Fu) << 6) | (utf8[3] & 0x3Fu);
+    }
+    return 0;
+}
+
+static void DrawInkCenteredGlyph(ImDrawList* draw, const char* glyphUtf8,
+                                const ImVec2& rectMin, const ImVec2& rectMax,
+                                ImU32 color, float boxHeight) {
+    if (!draw || !glyphUtf8 || !*glyphUtf8) return;
+    ImFontBaked* baked = ImGui::GetFontBaked();
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    if (!baked || !atlas) return;
+    const ImWchar codepoint = static_cast<ImWchar>(BatchIconCodepoint(glyphUtf8));
+    const ImFontGlyph* glyph = baked->FindGlyph(codepoint);
+    if (!glyph || !glyph->Visible) return;
+    const float quadWidth = glyph->X1 - glyph->X0;
+    const float quadHeight = glyph->Y1 - glyph->Y0;
+    if (quadWidth <= 0.0f || quadHeight <= 0.0f) return;
+    // The atlas quad carries padding, and each Lucide icon fills it differently
+    // (arrow-up 0.78, trash-2 1.03 measured on this font). Scaling by that ratio
+    // gives every icon the same ink height on the same centre line.
+    static constexpr float kArrowInkRatio = 0.78f;
+    static constexpr float kTrashInkRatio = 1.03f;
+    const float inkRatio = (codepoint == BatchIconCodepoint(ICON_LC_TRASH))
+        ? kTrashInkRatio : kArrowInkRatio;
+    const float scale = (boxHeight / inkRatio) / quadHeight;
+    const float halfW = quadWidth * scale * 0.5f;
+    const float halfH = quadHeight * scale * 0.5f;
+    // The arrows sit 1px above the quad centre on this font (measured at the
+    // queue's 11.6px ink); the trash is already centred.
+    const float opticalNudge = (codepoint == BatchIconCodepoint(ICON_LC_TRASH))
+        ? 0.0f : (boxHeight / 11.6f);
+    const ImVec2 center((rectMin.x + rectMax.x) * 0.5f,
+                        (rectMin.y + rectMax.y) * 0.5f + opticalNudge);
+    draw->AddImage(atlas->TexRef, ImVec2(center.x - halfW, center.y - halfH),
+                   ImVec2(center.x + halfW, center.y + halfH),
+                   ImVec2(glyph->U0, glyph->V0), ImVec2(glyph->U1, glyph->V1), color);
+}
+
+// Icon button for the rule queue: the shared secondary frame, with the glyph
+// drawn ink-centred so the arrows and the trash share one optical centre.
+static bool BatchQueueIconButton(const char* id, const char* glyph, const char* tooltip,
+                                 bool enabled) {
+    using namespace aura::ui;
+    const ActionButtonStyle::Palette palette = ActionButtonStyle::Make(
+        ThemeColors::current(), ActionButtonStyle::CurrentSurface(),
+        ButtonVariant::Secondary);
+    // Scale the design token with the same composed multiplier the rest of the UI
+    // uses, so the button and its glyph grow with DPI / interface scale instead of
+    // staying a 20px target at 150%.
+    const float side = aris::design::kControlHeightSm * aura::ui::dpi::UiScale();
+    bool clicked = false;
+    if (!enabled) ImGui::BeginDisabled();
+    {
+        ActionButtonStyle::Scope scope(palette);
+        clicked = ImGui::Button(id, ImVec2(side, side));
+    }
+    DrawFocusRing();
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    DrawInkCenteredGlyph(ImGui::GetWindowDrawList(), glyph, min, max,
+                         ImGui::GetColorU32(palette.text), side * 0.58f);
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+    if (!enabled) ImGui::EndDisabled();
+    if (hovered && tooltip && *tooltip) ImGui::SetTooltip("%s", tooltip);
+    return clicked;
+}
+
 template <typename Rule, typename DrawLabel>
 static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLabel drawLabel) {
     const int count = static_cast<int>(rules.size());
@@ -14354,37 +14464,38 @@ static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLab
     }
     ImGui::EndChild();
 
-    const auto action = [](const char* label, bool enabled, bool destructive = false) {
-        ImGui::BeginDisabled(!enabled);
-        const bool pressed = destructive
-            ? aura::ui::ActionButton(label, ImVec2(0, 0), aura::ui::ButtonVariant::Danger)
-            : aura::ui::ActionButton(label);
-        ImGui::EndDisabled();
-        return pressed;
-    };
-    if (action(L(Main_MoveUpBtn), selection > 0)) {
+    // Reorder/remove are icon buttons in a fixed row under the list: their place
+    // never depends on which row is selected. 清空 stays a text action because it
+    // clears the whole queue rather than acting on the selection.
+    if (BatchQueueIconButton("##BatchQueueUp", ICON_LC_ARROW_UP, L(Main_MoveUpBtn),
+                             selection > 0)) {
         std::swap(rules[selection], rules[selection - 1]);
         --selection;
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_MoveDownBtn), selection >= 0 && selection + 1 < count)) {
+    if (BatchQueueIconButton("##BatchQueueDown", ICON_LC_ARROW_DOWN, L(Main_MoveDownBtn),
+                             selection >= 0 && selection + 1 < count)) {
         std::swap(rules[selection], rules[selection + 1]);
         ++selection;
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_RemoveBtn2), selection >= 0, true)) {
+    if (BatchQueueIconButton("##BatchQueueRemove", ICON_LC_TRASH, L(Main_RemoveBtn2),
+                             selection >= 0)) {
         rules.erase(rules.begin() + selection);
         selection = rules.empty() ? -1 : std::min(selection, static_cast<int>(rules.size()) - 1);
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_ClearQueueBtn), !rules.empty(), true)) {
+    ImGui::BeginDisabled(rules.empty());
+    if (aura::ui::ActionButton(L(Main_ClearQueueBtn), ImVec2(0, 0),
+                               aura::ui::ButtonVariant::Danger)) {
         rules.clear();
         selection = -1;
         changed = true;
     }
+    ImGui::EndDisabled();
     return changed;
 }
 
@@ -35752,6 +35863,28 @@ void RenderUI(AppState& state) {
         aura::ui::EndAlertDialog();
     }
 
+    // 完全重建波形缓存：二次确认（入口留在文件菜单原位）
+    if (state.showWaveformRebuildConfirm) {
+        ImGui::OpenPopup(L(Main_RebuildWaveCacheConfirm));
+        state.showWaveformRebuildConfirm = false;
+    }
+    if (aura::ui::BeginAlertDialog(L(Main_RebuildWaveCacheConfirm), L(Main_RebuildWaveCacheConfirm))) {
+        { ReadingTextScope _readingPopup;  // dialog body is a reading surface
+        ImGui::TextWrapped(L(Main_RebuildWaveCacheConfirmDetail));
+        ImGui::Spacing();
+        if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
+            ImGui::CloseCurrentPopup();
+            state.audioEngine.stop();
+            StartFullWaveformRebuild(state);
+        }
+        ImGui::SameLine();
+        if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
+            ImGui::CloseCurrentPopup();
+        }
+        }
+        aura::ui::EndAlertDialog();
+    }
+
     // ⚙️ 资产库管理中心
 
     if (state.showDbManagerDialog) {
@@ -35879,7 +36012,13 @@ void RenderUI(AppState& state) {
                 state.database.isOpen() && !state.isScanning.load() && state.database.getFileCount() > 0;
             ImGui::BeginDisabled(!canPurgeMissingSelection);
             if (aura::ui::ActionButton(L(Main_CleanMissingRecords), ImVec2(-1, 35), aura::ui::ButtonVariant::Danger)) {
-                StartGlobalMissingRecordsCleanup(state);
+                // 不可撤销的全库清理不再点即执行：先统计影响条数，再弹二次确认。
+                if (state.settings.suppressConfirmDialogs) {
+                    StartGlobalMissingRecordsCleanup(state);
+                } else {
+                    state.showCleanMissingConfirmDialog = true;
+                    BeginCleanMissingCountProbe(state);
+                }
             }
             ImGui::EndDisabled();
             if (!canPurgeMissingSelection && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -35952,6 +36091,36 @@ void RenderUI(AppState& state) {
             }
             ImGui::SameLine();
             if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) { state.dbDestroyErrorMsg.clear(); ImGui::CloseCurrentPopup(); }
+            }
+            aura::ui::EndAlertDialog();
+        }
+
+        // 清理全库缺失记录：二次确认（与删除库确认同一嵌套位置与 alert 样式）
+        if (state.showCleanMissingConfirmDialog) {
+            ImGui::OpenPopup(L(Misc_CleanGlobalMissingConfirmTitle));
+            state.showCleanMissingConfirmDialog = false;
+        }
+        if (aura::ui::BeginAlertDialog(L(Misc_CleanGlobalMissingConfirmTitle), L(Misc_CleanGlobalMissingConfirmTitle))) {
+            { ReadingTextScope _readingPopup;  // dialog body is a reading surface
+            const int candidateCount = state.cleanMissingCandidateCount.load(std::memory_order_relaxed);
+            if (candidateCount >= 0) {
+                ImGui::TextWrapped(L(Misc_CleanGlobalMissingConfirmFmt), candidateCount);
+            } else {
+                ImGui::TextUnformatted(L(Misc_CleanGlobalMissingCounting));
+            }
+            ImGui::Spacing();
+            ImGui::BeginDisabled(candidateCount < 0);
+            if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+                StartGlobalMissingRecordsCleanup(state);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+            }
             }
             aura::ui::EndAlertDialog();
         }
@@ -37616,15 +37785,8 @@ void RenderUI(AppState& state) {
                 state.scanDialogAutoStart = false;
                 state.showScanDialog = true;
             }
-            const bool canCleanMissingDb = state.database.isOpen() && !state.isScanning.load() && state.database.getFileCount() > 0;
-            ImGui::BeginDisabled(!canCleanMissingDb);
-            if (ImGui::MenuItem(L(Misc_CleanGlobalMissing))) {
-                StartGlobalMissingRecordsCleanup(state);
-            }
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !canCleanMissingDb) {
-                HarkenSearch::SetTooltip(L(Main_NonEmptyDbRequiredTip));
-            }
+            // 清理全库缺失记录已归位到素材库管理器维护区（同一动作只保留一个入口）。
+            // 波形重建两个入口按用户 2026-11-28 口径留在本菜单。见 TASK-20261127-DBF8AD。
 
             ImGui::Separator();
 
@@ -37634,7 +37796,6 @@ void RenderUI(AppState& state) {
                 const bool canRebuildCurrent = canRebuild &&
                     state.audioEngine.isLoaded() &&
                     !state.audioEngine.getLoadedFilePath().empty();
-
                 ImGui::BeginDisabled(!canRebuildCurrent);
                 if (ImGui::MenuItem(L(Misc_RebuildCurrentWave))) {
                     RebuildCurrentFileMainWaveform(state);
@@ -37650,13 +37811,19 @@ void RenderUI(AppState& state) {
                 }
 
                 ImGui::BeginDisabled(!canRebuild || state.waveformRebuildActive);
+                // 补齐缺失：增量补齐、已有条目不变，保持一键执行。
                 if (ImGui::MenuItem(L(Main_MenuFillMissingWave))) {
                     state.audioEngine.stop();
                     StartIncrementalWaveformRebuild(state);
                 }
+                // 完全重建会覆盖已有波形，先问一句（入口仍留在文件菜单原位）。
                 if (ImGui::MenuItem(L(Main_MenuRebuildAllWave))) {
-                    state.audioEngine.stop();
-                    StartFullWaveformRebuild(state);
+                    if (state.settings.suppressConfirmDialogs) {
+                        state.audioEngine.stop();
+                        StartFullWaveformRebuild(state);
+                    } else {
+                        state.showWaveformRebuildConfirm = true;
+                    }
                 }
                 ImGui::EndDisabled();
                 if (state.waveformRebuildActive) {

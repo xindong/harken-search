@@ -719,6 +719,9 @@ public:
     /// 全库清理缺失：遍历 audio_files，检查磁盘存在性，删除不存在的记录。支持进度与取消。
     /// 与 docs/plans/2026-03-17-全库清理缺失功能设计.md 一致。
     int removeMissingFilesDatabaseWide(ScanProgressCallback callback = nullptr, std::atomic<bool>* cancelFlag = nullptr);
+    /// 统计全库缺失条数（只读探测，不改库）。供清理前二次确认框显示影响范围。
+    /// NAS 断开 / 凭据过期（Unreachable）不计入缺失，与被清理逻辑保持一致。
+    int countMissingFilesOnDisk(ScanProgressCallback callback = nullptr, std::atomic<bool>* cancelFlag = nullptr);
     AudioRecord getFileByPath(const std::string& filePath);
     AudioRecord getFileById(int64_t id);
 

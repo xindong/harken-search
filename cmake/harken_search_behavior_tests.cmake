@@ -1992,6 +1992,10 @@ if(WIN32)
     aura_set_test_labels(TestMagicEQCaptureLoss core)
 endif()
 
+add_test(NAME TestDestructiveMaintenanceGuard
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_destructive_maintenance_guard.py)
+aura_set_test_labels(TestDestructiveMaintenanceGuard ui)
+
 add_test(NAME TestMagicEQUiContract
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_magic_eq_ui_contract.py)
 aura_set_test_labels(TestMagicEQUiContract core)
