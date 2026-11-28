@@ -1,4 +1,5 @@
 #include "Database.h"
+#include "HarkenMeta.h"
 
 #include <functional>
 // i18n-anchor (F1, RQ-20260911-04): m_lastError/outError/heartbeatMsg feeders.
@@ -674,6 +675,9 @@ static bool WriteAppMetaString(sqlite3* db, const char* key, const std::string& 
 namespace fs = std::filesystem;
 
 namespace {
+// Bump when the aggregated search_data text changes. Version 3 adds the
+// previously omitted searchable extended fields, the id3 text values and the
+// harken_meta values to the background recompute.
 constexpr int kSearchDataMigrationVersion = 3;
 // One-time pass that fills the music columns for FLAC/OGG rows indexed before
 // the Vorbis comment reader understood composer/BPM/key. Only empty columns are
@@ -959,8 +963,27 @@ static const ExtMetaCol kExtMetaCols[] = {
     {"shoot_date",         true,  false},
     // System / User
     {"track_colour",       false, false},
+    // Harken-owned AI classification. Stored as a flat JSON object; its values
+    // are aggregated into search_data through json_extract, so the raw JSON
+    // keys never become searchable text.
+    {"harken_meta",        false, false},
 };
 static constexpr size_t kExtMetaCount = sizeof(kExtMetaCols) / sizeof(kExtMetaCols[0]);
+
+// harken_meta is JSON, but a legacy library gets the column as TEXT DEFAULT ''
+// and a damaged write can leave anything behind. Guard every extraction so a
+// malformed document cannot fail the statement that touches the row.
+static std::string HarkenJsonText(const std::string& columnExpression, const char* key) {
+    return "IFNULL(json_extract(CASE WHEN json_valid(" + columnExpression + ") THEN " +
+           columnExpression + " ELSE NULL END,'$." + std::string(key) + "'),'')";
+}
+
+// Values inside harken_meta that participate in search. Keep this list in sync
+// with HarkenMeta::SearchText.
+static std::string HarkenMetaSearchSql(const std::string& columnExpression) {
+    return " || ' ' || " + HarkenJsonText(columnExpression, "category") +
+           " || ' ' || " + HarkenJsonText(columnExpression, "function");
+}
 
 static constexpr const char* kOptionalMetadataSearchColumns[] = {
     "composer", "track_year", "bpm", "musical_key", "mood"
@@ -977,6 +1000,7 @@ static std::string SearchableMetadataSql(bool includeId3) {
     for (const auto& metadata : kExtMetaCols) {
         if (metadata.searchable) suffix += " || ' ' || IFNULL(" + std::string(metadata.col) + ",'')";
     }
+    suffix += HarkenMetaSearchSql("harken_meta");
     if (includeId3) suffix += " || ' ' || aura_id3_text_values(id3_text_tags)";
     return suffix;
 }
@@ -1014,7 +1038,7 @@ static const char* kRecordColumns =
     "scene, take_num, tape, "
     "bw_description, bw_originator, bw_originator_ref, bw_date, bw_time, bw_umid, bw_coding_history, "
     "ixml_project, ixml_note, ixml_file_uid, ixml_track_layout, "
-    "shoot_date, track_colour, "
+    "shoot_date, track_colour, harken_meta, "
     // F-033 Music Mode extended fields
     "album_artist, track_number, disc_number, "
     "energy_tension, energy_drive, "
@@ -1041,7 +1065,7 @@ static const char* kRecordColumnsAf =
     "af.scene, af.take_num, af.tape, "
     "af.bw_description, af.bw_originator, af.bw_originator_ref, af.bw_date, af.bw_time, af.bw_umid, af.bw_coding_history, "
     "af.ixml_project, af.ixml_note, af.ixml_file_uid, af.ixml_track_layout, "
-    "af.shoot_date, af.track_colour, "
+    "af.shoot_date, af.track_colour, af.harken_meta, "
     // F-033 Music Mode extended fields
     "af.album_artist, af.track_number, af.disc_number, "
     "af.energy_tension, af.energy_drive, "
@@ -3113,6 +3137,8 @@ bool Database::createTables() {
     ensureColumn(m_db, "audio_files", "shoot_date", "TEXT");
     // System / User
     ensureColumn(m_db, "audio_files", "track_colour", "TEXT");
+    // Harken-owned AI classification JSON; preserved across rescans.
+    ensureColumn(m_db, "audio_files", "harken_meta", "TEXT DEFAULT ''");
 
     // Audio similarity features (F-028)
     ensureColumn(m_db, "audio_files", "audio_features", "BLOB");
@@ -3150,6 +3176,8 @@ bool Database::createTables() {
     ensureColumn(m_db, "audio_files", "vocal_type",         "TEXT DEFAULT ''");
     ensureColumn(m_db, "audio_files", "snoozed_until",      "INTEGER DEFAULT 0");
 
+    // Each version recomputes every existing row. Version 1 only filled NULLs,
+    // so bumping the marker alone left old pinyin tokens in place.
     if (ReadAppMetaInt(m_db, "search_data_migrated") != kSearchDataMigrationVersion) {
         DIAG_ACTION("Database", "SearchDataBackfillDeferred: remaining rows continue in the background");
     }
@@ -4373,6 +4401,7 @@ static const std::string& GetAddFileSql() {
                 searchExpr += " || ' ' || IFNULL(" + value + ",'')";
             }
         }
+        searchExpr += HarkenMetaSearchSql("audio_files.harken_meta");
         searchExpr += " || ' ' || aura_id3_text_values(COALESCE(excluded.id3_text_tags, audio_files.id3_text_tags))";
         upsert += ", search_data = aura_search_data(" + searchExpr + ")";
 
@@ -4502,6 +4531,13 @@ bool Database::upsertFile(const AudioRecord& record, bool refreshFolderCount) {
             searchDataText += " " + it->second;
         }
     }
+    {
+        auto it = record.meta.find("harken_meta");
+        if (it != record.meta.end() && !it->second.empty()) {
+            const std::string harkenText = HarkenMeta::SearchText(it->second);
+            if (!harkenText.empty()) searchDataText += " " + harkenText;
+        }
+    }
     AppendId3TextValues(searchDataText, record.id3TextTags);
     std::string searchData = HarkenSearch::Search::BuildSearchDataForFts(searchDataText);
     sqlite3_bind_text(stmt, 30, searchData.c_str(), -1, SQLITE_TRANSIENT);
@@ -4628,6 +4664,15 @@ bool BuildMetadataPatchUpdateSql(const MetadataEditPatch& patch, MetadataPatchSq
     for (const auto& metadata : kExtMetaCols) {
         if (metadata.searchable) searchData += expression(metadata.col);
     }
+    // harken_meta is JSON: aggregate its values, from the bound parameter when
+    // this patch carries it (SET expressions read the pre-update row).
+    const std::string harkenSource = [&searchParams]() {
+        const auto bound = searchParams.find("harken_meta");
+        return bound == searchParams.end()
+            ? std::string("harken_meta") : "?" + std::to_string(bound->second);
+    }();
+    searchData += " || ' ' || " + HarkenJsonText(harkenSource, "category") +
+                  " || ' ' || " + HarkenJsonText(harkenSource, "function");
 
     plan.sql = "UPDATE audio_files SET " + setClauses +
         ", search_data = aura_search_data(" + searchData +
@@ -4702,12 +4747,61 @@ void LogMetadataPatchDiag(const char* detail) {
     DIAG_ACTION("Metadata", detail);
 }
 
+// 批量改元数据的回调节流：每 16 条报一次，最后一定补一次收尾。
+// 大库里每行一次回调会把 UI 线程压满，一次不报又看不到进度。
+constexpr int kMetadataPatchProgressStride = 16;
+
+class MetadataPatchReporter {
+public:
+    MetadataPatchReporter(MetadataPatchProgressCallback cb, std::atomic<bool>* cancelFlag)
+        : cb_(std::move(cb)), cancel_(cancelFlag) {}
+
+    // 预检和写入各自是一个阶段，各自从 0 开始计。
+    void Begin(int total, bool verifying) {
+        total_ = total;
+        done_ = 0;
+        verifying_ = verifying;
+        Emit(true);
+    }
+
+    void Advance() {
+        ++done_;
+        if (done_ % kMetadataPatchProgressStride == 0) Emit(false);
+    }
+
+    void Finish() { Emit(true); }
+
+    bool CancelRequested() const {
+        return cancel_ != nullptr && cancel_->load(std::memory_order_relaxed);
+    }
+
+private:
+    void Emit(bool force) {
+        if (!cb_) return;
+        if (!force && done_ % kMetadataPatchProgressStride != 0) return;
+        MetadataPatchProgress snapshot;
+        snapshot.done = done_;
+        snapshot.total = total_;
+        snapshot.verifying = verifying_;
+        cb_(snapshot);
+    }
+
+    MetadataPatchProgressCallback cb_;
+    std::atomic<bool>* cancel_ = nullptr;
+    int total_ = 0;
+    int done_ = 0;
+    bool verifying_ = false;
+};
+
 }  // namespace
 
 BatchMetadataApplyResult Database::applyMetadataPatchBatch(const std::vector<int64_t>& fileIds,
-                                                            const MetadataEditPatch& patch) {
+                                                            const MetadataEditPatch& patch,
+                                                            MetadataPatchProgressCallback progress,
+                                                            std::atomic<bool>* cancelFlag) {
     BatchMetadataApplyResult result;
     result.total = (int)fileIds.size();
+    MetadataPatchReporter reporter(std::move(progress), cancelFlag);
 
     if (!m_db || fileIds.empty()) {
         if (!m_db && result.total > 0) {
@@ -4723,7 +4817,15 @@ BatchMetadataApplyResult Database::applyMetadataPatchBatch(const std::vector<int
         return result;
     }
 
+    // 预检本身在库大时也是一次 O(n) 的读，进度要从这里就开始报。
+    reporter.Begin(result.total, true);
     for (int64_t fileId : fileIds) {
+        if (reporter.CancelRequested()) {
+            result.cancelled = true;
+            result.errors.push_back("cancelled by user");
+            DIAG_ACTION_FMT("Metadata", "PatchBatchCancelled: stage=preflight total=%d", result.total);
+            return result;
+        }
         const AudioRecord rec = getFileById(fileId);
         if (!rec.filePath.empty() && Platform::FileSystem::IsNetworkPath(rec.filePath)) {
             result.failed = result.total;
@@ -4732,7 +4834,9 @@ BatchMetadataApplyResult Database::applyMetadataPatchBatch(const std::vector<int
             m_lastError = L(Write_BlockedNetworkLibrary);
             return result;
         }
+        reporter.Advance();
     }
+    reporter.Finish();
 
     MetadataPatchSqlPlan plan;
     if (!BuildMetadataPatchUpdateSql(patch, plan)) {
@@ -4786,8 +4890,14 @@ BatchMetadataApplyResult Database::applyMetadataPatchBatch(const std::vector<int
     }
 
     bool allOk = true;
+    bool cancelled = false;
 
+    reporter.Begin(result.total, false);
     for (int64_t fileId : fileIds) {
+        if (reporter.CancelRequested()) {
+            cancelled = true;
+            break;
+        }
         if (fileId <= 0) {
             result.failed++;
             result.failedFileIds.push_back(fileId);
@@ -4796,6 +4906,7 @@ BatchMetadataApplyResult Database::applyMetadataPatchBatch(const std::vector<int
             DIAG_ACTION_FMT("Metadata",
                             "PatchRejected: reason=invalid_file_id id=%lld",
                             (long long)fileId);
+            reporter.Advance();
             continue;
         }
         if (!AudioFileIdExists(existsStmt, fileId)) {
@@ -4806,6 +4917,7 @@ BatchMetadataApplyResult Database::applyMetadataPatchBatch(const std::vector<int
             DIAG_ACTION_FMT("Metadata",
                             "PatchRejected: reason=missing_file_id id=%lld",
                             (long long)fileId);
+            reporter.Advance();
             continue;
         }
 
@@ -4822,10 +4934,25 @@ BatchMetadataApplyResult Database::applyMetadataPatchBatch(const std::vector<int
             allOk = false;
         }
         sqlite3_reset(stmt);
+        reporter.Advance();
     }
 
     sqlite3_finalize(stmt);
     sqlite3_finalize(existsStmt);
+
+    // 取消要整批回滚，不能把已经写进去的一半当成成功。
+    if (cancelled) {
+        if (needOwnTxn) rollbackTransaction();
+        result.cancelled = true;
+        result.success = 0;
+        result.failed = 0;
+        result.failedFileIds.clear();
+        result.errors.clear();
+        result.errors.push_back("cancelled by user");
+        DIAG_ACTION_FMT("Metadata", "PatchBatchCancelled: stage=write total=%d", result.total);
+        return result;
+    }
+    reporter.Finish();
 
     if (needOwnTxn) {
         if (allOk) {
@@ -4863,9 +4990,12 @@ BatchMetadataApplyResult Database::applyMetadataPatchBatch(const std::vector<int
 }
 
 BatchMetadataApplyResult Database::applyMetadataPatchMany(
-    const std::vector<std::pair<int64_t, MetadataEditPatch>>& items) {
+    const std::vector<std::pair<int64_t, MetadataEditPatch>>& items,
+    MetadataPatchProgressCallback progress,
+    std::atomic<bool>* cancelFlag) {
     BatchMetadataApplyResult result;
     result.total = (int)items.size();
+    MetadataPatchReporter reporter(std::move(progress), cancelFlag);
 
     if (!m_db || items.empty()) {
         if (!m_db && result.total > 0) {
@@ -4878,7 +5008,14 @@ BatchMetadataApplyResult Database::applyMetadataPatchMany(
 
     int emptyOk = 0;
     std::map<std::string, std::vector<std::pair<int64_t, MetadataEditPatch>>> groups;
+    reporter.Begin(result.total, true);
     for (const auto& entry : items) {
+        if (reporter.CancelRequested()) {
+            result.cancelled = true;
+            result.errors.push_back("cancelled by user");
+            DIAG_ACTION_FMT("Metadata", "PatchManyCancelled: stage=preflight total=%d", result.total);
+            return result;
+        }
         const AudioRecord rec = getFileById(entry.first);
         if (!rec.filePath.empty() && Platform::FileSystem::IsNetworkPath(rec.filePath)) {
             result.failed = result.total;
@@ -4890,10 +5027,13 @@ BatchMetadataApplyResult Database::applyMetadataPatchMany(
         const MetadataEditPatch& p = entry.second;
         if (p.isEmpty()) {
             emptyOk++;
+            reporter.Advance();
             continue;
         }
         groups[MetadataPatchKey(p)].push_back(entry);
+        reporter.Advance();
     }
+    reporter.Finish();
 
     const bool needOwnTxn = (sqlite3_get_autocommit(m_db) != 0);
     if (needOwnTxn) {
@@ -4917,10 +5057,13 @@ BatchMetadataApplyResult Database::applyMetadataPatchMany(
     }
 
     bool allOk = true;
+    bool cancelled = false;
     int dbSuccess = 0;
     int dbFailed = 0;
 
+    reporter.Begin(result.total, false);
     for (auto& g : groups) {
+        if (cancelled) break;
         std::vector<std::pair<int64_t, MetadataEditPatch>>& vec = g.second;
         if (vec.empty()) continue;
 
@@ -4954,6 +5097,10 @@ BatchMetadataApplyResult Database::applyMetadataPatchMany(
         }
 
         for (const auto& pr : vec) {
+            if (reporter.CancelRequested()) {
+                cancelled = true;
+                break;
+            }
             const int64_t fileId = pr.first;
             const MetadataEditPatch& rowPatch = pr.second;
 
@@ -4966,6 +5113,7 @@ BatchMetadataApplyResult Database::applyMetadataPatchMany(
                                 "PatchRejected: reason=invalid_file_id id=%lld",
                                 (long long)fileId);
                 sqlite3_reset(stmt);
+                reporter.Advance();
                 continue;
             }
             if (!AudioFileIdExists(existsStmt, fileId)) {
@@ -4977,6 +5125,7 @@ BatchMetadataApplyResult Database::applyMetadataPatchMany(
                                 "PatchRejected: reason=missing_file_id id=%lld",
                                 (long long)fileId);
                 sqlite3_reset(stmt);
+                reporter.Advance();
                 continue;
             }
 
@@ -4993,11 +5142,26 @@ BatchMetadataApplyResult Database::applyMetadataPatchMany(
                 allOk = false;
             }
             sqlite3_reset(stmt);
+            reporter.Advance();
         }
 
         sqlite3_finalize(stmt);
     }
     sqlite3_finalize(existsStmt);
+
+    // 取消回滚整批；已写一半不算成功。
+    if (cancelled) {
+        if (needOwnTxn) rollbackTransaction();
+        result.cancelled = true;
+        result.success = 0;
+        result.failed = 0;
+        result.failedFileIds.clear();
+        result.errors.clear();
+        result.errors.push_back("cancelled by user");
+        DIAG_ACTION_FMT("Metadata", "PatchManyCancelled: stage=write total=%d", result.total);
+        return result;
+    }
+    reporter.Finish();
 
     result.success = emptyOk + dbSuccess;
     result.failed = dbFailed;
@@ -5043,7 +5207,9 @@ BatchMetadataApplyResult Database::applyMetadataPatchMany(
 BatchMetadataApplyResult Database::applyMetadataPatchManyGuarded(
     const std::vector<std::pair<int64_t, MetadataEditPatch>>& items,
     const std::string& expectedColumn,
-    const std::unordered_map<int64_t, std::string>& expectedValues) {
+    const std::unordered_map<int64_t, std::string>& expectedValues,
+    MetadataPatchProgressCallback progress,
+    std::atomic<bool>* cancelFlag) {
     BatchMetadataApplyResult result;
     result.total = static_cast<int>(items.size());
     auto rejectAll = [&result](const std::string& reason) {
@@ -5125,7 +5291,17 @@ BatchMetadataApplyResult Database::applyMetadataPatchManyGuarded(
         return result;
     }
 
-    BatchMetadataApplyResult applied = applyMetadataPatchMany(items);
+    BatchMetadataApplyResult applied =
+        applyMetadataPatchMany(items, std::move(progress), cancelFlag);
+    if (applied.cancelled) {
+        rollbackTransaction();
+        result.cancelled = true;
+        result.success = 0;
+        result.failed = 0;
+        result.errors = applied.errors;
+        DIAG_ACTION_FMT("Metadata", "GuardedPatchManyCancelled: total=%d", result.total);
+        return result;
+    }
     if (applied.failed != 0) {
         rollbackTransaction();
         result.success = 0;
@@ -6654,7 +6830,8 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
                 "IFNULL(af.folder_path,'') || ' ' || IFNULL(af.title,'') || ' ' || "
                 "IFNULL(af.artist,'') || ' ' || IFNULL(af.album,'') || ' ' || "
                 "IFNULL(af.category,'') || ' ' || IFNULL(af.description,'') || ' ' || "
-                "IFNULL(af.keywords,'')" + optionalMetaSearch + ") LIKE ? ESCAPE '\\'";
+                "IFNULL(af.keywords,'')" + optionalMetaSearch +
+                HarkenMetaSearchSql("af.harken_meta") + ") LIKE ? ESCAPE '\\'";
             bq.bindValues.push_back(pattern);
             bq.whereClause += ")";
         }
