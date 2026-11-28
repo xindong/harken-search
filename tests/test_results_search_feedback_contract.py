@@ -49,7 +49,8 @@ def test_empty_state_is_one_line_in_the_list_reading_flow() -> None:
     assert "state.searchBuffer[0] != '\\0'" in block
     assert "state.filterQueryState != FilterQueryState::Debouncing" in block
     assert "state.filterQueryState != FilterQueryState::Error" in block
-    assert "state.database.getFileCount() <= 0" in block
+    assert "s_feedbackLibraryCount <= 0" in block
+    assert "now - s_feedbackLibraryCountCheckedAt >= 2.0" in block
 
     # Reading-flow placement: list font, first-column inset, 24-30 px below
     # the header, no vertical centering and no emphasis face.
@@ -60,6 +61,8 @@ def test_empty_state_is_one_line_in_the_list_reading_flow() -> None:
     assert "(bodySize.y - contentHeight) * 0.5f" not in block
     assert "std::vector<std::string> lines" in block
     assert "wrapWidth" in block
+    assert "if (unit == \" \") {" in block
+    assert block.count("i += unitLength;") >= 2
     assert "drawList->AddText" in block
 
     # Empty-state surface is now purely informational.
@@ -68,8 +71,10 @@ def test_empty_state_is_one_line_in_the_list_reading_flow() -> None:
     assert "ClearAllFiltersLink" not in block
     assert "InvisibleButton" not in block
     assert "SetMouseCursor(ImGuiMouseCursor_Hand)" not in block
-    assert "ImGuiWindowFlags_NoInputs" in block
-    assert "ImGui::Dummy(" in block
+    assert "ImGui::GetWindowDrawList()" in block
+    assert "ImGui::Begin(" not in block
+    assert "BeginTransientScrollbarWindow" not in block
+    assert "BringWindowToDisplayFront" not in block
 
     # Same inline constraints as before.
     assert "TableNextRow" not in block
@@ -100,15 +105,14 @@ def test_filter_bar_keeps_the_only_clear_entry() -> None:
     assert "state.syncToTab();" in filter_bar
 
 
-def test_feedback_is_drawn_above_the_table_but_not_above_other_windows() -> None:
+def test_feedback_is_drawn_into_the_results_table() -> None:
     block = _overlay_block()
-    assert block.count("BeginTransientScrollbarWindow(") == 2
+    assert "ImGui::GetWindowDrawList()" in block
+    assert "drawList->AddText" in block
     assert "ImGui::Begin(" not in block
-    assert "BringWindowToDisplayFront" in block
-    assert block.count("bringFeedbackToFront();") == 2
-    assert "GetTopMostPopupModal" in block
-    assert "ImGuiPopupFlags_AnyPopupId" in block
-    assert "ImGuiWindowFlags_NoInputs" in block
+    assert "BeginTransientScrollbarWindow" not in block
+    assert "BringWindowToDisplayFront" not in block
+    assert "ImGui::Dummy(" not in block
 
 
 def test_contract_is_registered() -> None:
@@ -121,6 +125,6 @@ if __name__ == "__main__":
     test_search_start_timestamp_covers_both_submit_paths()
     test_empty_state_is_one_line_in_the_list_reading_flow()
     test_filter_bar_keeps_the_only_clear_entry()
-    test_feedback_is_drawn_above_the_table_but_not_above_other_windows()
+    test_feedback_is_drawn_into_the_results_table()
     test_contract_is_registered()
     print("PASS")

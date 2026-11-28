@@ -43474,9 +43474,21 @@ void RenderUI(AppState& state) {
 
             const auto searchElapsed = std::max(0.0, std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - state.lastSearchStartedAt).count());
-            const bool emptyLibrary = state.database.getFileCount() <= 0;
-            // 400 ms is deliberately longer than an ordinary local query. Fast
-            // searches therefore never flash a progress label.
+            // Do not query the database count every frame. During a scan the
+            // two-second getFileCount cache is invalidated by every batch; a
+            // short UI-side throttle keeps the count out of the frame path.
+            static std::string s_feedbackCountDbPath;
+            static int64_t s_feedbackLibraryCount = -1;
+            static double s_feedbackLibraryCountCheckedAt = -1.0;
+            const double now = ImGui::GetTime();
+            if (s_feedbackCountDbPath != state.currentDbPathUtf8 ||
+                s_feedbackLibraryCountCheckedAt < 0.0 ||
+                now - s_feedbackLibraryCountCheckedAt >= 2.0) {
+                s_feedbackCountDbPath = state.currentDbPathUtf8;
+                s_feedbackLibraryCount = state.database.getFileCount();
+                s_feedbackLibraryCountCheckedAt = now;
+            }
+            const bool emptyLibrary = s_feedbackLibraryCount <= 0;
             constexpr double kSearchFeedbackDelaySeconds = 0.4;
             const bool searching =
                 !emptyLibrary && state.asyncSearchInProgress &&
@@ -43493,19 +43505,10 @@ void RenderUI(AppState& state) {
 
             const ImVec2 bodyPos = bodyRect.Min;
             const ImVec2 bodySize(bodyRect.GetWidth(), bodyRect.GetHeight());
-
-            // The overlay must sit above the results table for hover/click,
-            // but popups and modal dialogs stay above it. The table is a child
-            // window, so a plain sibling child is not enough for input.
-            auto bringFeedbackToFront = [&]() {
-                const bool popupOpen =
-                    ImGui::GetTopMostPopupModal() != nullptr ||
-                    ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
-                                                   ImGuiPopupFlags_AnyPopupLevel);
-                if (!popupOpen) {
-                    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-                }
-            };
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+#if ARIS_PREVIEW_ISOLATION
+            const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+#endif
 
             if (searching) {
                 char status[256] = {};
@@ -43513,48 +43516,27 @@ void RenderUI(AppState& state) {
                 const ImVec2 textSize = ImGui::CalcTextSize(status);
                 const ImVec2 overlaySize((std::max)(120.0f, textSize.x + 24.0f),
                                          textSize.y + 12.0f);
-                const ImVec2 overlayPos(bodyPos.x + (bodySize.x - overlaySize.x) * 0.5f,
-                                        bodyPos.y + 8.0f);
-                ImGui::SetNextWindowPos(overlayPos);
-                ImGui::SetNextWindowSize(overlaySize);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-                const ImGuiWindowFlags feedbackFlags =
-                    ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoTitleBar |
-                    ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
-                    ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
-                    ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoDocking |
-                    ImGuiWindowFlags_NoInputs;
-                if (BeginTransientScrollbarWindow("##ResultsSearchingFeedback", nullptr, feedbackFlags)) {
-                    // The table owns a later child draw list; bring the hint
-                    // above it without taking input or keyboard focus.
-                    bringFeedbackToFront();
-                    ImDrawList* dl = ImGui::GetWindowDrawList();
-                    const ImVec2 windowPos = ImGui::GetWindowPos();
-                    dl->AddRectFilled(windowPos,
-                        ImVec2(windowPos.x + overlaySize.x, windowPos.y + overlaySize.y),
-                        ImGui::GetColorU32(uiWithAlpha(results.background, 0.94f)), 6.0f);
-                    dl->AddRect(windowPos,
-                        ImVec2(windowPos.x + overlaySize.x, windowPos.y + overlaySize.y),
-                        ImGui::GetColorU32(uiWithAlpha(results.outline, 0.72f)), 6.0f);
-                    ImGui::SetCursorPos(ImVec2(12.0f, 6.0f));
-                    ImGui::TextColored(results.text, "%s", status);
+                const ImVec2 overlayPos(
+                    bodyPos.x + (bodySize.x - overlaySize.x) * 0.5f,
+                    bodyPos.y + workspacePx(26.0f));
+                drawList->AddRectFilled(
+                    overlayPos,
+                    ImVec2(overlayPos.x + overlaySize.x, overlayPos.y + overlaySize.y),
+                    ImGui::GetColorU32(uiWithAlpha(results.background, 0.94f)), 6.0f);
+                drawList->AddRect(
+                    overlayPos,
+                    ImVec2(overlayPos.x + overlaySize.x, overlayPos.y + overlaySize.y),
+                    ImGui::GetColorU32(uiWithAlpha(results.outline, 0.72f)), 6.0f);
+                const ImVec2 textPos(overlayPos.x + 12.0f, overlayPos.y + 6.0f);
+                drawList->AddText(textPos, ImGui::GetColorU32(results.text), status);
 #if ARIS_PREVIEW_ISOLATION
-                    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
-                    const ImVec2 min = ImGui::GetItemRectMin();
-                    const ImVec2 max = ImGui::GetItemRectMax();
-                    state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
-                    state.qaRegions.resultsFeedbackSearchingVisible = true;
-                    state.qaRegions.resultsFeedbackSearchingText = ImVec4(
-                        min.x - origin.x, min.y - origin.y,
-                        max.x - origin.x, max.y - origin.y);
+                state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
+                state.qaRegions.resultsFeedbackSearchingVisible = true;
+                state.qaRegions.resultsFeedbackSearchingText = ImVec4(
+                    textPos.x - origin.x, textPos.y - origin.y,
+                    textPos.x + textSize.x - origin.x,
+                    textPos.y + textSize.y - origin.y);
 #endif
-                }
-                ImGui::End();
-                ImGui::PopStyleVar(3);
                 return;
             }
 
@@ -43570,104 +43552,84 @@ void RenderUI(AppState& state) {
                          activeResultFilterCount);
             }
 
-            ImGui::SetNextWindowPos(bodyPos);
-            ImGui::SetNextWindowSize(bodySize);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-            const ImGuiWindowFlags feedbackFlags =
-                ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoTitleBar |
-                ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
-                ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
-                ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoDocking |
-                ImGuiWindowFlags_NoInputs;
-            if (BeginTransientScrollbarWindow("##ResultsEmptyFeedback", nullptr, feedbackFlags)) {
-                bringFeedbackToFront();
-                const float leftInset = workspacePx(18.0f);
-                const float rightInset = workspacePx(18.0f);
-                const float topInset = workspacePx(26.0f);
-                const float wrapWidth = (std::max)(
-                    workspacePx(40.0f), bodySize.x - leftInset - rightInset);
-                const float lineHeight = ImGui::GetTextLineHeight();
-                const std::string separator = u8" · ";
+            const float leftInset = workspacePx(18.0f);
+            const float rightInset = workspacePx(18.0f);
+            const float topInset = workspacePx(26.0f);
+            const float wrapWidth = (std::max)(
+                workspacePx(40.0f), bodySize.x - leftInset - rightInset);
+            const float lineHeight = ImGui::GetTextLineHeight();
+            const std::string separator = u8" · ";
 
-                std::string message = noMatch;
-                if (filterLine[0]) {
-                    message += separator;
-                    message += filterLine;
+            std::string message = noMatch;
+            if (filterLine[0]) {
+                message += separator;
+                message += filterLine;
+            }
+
+            // Lay out the sentence ourselves so the narrow-window wrap never
+            // clips the trailing filter sentence.
+            std::vector<std::string> lines;
+            std::string currentLine;
+            auto trimRight = [](std::string value) {
+                while (!value.empty() && value.back() == ' ') {
+                    value.pop_back();
                 }
-
-                // Lay out the sentence ourselves so the narrow-window wrap
-                // never clips the trailing filter sentence.
-                std::vector<std::string> lines;
-                std::string currentLine;
-                auto trimRight = [](std::string value) {
-                    while (!value.empty() && value.back() == ' ') {
-                        value.pop_back();
+                return value;
+            };
+            auto pushLine = [&]() {
+                std::string line = trimRight(currentLine);
+                if (!line.empty()) lines.push_back(std::move(line));
+                currentLine.clear();
+            };
+            auto isAsciiWord = [](unsigned char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                       (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+            };
+            for (size_t i = 0; i < message.size();) {
+                const unsigned char lead = static_cast<unsigned char>(message[i]);
+                size_t unitLength = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+                if (lead < 0x80 && isAsciiWord(lead)) {
+                    size_t end = i + unitLength;
+                    while (end < message.size() &&
+                           static_cast<unsigned char>(message[end]) < 0x80 &&
+                           isAsciiWord(static_cast<unsigned char>(message[end]))) {
+                        ++end;
                     }
-                    return value;
-                };
-                auto pushLine = [&]() {
-                    std::string line = trimRight(currentLine);
-                    if (!line.empty()) lines.push_back(std::move(line));
-                    currentLine.clear();
-                };
-                auto isAsciiWord = [](unsigned char c) {
-                    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                           (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
-                };
-                for (size_t i = 0; i < message.size();) {
-                    const unsigned char lead = static_cast<unsigned char>(message[i]);
-                    size_t unitLength = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
-                    if (lead < 0x80 && isAsciiWord(lead)) {
-                        size_t end = i + unitLength;
-                        while (end < message.size() &&
-                               static_cast<unsigned char>(message[end]) < 0x80 &&
-                               isAsciiWord(static_cast<unsigned char>(message[end]))) {
-                            ++end;
-                        }
-                        unitLength = end - i;
+                    unitLength = end - i;
+                }
+                unitLength = (std::min)(unitLength, message.size() - i);
+                const std::string unit = message.substr(i, unitLength);
+                const std::string candidate = currentLine + unit;
+                if (!currentLine.empty() &&
+                    ImGui::CalcTextSize(candidate.c_str()).x > wrapWidth) {
+                    pushLine();
+                    if (unit == " ") {
+                        i += unitLength;
+                        continue;
                     }
-                    unitLength = (std::min)(unitLength, message.size() - i);
-                    const std::string unit = message.substr(i, unitLength);
-                    const std::string candidate = currentLine + unit;
-                    if (!currentLine.empty() &&
-                        ImGui::CalcTextSize(candidate.c_str()).x > wrapWidth) {
-                        pushLine();
-                        if (unit == " ") continue;
-                    }
-                    if (currentLine.empty() && unit == " ") continue;
-                    currentLine += unit;
+                }
+                if (currentLine.empty() && unit == " ") {
                     i += unitLength;
+                    continue;
                 }
-                pushLine();
-                if (lines.empty()) lines.push_back(std::string{});
+                currentLine += unit;
+                i += unitLength;
+            }
+            pushLine();
+            if (lines.empty()) lines.push_back(std::string{});
 
-                ImGui::SetCursorPos(ImVec2(leftInset, topInset));
-                const ImVec2 lineOrigin = ImGui::GetCursorScreenPos();
-                ImDrawList* drawList = ImGui::GetWindowDrawList();
-                const ImU32 lineColor = ImGui::GetColorU32(results.secondaryText);
-                for (size_t i = 0; i < lines.size(); ++i) {
-                    drawList->AddText(
-                        ImVec2(lineOrigin.x, lineOrigin.y + lineHeight * static_cast<float>(i)),
-                        lineColor, lines[i].c_str());
-                }
-                // SetCursorPos + draw-list text alone looks like an attempt to
-                // extend the window bounds without submitting an item, which
-                // trips the Debug boundary assert. Submit an invisible item at
-                // the same origin; NoInputs keeps the whole overlay inert.
-                ImGui::SetCursorPos(ImVec2(leftInset, topInset));
-                ImGui::Dummy(ImVec2(wrapWidth, lineHeight * static_cast<float>(lines.size())));
+            const ImVec2 lineOrigin(bodyPos.x + leftInset, bodyPos.y + topInset);
+            const ImU32 lineColor = ImGui::GetColorU32(results.secondaryText);
+            for (size_t i = 0; i < lines.size(); ++i) {
+                drawList->AddText(
+                    ImVec2(lineOrigin.x, lineOrigin.y + lineHeight * static_cast<float>(i)),
+                    lineColor, lines[i].c_str());
+            }
 
 #if ARIS_PREVIEW_ISOLATION
-                state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
-                state.qaRegions.resultsFeedbackEmptyVisible = true;
+            state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
+            state.qaRegions.resultsFeedbackEmptyVisible = true;
 #endif
-            }
-            ImGui::End();
-            ImGui::PopStyleVar(3);
         };
 
 // File table with sortable columns
@@ -47057,6 +47019,7 @@ void RenderUI(AppState& state) {
             ImRect librarySwitchBounds = ImGui::GetCurrentTable()->InnerClipRect;
             librarySwitchBounds.Min.y = std::max(librarySwitchBounds.Min.y, librarySwitchBodyTop);
             resultsFeedbackBounds = ImGui::GetCurrentTable()->InnerClipRect;
+            DrawResultsFeedbackOverlay(resultsFeedbackBounds);
             ImDrawList* librarySwitchDrawList = ImGui::GetWindowDrawList();
             ImGui::EndTable();
             if (state.dbSwitchAwaitingResults) {
@@ -47066,7 +47029,6 @@ void RenderUI(AppState& state) {
         if (listFont) ImGui::PopFont();
         ImGui::PopStyleVar();
         ImGui::PopStyleColor(); // Pop transparent ChildBg for table scroll region
-        DrawResultsFeedbackOverlay(resultsFeedbackBounds);
         }
     }
 
