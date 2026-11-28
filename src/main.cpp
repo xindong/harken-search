@@ -1019,6 +1019,9 @@ static uint64_t BuildSearchFilterSignature(const AppState& state, const SearchFi
     h = HashCombine64(h, state.playlistAggregatedView ? 1ull : 0ull);
     h = HashCombine64(h, HashString64Local(filter.keyword));
     h = HashCombine64(h, HashString64Local(filter.category));
+    h = HashCombine64(h, HashString64Local(filter.ucsSubcategoryValue));
+    h = HashCombine64(h, HashString64Local(filter.ucsSubcategoryPrefix));
+    h = HashCombine64(h, (uint64_t)filter.ucsSubcategoryEmptyOnly);
     h = HashCombine64(h, HashString64Local(filter.folderPath));
     h = HashCombine64(h, HashString64Local(filter.artist));
     h = HashCombine64(h, HashString64Local(filter.album));
@@ -1950,7 +1953,88 @@ static void ProcessKeybindings(AppState& state) {
 
 static aura::same_folder::SameFolderScanRuntime g_sameFolderScanner;
 
+static void DrawUcsCsvWriteResultPopup(AppState& state);
+static void RunUcsCsvImport(AppState& state);
+
 // Database file management helpers
+
+static void RunUcsCsvImport(AppState& state) {
+    if (state.ucsCsvImportPath.empty()) return;
+    state.ucsCsvImportFeedback.clear();
+    state.showUcsCsvResultPopup = false;
+    std::string csv;
+    if (!Platform::FileSystem::ReadFileBinaryText(state.ucsCsvImportPath, csv)) {
+        state.ucsCsvImportFeedback = L(UcsCsv_ReadFailed);
+        state.showUcsCsvResultPopup = true;
+        return;
+    }
+    const auto result = state.database.importUcsMetadataCsv(csv);
+    if (!result.success) {
+        char failure[512];
+        std::snprintf(failure, sizeof(failure), L(UcsCsv_ImportFailedFmt), result.error.c_str());
+        state.ucsCsvImportFeedback = failure;
+        state.showUcsCsvResultPopup = true;
+        return;
+    }
+    char summary[256];
+    std::snprintf(summary, sizeof(summary), L(UcsCsv_ResultSummaryFmt),
+                  result.written, result.skipped, result.conflicts, result.inserted);
+    state.ucsCsvImportFeedback = summary;
+    state.showUcsCsvResultPopup = true;
+    if (result.written > 0) {
+        RefreshSearchResults(state, true);
+        state.syncToTab();
+    }
+}
+
+static void DrawUcsCsvImportConfirmPopup(AppState& state) {
+    if (state.showUcsCsvImportConfirm) {
+        ImGui::OpenPopup(L(UcsCsv_ImportTitle));
+        state.showUcsCsvImportConfirm = false;
+    }
+    if (aura::ui::BeginAlertDialog(L(UcsCsv_ImportTitle), L(UcsCsv_ImportTitle))) {
+        { ReadingTextScope _readingPopup;
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+        ImGui::TextUnformatted(L(UcsCsv_ImportConfirm));
+        ImGui::Spacing();
+        ImGui::TextUnformatted(state.ucsCsvImportPath.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (aura::ui::ActionButton(L(UcsCsv_ImportRun), ImVec2(120, 0), aura::ui::ButtonVariant::PrimarySearch)) {
+            RunUcsCsvImport(state);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (aura::ui::ActionButton(L(UcsCsv_ImportCancel), ImVec2(120, 0))) {
+            state.ucsCsvImportPath.clear();
+            state.ucsCsvImportFeedback.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        }
+        aura::ui::EndAlertDialog();
+    }
+}
+
+static void DrawUcsCsvWriteResultPopup(AppState& state) {
+    if (state.showUcsCsvResultPopup) {
+        ImGui::OpenPopup(L(UcsCsv_ResultTitle));
+        state.showUcsCsvResultPopup = false;
+    }
+    if (aura::ui::BeginAlertDialog(L(UcsCsv_ResultTitle), L(UcsCsv_ResultTitle))) {
+        { ReadingTextScope _readingPopup;
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+        ImGui::TextUnformatted(state.ucsCsvImportFeedback.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (aura::ui::ActionButton(L(OK), ImVec2(120, 0))) {
+            state.ucsCsvImportFeedback.clear();
+            state.ucsCsvImportPath.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        }
+        aura::ui::EndAlertDialog();
+    }
+}
 
 #ifdef _WIN32
 static std::string SaveDatabaseFileDialogUtf8(HWND owner) {
@@ -9223,6 +9307,133 @@ static void DrawSidebarMetadataPickerField(
         ui.draft.Cancel();
         ui.highlightedIndex = -1;
     }
+}
+
+// One merged UCS subcategory facet list. Rows group by normalized value, but keep the
+// original spelling and whether a value came from the vendor or the user column.
+struct SidebarUcsSubcategoryUiState {
+    uint64_t databaseRevision = UINT64_MAX;
+    std::string databasePath;
+    std::vector<Database::UcsSubcategoryFacet> facets;
+    bool loaded = false;
+    int highlightedIndex = -1;
+};
+
+static std::vector<std::string> UcsSubcategorySourceLabels(const Database::UcsSubcategoryFacet& facet, std::string& detail) {
+    struct Entry { const char* label; std::string raw; };
+    std::vector<Entry> entries;
+    std::unordered_set<std::string> seen;
+    for (const auto& value : facet.values) {
+        const std::string key = value.source + "\n" + value.rawValue;
+        if (!seen.insert(key).second) continue;
+        entries.push_back({value.source == "vendor" ? L(UcsSubcategory_VendorSource)
+                                                     : L(UcsSubcategory_UserSource),
+                           value.rawValue});
+    }
+    std::vector<std::string> labels;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i > 0) detail += " · ";
+        detail += std::string(entries[i].label) + ": " + harken::sidebar::PickerDisplayName(
+            entries[i].raw, L(Filter_DamagedMetadataName));
+        if (i < 3) labels.push_back(entries[i].label);
+    }
+    return labels;
+}
+
+static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadataScope, const std::function<void()>& applyMetaFilters) {
+    static std::unordered_map<std::string, SidebarUcsSubcategoryUiState> ucsPickers;
+    auto& ui = ucsPickers[metadataScope];
+    const uint64_t revision = state.database.dataRevision();
+    if (!ui.loaded || ui.databaseRevision != revision || ui.databasePath != state.currentDbPathUtf8) {
+        ui.facets = state.database.getUcsSubcategoryFacets(2000);
+        ui.databaseRevision = revision;
+        ui.databasePath = state.currentDbPathUtf8;
+        ui.loaded = true;
+    }
+
+    std::string visible = state.subcategoryFilterNormalized;
+    if (visible.empty() && state.subcategoryEmptyFilterActive) visible = L(UcsSubcategory_Unassigned);
+    if (visible.empty()) visible = state.subcategoryPrefixFilterBuffer;
+    const float arrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+    const float fieldWidth = std::max(80.0f, ImGui::GetContentRegionAvail().x - arrowWidth);
+    PushSidebarMetadataInputColors();
+    aura::ui::TextInputOptions inputOptions;
+    inputOptions.placeholder = L(UcsSubcategory_InputHint);
+    inputOptions.width = fieldWidth;
+    inputOptions.inheritContextColors = true;
+    const bool changed = aura::ui::TextInput("##UcsSubcategoryPrefix", &visible, inputOptions);
+    ImGui::PopStyleColor(6);
+    if (changed) {
+        state.subcategoryPrefixFilterBuffer = visible;
+        state.subcategoryFilterNormalized.clear();
+        state.subcategoryEmptyFilterActive = false;
+        applyMetaFilters();
+    }
+    ImGui::SameLine();
+    if (ImGui::ArrowButton("##PickUcsSubcategory", ImGuiDir_Down)) {
+        ImGui::OpenPopup("##UcsSubcategoryPopup");
+    }
+
+    ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 180.0f), ImVec2(640.0f, 560.0f));
+    if (!ImGui::BeginPopup("##UcsSubcategoryPopup")) return;
+    if (ImGui::Selectable(L(Filter_All), false)) {
+        state.subcategoryPrefixFilterBuffer.clear();
+        state.subcategoryFilterNormalized.clear();
+        state.subcategoryEmptyFilterActive = false;
+        applyMetaFilters();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::Separator();
+    BeginTransientScrollbarChild("##UcsSubcategoryFacetList", ImVec2(0.0f, 320.0f), true);
+    const std::string query = NormalizeSuggestText(state.subcategoryPrefixFilterBuffer);
+    bool hasUnassigned = false;
+    for (int i = 0; i < static_cast<int>(ui.facets.size()); ++i) {
+        const auto& facet = ui.facets[i];
+        if (facet.unassigned) {
+            hasUnassigned = true;
+            continue;
+        }
+        if (!query.empty() && NormalizeSuggestText(facet.normalizedValue).find(query) == std::string::npos) {
+            bool rawMatches = false;
+            for (const auto& value : facet.values)
+                rawMatches = rawMatches || NormalizeSuggestText(value.rawValue).find(query) != std::string::npos;
+            if (!rawMatches) continue;
+        }
+        std::string detail;
+        const auto sourceLabels = UcsSubcategorySourceLabels(facet, detail);
+        std::string line = facet.normalizedValue + "  (" + std::to_string(facet.fileCount) + ")";
+        if (!sourceLabels.empty()) {
+            line += "  ";
+            for (size_t labelIndex = 0; labelIndex < sourceLabels.size(); ++labelIndex) {
+                if (labelIndex > 0) line += "/";
+                line += "[" + sourceLabels[labelIndex] + "]";
+            }
+        }
+        ImGui::PushID(i);
+        const bool selected = state.subcategoryFilterNormalized == facet.normalizedValue &&
+                              !state.subcategoryEmptyFilterActive;
+        const bool picked = ImGui::Selectable(line.c_str(), selected, 0, ImVec2(0.0f, 0.0f));
+        if (ImGui::IsItemHovered() && !detail.empty()) HarkenSearch::SetTooltip("%s", detail.c_str());
+        if (picked) {
+            state.subcategoryPrefixFilterBuffer.clear();
+            state.subcategoryFilterNormalized = facet.normalizedValue;
+            state.subcategoryEmptyFilterActive = false;
+            applyMetaFilters();
+        }
+        ImGui::PopID();
+    }
+    if (hasUnassigned) {
+        const bool unassignedSelected = state.subcategoryEmptyFilterActive;
+        if (ImGui::Selectable(std::string(L(UcsSubcategory_Unassigned)).c_str(), unassignedSelected)) {
+            state.subcategoryPrefixFilterBuffer.clear();
+            state.subcategoryFilterNormalized.clear();
+            state.subcategoryEmptyFilterActive = true;
+            applyMetaFilters();
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::EndChild();
+    ImGui::EndPopup();
 }
 
 // Renders [optional search field][optional synthetic 全部 row][scrollable list].
@@ -16972,6 +17183,9 @@ static void ClearAllFiltersForShowAll(AppState& state, bool explicitRefresh) {
     state.coverWall.pinnedCoverFilterItem = CoverModule::CoverItem{};
     state.coverFilterIndex = 0;
     state.categoryFilterBuffer.clear();
+    state.subcategoryPrefixFilterBuffer.clear();
+    state.subcategoryFilterNormalized.clear();
+    state.subcategoryEmptyFilterActive = false;
     state.artistFilterBuffer.clear();
     state.artistFilterAlternates.clear();
     state.albumFilterBuffer.clear();
@@ -18889,6 +19103,9 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             state.currentDbPathUtf8, categoryPicker, &state,
             [&]() { return state.database.getUniqueCategories(std::numeric_limits<int>::max()); },
             [&]() { applyMetaFilters(); });
+
+        drawSidebarFilterLabel(L(UcsSubcategory_Label));
+        DrawUcsSubcategoryFilter(state, metadataScope, applyMetaFilters);
 
         // --- Enum filters: single combo trigger, unified popup body ---
         drawSidebarFilterLabel(L(Filter_Format));
@@ -38852,6 +39069,64 @@ void RenderUI(AppState& state) {
             }
             ImGui::EndDisabled();
 
+            if (ImGui::MenuItem(L(UcsCsv_Export))) {
+
+                std::filesystem::path suggested = std::filesystem::path(Utf8ToPath(state.currentDbPathUtf8)).parent_path() /
+
+                    "ucs-user-metadata.csv";
+
+                const std::string outputPath = Platform::SaveFileDialog(
+
+                    g_hwnd, L(UcsCsv_Export), suggested.u8string());
+
+                if (!outputPath.empty()) {
+
+                    const std::string csv = state.database.exportUcsMetadataCsv();
+
+                    Platform::FileSystem::StreamWriter writer;
+
+                    const bool exported = writer.Open(outputPath, false, true) &&
+
+                        writer.Write(csv) && writer.CloseChecked();
+
+                    state.ucsCsvImportFeedback = exported ? L(UcsCsv_Exported) : L(UcsCsv_ExportFailed);
+
+                    state.showUcsCsvResultPopup = true;
+
+                }
+
+            }
+
+
+
+            if (ImGui::MenuItem(L(UcsCsv_Import))) {
+
+                const std::string inputPath = Platform::OpenFileDialog(
+
+                    g_hwnd, L(UcsCsv_ImportTitle), "CSV files (*.csv)\0*.csv\0All files (*.*)\0*.*\0");
+
+                if (!inputPath.empty()) {
+
+                    std::string csv;
+
+                    if (!Platform::FileSystem::ReadFileBinaryText(inputPath, csv)) {
+
+                        state.ucsCsvImportFeedback = L(UcsCsv_ReadFailed);
+
+                        state.showUcsCsvResultPopup = true;
+
+                    } else {
+
+                        state.ucsCsvImportPath = inputPath;
+
+                        state.showUcsCsvImportConfirm = true;
+
+                    }
+
+                }
+
+            }
+
             if (ImGui::MenuItem(L(DB_ScanFolder))) {
                 state.scanDialogAutoStart = false;
                 state.showScanDialog = true;
@@ -39163,6 +39438,8 @@ void RenderUI(AppState& state) {
         ImGui::EndMainMenuBar();
     }
     ImGui::PopFont();
+    DrawUcsCsvImportConfirmPopup(state);
+    DrawUcsCsvWriteResultPopup(state);
 
 
     // MAIN LAYOUT - classic library layout
@@ -43716,6 +43993,7 @@ void RenderUI(AppState& state) {
                 CoverKey,
                 CoverMode,
                 Category,
+                Subcategory,
                 Artist,
                 Album,
                 Format,
@@ -43782,6 +44060,17 @@ void RenderUI(AppState& state) {
             if (!state.categoryFilterBuffer.empty()) {
                 activeFilters.push_back({FilterChipType::Category, u8"分类: " +
                     harken::sidebar::PickerDisplayName(state.categoryFilterBuffer, L(Filter_DamagedMetadataName))});
+            }
+            if (!state.subcategoryFilterNormalized.empty() || state.subcategoryEmptyFilterActive ||
+                !state.subcategoryPrefixFilterBuffer.empty()) {
+                std::string label = u8"子分类: ";
+                if (state.subcategoryEmptyFilterActive) label += L(UcsSubcategory_Unassigned);
+                else if (!state.subcategoryFilterNormalized.empty()) label += state.subcategoryFilterNormalized;
+                if (!state.subcategoryPrefixFilterBuffer.empty()) {
+                    if (!state.subcategoryFilterNormalized.empty()) label += " / ";
+                    label += u8"前缀 " + state.subcategoryPrefixFilterBuffer;
+                }
+                activeFilters.push_back({FilterChipType::Subcategory, std::move(label)});
             }
             if (!state.artistFilterBuffer.empty()) {
                 activeFilters.push_back({FilterChipType::Artist, u8"艺术家: " +
@@ -44152,6 +44441,11 @@ void RenderUI(AppState& state) {
                                 break;
                             case FilterChipType::Category:
                                 state.categoryFilterBuffer.clear();
+                                break;
+                            case FilterChipType::Subcategory:
+                                state.subcategoryPrefixFilterBuffer.clear();
+                                state.subcategoryFilterNormalized.clear();
+                                state.subcategoryEmptyFilterActive = false;
                                 break;
                             case FilterChipType::Artist:
                                 state.artistFilterBuffer.clear();

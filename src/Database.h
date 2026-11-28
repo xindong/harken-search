@@ -379,6 +379,9 @@ struct Playlist {
 struct SearchFilter {
     std::string keyword;
     std::string category;
+    std::string ucsSubcategoryValue;       // Exact normalized facet; matches either source.
+    std::string ucsSubcategoryPrefix;      // Canonical prefix; queried with indexed GLOB.
+    bool ucsSubcategoryEmptyOnly = false;  // Rows without either source.
     std::string folderPath;  // Filter by folder
     float minDuration = 0.0f;
     float maxDuration = 0.0f;
@@ -1056,7 +1059,29 @@ public:
     // Metadata value lists (for filter UI)
     std::vector<std::string> getUniqueArtists(int limit = 2000);
     std::vector<std::string> getUniqueAlbums(int limit = 2000);
+    struct UcsSubcategoryFacetValue {
+        std::string rawValue;
+        std::string source; // "vendor" or "user"
+        int64_t fileCount = 0;
+    };
+    struct UcsSubcategoryFacet {
+        std::string normalizedValue;
+        int64_t fileCount = 0; // Distinct files across either source.
+        bool unassigned = false;
+        std::vector<UcsSubcategoryFacetValue> values;
+    };
+    struct UcsCsvImportResult {
+        bool success = false;
+        int written = 0;
+        int skipped = 0;
+        int conflicts = 0;
+        int inserted = 0; // Metadata import never creates audio_files rows.
+        std::string error;
+    };
     std::vector<std::string> getUniqueCategories(int limit = 2000);
+    std::vector<UcsSubcategoryFacet> getUcsSubcategoryFacets(int limit);
+    std::string exportUcsMetadataCsv() const;
+    UcsCsvImportResult importUcsMetadataCsv(const std::string& csvText);
 
 // Music Mode: Album Grid (F-033)
     struct AlbumEntry {
@@ -1544,6 +1569,7 @@ private:
     std::vector<std::string> getNetworkLibraryRoots() const;
     bool setFileTagsInTransaction(int64_t fileId, const std::vector<std::string>& tagNames);
     bool createTables();
+    bool rebuildUcsSubcategoryIndexIfDirty();
     bool executeSQL(const std::string& sql);
     int64_t getLastInsertId();
     bool requireFts5();

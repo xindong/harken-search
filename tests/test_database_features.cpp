@@ -6111,10 +6111,13 @@ int testLegacyWaveformMigrationFillsPartialSidecarRow() {
 }
 
 int testConcurrentFtsTriggerRefresh();
+int testUcsSubcategoryDatabase();
 
 int main(int argc, char* argv[]) {
     if (argc == 2 && std::string(argv[1]) == "--legacy-mp3-search-migration")
         return testLegacyMp3SearchMigration();
+    if (argc == 2 && std::string(argv[1]) == "--ucs-subcategory")
+        return testUcsSubcategoryDatabase();
     if (argc == 2 && std::string(argv[1]) == "--watcher-search-count")
         return testSearchWorkerRecountsAfterWatcherRevision() == 0 ? 0 : 1;
     if (argc == 2 && std::string(argv[1]) == "--fts-trigger-concurrency")

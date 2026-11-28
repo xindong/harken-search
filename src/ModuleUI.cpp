@@ -104,6 +104,9 @@ static std::unordered_map<std::string, std::string> BuildMetadataMap(const Audio
     m["Duration"] = std::to_string(rec.durationSeconds);
     m["Extension"] = rec.extension;
     m["SubCategory"] = GetExtendedNamingField(rec, "subcategory");
+    m["UserSubCategory"] = GetExtendedNamingField(rec, "user_subcategory");
+    m["UserCategory"] = GetExtendedNamingField(rec, "user_category");
+    m["VendorCategory"] = GetExtendedNamingField(rec, "vendor_category");
     m["Library"] = GetExtendedNamingField(rec, "library");
     m["Designer"] = GetExtendedNamingField(rec, "designer");
     m["Show"] = GetExtendedNamingField(rec, "show_name", "show");
@@ -1567,7 +1570,8 @@ void RenderWorkflowDialogContent(AppState& state) {
                         {"Location","location"}, {"Microphone","microphone"}, {"MicPerspective","mic_perspective"},
                         {"RecType","rec_type"}, {"RecMedium","rec_medium"}, {"Scene","scene"},
                         {"Take","take_num"}, {"Tape","tape"}, {"UserComments","user_comments"},
-                        {"UserCategory","user_category"}, {"VendorCategory","vendor_category"},
+                        {"UserCategory","user_category"}, {"UserSubCategory","user_subcategory"},
+                        {"VendorCategory","vendor_category"},
                         {"OpenTier","open_tier"}, {"Source","source"}, {"CatID","cat_id"},
                         {"CategoryFull","category_full"}, {"URL","url"}, {"Copyright","copyright"},
                         {"ShowCategory","show_category"}, {"ShowSubCategory","show_subcategory"},

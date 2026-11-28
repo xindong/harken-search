@@ -1,0 +1,388 @@
+#include "Database.h"
+#include "UcsMetadataCsv.h"
+#include "UcsSubcategory.h"
+#include "sqlite3.h"
+
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+
+namespace fs = std::filesystem;
+
+namespace {
+int failures = 0;
+int checks = 0;
+
+void Check(bool condition, const std::string& description) {
+    ++checks;
+    std::cout << (condition ? "PASS: " : "FAIL: ") << description << '\n';
+    if (!condition) ++failures;
+}
+
+std::string Scalar(const Database::SqlResult& result) {
+    if (!result.success || result.rows.empty() || result.rows.front().empty()) return {};
+    return result.rows.front().front();
+}
+
+int64_t ExpectedIndexRows(Database& db) {
+    const auto result = db.executeRawQuery("SELECT subcategory, user_subcategory FROM audio_files");
+    if (!result.success) return -1;
+    int64_t expected = 0;
+    for (const auto& row : result.rows) {
+        expected += static_cast<int64_t>(UcsSubcategory::SplitValues(row[0]).size());
+        expected += static_cast<int64_t>(UcsSubcategory::SplitValues(row[1]).size());
+    }
+    return expected;
+}
+
+int BinaryCollation(void*, int leftLength, const void* leftBytes, int rightLength, const void* rightBytes) {
+    const int commonLength = std::min(leftLength, rightLength);
+    const int compared = std::memcmp(leftBytes, rightBytes, static_cast<size_t>(commonLength));
+    if (compared != 0) return compared;
+    return leftLength < rightLength ? -1 : leftLength > rightLength ? 1 : 0;
+}
+
+bool RawExec(sqlite3* db, const std::string& sql, std::string& error) {
+    char* message = nullptr;
+    const int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &message);
+    if (rc == SQLITE_OK) return true;
+    error = message ? message : sqlite3_errmsg(db);
+    if (message) sqlite3_free(message);
+    return false;
+}
+
+bool HasColumn(sqlite3* db, const char* table, const char* column) {
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db, (std::string("PRAGMA table_info(") + table + ")").c_str(),
+                           -1, &statement, nullptr) != SQLITE_OK) return false;
+    bool found = false;
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(statement, 1));
+        if (name && std::string(name) == column) { found = true; break; }
+    }
+    sqlite3_finalize(statement);
+    return found;
+}
+
+bool HasObject(sqlite3* db, const char* type, const char* name) {
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db,
+            "SELECT 1 FROM sqlite_master WHERE type=? AND name=? LIMIT 1",
+            -1, &statement, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_text(statement, 1, type, -1, SQLITE_STATIC);
+    sqlite3_bind_text(statement, 2, name, -1, SQLITE_STATIC);
+    const bool found = sqlite3_step(statement) == SQLITE_ROW;
+    sqlite3_finalize(statement);
+    return found;
+}
+
+bool AddFile(Database& db, const std::string& path,
+             const std::string& vendorSubcategory,
+             const std::string& userSubcategory,
+             const std::string& userCategory,
+             const std::string& vendorCategory) {
+    AudioRecord record;
+    record.filePath = path;
+    record.fileName = fs::u8path(path).filename().u8string();
+    record.extension = ".wav";
+    record.format = "WAV";
+    record.sampleRate = 48000;
+    record.channels = 2;
+    record.durationSeconds = 1.0f;
+    record.meta["subcategory"] = vendorSubcategory;
+    record.meta["user_category"] = userCategory;
+    record.meta["vendor_category"] = vendorCategory;
+    if (!userSubcategory.empty()) record.meta["user_subcategory"] = userSubcategory;
+    return db.addFile(record);
+}
+
+std::string CsvRow(const std::string& path, const std::string& category, const std::string& subcategory) {
+    return UcsMetadataCsv::EscapeField(path) + "," +
+           UcsMetadataCsv::EscapeField(category) + "," +
+           UcsMetadataCsv::EscapeField(subcategory) + "\r\n";
+}
+
+// Minimal PCM WAV (mono, 8-bit, 48 kHz, one second) so the real scan path can read it.
+bool WriteTinyWav(const fs::path& path) {
+    constexpr uint32_t kSampleRate = 48000;
+    constexpr uint32_t kSampleCount = kSampleRate;
+    constexpr uint16_t kChannels = 1;
+    constexpr uint16_t kBitsPerSample = 8;
+    const uint32_t dataBytes = kSampleCount * kChannels * (kBitsPerSample / 8);
+    std::vector<char> header(44, 0);
+    auto put32 = [&](size_t offset, uint32_t value) { std::memcpy(header.data() + offset, &value, 4); };
+    auto put16 = [&](size_t offset, uint16_t value) { std::memcpy(header.data() + offset, &value, 2); };
+    std::memcpy(header.data(), "RIFF", 4);
+    put32(4, 36 + dataBytes);
+    std::memcpy(header.data() + 8, "WAVEfmt ", 8);
+    put32(16, 16);
+    put16(20, 1);
+    put16(22, kChannels);
+    put32(24, kSampleRate);
+    put32(28, kSampleRate * kChannels * (kBitsPerSample / 8));
+    put16(32, kChannels * (kBitsPerSample / 8));
+    put16(34, kBitsPerSample);
+    std::memcpy(header.data() + 36, "data", 4);
+    put32(40, dataBytes);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out.write(header.data(), static_cast<std::streamsize>(header.size()));
+    out.write(std::vector<char>(dataBytes, 0).data(), static_cast<std::streamsize>(dataBytes));
+    return out.good();
+}
+} // namespace
+
+int testUcsSubcategoryDatabase() {
+    const fs::path root = fs::current_path() / "ucs_subcategory_db_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "library", ec);
+    Check(!ec, "creates isolated fixture under the E:/tmp build directory");
+    const fs::path dbPath = root / "library" / "fixture.db";
+
+    Database database;
+    const bool opened = database.open(dbPath.u8string(), true);
+    Check(opened, "opens a fresh isolated database and applies the UCS schema: " + database.getLastError());
+    if (!opened) return failures == 0 ? 1 : failures;
+
+    const std::string bothPath = (root / "library" / "impact, heavy.wav").u8string();
+    const std::string vendorOnlyPath = (root / "library" / "vendor.wav").u8string();
+    const std::string userOnlyPath = (root / "library" / "user.wav").u8string();
+    const std::string neitherPath = (root / "library" / "empty.wav").u8string();
+    Check(AddFile(database, bothPath, " Forest,FOREST,, Metal ", "Custom, custom", "Props", "VendorOnly"),
+          "inserts a file with vendor and user multi-values");
+    Check(AddFile(database, vendorOnlyPath, "Forest", "", "", "VendorOnly"),
+          "inserts vendor-only state");
+    Check(AddFile(database, userOnlyPath, "", "Forest", "Props", "VendorOnly"),
+          "inserts user-only state");
+    Check(AddFile(database, neitherPath, "", "", "", "VendorOnly"),
+          "inserts neither-source state");
+
+    auto rows = database.executeRawQuery(
+        "SELECT COUNT(*) FROM subcategory_index WHERE file_id=(SELECT id FROM audio_files WHERE file_path='" +
+        bothPath + "')");
+    Check(Scalar(rows) == "3", "derived index splits, trims, folds case, drops blanks, and deduplicates per source");
+    auto eqp = database.executeRawQuery(
+        "EXPLAIN QUERY PLAN SELECT file_id FROM subcategory_index INDEXED BY idx_subcategory_lookup "
+        "WHERE normalized_value GLOB 'FOR*' AND source='vendor'");
+    Check(eqp.success && !eqp.rows.empty() &&
+          eqp.rows.front().back().find("SEARCH subcategory_index USING COVERING INDEX idx_subcategory_lookup") != std::string::npos,
+          "GLOB prefix query uses the covering subcategory lookup index");
+
+    SearchFilter prefixFilter;
+    prefixFilter.ucsSubcategoryPrefix = " fOr ";
+    const auto prefixResults = database.searchFiles(prefixFilter, 20, 0);
+    Check(prefixResults.size() == 3, "search prefix is normalized and matches either source");
+    SearchFilter exactFilter;
+    exactFilter.ucsSubcategoryValue = "custom";
+    Check(database.searchFiles(exactFilter, 20, 0).size() == 1,
+          "exact facet filter matches a user-source value");
+    SearchFilter emptyFilter;
+    emptyFilter.ucsSubcategoryEmptyOnly = true;
+    const auto emptyResults = database.searchFiles(emptyFilter, 20, 0);
+    Check(emptyResults.size() == 1 && emptyResults.front().filePath == neitherPath,
+          "unassigned filter selects only files with neither source");
+
+    const auto facets = database.getUcsSubcategoryFacets(100);
+    bool forestFacetOk = false;
+    bool unassignedFacetOk = false;
+    for (const auto& facet : facets) {
+        if (facet.unassigned) unassignedFacetOk = facet.fileCount == 1;
+        if (facet.normalizedValue == "FOREST") {
+            bool hasVendor = false;
+            bool hasUser = false;
+            for (const auto& value : facet.values) {
+                hasVendor = hasVendor || value.source == "vendor";
+                hasUser = hasUser || value.source == "user";
+            }
+            forestFacetOk = facet.fileCount == 3 && hasVendor && hasUser;
+        }
+    }
+    Check(forestFacetOk, "facet folds case for grouping while preserving vendor/user source values and distinct file counts");
+    Check(unassignedFacetOk, "facet includes a separate unassigned state with a file count");
+
+    AudioRecord rescan;
+    rescan.filePath = bothPath;
+    rescan.fileName = fs::u8path(bothPath).filename().u8string();
+    rescan.extension = ".wav";
+    rescan.format = "WAV";
+    rescan.sampleRate = 48000;
+    rescan.channels = 2;
+    rescan.durationSeconds = 1.0f;
+    rescan.meta["subcategory"] = "Forest, Metal";
+    rescan.meta["vendor_category"] = "VendorOnly";
+    const bool rescanOk = database.addFile(rescan);
+    Check(rescanOk, "rescan upsert succeeds without a user_subcategory value: " + database.getLastError());
+    auto preserved = database.executeRawQuery(
+        "SELECT user_subcategory FROM audio_files WHERE file_path='" + bothPath + "'");
+    Check(Scalar(preserved) == "Custom, custom", "rescan does not overwrite the user_subcategory column");
+
+    const std::string csv = database.exportUcsMetadataCsv();
+    Check(csv.find("FilePath,user_category,user_subcategory\r\n") == 0 &&
+          csv.find("vendor_category") == std::string::npos &&
+          csv.find("VendorOnly") == std::string::npos,
+          "CSV export contains user_* columns only and excludes vendor metadata");
+    Check(csv.find("\"" + bothPath + "\"") != std::string::npos,
+          "CSV export quotes a path containing a comma");
+    auto clear = database.executeRawQuery(
+        "UPDATE audio_files SET user_category='', user_subcategory='' WHERE file_path='" + bothPath + "'");
+    Check(clear.success && clear.rowsAffected == 1, "clears user_* values only in the disposable test database");
+    const auto restored = database.importUcsMetadataCsv(csv);
+    Check(restored.success && restored.written == 1 && restored.skipped == 3 &&
+          restored.conflicts == 0 && restored.inserted == 0,
+          "CSV import restores user_* values and reports written/skipped/conflict/inserted counts");
+    const auto repeated = database.importUcsMetadataCsv(csv);
+    Check(repeated.success && repeated.written == 0 && repeated.skipped == 4 && repeated.conflicts == 0,
+          "second import of identical CSV makes zero changes");
+    const auto conflict = database.importUcsMetadataCsv(
+        "FilePath,user_category,user_subcategory\r\n" + CsvRow(bothPath, "Other", "Different"));
+    Check(conflict.success && conflict.written == 0 && conflict.conflicts == 1,
+          "non-empty user values are not overwritten and are reported as conflicts");
+    const auto vendorIgnored = database.importUcsMetadataCsv(
+        "FilePath,UserSubCategory,VendorCategory\r\n" +
+        UcsMetadataCsv::EscapeField(bothPath) + ",\"Custom, custom\",\"attempted-change\"\r\n");
+    auto vendorValue = database.executeRawQuery(
+        "SELECT vendor_category FROM audio_files WHERE file_path='" + bothPath + "'");
+    Check(vendorIgnored.success && Scalar(vendorValue) == "VendorOnly",
+          "CSV User* mapping cannot write the vendor_category column");
+
+    database.close();
+
+    // Real scan path: bulk batches mark the index dirty, then one post-scan rebuild, and a
+    // rescan must not overwrite the user column. Fixture is synthetic and lives under E:/tmp.
+    {
+        const fs::path scanRoot = root / "scan";
+        const fs::path scanLibrary = scanRoot / "library";
+        fs::create_directories(scanLibrary, ec);
+        bool wroteAll = true;
+        for (int i = 0; i < 250; ++i) {
+            char name[32];
+            std::snprintf(name, sizeof(name), "sfx_%03d.wav", i);
+            wroteAll = WriteTinyWav(scanLibrary / name) && wroteAll;
+        }
+        Check(wroteAll, "creates 250 tiny real WAV files for the scan path");
+
+        Database scanDb;
+        Check(scanDb.open((scanRoot / "library.db").u8string(), true), "opens the scan fixture database");
+        const ScanStats firstScan = scanDb.scanDirectoryEx(
+            scanLibrary.u8string(), true, false, false, nullptr, nullptr, 4, false, false);
+        std::string firstScanErrors;
+        for (const auto& message : firstScan.errorMessages) firstScanErrors += " | " + message;
+        Check(firstScan.added == 250 && !firstScan.fatalFailure,
+              "scan inserts 250 rows through the real ingest path (added=" +
+              std::to_string(firstScan.added) + ", fatal=" +
+              std::to_string(firstScan.fatalFailure ? 1 : 0) + ")" + firstScanErrors);
+        Check(Scalar(scanDb.executeRawQuery(
+              "SELECT COUNT(*) FROM audio_files")) == "250",
+              "scan fixture contains 250 indexed files");
+        Check(Scalar(scanDb.executeRawQuery(
+              "SELECT value FROM app_meta WHERE key='subcategory_index_dirty'")) == "0",
+              "scan leaves the derived index clean after its post-scan rebuild");
+
+        Check(scanDb.executeRawQuery(
+              "UPDATE audio_files SET user_subcategory='UcsUser', subcategory='Forest, Metal'").success,
+              "seeds user and vendor subcategory values before the rescan");
+        Check(Scalar(scanDb.executeRawQuery(
+              "SELECT COUNT(*) FROM subcategory_index WHERE source='user'")) == "250",
+              "user writes refresh the derived index through the update trigger");
+
+        const ScanStats rescan = scanDb.scanDirectoryEx(
+            scanLibrary.u8string(), true, true, false, nullptr, nullptr, 4, false, false);
+        Check(!rescan.fatalFailure,
+              "full rescan completes without a subcategory index failure");
+        Check(Scalar(scanDb.executeRawQuery(
+              "SELECT COUNT(*) FROM audio_files WHERE user_subcategory='UcsUser'")) == "250",
+              "full rescan preserves every user_subcategory value");
+        Check(Scalar(scanDb.executeRawQuery(
+              "SELECT COUNT(*) FROM subcategory_index WHERE source='user'")) == "250",
+              "full rescan rebuilds exactly one user index row per file");
+        const int64_t rescannedExpectedRows = ExpectedIndexRows(scanDb);
+        Check(Scalar(scanDb.executeRawQuery(
+              "SELECT COUNT(*) FROM subcategory_index")) == std::to_string(rescannedExpectedRows),
+              "rescan index row count equals raw split count (expected=" +
+              std::to_string(rescannedExpectedRows) + ")");
+        Check(Scalar(scanDb.executeRawQuery(
+              "SELECT value FROM app_meta WHERE key='subcategory_index_dirty'")) == "0",
+              "rescan finishes with the index marked clean");
+        scanDb.close();
+
+        Database reopened;
+        Check(reopened.open((scanRoot / "library.db").u8string(), true),
+              "reopens the scan fixture (restart path) without a repair error");
+        Check(Scalar(reopened.executeRawQuery(
+              "SELECT COUNT(*) FROM audio_files WHERE user_subcategory='UcsUser'")) == "250",
+              "user_subcategory values survive restart");
+        SearchFilter userFilter;
+        userFilter.ucsSubcategoryValue = "UCSUSER";
+        Check(reopened.searchFiles(userFilter, 400, 0).size() == 250,
+              "restarted database can filter all 250 user subcategory values");
+        const int64_t restartedExpectedRows = ExpectedIndexRows(reopened);
+        Check(Scalar(reopened.executeRawQuery(
+              "SELECT COUNT(*) FROM subcategory_index")) == std::to_string(restartedExpectedRows) &&
+              restartedExpectedRows == 750,
+              "restarted index matches raw split count and keeps vendor+user values");
+        reopened.close();
+    }
+
+    sqlite3* raw = nullptr;
+    Check(sqlite3_open(dbPath.u8string().c_str(), &raw) == SQLITE_OK,
+          "opens the isolated database for legacy-schema preparation");
+    if (raw) {
+        std::string error;
+        const int collationResult = sqlite3_create_collation(raw, "AURA_NATURAL", SQLITE_UTF8, nullptr, BinaryCollation);
+        Check(collationResult == SQLITE_OK, "registers the repository's schema collation for the isolated downgrade copy");
+        const std::string downgrade =
+            "DROP TRIGGER IF EXISTS trg_subcategory_index_ai;"
+            "DROP TRIGGER IF EXISTS trg_subcategory_index_au;"
+            "DROP TRIGGER IF EXISTS trg_subcategory_index_ad;"
+            "DROP INDEX IF EXISTS idx_subcategory_lookup;"
+            "DROP TABLE IF EXISTS subcategory_index;"
+            "DELETE FROM app_meta WHERE key IN ('subcategory_index_version','subcategory_normalizer_version','subcategory_index_dirty');"
+            "ALTER TABLE audio_files DROP COLUMN user_subcategory;"
+            "CREATE TABLE subcategory_index(file_id INTEGER NOT NULL, normalized_value TEXT COLLATE BINARY NOT NULL, "
+            "source TEXT NOT NULL CHECK(source IN ('vendor','user')), PRIMARY KEY(file_id,normalized_value,source));"
+            "CREATE TRIGGER fail_ucs_rebuild BEFORE INSERT ON subcategory_index "
+            "BEGIN SELECT RAISE(ABORT, 'test migration interruption'); END;";
+        const bool downgradeOk = RawExec(raw, downgrade, error);
+        Check(downgradeOk, "prepares a legacy-column database with a deterministic migration failure hook: " + error);
+        sqlite3_close(raw);
+    }
+
+    Database interrupted;
+    Check(!interrupted.open(dbPath.u8string(), true), "failed migration blocks opening the database before rescan can start");
+    sqlite3* verify = nullptr;
+    sqlite3_open(dbPath.u8string().c_str(), &verify);
+    Check(verify && !HasColumn(verify, "audio_files", "user_subcategory"),
+          "failed migration rolls back the new column atomically");
+    Check(verify && !HasObject(verify, "index", "idx_subcategory_lookup"),
+          "failed migration does not leave the lookup index half-created");
+    if (verify) {
+        std::string error;
+        Check(RawExec(verify, "DROP TRIGGER IF EXISTS fail_ucs_rebuild", error),
+              "removes the isolated failure hook before retry");
+        sqlite3_close(verify);
+    }
+
+    Database migrated;
+    Check(migrated.open(dbPath.u8string(), true), "retries and completes the legacy migration after removing the failure hook");
+    if (migrated.isOpen()) {
+        Check(migrated.executeRawQuery(
+              "SELECT value FROM app_meta WHERE key='subcategory_index_version'").rows.size() == 1,
+              "writes the migration version after a successful rebuild");
+        Check(Scalar(migrated.executeRawQuery(
+              "SELECT COUNT(*) FROM subcategory_index WHERE source='vendor'")) == "3",
+              "legacy migration rebuilds vendor tokens from raw subcategory values");
+        Check(migrated.executeRawQuery(
+              "EXPLAIN QUERY PLAN SELECT file_id FROM subcategory_index INDEXED BY idx_subcategory_lookup "
+              "WHERE normalized_value GLOB 'FOR*'").rows.front().back().find("idx_subcategory_lookup") != std::string::npos,
+              "repaired legacy schema provides the indexed prefix path");
+    }
+    migrated.close();
+    std::cout << "Disposable fixture retained at " << root.u8string() << '\n';
+    std::cout << "UCS database checks: " << checks << ", failures: " << failures << '\n';
+    return failures == 0 ? 0 : 1;
+}

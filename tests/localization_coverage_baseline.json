@@ -486,6 +486,12 @@
     [
       "src/MetadataFields.cpp",
       "registerField[1]",
+      "User SubCategory",
+      1
+    ],
+    [
+      "src/MetadataFields.cpp",
+      "registerField[1]",
       "Vendor Category",
       1
     ],
@@ -955,6 +961,12 @@
       "src/MetadataFields.cpp",
       "registerField[2]",
       "用户备注",
+      1
+    ],
+    [
+      "src/MetadataFields.cpp",
+      "registerField[2]",
+      "用户子分类",
       1
     ],
     [

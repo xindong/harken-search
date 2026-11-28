@@ -14,6 +14,8 @@ bool HasActiveDbFilterForCoverWall(const AppState& state) {
     if (!filter.artist.empty() || !filter.artists.empty()) return true;
     if (!filter.album.empty()) return true;
     if (!filter.category.empty()) return true;
+    if (!filter.ucsSubcategoryValue.empty() || !filter.ucsSubcategoryPrefix.empty() ||
+        filter.ucsSubcategoryEmptyOnly) return true;
     if (!filter.format.empty()) return true;
     if (filter.channels != 0 || filter.minChannels != 0 || filter.maxChannels != 0) return true;
     if (filter.minDuration > 0.0f || filter.maxDuration > 0.0f) return true;
