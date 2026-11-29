@@ -34522,9 +34522,10 @@ void RenderUI(AppState& state) {
                 // layer keeps every record whose source cannot be probed, so nothing on the
                 // share is touched and an unreachable or denied root cleans nothing.
                 ImGui::Checkbox(L(ScanUi_RemoveInvalid), &state.scanRemoveMissing);
+                ThemeInspector::RegisterLastItem("scan.option.removeMissing");
                 if (pendingHasNetwork) {
                     if (HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
-                    if (state.scanRemoveMissing) ImGui::TextWrapped("%s", L(ScanUi_ReadonlyCleanMissingHint));
+                    ImGui::TextWrapped("%s", L(ScanUi_ReadonlyCleanMissingHint));
                 }
                 ImGui::Checkbox(L(Main_BuildSimilarIndexCheck), &state.scanBuildSimilarityIndexAfterScan);
                 if (ScanFoldersHaveNetworkAndMappedDrive(state.pendingScanFolders)) ImGui::TextWrapped("%s", L(Scan_NetworkDualPathWarn));
