@@ -34495,7 +34495,6 @@ void RenderUI(AppState& state) {
             ImGui::TextWrapped("%s", modeSummary.c_str());
             const bool pendingHasNetwork = std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
                 [](const std::string& path) { return Platform::FileSystem::IsNetworkPath(path); });
-            if (pendingHasNetwork) state.scanRemoveMissing = false;
             if (state.scanRemoveMissing) ImGui::TextWrapped("%s", L(ScanUi_RemoveReminder));
             if (state.scanBuildSimilarityIndexAfterScan) ImGui::TextDisabled("%s", L(ScanUi_SimilarEnabled));
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
@@ -34519,10 +34518,14 @@ void RenderUI(AppState& state) {
                         state.scanWorkerThreads = std::clamp(state.scanWorkerThreads, 1, 64);
                 }
                 ImGui::Spacing();
-                ImGui::BeginDisabled(pendingHasNetwork);
+                // Read-only (network) libraries may clear their own Harken index: the scan
+                // layer keeps every record whose source cannot be probed, so nothing on the
+                // share is touched and an unreachable or denied root cleans nothing.
                 ImGui::Checkbox(L(ScanUi_RemoveInvalid), &state.scanRemoveMissing);
-                ImGui::EndDisabled();
-                if (pendingHasNetwork && HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
+                if (pendingHasNetwork) {
+                    if (HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
+                    if (state.scanRemoveMissing) ImGui::TextWrapped("%s", L(ScanUi_ReadonlyCleanMissingHint));
+                }
                 ImGui::Checkbox(L(Main_BuildSimilarIndexCheck), &state.scanBuildSimilarityIndexAfterScan);
                 if (ScanFoldersHaveNetworkAndMappedDrive(state.pendingScanFolders)) ImGui::TextWrapped("%s", L(Scan_NetworkDualPathWarn));
                 ImGui::TreePop();
@@ -34566,14 +34569,11 @@ void RenderUI(AppState& state) {
                 std::shared_ptr<std::atomic<bool>> scanCancelToken = state.getActiveScanCancelToken();
                 bool recursive = state.scanRecursive;
                 bool updateExisting = lightweightInsert ? false : state.scanUpdateExisting;
+                // removeMissing keeps the user's choice for read-only libraries too. The
+                // safety gate lives in Database::scanDirectoryEx: an unreachable or denied
+                // root never reaches cleanup, and only per-file Missing is removed.
                 bool removeMissing = lightweightInsert ? false : state.scanRemoveMissing;
                 int workerThreads = state.scanWorkerThreads;
-                for (const auto& folder : foldersToScan) {
-                    if (Platform::FileSystem::IsNetworkPath(folder)) {
-                        removeMissing = false;
-                        break;
-                    }
-                }
                 DIAG_SYSTEM_FMT("Scan", "ScanStart: %zu folders", foldersToScan.size());
                 // The scan strategy controls waveform precompute. Fast mode defers it
                 // while visible-row and current-file lanes continue loading on demand.

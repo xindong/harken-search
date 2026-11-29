@@ -3092,9 +3092,8 @@ static bool BeginFolderScan(
         std::snprintf(state.browserPathBuffer, sizeof(state.browserPathBuffer), "%s", path.c_str());
     }
 
-    if (Platform::FileSystem::IsNetworkPath(path)) {
-        removeMissing = false;
-    }
+    // Read-only (network) libraries keep the caller's removeMissing choice; the scan layer
+    // keeps records whose source cannot be probed and never cleans an unreachable root.
      state.scanRecursive = recursive;
     state.scanUpdateExisting = updateExisting;
     state.scanRemoveMissing = removeMissing;
