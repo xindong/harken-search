@@ -8573,7 +8573,7 @@
     {
       "id": "Main_ArisOutputSuffixCheck",
       "type": "ui",
-      "zh": "Harken Search output: keep processing suffixes",
+      "zh": "导出时保留处理后缀",
       "en": "Harken Search output: keep processing suffixes",
       "ja": "Harken Search 出力：処理サフィックスを保持"
     },
