@@ -527,12 +527,18 @@
                         const ImVec4 groupFill(groupBase.x+(groupTint.x-groupBase.x)*.07f,groupBase.y+(groupTint.y-groupBase.y)*.07f,groupBase.z+(groupTint.z-groupBase.z)*.07f,1.f);
                         // Bleed past the content column so the fill reads as a padded card,
                         // but keep the body's vertical clipping: a short or scrolled body
-                        // must never paint the fill over the search row or footer.
+                        // must never paint the fill over the search row or footer. ImGui draws
+                        // a child's scrollbar with the child's own decorations, before any of
+                        // this frame's content, so a right bleed would cover it and hide the
+                        // drag track. Drop the bleed while the body scrolls and stay symmetric
+                        // instead (user 2026-11-25: the grey card belongs under the scrollbar).
+                        const bool bodyScrolls=ImGui::GetCurrentWindow()->ScrollbarSizes.x>0.f;
+                        const float cardBleed=bodyScrolls?0.f:14.f;
                         const ImVec2 bodyClipMin=groupDraw->GetClipRectMin();
                         const ImVec2 bodyClipMax=groupDraw->GetClipRectMax();
-                        const ImVec2 groupFillMin(groupMin.x-14.f,groupMin.y-11.f);
-                        const ImVec2 groupFillMax(groupRight+14.f,groupCursor.y-2.f);
-                        ImGui::PushClipRect(ImVec2(groupMin.x-14.f,bodyClipMin.y),ImVec2(groupRight+14.f,bodyClipMax.y),false);
+                        const ImVec2 groupFillMin(groupMin.x-cardBleed,groupMin.y-11.f);
+                        const ImVec2 groupFillMax(groupRight+cardBleed,groupCursor.y-2.f);
+                        ImGui::PushClipRect(ImVec2(groupMin.x-cardBleed,bodyClipMin.y),ImVec2(groupRight+cardBleed,bodyClipMax.y),false);
                         groupDraw->AddRectFilled(groupFillMin,groupFillMax,ImGui::GetColorU32(groupFill),10.f);
                         ImGui::PopClipRect();
                         groupDraw->ChannelsMerge();
