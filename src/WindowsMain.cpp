@@ -4859,6 +4859,70 @@ static void PollQaCommandFile(AppState& state) {
             }
             result += "}}";
         }
+    } else if (cmd == "qa_zone_pointer") {
+        // Isolation QA: drive one real registered control by its ThemeInspector key.
+        // Delivery uses the same fixed pointer injection as the other QA pointer
+        // channels (s_magicEqQaPointer); the control, its hover/active feedback and
+        // its click handler are the real product ones. The key allowlist keeps this
+        // channel to the transport controls a verification needs.
+        const bool isolationReady = MagicEqQaIsolationReady();
+        if (isolationReady) {
+            s_magicEqQaCollectUntilMs.store(Platform::MonotonicMilliseconds() + 5000,
+                                            std::memory_order_release);
+        }
+        const std::string zoneKey = getStr(raw, "key");
+        const std::string zonePhase = getStr(raw, "phase");
+        const char* const allowedZoneKeys[] = {
+            "waveform.footer.loop", "waveform.footer.play", "waveform.footer.next",
+            "waveform.footer.shuffle", "waveform.footer.listeningMode",
+        };
+        bool allowedZone = false;
+        for (const char* candidate : allowedZoneKeys) {
+            if (zoneKey == candidate) { allowedZone = true; break; }
+        }
+        const auto zoneSnapshot = ThemeInspector::CopyLatestSnapshot();
+        const ThemeInspector::AnnotationZoneSnapshot* zoneTarget = nullptr;
+        for (const auto& zone : zoneSnapshot.zones) {
+            if (zone.key == zoneKey) { zoneTarget = &zone; break; }
+        }
+        if (!isolationReady) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else if (!s_mainUiReady.load(std::memory_order_acquire) || IsIconic(g_hwnd) ||
+                   !allowedZone || !zoneTarget || zoneSnapshot.frameNumber == 0 ||
+                   zoneSnapshot.frameNumber + 1 < static_cast<std::uint64_t>(ImGui::GetFrameCount()) ||
+                   s_magicEqQaPointer.pending ||
+                   (zonePhase != "hover" && zonePhase != "down" && zonePhase != "up") ||
+                   ((zonePhase == "hover" || zonePhase == "down") && s_magicEqQaPointer.held) ||
+                   (zonePhase == "up" && !s_magicEqQaPointer.held)) {
+            // Debugging aid: this channel is only reachable from a pinned QA build,
+            // and a rejected transition is much easier to read with the zone list.
+            std::string available;
+            for (const auto& zone : zoneSnapshot.zones) {
+                if (zone.key.empty() || available.size() > 1200) continue;
+                if (!available.empty()) available += ",";
+                available += "\"" + jsonEscape(zone.key) + "\"";
+            }
+            result = "{\"ok\":false,\"error\":\"invalid_zone_pointer_transition\","
+                     "\"frame\":" + std::to_string(zoneSnapshot.frameNumber) +
+                     ",\"current_frame\":" + std::to_string(ImGui::GetFrameCount()) +
+                     ",\"held\":" + (s_magicEqQaPointer.held ? "true" : "false") +
+                     ",\"pending\":" + (s_magicEqQaPointer.pending ? "true" : "false") +
+                     ",\"active\":" + (s_magicEqQaPointer.active ? "true" : "false") +
+                     ",\"allowed\":" + (allowedZone ? "true" : "false") +
+                     ",\"found\":" + (zoneTarget ? "true" : "false") +
+                     ",\"available\":[" + available + "]}";
+        } else {
+            const float x = (zoneTarget->minX + zoneTarget->maxX) * 0.5f;
+            const float y = (zoneTarget->minY + zoneTarget->maxY) * 0.5f;
+            unsigned int viewport = ImGui::GetMainViewport()->ID;
+            for (auto* v : ImGui::GetPlatformIO().Viewports) {
+                if (x >= v->Pos.x && x < v->Pos.x + v->Size.x &&
+                    y >= v->Pos.y && y < v->Pos.y + v->Size.y) viewport = v->ID;
+            }
+            s_magicEqQaPointer = {true, zonePhase != "hover", zonePhase == "down", x, y, viewport};
+            result = "{\"ok\":true,\"x\":" + std::to_string(x) +
+                     ",\"y\":" + std::to_string(y) + "}";
+        }
     } else if (cmd == "about_window") {
         if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire)) {
             result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
