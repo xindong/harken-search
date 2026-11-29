@@ -141,6 +141,7 @@
                             editor.clearSimilarTarget.clear();
                         }
                         su::Observe("similar-clear-confirm");
+                        ImGui::EndDisabled();
                         ImGui::SameLine();
                         if (aura::ui::ActionButton(L(Set_CancelClearSimilar), ImVec2(cancelW, 28),
                                                    aura::ui::ButtonVariant::Quiet)) {

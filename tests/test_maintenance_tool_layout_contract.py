@@ -89,6 +89,30 @@ class MaintenanceToolLayoutContract(unittest.TestCase):
         self.assertEqual(ENTRIES["Set_GroupCoverIndex"]["zh"], "封面索引")
         self.assertEqual(ENTRIES["Set_CleanProgressFmt"]["zh"].count("%d"), 3)
 
+    def test_disabled_scopes_are_paired(self) -> None:
+        begins = len(re.findall(r"ImGui::BeginDisabled\(", TOOLS))
+        ends = len(re.findall(r"ImGui::EndDisabled\(\);", TOOLS))
+        self.assertEqual(begins, ends,
+                         "every BeginDisabled in the maintenance tools needs its EndDisabled "
+                         "(4 open / 3 close leaked a disabled scope over the rest of the frame)")
+        self.assertGreater(begins, 0)
+        # SettingsActions.inl draws no disabled scope of its own; keep the balance local.
+        self.assertEqual(len(re.findall(r"ImGui::BeginDisabled\(", ACTIONS)),
+                         len(re.findall(r"ImGui::EndDisabled\(\);", ACTIONS)))
+
+    def test_similar_clear_cancel_sits_outside_the_disabled_scope(self) -> None:
+        body = _between("L(Set_ClearSimilarConfirmFmt)",
+                        "heading(L(Set_GroupInvalidRecords))")
+        self.assertEqual(len(re.findall(r"ImGui::BeginDisabled\(", body)), 1, body)
+        self.assertEqual(len(re.findall(r"ImGui::EndDisabled\(\);", body)), 1, body)
+        close = body.index("ImGui::EndDisabled();")
+        confirm_observe = body.index('su::Observe("similar-clear-confirm");')
+        cancel = body.index("L(Set_CancelClearSimilar)")
+        self.assertGreater(close, confirm_observe,
+                           "close the confirm scope once the confirm button is submitted")
+        self.assertLess(close, cancel,
+                        "'取消' must stay clickable: close the scope before drawing it")
+
 
 if __name__ == "__main__":
     unittest.main()
