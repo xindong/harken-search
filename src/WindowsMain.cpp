@@ -172,6 +172,8 @@ void PumpFolderSubtreeRemoval(AppState& state);
 // regressing to the old WebView loading screen.
 static constexpr bool kShowStartupLogin = HarkenSearch::BetaFeatureFlags::kShowStartupLogin;
 static constexpr bool kUseBetaSplash = HarkenSearch::BetaFeatureFlags::kUseBetaSplashLoading;
+// 启动加载页的阶段总数。所有进度上报共用这一个分母，禁止再出现 0/1 这类临时分母。
+static constexpr int kStartupPhaseTotal = 7;
 static std::atomic<bool> s_mainUiReady{false};
 static bool bootstrapHealthAcknowledged = false;
 
@@ -5516,7 +5518,9 @@ static void PollQaCommandFile(AppState& state) {
                 const auto* window = ImGui::FindWindowByName(item.window.c_str());
                 const bool ownPopup = window && (window->Flags & ImGuiWindowFlags_Popup) &&
                     window->ParentWindow && std::strstr(window->ParentWindow->Name, "SimilarActionRow");
-                if ((item.window.find("SimilarActionRow") != std::string::npos || ownPopup) &&
+                const bool footerAction = item.window.find("SimilarSoundsWindow") != std::string::npos ||
+                    item.window.find("FloatingSimilarSounds") != std::string::npos;
+                if ((item.window.find("SimilarActionRow") != std::string::npos || footerAction || ownPopup) &&
                     x >= item.min.x && x < item.max.x && y >= item.min.y && y < item.max.y) hit = true;
             }
             const bool fresh = aura::ui::ActionButtonStyle::auditFrame + 2 >= ImGui::GetFrameCount();
@@ -11391,7 +11395,7 @@ static std::wstring BuildFlashUiLoadingHtml(const AppSettings& settings) {
       <div class="progress-bar-track">
         <div class="progress-bar-fill" id="progressBar"></div>
       </div>
-      <div class="progress-detail" id="progressDetail">0 / 0</div>
+      <div class="progress-detail" id="progressDetail">&nbsp;</div>
     </div>
   </div>
 
@@ -11413,6 +11417,7 @@ static std::wstring BuildFlashUiLoadingHtml(const AppSettings& settings) {
     html += L"    const themeTextGlow = \"" + themeTextGlow + L"\";\n";
     html += L"    const canvasWash = \"" + tokenCanvasWash + L"\";\n";
     html += L"    const themedParticleChance = " + themedParticleChance + L";\n";
+    html += L"    const slowHint = \"" + Utf8ToWide(JsonEscape(std::string(L(Splash_StageSlowHint)))) + L"\";\n";
     html += LR"HTML_L3(
     const canvas = document.getElementById("fx");
     const ctx = canvas.getContext("2d");
@@ -11552,16 +11557,34 @@ static std::wstring BuildFlashUiLoadingHtml(const AppSettings& settings) {
     animate();
 
     let exitStarted = false;
+    // 进度只允许前进：shownPct 取历史最大值，任何回调都不会把进度条往回拉。
+    let shownPct = 0;
+    let slowTimer = 0;
+    let stageKey = "";
+    const SLOW_HINT_MS = 5000;
 
     // 进度更新 API —— C++ 通过 ExecuteScript 调用
     // loaded/total：进度数值，message：阶段说明
     window.updateProgress = function(loaded, total, message) {
-      const pct = total > 0 ? (loaded / total * 100) : 0;
-      document.getElementById("progressBar").style.width = pct + "%";
-      document.getElementById("progressDetail").textContent = loaded + " / " + total;
+      const pct = total > 0 ? Math.min(100, Math.max(0, loaded / total * 100)) : 0;
+      shownPct = Math.max(shownPct, pct);
+      document.getElementById("progressBar").style.width = shownPct + "%";
       if (typeof message === "string" && message.length > 0) {
         document.getElementById("statusText").textContent = message;
       }
+      // 同一阶段停留超过 5 秒时补一句「仍在进行」，阶段一变化就清除。
+      const key = loaded + "/" + total + "/" + (typeof message === "string" ? message : "");
+      if (key === stageKey) return;
+      stageKey = key;
+      if (slowTimer) { clearTimeout(slowTimer); slowTimer = 0; }
+      const detail = document.getElementById("progressDetail");
+      detail.textContent = loaded + " / " + total;
+      const stageDetail = detail.textContent;
+      slowTimer = setTimeout(function() {
+        slowTimer = 0;
+        if (stageKey !== key) return;
+        detail.textContent = stageDetail + " · " + slowHint;
+      }, SLOW_HINT_MS);
     };
     window.startExitTransition = function(message) {
       if (exitStarted) return;
@@ -13528,8 +13551,9 @@ static void RunWebView2LoadingScreen(
     }
     flushProgressQueue();
 
-    // 等待首包搜索结果（含 facet），以便进主界面时封面墙已有列表
-    presentProgress(0, 1, L(Splash_PrepareCoverList));
+    // 等待首包搜索结果（含 facet），以便进主界面时封面墙已有列表。
+    // 封面预热属于最后一个阶段，沿用 6/7 分母只换文案，不再另起 0/1 分母抬高数字。
+    presentProgress(6, kStartupPhaseTotal, L(Splash_PrepareCoverList));
     flushProgressQueue();
     (void)WaitForStartupCoverSourceForQa(
         state,
@@ -13538,14 +13562,12 @@ static void RunWebView2LoadingScreen(
             flushProgressQueue();
         },
         std::chrono::seconds(15));
-    presentProgress(1, 1, L(Splash_PrepareCoverList));
-    flushProgressQueue();
 
     // Keep the startup/preheat screen visible until the first artwork band is
     // warmed. The registry/facet list is already ready here; without this
     // bounded texture warmup the main UI opens on black placeholder cells and
     // slowly fills them after the user can see the wall.
-    presentProgress(0, 1, L(Splash_WarmFirstCover));
+    presentProgress(6, kStartupPhaseTotal, L(Splash_WarmFirstCover));
     flushProgressQueue();
     WarmStartupFirstScreenCoversForQa(
         state,
@@ -13553,8 +13575,6 @@ static void RunWebView2LoadingScreen(
             pumpUi();
             flushProgressQueue();
         });
-    presentProgress(1, 1, L(Splash_WarmFirstCover));
-    flushProgressQueue();
 
     if (finalizeUiFunc) {
         finalizeUiFunc(presentProgress);
@@ -13574,6 +13594,12 @@ static void RunWebView2LoadingScreen(
         payload += JsonEscape(std::string(L(Done)));
         payload += "\");";
         webview->ExecuteScript(Utf8ToWide(payload).c_str(), nullptr);
+    }
+    // ExecuteScript 是异步的，页面要到下一帧才会重绘；立即关闭 WebView 会让
+    // 进度停在最后一个阶段。泵几帧消息，让“完成 / 100%”真正画出来。
+    for (int i = 0; i < 20; ++i) {
+        pumpUi();
+        Platform::SleepMilliseconds(16);
     }
 }
 
@@ -14396,10 +14422,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 return;
             }
 
-            constexpr int kStartupPhaseTotal = 7;
-
-// Phase 0: 挂载数据库（异步执行，避免登录后主线程阻塞）
-            report(0, kStartupPhaseTotal, L(Splash_StageMountIntegrity));
+// Phase 0: 打开数据库（异步执行，避免登录后主线程阻塞）
             {
                 std::string dbPathUtf8;
                 AppState::StartupDatabaseSetupReason startupDbReason =
@@ -14420,6 +14443,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 state.startupDatabaseSetupReason =
                     AppState::StartupDatabaseSetupReason::None;
                 const auto dataLayout = Platform::HarkenUserData::EnsureLayout();
+                // 0/7 紧贴真正的 database.open 上报，不在选库、建目录阶段提前发。
+                report(0, kStartupPhaseTotal, L(Splash_StageMountIntegrity));
                 bool opened = dataLayout.readOnly
                     ? state.database.openReadOnly(dbPathUtf8)
                     : state.database.open(dbPathUtf8, true);
@@ -14572,7 +14597,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     progressCb(6, 7, L(Splash_StageScanIngest));
                     DIAG_SYSTEM("IngestMode",
                                 "Skipping AI engine init and module warmup for dedicated scan ingestion.");
-                    progressCb(7, 7, L(Splash_StageAlmostReady));
+                    progressCb(6, 7, L(Splash_StageAlmostReady));
                     DIAG_SYSTEM("App", "StartupLoadingComplete — entering main UI (ingest mode)");
                     AppendDiagLogLine(L"STARTUP: finalizeStartupOnUi ingest fast-path done");
                     return;
@@ -14597,7 +14622,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 InitializeModules();
                 AppendDiagLogLine(L"STARTUP: finalizeStartupOnUi after InitializeModules");
 
-                progressCb(7, 7, L(Splash_StageAlmostReady));
+                progressCb(6, 7, L(Splash_StageAlmostReady));
                 DIAG_SYSTEM("App", "StartupLoadingComplete — entering main UI");
                 AppendDiagLogLine(L"STARTUP: finalizeStartupOnUi complete");
             };

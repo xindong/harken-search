@@ -11745,9 +11745,9 @@
     {
       "id": "Splash_StageMountIntegrity",
       "type": "ui",
-      "zh": "正在挂载数据库并校验完整性…",
-      "en": "Mounting Database & Checking Integrity...",
-      "ja": "データベースのマウントと整合性チェック中…"
+      "zh": "正在打开数据库…",
+      "en": "Opening database…",
+      "ja": "データベースを開いています…"
     },
     {
       "id": "Splash_StageWaitDb",
@@ -11832,6 +11832,13 @@
       "zh": "即将完成…",
       "en": "Almost Ready...",
       "ja": "まもなく準備完了…"
+    },
+    {
+      "id": "Splash_StageSlowHint",
+      "type": "ui",
+      "zh": "仍在进行…",
+      "en": "Still working…",
+      "ja": "進行中…"
     },
     {
      "id": "ScanPost_CleanMissing",
