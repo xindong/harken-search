@@ -196,6 +196,12 @@ assert 'similar.index.cancel' in index_panel
 # represents newly analyzed files. One visible action must validate all
 # source identities even while a permanently failing file is still pending.
 assert index_panel.count('ThemeInspector::RegisterLastItem("similar.index.start")') == 1
+assert "aura::ui::ButtonVariant::PrimarySearch" not in index_panel
+assert "aura::ui::ButtonVariant::Secondary" in index_panel
+idle_index = index_panel[index_panel.index("if (count.CanStart("):]
+pending_label = idle_index.index("L(Similar_PendingCountFmt)")
+recheck_action = idle_index.index("drawIndexStatusAction(L(Similar_Recheck))")
+assert pending_label < recheck_action < idle_index.index("StartBatchFeatureExtraction(state, true)")
 assert 'ThemeInspector::RegisterLastItem("similar.index.recheck")' not in index_panel
 assert "StartBatchFeatureExtraction(state);" not in index_panel
 assert "recheckAll ? HarkenSearch::SimilarityIndexScope::ValidateAll" in main
@@ -223,15 +229,9 @@ assert "windowWasOpen && !state.similarSoundsWindow.open" in close_branch
 assert "workflow.Invalidate()" in close_branch
 assert "state.similarSoundsLocalReference.reset()" in close_branch
 
-# S2-0: the standalone window uses the shared shell footer for its primary
-# action. The docked panel keeps the inline action row.
-assert "BeginStandaloneWindowFooter()" in render
-assert "DrawSimilarSoundsFooterAction" in render
-assert "StandaloneWindowBodyHeight()" in render
-assert "StandaloneWindowFooterButton" in window
-assert "useShellFooter" in window
-assert "showPrimaryAction" in window
-assert "DrawSimilarSoundsActionRow(state, workflow, snapshot, !useShellFooter)" in body
+assert "DrawSimilarSoundsActionRow(state, workflow, snapshot)" in body
+assert "DrawSimilarSoundsBody(state, windowFocused);" in render
+assert "StandaloneWindowFooter" not in window
 
 # Repeated Find advances around the original reference. Audition/selection
 # never becomes an implicit new reference; the main-list selection owns it.
@@ -244,6 +244,7 @@ for required in (
     "workflow.RequestSearch(searchOptions, 50)",
 ):
     assert required in action_impl
+assert action_impl.index('aura::ui::Combo("##SimilarPreset"') < action_impl.index("aura::ui::Button(actionLabel, options)")
 for required in (
     "state.similarSoundsLocalReference.reset()",
     "state.similarSoundsLocalReference ?",
@@ -404,9 +405,8 @@ def test_independent_similar_dock_and_float_share_one_content_viewport():
     assert "renderIndependentSimilarSounds(" in floating_full
     assert "renderIndependentSimilarSounds(" in docked
     assert "TitleBarRect()" in floating_full
-    assert "StandaloneWindowFooterHeight" in floating_full
-    assert "BeginStandaloneWindowFooter" in floating_full
-    assert "RenderSimilarSoundsFooterActions" in floating_full
+    assert "StandaloneWindowFooter" not in floating_full
+    assert "useShellFooter" not in viewport
     assert "similarShell.contentMin" in docked and "similarShell.contentMax" in docked
     assert ' &similarOpen, "similar-sounds", true)' in floating
     assert "similarContentInset" not in docked
