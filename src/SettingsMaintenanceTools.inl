@@ -1,11 +1,15 @@
 // Existing native specialty UI, hosted by the settings action dialog.
+                    // 动作按钮高度跟随当前界面行高（字体 + 上下内边距），与同页的目录输入框一致。
+                    // 固定 28 px 只在字体 14 / 内边距 5 时刚好够；字体 18 + 内边距 8 时需要 34 px，
+                    // 少掉的空间全被上内边距吃掉，文字就会落到按钮底部。
+                    const float maintenanceActionH = ImGui::GetFrameHeight();
                     ImGui::Text("%s", L(Main_HealthCenterTitle));
                     ImGui::Separator();
                     static RepairCenterSnapshot s_repairSnapshot;
                     static bool s_repairSnapshotReady = false;
                     if (aura::ui::SettingsButtonRow(
                             L(Main_RefreshHealthBtn),
-                            ImVec2(180, 28),
+                            ImVec2(180, maintenanceActionH),
                             aura::ui::SettingsRowOptions{
                                 L(Main_RefreshHealthHint) })) {
                         s_repairSnapshot = state.database.getRepairCenterSnapshot();
@@ -64,7 +68,7 @@
                         editor.clearSimilarResult = -3;
                     }
                     ImGui::BeginDisabled(!similarClearReady || editor.clearSimilarConfirm);
-                    if (aura::ui::ActionButton(L(Set_ClearSimilarAnalysis), ImVec2(240, 28),
+                    if (aura::ui::ActionButton(L(Set_ClearSimilarAnalysis), ImVec2(240, maintenanceActionH),
                                                aura::ui::ButtonVariant::Danger)) {
                         editor.clearSimilarTarget = state.currentDbPathUtf8;
                         editor.clearSimilarConfirm = true;
@@ -79,7 +83,7 @@
                         if (HoveredForHelp()) aura::ui::Tooltip(editor.clearSimilarTarget.c_str());
                         ImGui::BeginDisabled(!similarClearReady ||
                                              editor.clearSimilarTarget != state.currentDbPathUtf8);
-                        if (aura::ui::ActionButton(L(Set_ConfirmClearSimilar), ImVec2(180, 28),
+                        if (aura::ui::ActionButton(L(Set_ConfirmClearSimilar), ImVec2(180, maintenanceActionH),
                                                    aura::ui::ButtonVariant::Danger)) {
                             HarkenSearch::SimilarityAnalysisStore store;
                             editor.clearSimilarResult = store.Open(editor.clearSimilarTarget)
@@ -112,7 +116,7 @@
                         su::Observe("similar-clear-confirm");
                         ImGui::EndDisabled();
                         ImGui::SameLine();
-                        if (aura::ui::ActionButton(L(Set_CancelClearSimilar), ImVec2(100, 28),
+                        if (aura::ui::ActionButton(L(Set_CancelClearSimilar), ImVec2(100, maintenanceActionH),
                                                    aura::ui::ButtonVariant::Quiet)) {
                             editor.clearSimilarConfirm = false;
                             editor.clearSimilarTarget.clear();
@@ -129,7 +133,7 @@
                     ImGui::Spacing();
 
                     ImGui::BeginDisabled(state.cleanupInvalidRecordsActive);
-                    if (aura::ui::ActionButton(L(Set_CleanInvalid2), ImVec2(180, 28))) {
+                    if (aura::ui::ActionButton(L(Set_CleanInvalid2), ImVec2(180, maintenanceActionH))) {
                         if (!state.cleanupInvalidRecordsActive) {
                             state.cleanupInvalidRecordsActive = true;
                             state.cleanupInvalidRecordsCancel = false;
@@ -159,7 +163,7 @@
                     }
                     // 重建封面索引始终新起一行，避免清理进行时 SameLine 随「取消清理」导致位置跑偏
                     ImGui::BeginDisabled(state.coverRebuildActive);
-                    if (aura::ui::ActionButton(L(Set_RebuildCoverIndex), ImVec2(180, 28))) {
+                    if (aura::ui::ActionButton(L(Set_RebuildCoverIndex), ImVec2(180, maintenanceActionH))) {
                         state.audioEngine.stop();
                         ForceCoverWallReload(state);
                         StartCoverRebuild(state);
@@ -179,7 +183,7 @@
                     ImGui::Text("%s", L(Set_WaveCache));
                     ImGui::Separator();
                     static int s_detailPurged = -1, s_miniPurged = -1;
-                    if (aura::ui::ActionButton(L(Set_ClearDetailCache), ImVec2(180, 28), aura::ui::ButtonVariant::Danger)) {
+                    if (aura::ui::ActionButton(L(Set_ClearDetailCache), ImVec2(180, maintenanceActionH), aura::ui::ButtonVariant::Danger)) {
                         s_detailPurged = state.database.purgeAllWaveformDetail();
                         DIAG_ACTION_FMT("Database", "ManualPurgeWaveformDetail: rows=%d", s_detailPurged);
                     }
@@ -188,7 +192,7 @@
                         ImGui::SameLine();
                         ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), L(Set_ClearedN), s_detailPurged);
                     }
-                    if (aura::ui::ActionButton(L(Set_ClearMiniCache), ImVec2(180, 28), aura::ui::ButtonVariant::Danger)) {
+                    if (aura::ui::ActionButton(L(Set_ClearMiniCache), ImVec2(180, maintenanceActionH), aura::ui::ButtonVariant::Danger)) {
                         s_miniPurged = state.database.purgeAllMiniWaveform();
                         DIAG_ACTION_FMT("Database", "ManualPurgeMiniWaveform: rows=%d", s_miniPurged);
                     }
