@@ -448,6 +448,13 @@
             aura::ui::BeginSettingsSearchHighlight(editor.highlightId==id?editor.highlightQuery.c_str():"",entryLabel,entry.keywords.c_str());
             ImGui::PushTextWrapPos(controlX-20);aura::ui::DrawSettingsSearchableLabel(entryLabel);ImGui::PopTextWrapPos();
             if(id=="systemFont")su::Observe("system-font-preview");
+            {
+                const auto labelMin=ImGui::GetItemRectMin();
+                const auto clipMin=ImGui::GetWindowDrawList()->GetClipRectMin();
+                const auto clipMax=ImGui::GetWindowDrawList()->GetClipRectMax();
+                su::ObserveText(("label-"+id).c_str(),entryLabel,labelMin,
+                    ImVec4(clipMin.x,clipMin.y,clipMax.x,clipMax.y),ImGui::GetFont(),ImGui::GetFontSize());
+            }
             aura::ui::EndSettingsSearchHighlight();
             if(id=="themeEditor"){
                 ImGui::SameLine(0,12);
