@@ -71,8 +71,7 @@ static bool TriggerSimilarSoundsAction(
 static bool DrawSimilarSoundsActionRow(
     AppState& state,
     HarkenSearch::SimilarityWorkflow& workflow,
-    const HarkenSearch::SimilarityWorkflowSnapshot& snapshot,
-    bool showPrimaryAction) {
+    const HarkenSearch::SimilarityWorkflowSnapshot& snapshot) {
     const bool searching = snapshot.status == HarkenSearch::SimilarityWorkflowStatus::Searching;
     const bool indexing = state.batchFeatureExtracting.load();
     const bool hasReference = snapshot.status != HarkenSearch::SimilarityWorkflowStatus::NoSelection;
@@ -83,19 +82,15 @@ static bool DrawSimilarSoundsActionRow(
     constexpr float comboWidth = 132.0f;
     const float deepWidth = ImGui::CalcTextSize(L(Similar_DeepThink)).x + 52.0f;
     const float actionWidth = ImGui::CalcTextSize(actionLabel).x + 28.0f;
-    const float requiredWidth = deepWidth + kItemGap + comboWidth +
-        (showPrimaryAction ? kItemGap + actionWidth : 0.0f);
-    const bool stacked = available < requiredWidth;
-    const int itemCount = showPrimaryAction ? 3 : 2;
     const float widths[] = {deepWidth, comboWidth, actionWidth};
     ImVec2 positions[3];
     float nextX = 0; int optionRow = 0;
-    for (int i = 0; i < itemCount; ++i) {
-        if (nextX > 0 && ((stacked && i == 2) || nextX + widths[i] > available)) {
+    for (int index = 0; index < IM_ARRAYSIZE(widths); ++index) {
+        if (nextX > 0 && nextX + widths[index] > available) {
             ++optionRow; nextX = 0;
         }
-        positions[i] = ImVec2(nextX, (optionRow+1)*(height+kItemGap));
-        nextX += widths[i] + kItemGap;
+        positions[index] = ImVec2(nextX, (optionRow+1)*(height+kItemGap));
+        nextX += widths[index] + kItemGap;
     }
     const float actionHeight = (optionRow+2)*height + (optionRow+1)*kItemGap;
     bool changed = false, searchRequested = false;
@@ -137,20 +132,18 @@ static bool DrawSimilarSoundsActionRow(
             workflow.Invalidate(); state.similarSoundsSelectedRow = -1;
             state.settingsDirty = true; state.settingsDirtyAt = ImGui::GetTime();
         }
-        if (showPrimaryAction) {
-            ImGui::SetCursorPos(ImVec2(rowX+positions[2].x,rowY+positions[2].y));
-            aura::ui::ButtonOptions options;
-            options.disabled = indexing || !hasReference;
-            options.variant = options.disabled
-                ? aura::ui::ButtonVariant::DisabledSearch
-                : aura::ui::ButtonVariant::PrimarySearch;
-            if (searching && !changed) {
-                if (aura::ui::ActionButton(L(Cancel), ImVec2(0,height), aura::ui::ButtonVariant::Quiet)) {
-                    changed = TriggerSimilarSoundsAction(state, workflow, true);
-                }
-            } else if (aura::ui::Button(actionLabel, options)) {
-                searchRequested = TriggerSimilarSoundsAction(state, workflow, false);
+        ImGui::SetCursorPos(ImVec2(rowX+positions[2].x,rowY+positions[2].y));
+        aura::ui::ButtonOptions options;
+        options.disabled = indexing || !hasReference;
+        options.variant = options.disabled
+            ? aura::ui::ButtonVariant::DisabledSearch
+            : aura::ui::ButtonVariant::PrimarySearch;
+        if (searching && !changed) {
+            if (aura::ui::ActionButton(L(Cancel), ImVec2(0,height), aura::ui::ButtonVariant::Quiet)) {
+                changed = TriggerSimilarSoundsAction(state, workflow, true);
             }
+        } else if (aura::ui::Button(actionLabel, options)) {
+            searchRequested = TriggerSimilarSoundsAction(state, workflow, false);
         }
     }
     ImGui::EndChild(); ImGui::PopStyleColor();
@@ -172,32 +165,6 @@ static bool TriggerSimilarSoundsAction(
     searchOptions.deep = state.similarSoundsDeep;
     searchOptions.preset = state.similarSoundsPreset;
     return workflow.RequestSearch(searchOptions, 50);
-}
-
-static void DrawSimilarSoundsFooterAction(
-    AppState& state,
-    HarkenSearch::SimilarityWorkflow& workflow,
-    const HarkenSearch::SimilarityWorkflowSnapshot& snapshot) {
-    const bool searching = snapshot.status == HarkenSearch::SimilarityWorkflowStatus::Searching;
-    const bool indexing = state.batchFeatureExtracting.load();
-    const bool hasReference = snapshot.status != HarkenSearch::SimilarityWorkflowStatus::NoSelection;
-    const char* actionLabel = indexing ? L(Similar_Indexing) : (searching ? L(Similar_Searching) :
-        (snapshot.batchNumber > 0 ? L(Similar_NextBatch) : L(Similar_Find)));
-    if (searching) {
-        if (StandaloneWindowFooterButton(L(Cancel), ImVec2(120.0f, 0.0f),
-                ButtonVariant::Quiet, StandaloneWindowFooterAlign::Right)) {
-            TriggerSimilarSoundsAction(state, workflow, true);
-        }
-        return;
-    }
-    const bool disabled = indexing || !hasReference;
-    if (disabled) ImGui::BeginDisabled();
-    if (StandaloneWindowFooterButton(actionLabel, ImVec2(140.0f, 0.0f),
-            disabled ? ButtonVariant::DisabledSearch : ButtonVariant::PrimarySearch,
-            StandaloneWindowFooterAlign::Right)) {
-        TriggerSimilarSoundsAction(state, workflow, false);
-    }
-    if (disabled) ImGui::EndDisabled();
 }
 
 static const char* SimilarSoundsBodyMessage(
@@ -627,7 +594,7 @@ static void DrawSimilarAnalysisReport(AppState& state) {
     }
 }
 
-static void DrawSimilarSoundsBody(AppState& state, bool windowFocused, bool independentLayout = false, bool useShellFooter = false) {
+static void DrawSimilarSoundsBody(AppState& state, bool windowFocused, bool independentLayout = false) {
     HarkenSearch::SimilarityWorkflow& workflow = *state.similarSoundsWorkflow;
     HarkenSearch::SimilarityWorkflowSnapshot snapshot = workflow.Snapshot();
     const bool sharedPanelStyle = state.settings.theme != AppTheme::Custom &&
@@ -653,7 +620,7 @@ static void DrawSimilarSoundsBody(AppState& state, bool windowFocused, bool inde
             return;
         }
     }
-    if (DrawSimilarSoundsActionRow(state, workflow, snapshot, !useShellFooter)) {
+    if (DrawSimilarSoundsActionRow(state, workflow, snapshot)) {
         snapshot = workflow.Snapshot();
     }
     if (sharedPanelLayout) {
@@ -736,7 +703,7 @@ static void PollSimilarSoundsWorkflow(AppState& state) {
     workflow.Poll();
 }
 
-void RenderSimilarSoundsContent(AppState& state, bool independentLayout, bool useShellFooter) {
+void RenderSimilarSoundsContent(AppState& state, bool independentLayout) {
     if (!state.similarSoundsWorkflow) {
         state.similarSoundsWorkflow =
             std::make_unique<HarkenSearch::SimilarityWorkflow>(
@@ -744,14 +711,7 @@ void RenderSimilarSoundsContent(AppState& state, bool independentLayout, bool us
     }
     PollSimilarSoundsWorkflow(state);
     DrawSimilarSoundsBody(state, ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows),
-        independentLayout, useShellFooter);
-}
-
-void RenderSimilarSoundsFooterActions(AppState& state) {
-    if (!state.similarSoundsWorkflow) return;
-    PollSimilarSoundsWorkflow(state);
-    DrawSimilarSoundsFooterAction(state, *state.similarSoundsWorkflow,
-        state.similarSoundsWorkflow->Snapshot());
+        independentLayout);
 }
 
 void RenderSimilarSoundsWindow(AppState& state) {
@@ -800,17 +760,7 @@ void RenderSimilarSoundsWindow(AppState& state) {
     if (IsTitleBarHovered && ImGui::IsMouseDragging(0)) {
         state.panelSimilarSounds.wasDragging = true;
     }
-    {
-        if (ImGui::BeginChild("##SimilarShellBody",
-                ImVec2(0.0f, aura::ui::StandaloneWindowBodyHeight()), false,
-                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-            DrawSimilarSoundsBody(state, windowFocused, false, true);
-        }
-        ImGui::EndChild();
-    }
-    aura::ui::BeginStandaloneWindowFooter();
-    DrawSimilarSoundsFooterAction(state, workflow, workflow.Snapshot());
-    aura::ui::EndStandaloneWindowFooter();
+    DrawSimilarSoundsBody(state, windowFocused);
     aura::ui::EndStandaloneWindow();
 }
 

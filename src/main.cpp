@@ -31566,27 +31566,40 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
         }
         ThemeInspector::RegisterLastItem("similar.index.cancel");
     } else {
+        const auto drawIndexStatusAction = [](const char* label) {
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float availableWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+            const float buttonWidth = std::min(availableWidth, std::max(160.0f,
+                ImGui::CalcTextSize(label).x + 2.0f * style.FramePadding.x));
+            const float buttonX = ImGui::GetCursorPosX() + availableWidth - buttonWidth;
+            if (ImGui::GetItemRectSize().x + style.ItemSpacing.x + buttonWidth <= availableWidth) {
+                ImGui::SameLine();
+            }
+            ImGui::SetCursorPosX(buttonX);
+            return aura::ui::ActionButton(label,
+                ImVec2(buttonWidth, std::max(28.0f, ImGui::GetFrameHeight())),
+                aura::ui::ButtonVariant::Secondary);
+        };
         const int pending = count.pending();
         if (count.CanStart(state.dbSwitchInProgress, state.database.isOpen())) {
             ImGui::Spacing();
+            ImGui::AlignTextToFramePadding();
             ImGui::Text(L(Similar_PendingCountFmt), pending);
-            if (aura::ui::ActionButton(L(Similar_Recheck), ImVec2(-1, 35), aura::ui::ButtonVariant::PrimarySearch)) {
+            if (drawIndexStatusAction(L(Similar_Recheck))) {
                 StartBatchFeatureExtraction(state, true);
                 wasExtracting = true;
             }
             ThemeInspector::RegisterLastItem("similar.index.start");
         } else if (count.phase() == SimilarityIndexCountState::Phase::Failed &&
                    !state.dbSwitchInProgress && state.database.isOpen()) {
-            if (aura::ui::ActionButton(L(Similar_StatsRetry), ImVec2(-1, 35),
-                                       aura::ui::ButtonVariant::PrimarySearch)) {
+            if (drawIndexStatusAction(L(Similar_StatsRetry))) {
                 count.Retry();
                 lastCountTime = -999.0;
             }
         } else if (count.phase() == SimilarityIndexCountState::Phase::Loading ||
                    state.dbSwitchInProgress) {
             ImGui::BeginDisabled();
-            aura::ui::ActionButton(L(Similar_StatsWaitingAction), ImVec2(-1, 35),
-                                   aura::ui::ButtonVariant::PrimarySearch);
+            drawIndexStatusAction(L(Similar_StatsWaitingAction));
             ImGui::EndDisabled();
         } else if (count.phase() == SimilarityIndexCountState::Phase::Ready &&
                    count.total() == 0) {
@@ -40957,14 +40970,14 @@ void RenderUI(AppState& state) {
     };
 
     const auto renderIndependentSimilarSounds = [&](const ImVec2& outerSize, const ImVec2& contentMin,
-                                                     const ImVec2& contentMax, bool useShellFooter = false) {
+                                                     const ImVec2& contentMax) {
         constexpr float padding = aura::ui::workspace::kCoreWorkspaceMetrics.space4;
         ImGui::SetCursorScreenPos(ImVec2(contentMin.x + padding, contentMin.y + padding));
         const ImVec2 bodySize((std::max)(1.0f, contentMax.x - contentMin.x - 2.0f * padding),
                               (std::max)(1.0f, contentMax.y - contentMin.y - 2.0f * padding));
         if (beginDockContentViewport("similar-sounds", "##IndependentSimilarSoundsContent",
                 outerSize, bodySize, ImGuiWindowFlags_NoBackground)) {
-            aura::ui::RenderSimilarSoundsContent(state, true, useShellFooter);
+            aura::ui::RenderSimilarSoundsContent(state, true);
         }
         ImGui::EndChild();
     };
@@ -53202,23 +53215,9 @@ void RenderUI(AppState& state) {
                 }
                 ImGui::EndPopup();
             }
-            // The floating Similar Sounds window is this existing dock host,
-            // not the legacy RenderSimilarSoundsWindow shell. Reserve the same
-            // footer height here so both hosts use one action-bar implementation.
-            const float footerHeight = aura::ui::StandaloneWindowFooterHeight();
-            const float contentBottom = pos.y + size.y -
-                aura::ui::metrics::kGap16 - footerHeight - aura::ui::metrics::kGap12;
             renderIndependentSimilarSounds(size,
                 ImVec2(pos.x, ImGui::GetCurrentWindowRead()->TitleBarRect().Max.y),
-                ImVec2(pos.x + size.x, contentBottom), true);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                ImVec2(aura::ui::metrics::kGap16, aura::ui::metrics::kGap16));
-            ImGui::PushStyleColor(ImGuiCol_Separator, ThemeColors::current().chromeBorder);
-            aura::ui::BeginStandaloneWindowFooter();
-            aura::ui::RenderSimilarSoundsFooterActions(state);
-            aura::ui::EndStandaloneWindowFooter();
-            ImGui::PopStyleColor();
-            ImGui::PopStyleVar();
+                ImVec2(pos.x + size.x, pos.y + size.y));
             ImGui::PopStyleColor();
         }
         if (!similarOpen) {
