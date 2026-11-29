@@ -260,6 +260,28 @@ def run(args):
             time.sleep(.004)
         raise TimeoutError(path)
 
+    def narrow_window(theme_label, observation):
+        """A short, scrolled body must still clip the card to the body viewport."""
+        cmd(cmd='settings_ui', action='resize', width=760, height=520)
+        settle()
+        cmd(cmd='settings_ui', action='scroll', y=200)
+        value = settle()
+        shot(f'{theme_label}-narrow', value)
+        frame = out / (f'{theme_label}-narrow.png')
+        image = image_at(frame)
+        clip = item('transportPan', value)['clip']
+        rows = [item(control, value)['bounds'] for control in TRANSPORT_CONTROLS]
+        fill = card_fill(image, rows, clip)
+        scan_y = round((rows[0][1] + rows[-1][3]) / 2)
+        _, (top, bottom) = card_extent(image, fill, clip, scan_y)
+        inside = top >= round(clip[1]) - 2 and bottom <= round(clip[3]) + 2
+        record(f'{theme_label}/narrow_card_stays_inside_body',
+               'passed' if inside else 'failed',
+               card_rows=[top, bottom], body_rows=[round(clip[1]), round(clip[3])],
+               body_width=round(clip[2] - clip[0]))
+        cmd(cmd='settings_ui', action='resize', width=CLIENT[0], height=CLIENT[1])
+        settle()
+
     def drag_animation(name, observation):
         """Drag the body scrollbar and keep every rendered frame for the GIF."""
         image_path = shot(name + '-start', observation)
@@ -347,6 +369,7 @@ def run(args):
             report['themes'].append(measure(label, observation, settings))
             if theme == 0:
                 drag_animation('drag-dark', observation)
+            narrow_window(label, observation)
             before = settle()
             click('transportMono-control')
             after = settle()
