@@ -3,7 +3,7 @@
 // App-layer half of the local scan failure reports.
 //
 // Two scan owners commit a finished scan: the UI thread in main.cpp and the
-// Windows harness path in WindowsMain.cpp. They already share the same
+// Windows isolation test path in WindowsMain.cpp. They already share the same
 // aggregation, so the report is built and stored in one place here instead of
 // being written twice with drifting rules.
 

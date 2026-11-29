@@ -22,7 +22,7 @@ def test_retention_window_is_thirty_days():
 
 
 def test_both_completion_owners_record_the_same_report():
-    # The UI thread and the Windows harness path both commit a finished scan.
+    # The UI thread and the Windows test path both commit a finished scan.
     # They must call the one shared recorder, not two drifting copies.
     assert '#include "ScanFailureHistoryCapture.h"' in MAIN
     assert '#include "ScanFailureHistoryCapture.h"' in WINDOWS
