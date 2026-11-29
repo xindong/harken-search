@@ -37,6 +37,32 @@ class ResultRowFilenameWrapContractTests(unittest.TestCase):
         block = main[start:start + 200]
         self.assertIn("actualRowHeight", block)
 
+    def test_industrial_gray_changes_only_idle_played_database_filenames(self):
+        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        start = main.index("const bool kUseIndustrialGrayPlayedFilename")
+        theme_gate = main[start:main.index("const bool kUsePreWorkspaceSemanticColors", start)]
+        self.assertIn("AppTheme::Custom", theme_gate)
+        self.assertIn('"HarkenSearch-industrial-gray"', theme_gate)
+        self.assertIn("kThemePlayedText", theme_gate)
+        self.assertIn("MakeBuiltinScheme(AppTheme::Dark).resultsPlayedText", theme_gate)
+
+        start = main.index("const std::string activePlaybackPath")
+        playback = main[start:main.index(";", start)]
+        self.assertIn("state.audioEngine.isPlaying()", playback)
+        self.assertNotIn("state.audioEngine.isPaused()", playback)
+
+        start = main.index("const bool useIdlePlayedColor")
+        label = main[start:main.index("if (rowSelectClicked)", start)]
+        for condition in ("kUseIndustrialGrayPlayedFilename", "wasPlayed", "!isSelected",
+                          "!rowHovered", "!ImGui::IsItemHovered()", "activePlaybackPath != record.filePath"):
+            self.assertIn(condition, label)
+        self.assertRegex(
+            label,
+            r"if \(useIdlePlayedColor\) \{\s*ImGui::PushStyleColor\(ImGuiCol_Text, kIdlePlayedFilenameText\);"
+            r"\s*\}\s*DrawResultRowFilename\([\s\S]+?\);\s*"
+            r"if \(useIdlePlayedColor\) \{\s*ImGui::PopStyleColor\(\);",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

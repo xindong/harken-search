@@ -32735,6 +32735,13 @@ void RenderUI(AppState& state) {
     const ImVec4 kThemeWarningText = uiMix(ImVec4(0.95f, 0.76f, 0.38f, 1.0f), uiColors[ImGuiCol_Text], 0.22f);
     // "已播放"文件文字色 — 直接读 resultsPlayedText token
     const ImVec4 kThemePlayedText = kCurrentModules.results.playedText;
+    const bool kUseIndustrialGrayPlayedFilename =
+        state.settings.theme == AppTheme::Custom &&
+        ThemeColors::customized() &&
+        state.settings.customThemeName == "HarkenSearch-industrial-gray" &&
+        ImGui::ColorConvertFloat4ToU32(kThemePlayedText) == IM_COL32(212, 212, 212, 255) &&
+        ImGui::ColorConvertFloat4ToU32(kCurrentModules.results.background) == IM_COL32(37, 40, 43, 255);
+    static const ImVec4 kIdlePlayedFilenameText = MakeBuiltinScheme(AppTheme::Dark).resultsPlayedText;
     const bool kUsePreWorkspaceSemanticColors =
         state.settings.theme == AppTheme::Ocean ||
         state.settings.theme == AppTheme::LapisBlue ||
@@ -45421,6 +45428,9 @@ void RenderUI(AppState& state) {
                 // 行高本身不因换行额外增加。
                 const float fixedRowHeight = floorf(targetRowHeight) - listCellPadY * 2.0f;
                 const float actualRowHeight = fixedRowHeight + listCellPadY * 2.0f; // Row height including cell padding.
+                const std::string activePlaybackPath =
+                    kUseIndustrialGrayPlayedFilename && state.audioEngine.isPlaying()
+                        ? state.audioEngine.getLoadedFilePath() : std::string{};
 
                 {
                     auto& qr = state.qaRegions;
@@ -45621,6 +45631,12 @@ void RenderUI(AppState& state) {
                         databaseRowAnnotationKey.c_str(), dynamicDisplayName.c_str(), "src/main.cpp:47542");
                     {
                         const std::vector<std::pair<size_t, size_t>> emptySpans;
+                        const bool useIdlePlayedColor = kUseIndustrialGrayPlayedFilename && wasPlayed &&
+                            !isSelected && !rowHovered && !ImGui::IsItemHovered() &&
+                            activePlaybackPath != record.filePath;
+                        if (useIdlePlayedColor) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, kIdlePlayedFilenameText);
+                        }
                         DrawResultRowFilename(
                             dynamicDisplayName,
                             emptySpans,
@@ -45628,6 +45644,9 @@ void RenderUI(AppState& state) {
                             nameColAvailW,
                             wrapFileName ? actualRowHeight : fixedRowHeight,
                             wrapFileName);
+                        if (useIdlePlayedColor) {
+                            ImGui::PopStyleColor();
+                        }
 #if ARIS_PREVIEW_ISOLATION
                         // Observe the font bound at the actual filename draw site.
                         if (state.qaRegions.listTextFrame != ImGui::GetFrameCount()) {
