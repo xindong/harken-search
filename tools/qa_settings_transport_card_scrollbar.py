@@ -36,6 +36,7 @@ DEFAULT_THEMES = ((0, 'classic-dark'), (10, 'rose-cedar'))
 SCROLL_Y = 150
 CLIENT = (1120, 800)
 MIN_THUMB_ON_CARD = 40
+MIN_CARD_PADDING = 12
 
 
 def same(a, b, tolerance=2):
@@ -110,6 +111,40 @@ def scrollbar(image, clip, background):
         counts[pixel] = counts.get(pixel, 0) + 1
     color = max(counts.items(), key=lambda entry: entry[1])[0]
     return column, color, (start, end)
+
+
+def card_padding(image, fill, clip, rows):
+    """Gap between the card edge and a row's first and last inked pixel.
+
+    The five rows put a label at the card's left padding and the switch at its
+    right padding, so one scanline through a row measures both sides without
+    depending on ImGui coordinates. Row labels and switches do not share a
+    baseline, so the scanline is the one inside the first row's band that holds
+    the most ink.
+    """
+    band = range(round(rows[0][1]) - 4, round(rows[0][3]) + 6)
+    # The card's left bleed is drawn with its own clip rect, so it can start left
+    # of the body clip; widen the scan window to see the real card edge.
+    x0 = max(0, round(clip[0]) - 40)
+    x1 = min(image.width, round(clip[2]) + 40)
+    best = None
+    for scan_y in band:
+        line = [x for x in range(x0, x1)
+                if same(image.getpixel((x, scan_y)), fill)]
+        if not line:
+            continue
+        left, right = min(line), max(line)
+        inked = [x for x in range(left + 1, right)
+                 if not same(image.getpixel((x, scan_y)), fill)]
+        if not inked:
+            continue
+        score = len(inked)
+        if best is None or score > best[0]:
+            best = (score, scan_y, left, right, inked)
+    assert best, ('no row scanline inside the card', list(band))
+    _, scan_y, left, right, inked = best
+    return dict(card_left=left, card_right=right, scan_y=scan_y,
+                left_padding=inked[0] - left, right_padding=right - inked[-1])
 
 
 def describe(checks):
@@ -239,10 +274,15 @@ def run(args):
                thumb_rows=list(thumb_span), card_rows=list(card_span), overlap_rows=overlap,
                covered_rows=len(covered), thumb_color=list(thumb_color),
                card_fill=list(fill))
+        padding = card_padding(image, fill, clip, rows)
+        record(f'{theme_label}/card_padding_kept',
+               'passed' if min(padding['left_padding'], padding['right_padding']) >= MIN_CARD_PADDING
+               else 'failed', **padding)
         return dict(theme=theme_label, card_fill=list(fill), card_right=card_right,
                     card_rows=list(card_span), thumb_rows=list(thumb_span),
                     scrollbar_column=column, body_background=list(background),
-                    thumb_color=list(thumb_color), covered_rows=len(covered))
+                    thumb_color=list(thumb_color), covered_rows=len(covered),
+                    padding=padding)
 
     def grab_frame(path):
         """Capture one rendered frame without decoding it, for real-rate GIFs."""

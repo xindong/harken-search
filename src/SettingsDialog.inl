@@ -429,7 +429,7 @@
                 dl->AddRect(ImVec2(p.x-2,p.y-2),ImVec2(end.x+2,end.y+2),ImGui::GetColorU32(preview.controlAccent),14.f,0,2.f);
         };
 #include "SettingsDawFields.inl"
-        auto drawEntry=[&](const su::Entry& entry,bool trailingSeparator=true){
+        auto drawEntry=[&](const su::Entry& entry,bool trailingSeparator=true,float rightInset=0.f){
             const auto& id=entry.id;
             if (!su::Available(entry,AURA_BUILD_DIAGNOSTICS!=0,draft.themeScheduleMode!=schedule::Mode::Off,kEnableLufsUiAndDetection)) return;
 #if defined(_WIN32)
@@ -441,7 +441,7 @@
             const float rowY=ImGui::GetCursorPosY(), rowX=ImGui::GetCursorPosX();
             ImGui::PushID(id.c_str());
             if(editor.focusId==id){ImGui::SetScrollHereY(.25f);editor.focusId.clear();}
-            const float rowW=ImGui::GetContentRegionAvail().x;
+            const float rowW=ImGui::GetContentRegionAvail().x-rightInset;
             const float controlW=std::min(270.f,rowW*.44f),controlX=rowX+rowW-controlW;
             ImGui::AlignTextToFramePadding();
             const char* entryLabel=entry.Label((int)g_currentLanguage);
@@ -469,7 +469,15 @@
             ImGui::PopTextWrapPos();ImGui::EndGroup();
             su::Observe(id.c_str());
             const float bottom=std::max(labelBottom,ImGui::GetCursorPosY());
-            ImGui::SetCursorPos(ImVec2(rowX,std::max(rowY+42.f,bottom)));if(trailingSeparator)ImGui::Separator();
+            ImGui::SetCursorPos(ImVec2(rowX,std::max(rowY+42.f,bottom)));
+            if(trailingSeparator){
+                // An inset row keeps its separator inside the same column as the text,
+                // otherwise the line would run under the card's right padding.
+                const ImVec2 line=ImGui::GetCursorScreenPos();
+                if(rightInset>0.f)ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),ImVec2(line.x+rowW,line.y+3.f),false);
+                ImGui::Separator();
+                if(rightInset>0.f)ImGui::PopClipRect();
+            }
             ImGui::PopID();
         };
         const bool searching=editor.query[0]!=0;
@@ -518,8 +526,19 @@
                         groupDraw->ChannelsSplit(2);groupDraw->ChannelsSetCurrent(1);
                         const ImVec2 groupMin=ImGui::GetCursorScreenPos();
                         const float groupRight=groupMin.x+ImGui::GetContentRegionAvail().x;
+                        // ImGui draws a child's scrollbar with that child's decorations, i.e.
+                        // before this frame's content, so the card must not bleed past the
+                        // content column or it hides the drag track. Instead of collapsing the
+                        // card's padding (which pressed text, switches and separators onto the
+                        // grey edge), the rows give back the same 14 px on the right while the
+                        // body scrolls: the padding stays symmetric in both scroll states and
+                        // the right edge still stops before the gutter.
+                        const bool bodyScrolls=ImGui::GetCurrentWindow()->ScrollbarSizes.x>0.f;
+                        const float cardBleed=14.f;
+                        const float cardRightBleed=bodyScrolls?0.f:cardBleed;
+                        const float rowInset=bodyScrolls?cardBleed:0.f;
                         for(const auto& row:su::Catalog())
-                            if(row.page==editor.page&&isTransport(row.id))drawEntry(row,row.id!="transportEQ");
+                            if(row.page==editor.page&&isTransport(row.id))drawEntry(row,row.id!="transportEQ",rowInset);
                         const ImVec2 groupCursor=ImGui::GetCursorScreenPos();
                         groupDraw->ChannelsSetCurrent(0);
                         const ImVec4& groupBase=preview.dialogBG;
@@ -527,18 +546,12 @@
                         const ImVec4 groupFill(groupBase.x+(groupTint.x-groupBase.x)*.07f,groupBase.y+(groupTint.y-groupBase.y)*.07f,groupBase.z+(groupTint.z-groupBase.z)*.07f,1.f);
                         // Bleed past the content column so the fill reads as a padded card,
                         // but keep the body's vertical clipping: a short or scrolled body
-                        // must never paint the fill over the search row or footer. ImGui draws
-                        // a child's scrollbar with the child's own decorations, before any of
-                        // this frame's content, so a right bleed would cover it and hide the
-                        // drag track. Drop the bleed while the body scrolls and stay symmetric
-                        // instead (user 2026-11-25: the grey card belongs under the scrollbar).
-                        const bool bodyScrolls=ImGui::GetCurrentWindow()->ScrollbarSizes.x>0.f;
-                        const float cardBleed=bodyScrolls?0.f:14.f;
+                        // must never paint the fill over the search row or footer.
                         const ImVec2 bodyClipMin=groupDraw->GetClipRectMin();
                         const ImVec2 bodyClipMax=groupDraw->GetClipRectMax();
                         const ImVec2 groupFillMin(groupMin.x-cardBleed,groupMin.y-11.f);
-                        const ImVec2 groupFillMax(groupRight+cardBleed,groupCursor.y-2.f);
-                        ImGui::PushClipRect(ImVec2(groupMin.x-cardBleed,bodyClipMin.y),ImVec2(groupRight+cardBleed,bodyClipMax.y),false);
+                        const ImVec2 groupFillMax(groupRight+cardRightBleed,groupCursor.y-2.f);
+                        ImGui::PushClipRect(ImVec2(groupMin.x-cardBleed,bodyClipMin.y),ImVec2(groupRight+cardRightBleed,bodyClipMax.y),false);
                         groupDraw->AddRectFilled(groupFillMin,groupFillMax,ImGui::GetColorU32(groupFill),10.f);
                         ImGui::PopClipRect();
                         groupDraw->ChannelsMerge();
