@@ -237,6 +237,47 @@ def run(args: argparse.Namespace) -> None:
             restored=saved("keepHarkenSearchOutputProcessingSuffix"),
         )
 
+        if args.gif:
+            frames = []
+
+            def grab(count):
+                for _ in range(count):
+                    path = out / ("gif-%03d.png" % len(frames))
+                    capture(driver, path)
+                    frames.append(path)
+                    time.sleep(0.02)
+
+            grab(6)
+            click("suffix")
+            grab(9)
+            click("apply")
+            grab(5)
+            click("suffix")
+            grab(9)
+            click("apply")
+            grab(5)
+            assert saved("keepHarkenSearchOutputProcessingSuffix") == original
+            a, b, c, d = state()["bounds"]
+            ox, oy = win32gui.ClientToScreen(identity["hwnd"], (0, 0))
+            box = (round(a - ox), round(b - oy), round(c - ox), round(d - oy))
+            images = []
+            for path in frames:
+                with Image.open(path) as image:
+                    crop = image.crop(box)
+                    height = 520
+                    width = round(crop.width * height / crop.height)
+                    images.append(crop.resize((width, height), Image.LANCZOS).convert("RGB"))
+            images[0].save(
+                out / "toggle.gif",
+                save_all=True,
+                append_images=images[1:],
+                duration=90,
+                loop=0,
+                optimize=True,
+            )
+            report["gif"] = str(out / "toggle.gif")
+            check("Toggle states recorded as a looped GIF", frames=len(images))
+
         click("nav-1")
         focus_language()
         choose(1)
@@ -295,4 +336,5 @@ if __name__ == "__main__":
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--isolation-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--gif", action="store_true")
     run(parser.parse_args())
