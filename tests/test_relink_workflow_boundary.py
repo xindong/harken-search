@@ -44,6 +44,18 @@ assert '#include "SettingsActions.inl"' in SETTINGS_DIALOG
 assert '#include "SettingsMaintenanceTools.inl"' in SETTINGS_ACTIONS
 assert SETTINGS_MAINTENANCE.count("aura::ui::RenderRelinkTool(state)") == 1
 
+open_settings_action = source.split("if (Button(L(Relink_OpenSettingsBtn), primary))", 1)[1].split("ImGui::CloseCurrentPopup();", 1)[0]
+assert "state.openRelinkMaintenanceSettings = true;" in open_settings_action
+assert "state.showSettingsDialog = true;" in open_settings_action
+settings_open = SETTINGS_DIALOG.split("if (state.showSettingsDialog)", 1)[1].split('ImGui::OpenPopup("###HarkenSettings")', 1)[0]
+relink_destination = settings_open.split("if (state.openRelinkMaintenanceSettings)", 1)[1].split("}", 1)[0]
+assert "editor.page=su::Page::Library;" in relink_destination
+assert 'requestAction("maintenance");' in relink_destination
+relink_heading = source.split("bool RenderRelinkTool(AppState& state)", 1)[1].split("static char rlkRootBuf", 1)[0]
+assert "L(Relink_Title)" in relink_heading
+assert "ImGui::SetScrollHereY(0.0f);" in relink_heading
+assert "state.openRelinkMaintenanceSettings = false;" in relink_heading
+
 for forbidden in (
     "static void PumpRelinkBannerResults",
     "static void RenderRelinkBanner",

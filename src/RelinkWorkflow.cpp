@@ -312,6 +312,7 @@ bool RenderRelinkBanner(AppState& state) {
         if (Button(L(Relink_OpenSettingsBtn), primary)) {
             RequestRelinkSearchCancel(state.relinkBannerSearchCancel);
             state.relinkBanner.visible = false;
+            state.openRelinkMaintenanceSettings = true;
             state.showSettingsDialog = true;
             ImGui::CloseCurrentPopup();
         }
@@ -338,6 +339,10 @@ bool RenderRelinkTool(AppState& state) {
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::TextColored(tcs.metadataPanelLabel, "%s", L(Relink_Title));
+    if (state.openRelinkMaintenanceSettings) {
+        ImGui::SetScrollHereY(0.0f);
+        state.openRelinkMaintenanceSettings = false;
+    }
     ImGui::Separator();
     ImGui::Spacing();
 
