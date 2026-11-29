@@ -7520,40 +7520,82 @@ void FlushSettingsDirty(AppState& state) {
 static constexpr int kResultsCoverColumnIndex = 17;
 static constexpr int kResultsLegacyColumnCount = kResultsCoverColumnIndex + 4;
 static constexpr int kResultsNewMetadataColumnCount = 2;
+// Audition heat is a real results-table column. It is registered after every
+// older column so all existing physical column indices keep their meaning.
+static constexpr int kResultsHeatColumnCount = 1;
+static constexpr int kResultsTailColumnCount = kResultsNewMetadataColumnCount + kResultsHeatColumnCount;
+
+// Copy one saved results-table layout into a freshly sized settings block.
+// Trailing columns of the new layout start from their defaults (metadata hidden,
+// audition heat visible) so an appended column can never inherit a stale slot.
+static void CopyResultsColumnSettings(ImGuiTableSettings* saved, ImGuiTableSettings* target,
+                                      int savedCoverCount, int coverColumnCount, int totalColumns) {
+    target->SaveFlags = saved->SaveFlags;
+    target->RefScale = saved->RefScale;
+    auto* columns = target->GetColumnSettings();
+    for (int index = kResultsLegacyColumnCount + coverColumnCount; index < totalColumns; ++index) {
+        columns[index].Index = static_cast<ImGuiTableColumnIdx>(index);
+        columns[index].DisplayOrder = static_cast<ImGuiTableColumnIdx>(index);
+        columns[index].WidthOrWeight = -1.0f;
+        columns[index].IsEnabled = index >= totalColumns - kResultsHeatColumnCount ? 1 : 0;
+    }
+    for (int index = 0; index < saved->ColumnsCount; ++index) {
+        const auto& column = saved->GetColumnSettings()[index];
+        if (column.Index < 0 || (savedCoverCount && !coverColumnCount && index == kResultsCoverColumnIndex)) continue;
+        const int targetIndex = index < kResultsCoverColumnIndex + savedCoverCount
+            ? index : index + coverColumnCount - savedCoverCount;
+        if (targetIndex < 0 || targetIndex >= totalColumns) continue;
+        columns[targetIndex] = column;
+        columns[targetIndex].Index = static_cast<ImGuiTableColumnIdx>(targetIndex);
+    }
+}
 
 static void MigrateResultsColumnSettings(ImGuiID tableId, int totalColumns, int coverColumnCount) {
     ImGuiTableSettings* saved = ImGui::TableSettingsFindByID(tableId);
     if (!saved || saved->ColumnsCount == totalColumns) return;
     const int savedCount = saved->ColumnsCount;
-    const int savedExtraColumns = savedCount - kResultsLegacyColumnCount;
-    if (savedExtraColumns < 0 || savedExtraColumns > kResultsNewMetadataColumnCount + 1) return;
+    // Layouts written by this build always carry cover + metadata + heat; the
+    // older ones carry fewer trailing columns. Each width has exactly one meaning.
+    const int currentBase = kResultsLegacyColumnCount + kResultsTailColumnCount;
+    const int legacyBase = kResultsLegacyColumnCount + kResultsNewMetadataColumnCount;
+    int savedCoverCount = -1;
+    if (savedCount == currentBase || savedCount == currentBase + 1) {
+        savedCoverCount = savedCount - currentBase;
+    } else if (savedCount == legacyBase || savedCount == legacyBase + 1) {
+        savedCoverCount = savedCount - legacyBase;
+    } else if (savedCount == kResultsLegacyColumnCount || savedCount == kResultsLegacyColumnCount + 1) {
+        savedCoverCount = savedCount - kResultsLegacyColumnCount;
+    }
+    if (savedCoverCount < 0) return;
 
-    const int savedCoverCount = savedExtraColumns < kResultsNewMetadataColumnCount
-        ? savedExtraColumns : savedExtraColumns - kResultsNewMetadataColumnCount;
     auto& settings = GImGui->SettingsTables;
     const int savedOffset = settings.offset_from_ptr(saved);
     ImGuiTableSettings* migrated = ImGui::TableSettingsCreate(tableId, totalColumns);
     saved = settings.ptr_from_offset(savedOffset);
-    migrated->SaveFlags = saved->SaveFlags;
-    migrated->RefScale = saved->RefScale;
-    auto* columns = migrated->GetColumnSettings();
-    if (savedExtraColumns < kResultsNewMetadataColumnCount) {
-        for (int index = totalColumns - kResultsNewMetadataColumnCount; index < totalColumns; ++index) {
-            columns[index].Index = static_cast<ImGuiTableColumnIdx>(index);
-            columns[index].DisplayOrder = static_cast<ImGuiTableColumnIdx>(index + savedCoverCount);
-            columns[index].WidthOrWeight = -1.0f;
-            columns[index].IsEnabled = 0;
-        }
-    }
-    for (int index = 0; index < savedCount; ++index) {
-        const auto& column = saved->GetColumnSettings()[index];
-        if (column.Index < 0 || (savedCoverCount && !coverColumnCount && index == kResultsCoverColumnIndex)) continue;
-        const int target = index < kResultsCoverColumnIndex + savedCoverCount
-            ? index : index + coverColumnCount - savedCoverCount;
-        columns[target] = column;
-        columns[target].Index = static_cast<ImGuiTableColumnIdx>(target);
-    }
+    CopyResultsColumnSettings(saved, migrated, savedCoverCount, coverColumnCount, totalColumns);
     saved->ID = 0;
+}
+
+// One-time import of the pre-heat results layout so an existing library keeps
+// every column width, display order and visibility, with only the heat column
+// appended at the far right.
+static void ImportLegacyResultsColumnSettings(ImGuiID tableId, int totalColumns, int coverColumnCount) {
+    if (ImGui::TableSettingsFindByID(tableId)) return;
+    ImGuiTableSettings* legacy = ImGui::TableSettingsFindByID(
+        ImGui::GetID(harken::results::LegacyTableName(false)));
+    if (!legacy) return;
+    const int savedCount = legacy->ColumnsCount;
+    const int savedExtra = savedCount - kResultsLegacyColumnCount;
+    if (savedExtra < 0 || savedExtra > kResultsNewMetadataColumnCount + 1) return;
+    const int savedCoverCount = savedExtra < kResultsNewMetadataColumnCount
+        ? savedExtra : savedExtra - kResultsNewMetadataColumnCount;
+
+    auto& settings = GImGui->SettingsTables;
+    const int savedOffset = settings.offset_from_ptr(legacy);
+    ImGuiTableSettings* migrated = ImGui::TableSettingsCreate(tableId, totalColumns);
+    legacy = settings.ptr_from_offset(savedOffset);
+    CopyResultsColumnSettings(legacy, migrated, savedCoverCount, coverColumnCount, totalColumns);
+    legacy->ID = 0;
 }
 
 static void DrawResultsColumnSelector(ImGuiTable* table, int legacyColumnCount) {
@@ -43833,14 +43875,15 @@ void RenderUI(AppState& state) {
                                       ImGuiTableFlags_Sortable | ImGuiTableFlags_SortMulti;
         const int coverColumnCount = state.settings.showCoverColumn ? 1 : 0;
         const int legacyColumnCount = kResultsLegacyColumnCount + coverColumnCount;
-        const int totalColumns = legacyColumnCount + (browserFileTable ? 0 : kResultsNewMetadataColumnCount);
         const bool showAuditionHeat = !browserFileTable;
+        const int totalColumns = legacyColumnCount + (browserFileTable ? 0 : kResultsTailColumnCount);
+        const int auditionHeatColumnIndex = totalColumns - 1;
         const char* auditionHeatLabel = showAuditionHeat ? L(Col_AuditionHeat) : nullptr;
         float auditionHeatWidth = 0.0f;
         if (showAuditionHeat) {
             ImGui::PushFont(GetUIListEmphasis());
-            auditionHeatWidth = (std::max)(workspacePx(72.0f),
-                ImGui::CalcTextSize(auditionHeatLabel).x + workspacePx(16.0f));
+            auditionHeatWidth = harken::results::AuditionHeatColumnWidth(
+                workspacePx(72.0f), ImGui::CalcTextSize(auditionHeatLabel).x + workspacePx(16.0f));
             ImGui::PopFont();
         }
 
@@ -43851,12 +43894,10 @@ void RenderUI(AppState& state) {
         if (state.settings.showLoudnessMeter) fixedColsWidth += 55.0f;
         if (state.settings.showRMSMeter) fixedColsWidth += 55.0f;
         if (state.settings.showTruePeakMeter) fixedColsWidth += 70.0f;
+        if (showAuditionHeat) fixedColsWidth += auditionHeatWidth;
         float minInnerWidth = fixedColsWidth + 600.0f;  // 至少600px给文件名+波形
         float availWidth = ImGui::GetContentRegionAvail().x;
-        const auto auditionHeatRail = harken::results::LayoutAuditionHeatRail(
-            ImGui::GetCursorScreenPos().x, availWidth, auditionHeatWidth);
-        const float resultsTableOuterWidth = showAuditionHeat ? auditionHeatRail.tableWidth : 0.0f;
-        float innerWidth = (std::max)(minInnerWidth, auditionHeatRail.tableWidth);
+        float innerWidth = (std::max)(minInnerWidth, availWidth);
         float flexibleColsWidth = (std::max)(600.0f, availWidth - fixedColsWidth);
         float fileNameColW = flexibleColsWidth * (5.2f / (5.2f + 3.2f));
         float waveformColW = flexibleColsWidth - fileNameColW;
@@ -43919,6 +43960,9 @@ void RenderUI(AppState& state) {
             }
         }
         const ImGuiTable* previousResultsTable = ImGui::TableFindByID(resultsTableId);
+        if (!browserFileTable && !needsDbSetup) {
+            ImportLegacyResultsColumnSettings(resultsTableId, totalColumns, coverColumnCount);
+        }
         if (!browserFileTable && !needsDbSetup &&
             (!previousResultsTable || previousResultsTable->ColumnsCount != totalColumns ||
              previousResultsTable->IsSettingsRequestLoad)) {
@@ -44018,13 +44062,24 @@ void RenderUI(AppState& state) {
         // empty-results surface was removed at the user's request, so the
         // results table keeps its full height even with zero rows.
         ImRect resultsFeedbackBounds{};
-        ImDrawList* const auditionHeatDrawList = showAuditionHeat ? ImGui::GetWindowDrawList() : nullptr;
-        if (BeginTransientScrollbarTable(resultsTableName, totalColumns, tableFlags, ImVec2(resultsTableOuterWidth, 0.0f), resultsTableInnerWidth)) {
+        if (BeginTransientScrollbarTable(resultsTableName, totalColumns, tableFlags, ImVec2(0.0f, 0.0f), resultsTableInnerWidth)) {
             const ImGuiTable* const resultsTable = ImGui::GetCurrentTable();
-            const float heatLeftX = resultsTable->OuterRect.Max.x;
-            const float heatRightX = auditionHeatRail.rightX;
-            const float heatBottomY = resultsTable->InnerClipRect.Max.y;
-            float heatHeaderBottomY = resultsTable->OuterRect.Min.y;
+            const bool heatColumnVisible = showAuditionHeat &&
+                (ImGui::TableGetColumnFlags(auditionHeatColumnIndex) & ImGuiTableColumnFlags_IsEnabled) != 0;
+#if ARIS_PREVIEW_ISOLATION
+            // QA-only: table geometry plus the one-shot horizontal scroll request
+            // driven by tools/qa_audition_heat_column.py. Never used by the product.
+            if (state.qaRegions.listPendingScrollX >= 0.0f) {
+                ImGui::SetScrollX(state.qaRegions.listPendingScrollX);
+                state.qaRegions.listPendingScrollX = -1.0f;
+            }
+            state.qaRegions.listTableOuterX0 = resultsTable->OuterRect.Min.x;
+            state.qaRegions.listTableOuterX1 = resultsTable->OuterRect.Max.x;
+            state.qaRegions.listTableOuterWidth = resultsTable->OuterRect.GetWidth();
+            state.qaRegions.listTableInnerWidth = resultsTable->InnerRect.GetWidth();
+            state.qaRegions.listTableScrollX = ImGui::GetScrollX();
+            state.qaRegions.listTableScrollMaxX = ImGui::GetScrollMaxX();
+#endif
             // The scrollable table owns a later regular draw list than the
             // surrounding CenterFileList child. Anchor the frame there so it
             // sits above headers/scrollbars but remains below popup windows.
@@ -44042,7 +44097,7 @@ void RenderUI(AppState& state) {
                 state.isSmoothScrolling = false;
             }
 
-            auto drawRowChrome = [&](const ImVec2& rowTopLeft, float rowHeight, bool isSelected, bool isHovered, int playCount = 0) {
+            auto drawRowChrome = [&](const ImVec2& rowTopLeft, float rowHeight, bool isSelected, bool isHovered) {
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 ImVec2 rowMin = rowTopLeft;
                 rowMin.x = ImGui::GetWindowPos().x + 1.0f;
@@ -44077,35 +44132,6 @@ void RenderUI(AppState& state) {
                 }
                 dl->AddLine(ImVec2(rowMin.x, rowMax.y - 0.5f), ImVec2(rowMax.x, rowMax.y - 0.5f),
                             rowSep, 1.0f);
-                if (!auditionHeatDrawList || heatRightX <= heatLeftX ||
-                    heatBottomY <= heatHeaderBottomY ||
-                    rowMax.y <= heatHeaderBottomY || rowMin.y >= heatBottomY) {
-                    return;
-                }
-                auditionHeatDrawList->PushClipRect(
-                    ImVec2(heatLeftX, heatHeaderBottomY), ImVec2(heatRightX, heatBottomY), true);
-                const ImVec2 heatRowMin(heatLeftX, rowMin.y);
-                const ImVec2 heatRowMax(heatRightX, rowMax.y);
-                if (isSelected) {
-                    auditionHeatDrawList->AddRectFilled(heatRowMin, heatRowMax, rowSelFill);
-                    auditionHeatDrawList->AddRect(
-                        ImVec2(heatRowMin.x - 1.0f, heatRowMin.y + 0.5f),
-                        ImVec2(heatRowMax.x - 0.5f, heatRowMax.y - 0.5f), rowSelOutline);
-                } else if (isHovered) {
-                    auditionHeatDrawList->AddRectFilled(heatRowMin, heatRowMax, rowHoverFill);
-                }
-                auditionHeatDrawList->AddLine(ImVec2(heatLeftX, rowMax.y - 0.5f),
-                                              ImVec2(heatRightX, rowMax.y - 0.5f), rowSep);
-                const auto rgb = harken::results::AuditionHeatRgb(playCount, kUseLightResultsChrome);
-                if (rgb != 0) {
-                    const float radius = (std::min)(listFontPx * 0.25f, (heatRightX - heatLeftX) * 0.5f);
-                    if (radius > 0.0f) {
-                        auditionHeatDrawList->AddCircleFilled(
-                            ImVec2((heatLeftX + heatRightX) * 0.5f, rowTopLeft.y + rowHeight * 0.5f),
-                            radius, IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255));
-                    }
-                }
-                auditionHeatDrawList->PopClipRect();
             };
 
             // 1. 设置表头
@@ -44164,6 +44190,13 @@ void RenderUI(AppState& state) {
                     ImGuiTableColumnFlags_DefaultHide | ImGuiTableColumnFlags_NoSort;
                 ImGui::TableSetupColumn(L(Col_Composer), metadataColumnFlags, workspacePx(120.0f));
                 ImGui::TableSetupColumn(L(Col_Year), metadataColumnFlags, numericDefaultWidth(64.0f, "2000"));
+                // Audition heat is appended last so every older physical column
+                // keeps its index in saved layouts. It sorts like the waveform
+                // column (no sort id) and behaves like any other column.
+                if (showAuditionHeat) {
+                    ImGui::TableSetupColumn(L(Col_AuditionHeat), ImGuiTableColumnFlags_WidthFixed,
+                                            auditionHeatWidth, 0);
+                }
                 ImGui::GetCurrentTable()->DisableDefaultContextMenu = true;
             }
 
@@ -44257,22 +44290,6 @@ void RenderUI(AppState& state) {
             const ImVec4 kListHeaderText = uiWithAlpha(uiMix(results.text, results.secondaryText, 0.66f), 0.95f);
             ImGui::PushFont(GetUIListEmphasis());
             ImGui::PushStyleColor(ImGuiCol_Text, kListHeaderText);
-            if (auditionHeatDrawList && heatRightX > heatLeftX) {
-                const float headerTopY = resultsTable->RowPosY1;
-                const float headerTextY = headerTopY + resultsTable->RowCellPaddingY;
-                heatHeaderBottomY = (std::min)(
-                    heatBottomY, headerTextY + ImGui::CalcTextSize(auditionHeatLabel).y + resultsTable->RowCellPaddingY);
-                if (heatHeaderBottomY > headerTopY) {
-                    const ImVec2 headerMin(heatLeftX, headerTopY);
-                    const ImVec2 headerMax(heatRightX, heatHeaderBottomY);
-                    auditionHeatDrawList->PushClipRect(headerMin, headerMax, true);
-                    auditionHeatDrawList->AddRectFilled(headerMin, headerMax, ImGui::GetColorU32(ImGuiCol_TableHeaderBg));
-                    auditionHeatDrawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
-                        ImVec2(heatLeftX + fileTableStyle.CellPadding.x, headerTextY),
-                        ImGui::GetColorU32(ImGuiCol_Text), auditionHeatLabel);
-                    auditionHeatDrawList->PopClipRect();
-                }
-            }
             for (int col = 0; col < totalColumns; col++) {
                 ImGui::TableSetColumnIndex(col);
                 const char* colName = ImGui::TableGetColumnName(col);
@@ -44280,6 +44297,8 @@ void RenderUI(AppState& state) {
                 if (col == 0) {
                     state.qaRegions.listHeaderFontPixels = ImGui::GetFontSize();
                     state.qaRegions.listHeaderSample = colName ? colName : "";
+                    state.qaRegions.listColumns.clear();
+                    state.qaRegions.listColumnsFrame = ImGui::GetFrameCount();
                 }
 #endif
                 bool needsPop = false;
@@ -44287,6 +44306,28 @@ void RenderUI(AppState& state) {
                 else if (strcmp(colName, u8"RMS") == 0) { ImGui::PushStyleColor(ImGuiCol_Text, kThemeInfoText); needsPop = true; }
                 else if (strcmp(colName, u8"TruePeak") == 0) { ImGui::PushStyleColor(ImGuiCol_Text, kThemeWarningText); needsPop = true; }
                 ImGui::TableHeader(colName);
+#if ARIS_PREVIEW_ISOLATION
+                {
+                    const ImGuiTableColumnFlags qaFlags = ImGui::TableGetColumnFlags(col);
+                    AppState::QaUiRegions::ListColumnProbe probe;
+                    probe.name = colName ? colName : "";
+                    probe.index = col;
+                    probe.displayOrder = resultsTable->Columns[col].DisplayOrder;
+                    probe.enabled = (qaFlags & ImGuiTableColumnFlags_IsEnabled) != 0;
+                    probe.resizable = (qaFlags & ImGuiTableColumnFlags_NoResize) == 0;
+                    probe.hideable = (qaFlags & ImGuiTableColumnFlags_NoHide) == 0;
+                    probe.width = resultsTable->Columns[col].WidthGiven;
+                    if (probe.enabled) {
+                        const ImVec2 qaMin = ImGui::GetItemRectMin();
+                        const ImVec2 qaMax = ImGui::GetItemRectMax();
+                        probe.x0 = qaMin.x;
+                        probe.y0 = qaMin.y;
+                        probe.x1 = qaMax.x;
+                        probe.y1 = qaMax.y;
+                    }
+                    state.qaRegions.listColumns.push_back(std::move(probe));
+                }
+#endif
                 // Only hide on an actual Alt+click release, never on plain header clicks
                 // or drag-reorder gestures.
                 const bool altHideRequested =
@@ -45539,8 +45580,20 @@ void RenderUI(AppState& state) {
                     bool rowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
                                       m.x >= rowMinX && m.x <= rowMaxX &&
                                       m.y >= rowVisualTopLeft.y && m.y <= (rowVisualTopLeft.y + rowVisualHeight);
-                    drawRowChrome(rowVisualTopLeft, rowVisualHeight, isSelected, rowHovered, record.playCount);
-
+                    drawRowChrome(rowVisualTopLeft, rowVisualHeight, isSelected, rowHovered);
+#if ARIS_PREVIEW_ISOLATION
+                    {
+                        auto& qaRows = state.qaRegions.listRows;
+                        if (state.qaRegions.listRowsFrame != ImGui::GetFrameCount()) {
+                            qaRows.clear();
+                            state.qaRegions.listRowsFrame = ImGui::GetFrameCount();
+                        }
+                        // RowPosY1/Y2 are the table's own row bounds, so the QA
+                        // driver can address a cell without re-deriving the layout.
+                        qaRows.push_back({record.fileName, record.playCount,
+                                          resultsTable->RowPosY1, resultsTable->RowPosY2});
+                    }
+#endif
                     // F-007: track_colour left-edge strip — drawn via foreground DL so it renders above cover art
                     {
                         const std::string& _cm = record.getMeta("track_colour");
@@ -47162,6 +47215,32 @@ void RenderUI(AppState& state) {
                         ImGui::TextUnformatted(year.empty() ? "-" : year.c_str());
                         ImGui::PopStyleColor();
                         ImGui::PopFont();
+                    }
+
+                    // Audition heat column: the same dot and thresholds as before, now
+                    // inside a normal column so it can be moved, resized, hidden and
+                    // scrolled with the rest of the table.
+                    if (heatColumnVisible) {
+                        // Address the column by index: the row already emitted one cell per
+                        // registered column, so advancing again could wrap into a new row
+                        // whenever a cell was skipped.
+                        if (ImGui::TableGetColumnIndex() != auditionHeatColumnIndex) {
+                            ImGui::TableSetColumnIndex(auditionHeatColumnIndex);
+                        }
+                        const float heatCellWidth = (std::max)(ImGui::GetContentRegionAvail().x, 0.0f);
+                        const float heatCellHeight = ImGui::GetTextLineHeight();
+                        const ImVec2 heatCellMin = ImGui::GetCursorScreenPos();
+                        ImGui::Dummy(ImVec2(heatCellWidth, heatCellHeight));
+                        const auto heatRgb = harken::results::AuditionHeatRgb(record.playCount, kUseLightResultsChrome);
+                        const float heatRadius = harken::results::AuditionHeatDotRadius(heatCellWidth, listFontPx);
+                        if (heatRgb != 0 && heatRadius > 0.0f) {
+                            const float heatCenterY = resultsTable->RowPosY1 +
+                                (resultsTable->RowPosY2 - resultsTable->RowPosY1) * 0.5f;
+                            ImGui::GetWindowDrawList()->AddCircleFilled(
+                                ImVec2(heatCellMin.x + heatCellWidth * 0.5f, heatCenterY),
+                                heatRadius,
+                                IM_COL32((heatRgb >> 16) & 0xFF, (heatRgb >> 8) & 0xFF, heatRgb & 0xFF, 255));
+                        }
                     }
 
                     // Pop text colors if pushed
