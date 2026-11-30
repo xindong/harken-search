@@ -73,7 +73,10 @@ class ScanQuickStartContract(unittest.TestCase):
     def test_scan_completion_cancellation_and_autofilter_contract_remains(self):
         self.assertIn("state.scanCancelRequested = false;", MAIN)
         self.assertIn("state.scanWasPaused = paused;", MAIN)
-        self.assertIn("state.scanWasCancelled = rollbackCancelled;", MAIN)
+        # The terminal flag records interruption without pause; rollback is still
+        # decided by `rollbackCancelled` below, so the contract keeps both signals.
+        self.assertIn("state.scanWasCancelled = cancelled;", MAIN)
+        self.assertIn("const bool rollbackCancelled = interrupted &&", MAIN)
         self.assertIn("state.autoFilterToScannedPath = !rollbackCancelled;", MAIN)
         self.assertIn("state.needsDatabaseRefresh = true;", MAIN)
         self.assertIn("state.scanDataCommitted = false;", MAIN)
@@ -113,8 +116,10 @@ class ScanQuickStartContract(unittest.TestCase):
         resume = MAIN[resume_start:resume_end]
         self.assertIn("ShouldRebuildScanBackfillQueue", resume)
         self.assertIn("state.isScanTaskCancelled(scanGeneration, scanCancelToken)", resume)
-        self.assertIn("finishInterruptedScanSession(paused);", resume)
-        self.assertLess(resume.index("finishInterruptedScanSession(paused);"),
+        # PlanScanStop resolves the stop disposition, so the finish call carries
+        # keepCommitted instead of the raw paused flag.
+        self.assertIn("finishInterruptedScanSession(stopPlan.keepCommitted);", resume)
+        self.assertLess(resume.index("finishInterruptedScanSession(stopPlan.keepCommitted);"),
                         resume.index("scanDb.discardScanRollbackSession();"))
 
     def test_isolated_qa_can_exercise_native_right_click_and_pause_path(self):
