@@ -485,7 +485,13 @@ void DrawLanes(AppState& state, const PackageKey& package, const Arrangement& ar
             const bool solo = currentStem == stem;
             const bool canSolo = CanSolo(track, timeline.duration);
             ImGui::BeginDisabled(!canSolo);
-            if (solo) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            // A soloed track keeps its lit button under the pointer as well; the
+            // hover tint would otherwise hide the new state right after the click.
+            if (solo) {
+                const ImVec4 lit = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
+                ImGui::PushStyleColor(ImGuiCol_Button, lit);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, lit);
+            }
             if (ImGui::Button(L(ClipTracks_SoloButton))) {
                 const bool running = audio.isPlaying() && audio.getLoadedFilePath() == package.path;
                 const float position = running ? audio.getPlaybackPosition() : 0.0f;
@@ -505,7 +511,7 @@ void DrawLanes(AppState& state, const PackageKey& package, const Arrangement& ar
                 state.audioEngine.loadFileWithAuditionAsync(package.path, std::move(prepare), !solo || running);
                 if (position > 0.0f) state.audioEngine.seekToPosition(position);
             }
-            if (solo) ImGui::PopStyleColor();
+            if (solo) ImGui::PopStyleColor(2);
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 aura::ui::Tooltip(canSolo ? L(ClipTracks_Solo) : L(ClipTracks_SoloUnavailable));
