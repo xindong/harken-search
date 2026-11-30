@@ -62,13 +62,17 @@ class MaintenanceToolLayoutContract(unittest.TestCase):
         self.assertIn('"maint-clean-cancel"', TOOLS)
 
     def test_action_buttons_use_one_shared_width(self) -> None:
+        # 行高由 #281 改成 ImGui::GetFrameHeight()，宽度仍统一取 actionW；
+        # 两边都不再允许写死像素，避免同一页出现第二种按钮尺寸。
         self.assertIn("const float actionW = std::min(200.0f", TOOLS)
+        self.assertIn("const float actionH = ImGui::GetFrameHeight();", TOOLS)
         for label in ("Main_RefreshHealthBtn", "Set_ClearSimilarAnalysis", "Set_CleanInvalid2",
                       "Set_RebuildCoverIndex", "Set_ClearDetailCache", "Set_ClearMiniCache"):
-            pattern = r"L\(%s\), ImVec2\(actionW, 28\)" % label
+            pattern = r"L\(%s\), ImVec2\(actionW, actionH\)" % label
             self.assertRegex(TOOLS, pattern)
         self.assertNotIn("ImVec2(180, 28)", TOOLS)
         self.assertNotIn("ImVec2(240, 28)", TOOLS)
+        self.assertNotIn("ImVec2(actionW, 28)", TOOLS)
         self.assertNotIn("SmallActionButton(L(Set_CancelClean)", TOOLS)
         self.assertNotIn("SmallActionButton(L(Set_CancelRebuild)", TOOLS)
 
