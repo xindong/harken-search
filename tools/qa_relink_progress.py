@@ -286,6 +286,13 @@ def main(argv=None) -> int:
                 time.sleep(.1)
                 driver.command({'cmd': 'info_edit_input', 'action': 'escape_up'})
                 time.sleep(.3)
+            # Close the app first: the live library watcher rescans on file
+            # changes and would reconcile the missing rows away. Files that
+            # disappear while the app is closed are exactly the case relink is
+            # for, and that is what this fixture reproduces.
+            stop()
+            time.sleep(.5)
+
             # Take three of the six files away and put copies (same name and size)
             # into the extra folder the relink scan will look at last.
             (candidates / '0-match').mkdir(parents=True, exist_ok=True)
@@ -300,9 +307,19 @@ def main(argv=None) -> int:
                                  'candidates': [str(candidates / '0-match'), str(second)]}
             if not library_db.is_file():
                 raise RuntimeError('Fixture library database is missing')
-            # The rows stay; the files behind three of them are now gone.
-            state = driver.command({'cmd': 'get_state'})
-            assert state['total_count'] == len(library_files), state
+            # Reopen the library: the rows stay, the files behind three of them
+            # are gone, and nothing has rescanned them away.
+            start()
+            state = wait_state(driver, lambda s: bool(s['db_path']) and not s['db_switch_in_progress']
+                               and s['main_ui_ready'], 'Fixture library must reopen for the relink run',
+                               timeout=180)
+            import sqlite3
+            connection = sqlite3.connect(f'file:{library_db.as_posix()}?mode=ro', uri=True)
+            try:
+                row_count = connection.execute('SELECT COUNT(*) FROM audio_files').fetchone()[0]
+            finally:
+                connection.close()
+            assert row_count == len(library_files), f'expected {len(library_files)} rows, got {row_count}'
         else:
             if not library.is_dir() or not candidates.is_dir():
                 raise ValueError('--skip-fixture needs the prepared root')
@@ -341,8 +358,11 @@ def main(argv=None) -> int:
         idle = driver.command({'cmd': 'relink_qa'})
         frames.append(grab(driver, scratch, 'relink-idle'))
 
+        probe_counts = {'before_open': driver.command({'cmd': 'get_state'})['total_count']}
         driver.command({'cmd': 'relink_qa', 'action': 'root', 'path': str(candidates)})
         driver.command({'cmd': 'relink_qa', 'action': 'start'})
+        probe_counts['after_start'] = driver.command({'cmd': 'get_state'})['total_count']
+        checks.append({'case': 'row-count-probe', 'counts': probe_counts})
         time.sleep(.12)
 
         scanned_frames = 0
