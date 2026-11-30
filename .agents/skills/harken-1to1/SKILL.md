@@ -2,7 +2,7 @@
 name: harken-1to1
 description: Harken Search 一消一的仓库层补充：本项目参数（Windows/Mac 两条线、看板绑定、构建与测试）、比 QV 规则更严的本地要求、踩过的坑。不复制 QV 规则正文；执行以当轮 Service 规则和各机提示词为准。
 extends: cuevi-one-in-one-out
-base: d4c1d70b
+base: 13fb21d1
 ---
 
 # Harken Search 一消一（仓库层补充）
