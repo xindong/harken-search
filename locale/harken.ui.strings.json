@@ -292,6 +292,13 @@
     {"id":"ScanUi_EmptyTooSmallAdvice","type":"ui","zh":"可能是没下载完、只是占位，或已经损坏的文件；补齐或重新获取后再扫描。","en":"It is probably an unfinished download, a placeholder or a damaged file; replace it and scan again.","ja":"ダウンロード未完了、プレースホルダー、または破損したファイルと思われます。完全なファイルを用意して再スキャンしてください。"},
     {"id":"ScanUi_EmptyReason","type":"ui","zh":"解码后没有得到可用的音频采样","en":"Decoding produced no usable audio samples","ja":"デコードしても有効な音声サンプルが得られませんでした"},
     {"id":"ScanUi_EmptyAdvice","type":"ui","zh":"文件可能是空的，或文件头已经损坏；换一份完整文件后再扫描。","en":"The file may be empty or its header damaged; scan a complete copy instead.","ja":"ファイルが空、またはヘッダーが破損している可能性があります。完全なファイルで再スキャンしてください。"},
+    {"id":"ScanFailureCsv_Time","type":"ui","zh":"扫描时间","en":"Scan time","ja":"スキャン日時"},
+    {"id":"ScanFailureCsv_Folders","type":"ui","zh":"扫描文件夹","en":"Scanned folders","ja":"スキャンしたフォルダー"},
+    {"id":"ScanFailureCsv_File","type":"ui","zh":"失败文件","en":"Failed file","ja":"失敗したファイル"},
+    {"id":"ScanFailureCsv_Path","type":"ui","zh":"文件路径","en":"File path","ja":"ファイルパス"},
+    {"id":"ScanFailureCsv_Category","type":"ui","zh":"原因类别","en":"Reason category","ja":"原因の分類"},
+    {"id":"ScanFailureCsv_Reason","type":"ui","zh":"失败原因","en":"Failure reason","ja":"失敗した理由"},
+    {"id":"ScanFailureCsv_Represented","type":"ui","zh":"代表文件数","en":"Files covered","ja":"対象ファイル数"},
     {"id":"ScanUi_FailuresTitleFmt","type":"ui","zh":"失败文件（%d）","en":"Failed files (%d)","ja":"失敗したファイル（%d）"},
     {"id":"ScanUi_GroupedFailureCountFmt","type":"ui","zh":"这一原因影响 %d 个文件；没有逐文件明细。","en":"This reason affects %d files; individual file details are unavailable.","ja":"この原因は %d ファイルに影響しています。ファイルごとの詳細はありません。"},
     {"id":"ScanUi_ViewFailures","type":"ui","zh":"查看失败文件","en":"View failed files","ja":"失敗したファイルを表示"},
@@ -5396,6 +5403,34 @@
       "zh": "刷新",
       "en": "Refresh",
       "ja": "更新"
+    },
+    {
+      "id": "Set_ScanFailureExport",
+      "type": "ui",
+      "zh": "导出 CSV",
+      "en": "Export CSV",
+      "ja": "CSV をエクスポート"
+    },
+    {
+      "id": "Set_ScanFailureExportHint",
+      "type": "ui",
+      "zh": "把这次扫描的失败明细存成 CSV，Excel 可直接打开。",
+      "en": "Save this scan's failures as CSV that Excel opens directly.",
+      "ja": "このスキャンの失敗明細を Excel で開ける CSV として保存します。"
+    },
+    {
+      "id": "Set_ScanFailureExportedFmt",
+      "type": "ui",
+      "zh": "已导出：%s",
+      "en": "Exported: %s",
+      "ja": "書き出しました: %s"
+    },
+    {
+      "id": "Set_ScanFailureExportFailed",
+      "type": "ui",
+      "zh": "导出失败，请检查目标目录是否可写。",
+      "en": "Export failed. Check the destination folder.",
+      "ja": "書き出せません。保存先フォルダーを確認してください。"
     },
     {
       "id": "Set_AutoRenameTab",
@@ -11111,6 +11146,13 @@
       "ja": "すべてのファイル"
     },
     {
+      "id": "Dlg_FilterCsv",
+      "type": "ui",
+      "zh": "CSV 表格 (*.csv)",
+      "en": "CSV table (*.csv)",
+      "ja": "CSV 表 (*.csv)"
+    },
+    {
       "id": "Dlg_FilterAllFilesPat",
       "type": "ui",
       "zh": "All Files (*.*)",
@@ -11270,6 +11312,13 @@
       "zh": "导出主题 JSON",
       "en": "Export Theme JSON",
       "ja": "テーマ JSON をエクスポート"
+    },
+    {
+      "id": "Dlg_TitleExportScanFailures",
+      "type": "ui",
+      "zh": "导出扫描失败记录",
+      "en": "Export Scan Failure Records",
+      "ja": "スキャン失敗記録をエクスポート"
     },
     {
       "id": "ScDesc_PlayPause",

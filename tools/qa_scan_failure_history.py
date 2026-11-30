@@ -383,6 +383,30 @@ def run(args):
         report['screenshots'].append('05-report-detail-expanded.png')
         report['checks'].append({'case': 'no-usable-audio-explains-size-and-next-step',
                                  'reason': reason})
+        # Export: same serializer as the button, written inside the isolation root.
+        export_dir = root / 'export'
+        export_dir.mkdir(parents=True, exist_ok=True)
+        export_path = export_dir / 'scan-failures.csv'
+        if export_path.exists():
+            export_path.unlink()
+        exported = command({'cmd': 'settings_ui', 'action': 'scan_failures_export',
+                            'id': Path(path).stem, 'path': str(export_path)})
+        require(exported.get('ok'), f'导出没有写成：{exported}')
+        csv_bytes = export_path.read_bytes()
+        require(csv_bytes.startswith(b'\xef\xbb\xbf'), '导出的 CSV 没有 UTF-8 BOM，Excel 打开会乱码')
+        csv_text = csv_bytes.decode('utf-8-sig')
+        csv_rows = [row for row in csv_text.splitlines() if row.strip()]
+        require(len(csv_rows) == 4, f'导出的 CSV 应当是表头 + 3 行失败明细，实际 {len(csv_rows)} 行')
+        require(csv_rows[0].count(',') == 6, f'表头列数不是 7：{csv_rows[0]!r}')
+        for row in csv_rows[1:]:
+            require(str(fixtures) in row and 'broken-' in row,
+                    f'导出的行没有带上失败文件与路径：{row!r}')
+        report['export'] = {'file': export_path.name, 'bytes': len(csv_bytes),
+                            'header': csv_rows[0], 'rows': len(csv_rows) - 1}
+        report['checks'].append({'case': 'export-current-report-to-csv',
+                                 'header': csv_rows[0], 'rows': len(csv_rows) - 1})
+        capture(driver, out / '08-export-button.png')
+        report['screenshots'].append('08-export-button.png')
         verify = settings.state()
         require(verify['imgui_errors'] == 0, f'ImGui 错误：{verify["imgui_log"][-400:]}')
         require(library_rows(report['library']) == library_total, '查看记录后库内记录数发生变化')

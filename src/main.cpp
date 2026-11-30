@@ -72,6 +72,7 @@
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
 #include "ScanFailureDetailUi.h"
+#include "ScanFailureExport.h"
 #include "ScanFailureHistory.h"
 #include "ScanFailureHistoryCapture.h"
 #include "PathUtils.h"  // Canonical folder filters and scroll targets.
@@ -149,6 +150,7 @@
 #include "platform/settings_import_dialog.h"
 #include "platform/cover_image_import_dialog.h"
 #include "platform/region_wav_export_dialog.h"
+#include "platform/scan_failure_export_dialog.h"
 #include "platform/thesaurus_json_dialog.h"
 #include "platform/harken_user_data_layout.h"
 #include "Localization.h"

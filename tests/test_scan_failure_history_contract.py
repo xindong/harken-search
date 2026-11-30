@@ -112,3 +112,30 @@ def test_expanded_row_text_is_observable_by_the_isolation_qa():
                    "scan-failures-detail-path"):
         assert marker in maintenance, marker
         assert marker in tool, marker
+
+
+def test_export_writes_one_csv_from_the_open_report():
+    maintenance = (ROOT / "src/SettingsMaintenanceTools.inl").read_text(encoding="utf-8")
+    export = (ROOT / "src/ScanFailureExport.h").read_text(encoding="utf-8")
+    store = (ROOT / "src/ScanFailureHistory.h").read_text(encoding="utf-8")
+    dialog = (ROOT / "src/platform/scan_failure_export_dialog.h").read_text(encoding="utf-8")
+    # One serializer, used by the page and by the isolation QA channel.
+    assert "ExportScanFailureReportCsv(" in export
+    assert "WriteScanFailureReportCsvFile(" in store
+    assert "SerializeScanFailureReportCsv(" in store
+    # The button exports only the report that is open, and says where it went.
+    assert 'Set_ScanFailureExport' in maintenance
+    assert "s_scanFailureReport, target, &error" in maintenance
+    assert "Set_ScanFailureExportedFmt" in maintenance
+    assert "SaveScanFailureCsvFileDialogUtf8" in dialog
+
+
+def test_export_titles_exist_in_every_language():
+    entries = {item["id"]: item for item in LEDGER["entries"]}
+    for key in ("Set_ScanFailureExport", "Set_ScanFailureExportedFmt", "Set_ScanFailureExportFailed",
+                "ScanFailureCsv_Time", "ScanFailureCsv_Folders", "ScanFailureCsv_File",
+                "ScanFailureCsv_Path", "ScanFailureCsv_Category", "ScanFailureCsv_Reason",
+                "ScanFailureCsv_Represented", "Dlg_FilterCsv", "Dlg_TitleExportScanFailures"):
+        assert key in entries, key
+        for language in ("zh", "en", "ja"):
+            assert entries[key][language].strip(), (key, language)

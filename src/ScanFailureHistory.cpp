@@ -50,6 +50,18 @@ std::string DumpJson(const nlohmann::json& document) {
     return document.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
+// One CSV field: quote only when the value would otherwise break the row.
+std::string CsvField(const std::string& value) {
+    if (value.find_first_of(",\"\r\n") == std::string::npos) return value;
+    std::string quoted = "\"";
+    for (const char unit : value) {
+        if (unit == '"') quoted += '"';
+        quoted += unit;
+    }
+    quoted += '"';
+    return quoted;
+}
+
 }  // namespace
 
 bool IsScanFailureReportExpired(std::int64_t finishedAtMs, std::int64_t nowMs, int retentionDays) {
@@ -88,6 +100,66 @@ std::string FormatScanFailureReportTime(std::int64_t finishedAtMs) {
     char label[32] = {};
     std::strftime(label, sizeof(label), "%Y-%m-%d %H:%M", &local);
     return label;
+}
+
+std::string SerializeScanFailureReportCsv(const ScanFailureReport& report,
+                                         const ScanFailureCsvColumns& columns,
+                                         const std::vector<std::string>& categoryLabels) {
+    if (report.finishedAtMs <= 0) return {};
+    if (categoryLabels.size() < 5) return {};
+    std::string folders;
+    for (const auto& folder : report.folders) {
+        if (!folders.empty()) folders += " | ";
+        folders += folder;
+    }
+    const std::string scannedAt = FormatScanFailureReportTime(report.finishedAtMs);
+    std::string csv;
+    const auto appendRow = [&csv](const std::string& a, const std::string& b, const std::string& c,
+                                 const std::string& d, const std::string& e, const std::string& f,
+                                 const std::string& g) {
+        csv += CsvField(a) + "," + CsvField(b) + "," + CsvField(c) + "," + CsvField(d) + "," +
+            CsvField(e) + "," + CsvField(f) + "," + CsvField(g) + "\r\n";
+    };
+    appendRow(columns.scannedAt, columns.folders, columns.file, columns.path, columns.category,
+              columns.reason, columns.represented);
+    for (const auto& entry : report.entries) {
+        // One row per recorded failure. A grouped reason stores no file name, so
+        // those two cells stay empty instead of carrying an invented path.
+        const auto labelIndex = static_cast<std::size_t>(entry.category);
+        appendRow(scannedAt, folders, ScanFailureSubject(entry.message), ScanFailurePathText(entry.message),
+                  categoryLabels[labelIndex < categoryLabels.size() ? labelIndex : 4], entry.message,
+                  std::to_string(entry.count));
+    }
+    return csv;
+}
+
+bool WriteScanFailureReportCsvFile(const std::string& pathUtf8, const ScanFailureReport& report,
+                                  const ScanFailureCsvColumns& columns,
+                                  const std::vector<std::string>& categoryLabels, std::string* error) {
+    const std::string csv = SerializeScanFailureReportCsv(report, columns, categoryLabels);
+    if (csv.empty()) {
+        if (error) *error = "no report to export";
+        return false;
+    }
+    std::string bytes;
+#ifdef _WIN32
+    // Excel reads UTF-8 CSV without asking about the encoding only with a BOM.
+    bytes = "\xEF\xBB\xBF";
+#endif
+    bytes += csv;
+    std::error_code code;
+    std::ofstream out(fs::u8path(pathUtf8), std::ios::binary | std::ios::trunc);
+    if (!out) {
+        if (error) *error = "cannot open " + pathUtf8;
+        return false;
+    }
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    if (!out) {
+        if (error) *error = "cannot write " + pathUtf8;
+        return false;
+    }
+    return true;
 }
 
 ScanFailureReport MakeScanFailureReport(const ScanFailureReportInput& input) {

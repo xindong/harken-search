@@ -235,6 +235,8 @@
                     static HarkenSearch::ScanFailureReport s_scanFailureReport;
                     static int s_scanFailureSelected = -1;
                     static std::string s_scanFailureError;
+                    static bool s_scanFailureExportOk = false;
+                    static std::string s_scanFailureExportDetail;
                     auto scanFailureStore = HarkenSearch::ScanFailureHistoryStore(
                         HarkenSearch::DefaultScanFailureHistoryDirectory(Platform::GetAppDataDir()));
                     const auto refreshScanFailureReports = [&scanFailureStore] {
@@ -243,6 +245,8 @@
                         s_scanFailureReport = {};
                         s_scanFailureSelected = -1;
                         s_scanFailureError.clear();
+                        s_scanFailureExportOk = false;
+                        s_scanFailureExportDetail.clear();
                         if (!scanFailureStore.List(s_scanFailureReports)) s_scanFailureError = scanFailureStore.Error();
                     };
                     if (aura::ui::ActionButton(L(Set_ScanFailureHistoryOpen), ImVec2(actionW, actionH))) {
@@ -406,10 +410,49 @@
                         }
                         su::Observe("scan-failures-refresh");
                         ImGui::SameLine(0.0f, 8.0f);
+                        // Export only what is on screen: one report, one CSV.
+                        const bool canExport = !s_scanFailureReport.id.empty();
+                        if (!canExport) ImGui::BeginDisabled();
+                        if (aura::ui::ActionButton(L(Set_ScanFailureExport), ImVec2(120, actionH), aura::ui::ButtonVariant::Quiet)) {
+                            const auto stamp = HarkenSearch::FormatScanFailureReportTime(s_scanFailureReport.finishedAtMs);
+                            std::string suggested = "scan-failures";
+                            for (const char unit : stamp) suggested += (unit == ':' || unit == ' ') ? '-' : unit;
+                            suggested += ".csv";
+                            const std::string target = Platform::ScanFailureDialogs::SaveScanFailureCsvFileDialogUtf8(
+                                g_hwnd, suggested);
+                            if (!target.empty()) {
+                                std::string error;
+                                s_scanFailureExportOk = HarkenSearch::ExportScanFailureReportCsv(
+                                    s_scanFailureReport, target, &error);
+                                s_scanFailureExportDetail = s_scanFailureExportOk ? target : error;
+                            }
+                        }
+                        if (!canExport) ImGui::EndDisabled();
+                        su::Observe("scan-failures-export");
+                        ImGui::SameLine(0.0f, 8.0f);
                         if (aura::ui::ActionButton(L(Close), ImVec2(100, actionH), aura::ui::ButtonVariant::PrimarySearch)) {
                             ImGui::CloseCurrentPopup();
                         }
                         su::Observe("scan-failures-close");
+                        // One line of feedback: where it went, or why it did not.
+                        if (!s_scanFailureExportDetail.empty()) {
+                            const ImVec4 ink = s_scanFailureExportOk ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
+                                                                     : ImVec4(0.90f, 0.45f, 0.35f, 1.0f);
+                            ImGui::PushStyleColor(ImGuiCol_Text, ink);
+                            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+                            ImGui::TextWrapped(s_scanFailureExportOk ? L(Set_ScanFailureExportedFmt)
+                                                                     : L(Set_ScanFailureExportFailed),
+                                               s_scanFailureExportDetail.c_str());
+                            su::ObserveText(s_scanFailureExportOk ? "scan-failures-export-ok" : "scan-failures-export-failed",
+                                            s_scanFailureExportDetail.c_str(), ImGui::GetItemRectMin(),
+                                            ImVec4(ImGui::GetWindowDrawList()->GetClipRectMin().x,
+                                                   ImGui::GetWindowDrawList()->GetClipRectMin().y,
+                                                   ImGui::GetWindowDrawList()->GetClipRectMax().x,
+                                                   ImGui::GetWindowDrawList()->GetClipRectMax().y),
+                                            ImGui::GetFont(), ImGui::GetFontSize());
+                            ImGui::PopTextWrapPos();
+                            ImGui::PopStyleColor();
+                        }
                         ImGui::EndPopup();
                     }
                     ImGui::PopStyleVar();

@@ -211,28 +211,6 @@ inline ScanDialogView BuildScanDialogView(const ScanDialogInput& input) {
     return view;
 }
 
-// Full path a failure message names; empty when the message carries no absolute
-// path. The only place that reads the "prefix: <absolute path>" shape.
-inline std::string ScanFailurePathText(const std::string& error) {
-    const auto marker = error.find(": ");
-    if (marker == std::string::npos) return {};
-    auto path = error.substr(marker + 2);
-    const bool absolute = (!path.empty() && (path[0] == '/' || path[0] == '\\')) ||
-        (path.size() > 2 && path[1] == ':' && (path[2] == '/' || path[2] == '\\'));
-    if (!absolute) return {};
-    const auto detail = path.rfind(" (");
-    if (detail != std::string::npos && path.back() == ')') path.resize(detail);
-    while (!path.empty() && (path.back() == '/' || path.back() == '\\')) path.pop_back();
-    return path;
-}
-
-inline std::string ScanFailureSubject(const std::string& error) {
-    const auto path = ScanFailurePathText(error);
-    if (path.empty()) return {};
-    const auto slash = path.find_last_of("/\\");
-    return slash == std::string::npos ? path : path.substr(slash + 1);
-}
-
 // Sizes recorded by the scanner for a "file too small" skip. Older reports were
 // written without them, so a parse miss means "not recorded", never zero.
 inline bool ParseScanFailureTooSmallSizes(const std::string& error, std::uint64_t& bytes,
