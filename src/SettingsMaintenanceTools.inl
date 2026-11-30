@@ -429,6 +429,9 @@
                         }
                         if (!canExport) ImGui::EndDisabled();
                         su::Observe("scan-failures-export");
+                        if (HoveredForHelp()) {
+                            aura::ui::Tooltip(L(Set_ScanFailureExportHint));
+                        }
                         ImGui::SameLine(0.0f, 8.0f);
                         if (aura::ui::ActionButton(L(Close), ImVec2(100, actionH), aura::ui::ButtonVariant::PrimarySearch)) {
                             ImGui::CloseCurrentPopup();

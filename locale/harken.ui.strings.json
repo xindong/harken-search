@@ -5414,9 +5414,9 @@
     {
       "id": "Set_ScanFailureExportHint",
       "type": "ui",
-      "zh": "把这次扫描的失败明细存成 CSV，Excel 可直接打开。",
-      "en": "Save this scan's failures as CSV that Excel opens directly.",
-      "ja": "このスキャンの失敗明細を Excel で開ける CSV として保存します。"
+      "zh": "把这次扫描的失败明细存成表格，可直接用表格软件打开。",
+      "en": "Save this scan's failures as a table a spreadsheet opens directly.",
+      "ja": "このスキャンの失敗明細を表として保存し、表計算ソフトで直接開けます。"
     },
     {
       "id": "Set_ScanFailureExportedFmt",
