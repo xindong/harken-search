@@ -8683,7 +8683,7 @@
     {
       "id": "Main_ArisOutputSuffixCheck",
       "type": "ui",
-      "zh": "Harken Search output: keep processing suffixes",
+      "zh": "导出时保留处理后缀",
       "en": "Harken Search output: keep processing suffixes",
       "ja": "Harken Search 出力：処理サフィックスを保持"
     },
@@ -11984,6 +11984,13 @@
       "zh": "这是只读网络库，不会修改网络共享上的文件。",
       "en": "This is a read-only network library. Files on the NAS will not be changed.",
       "ja": "これは読み取り専用のネットワークライブラリです。NAS 上のファイルは変更しません。"
+    },
+    {
+      "id": "ScanUi_ReadonlyCleanMissingHint",
+      "type": "ui",
+      "zh": "只读库只清理本地索引：网络不可达或没有访问权限时保留记录。",
+      "en": "Read-only libraries only clear the local index; records stay when the share is unreachable or access is denied.",
+      "ja": "読み取り専用ライブラリはローカル索引のみを整理します。共有に接続できない、またはアクセス権がない場合は記録を残します。"
     },
     {
       "id": "Scan_NetworkDualPathWarn",

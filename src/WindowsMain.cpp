@@ -3094,9 +3094,8 @@ static bool BeginFolderScan(
         std::snprintf(state.browserPathBuffer, sizeof(state.browserPathBuffer), "%s", path.c_str());
     }
 
-    if (Platform::FileSystem::IsNetworkPath(path)) {
-        removeMissing = false;
-    }
+    // Read-only (network) libraries keep the caller's removeMissing choice; the scan layer
+    // keeps records whose source cannot be probed and never cleans an unreachable root.
      state.scanRecursive = recursive;
     state.scanUpdateExisting = updateExisting;
     state.scanRemoveMissing = removeMissing;
@@ -5004,7 +5003,7 @@ static void PollQaCommandFile(AppState& state) {
             if (action == "key") {
                 const auto name=getStr(raw,"key");
                 const bool down=getBool(raw,"down",false);
-                const ImGuiKey key=name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:ImGuiKey_None;
+                const ImGuiKey key=name=="Shift"?ImGuiMod_Shift:name=="Space"?ImGuiKey_Space:name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:ImGuiKey_None;
                 if(key!=ImGuiKey_None) ImGui::GetIO().AddKeyEvent(key,down);
             }
             if (action == "scroll") {
@@ -5945,6 +5944,32 @@ static void PollQaCommandFile(AppState& state) {
                 state.batchRuleEditMessage.clear();
                 state.batchRuleEditFailed = false;
                 result = previewJson("clear", false);
+            } else if (action == "queue_probe") {
+                const ImGuiContext& ui = *ImGui::GetCurrentContext();
+                ImGuiWindow* focusedWindow = ui.NavWindow;
+                std::string focused;
+                if (focusedWindow && std::string_view(focusedWindow->Name).find("##BatchEditRules") != std::string_view::npos) {
+                    for (const char* control : {"##RuleEditSearch", "##RuleEditReplace",
+                            "##BatchQueueUp", "##BatchQueueDown", "##BatchQueueRemove"}) {
+                        if (focusedWindow->GetID(control) == ui.NavId) focused = control;
+                    }
+                }
+                nlohmann::json ruleValues = nlohmann::json::array();
+                for (const auto& rule : state.batchRuleEditRules) ruleValues.push_back(rule.value);
+                nlohmann::json windows = nlohmann::json::array();
+                for (const ImGuiWindow* window : ui.Windows) {
+                    if (!window->WasActive || std::string_view(window->Name).find("Floating-mod-batch-edit") == std::string_view::npos) continue;
+                    windows.push_back({{"name", window->Name}, {"scroll", window->Scroll.y},
+                        {"scroll_max", window->ScrollMax.y}, {"bounds", {window->Pos.x, window->Pos.y,
+                            window->Size.x, window->Size.y}}});
+                }
+                result = nlohmann::json({{"ok", true}, {"focus", focused}, {"rules", ruleValues},
+                    {"selected", state.batchRuleEditSelectedIndex}, {"scale", state.settings.uiScalePercent},
+                    {"windows", windows}}).dump();
+            } else if (action == "wheel" && MagicEqQaIsolationReady()) {
+                const float delta = static_cast<float>(std::clamp(getDouble(raw, "delta", -3.0), -8.0, 8.0));
+                ImGui::GetIO().AddMouseWheelEvent(0.0f, delta);
+                result = R"({"ok":true})";
             } else {
                 result = previewJson("state", false);
             }
@@ -7588,8 +7613,12 @@ static void PollQaCommandFile(AppState& state) {
                     std::isfinite(x) && std::isfinite(y) && x >= 0 && y >= 0 && x < display.x && y < display.y &&
                     !s_magicEqQaPointer.pending &&
                     (((phase == "hover" || phase == "down") && !s_magicEqQaPointer.held) || ((phase == "up" || phase == "move") && s_magicEqQaPointer.held))) {
-                    const auto* viewport = ImGui::GetMainViewport();
-                    s_magicEqQaPointer = {true, phase != "hover" && phase != "move", phase == "down" || phase == "move", viewport->Pos.x+x, viewport->Pos.y+y, viewport->ID};
+                    // Coordinates are client-relative (the capture frame's space).
+                    // Do not queue a mouse-viewport event: forcing the main viewport
+                    // while the pointer drags inside the table stalls ImGui's drags on
+                    // an isolated desktop, and every QA target lives in that viewport.
+                    s_magicEqQaPointer = {true, phase != "hover" && phase != "move", phase == "down" || phase == "move",
+                        x, y, 0};
                     ok = true;
                 }
             }
@@ -9041,6 +9070,45 @@ static void PollQaCommandFile(AppState& state) {
         result = buf;
 
 #if ARIS_PREVIEW_ISOLATION
+    } else if (cmd == "results_table") {
+        // Read back the real database results table: every column box its header
+        // occupies, the saved display order, and the visible row bands. Optional
+        // scroll_x applies one horizontal scroll request, so a driver can prove a
+        // column travels with the table instead of sticking to the right edge.
+        if (!MagicEqQaIsolationReady()) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else {
+            auto& qr = state.qaRegions;
+            const auto request = nlohmann::json::parse(raw, nullptr, false);
+            if (request.is_object() && request.contains("scroll_x") && request["scroll_x"].is_number()) {
+                qr.listPendingScrollX = request["scroll_x"].get<float>();
+            }
+            nlohmann::json columns = nlohmann::json::array();
+            for (const auto& column : qr.listColumns) {
+                columns.push_back({{"name", column.name}, {"index", column.index},
+                    {"display_order", column.displayOrder}, {"enabled", column.enabled},
+                    {"resizable", column.resizable}, {"hideable", column.hideable},
+                    {"x0", column.x0}, {"y0", column.y0}, {"x1", column.x1}, {"y1", column.y1},
+                    {"width", column.width}});
+            }
+            nlohmann::json rows = nlohmann::json::array();
+            for (const auto& row : qr.listRows) {
+                rows.push_back({{"name", row.name}, {"play_count", row.playCount},
+                    {"y0", row.y0}, {"y1", row.y1}});
+            }
+            result = nlohmann::json({
+                {"ok", true}, {"cmd", cmd}, {"frame", ImGui::GetFrameCount()},
+                {"columns_frame", qr.listColumnsFrame}, {"rows_frame", qr.listRowsFrame},
+                {"columns", columns}, {"rows", rows},
+                {"scroll_x", qr.listTableScrollX}, {"scroll_max_x", qr.listTableScrollMaxX},
+                {"inner_width", qr.listTableInnerWidth}, {"outer_width", qr.listTableOuterWidth},
+                {"outer_x0", qr.listTableOuterX0}, {"outer_x1", qr.listTableOuterX1},
+                {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme}}
+            ).dump();
+        }
+#endif
+
+#if ARIS_PREVIEW_ISOLATION
     } else if (cmd == "results_feedback_state") {
         auto& qr = state.qaRegions;
         char searchingText[96];
@@ -9089,8 +9157,7 @@ static void PollQaCommandFile(AppState& state) {
         }
 #endif
 
-    } else if (cmd == "ping") {
-        result = "{\"ok\":true,\"cmd\":\"ping\"}";
+    } else if (cmd == "ping") {        result = "{\"ok\":true,\"cmd\":\"ping\"}";
 
     } else {
         result = "{\"ok\":false,\"cmd\":\"" + cmd + "\",\"error\":\"unknown command\"}";
