@@ -70,3 +70,45 @@ def test_report_labels_exist_in_every_language():
         assert key in entries, key
         for language in ("zh", "en", "ja"):
             assert entries[key][language].strip(), (key, language)
+
+
+def test_skip_message_records_the_size_and_the_threshold():
+    database = (ROOT / "src/Database.cpp").read_text(encoding="utf-8")
+    classification = (ROOT / "src/ScanFailureClassification.h").read_text(encoding="utf-8")
+    # One threshold, stated by the scanner and by the explanation the user reads.
+    assert "kScanMinimumAudioBytes = 128" in classification
+    assert "kMinAudioFileSize = HarkenSearch::kScanMinimumAudioBytes" in database
+    assert 'std::to_string(wi.fileSize) + " bytes, minimum "' in database
+    assert '(minimum "' in database or '"): " + wi.filePath' in database
+
+
+def test_no_usable_audio_explains_itself_in_one_place():
+    detail_ui = (ROOT / "src/ScanFailureDetailUi.h").read_text(encoding="utf-8")
+    maintenance = (ROOT / "src/SettingsMaintenanceTools.inl").read_text(encoding="utf-8")
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    # The result popup and the maintenance page draw the same explanation.
+    assert "DescribeScanFailure(" in detail_ui
+    assert "DescribeScanFailure(entry.message)" in maintenance
+    assert "DescribeScanFailure(error)" in main
+    # Numbers come from the recorded report, never from a second hardcoded copy.
+    assert "ParseScanFailureTooSmallSizes(error, bytes, minimum)" in detail_ui
+    assert "128" not in detail_ui
+
+
+def test_explanation_copy_exists_in_every_language():
+    entries = {item["id"]: item for item in LEDGER["entries"]}
+    for key in ("ScanUi_EmptyTooSmallBytesFmt", "ScanUi_EmptyTooSmallMinimumFmt",
+                "ScanUi_EmptyTooSmallAdvice", "ScanUi_EmptyReason", "ScanUi_EmptyAdvice"):
+        assert key in entries, key
+        for language in ("zh", "en", "ja"):
+            assert entries[key][language].strip(), (key, language)
+
+
+def test_expanded_row_text_is_observable_by_the_isolation_qa():
+    maintenance = (ROOT / "src/SettingsMaintenanceTools.inl").read_text(encoding="utf-8")
+    tool = (ROOT / "tools/qa_scan_failure_history.py").read_text(encoding="utf-8")
+    # The isolation run asserts the rendered text, not just a screenshot.
+    for marker in ("scan-failures-detail-reason", "scan-failures-detail-advice",
+                   "scan-failures-detail-path"):
+        assert marker in maintenance, marker
+        assert marker in tool, marker

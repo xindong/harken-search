@@ -359,6 +359,30 @@ def run(args):
         settings.settle()
         capture(driver, out / '04-report-detail.png')
         report['screenshots'].append('04-report-detail.png')
+        # Opening one failure row must explain the reason itself, with the real
+        # sizes, instead of repeating the scanner's English note.
+        frames = out / 'frames'
+        frames.mkdir(parents=True, exist_ok=True)
+        capture(driver, frames / 'expand-00.png')
+        settings.click('scan-failures-entry-0')
+        for index in range(1, 5):
+            capture(driver, frames / f'expand-{index:02d}.png')
+            time.sleep(0.06)
+        settings.settle()
+        detail_texts = {item['id']: item['text'] for item in settings.state()['rendered_texts']}
+        report['detail_texts'] = detail_texts
+        reason = detail_texts.get('scan-failures-detail-reason', '')
+        require('56' in reason and '128' in reason,
+                f'无可用音频的理由没有写出实际字节数与最小值：{reason!r}')
+        require('Audio file too small to decode' not in json.dumps(detail_texts, ensure_ascii=False),
+                f'展开明细仍然只有英文原始信息：{detail_texts!r}')
+        require(detail_texts.get('scan-failures-detail-advice', '').strip(), '展开明细没有给出下一步')
+        require(detail_texts.get('scan-failures-detail-path', '').startswith(('路径', 'Path', 'パス')),
+                f'展开明细没有给出可读的文件路径：{detail_texts!r}')
+        capture(driver, out / '05-report-detail-expanded.png')
+        report['screenshots'].append('05-report-detail-expanded.png')
+        report['checks'].append({'case': 'no-usable-audio-explains-size-and-next-step',
+                                 'reason': reason})
         verify = settings.state()
         require(verify['imgui_errors'] == 0, f'ImGui 错误：{verify["imgui_log"][-400:]}')
         require(library_rows(report['library']) == library_total, '查看记录后库内记录数发生变化')

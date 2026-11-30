@@ -1,9 +1,15 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <string>
 
 namespace HarkenSearch {
+
+// A file below this size cannot hold a decodable audio payload, so the scanner
+// skips it before probing. The skip message and the explanation the user sees
+// both state this number, so it lives in one place.
+inline constexpr std::uint64_t kScanMinimumAudioBytes = 128;
 
 enum class ScanFailureCategory { Path, Read, Empty, Save, Other };
 using ScanFailureCategoryCounts = std::array<int, 5>;

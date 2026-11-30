@@ -71,6 +71,7 @@
 #include "sqlite3.h"
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
+#include "ScanFailureDetailUi.h"
 #include "ScanFailureHistory.h"
 #include "ScanFailureHistoryCapture.h"
 #include "PathUtils.h"  // Canonical folder filters and scroll targets.
@@ -35595,7 +35596,17 @@ void RenderUI(AppState& state) {
                             ImGui::TextWrapped("%s", L(Scan_NetworkLibraryUnreachable));
                             const auto context = error.substr(networkKey + std::strlen("Scan_NetworkLibraryUnreachable"));
                             if (!context.empty()) ImGui::TextWrapped("%s", context.c_str());
-                        } else ImGui::TextWrapped("%s", error.c_str());
+                        } else {
+                            const auto detail = HarkenSearch::DescribeScanFailure(error);
+                            if (HarkenSearch::ScanFailureHasExplanation(detail)) {
+                                ImGui::TextWrapped("%s", detail.reason.c_str());
+                                if (!detail.advice.empty()) ImGui::TextWrapped("%s", detail.advice.c_str());
+                                if (!detail.path.empty())
+                                    ImGui::TextWrapped("%s%s", L(Main_PathLabelSpace), detail.path.c_str());
+                            } else {
+                                ImGui::TextWrapped("%s", detail.raw.c_str());
+                            }
+                        }
                         ImGui::TreePop();
                     }
                     ImGui::PopID();

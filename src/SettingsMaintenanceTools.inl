@@ -363,11 +363,32 @@
                                                 categoryLabel(static_cast<int>(entry.category)), entry.count),
                                             ImGui::GetContentRegionAvail().x);
                                         if (ImGui::TreeNodeEx("##failure", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", row.c_str())) {
+                                            if (i == 0) su::Observe("scan-failures-entry-0");
                                             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
-                                            ImGui::TextWrapped("%s", entry.message.c_str());
+                                            const auto detail = HarkenSearch::DescribeScanFailure(entry.message);
+                                            // Observed lines let the isolation QA read the text it checks, instead of
+                                            // judging a screenshot.
+                                            const auto clipMin = ImGui::GetWindowDrawList()->GetClipRectMin();
+                                            const auto clipMax = ImGui::GetWindowDrawList()->GetClipRectMax();
+                                            const ImVec4 clip(clipMin.x, clipMin.y, clipMax.x, clipMax.y);
+                                            const auto drawDetailLine = [&clip](const char* id, const std::string& text) {
+                                                const auto pos = ImGui::GetCursorScreenPos();
+                                                ImGui::TextWrapped("%s", text.c_str());
+                                                su::ObserveText(id, text.c_str(), pos, clip, ImGui::GetFont(), ImGui::GetFontSize());
+                                            };
+                                            if (HarkenSearch::ScanFailureHasExplanation(detail)) {
+                                                drawDetailLine("scan-failures-detail-reason", detail.reason);
+                                                if (!detail.advice.empty())
+                                                    drawDetailLine("scan-failures-detail-advice", detail.advice);
+                                                if (!detail.path.empty())
+                                                    drawDetailLine("scan-failures-detail-path",
+                                                        std::string(L(Main_PathLabelSpace)) + detail.path);
+                                            } else {
+                                                drawDetailLine("scan-failures-detail-raw", detail.raw);
+                                            }
                                             ImGui::PopTextWrapPos();
                                             ImGui::TreePop();
-                                        }
+                                        } else if (i == 0) su::Observe("scan-failures-entry-0");
                                         ImGui::PopID();
                                     }
                                     int listed = 0;
