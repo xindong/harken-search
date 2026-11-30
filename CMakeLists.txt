@@ -588,6 +588,7 @@ set(APP_SOURCES
     src/LoadAllBatchRuntime.cpp
     src/AsyncSearchLoadAllResultStateAdapter.cpp
     src/SameFolderScanWorkflow.cpp
+    src/ScanFailureHistory.cpp
     src/FileTypeVisibilityPolicy.cpp
     src/AsyncSearchFacetResultWorkflow.cpp
     src/AsyncSearchFacetResultStateAdapter.cpp

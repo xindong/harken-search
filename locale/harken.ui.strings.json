@@ -5344,6 +5344,55 @@
       "ja": "リストのミニ波形キャッシュをクリアし、次回スキャンまたは閲覧時に自動で再構築します。"
     },
     {
+      "id": "Set_ScanFailureHistory",
+      "type": "ui",
+      "zh": "扫描失败记录",
+      "en": "Scan Failure Reports",
+      "ja": "スキャン失敗レポート"
+    },
+    {
+      "id": "Set_ScanFailureHistoryRetention",
+      "type": "ui",
+      "zh": "保留最近 30 天",
+      "en": "Kept for 30 days",
+      "ja": "直近 30 日間を保持"
+    },
+    {
+      "id": "Set_ScanFailureHistoryOpen",
+      "type": "ui",
+      "zh": "查看失败记录",
+      "en": "View Failure Reports",
+      "ja": "失敗レポートを表示"
+    },
+    {
+      "id": "Set_ScanFailureHistoryEmpty",
+      "type": "ui",
+      "zh": "还没有保留的失败记录。",
+      "en": "No failure reports are kept yet.",
+      "ja": "保存された失敗レポートはまだありません。"
+    },
+    {
+      "id": "Set_ScanFailureHistorySelect",
+      "type": "ui",
+      "zh": "选择一条记录，查看失败的文件和原因。",
+      "en": "Select a report to see which files failed and why.",
+      "ja": "レポートを選ぶと、失敗したファイルと原因を表示します。"
+    },
+    {
+      "id": "Set_ScanFailureHistoryOpenFailed",
+      "type": "ui",
+      "zh": "这条记录已经不在本机了。",
+      "en": "That report is no longer on this computer.",
+      "ja": "このレポートはこのコンピューターに残っていません。"
+    },
+    {
+      "id": "Set_ScanFailureHistoryRefresh",
+      "type": "ui",
+      "zh": "刷新",
+      "en": "Refresh",
+      "ja": "更新"
+    },
+    {
       "id": "Set_AutoRenameTab",
       "type": "ui",
       "zh": "根据搜索词自动重命名当前标签页",

@@ -6,6 +6,7 @@
 #include "DefaultAudioPlayerAssociation.h"
 #include "CoverBrowseSurfaceState.h"
 #include "PathUtils.h"  // Canonical folder filtering.
+#include "ScanFailureHistoryCapture.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
 #endif
@@ -3338,6 +3339,12 @@ static bool BeginFolderScan(
             state.scanErrorCount = combined.errors;
             state.scanIngestDurationMs = combined.ingestDurationMs;
             state.addScanErrors(combined.errorMessages, combined.errorMessageCounts, combined.errorCategoryCounts, combined.unreachable);
+            // Same record as the UI completion path; the harness scan must not be a
+            // second, silent way to finish a scan.
+            HarkenSearch::RecordScanFailureHistory(state, combined.total, combined.ingested,
+                combined.skipped, combined.failedFiles, combined.unreachable,
+                combined.fatalFailure, combined.errorMessages, combined.errorMessageCounts,
+                combined.errorCategoryCounts);
             if (precomputeWaveforms && !cancelled) {
                 state.scanWorkflowStage.store(
                     HarkenSearch::ScanWorkflowStage::CachingMiniWaveforms,
