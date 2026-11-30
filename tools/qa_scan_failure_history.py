@@ -124,6 +124,28 @@ class SettingsUi:
                                  'x': x - ox, 'y': y - oy})
             self.settle()
 
+    def scroll_tool_body(self, y):
+        # The maintenance page keeps one scroll surface (#280); a tool block that
+        # sits below the fold has to be scrolled into its clip rect first.
+        self.driver.command({'cmd': 'settings_ui', 'action': 'scroll', 'y': max(0, int(y)),
+                             'window': 'SettingsToolBody'})
+        return self.settle()
+
+    def ensure_visible(self, key, scroll=0):
+        for _ in range(8):
+            snapshot = self.settle()
+            item = self.find(snapshot, key)
+            _, top, _, bottom = item['bounds']
+            _, clip_top, _, clip_bottom = item['clip']
+            if top >= clip_top - 1 and bottom <= clip_bottom + 1:
+                return snapshot
+            if bottom > clip_bottom:
+                scroll += (bottom - clip_bottom) + 32
+            else:
+                scroll = max(0, scroll - (clip_top - top) - 32)
+            self.scroll_tool_body(scroll)
+        raise AssertionError(f'{key} 没有滚进可视区')
+
     def click(self, key, x_fraction=0.5, y_fraction=0.5):
         item = self.find(self.wait(key, f'未出现可点击控件 {key}'), key)
         left, top, right, bottom = item['bounds']
@@ -320,6 +342,7 @@ def run(args):
         settings.click('maintenance')
         snapshot = settings.settle()
         require(snapshot['tool'] == 'maintenance', f'没有进入数据库维护：{snapshot["tool"]}')
+        settings.ensure_visible('scan-failures-open')
         capture(driver, out / '02-maintenance.png')
         report['screenshots'].append('02-maintenance.png')
 
