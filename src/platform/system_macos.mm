@@ -397,7 +397,7 @@ bool DeleteRegistryValue(
 
 void NotifyShellAssociationsChanged() {
 }
-std::uint32_t RefreshPinnedTaskbarIcons() {
+std::uint32_t RefreshPinnedTaskbarIcons(bool) {
     return 0;
 }
 RegistryStringResult QueryEffectiveFileAssociation(const std::string& extensionUtf8) {

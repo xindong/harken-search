@@ -14122,7 +14122,26 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         const auto argument = Platform::ReadProcessArgument(argumentIndex);
         if (argument.status != Platform::ProcessArgumentStatus::Success) break;
         if (argument.value != L"--refresh-pinned-taskbar-icons") continue;
-        (void)Platform::RefreshPinnedTaskbarIcons();
+        const std::uint32_t refreshedCount =
+            Platform::RefreshPinnedTaskbarIcons(/*refreshShellIconsAfterUpgrade=*/true);
+        // Leave a receipt: without it "no pin matched" and "matched but Explorer
+        // ignored the notification" are indistinguishable when verifying an
+        // upgrade after the fact.
+        {
+            wchar_t tempPath[MAX_PATH * 2] = {};
+            const DWORD tempLength =
+                ::GetTempPathW(static_cast<DWORD>(std::size(tempPath)), tempPath);
+            if (tempLength > 0 && tempLength < std::size(tempPath)) {
+                std::wstring receiptPath(tempPath);
+                receiptPath += L"harken-pinned-refresh.log";
+                if (FILE* receipt = ::_wfopen(receiptPath.c_str(), L"a")) {
+                    std::fwprintf(receipt, L"refreshed=%u\n", refreshedCount);
+                    std::fclose(receipt);
+                }
+            }
+            std::printf("refreshed=%u\n", refreshedCount);
+            std::fflush(stdout);
+        }
         return 0;
     }
 
