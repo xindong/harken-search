@@ -90,7 +90,7 @@ class Session:
         self.failures = 0
         self.db_path: Path | None = None
 
-    # ---- harness ----------------------------------------------------------
+    # ---- session -----------------------------------------------------------
     def command(self, **payload):
         return self.driver.command(payload)
 
@@ -184,7 +184,7 @@ class Session:
     def start(self):
         for relative in ("profile/Local", "profile/Roaming", "profile/runtime", "temp"):
             (self.root / relative).mkdir(parents=True, exist_ok=True)
-        # A crashed earlier run leaves a pending QA request behind; the harness
+        # A crashed earlier run leaves a pending QA request behind; the runner
         # refuses to start with one, so clear it for this fresh run.
         for leftover in ("qa_cmd.json", "qa_cmd.tmp", "qa_result.json"):
             (self.runtime / leftover).unlink(missing_ok=True)
