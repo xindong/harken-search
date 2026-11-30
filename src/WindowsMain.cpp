@@ -5032,6 +5032,11 @@ static void PollQaCommandFile(AppState& state) {
                 const auto tool=getStr(raw,"tool");
                 if(!tool.empty()) { su::SettingsEditor().action=tool; su::SettingsEditor().open=true; }
             }
+            if (action == "tool_scroll") {
+                for (auto* window : ImGui::GetCurrentContext()->Windows)
+                    if (window->WasActive && std::string(window->Name).find("SettingsToolBody") != std::string::npos)
+                        window->Scroll.y = (float)getInt(raw, "y", 100000);
+            }
             if (action == "daw_reaper_config") su::SettingsEditor().reaperConfigOpen=getBool(raw,"open",true);
             if (action == "daw_reaper_diagnostics") su::SettingsEditor().reaperDiagnosticsOpen=getBool(raw,"open",true);
             const auto& observation=su::observation;
