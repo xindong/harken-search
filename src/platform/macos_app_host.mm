@@ -318,6 +318,7 @@ static void ProbeTheme(const AppState& state) {
         }
 
         RenderUI(state);
+        FlushSettingsDirty(state);
     }
 
     ImGui::Render();
@@ -361,6 +362,9 @@ static void ProbeTheme(const AppState& state) {
     Platform::Shim::RegisterMainWindow(nullptr);
     [self.renderTimer invalidate];
     self.renderTimer = nil;
+    if (_appState && _appState->settingsDirty) {
+        SaveAppSettings(*_appState);
+    }
     [[self.glView openGLContext] makeCurrentContext];
     if (_appState) {
         WaitForDatabaseSwitchThread();
