@@ -11932,6 +11932,13 @@
       "ja": "これは読み取り専用のネットワークライブラリです。NAS 上のファイルは変更しません。"
     },
     {
+      "id": "ScanUi_ReadonlyCleanMissingHint",
+      "type": "ui",
+      "zh": "只读库只清理本地索引：网络不可达或没有访问权限时保留记录。",
+      "en": "Read-only libraries only clear the local index; records stay when the share is unreachable or access is denied.",
+      "ja": "読み取り専用ライブラリはローカル索引のみを整理します。共有に接続できない、またはアクセス権がない場合は記録を残します。"
+    },
+    {
       "id": "Scan_NetworkDualPathWarn",
       "type": "ui",
       "zh": "不要同时用盘符和网络地址添加同一共享，否则会当成两套库。",
