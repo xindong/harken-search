@@ -3585,6 +3585,13 @@
       "ja": "候補ファイルなし · %llu 項目を確認"
     },
     {
+      "id": "Relink_OpenWindowBtn",
+      "type": "ui",
+      "zh": "打开批量重新关联窗口",
+      "en": "Open batch relink window",
+      "ja": "一括再リンクのウィンドウを開く"
+    },
+    {
       "id": "Relink_ProgressCollectingFmt",
       "type": "ui",
       "zh": "正在查找缺失记录 · 已找到 %llu 条",

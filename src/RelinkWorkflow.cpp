@@ -397,15 +397,12 @@ unsigned g_relinkToolRenderedFrame = 0;
 
 unsigned RelinkToolRenderedFrame() { return g_relinkToolRenderedFrame; }
 
-bool RenderRelinkTool(AppState& state) {
+// The relink body owns no window chrome: the dock/floating host draws the shell,
+// so the same content serves the tool window and any future entry point.
+bool RenderRelinkContent(AppState& state) {
     g_relinkToolRenderedFrame = static_cast<unsigned>(ImGui::GetFrameCount());
     bool refreshSearch = false;
     const auto& tcs = ThemeColors::current();
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::TextColored(tcs.metadataPanelLabel, "%s", L(Relink_Title));
-    ImGui::Separator();
-    ImGui::Spacing();
 
     static char rlkRootBuf[1024] = {};
     if (!state.relinkTool.searchRoot.empty() &&
@@ -424,13 +421,16 @@ bool RenderRelinkTool(AppState& state) {
         ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x,
         ImGui::GetWindowDrawList()->GetClipRectMax().x);
     const float contentWidth = contentRight - ImGui::GetCursorScreenPos().x;
-    ImGui::SetNextItemWidth(
-        contentWidth -
-        buttonWidth - scanButtonWidth - spacing * 2.0f);
+    // The panel is a dock module now, so it can be as narrow as the left column:
+    // below this width the folder box takes its own row instead of shrinking.
+    const float reservedWidth = buttonWidth + scanButtonWidth + spacing * 2.0f;
+    const bool stackControls = contentWidth - reservedWidth < 180.0f;
+
+    ImGui::SetNextItemWidth(stackControls ? contentWidth : contentWidth - reservedWidth);
     if (ImGui::InputText(u8"##rlkRoot", rlkRootBuf, sizeof(rlkRootBuf))) {
         state.relinkTool.searchRoot = rlkRootBuf;
     }
-    ImGui::SameLine();
+    if (!stackControls) ImGui::SameLine();
     if (aura::ui::ActionButton(L(DAW_Browse), ImVec2(buttonWidth, 0))) {
         const std::string folder = Platform::BrowseFolderDialogModern(
             HarkenSearch::UiHost::MainWindowOwner(), u8"选择音频文件夹");
@@ -443,10 +443,10 @@ bool RenderRelinkTool(AppState& state) {
             state.relinkTool.searchRoot = folder;
         }
     }
-    ImGui::SameLine();
 
     const bool wasScanning = state.relinkTool.scanning;
     if (wasScanning) ImGui::BeginDisabled();
+    if (!stackControls) ImGui::SameLine();
     if (aura::ui::ActionButton(L(Relink_AutoMatch), ImVec2(scanButtonWidth, 0), aura::ui::ButtonVariant::PrimarySearch)) {
         StartRelinkToolScan(state);
     }
@@ -693,5 +693,6 @@ bool RenderRelinkTool(AppState& state) {
 
     return refreshSearch;
 }
+
 
 } // namespace aura::ui

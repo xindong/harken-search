@@ -57,6 +57,7 @@
 #include "FileInfoPanel.h"
 #include "Version.h"
 #include "RelinkWorkflow.h"
+#include "DockLayout.h"
 #include "update/HarkenSearchUpdateComposition.h"
 #include "update/HarkenSearchUpdateNoticeUi.h"
 #include "BackfillWorkerPool.h"
@@ -8215,20 +8216,22 @@ static void PollQaCommandFile(AppState& state) {
             namespace su = harken::settings;
             const std::string action = getStr(raw, "action");
             if (action == "open") {
-                state.showSettingsDialog = true;
-            } else if (action == "tool") {
-                // The open frame resets the page, so select the maintenance tool
-                // in a following command, exactly like clicking it in the dialog.
-                su::SettingsEditor().page = su::Page::Library;
-                su::SettingsEditor().action = "maintenance";
-            } else if (action == "scroll") {
-                // The relink section sits below the fold; clamp happens on Begin.
-                for (auto* window : ImGui::GetCurrentContext()->Windows) {
-                    if (window->WasActive &&
-                        std::string(window->Name).find("SettingsToolBody") != std::string::npos) {
-                        window->Scroll.y = (float)getInt(raw, "y", 100000);
-                    }
-                }
+                // Same two flags the Tools menu item sets.
+                state.showRelinkDialog = true;
+                state.panelRelink.visible = true;
+            } else if (action == "dock") {
+                // Move the module through the same dock-layout calls a title-bar
+                // drop uses: detach, then let the visibility sync re-insert it.
+                extern aura::ui::dock::DockLayout g_dockLayout;
+                const std::string side = getStr(raw, "side");
+                if (g_dockLayout.Find("mod-relink")) g_dockLayout.Detach("mod-relink");
+                g_dockLayout.RemoveFloat("mod-relink");
+                state.panelRelink.floating = side == "float";
+                if (side == "left") state.panelRelink.dockSide = DockSide::Left;
+                if (side == "right") state.panelRelink.dockSide = DockSide::Right;
+                if (side == "bottom") state.panelRelink.dockSide = DockSide::Bottom;
+                state.panelRelink.visible = true;
+                state.showRelinkDialog = true;
             } else if (action == "root") {
                 state.relinkTool.searchRoot = getStr(raw, "path");
             } else if (action == "start") {
@@ -8273,21 +8276,10 @@ static void PollQaCommandFile(AppState& state) {
                 {"update_failures", state.relinkTool.updateFailures.size()},
                 // IsPopupOpen would need a live window ID stack; the editor flag
                 // and the panel's own frame stamp are the same truth.
-                {"settings_open", su::SettingsEditor().open},
-                {"tool_action", su::SettingsEditor().action},
-                {"panel_frame", aura::ui::RelinkToolRenderedFrame()},
-                {"tool_body_scroll", [&]() {
-                    for (const auto* window : ImGui::GetCurrentContext()->Windows)
-                        if (window->WasActive && std::string(window->Name).find("SettingsToolBody") != std::string::npos)
-                            return window->Scroll.y;
-                    return -1.0f;
-                }()},
-                {"tool_body_scroll_max", [&]() {
-                    for (const auto* window : ImGui::GetCurrentContext()->Windows)
-                        if (window->WasActive && std::string(window->Name).find("SettingsToolBody") != std::string::npos)
-                            return window->ScrollMax.y;
-                    return -1.0f;
-                }()}
+                {"window_visible", state.panelRelink.visible},
+                {"window_floating", state.panelRelink.floating},
+                {"window_side", (int)state.panelRelink.dockSide},
+                {"panel_frame", aura::ui::RelinkToolRenderedFrame()}
             }).dump();
         }
 #else

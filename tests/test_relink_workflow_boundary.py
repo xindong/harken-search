@@ -31,7 +31,7 @@ for declaration in (
     "void PumpRelinkWorkflow(AppState& state);",
     "void ShutdownRelinkWorkflow(AppState& state);",
     "bool RenderRelinkBanner(AppState& state);",
-    "bool RenderRelinkTool(AppState& state);",
+    "bool RenderRelinkContent(AppState& state);",
 ):
     assert declaration in header
 
@@ -42,7 +42,12 @@ assert MAIN.count("aura::ui::RenderRelinkBanner(state)") == 1
 assert '#include "SettingsDialog.inl"' in MAIN
 assert '#include "SettingsActions.inl"' in SETTINGS_DIALOG
 assert '#include "SettingsMaintenanceTools.inl"' in SETTINGS_ACTIONS
-assert SETTINGS_MAINTENANCE.count("aura::ui::RenderRelinkTool(state)") == 1
+assert SETTINGS_MAINTENANCE.count("Relink_OpenWindowBtn") == 1
+# The batch relink body lives in its own dock module now, not in the settings tool.
+assert "RenderRelinkTool(state)" not in SETTINGS_MAINTENANCE
+assert MAIN.count("renderFunctionDockedModule(leaf, \"mod-relink\"") == 1
+assert MAIN.count("renderFunctionFloatingWindow(\"mod-relink\"") == 1
+assert MAIN.count("RenderRelinkContent(state)") == 1
 
 for forbidden in (
     "static void PumpRelinkBannerResults",

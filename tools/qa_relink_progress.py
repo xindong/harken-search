@@ -279,6 +279,13 @@ def main(argv=None) -> int:
             driver.command({'cmd': 'clear_folder_filter'})
             wait_state(driver, lambda s: not s['folder_filter']['active'],
                        'Folder filter must clear after the registration scan', timeout=30)
+            # The import scan leaves its result dialog up; close it so the relink
+            # window is not captured behind a modal.
+            for _ in range(2):
+                driver.command({'cmd': 'info_edit_input', 'action': 'escape_down'})
+                time.sleep(.1)
+                driver.command({'cmd': 'info_edit_input', 'action': 'escape_up'})
+                time.sleep(.3)
             # Take three of the six files away and put copies (same name and size)
             # into the extra folder the relink scan will look at last.
             (candidates / '0-match').mkdir(parents=True, exist_ok=True)
@@ -304,27 +311,39 @@ def main(argv=None) -> int:
                                'Existing fixture library must reopen', timeout=180)
             library_db = Path(state['db_path'])
 
-        # Bring the panel the user sees on screen: Settings -> Library -> Database
-        # maintenance -> batch relink, then scroll the tool body to that section.
-        driver.command({'cmd': 'relink_qa', 'action': 'open'})
-        opened = wait_panel(driver, lambda s: s['settings_open'], 'Settings dialog must open')
-        driver.command({'cmd': 'relink_qa', 'action': 'tool'})
-        opened = wait_panel(driver, lambda s: s['tool_action'] == 'maintenance'
-                           and 0 < s['panel_frame'] and s['frame'] - s['panel_frame'] <= 3,
-                           'Relink panel must be drawn in the maintenance tool')
-        def keep_in_view():
-            driver.command({'cmd': 'relink_qa', 'action': 'scroll', 'y': 100000})
-            time.sleep(.08)
+        # The batch relink panel is its own dock module now: open it the same way
+        # the Tools menu item does (show flag + panel visible), then walk the
+        # dock placements a user can reach by dragging its title.
+        def drawn(state, frame):
+            return (state['window_visible'] and 0 < state['panel_frame']
+                    and frame - state['panel_frame'] <= 3)
 
-        keep_in_view()
+        driver.command({'cmd': 'relink_qa', 'action': 'open'})
+        opened = wait_panel(driver, lambda s: drawn(s, s['frame']), 'Relink window must open')
+        time.sleep(.3)
+        placements = {}
+        for side in ('right', 'bottom', 'left', 'float'):
+            driver.command({'cmd': 'relink_qa', 'action': 'dock', 'side': side})
+            placed = wait_panel(driver, lambda s: drawn(s, s['frame'])
+                                and (s['window_floating'] if side == 'float' else not s['window_floating']),
+                                f'Relink window must be {side}')
+            time.sleep(.25)
+            frame = grab(driver, scratch, f'relink-dock-{side}')
+            frames.append(frame)
+            placements[side] = {'state': placed, 'frame': str(frame)}
+        checks.append({'case': 'dock-module-open-and-placements', 'placements': placements})
+
+        # Return to the default right dock for the scanning evidence.
+        driver.command({'cmd': 'relink_qa', 'action': 'dock', 'side': 'right'})
+        wait_panel(driver, lambda s: drawn(s, s['frame']) and not s['window_floating'],
+                   'Relink window back on the right dock')
+        time.sleep(.2)
         idle = driver.command({'cmd': 'relink_qa'})
         frames.append(grab(driver, scratch, 'relink-idle'))
-        checks.append({'case': 'panel-reachable-with-scroll', 'state': idle})
 
         driver.command({'cmd': 'relink_qa', 'action': 'root', 'path': str(candidates)})
         driver.command({'cmd': 'relink_qa', 'action': 'start'})
         time.sleep(.12)
-        keep_in_view()
 
         scanned_frames = 0
         deadline = time.monotonic() + 240
@@ -347,7 +366,6 @@ def main(argv=None) -> int:
                     scanned_frames += 1
             time.sleep(.02)
         final = driver.command({'cmd': 'relink_qa'})
-        keep_in_view()
         frames.append(grab(driver, scratch, 'relink-completed'))
         (out / 'relink-states.json').write_text(json.dumps(
             {'samples': samples, 'final': final}, ensure_ascii=False, indent=1), encoding='utf-8')

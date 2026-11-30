@@ -2933,6 +2933,16 @@ struct AppState {
         panel.floatH = 700.0f;
         return panel;
     }();
+    PanelState panelRelink = [] {
+        PanelState panel;
+        panel.visible = false;
+        panel.dockSide = DockSide::Right;
+        panel.dockedWidth = 560.0f;
+        panel.floatW = 760.0f;
+        panel.floatH = 620.0f;
+        return panel;
+    }();
+    bool showRelinkDialog = false;
     std::vector<ModulePanelInstanceState> modulePanels;
     ModulePanelLayoutState modulePanelLayout;
     
