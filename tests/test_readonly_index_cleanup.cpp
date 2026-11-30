@@ -89,25 +89,35 @@ int main() {
     }
 
     // A read-only (network) library and a separate local folder that stays out of scope.
-    const fs::path lib = root / "readonly-lib";
+    const fs::path lib = root / "library";
     const fs::path sub = lib / "sub";
     const fs::path outside = root / "outside";
     const fs::path keepA = lib / "keep_a.wav";
     const fs::path dropB = lib / "drop_b.wav";
     const fs::path keepC = sub / "keep_c.wav";
     const fs::path keepD = outside / "keep_d.wav";
+    const fs::path keepSibling = root / "library2" / "keep.wav";
+    const fs::path keepLegacy = root / "library-old" / "keep.wav";
+    const std::string missingSibling = (root / "library2" / "stale.wav").u8string();
+    const std::string missingLegacy = (root / "library-old" / "stale.wav").u8string();
+    const std::string missingForwardSlash = lib.u8string() + "/stale_forward_slash.wav";
     Touch(keepA);
     Touch(dropB);
     Touch(keepC);
     Touch(keepD);
+    Touch(keepSibling);
+    Touch(keepLegacy);
 
-    for (const auto& path : {keepA, dropB, keepC, keepD}) {
+    for (const auto& path : {keepA, dropB, keepC, keepD, keepSibling, keepLegacy}) {
         if (!Check(SeedFile(db, path.u8string()), "seed index row")) {
             std::cout << db.getLastError() << std::endl;
             return 1;
         }
     }
-    Check(CountAudio(db) == 4, "four indexed rows before cleanup");
+    Check(SeedFile(db, missingSibling), "seed missing row in library2");
+    Check(SeedFile(db, missingLegacy), "seed missing row in library-old");
+    Check(SeedFile(db, missingForwardSlash), "seed missing row with a forward separator");
+    Check(CountAudio(db) == 9, "nine indexed rows before cleanup");
 
     // The library root is a read-only (network) library.
     Platform::FileSystem::Testing::NetworkPathForceScript libraryForce{};
@@ -129,7 +139,22 @@ int main() {
     Check(CountRows(db, keepA.u8string()) == 1, "present source keeps its index row");
     Check(CountRows(db, keepC.u8string()) == 1, "present source in subfolder keeps its index row");
     Check(CountRows(db, keepD.u8string()) == 1, "index row outside the scanned range is untouched");
-    Check(cleaned.removed >= 1, "removed counter reports the cleanup");
+    Check(CountRows(db, missingSibling) == 1, "missing library2 row is outside the scanned folder");
+    Check(CountRows(db, missingLegacy) == 1, "missing library-old row is outside the scanned folder");
+    Check(CountRows(db, keepSibling.u8string()) == 1, "present library2 row remains indexed");
+    Check(CountRows(db, keepLegacy.u8string()) == 1, "present library-old row remains indexed");
+    Check(CountRows(db, missingForwardSlash) == 0, "forward separator inside the folder is matched");
+    Check(cleaned.removed == 2, "only two missing rows inside library were removed");
+
+    Check(SeedFile(db, dropB.u8string()), "reseed missing row for trailing-separator scan");
+    Check(SeedFile(db, missingForwardSlash), "reseed alternate-separator row for trailing-separator scan");
+    const ScanStats trailingCleanup = db.scanDirectoryEx(
+        lib.u8string() + "\\\\", true, true, /*removeMissing=*/true);
+    Check(trailingCleanup.removed == 2, "duplicate trailing separators do not narrow the cleanup");
+    Check(CountRows(db, dropB.u8string()) == 0, "same-folder missing row removed with trailing separators");
+    Check(CountRows(db, missingForwardSlash) == 0, "alternate separator matched with trailing separators");
+    Check(CountRows(db, missingSibling) == 1 && CountRows(db, missingLegacy) == 1,
+          "both missing sibling rows survive a scan with trailing separators");
 
     // 2) Source files are never touched by the cleanup.
     Check(fs::exists(keepA, ec), "cleanup did not delete a source file");
@@ -177,6 +202,20 @@ int main() {
     Check(!localClean.cancelled, "local cleanup scan completed");
     Check(CountRows(db, staleRow.u8string()) == 0, "local library still clears a missing row");
     Check(CountRows(db, keepA.u8string()) == 1, "local cleanup keeps present rows");
+
+    const fs::path wildcardLibrary = root / "take_100%";
+    const fs::path wildcardPresent = wildcardLibrary / "keep.wav";
+    const std::string wildcardMissing = (wildcardLibrary / "stale.wav").u8string();
+    const std::string wildcardNeighbor = (root / "takeX100alt" / "stale.wav").u8string();
+    Touch(wildcardPresent);
+    Check(SeedFile(db, wildcardPresent.u8string()), "seed present file in a folder with LIKE wildcards");
+    Check(SeedFile(db, wildcardMissing), "seed missing file in a folder with LIKE wildcards");
+    Check(SeedFile(db, wildcardNeighbor), "seed missing file in similarly named folder");
+    const ScanStats wildcardClean = db.scanDirectoryEx(
+        wildcardLibrary.u8string() + "/", true, true, /*removeMissing=*/true);
+    Check(wildcardClean.removed == 1, "trailing scan separator still removes the missing row");
+    Check(CountRows(db, wildcardMissing) == 0, "wildcards in the folder name are matched literally");
+    Check(CountRows(db, wildcardNeighbor) == 1, "SQL wildcards never expand the cleanup scope");
 
     // 6) The cleanup option stays off by default in the UI state contract.
     Check(fs::exists(keepA, ec), "source tree intact at the end");
