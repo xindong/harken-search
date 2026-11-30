@@ -37,6 +37,17 @@ class BatchDialogContract(unittest.TestCase):
         self.assertIn('ImGui::Combo("##BatchEditTarget"', self.main)
         self.assertNotIn("ImGui::RadioButton(L(Batch_EditTarget", self.main)
 
+    def test_rule_queue_keyboard_stays_local_to_the_rule_pane(self) -> None:
+        start = self.main.index("static bool BatchQueueIconButton(")
+        end = self.main.index("template <typename Rule, typename DrawLabel>", start)
+        button = self.main[start:end]
+        self.assertIn("ImGuiNavMoveFlags_IsTabbing", button)
+        self.assertIn("DrawFocusRing()", button)
+        self.assertIn("ImGui::IsItemFocused()", button)
+        self.assertIn("ImGui::IsWindowFocused()", button)
+        self.assertIn("ImGuiKey_Enter", button)
+        self.assertIn("ImGuiKey_Space", button)
+
     def test_tools_and_selection_open_one_dock_panel(self) -> None:
         start = self.main.index("if (toolsMenuOpen)")
         tools = self.main[start:self.main.index("ImGui::EndMenu()", start)]

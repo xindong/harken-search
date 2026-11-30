@@ -711,16 +711,17 @@ void DrawResultsSettingsTestTable(bool browser, float replacement) {
 void TestBrowserSettingsDoNotOverwriteDatabaseAndPlaylist() {
     CreateResultsTestContext();
     BeginResultsTestFrame(720.0f);
-    const ImGuiID legacyId = ImGui::GetID("FileTableV6");
+    const ImGuiID legacyId = ImGui::GetID(harken::results::LegacyTableName(false));
+    const ImGuiID resultsId = ImGui::GetID(harken::results::TableName(false));
     const ImGuiID browserId = ImGui::GetID(harken::results::TableName(true));
-    Check(legacyId == ImGui::GetID(harken::results::TableName(false)) && legacyId != browserId,
-          "non-browser settings keep the exact legacy hash in the Results child");
+    Check(legacyId == ImGui::GetID("FileTableV6") && resultsId != legacyId && resultsId != browserId,
+          "results settings moved past the legacy hash while the import id stays stable");
     EndResultsTestFrame();
 
     char fixture[256]{};
     std::snprintf(fixture, sizeof(fixture),
         "[Table][0x%08X,3]\nColumn 0  Width=451 Order=1\nColumn 1  Width=199 Visible=0 Order=2\n"
-        "Column 2  Weight=0.7500 Order=0\n\n", static_cast<unsigned>(legacyId));
+        "Column 2  Weight=0.7500 Order=0\n\n", static_cast<unsigned>(resultsId));
     ImGui::LoadIniSettingsFromMemory(fixture);
     DrawResultsSettingsTestTable(true, 0.0f);
     DrawResultsSettingsTestTable(true, 499.0f);
@@ -732,7 +733,7 @@ void TestBrowserSettingsDoNotOverwriteDatabaseAndPlaylist() {
     ImGui::LoadIniSettingsFromMemory(saved.c_str(), saved.size());
     DrawResultsSettingsTestTable(false, 0.0f);
     DrawResultsSettingsTestTable(true, 0.0f);
-    const ImGuiTable* legacyTable = ImGui::TableFindByID(legacyId);
+    const ImGuiTable* legacyTable = ImGui::TableFindByID(resultsId);
     const ImGuiTable* browserTable = ImGui::TableFindByID(browserId);
     Check(legacyTable && Near(legacyTable->Columns[0].WidthRequest, 451.0f) &&
           Near(legacyTable->Columns[1].WidthRequest, 199.0f) &&

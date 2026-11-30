@@ -574,6 +574,57 @@ public:
         uint64_t scannedEntries = 0;
     };
 
+    // 批量重新关联搜索的实时阶段，界面上用来说明“正在做什么”。
+    enum class RelinkSearchStage : uint8_t {
+        Idle,
+        CollectingMissing,  // 载入缺失记录
+        Indexing,           // 建立文件名+大小索引
+        ScanningRoots,      // 逐目录扫描
+    };
+
+    // 批量重新关联的实时进度。worker 线程写、界面每帧读：
+    // 计数器用原子量，当前目录字符串只在换目录时改写，但仍加锁，
+    // 保证界面读到的是一整条路径而不是被改了一半的字符串。
+    struct RelinkSearchProgress {
+        std::atomic<uint8_t>  stage{static_cast<uint8_t>(RelinkSearchStage::Idle)};
+        std::atomic<uint32_t> rootIndex{0};        // 正在扫描的目录序号，1 起
+        std::atomic<uint32_t> rootTotal{0};        // 本次要扫描的目录总数
+        std::atomic<uint64_t> missingRecords{0};   // 已收集到的缺失记录条数
+        std::atomic<uint64_t> scannedEntries{0};   // 已扫描目录项
+        std::atomic<uint64_t> matchedCandidates{0};// 已有候选的缺失记录条数
+        mutable std::mutex    currentRootMutex;
+        std::string           currentRoot;         // 正在扫描的目录
+
+        void Reset() {
+            stage.store(static_cast<uint8_t>(RelinkSearchStage::Idle),
+                        std::memory_order_release);
+            rootIndex.store(0, std::memory_order_release);
+            rootTotal.store(0, std::memory_order_release);
+            missingRecords.store(0, std::memory_order_release);
+            scannedEntries.store(0, std::memory_order_release);
+            matchedCandidates.store(0, std::memory_order_release);
+            SetCurrentRoot(std::string());
+        }
+
+        void SetStage(RelinkSearchStage value) {
+            stage.store(static_cast<uint8_t>(value), std::memory_order_release);
+        }
+
+        RelinkSearchStage Stage() const {
+            return static_cast<RelinkSearchStage>(stage.load(std::memory_order_acquire));
+        }
+
+        void SetCurrentRoot(std::string path) {
+            std::lock_guard<std::mutex> lock(currentRootMutex);
+            currentRoot = std::move(path);
+        }
+
+        std::string CurrentRoot() const {
+            std::lock_guard<std::mutex> lock(currentRootMutex);
+            return currentRoot;
+        }
+    };
+
     /// 扫描/清理进度回调类型，用于 scanDirectory、scanDirectoryEx、removeMissingFilesDatabaseWide
     using ScanProgressCallback = std::function<void(int current, int total, const std::string& currentFile, bool dataCommitted)>;
 
@@ -719,6 +770,9 @@ public:
     /// 全库清理缺失：遍历 audio_files，检查磁盘存在性，删除不存在的记录。支持进度与取消。
     /// 与 docs/plans/2026-03-17-全库清理缺失功能设计.md 一致。
     int removeMissingFilesDatabaseWide(ScanProgressCallback callback = nullptr, std::atomic<bool>* cancelFlag = nullptr);
+    /// 统计全库缺失条数（只读探测，不改库）。供清理前二次确认框显示影响范围。
+    /// NAS 断开 / 凭据过期（Unreachable）不计入缺失，与被清理逻辑保持一致。
+    int countMissingFilesOnDisk(ScanProgressCallback callback = nullptr, std::atomic<bool>* cancelFlag = nullptr);
     AudioRecord getFileByPath(const std::string& filePath);
     AudioRecord getFileById(int64_t id);
 
@@ -1318,7 +1372,8 @@ public:
     RelinkSearchResult findRelinkCandidatesDetailed(
         const std::vector<std::string>& searchRoots,
         std::atomic<bool>* cancelFlag = nullptr,
-        std::atomic<uint64_t>* scannedEntries = nullptr);
+        std::atomic<uint64_t>* scannedEntries = nullptr,
+        RelinkSearchProgress* progress = nullptr);
 
     void mergeLibraryRoots(const std::vector<std::string>& roots);
     std::vector<std::string> getLibraryRoots() const;

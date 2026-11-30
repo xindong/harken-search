@@ -179,7 +179,9 @@ def test_network_details_translate_identifier_with_added_context():
 
 
 def test_similarity_reports_actual_saved_and_failed_results():
-    batch = MAIN.split("void StartBatchFeatureExtraction(AppState& state, bool recheckAll)", 1)[1].split("void DrawSimilarityIndexPanel", 1)[0]
+    # StartBatchFeatureExtraction grew a `manual` argument; anchor on the current
+    # signature so the batch/publish contract keeps checking the real function.
+    batch = MAIN.split("void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual)", 1)[1].split("void DrawSimilarityIndexPanel", 1)[0]
     publish = MAIN.split("static void PublishBatchSimilarityOutcome", 1)[1].split("void StartBatchFeatureExtraction", 1)[0]
     assert "BuildSimilarityIndex" in batch
     assert "SimilarityIndexScope::PendingOnly" in batch

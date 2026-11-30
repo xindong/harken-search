@@ -63,6 +63,11 @@ static std::optional<HarkenSearch::SimilarityReference> ResolveCurrentSimilarity
     return fromRecord(state.database.getFileById(state.currentFileId));
 }
 
+static bool TriggerSimilarSoundsAction(
+    AppState& state,
+    HarkenSearch::SimilarityWorkflow& workflow,
+    bool searching);
+
 static bool DrawSimilarSoundsActionRow(
     AppState& state,
     HarkenSearch::SimilarityWorkflow& workflow,
@@ -77,16 +82,15 @@ static bool DrawSimilarSoundsActionRow(
     constexpr float comboWidth = 132.0f;
     const float deepWidth = ImGui::CalcTextSize(L(Similar_DeepThink)).x + 52.0f;
     const float actionWidth = ImGui::CalcTextSize(actionLabel).x + 28.0f;
-    const bool stacked = available < comboWidth + deepWidth + actionWidth + 2*kItemGap;
     const float widths[] = {deepWidth, comboWidth, actionWidth};
     ImVec2 positions[3];
     float nextX = 0; int optionRow = 0;
-    for (int i = 0; i < 3; ++i) {
-        if (nextX > 0 && ((stacked && i == 2) || nextX + widths[i] > available)) {
+    for (int index = 0; index < IM_ARRAYSIZE(widths); ++index) {
+        if (nextX > 0 && nextX + widths[index] > available) {
             ++optionRow; nextX = 0;
         }
-        positions[i] = ImVec2(nextX, (optionRow+1)*(height+kItemGap));
-        nextX += widths[i] + kItemGap;
+        positions[index] = ImVec2(nextX, (optionRow+1)*(height+kItemGap));
+        nextX += widths[index] + kItemGap;
     }
     const float actionHeight = (optionRow+2)*height + (optionRow+1)*kItemGap;
     bool changed = false, searchRequested = false;
@@ -136,17 +140,31 @@ static bool DrawSimilarSoundsActionRow(
             : aura::ui::ButtonVariant::PrimarySearch;
         if (searching && !changed) {
             if (aura::ui::ActionButton(L(Cancel), ImVec2(0,height), aura::ui::ButtonVariant::Quiet)) {
-                workflow.CancelSearch(); state.similarSoundsSelectedRow = -1; changed = true;
+                changed = TriggerSimilarSoundsAction(state, workflow, true);
             }
         } else if (aura::ui::Button(actionLabel, options)) {
-            state.similarSoundsSelectedRow = -1;
-            HarkenSearch::SimilarityOptions searchOptions;
-            searchOptions.mode = HarkenSearch::SimilarityMode::Substitute; searchOptions.deep = state.similarSoundsDeep; searchOptions.preset = state.similarSoundsPreset;
-            searchRequested = workflow.RequestSearch(searchOptions, 50);
+            searchRequested = TriggerSimilarSoundsAction(state, workflow, false);
         }
     }
     ImGui::EndChild(); ImGui::PopStyleColor();
     return changed || searchRequested;
+}
+
+static bool TriggerSimilarSoundsAction(
+    AppState& state,
+    HarkenSearch::SimilarityWorkflow& workflow,
+    bool searching) {
+    if (searching) {
+        workflow.CancelSearch();
+        state.similarSoundsSelectedRow = -1;
+        return true;
+    }
+    state.similarSoundsSelectedRow = -1;
+    HarkenSearch::SimilarityOptions searchOptions;
+    searchOptions.mode = HarkenSearch::SimilarityMode::Substitute;
+    searchOptions.deep = state.similarSoundsDeep;
+    searchOptions.preset = state.similarSoundsPreset;
+    return workflow.RequestSearch(searchOptions, 50);
 }
 
 static const char* SimilarSoundsBodyMessage(

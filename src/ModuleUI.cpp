@@ -231,6 +231,10 @@ void RenderToolsMenu(AppState& state) {
             state.showTransferDialog = true;
             state.panelTransfer.visible = true;
         }
+        if (ImGui::MenuItem(L(Relink_Title))) {
+            state.showRelinkDialog = true;
+            state.panelRelink.visible = true;
+        }
 
         if (ProductEdition::hasFeature("theme_editor")) {
             ImGui::Separator();

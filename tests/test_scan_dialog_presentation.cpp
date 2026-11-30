@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 
@@ -273,6 +274,23 @@ int main(int argc, char** argv) {
     Check(ScanFailureSubject("Database write failed during scan").empty(), "no invented filename");
     Check(ScanFailureSubject("Failed to read audio metadata: X:/library (new)/door (1).wav (bad tag)") == "door (1).wav", "parentheses in names survive");
     Check(ScanFailureSubject("Failed to decode: X:/library (new)/door (1).wav") == "door (1).wav", "filename without diagnostic suffix survives");
+    // The skip message carries the sizes the user sees in the detail; without
+    // them the detail could only repeat "too small" with no threshold.
+    Check(ClassifyScanFailure("Audio file too small to decode (56 bytes, minimum 128): X:/a/broken.wav") ==
+        ScanFailureCategory::Empty, "recorded skip sizes keep the empty category");
+    Check(ScanFailureSubject("Audio file too small to decode (56 bytes, minimum 128): X:/a/broken.wav") ==
+        "broken.wav", "recorded skip sizes do not hide the filename");
+    Check(ScanFailurePathText("Audio file too small to decode (56 bytes, minimum 128): X:/a/broken.wav") ==
+        "X:/a/broken.wav", "recorded skip sizes still expose the full path");
+    std::uint64_t tooSmallBytes = 0, tooSmallMinimum = 0;
+    Check(ParseScanFailureTooSmallSizes("Audio file too small to decode (56 bytes, minimum 128): X:/a/broken.wav",
+        tooSmallBytes, tooSmallMinimum) && tooSmallBytes == 56 && tooSmallMinimum == 128,
+        "skip sizes are read back verbatim");
+    tooSmallBytes = tooSmallMinimum = 0;
+    Check(!ParseScanFailureTooSmallSizes("Audio file too small to decode: X:/a/broken.wav",
+        tooSmallBytes, tooSmallMinimum), "reports written before the sizes are not given numbers");
+    Check(!ParseScanFailureTooSmallSizes("No audio samples: X:/a/empty.wav", tooSmallBytes, tooSmallMinimum),
+        "only the size skip is parsed for sizes");
     auto cleanup = BuildCleanupScanSnapshot(true, false, false, 7, 20);
     Check(cleanup.stage == ScanWorkflowStage::Ingesting && cleanup.processed == 7 && cleanup.discovered == 20, "legacy cleanup retains real progress");
     ScanDialogInput cleanupInput;
