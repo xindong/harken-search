@@ -5260,6 +5260,27 @@
       "ja": "無効なレコードをクリーンアップ"
     },
     {
+      "id": "Set_GroupInvalidRecords",
+      "type": "ui",
+      "zh": "无效记录清理",
+      "en": "Invalid record cleanup",
+      "ja": "無効なレコードのクリーンアップ"
+    },
+    {
+      "id": "Set_GroupCoverIndex",
+      "type": "ui",
+      "zh": "封面索引",
+      "en": "Cover index",
+      "ja": "ジャケットインデックス"
+    },
+    {
+      "id": "Set_CleanProgressFmt",
+      "type": "ui",
+      "zh": "%d%%  %d / %d",
+      "en": "%d%%  %d / %d",
+      "ja": "%d%%  %d / %d"
+    },
+    {
       "id": "Set_CancelClean",
       "type": "ui",
       "zh": "取消清理",
@@ -8251,7 +8272,7 @@
     {
       "id": "Main_CloseBtn",
       "type": "ui",
-      "zh": "Close",
+      "zh": "关闭",
       "en": "Close",
       "ja": "閉じる"
     },

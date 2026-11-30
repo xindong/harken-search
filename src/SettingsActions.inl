@@ -10,7 +10,8 @@ if (!editor.closePrompt && !editor.action.empty() && editor.action!="import-them
 ImGui::SetNextWindowSize(ImVec2(std::min(780.f,maxW-40),std::min(640.f,maxH-40)),ImGuiCond_Appearing);
 ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(24,24));
-if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar)) {
+// One scroll surface only: the modal frame never scrolls, the body child does.
+if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {
     const auto& cs=ThemeColors::current();
     auto mixVec=[](const ImVec4& a,const ImVec4& b,float t){return ImVec4(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t,a.w+(b.w-a.w)*t);};
     const char* title=editor.action=="avatar"?L(SetUX_EditAvatarAction):editor.action=="dictionary"?su::PageLabel(su::Page::Search):editor.action=="maintenance"?L(Set_DBMaint2):editor.action=="diagnostics"?su::PageLabel(su::Page::Diagnostics):editor.action=="shell"?L(Set_ShellIntegration):editor.action=="reset-all"?L(Set_ResetAllDefaults):editor.action=="reset-size"?L(Set_ResetDefaultSize):su::PageLabel(su::Page::Backup);

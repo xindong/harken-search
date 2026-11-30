@@ -4990,11 +4990,14 @@ static void PollQaCommandFile(AppState& state) {
                 if(key!=ImGuiKey_None) ImGui::GetIO().AddKeyEvent(key,down);
             }
             if (action == "scroll") {
-                // QA helper: jump the settings body to a scroll offset so the
-                // capture script can reach controls below the fold.
+                // QA helper: jump a settings scroll surface to an offset so the
+                // capture script can reach controls below the fold. The tool body
+                // is named explicitly; otherwise only the settings page scrolls.
                 const float target=(float)getInt(raw,"y",0);
+                const std::string scrollWindow=getStr(raw,"window");
+                const std::string needle=scrollWindow.empty()?"SettingsBody":scrollWindow;
                 for(auto* window:ImGui::GetCurrentContext()->Windows)
-                    if(window->WasActive && std::string(window->Name).find("SettingsBody")!=std::string::npos)
+                    if(window->WasActive && std::string(window->Name).find(needle)!=std::string::npos)
                         window->Scroll.y=target;
             }
             if (action == "resize") {
@@ -5003,6 +5006,13 @@ static void PollQaCommandFile(AppState& state) {
             if (action == "page") {
                 const auto page=getStr(raw,"page");
                 if(page=="daw") { su::SettingsEditor().page=su::Page::DawIntegration; su::SettingsEditor().scrollToTop=true; }
+                else if(page=="library") { su::SettingsEditor().page=su::Page::Library; su::SettingsEditor().scrollToTop=true; }
+            }
+            if (action == "tool") {
+                // QA helper: open a settings tool dialog without pointer input so a
+                // capture can size the dialog for the current viewport.
+                const auto tool=getStr(raw,"tool");
+                if(!tool.empty()) { su::SettingsEditor().action=tool; su::SettingsEditor().open=true; }
             }
             if (action == "daw_reaper_config") su::SettingsEditor().reaperConfigOpen=getBool(raw,"open",true);
             if (action == "daw_reaper_diagnostics") su::SettingsEditor().reaperDiagnosticsOpen=getBool(raw,"open",true);
