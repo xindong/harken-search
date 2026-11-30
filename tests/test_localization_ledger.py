@@ -282,6 +282,32 @@ class LocalizationLedgerContractTests(unittest.TestCase):
         self.assertEqual(ledger["entries"][0]["zh"], "")
         self.assertEqual(ledger["entries"][0]["en"], "")
 
+    def test_personal_export_suffix_option_is_localized(self) -> None:
+        """HARKEN-20261125-EXPORT-SUFFIX-ZH: the personal export suffix option
+        must show Simplified Chinese copy instead of the English label, while
+        the English label and the bound switch stay unchanged."""
+        import generate_localization
+
+        ledger = generate_localization.normalize_ledger(
+            generate_localization.load_ledger(LEDGER_PATH)
+        )
+        entries = {entry["id"]: entry for entry in ledger["entries"]}
+        suffix = entries["Main_ArisOutputSuffixCheck"]
+        self.assertEqual(suffix["zh"], "导出时保留处理后缀")
+        self.assertEqual(suffix["en"], "Harken Search output: keep processing suffixes")
+        catalog = (ROOT / "src" / "SettingsCatalog.h").read_text(encoding="utf-8")
+        self.assertIn(
+            'LStr::Main_ArisOutputSuffixCheck,u8"导出 处理 后缀"',
+            catalog,
+            "the personal settings row must keep pointing at the suffix label",
+        )
+        fields = (ROOT / "src" / "SettingsFields.inl").read_text(encoding="utf-8")
+        self.assertIn(
+            'id=="suffix")ImGui::Checkbox("##value",&draft.keepHarkenSearchOutputProcessingSuffix)',
+            fields,
+            "the suffix row must keep toggling the persisted export suffix setting",
+        )
+
     def test_repo_ledger_matches_generated_tables_and_frozen_labels(self) -> None:
         import generate_localization
 
