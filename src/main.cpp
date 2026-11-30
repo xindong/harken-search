@@ -14431,13 +14431,43 @@ static bool BatchQueueIconButton(const char* id, const char* glyph, const char* 
     // uses, so the button and its glyph grow with DPI / interface scale instead of
     // staying a 20px target at 150%.
     const float side = aris::design::kControlHeightSm * aura::ui::dpi::UiScale();
+    ImGuiContext& navigation = *ImGui::GetCurrentContext();
+    ImGuiIO& io = navigation.IO;
+    const ImGuiConfigFlags savedConfig = io.ConfigFlags;
+    const bool nativeKeyboardNavigation = (savedConfig & ImGuiConfigFlags_NavEnableKeyboard) != 0;
+    const bool queueTabbing = !nativeKeyboardNavigation &&
+        navigation.NavMoveScoringItems && (navigation.NavMoveFlags & ImGuiNavMoveFlags_IsTabbing) &&
+        navigation.NavWindow == ImGui::GetCurrentWindow();
+    const ImGuiID buttonId = ImGui::GetID(id);
+    if (queueTabbing && navigation.NavId == buttonId) {
+        if (navigation.NavTabbingDir >= 0) {
+            navigation.NavTabbingDir = 1;
+            if (!enabled) navigation.NavTabbingCounter = 1;
+        } else if (!enabled && navigation.NavMoveResultLocal.ID != 0) {
+            navigation.NavMoveScoringItems = false;
+        }
+    }
+
     bool clicked = false;
     if (!enabled) ImGui::BeginDisabled();
     {
         ActionButtonStyle::Scope scope(palette);
+        if (queueTabbing) io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         clicked = ImGui::Button(id, ImVec2(side, side));
+        io.ConfigFlags = savedConfig;
     }
-    DrawFocusRing();
+    if (enabled || nativeKeyboardNavigation) DrawFocusRing();
+    if (enabled && !clicked && !nativeKeyboardNavigation && focus::IsKeyboardInputActive() &&
+        ImGui::IsItemFocused() && ImGui::IsWindowFocused() && !ImGui::IsAnyItemActive() &&
+        navigation.NavJustMovedToId != buttonId && !io.KeyMods) {
+        for (const ImGuiKey key : {ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space}) {
+            if (ImGui::IsKeyPressed(key, ImGuiInputFlags_None, ImGuiKeyOwner_NoOwner)) {
+                ImGui::SetKeyOwner(key, buttonId, ImGuiInputFlags_LockUntilRelease);
+                clicked = true;
+                break;
+            }
+        }
+    }
     const ImVec2 min = ImGui::GetItemRectMin();
     const ImVec2 max = ImGui::GetItemRectMax();
     DrawInkCenteredGlyph(ImGui::GetWindowDrawList(), glyph, min, max,
