@@ -8204,6 +8204,95 @@ static void PollQaCommandFile(AppState& state) {
                  "\"cancel_requested\":" + std::string(state.coverRebuildCancel ? "true" : "false") +
                  "}";
 
+    } else if (cmd == "relink_qa") {
+#if ARIS_PREVIEW_ISOLATION
+        // Isolated QA driver for the batch relink panel: opens the same panel
+        // the user sees, sets an extra search folder, starts the real scan and
+        // reports the live progress the panel is drawing this frame.
+        if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire)) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else {
+            namespace su = harken::settings;
+            const std::string action = getStr(raw, "action");
+            if (action == "open") {
+                state.showSettingsDialog = true;
+            } else if (action == "tool") {
+                // The open frame resets the page, so select the maintenance tool
+                // in a following command, exactly like clicking it in the dialog.
+                su::SettingsEditor().page = su::Page::Library;
+                su::SettingsEditor().action = "maintenance";
+            } else if (action == "scroll") {
+                // The relink section sits below the fold; clamp happens on Begin.
+                for (auto* window : ImGui::GetCurrentContext()->Windows) {
+                    if (window->WasActive &&
+                        std::string(window->Name).find("SettingsToolBody") != std::string::npos) {
+                        window->Scroll.y = (float)getInt(raw, "y", 100000);
+                    }
+                }
+            } else if (action == "root") {
+                state.relinkTool.searchRoot = getStr(raw, "path");
+            } else if (action == "start") {
+                aura::ui::StartRelinkToolScan(state);
+            }
+            const auto& progress = state.relinkToolProgress;
+            int canLink = 0, needChoice = 0, notFound = 0;
+            for (const auto& entry : state.relinkTool.results) {
+                if (entry.second.size() == 1) ++canLink;
+                else if (entry.second.size() > 1) ++needChoice;
+                else ++notFound;
+            }
+            const auto stage = progress.Stage();
+            const char* stageName = stage == Database::RelinkSearchStage::CollectingMissing ? "collecting"
+                : stage == Database::RelinkSearchStage::Indexing ? "indexing"
+                : stage == Database::RelinkSearchStage::ScanningRoots ? "scanning"
+                : "idle";
+            const char* statusName = "not_started";
+            switch (state.relinkTool.searchReport.status) {
+                case Database::RelinkSearchStatus::Searching: statusName = "searching"; break;
+                case Database::RelinkSearchStatus::Completed: statusName = "completed"; break;
+                case Database::RelinkSearchStatus::Cancelled: statusName = "cancelled"; break;
+                case Database::RelinkSearchStatus::PartialFailure: statusName = "partial_failure"; break;
+                case Database::RelinkSearchStatus::Failed: statusName = "failed"; break;
+                case Database::RelinkSearchStatus::NotStarted: break;
+            }
+            result = nlohmann::json({
+                {"ok", true},
+                {"frame", ImGui::GetFrameCount()},
+                {"stage", stageName},
+                {"status", statusName},
+                {"root_index", progress.rootIndex.load(std::memory_order_acquire)},
+                {"root_total", progress.rootTotal.load(std::memory_order_acquire)},
+                {"current_root", progress.CurrentRoot()},
+                {"missing_records", progress.missingRecords.load(std::memory_order_acquire)},
+                {"scanned", progress.scannedEntries.load(std::memory_order_acquire)},
+                {"matched", progress.matchedCandidates.load(std::memory_order_acquire)},
+                {"failed_roots", state.relinkTool.searchReport.failedRoots.size()},
+                {"can_link", canLink},
+                {"need_choice", needChoice},
+                {"not_found", notFound},
+                {"update_failures", state.relinkTool.updateFailures.size()},
+                // IsPopupOpen would need a live window ID stack; the editor flag
+                // and the panel's own frame stamp are the same truth.
+                {"settings_open", su::SettingsEditor().open},
+                {"tool_action", su::SettingsEditor().action},
+                {"panel_frame", aura::ui::RelinkToolRenderedFrame()},
+                {"tool_body_scroll", [&]() {
+                    for (const auto* window : ImGui::GetCurrentContext()->Windows)
+                        if (window->WasActive && std::string(window->Name).find("SettingsToolBody") != std::string::npos)
+                            return window->Scroll.y;
+                    return -1.0f;
+                }()},
+                {"tool_body_scroll_max", [&]() {
+                    for (const auto* window : ImGui::GetCurrentContext()->Windows)
+                        if (window->WasActive && std::string(window->Name).find("SettingsToolBody") != std::string::npos)
+                            return window->ScrollMax.y;
+                    return -1.0f;
+                }()}
+            }).dump();
+        }
+#else
+        result = R"({"ok":false,"error":"preview_isolation_disabled"})";
+#endif
     } else if (!HarkenSearch::BetaFeatureFlags::kExposeWwiseTransfer &&
                cmd.rfind("wwise_", 0) == 0) {
         DIAG_ACTION_FMT("Wwise", "DisabledForBeta:cmd=%s", cmd.c_str());

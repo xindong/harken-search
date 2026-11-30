@@ -3564,13 +3564,6 @@
       "ja": "検索を停止しています…"
     },
     {
-      "id": "Relink_SearchingFmt",
-      "type": "ui",
-      "zh": "正在扫描 · 已扫描 %llu 项",
-      "en": "Scanning · %llu items scanned",
-      "ja": "スキャン中 · %llu 項目を確認"
-    },
-    {
       "id": "Relink_CancelSearch",
       "type": "ui",
       "zh": "取消搜索",
@@ -3592,11 +3585,46 @@
       "ja": "候補ファイルなし · %llu 項目を確認"
     },
     {
-      "id": "Relink_SearchCompletedFmt",
+      "id": "Relink_ProgressCollectingFmt",
       "type": "ui",
-      "zh": "搜索完成 · 已扫描 %llu 项",
-      "en": "Search complete · %llu items scanned",
-      "ja": "検索完了 · %llu 項目を確認"
+      "zh": "正在查找缺失记录 · 已找到 %llu 条",
+      "en": "Finding missing records · %llu found",
+      "ja": "欠損レコードを確認中 · %llu 件"
+    },
+    {
+      "id": "Relink_ProgressIndexingFmt",
+      "type": "ui",
+      "zh": "正在建立匹配索引 · %llu 条记录",
+      "en": "Building match index · %llu records",
+      "ja": "照合インデックスを作成中 · %llu 件"
+    },
+    {
+      "id": "Relink_ProgressScanningFmt",
+      "type": "ui",
+      "zh": "正在扫描 %u / %u 个目录",
+      "en": "Scanning folder %u of %u",
+      "ja": "%u / %u フォルダーをスキャン中"
+    },
+    {
+      "id": "Relink_ProgressRootLabelFmt",
+      "type": "ui",
+      "zh": "%u / %u 目录",
+      "en": "%u / %u folders",
+      "ja": "%u / %u フォルダー"
+    },
+    {
+      "id": "Relink_ProgressCountsFmt",
+      "type": "ui",
+      "zh": "已扫描 %llu 项 · 已匹配 %llu 条",
+      "en": "%llu items scanned · %llu matched",
+      "ja": "%llu 項目を確認 · %llu 件一致"
+    },
+    {
+      "id": "Relink_SearchCompletedRootsFmt",
+      "type": "ui",
+      "zh": "搜索完成 · %u 个目录 · 已扫描 %llu 项",
+      "en": "Search complete · %u folders · %llu items scanned",
+      "ja": "検索完了 · %u フォルダー · %llu 項目を確認"
     },
     {
       "id": "Relink_SearchCancelledFmt",

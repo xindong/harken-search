@@ -22980,61 +22980,9 @@ static int PushWaveformShellStyle(const ThemeColorScheme& tcs) {
     return 7;
 }
 
-static void DrawUnifiedProgressBar(float fraction, const ImVec2& sizeArg,
-                                   const char* overlayText = nullptr, bool splitTextContrast = false) {
-    auto mixColor = [](const ImVec4& a, const ImVec4& b, float t) -> ImVec4 {
-        return ImVec4(
-            a.x + (b.x - a.x) * t,
-            a.y + (b.y - a.y) * t,
-            a.z + (b.z - a.z) * t,
-            a.w + (b.w - a.w) * t);
-    };
-    auto withAlpha = [](const ImVec4& c, float alpha) -> ImVec4 {
-        return ImVec4(c.x, c.y, c.z, alpha);
-    };
-    fraction = std::clamp(fraction, 0.0f, 1.0f);
-    float barW = sizeArg.x > 0 ? sizeArg.x : ImGui::GetContentRegionAvail().x;
-    float barH = sizeArg.y > 0 ? sizeArg.y : 10.0f;
-    ImVec2 pos = ImGui::GetCursorScreenPos();
-    ImVec2 size(barW, barH);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const auto& tcs = ThemeColors::current();
-    const float rounding = 2.0f;
-    ImU32 colTrack = ImGui::GetColorU32(ImGuiCol_FrameBg);
-    ImU32 colFill = ImGui::GetColorU32(withAlpha(tcs.controlAccent, 1.0f));
-    ImU32 colBorder = ImGui::GetColorU32(ImGuiCol_Border, 0.5f);
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), colTrack, rounding);
-    if (fraction > 0.001f) {
-        float fillW = size.x * fraction;
-        dl->AddRectFilled(pos, ImVec2(pos.x + fillW, pos.y + size.y), colFill, rounding);
-    }
-    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), colBorder, rounding);
-    if (overlayText && overlayText[0]) {
-        ImVec2 textSize = ImGui::CalcTextSize(overlayText);
-        ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
-        if (splitTextContrast) {
-            const float fillEnd = pos.x + size.x * fraction;
-            const ImVec4 fillInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.controlAccent, 4.5);
-            const ImVec4 trackInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.frameBgBase, 4.5);
-            dl->PushClipRect(pos, ImVec2(fillEnd, pos.y + size.y), true);
-            dl->AddText(textPos, ImGui::GetColorU32(fillInk), overlayText);
-            dl->PopClipRect();
-            dl->PushClipRect(ImVec2(fillEnd, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), true);
-            dl->AddText(textPos, ImGui::GetColorU32(trackInk), overlayText);
-            dl->PopClipRect();
-        } else {
-        const ImVec4 textCol = fraction >= 0.55f
-            ? withAlpha(mixColor(tcs.mainWindowBG, tcs.interfaceText, 0.24f), 1.0f)
-            : withAlpha(tcs.interfaceText, 1.0f);
-        const ImVec4 shadowCol = fraction >= 0.55f
-            ? withAlpha(mixColor(tcs.mainWindowBG, tcs.chromeBorder, 0.56f), 0.26f)
-            : withAlpha(mixColor(tcs.mainWindowBG, tcs.chromeBorder, 0.60f), 0.74f);
-        dl->AddText(ImVec2(textPos.x + 1, textPos.y + 1), ImGui::GetColorU32(shadowCol), overlayText);
-        dl->AddText(textPos, ImGui::GetColorU32(textCol), overlayText);
-        }
-    }
-    ImGui::Dummy(size);
-}
+// The unified progress bar lives in the shared widget layer so tool windows
+// outside this translation unit can use the same component.
+using aura::ui::DrawUnifiedProgressBar;
 
 // Sync legacy globals FROM ThemeColorScheme (read-only mirror).
 // Legacy vars are kept for backward compat; ThemeColorScheme is the sole source of truth.

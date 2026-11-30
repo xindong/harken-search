@@ -332,7 +332,73 @@ bool RenderRelinkBanner(AppState& state) {
     return refreshSearch;
 }
 
+// Starts the batch relink scan for the maintenance panel. The panel button and
+// the isolated QA harness both call this so they drive the same code path.
+void StartRelinkToolScan(AppState& state) {
+        state.relinkTool.scanning = true;
+        state.relinkTool.results.clear();
+        state.relinkTool.confirmed = false;
+        state.relinkTool.selectedByOrphanId.clear();
+        state.relinkTool.updateFailures.clear();
+        state.relinkTool.failedRootsExpanded = false;
+        state.relinkTool.searchReport = {};
+        state.relinkTool.searchReport.status = Database::RelinkSearchStatus::Searching;
+        state.relinkToolProgress.Reset();
+        state.relinkToolSearchDone.store(false, std::memory_order_relaxed);
+        const uint64_t generation =
+            state.relinkToolSearchGeneration.fetch_add(
+                1, std::memory_order_acq_rel) + 1;
+        {
+            std::lock_guard<std::mutex> lock(state.relinkWorkflowResultMutex);
+            state.pendingRelinkToolResults.clear();
+            state.pendingRelinkToolGeneration = 0;
+        }
+
+        std::vector<std::string> roots = state.database.getWatchedRoots();
+        if (!state.relinkTool.searchRoot.empty()) {
+            roots.push_back(state.relinkTool.searchRoot);
+        }
+
+        RequestRelinkSearchCancel(state.relinkToolSearchCancel);
+        RetireRelinkThread(state, state.relinkToolSearchThread);
+        DrainRetiredRelinkThreads(state);
+        ArmRelinkSearch(state.relinkToolSearchCancel);
+        if (state.relinkToolSearchFn) {
+            state.relinkToolSearchThread = std::thread(state.relinkToolSearchFn, std::ref(state), roots, generation);
+        } else {
+            state.relinkToolSearchThread = std::thread(
+                [&state, roots, generation]() mutable {
+                auto report = state.database.findRelinkCandidatesDetailed(
+                    roots,
+                    &state.relinkToolSearchCancel,
+                    nullptr,
+                    &state.relinkToolProgress);
+                auto results = report.candidates;
+                if (state.relinkToolSearchGeneration.load(std::memory_order_acquire) !=
+                    generation) {
+                    return;
+                }
+                std::lock_guard<std::mutex> lock(state.relinkWorkflowResultMutex);
+                if (state.relinkToolSearchGeneration.load(std::memory_order_acquire) !=
+                    generation) {
+                    return;
+                }
+                state.pendingRelinkToolResults = std::move(results);
+                state.pendingRelinkToolSearchReport = std::move(report);
+                state.pendingRelinkToolGeneration = generation;
+                state.relinkToolSearchDone.store(true, std::memory_order_release);
+            });
+        }
+}
+
+namespace {
+unsigned g_relinkToolRenderedFrame = 0;
+}
+
+unsigned RelinkToolRenderedFrame() { return g_relinkToolRenderedFrame; }
+
 bool RenderRelinkTool(AppState& state) {
+    g_relinkToolRenderedFrame = static_cast<unsigned>(ImGui::GetFrameCount());
     bool refreshSearch = false;
     const auto& tcs = ThemeColors::current();
     ImGui::Spacing();
@@ -382,59 +448,7 @@ bool RenderRelinkTool(AppState& state) {
     const bool wasScanning = state.relinkTool.scanning;
     if (wasScanning) ImGui::BeginDisabled();
     if (aura::ui::ActionButton(L(Relink_AutoMatch), ImVec2(scanButtonWidth, 0), aura::ui::ButtonVariant::PrimarySearch)) {
-        state.relinkTool.scanning = true;
-        state.relinkTool.results.clear();
-        state.relinkTool.confirmed = false;
-        state.relinkTool.selectedByOrphanId.clear();
-        state.relinkTool.updateFailures.clear();
-        state.relinkTool.failedRootsExpanded = false;
-        state.relinkTool.searchReport = {};
-        state.relinkTool.searchReport.status = Database::RelinkSearchStatus::Searching;
-        state.relinkToolSearchScannedEntries.store(0, std::memory_order_release);
-        state.relinkToolSearchDone.store(false, std::memory_order_relaxed);
-        const uint64_t generation =
-            state.relinkToolSearchGeneration.fetch_add(
-                1, std::memory_order_acq_rel) + 1;
-        {
-            std::lock_guard<std::mutex> lock(state.relinkWorkflowResultMutex);
-            state.pendingRelinkToolResults.clear();
-            state.pendingRelinkToolGeneration = 0;
-        }
-
-        std::vector<std::string> roots = state.database.getWatchedRoots();
-        if (!state.relinkTool.searchRoot.empty()) {
-            roots.push_back(state.relinkTool.searchRoot);
-        }
-
-        RequestRelinkSearchCancel(state.relinkToolSearchCancel);
-        RetireRelinkThread(state, state.relinkToolSearchThread);
-        DrainRetiredRelinkThreads(state);
-        ArmRelinkSearch(state.relinkToolSearchCancel);
-        if (state.relinkToolSearchFn) {
-            state.relinkToolSearchThread = std::thread(state.relinkToolSearchFn, std::ref(state), roots, generation);
-        } else {
-            state.relinkToolSearchThread = std::thread(
-                [&state, roots, generation]() mutable {
-                auto report = state.database.findRelinkCandidatesDetailed(
-                    roots,
-                    &state.relinkToolSearchCancel,
-                    &state.relinkToolSearchScannedEntries);
-                auto results = report.candidates;
-                if (state.relinkToolSearchGeneration.load(std::memory_order_acquire) !=
-                    generation) {
-                    return;
-                }
-                std::lock_guard<std::mutex> lock(state.relinkWorkflowResultMutex);
-                if (state.relinkToolSearchGeneration.load(std::memory_order_acquire) !=
-                    generation) {
-                    return;
-                }
-                state.pendingRelinkToolResults = std::move(results);
-                state.pendingRelinkToolSearchReport = std::move(report);
-                state.pendingRelinkToolGeneration = generation;
-                state.relinkToolSearchDone.store(true, std::memory_order_release);
-            });
-        }
+        StartRelinkToolScan(state);
     }
     if (wasScanning) {
         ImGui::EndDisabled();
@@ -464,16 +478,53 @@ bool RenderRelinkTool(AppState& state) {
     }
 
     const auto& searchReport = state.relinkTool.searchReport;
+    const auto& searchProgress = state.relinkToolProgress;
     if (searchReport.status == Database::RelinkSearchStatus::Searching) {
-        const uint64_t scanned = state.relinkToolSearchScannedEntries.load(
-            std::memory_order_acquire);
+        const auto stage = searchProgress.Stage();
         if (state.relinkToolSearchCancel.load(std::memory_order_acquire)) {
             ImGui::TextDisabled("%s", L(Relink_SearchStopping));
+        } else if (stage == Database::RelinkSearchStage::CollectingMissing) {
+            ImGui::TextDisabled(L(Relink_ProgressCollectingFmt),
+                static_cast<unsigned long long>(
+                    searchProgress.missingRecords.load(std::memory_order_acquire)));
+        } else if (stage == Database::RelinkSearchStage::Indexing) {
+            ImGui::TextDisabled(L(Relink_ProgressIndexingFmt),
+                static_cast<unsigned long long>(
+                    searchProgress.missingRecords.load(std::memory_order_acquire)));
         } else {
-            ImGui::TextDisabled(L(Relink_SearchingFmt),
-                static_cast<unsigned long long>(scanned));
+            // Stage three: report which folder is being scanned right now.
+            // The numbers are live counters from the search worker; nothing is
+            // estimated, and the folder line is hidden until a root is opened.
+            const unsigned rootIndex = static_cast<unsigned>(
+                searchProgress.rootIndex.load(std::memory_order_acquire));
+            const unsigned rootTotal = static_cast<unsigned>(
+                searchProgress.rootTotal.load(std::memory_order_acquire));
+            const std::string currentRoot = searchProgress.CurrentRoot();
+            ImGui::TextDisabled(L(Relink_ProgressScanningFmt), rootIndex, rootTotal);
+            if (!currentRoot.empty()) {
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextDisabled("%s", currentRoot.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            char rootLabel[64];
+            std::snprintf(rootLabel, sizeof(rootLabel),
+                          L(Relink_ProgressRootLabelFmt), rootIndex, rootTotal);
+            const float rootFraction = rootTotal > 0
+                ? static_cast<float>(rootIndex) / static_cast<float>(rootTotal)
+                : 0.0f;
+            aura::ui::DrawUnifiedProgressBar(
+                rootFraction, ImVec2(-1.0f, 18.0f), rootLabel);
+            char countLabel[128];
+            std::snprintf(countLabel, sizeof(countLabel),
+                          L(Relink_ProgressCountsFmt),
+                          static_cast<unsigned long long>(
+                              searchProgress.scannedEntries.load(std::memory_order_acquire)),
+                          static_cast<unsigned long long>(
+                              searchProgress.matchedCandidates.load(std::memory_order_acquire)));
+            ImGui::TextDisabled("%s", countLabel);
             ImGui::SameLine();
-            if (ImGui::SmallButton(L(Relink_CancelSearch))) {
+            if (aura::ui::SmallActionButton(
+                    L(Relink_CancelSearch), aura::ui::ButtonVariant::Quiet)) {
                 RequestRelinkSearchCancel(state.relinkToolSearchCancel);
             }
         }
@@ -485,7 +536,9 @@ bool RenderRelinkTool(AppState& state) {
             ImGui::TextDisabled(L(Relink_NoCandidatesFmt),
                 static_cast<unsigned long long>(searchReport.scannedEntries));
         } else {
-            ImGui::TextDisabled(L(Relink_SearchCompletedFmt),
+            ImGui::TextDisabled(L(Relink_SearchCompletedRootsFmt),
+                static_cast<unsigned>(
+                    searchProgress.rootTotal.load(std::memory_order_acquire)),
                 static_cast<unsigned long long>(searchReport.scannedEntries));
         }
     } else if (searchReport.status == Database::RelinkSearchStatus::Cancelled) {

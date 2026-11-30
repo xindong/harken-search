@@ -102,6 +102,15 @@ assert "findRelinkCandidatesDetailed(" in tool_worker
 assert "&state.relinkToolSearchCancel" in tool_worker
 assert "state.pendingRelinkToolSearchReport = std::move(report)" in tool_worker
 assert "state.relinkToolSearchDone.store(true, std::memory_order_release)" in tool_worker
+# 扫描中的阶段/目录/计数由 worker 写、界面读的同一个进度对象提供，
+# 不再用单独的已扫描原子量，也不在前台线程推算。
+assert "&state.relinkToolProgress" in tool_worker
+assert "state.relinkToolProgress.Reset()" in source
+assert "state.relinkToolSearchScannedEntries" not in source
+assert "aura::ui::DrawUnifiedProgressBar(" in source
+assert "Relink_ProgressScanningFmt" in source
+assert "Relink_ProgressCountsFmt" in source
+assert "Relink_SearchCompletedRootsFmt" in source
 banner_worker = source.split(
     "state.relinkBannerSearchThread = std::thread([&state, mp, generation]() {", 1
 )[1].split("        });", 1)[0]
