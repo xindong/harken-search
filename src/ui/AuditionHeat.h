@@ -5,16 +5,16 @@
 
 namespace harken::results {
 
-struct AuditionHeatRailLayout {
-    float tableWidth;
-    float rightX;
-};
+// Default width of the audition-heat column: the tuned minimum, or the header
+// label plus its horizontal padding when the list font is large.
+inline constexpr float AuditionHeatColumnWidth(float minimumWidth, float labelWidth) noexcept {
+    return (std::max)(minimumWidth, labelWidth + 16.0f);
+}
 
-inline constexpr AuditionHeatRailLayout LayoutAuditionHeatRail(
-    float viewportLeft, float viewportWidth, float preferredWidth) noexcept {
-    const float width = (std::max)(0.0f, viewportWidth);
-    const float railWidth = (std::min)(preferredWidth, width * 0.5f);
-    return {width - railWidth, viewportLeft + width};
+// Dot radius inside one heat cell: never larger than the half-cell or a quarter
+// of the list text height, so a narrow column cannot bleed into its neighbours.
+inline constexpr float AuditionHeatDotRadius(float cellWidth, float listFontPixels) noexcept {
+    return (std::min)((std::max)(listFontPixels, 0.0f) * 0.25f, (std::max)(cellWidth, 0.0f) * 0.5f);
 }
 
 inline constexpr std::uint32_t AuditionHeatRgb(int playCount, bool lightBackground = false) noexcept {
@@ -26,4 +26,4 @@ inline constexpr std::uint32_t AuditionHeatRgb(int playCount, bool lightBackgrou
     return 0;
 }
 
-}
+} // namespace harken::results
