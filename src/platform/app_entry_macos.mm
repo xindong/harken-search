@@ -14,6 +14,7 @@
 
 #include "imgui.h"
 #include "imgui_impl_osx.h"
+#include "platform/shim_window.h"
 #include "imgui_impl_opengl3.h"
 #include "AppState.h"
 #include "BatchRenamePolicy.h"
@@ -110,6 +111,9 @@
     _appState = std::make_unique<AppState>();
     g_appState = _appState.get();
 
+    // Hand the Cocoa window to the platform shim so the shared UI's
+    // GetWindowPlacement/IsZoomed/GetForegroundWindow have a real target.
+    Platform::Shim::RegisterMainWindow((__bridge void*)self.window);
     [self.window makeKeyAndOrderFront:nil];
     self.shouldClose = NO;
 
