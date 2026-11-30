@@ -5,6 +5,7 @@
 // 注意：大部分实现仍在 main.cpp 中，将在后续重构中逐步迁移
 
 #include "imgui.h"
+#include <memory>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -49,6 +50,7 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll = false, bool 
 // Drag one explicit result path using the main list's processing-aware transfer.
 // UI-thread only; does not change the main selection or Similar Sounds reference.
 void StartAudioFileDrag(AppState& state, const std::string& filePath);
+void StartOriginalWaveDrag(std::shared_ptr<const std::string> wavePath);
 
 // File Operations (implemented in main.cpp)
 

@@ -306,6 +306,23 @@ int main() {
                "parenthesized field OR count matches list");
     }
 
+    {
+        auto package = makeRec(folder, "layers.clippackage", "", "");
+        package.format = "CLIPPACKAGE";
+        package.extension = ".clippackage";
+        expect(db.addFile(package), "fixture add clip package");
+        SearchFilter visible;
+        visible.format = "CLIPPACKAGE";
+        auto rows = db.searchFiles(visible, 20, 0);
+        expect(rows.size() == 1 && rows.front().fileName == package.fileName &&
+               db.searchFilesCount(visible) == 1, "CLIPPACKAGE format selects the package");
+        SearchFilter known;
+        known.includeOnlyKnownExts = true;
+        rows = db.searchFiles(known, 20, 0);
+        expect(!hasFile(rows, package.fileName) &&
+               db.searchFilesCount(known) == static_cast<int64_t>(rows.size()),
+               "hiding other file types excludes clip packages from rows and count");
+    }
     db.close();
     fs::remove_all(tmpDir, ec);
 
