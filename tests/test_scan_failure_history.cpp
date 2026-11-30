@@ -4,6 +4,7 @@
 // still readable, the newest is first, and only reports past the retention
 // window disappear.
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -235,6 +236,72 @@ static void TestOnlyFailuresAreStored() {
           "without a usable directory nothing is written and nothing throws");
 }
 
+static void TestCsvExport() {
+    ScanFailureCsvColumns columns;
+    columns.scannedAt = "Scanned";
+    columns.folders = "Folders";
+    columns.file = "File";
+    columns.path = "Path";
+    columns.category = "Category";
+    columns.reason = "Reason";
+    columns.represented = "Files";
+    const std::vector<std::string> labels = {"Path unavailable", "Unreadable", "No usable audio",
+                                            "Save failed", "Other errors"};
+
+    ScanFailureReportInput input;
+    input.finishedAtMs = 1800000000000LL;
+    input.folders = {"E:/sounds, take 2"};
+    input.failed = 3;
+    input.succeeded = 1;
+    input.discovered = 4;
+    input.messages = {"Audio file too small to decode (56 bytes, minimum 128): E:/sounds/broken-0.wav",
+                      "Database write failed during scan: forced failure"};
+    input.counts = {1, 2};
+    ScanFailureReport report = MakeScanFailureReport(input);
+
+    const std::string csv = SerializeScanFailureReportCsv(report, columns, labels);
+    Check(!csv.empty(), "a stored report exports a CSV");
+    Check(csv.rfind("Scanned,Folders,File,Path,Category,Reason,Files\r\n", 0) == 0,
+          "the header carries the caller's column titles in order");
+    Check(csv.find("\"E:/sounds, take 2\"") != std::string::npos,
+          "a folder with a comma stays inside one quoted field");
+    Check(csv.find("broken-0.wav,E:/sounds/broken-0.wav,No usable audio,") != std::string::npos,
+          "one row per failure carries the file name, path and category");
+    Check(csv.find("Other errors") == std::string::npos, "the save failure is not filed as other");
+    Check(csv.find(",Save failed,") != std::string::npos &&
+          csv.find("forced failure,2\r\n") != std::string::npos,
+          "a grouped reason keeps the number of files it stands for");
+    Check(std::count(csv.begin(), csv.end(), '\n') == 3, "header plus two failure rows, nothing invented");
+
+    ScanFailureReport quoted = report;
+    quoted.entries[0].message = "Failed to decode: E:/sounds/\"air\" door.wav";
+    const std::string quotedCsv = SerializeScanFailureReportCsv(quoted, columns, labels);
+    Check(quotedCsv.find("\"\"air\"\" door.wav") != std::string::npos,
+          "quotes inside a field are doubled, not dropped");
+
+    ScanFailureReport timeless = report;
+    timeless.finishedAtMs = 0;
+    Check(SerializeScanFailureReportCsv(timeless, columns, labels).empty(),
+          "a report without a completion time exports nothing");
+    Check(SerializeScanFailureReportCsv(report, columns, {}).empty(),
+          "missing category labels refuse rather than guess");
+
+    const fs::path target = fs::temp_directory_path() / "harken-scan-failure-csv.csv";
+    fs::remove(target);
+    std::string error;
+    Check(WriteScanFailureReportCsvFile(target.string(), report, columns, labels, &error),
+          "the CSV writes to the chosen path");
+    std::ifstream in(target, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+#ifdef _WIN32
+    Check(bytes.rfind("\xEF\xBB\xBF", 0) == 0, "Excel gets a UTF-8 BOM on Windows");
+    Check(bytes.find("Scanned,Folders,File") != std::string::npos, "the header follows the BOM");
+#endif
+    Check(bytes.find("Scanned,Folders,File") != std::string::npos, "the header is in the file");
+    fs::remove(target);
+}
+
 int main() {
     TestRetentionWindow();
     TestIdentity();
@@ -244,6 +311,7 @@ int main() {
     TestUnavailableStoreStaysQuiet();
     TestReportShape();
     TestOnlyFailuresAreStored();
+    TestCsvExport();
     std::cout << "scan failure history: all checks passed\n";
     return 0;
 }

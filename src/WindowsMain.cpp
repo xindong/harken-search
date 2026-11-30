@@ -7,6 +7,7 @@
 #include "CoverBrowseSurfaceState.h"
 #include "PathUtils.h"  // Canonical folder filtering.
 #include "ScanFailureHistoryCapture.h"
+#include "ScanFailureExport.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
 #endif
@@ -4982,6 +4983,23 @@ static void PollQaCommandFile(AppState& state) {
             if (action == "shortcut_test_background") state.qaAllowBackgroundKeybinding = getBool(raw,"enabled",false);
             if (action == "layout_restore_error") su::SettingsEditor().error=std::string(L(SetUX_SaveFailedAndSomePaletteFilesCouldNotBeRestoredCheckTheSettingsFolder))+" "+L(SetUX_OutputRestoreFailed);
             if (action == "save_preview_frame") { su::previewSaveResult=false;su::savePreviewOnce=true; }
+            if (action == "scan_failures_export") {
+                // QA helper: write one stored report to a path inside the isolation
+                // root with the same serializer the export button uses, so a
+                // capture script can read the real CSV without the native dialog.
+                const std::string reportId = getStr(raw, "id");
+                const std::string target = getStr(raw, "path");
+                HarkenSearch::ScanFailureReport report;
+                std::string error;
+                HarkenSearch::ScanFailureHistoryStore store(
+                    HarkenSearch::DefaultScanFailureHistoryDirectory(Platform::GetAppDataDir()));
+                bool ok = !reportId.empty() && !target.empty() &&
+                    Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(target) &&
+                    store.Load(reportId, report) &&
+                    HarkenSearch::ExportScanFailureReportCsv(report, target, &error);
+                if (!ok && error.empty()) error = "report or path rejected";
+                result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
+            }
             if (action == "key") {
                 const auto name=getStr(raw,"key");
                 const bool down=getBool(raw,"down",false);

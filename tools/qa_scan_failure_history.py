@@ -359,6 +359,54 @@ def run(args):
         settings.settle()
         capture(driver, out / '04-report-detail.png')
         report['screenshots'].append('04-report-detail.png')
+        # Opening one failure row must explain the reason itself, with the real
+        # sizes, instead of repeating the scanner's English note.
+        frames = out / 'frames'
+        frames.mkdir(parents=True, exist_ok=True)
+        capture(driver, frames / 'expand-00.png')
+        settings.click('scan-failures-entry-0')
+        for index in range(1, 5):
+            capture(driver, frames / f'expand-{index:02d}.png')
+            time.sleep(0.06)
+        settings.settle()
+        detail_texts = {item['id']: item['text'] for item in settings.state()['rendered_texts']}
+        report['detail_texts'] = detail_texts
+        reason = detail_texts.get('scan-failures-detail-reason', '')
+        require('56' in reason and '128' in reason,
+                f'无可用音频的理由没有写出实际字节数与最小值：{reason!r}')
+        require('Audio file too small to decode' not in json.dumps(detail_texts, ensure_ascii=False),
+                f'展开明细仍然只有英文原始信息：{detail_texts!r}')
+        require(detail_texts.get('scan-failures-detail-advice', '').strip(), '展开明细没有给出下一步')
+        require(detail_texts.get('scan-failures-detail-path', '').startswith(('路径', 'Path', 'パス')),
+                f'展开明细没有给出可读的文件路径：{detail_texts!r}')
+        capture(driver, out / '05-report-detail-expanded.png')
+        report['screenshots'].append('05-report-detail-expanded.png')
+        report['checks'].append({'case': 'no-usable-audio-explains-size-and-next-step',
+                                 'reason': reason})
+        # Export: same serializer as the button, written inside the isolation root.
+        export_dir = root / 'export'
+        export_dir.mkdir(parents=True, exist_ok=True)
+        export_path = export_dir / 'scan-failures.csv'
+        if export_path.exists():
+            export_path.unlink()
+        exported = command({'cmd': 'settings_ui', 'action': 'scan_failures_export',
+                            'id': Path(path).stem, 'path': str(export_path)})
+        require(exported.get('ok'), f'导出没有写成：{exported}')
+        csv_bytes = export_path.read_bytes()
+        require(csv_bytes.startswith(b'\xef\xbb\xbf'), '导出的 CSV 没有 UTF-8 BOM，Excel 打开会乱码')
+        csv_text = csv_bytes.decode('utf-8-sig')
+        csv_rows = [row for row in csv_text.splitlines() if row.strip()]
+        require(len(csv_rows) == 4, f'导出的 CSV 应当是表头 + 3 行失败明细，实际 {len(csv_rows)} 行')
+        require(csv_rows[0].count(',') == 6, f'表头列数不是 7：{csv_rows[0]!r}')
+        for row in csv_rows[1:]:
+            require(str(fixtures) in row and 'broken-' in row,
+                    f'导出的行没有带上失败文件与路径：{row!r}')
+        report['export'] = {'file': export_path.name, 'bytes': len(csv_bytes),
+                            'header': csv_rows[0], 'rows': len(csv_rows) - 1}
+        report['checks'].append({'case': 'export-current-report-to-csv',
+                                 'header': csv_rows[0], 'rows': len(csv_rows) - 1})
+        capture(driver, out / '08-export-button.png')
+        report['screenshots'].append('08-export-button.png')
         verify = settings.state()
         require(verify['imgui_errors'] == 0, f'ImGui 错误：{verify["imgui_log"][-400:]}')
         require(library_rows(report['library']) == library_total, '查看记录后库内记录数发生变化')
