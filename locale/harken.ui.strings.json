@@ -2340,6 +2340,13 @@
       "ja": "試聴頻度"
     },
     {
+      "id": "Main_AuditionHeatTooltipFmt",
+      "type": "ui",
+      "zh": "试听 %d 次",
+      "en": "Played %d times",
+      "ja": "試聴 %d 回"
+    },
+    {
       "id": "Col_FilePath",
       "type": "ui",
       "zh": "文件夹路径",

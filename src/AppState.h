@@ -3516,6 +3516,10 @@ struct AppState {
         float listTableOuterX0 = 0, listTableOuterX1 = 0;
         float listTableInnerWidth = 0, listTableOuterWidth = 0;
         float listTableScrollX = 0, listTableScrollMaxX = 0;
+        // Text the audition-heat dot would show while the pointer rests on it,
+        // plus the cell box it belongs to.
+        std::string listHeatTooltip;
+        float listHeatCellX0 = 0, listHeatCellY0 = 0, listHeatCellX1 = 0, listHeatCellY1 = 0;
         // One-shot horizontal scroll request used by the results-table QA
         // driver; -1 means "nothing pending".
         float listPendingScrollX = -1.0f;
