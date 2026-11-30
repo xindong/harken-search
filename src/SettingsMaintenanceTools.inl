@@ -7,6 +7,11 @@
                     const float statusH = 22.0f;
                     const float cancelW = 96.0f;
                     const float actionGap = 8.0f;
+                    // Action height follows the live frame height (font + vertical
+                    // padding). A fixed 28px only fits smaller scales; at 18px font
+                    // with 8px padding the missing space is eaten by the top padding
+                    // and the label slides to the bottom edge.
+                    const float actionH = ImGui::GetFrameHeight();
                     const float availW = ImGui::GetContentRegionAvail().x;
                     const float actionW = std::min(200.0f, std::max(120.0f, availW * 0.45f));
                     // Progress + cancel share the reserved row: the bar keeps the
@@ -35,7 +40,7 @@
                     su::Observe("maint-group-health");
                     static RepairCenterSnapshot s_repairSnapshot;
                     static bool s_repairSnapshotReady = false;
-                    if (aura::ui::ActionButton(L(Main_RefreshHealthBtn), ImVec2(actionW, 28))) {
+                    if (aura::ui::ActionButton(L(Main_RefreshHealthBtn), ImVec2(actionW, actionH))) {
                         s_repairSnapshot = state.database.getRepairCenterSnapshot();
                         s_repairSnapshotReady = true;
                     }
@@ -95,7 +100,7 @@
                         editor.clearSimilarResult = -3;
                     }
                     ImGui::BeginDisabled(!similarClearReady || editor.clearSimilarConfirm);
-                    if (aura::ui::ActionButton(L(Set_ClearSimilarAnalysis), ImVec2(actionW, 28),
+                    if (aura::ui::ActionButton(L(Set_ClearSimilarAnalysis), ImVec2(actionW, actionH),
                                                aura::ui::ButtonVariant::Danger)) {
                         editor.clearSimilarTarget = state.currentDbPathUtf8;
                         editor.clearSimilarConfirm = true;
@@ -110,7 +115,7 @@
                         if (HoveredForHelp()) aura::ui::Tooltip(editor.clearSimilarTarget.c_str());
                         ImGui::BeginDisabled(!similarClearReady ||
                                              editor.clearSimilarTarget != state.currentDbPathUtf8);
-                        if (aura::ui::ActionButton(L(Set_ConfirmClearSimilar), ImVec2(actionW, 28),
+                        if (aura::ui::ActionButton(L(Set_ConfirmClearSimilar), ImVec2(actionW, actionH),
                                                    aura::ui::ButtonVariant::Danger)) {
                             HarkenSearch::SimilarityAnalysisStore store;
                             editor.clearSimilarResult = store.Open(editor.clearSimilarTarget)
@@ -143,7 +148,7 @@
                         su::Observe("similar-clear-confirm");
                         ImGui::EndDisabled();
                         ImGui::SameLine();
-                        if (aura::ui::ActionButton(L(Set_CancelClearSimilar), ImVec2(cancelW, 28),
+                        if (aura::ui::ActionButton(L(Set_CancelClearSimilar), ImVec2(cancelW, actionH),
                                                    aura::ui::ButtonVariant::Quiet)) {
                             editor.clearSimilarConfirm = false;
                             editor.clearSimilarTarget.clear();
@@ -162,7 +167,7 @@
                     heading(L(Set_GroupInvalidRecords));
                     su::Observe("maint-group-invalid");
                     ImGui::BeginDisabled(state.cleanupInvalidRecordsActive);
-                    if (aura::ui::ActionButton(L(Set_CleanInvalid2), ImVec2(actionW, 28))) {
+                    if (aura::ui::ActionButton(L(Set_CleanInvalid2), ImVec2(actionW, actionH))) {
                         if (!state.cleanupInvalidRecordsActive) {
                             state.cleanupInvalidRecordsActive = true;
                             state.cleanupInvalidRecordsCancel = false;
@@ -201,7 +206,7 @@
                     heading(L(Set_GroupCoverIndex));
                     su::Observe("maint-group-cover");
                     ImGui::BeginDisabled(state.coverRebuildActive);
-                    if (aura::ui::ActionButton(L(Set_RebuildCoverIndex), ImVec2(actionW, 28))) {
+                    if (aura::ui::ActionButton(L(Set_RebuildCoverIndex), ImVec2(actionW, actionH))) {
                         state.audioEngine.stop();
                         ForceCoverWallReload(state);
                         StartCoverRebuild(state);
@@ -224,7 +229,7 @@
                     heading(L(Set_WaveCache));
                     su::Observe("maint-group-wave");
                     static int s_detailPurged = -1, s_miniPurged = -1;
-                    if (aura::ui::ActionButton(L(Set_ClearDetailCache), ImVec2(actionW, 28), aura::ui::ButtonVariant::Danger)) {
+                    if (aura::ui::ActionButton(L(Set_ClearDetailCache), ImVec2(actionW, actionH), aura::ui::ButtonVariant::Danger)) {
                         s_detailPurged = state.database.purgeAllWaveformDetail();
                         DIAG_ACTION_FMT("Database", "ManualPurgeWaveformDetail: rows=%d", s_detailPurged);
                     }
@@ -234,7 +239,7 @@
                         ImGui::SameLine();
                         ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), L(Set_ClearedN), s_detailPurged);
                     }
-                    if (aura::ui::ActionButton(L(Set_ClearMiniCache), ImVec2(actionW, 28), aura::ui::ButtonVariant::Danger)) {
+                    if (aura::ui::ActionButton(L(Set_ClearMiniCache), ImVec2(actionW, actionH), aura::ui::ButtonVariant::Danger)) {
                         s_miniPurged = state.database.purgeAllMiniWaveform();
                         DIAG_ACTION_FMT("Database", "ManualPurgeMiniWaveform: rows=%d", s_miniPurged);
                     }
