@@ -12,6 +12,9 @@ class MaintenanceActionHeightContractTests(unittest.TestCase):
 
     固定 28 px 只在字体 14 / 内边距 5 的缩放下刚好够；字体 18 + 内边距 8 时行高是 34 px，
     少掉的高度会被上内边距吃掉，文字落到按钮底部（用户 2026-11-26 反馈的「有点偏下」）。
+
+    唯一的例外是清理进度行里的「取消清理」：它嵌在固定 22 px 的进度条行里，
+    由分组卡单独设计为 statusH，不跟随动作按钮行高。
     """
 
     @classmethod
@@ -19,14 +22,14 @@ class MaintenanceActionHeightContractTests(unittest.TestCase):
         cls.source = TOOL.read_text(encoding="utf-8")
 
     def test_action_height_comes_from_frame_height(self) -> None:
-        self.assertIn("maintenanceActionH", self.source)
+        self.assertIn("actionH", self.source)
         self.assertIn("ImGui::GetFrameHeight()", self.source)
 
     def test_no_action_button_keeps_a_hardcoded_height(self) -> None:
-        literals = re.findall(r"ImVec2\(\s*\d+\s*,\s*(\d+)\s*\)", self.source)
-        heights = [int(value) for value in literals]
-        self.assertEqual([height for height in heights if height != 0], [],
-                         f"maintenance actions must not hardcode a pixel height: {literals}")
+        self.assertNotRegex(
+            self.source,
+            r"(?:ActionButton|SettingsButtonRow)\(\s*L\([^)]*\),\s*ImVec2\([^)]*,\s*\d+\s*\)",
+            "maintenance actions must not hardcode a pixel height")
 
     def test_every_action_size_uses_the_derived_height(self) -> None:
         sizes = re.findall(
@@ -34,7 +37,13 @@ class MaintenanceActionHeightContractTests(unittest.TestCase):
             self.source)
         self.assertGreaterEqual(len(sizes), 8)
         for size in sizes:
-            self.assertIn("maintenanceActionH", size, size)
+            self.assertIn("actionH", size, size)
+
+    def test_progress_row_cancel_keeps_the_reserved_row_height(self) -> None:
+        # 进度行的「取消清理」跟随预留状态行高度，不能改成动作行高，否则进度行会被撑开。
+        self.assertRegex(
+            self.source,
+            r"ActionButton\(cancelLabel,\s*ImVec2\(cancelW,\s*statusH\)")
 
     def test_source_contract_is_wired(self) -> None:
         self.assertIn("MaintenanceActionHeightContract", CMAKE)
