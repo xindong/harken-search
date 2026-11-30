@@ -31,6 +31,7 @@
 #include "WaveformPrewarmPolicy.h"
 #include "Utils.h"     // Unicode search-data helpers.
 #include "PathUtils.h" // Canonical folder-path migration.
+#include "ScanFailureClassification.h" // Skip threshold shared with the UI reason.
 #include "../thirdparty/sqlite/sqlite3.h"
 #include "../thirdparty/nlohmann_json.hpp"
 #define XXH_INLINE_ALL
@@ -1201,8 +1202,9 @@ static bool isHiddenPath(const fs::path& p) {
     return false;
 }
 
-// Files below 128 bytes cannot contain a valid audio header; a WAV header alone is 44 bytes.
-static const uint64_t kMinAudioFileSize = 128;
+// Files below the shared minimum cannot contain a valid audio header; a WAV
+// header alone is 44 bytes.
+static const uint64_t kMinAudioFileSize = HarkenSearch::kScanMinimumAudioBytes;
 
 static int64_t getCurrentTimestamp() {
     return static_cast<int64_t>(std::time(nullptr));
@@ -17204,9 +17206,13 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         wi.fileMtime = Platform::FileSystem::LastWriteTimeUnixSeconds(wi.filePath);
 
         // Files below kMinAudioFileSize cannot contain valid audio and are skipped.
+        // The recorded numbers let the failure list explain the skip instead of
+        // repeating a bare "too small" note.
         if (wi.fileSize < kMinAudioFileSize) {
             wi.scanTerminalFailure = true;
-            wi.scanTerminalFailureMessage = "Audio file too small to decode: " + wi.filePath;
+            wi.scanTerminalFailureMessage = "Audio file too small to decode (" +
+                std::to_string(wi.fileSize) + " bytes, minimum " +
+                std::to_string(kMinAudioFileSize) + "): " + wi.filePath;
             work.push_back(std::move(wi));
             return;
         }

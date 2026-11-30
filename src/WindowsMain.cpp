@@ -6,6 +6,8 @@
 #include "DefaultAudioPlayerAssociation.h"
 #include "CoverBrowseSurfaceState.h"
 #include "PathUtils.h"  // Canonical folder filtering.
+#include "ScanFailureHistoryCapture.h"
+#include "ScanFailureExport.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
 #endif
@@ -3092,9 +3094,8 @@ static bool BeginFolderScan(
         std::snprintf(state.browserPathBuffer, sizeof(state.browserPathBuffer), "%s", path.c_str());
     }
 
-    if (Platform::FileSystem::IsNetworkPath(path)) {
-        removeMissing = false;
-    }
+    // Read-only (network) libraries keep the caller's removeMissing choice; the scan layer
+    // keeps records whose source cannot be probed and never cleans an unreachable root.
      state.scanRecursive = recursive;
     state.scanUpdateExisting = updateExisting;
     state.scanRemoveMissing = removeMissing;
@@ -3338,6 +3339,12 @@ static bool BeginFolderScan(
             state.scanErrorCount = combined.errors;
             state.scanIngestDurationMs = combined.ingestDurationMs;
             state.addScanErrors(combined.errorMessages, combined.errorMessageCounts, combined.errorCategoryCounts, combined.unreachable);
+            // Same record as the UI completion path; the harness scan must not be a
+            // second, silent way to finish a scan.
+            HarkenSearch::RecordScanFailureHistory(state, combined.total, combined.ingested,
+                combined.skipped, combined.failedFiles, combined.unreachable,
+                combined.fatalFailure, combined.errorMessages, combined.errorMessageCounts,
+                combined.errorCategoryCounts);
             if (precomputeWaveforms && !cancelled) {
                 state.scanWorkflowStage.store(
                     HarkenSearch::ScanWorkflowStage::CachingMiniWaveforms,
@@ -4859,6 +4866,70 @@ static void PollQaCommandFile(AppState& state) {
             }
             result += "}}";
         }
+    } else if (cmd == "qa_zone_pointer") {
+        // Isolation QA: drive one real registered control by its ThemeInspector key.
+        // Delivery uses the same fixed pointer injection as the other QA pointer
+        // channels (s_magicEqQaPointer); the control, its hover/active feedback and
+        // its click handler are the real product ones. The key allowlist keeps this
+        // channel to the transport controls a verification needs.
+        const bool isolationReady = MagicEqQaIsolationReady();
+        if (isolationReady) {
+            s_magicEqQaCollectUntilMs.store(Platform::MonotonicMilliseconds() + 5000,
+                                            std::memory_order_release);
+        }
+        const std::string zoneKey = getStr(raw, "key");
+        const std::string zonePhase = getStr(raw, "phase");
+        const char* const allowedZoneKeys[] = {
+            "waveform.footer.loop", "waveform.footer.play", "waveform.footer.next",
+            "waveform.footer.shuffle", "waveform.footer.listeningMode",
+        };
+        bool allowedZone = false;
+        for (const char* candidate : allowedZoneKeys) {
+            if (zoneKey == candidate) { allowedZone = true; break; }
+        }
+        const auto zoneSnapshot = ThemeInspector::CopyLatestSnapshot();
+        const ThemeInspector::AnnotationZoneSnapshot* zoneTarget = nullptr;
+        for (const auto& zone : zoneSnapshot.zones) {
+            if (zone.key == zoneKey) { zoneTarget = &zone; break; }
+        }
+        if (!isolationReady) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else if (!s_mainUiReady.load(std::memory_order_acquire) || IsIconic(g_hwnd) ||
+                   !allowedZone || !zoneTarget || zoneSnapshot.frameNumber == 0 ||
+                   zoneSnapshot.frameNumber + 1 < static_cast<std::uint64_t>(ImGui::GetFrameCount()) ||
+                   s_magicEqQaPointer.pending ||
+                   (zonePhase != "hover" && zonePhase != "down" && zonePhase != "up") ||
+                   ((zonePhase == "hover" || zonePhase == "down") && s_magicEqQaPointer.held) ||
+                   (zonePhase == "up" && !s_magicEqQaPointer.held)) {
+            // Debugging aid: this channel is only reachable from a pinned QA build,
+            // and a rejected transition is much easier to read with the zone list.
+            std::string available;
+            for (const auto& zone : zoneSnapshot.zones) {
+                if (zone.key.empty() || available.size() > 1200) continue;
+                if (!available.empty()) available += ",";
+                available += "\"" + jsonEscape(zone.key) + "\"";
+            }
+            result = "{\"ok\":false,\"error\":\"invalid_zone_pointer_transition\","
+                     "\"frame\":" + std::to_string(zoneSnapshot.frameNumber) +
+                     ",\"current_frame\":" + std::to_string(ImGui::GetFrameCount()) +
+                     ",\"held\":" + (s_magicEqQaPointer.held ? "true" : "false") +
+                     ",\"pending\":" + (s_magicEqQaPointer.pending ? "true" : "false") +
+                     ",\"active\":" + (s_magicEqQaPointer.active ? "true" : "false") +
+                     ",\"allowed\":" + (allowedZone ? "true" : "false") +
+                     ",\"found\":" + (zoneTarget ? "true" : "false") +
+                     ",\"available\":[" + available + "]}";
+        } else {
+            const float x = (zoneTarget->minX + zoneTarget->maxX) * 0.5f;
+            const float y = (zoneTarget->minY + zoneTarget->maxY) * 0.5f;
+            unsigned int viewport = ImGui::GetMainViewport()->ID;
+            for (auto* v : ImGui::GetPlatformIO().Viewports) {
+                if (x >= v->Pos.x && x < v->Pos.x + v->Size.x &&
+                    y >= v->Pos.y && y < v->Pos.y + v->Size.y) viewport = v->ID;
+            }
+            s_magicEqQaPointer = {true, zonePhase != "hover", zonePhase == "down", x, y, viewport};
+            result = "{\"ok\":true,\"x\":" + std::to_string(x) +
+                     ",\"y\":" + std::to_string(y) + "}";
+        }
     } else if (cmd == "about_window") {
         if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire)) {
             result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
@@ -4912,18 +4983,38 @@ static void PollQaCommandFile(AppState& state) {
             if (action == "shortcut_test_background") state.qaAllowBackgroundKeybinding = getBool(raw,"enabled",false);
             if (action == "layout_restore_error") su::SettingsEditor().error=std::string(L(SetUX_SaveFailedAndSomePaletteFilesCouldNotBeRestoredCheckTheSettingsFolder))+" "+L(SetUX_OutputRestoreFailed);
             if (action == "save_preview_frame") { su::previewSaveResult=false;su::savePreviewOnce=true; }
+            if (action == "scan_failures_export") {
+                // QA helper: write one stored report to a path inside the isolation
+                // root with the same serializer the export button uses, so a
+                // capture script can read the real CSV without the native dialog.
+                const std::string reportId = getStr(raw, "id");
+                const std::string target = getStr(raw, "path");
+                HarkenSearch::ScanFailureReport report;
+                std::string error;
+                HarkenSearch::ScanFailureHistoryStore store(
+                    HarkenSearch::DefaultScanFailureHistoryDirectory(Platform::GetAppDataDir()));
+                bool ok = !reportId.empty() && !target.empty() &&
+                    Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(target) &&
+                    store.Load(reportId, report) &&
+                    HarkenSearch::ExportScanFailureReportCsv(report, target, &error);
+                if (!ok && error.empty()) error = "report or path rejected";
+                result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
+            }
             if (action == "key") {
                 const auto name=getStr(raw,"key");
                 const bool down=getBool(raw,"down",false);
-                const ImGuiKey key=name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:ImGuiKey_None;
+                const ImGuiKey key=name=="Shift"?ImGuiMod_Shift:name=="Space"?ImGuiKey_Space:name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:ImGuiKey_None;
                 if(key!=ImGuiKey_None) ImGui::GetIO().AddKeyEvent(key,down);
             }
             if (action == "scroll") {
-                // QA helper: jump the settings body to a scroll offset so the
-                // capture script can reach controls below the fold.
+                // QA helper: jump a settings scroll surface to an offset so the
+                // capture script can reach controls below the fold. The tool body
+                // is named explicitly; otherwise only the settings page scrolls.
                 const float target=(float)getInt(raw,"y",0);
+                const std::string scrollWindow=getStr(raw,"window");
+                const std::string needle=scrollWindow.empty()?"SettingsBody":scrollWindow;
                 for(auto* window:ImGui::GetCurrentContext()->Windows)
-                    if(window->WasActive && std::string(window->Name).find("SettingsBody")!=std::string::npos)
+                    if(window->WasActive && std::string(window->Name).find(needle)!=std::string::npos)
                         window->Scroll.y=target;
             }
             if (action == "resize") {
@@ -4932,6 +5023,13 @@ static void PollQaCommandFile(AppState& state) {
             if (action == "page") {
                 const auto page=getStr(raw,"page");
                 if(page=="daw") { su::SettingsEditor().page=su::Page::DawIntegration; su::SettingsEditor().scrollToTop=true; }
+                else if(page=="library") { su::SettingsEditor().page=su::Page::Library; su::SettingsEditor().scrollToTop=true; }
+            }
+            if (action == "tool") {
+                // QA helper: open a settings tool dialog without pointer input so a
+                // capture can size the dialog for the current viewport.
+                const auto tool=getStr(raw,"tool");
+                if(!tool.empty()) { su::SettingsEditor().action=tool; su::SettingsEditor().open=true; }
             }
             if (action == "daw_reaper_config") su::SettingsEditor().reaperConfigOpen=getBool(raw,"open",true);
             if (action == "daw_reaper_diagnostics") su::SettingsEditor().reaperDiagnosticsOpen=getBool(raw,"open",true);
@@ -5846,6 +5944,32 @@ static void PollQaCommandFile(AppState& state) {
                 state.batchRuleEditMessage.clear();
                 state.batchRuleEditFailed = false;
                 result = previewJson("clear", false);
+            } else if (action == "queue_probe") {
+                const ImGuiContext& ui = *ImGui::GetCurrentContext();
+                ImGuiWindow* focusedWindow = ui.NavWindow;
+                std::string focused;
+                if (focusedWindow && std::string_view(focusedWindow->Name).find("##BatchEditRules") != std::string_view::npos) {
+                    for (const char* control : {"##RuleEditSearch", "##RuleEditReplace",
+                            "##BatchQueueUp", "##BatchQueueDown", "##BatchQueueRemove"}) {
+                        if (focusedWindow->GetID(control) == ui.NavId) focused = control;
+                    }
+                }
+                nlohmann::json ruleValues = nlohmann::json::array();
+                for (const auto& rule : state.batchRuleEditRules) ruleValues.push_back(rule.value);
+                nlohmann::json windows = nlohmann::json::array();
+                for (const ImGuiWindow* window : ui.Windows) {
+                    if (!window->WasActive || std::string_view(window->Name).find("Floating-mod-batch-edit") == std::string_view::npos) continue;
+                    windows.push_back({{"name", window->Name}, {"scroll", window->Scroll.y},
+                        {"scroll_max", window->ScrollMax.y}, {"bounds", {window->Pos.x, window->Pos.y,
+                            window->Size.x, window->Size.y}}});
+                }
+                result = nlohmann::json({{"ok", true}, {"focus", focused}, {"rules", ruleValues},
+                    {"selected", state.batchRuleEditSelectedIndex}, {"scale", state.settings.uiScalePercent},
+                    {"windows", windows}}).dump();
+            } else if (action == "wheel" && MagicEqQaIsolationReady()) {
+                const float delta = static_cast<float>(std::clamp(getDouble(raw, "delta", -3.0), -8.0, 8.0));
+                ImGui::GetIO().AddMouseWheelEvent(0.0f, delta);
+                result = R"({"ok":true})";
             } else {
                 result = previewJson("state", false);
             }
@@ -7489,8 +7613,12 @@ static void PollQaCommandFile(AppState& state) {
                     std::isfinite(x) && std::isfinite(y) && x >= 0 && y >= 0 && x < display.x && y < display.y &&
                     !s_magicEqQaPointer.pending &&
                     (((phase == "hover" || phase == "down") && !s_magicEqQaPointer.held) || ((phase == "up" || phase == "move") && s_magicEqQaPointer.held))) {
-                    const auto* viewport = ImGui::GetMainViewport();
-                    s_magicEqQaPointer = {true, phase != "hover" && phase != "move", phase == "down" || phase == "move", viewport->Pos.x+x, viewport->Pos.y+y, viewport->ID};
+                    // Coordinates are client-relative (the capture frame's space).
+                    // Do not queue a mouse-viewport event: forcing the main viewport
+                    // while the pointer drags inside the table stalls ImGui's drags on
+                    // an isolated desktop, and every QA target lives in that viewport.
+                    s_magicEqQaPointer = {true, phase != "hover" && phase != "move", phase == "down" || phase == "move",
+                        x, y, 0};
                     ok = true;
                 }
             }
@@ -8942,6 +9070,45 @@ static void PollQaCommandFile(AppState& state) {
         result = buf;
 
 #if ARIS_PREVIEW_ISOLATION
+    } else if (cmd == "results_table") {
+        // Read back the real database results table: every column box its header
+        // occupies, the saved display order, and the visible row bands. Optional
+        // scroll_x applies one horizontal scroll request, so a driver can prove a
+        // column travels with the table instead of sticking to the right edge.
+        if (!MagicEqQaIsolationReady()) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else {
+            auto& qr = state.qaRegions;
+            const auto request = nlohmann::json::parse(raw, nullptr, false);
+            if (request.is_object() && request.contains("scroll_x") && request["scroll_x"].is_number()) {
+                qr.listPendingScrollX = request["scroll_x"].get<float>();
+            }
+            nlohmann::json columns = nlohmann::json::array();
+            for (const auto& column : qr.listColumns) {
+                columns.push_back({{"name", column.name}, {"index", column.index},
+                    {"display_order", column.displayOrder}, {"enabled", column.enabled},
+                    {"resizable", column.resizable}, {"hideable", column.hideable},
+                    {"x0", column.x0}, {"y0", column.y0}, {"x1", column.x1}, {"y1", column.y1},
+                    {"width", column.width}});
+            }
+            nlohmann::json rows = nlohmann::json::array();
+            for (const auto& row : qr.listRows) {
+                rows.push_back({{"name", row.name}, {"play_count", row.playCount},
+                    {"y0", row.y0}, {"y1", row.y1}});
+            }
+            result = nlohmann::json({
+                {"ok", true}, {"cmd", cmd}, {"frame", ImGui::GetFrameCount()},
+                {"columns_frame", qr.listColumnsFrame}, {"rows_frame", qr.listRowsFrame},
+                {"columns", columns}, {"rows", rows},
+                {"scroll_x", qr.listTableScrollX}, {"scroll_max_x", qr.listTableScrollMaxX},
+                {"inner_width", qr.listTableInnerWidth}, {"outer_width", qr.listTableOuterWidth},
+                {"outer_x0", qr.listTableOuterX0}, {"outer_x1", qr.listTableOuterX1},
+                {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme}}
+            ).dump();
+        }
+#endif
+
+#if ARIS_PREVIEW_ISOLATION
     } else if (cmd == "results_feedback_state") {
         auto& qr = state.qaRegions;
         char searchingText[96];
@@ -8990,8 +9157,7 @@ static void PollQaCommandFile(AppState& state) {
         }
 #endif
 
-    } else if (cmd == "ping") {
-        result = "{\"ok\":true,\"cmd\":\"ping\"}";
+    } else if (cmd == "ping") {        result = "{\"ok\":true,\"cmd\":\"ping\"}";
 
     } else {
         result = "{\"ok\":false,\"cmd\":\"" + cmd + "\",\"error\":\"unknown command\"}";

@@ -211,18 +211,31 @@ inline ScanDialogView BuildScanDialogView(const ScanDialogInput& input) {
     return view;
 }
 
-inline std::string ScanFailureSubject(const std::string& error) {
-    const auto marker = error.find(": ");
-    if (marker == std::string::npos) return {};
-    auto path = error.substr(marker + 2);
-    const bool absolute = (!path.empty() && (path[0] == '/' || path[0] == '\\')) ||
-        (path.size() > 2 && path[1] == ':' && (path[2] == '/' || path[2] == '\\'));
-    if (!absolute) return {};
-    const auto detail = path.rfind(" (");
-    if (detail != std::string::npos && path.back() == ')') path.resize(detail);
-    while (!path.empty() && (path.back() == '/' || path.back() == '\\')) path.pop_back();
-    const auto slash = path.find_last_of("/\\");
-    return slash == std::string::npos ? path : path.substr(slash + 1);
+// Sizes recorded by the scanner for a "file too small" skip. Older reports were
+// written without them, so a parse miss means "not recorded", never zero.
+inline bool ParseScanFailureTooSmallSizes(const std::string& error, std::uint64_t& bytes,
+                                          std::uint64_t& minimum) {
+    static const std::string prefix = "Audio file too small to decode (";
+    if (error.rfind(prefix, 0) != 0) return false;
+    std::size_t pos = prefix.size();
+    const auto readNumber = [&error, &pos](std::uint64_t& out) {
+        const std::size_t start = pos;
+        std::uint64_t value = 0;
+        while (pos < error.size() && error[pos] >= '0' && error[pos] <= '9') {
+            value = value * 10 + static_cast<std::uint64_t>(error[pos] - '0');
+            if (value > 0xFFFFFFFFULL) return false;
+            ++pos;
+        }
+        if (pos == start) return false;
+        out = value;
+        return true;
+    };
+    if (!readNumber(bytes)) return false;
+    static const std::string between = " bytes, minimum ";
+    if (error.compare(pos, between.size(), between) != 0) return false;
+    pos += between.size();
+    if (!readNumber(minimum)) return false;
+    return error.compare(pos, 3, "): ") == 0;
 }
 inline std::string ScanFailureRowLabel(const std::string& error, const std::string& categoryLabel, int represented) {
     const auto subject = ScanFailureSubject(error);

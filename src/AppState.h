@@ -3482,6 +3482,32 @@ struct AppState {
         std::vector<float> listRowOrigins, listRowHitHeights;
         std::vector<std::string> listRawNames, listRenderedNames;
         std::vector<bool> listRowDirectories;
+        // Draw-time geometry of the database results table, so a QA driver can
+        // address real column headers and rows without guessing pixels.
+        struct ListColumnProbe {
+            std::string name;
+            int index = 0;
+            int displayOrder = 0;
+            bool enabled = false;
+            bool resizable = false;
+            bool hideable = false;
+            float x0 = 0, y0 = 0, x1 = 0, y1 = 0, width = 0;
+        };
+        struct ListRowProbe {
+            std::string name;
+            int playCount = 0;
+            float y0 = 0, y1 = 0;
+        };
+        std::vector<ListColumnProbe> listColumns;
+        std::vector<ListRowProbe> listRows;
+        int listColumnsFrame = -1;
+        int listRowsFrame = -1;
+        float listTableOuterX0 = 0, listTableOuterX1 = 0;
+        float listTableInnerWidth = 0, listTableOuterWidth = 0;
+        float listTableScrollX = 0, listTableScrollMaxX = 0;
+        // One-shot horizontal scroll request used by the results-table QA
+        // driver; -1 means "nothing pending".
+        float listPendingScrollX = -1.0f;
         int waveDrawFrame=-1, waveDrawStyle=-1, spectrumDrawFrame=-1;
         int menuBarFrame = -1, workspaceTopFrame = -1;
         struct MenuBarItemProbe { std::string label; float x0, y0, x1, y1; };
