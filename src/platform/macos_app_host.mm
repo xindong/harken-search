@@ -1,0 +1,361 @@
+// macOS application host.
+//
+// This is the macOS counterpart of WindowsMain.cpp's WinMain: it owns the
+// NSApplication, the Cocoa window, the OpenGL context and the ImGui backends,
+// and each frame it calls the product UI that the Windows build calls:
+// RenderUI(AppState&) from src/main.cpp.
+//
+// It draws nothing of its own. Any interface change belongs in main.cpp, which
+// both platforms share.
+
+#ifdef __APPLE__
+
+// AppKit's CarbonCore/Finder.h also declares a FolderInfo; the product's
+// Database.h uses that name for its folder tree, so rename the SDK one.
+#define FolderInfo MacOSLegacyFolderInfo
+#import <Cocoa/Cocoa.h>
+#undef FolderInfo
+#import <OpenGL/gl.h>
+#import <OpenGL/OpenGL.h>
+
+#include "imgui.h"
+#include "imgui_impl_opengl3.h"
+#include "imgui_impl_osx.h"
+
+#include "AppState.h"
+#include "Theme.h"
+#include "ThemeSchedule.h"
+#include "UIRenderer.h"
+#include "Utils.h"
+#include "WindowsMain.h"
+#include "platform/harken_user_data_layout.h"
+#include "platform/shim_window.h"
+#include "platform/system.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+
+// Defined in src/main.cpp: the resolved settings and ImGui layout files the
+// product reads and writes. The Windows host sets them in WinMain.
+extern std::string g_appSettingsPathUtf8;
+extern std::string g_imguiIniPathUtf8;
+
+// Input probe: with HARKEN_UI_INPUT_PROBE=1 in the environment the host prints
+// what ImGui actually received each frame, which is how a missing input path is
+// told apart from a UI that ignores input.
+static void ProbeInput(const ImGuiIO& io) {
+    static ImVec2 lastPos(-1.0f, -1.0f);
+    static bool lastDown[3] = {false, false, false};
+    const bool moved = io.MousePos.x != lastPos.x || io.MousePos.y != lastPos.y;
+    const bool changed = moved || io.MouseDown[0] != lastDown[0] || io.MouseDown[1] != lastDown[1] ||
+                         io.MouseDown[2] != lastDown[2];
+    if (!changed) return;
+    std::fprintf(stderr,
+                 "[probe] frame=%d pos=(%.1f,%.1f) down=(%d,%d,%d) wheel=(%.2f,%.2f) keys=%d text=%d wantKb=%d wantMouse=%d\n",
+                 ImGui::GetFrameCount(), io.MousePos.x, io.MousePos.y, io.MouseDown[0] ? 1 : 0,
+                 io.MouseDown[1] ? 1 : 0, io.MouseDown[2] ? 1 : 0, io.MouseWheel, io.MouseWheelH,
+                 io.InputQueueCharacters.Size, static_cast<int>(io.WantTextInput) + 0,
+                 io.WantCaptureKeyboard ? 1 : 0, io.WantCaptureMouse ? 1 : 0);
+    std::fflush(stderr);
+    lastPos = io.MousePos;
+    lastDown[0] = io.MouseDown[0];
+    lastDown[1] = io.MouseDown[1];
+    lastDown[2] = io.MouseDown[2];
+}
+
+// Appearance upkeep, mirroring the Windows frame loop: the scheduled/imported
+// appearance ticks every frame, and the theme is re-applied only when the
+// choice changes or a surface (theme editor, scheduled appearance) asked for a
+// resync. Colors always come from ThemeColors, never from this host.
+static void UpdateThemeForFrame(AppState& state) {
+    harken::theme_schedule::Tick(state);
+    static int lastTheme = -9999;
+    static bool lastUseCustomColors = false;
+    static bool lastShowThemeEditor = false;
+    const int themeNow = static_cast<int>(state.settings.theme);
+    const bool useCustomNow = state.settings.useCustomColors;
+    const bool editorNow = state.showThemeEditor;
+    if (themeNow == lastTheme && useCustomNow == lastUseCustomColors &&
+        editorNow == lastShowThemeEditor && !ThemeColors::hasPendingUiChromeResync()) {
+        return;
+    }
+    // Scale 1.0: the host builds fonts at their pixel sizes (kChromeFontPx ==
+    // kTypographyBasePx), which is the Windows 100% baseline.
+    ApplyThemeForSettings(state, 1.0f);
+    lastTheme = themeNow;
+    lastUseCustomColors = useCustomNow;
+    lastShowThemeEditor = editorNow;
+}
+
+// Theme probe: HARKEN_THEME_PROBE=1 prints the palette the frame actually
+// paints with, so an evidence run can be checked token by token against the
+// Windows baseline instead of eyeballing a screenshot.
+static void ProbeTheme(const AppState& state) {
+    if (!std::getenv("HARKEN_THEME_PROBE")) return;
+    const ThemeColorScheme& cs = ThemeColors::current();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    auto hex = [](const ImVec4& c) {
+        return (unsigned)((int)(c.x * 255.0f + 0.5f) << 16) |
+               (unsigned)((int)(c.y * 255.0f + 0.5f) << 8) |
+               (unsigned)(int)(c.z * 255.0f + 0.5f);
+    };
+    std::fprintf(stderr,
+                 "[theme] theme=%d useCustomColors=%d customized=%d light=%d\n",
+                 static_cast<int>(state.settings.theme),
+                 state.settings.useCustomColors ? 1 : 0,
+                 ThemeColors::customized() ? 1 : 0,
+                 ThemeColors::isLightChromeTheme(cs) ? 1 : 0);
+    std::fprintf(stderr, "[theme] scheme mainWindowBG=#%06x resultsBG=#%06x toolbarBG=#%06x menuBarBG=#%06x\n",
+                 hex(cs.mainWindowBG), hex(cs.resultsBG), hex(cs.toolbarBG), hex(cs.menuBarBG));
+    std::fprintf(stderr, "[theme] scheme accent=#%06x text=#%06x resultsText=#%06x secondaryText=#%06x\n",
+                 hex(cs.toolbarAccent), hex(cs.interfaceText), hex(cs.resultsText),
+                 hex(cs.resultsSecondaryText));
+    std::fprintf(stderr, "[theme] scheme waveformBG=#%06x waveform=#%06x waveSecondary=#%06x playhead=#%06x\n",
+                 hex(cs.waveformBG), hex(cs.waveformColor), hex(cs.waveformSecondaryColor),
+                 hex(cs.waveformPositionLine));
+    std::fprintf(stderr, "[theme] style WindowBg=#%06x ChildBg=#%06x Text=#%06x HeaderActive=#%06x CheckMark=#%06x\n",
+                 hex(style.Colors[ImGuiCol_WindowBg]), hex(style.Colors[ImGuiCol_ChildBg]),
+                 hex(style.Colors[ImGuiCol_Text]), hex(style.Colors[ImGuiCol_HeaderActive]),
+                 hex(style.Colors[ImGuiCol_CheckMark]));
+    std::fprintf(stderr, "[theme] globals waveform=%08x waveformBg=%08x waveformRms=%08x\n",
+                 g_waveformColor, g_waveformBgColor, g_waveformRmsColor);
+    std::fflush(stderr);
+}
+
+// NSOpenGLView with vsync, so the frame timer never runs ahead of the display.
+@interface HarkenAppOpenGLView : NSOpenGLView
+@end
+
+@implementation HarkenAppOpenGLView
+
+- (void)prepareOpenGL {
+    [super prepareOpenGL];
+    GLint swapInterval = 1;
+    [[self openGLContext] setValues:&swapInterval forParameter:NSOpenGLContextParameterSwapInterval];
+}
+
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+
+- (BOOL)isOpaque {
+    return YES;
+}
+
+@end
+
+@interface HarkenAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate> {
+    std::unique_ptr<AppState> _appState;
+}
+@property (nonatomic, strong) NSWindow* window;
+@property (nonatomic, strong) HarkenAppOpenGLView* glView;
+@property (nonatomic, strong) NSTimer* renderTimer;
+@property (nonatomic, assign) BOOL shouldClose;
+@end
+
+@implementation HarkenAppDelegate
+
+- (void)applicationDidFinishLaunching:(NSNotification*)notification {
+    const NSRect frame = NSMakeRect(0, 0, 1180, 760);
+    const NSUInteger styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                 NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    self.window = [[NSWindow alloc] initWithContentRect:frame
+                                              styleMask:styleMask
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    [self.window setTitle:@"Harken Search"];
+    [self.window setContentMinSize:NSMakeSize(880, 560)];
+    // ImGui writes sRGB values into the OpenGL framebuffer. Without a declared
+    // colour space the window server hands those numbers to a wide-gamut
+    // display as if they were already display-native, which oversaturates every
+    // saturated colour (the theme's greens and blues came out visibly hotter
+    // than the Windows build's). Declaring sRGB makes the compositor convert
+    // instead of reinterpret, so a colour token lands on screen at the value
+    // the theme set.
+    [self.window setColorSpace:[NSColorSpace sRGBColorSpace]];
+    [self.window center];
+    [self.window setDelegate:self];
+    [self.window setReleasedWhenClosed:NO];
+    // The ImGui macOS backend updates the pointer position only from
+    // mouse-moved events, and AppKit delivers those only when the window asks
+    // for them. Without this the UI renders but every click lands nowhere
+    // because ImGui still thinks the cursor is at -FLT_MAX.
+    [self.window setAcceptsMouseMovedEvents:YES];
+
+    NSOpenGLPixelFormatAttribute attributes[] = {
+        NSOpenGLPFADoubleBuffer,
+        NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion3_2Core,
+        NSOpenGLPFAColorSize, 24,
+        NSOpenGLPFAAlphaSize, 8,
+        NSOpenGLPFADepthSize, 24,
+        NSOpenGLPFAStencilSize, 8,
+        NSOpenGLPFAAccelerated,
+        0
+    };
+    NSOpenGLPixelFormat* pixelFormat = [[NSOpenGLPixelFormat alloc] initWithAttributes:attributes];
+    if (!pixelFormat) {
+        NSLog(@"Harken Search: no accelerated OpenGL pixel format available");
+        [NSApp terminate:nil];
+        return;
+    }
+
+    self.glView = [[HarkenAppOpenGLView alloc] initWithFrame:frame pixelFormat:pixelFormat];
+    [self.window setContentView:self.glView];
+    [[self.glView openGLContext] makeCurrentContext];
+
+    // Settings and ImGui layout paths, resolved the same way the Windows host
+    // resolves them (user data layout), before anything reads them.
+    const auto layout = Platform::HarkenUserData::EnsureLayout();
+    std::string settingsDir = Platform::HarkenUserData::WideToUtf8Path(layout.activeSettingsDir);
+    if (settingsDir.empty()) settingsDir = GetExeDirUtf8();
+    g_imguiIniPathUtf8 = Platform::HarkenUserData::JoinExeFileUtf8(settingsDir, "imgui.ini");
+    g_appSettingsPathUtf8 = Platform::HarkenUserData::JoinExeFileUtf8(settingsDir, "settings.ini");
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = g_imguiIniPathUtf8.c_str();
+    // Startup baseline exactly as the Windows host sets it up at ImGui init:
+    // ImGui's own dark defaults first, then the product's Dark scheme. The
+    // settings-driven theme replaces it once settings are loaded, below.
+    ImGui::StyleColorsDark();
+    ApplyTheme(AppTheme::Dark);
+
+    // Baseline fonts before any backend that may measure text.
+    LoadChineseFont(io, static_cast<float>(kChromeFontPx),
+                    static_cast<float>(kDefaultReadingFontPx),
+                    static_cast<float>(kDefaultListFontPx));
+
+    ImGui_ImplOSX_Init(self.glView);
+    ImGui_ImplOpenGL3_Init("#version 150");
+
+    _appState = std::make_unique<AppState>();
+    g_appState = _appState.get();
+    _appState->panelSimilarSounds.visible = false;
+    LoadAudioSettingsEarly(*_appState);
+    if (!_appState->audioEngine.initialize(_appState->settings.audioPeriodSizeMs)) {
+        AppendDiagLogLine(L"STARTUP: audioEngine.initialize failed; continuing without playback");
+    }
+    LoadAppSettings(*_appState);
+    // Theme: the same startup sequence the Windows host runs. Settings are the
+    // only input; the palette, ImGui style colors and waveform colors all come
+    // from ThemeColors through the shared ApplyThemeForSettings entry.
+    harken::theme_schedule::Initialize(g_appSettingsPathUtf8);
+    ApplyThemeForSettings(*_appState, 1.0f);
+    harken::theme_schedule::Tick(*_appState, true);
+    // Same startup step the Windows host performs: reopen the library that was
+    // last used, through the product's own database switch path.
+    if (!_appState->currentDbPathUtf8.empty() &&
+        PathExistsUtf8(_appState->currentDbPathUtf8)) {
+        AppendDiagLogF(L"STARTUP: reopening library %hs", _appState->currentDbPathUtf8.c_str());
+        const bool switched = BeginSwitchDatabase(*_appState, _appState->currentDbPathUtf8);
+        if (std::getenv("HARKEN_UI_INPUT_PROBE")) {
+            std::fprintf(stderr,
+                         "[probe] startup db='%s' switch=%d open=%d count=%d\n",
+                         _appState->currentDbPathUtf8.c_str(), switched ? 1 : 0,
+                         _appState->database.isOpen() ? 1 : 0,
+                         _appState->database.isOpen() ? _appState->database.getFileCount() : -1);
+            std::fflush(stderr);
+        }
+    }
+
+    Platform::Shim::RegisterMainWindow((__bridge void*)self.window);
+    [self.window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    self.shouldClose = NO;
+
+    self.renderTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60.0
+                                                       target:self
+                                                     selector:@selector(renderFrame)
+                                                     userInfo:nil
+                                                      repeats:YES];
+}
+
+- (void)renderFrame {
+    if (self.shouldClose) return;
+    [[self.glView openGLContext] makeCurrentContext];
+
+    if (g_appState) UpdateThemeForFrame(*g_appState);
+    if (g_appState && ImGui::GetFrameCount() == 1) ProbeTheme(*g_appState);
+
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplOSX_NewFrame(self.glView);
+    ImGui::NewFrame();
+
+    if (std::getenv("HARKEN_UI_INPUT_PROBE")) ProbeInput(ImGui::GetIO());
+
+    if (g_appState) RenderUI(*g_appState);
+
+    ImGui::Render();
+
+    const NSRect bounds = [self.glView bounds];
+    const int width = static_cast<int>(bounds.size.width);
+    const int height = static_cast<int>(bounds.size.height);
+    glViewport(0, 0, width, height);
+    const ImVec4 clear = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+    glClearColor(clear.x, clear.y, clear.z, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    [[self.glView openGLContext] flushBuffer];
+}
+
+// ImGui's macOS backend receives typed characters through the text-input
+// responder it installs as a subview of the view we hand it. AppKit only routes
+// key events to the first responder, and becoming key resets that, so put the
+// responder back whenever the window becomes key.
+- (void)makeImGuiTextResponderFirstResponder {
+    for (NSView* subview in self.glView.subviews) {
+        if ([subview respondsToSelector:@selector(insertText:replacementRange:)]) {
+            [self.window makeFirstResponder:subview];
+            return;
+        }
+    }
+}
+
+- (void)windowDidBecomeKey:(NSNotification*)notification {
+    [self makeImGuiTextResponderFirstResponder];
+}
+
+- (BOOL)windowShouldClose:(NSWindow*)sender {
+    self.shouldClose = YES;
+    Platform::Shim::RegisterMainWindow(nullptr);
+    [NSApp terminate:nil];
+    return YES;
+}
+
+- (void)applicationWillTerminate:(NSNotification*)notification {
+    Platform::Shim::RegisterMainWindow(nullptr);
+    [self.renderTimer invalidate];
+    self.renderTimer = nil;
+    [[self.glView openGLContext] makeCurrentContext];
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplOSX_Shutdown();
+    ImGui::DestroyContext();
+    g_appState = nullptr;
+    _appState.reset();
+}
+
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender {
+    return YES;
+}
+
+@end
+
+int main(int argc, const char* argv[]) {
+    (void)argc;
+    (void)argv;
+    @autoreleasepool {
+        NSApplication* app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+
+        HarkenAppDelegate* delegate = [[HarkenAppDelegate alloc] init];
+        [app setDelegate:delegate];
+        [app run];
+    }
+    return 0;
+}
+
+#endif  // __APPLE__
