@@ -71,6 +71,8 @@
 #include "sqlite3.h"
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
+#include "ScanFailureHistory.h"
+#include "ScanFailureHistoryCapture.h"
 #include "PathUtils.h"  // Canonical folder filters and scroll targets.
 #include "FolderTreeContextActions.h"
 #include "SearchQuery.h"
@@ -34888,6 +34890,13 @@ void RenderUI(AppState& state) {
                         state.scanIngestedCount = combined.ingested;
                         state.scanIngestDurationMs = combined.ingestDurationMs;
                         state.addScanErrors(combined.errorMessages, combined.errorMessageCounts, combined.errorCategoryCounts, combined.unreachable);
+                        // The result popup was the only place showing these failures.
+                        // Keep them on this computer so the same list is still readable
+                        // from settings after a restart or another library switch.
+                        HarkenSearch::RecordScanFailureHistory(state, combined.total, combined.ingested,
+                            combined.skipped, combined.failedFiles, combined.unreachable,
+                            combined.fatalFailure, combined.errorMessages, combined.errorMessageCounts,
+                            combined.errorCategoryCounts);
                         DIAG_SYSTEM_FMT("Scan",
                                         "ScanIndexComplete: total=%d added=%d updated=%d skipped=%d removed=%d errors=%d ingested=%d ingestMs=%lld cancelled=%d",
                                         combined.total,

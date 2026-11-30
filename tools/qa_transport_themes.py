@@ -99,7 +99,7 @@ class Driver:
     def __init__(self, runtime, output):
         self.runtime, self.output = runtime, output
 
-    def command(self, payload, timeout=25):
+    def command(self, payload, timeout=25, poll=.04):
         request = dict(payload, request_id=uuid.uuid4().hex)
         target = self.runtime / 'qa_cmd.json'
         if target.exists():
@@ -119,7 +119,7 @@ class Driver:
                     return result
             except (FileNotFoundError, PermissionError, json.JSONDecodeError):
                 pass
-            time.sleep(.04)
+            time.sleep(poll)
         raise TimeoutError(payload)
 
     def rendered(self, theme):

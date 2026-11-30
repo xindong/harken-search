@@ -588,6 +588,7 @@ set(APP_SOURCES
     src/LoadAllBatchRuntime.cpp
     src/AsyncSearchLoadAllResultStateAdapter.cpp
     src/SameFolderScanWorkflow.cpp
+    src/ScanFailureHistory.cpp
     src/FileTypeVisibilityPolicy.cpp
     src/AsyncSearchFacetResultWorkflow.cpp
     src/AsyncSearchFacetResultStateAdapter.cpp
@@ -922,6 +923,16 @@ if(WIN32)
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings_body_scroll_height.py")
     set_tests_properties(SettingsBodyScrollHeightSourceContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME MaintenanceActionHeightContract
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_maintenance_action_height_contract.py")
+    set_tests_properties(MaintenanceActionHeightContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME SettingsTransportGroupCardLayerSourceContract
+        COMMAND ${Python3_EXECUTABLE} -m pytest -q
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings_transport_group_card_layer.py")
+    set_tests_properties(SettingsTransportGroupCardLayerSourceContract PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     add_executable(TestDockLayoutTree EXCLUDE_FROM_ALL tests/test_dock_layout_tree.cpp src/DockLayout.cpp)
     target_include_directories(TestDockLayoutTree PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
