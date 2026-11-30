@@ -5260,6 +5260,27 @@
       "ja": "無効なレコードをクリーンアップ"
     },
     {
+      "id": "Set_GroupInvalidRecords",
+      "type": "ui",
+      "zh": "无效记录清理",
+      "en": "Invalid record cleanup",
+      "ja": "無効なレコードのクリーンアップ"
+    },
+    {
+      "id": "Set_GroupCoverIndex",
+      "type": "ui",
+      "zh": "封面索引",
+      "en": "Cover index",
+      "ja": "ジャケットインデックス"
+    },
+    {
+      "id": "Set_CleanProgressFmt",
+      "type": "ui",
+      "zh": "%d%%  %d / %d",
+      "en": "%d%%  %d / %d",
+      "ja": "%d%%  %d / %d"
+    },
+    {
       "id": "Set_CancelClean",
       "type": "ui",
       "zh": "取消清理",
@@ -5321,6 +5342,55 @@
       "zh": "清空列表迷你波形缓存，下次扫描或浏览时自动重建。",
       "en": "Clear mini waveform list cache. Will rebuild on next scan or browse.",
       "ja": "リストのミニ波形キャッシュをクリアし、次回スキャンまたは閲覧時に自動で再構築します。"
+    },
+    {
+      "id": "Set_ScanFailureHistory",
+      "type": "ui",
+      "zh": "扫描失败记录",
+      "en": "Scan Failure Reports",
+      "ja": "スキャン失敗レポート"
+    },
+    {
+      "id": "Set_ScanFailureHistoryRetention",
+      "type": "ui",
+      "zh": "保留最近 30 天",
+      "en": "Kept for 30 days",
+      "ja": "直近 30 日間を保持"
+    },
+    {
+      "id": "Set_ScanFailureHistoryOpen",
+      "type": "ui",
+      "zh": "查看失败记录",
+      "en": "View Failure Reports",
+      "ja": "失敗レポートを表示"
+    },
+    {
+      "id": "Set_ScanFailureHistoryEmpty",
+      "type": "ui",
+      "zh": "还没有保留的失败记录。",
+      "en": "No failure reports are kept yet.",
+      "ja": "保存された失敗レポートはまだありません。"
+    },
+    {
+      "id": "Set_ScanFailureHistorySelect",
+      "type": "ui",
+      "zh": "选择一条记录，查看失败的文件和原因。",
+      "en": "Select a report to see which files failed and why.",
+      "ja": "レポートを選ぶと、失敗したファイルと原因を表示します。"
+    },
+    {
+      "id": "Set_ScanFailureHistoryOpenFailed",
+      "type": "ui",
+      "zh": "这条记录已经不在本机了。",
+      "en": "That report is no longer on this computer.",
+      "ja": "このレポートはこのコンピューターに残っていません。"
+    },
+    {
+      "id": "Set_ScanFailureHistoryRefresh",
+      "type": "ui",
+      "zh": "刷新",
+      "en": "Refresh",
+      "ja": "更新"
     },
     {
       "id": "Set_AutoRenameTab",
@@ -8202,7 +8272,7 @@
     {
       "id": "Main_CloseBtn",
       "type": "ui",
-      "zh": "Close",
+      "zh": "关闭",
       "en": "Close",
       "ja": "閉じる"
     },
@@ -8573,7 +8643,7 @@
     {
       "id": "Main_ArisOutputSuffixCheck",
       "type": "ui",
-      "zh": "Harken Search output: keep processing suffixes",
+      "zh": "导出时保留处理后缀",
       "en": "Harken Search output: keep processing suffixes",
       "ja": "Harken Search 出力：処理サフィックスを保持"
     },
@@ -11860,6 +11930,13 @@
       "zh": "这是只读网络库，不会修改网络共享上的文件。",
       "en": "This is a read-only network library. Files on the NAS will not be changed.",
       "ja": "これは読み取り専用のネットワークライブラリです。NAS 上のファイルは変更しません。"
+    },
+    {
+      "id": "ScanUi_ReadonlyCleanMissingHint",
+      "type": "ui",
+      "zh": "只读库只清理本地索引：网络不可达或没有访问权限时保留记录。",
+      "en": "Read-only libraries only clear the local index; records stay when the share is unreachable or access is denied.",
+      "ja": "読み取り専用ライブラリはローカル索引のみを整理します。共有に接続できない、またはアクセス権がない場合は記録を残します。"
     },
     {
       "id": "Scan_NetworkDualPathWarn",

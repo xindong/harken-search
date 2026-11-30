@@ -588,6 +588,7 @@ set(APP_SOURCES
     src/LoadAllBatchRuntime.cpp
     src/AsyncSearchLoadAllResultStateAdapter.cpp
     src/SameFolderScanWorkflow.cpp
+    src/ScanFailureHistory.cpp
     src/FileTypeVisibilityPolicy.cpp
     src/AsyncSearchFacetResultWorkflow.cpp
     src/AsyncSearchFacetResultStateAdapter.cpp
@@ -922,6 +923,16 @@ if(WIN32)
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings_body_scroll_height.py")
     set_tests_properties(SettingsBodyScrollHeightSourceContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME MaintenanceActionHeightContract
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_maintenance_action_height_contract.py")
+    set_tests_properties(MaintenanceActionHeightContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME SettingsTransportGroupCardLayerSourceContract
+        COMMAND ${Python3_EXECUTABLE} -m pytest -q
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings_transport_group_card_layer.py")
+    set_tests_properties(SettingsTransportGroupCardLayerSourceContract PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     add_executable(TestDockLayoutTree EXCLUDE_FROM_ALL tests/test_dock_layout_tree.cpp src/DockLayout.cpp)
     target_include_directories(TestDockLayoutTree PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -2246,6 +2257,71 @@ if(WIN32)
     )
     add_test(NAME PreviewNasDatabase COMMAND TestPreviewNasDatabase)
     aura_set_test_labels(PreviewNasDatabase db)
+
+    # HARKEN-20261125-READONLY-INDEX-CLEANUP: a read-only (network) library may clear
+    # its own index, and only sources that probe Missing are removed.
+    add_executable(TestReadonlyIndexCleanup EXCLUDE_FROM_ALL
+        tests/test_readonly_index_cleanup.cpp
+        tests/test_database_link_stubs.cpp
+        tests/test_appstate_link_stubs.cpp
+        src/AppState.cpp
+        src/FileTypeVisibilityPolicy.cpp
+        src/CoverReplacementFoundation.cpp
+        src/Database.cpp
+        src/BackfillQueue.cpp
+        src/BackfillWorkerPool.cpp
+        src/PathUtils.cpp
+        src/platform/file_watcher.cpp
+        src/Utils.cpp
+        src/MetadataReader.cpp
+        src/MetadataWriter.cpp
+        src/SearchQuery.cpp
+        src/SimilaritySearch.cpp
+        src/AudioEngine.cpp
+        src/platform/audio_playback_miniaudio.cpp
+        src/TagVocabularyMapper.cpp
+        src/DiagnosticsLogger.cpp
+        src/CenterSenseDataSource.cpp
+        src/CenterSenseDsp.cpp
+        src/TimeStretch.cpp
+        src/WaveformExtractor.cpp
+        src/NativeFloatReader.cpp
+        src/platform/audio_data_source_miniaudio.cpp
+        src/platform/wavpack_decoding_backend.cpp
+        src/platform/harken_user_data_layout.cpp
+        src/platform/harken_legacy_data_migrator.cpp
+        src/platform/filesystem_win32.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/audio_file_miniaudio.cpp
+        ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
+        ${AURO_THREAD_ID_SOURCE}
+        ${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}
+        ${AURO_MEDIA_FOUNDATION_AUDIO_SOURCE}
+        ${AURO_AUDIO_TEXT_SOURCE}
+        ${AURO_SEARCH_TEXT_GB2312_SOURCE}
+        ${SQLITE_SOURCES}
+    )
+    target_include_directories(TestReadonlyIndexCleanup PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
+        ${SQLITE_DIR}
+        ${IMGUI_DIR}
+    )
+    target_link_libraries(TestReadonlyIndexCleanup PRIVATE
+        opengl32 gdi32 ole32 windowscodecs uuid shell32 comdlg32 winmm mfplat mfreadwrite mfuuid
+    )
+    target_compile_definitions(TestReadonlyIndexCleanup PRIVATE
+        UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
+        AURO_TEST_EXTERNAL_PATH_ATTRIBUTES
+        AURO_FILESYSTEM_PROBE_PATH_TESTING
+    )
+    target_compile_options(TestReadonlyIndexCleanup PRIVATE /W3 /MP /utf-8)
+    set_target_properties(TestReadonlyIndexCleanup PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+    add_test(NAME ReadonlyIndexCleanup COMMAND TestReadonlyIndexCleanup)
+    aura_set_test_labels(ReadonlyIndexCleanup db)
 endif()
 
 aris_attach_generated_localization()

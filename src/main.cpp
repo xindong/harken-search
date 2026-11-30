@@ -71,6 +71,8 @@
 #include "sqlite3.h"
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
+#include "ScanFailureHistory.h"
+#include "ScanFailureHistoryCapture.h"
 #include "PathUtils.h"  // Canonical folder filters and scroll targets.
 #include "FolderTreeContextActions.h"
 #include "SearchQuery.h"
@@ -14471,13 +14473,43 @@ static bool BatchQueueIconButton(const char* id, const char* glyph, const char* 
     // uses, so the button and its glyph grow with DPI / interface scale instead of
     // staying a 20px target at 150%.
     const float side = aris::design::kControlHeightSm * aura::ui::dpi::UiScale();
+    ImGuiContext& navigation = *ImGui::GetCurrentContext();
+    ImGuiIO& io = navigation.IO;
+    const ImGuiConfigFlags savedConfig = io.ConfigFlags;
+    const bool nativeKeyboardNavigation = (savedConfig & ImGuiConfigFlags_NavEnableKeyboard) != 0;
+    const bool queueTabbing = !nativeKeyboardNavigation &&
+        navigation.NavMoveScoringItems && (navigation.NavMoveFlags & ImGuiNavMoveFlags_IsTabbing) &&
+        navigation.NavWindow == ImGui::GetCurrentWindow();
+    const ImGuiID buttonId = ImGui::GetID(id);
+    if (queueTabbing && navigation.NavId == buttonId) {
+        if (navigation.NavTabbingDir >= 0) {
+            navigation.NavTabbingDir = 1;
+            if (!enabled) navigation.NavTabbingCounter = 1;
+        } else if (!enabled && navigation.NavMoveResultLocal.ID != 0) {
+            navigation.NavMoveScoringItems = false;
+        }
+    }
+
     bool clicked = false;
     if (!enabled) ImGui::BeginDisabled();
     {
         ActionButtonStyle::Scope scope(palette);
+        if (queueTabbing) io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         clicked = ImGui::Button(id, ImVec2(side, side));
+        io.ConfigFlags = savedConfig;
     }
-    DrawFocusRing();
+    if (enabled || nativeKeyboardNavigation) DrawFocusRing();
+    if (enabled && !clicked && !nativeKeyboardNavigation && focus::IsKeyboardInputActive() &&
+        ImGui::IsItemFocused() && ImGui::IsWindowFocused() && !ImGui::IsAnyItemActive() &&
+        navigation.NavJustMovedToId != buttonId && !io.KeyMods) {
+        for (const ImGuiKey key : {ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space}) {
+            if (ImGui::IsKeyPressed(key, ImGuiInputFlags_None, ImGuiKeyOwner_NoOwner)) {
+                ImGui::SetKeyOwner(key, buttonId, ImGuiInputFlags_LockUntilRelease);
+                clicked = true;
+                break;
+            }
+        }
+    }
     const ImVec2 min = ImGui::GetItemRectMin();
     const ImVec2 max = ImGui::GetItemRectMax();
     DrawInkCenteredGlyph(ImGui::GetWindowDrawList(), glyph, min, max,
@@ -34537,7 +34569,6 @@ void RenderUI(AppState& state) {
             ImGui::TextWrapped("%s", modeSummary.c_str());
             const bool pendingHasNetwork = std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
                 [](const std::string& path) { return Platform::FileSystem::IsNetworkPath(path); });
-            if (pendingHasNetwork) state.scanRemoveMissing = false;
             if (state.scanRemoveMissing) ImGui::TextWrapped("%s", L(ScanUi_RemoveReminder));
             if (state.scanBuildSimilarityIndexAfterScan) ImGui::TextDisabled("%s", L(ScanUi_SimilarEnabled));
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
@@ -34561,10 +34592,15 @@ void RenderUI(AppState& state) {
                         state.scanWorkerThreads = std::clamp(state.scanWorkerThreads, 1, 64);
                 }
                 ImGui::Spacing();
-                ImGui::BeginDisabled(pendingHasNetwork);
+                // Read-only (network) libraries may clear their own Harken index: the scan
+                // layer keeps every record whose source cannot be probed, so nothing on the
+                // share is touched and an unreachable or denied root cleans nothing.
                 ImGui::Checkbox(L(ScanUi_RemoveInvalid), &state.scanRemoveMissing);
-                ImGui::EndDisabled();
-                if (pendingHasNetwork && HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
+                ThemeInspector::RegisterLastItem("scan.option.removeMissing");
+                if (pendingHasNetwork) {
+                    if (HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
+                    ImGui::TextWrapped("%s", L(ScanUi_ReadonlyCleanMissingHint));
+                }
                 ImGui::Checkbox(L(Main_BuildSimilarIndexCheck), &state.scanBuildSimilarityIndexAfterScan);
                 if (ScanFoldersHaveNetworkAndMappedDrive(state.pendingScanFolders)) ImGui::TextWrapped("%s", L(Scan_NetworkDualPathWarn));
                 ImGui::TreePop();
@@ -34608,14 +34644,11 @@ void RenderUI(AppState& state) {
                 std::shared_ptr<std::atomic<bool>> scanCancelToken = state.getActiveScanCancelToken();
                 bool recursive = state.scanRecursive;
                 bool updateExisting = lightweightInsert ? false : state.scanUpdateExisting;
+                // removeMissing keeps the user's choice for read-only libraries too. The
+                // safety gate lives in Database::scanDirectoryEx: an unreachable or denied
+                // root never reaches cleanup, and only per-file Missing is removed.
                 bool removeMissing = lightweightInsert ? false : state.scanRemoveMissing;
                 int workerThreads = state.scanWorkerThreads;
-                for (const auto& folder : foldersToScan) {
-                    if (Platform::FileSystem::IsNetworkPath(folder)) {
-                        removeMissing = false;
-                        break;
-                    }
-                }
                 DIAG_SYSTEM_FMT("Scan", "ScanStart: %zu folders", foldersToScan.size());
                 // The scan strategy controls waveform precompute. Fast mode defers it
                 // while visible-row and current-file lanes continue loading on demand.
@@ -34929,6 +34962,13 @@ void RenderUI(AppState& state) {
                         state.scanIngestedCount = combined.ingested;
                         state.scanIngestDurationMs = combined.ingestDurationMs;
                         state.addScanErrors(combined.errorMessages, combined.errorMessageCounts, combined.errorCategoryCounts, combined.unreachable);
+                        // The result popup was the only place showing these failures.
+                        // Keep them on this computer so the same list is still readable
+                        // from settings after a restart or another library switch.
+                        HarkenSearch::RecordScanFailureHistory(state, combined.total, combined.ingested,
+                            combined.skipped, combined.failedFiles, combined.unreachable,
+                            combined.fatalFailure, combined.errorMessages, combined.errorMessageCounts,
+                            combined.errorCategoryCounts);
                         DIAG_SYSTEM_FMT("Scan",
                                         "ScanIndexComplete: total=%d added=%d updated=%d skipped=%d removed=%d errors=%d ingested=%d ingestMs=%lld cancelled=%d",
                                         combined.total,
