@@ -12,10 +12,6 @@
 
 #include "imgui.h"
 
-#ifdef _WIN32
-void RenderPerformanceMonitorContent(AppState& state);
-#endif
-
 FileInfoPanelChrome MakeFileInfoPanelChrome() {
     ImGuiStyle& style = ImGui::GetStyle();
     ImVec4* themeColors = style.Colors;
@@ -161,8 +157,8 @@ int PushFileInfoShellStyle(const ThemeColorScheme& tcs) {
 namespace {
 constexpr bool kDiagnostics = AURA_BUILD_DIAGNOSTICS != 0;
 constexpr float kPageButtonWidth = 24.0f;
-constexpr int kVisibilityAction = 5;
-constexpr int kSimilarSoundsAction = 6;
+constexpr int kVisibilityAction = 4;
+constexpr int kSimilarSoundsAction = 5;
 
 struct PageActionLayout {
     float scale;
@@ -176,14 +172,11 @@ PageActionLayout MeasurePageActions(AppState& state, float availableWidth, bool 
     auto& pages = state.settings.infoPages;
     pages.Normalize(kDiagnostics);
     const float scale = aura::ui::dpi::UiScale();
-    const int visibleCount = pages.VisibleCount(kDiagnostics);
-    const float buttonWidth = kPageButtonWidth * scale;
-    const int expandedCount = visibleCount + 1 + (pages.similarSoundsVisible ? 1 : 0);
-    const float expandedWidth = expandedCount * buttonWidth + 6.0f * scale;
-    const bool compact = availableWidth < 172.0f * scale || availableWidth < expandedWidth;
+    const bool compact = availableWidth < 172.0f * scale;
     const bool similarInMenu = compact && grouped;
     const bool showSimilar = pages.similarSoundsVisible && !similarInMenu;
-    const int count = (compact ? 1 : visibleCount) + 1 + (showSimilar ? 1 : 0);
+    const int count = (compact ? 1 : pages.VisibleCount(kDiagnostics)) + 1 + (showSimilar ? 1 : 0);
+    const float buttonWidth = kPageButtonWidth * scale;
     return {scale, buttonWidth, count * buttonWidth + 6.0f * scale, compact, similarInMenu};
 }
 
@@ -192,12 +185,11 @@ const char* PageLabel(int page) {
     case 0: return L(Info_MetaSummaryTab);
     case 1: return L(Info_ArtworkTab);
     case 2: return L(Info_TransferHistoryTab);
-    case 3: return L(Info_PlayHistoryTab);
-    default: return L(PerfMonitor_Title);
+    default: return L(Info_PlayHistoryTab);
     }
 }
 const char* PageId(int page) {
-    static const char* ids[] = {"info.metadataSummary", "info.artwork", "info.transferHistory", "info.playHistory", "info.performance"};
+    static const char* ids[] = {"info.metadataSummary", "info.artwork", "info.transferHistory", "info.playHistory"};
     return ids[page];
 }
 void DrawPageIcon(ImDrawList* dl, ImVec2 origin, int page, ImU32 color, float scale) {
@@ -227,9 +219,6 @@ void DrawPageIcon(ImDrawList* dl, ImVec2 origin, int page, ImU32 color, float sc
         dl->PathStroke(color, 0, stroke);
         line(4,2,4,8); line(4,8,10,8);
         line(10,8,16,12); line(16,12,10,16); line(10,16,10,8);
-    } else if (page == 4) {
-        dl->AddRect(point(3, 4), point(21, 20), color, 1.5f * scale, 0, stroke);
-        line(5,14,8,14); line(8,14,10,8); line(10,8,13,17); line(13,17,15,11); line(15,11,19,11);
     } else if (page == kSimilarSoundsAction) {
         const ImVec2 points[] = {
             point(4.32f, 12), point(7.68f, 6.72f), point(11.28f, 18.72f),
@@ -274,8 +263,8 @@ bool RenderFileInfoPageActions(AppState& state, ImVec2 position, float height, f
                         ImVec2(topLeft.x + 20.0f * scale, underlineY), ImGui::GetColorU32(accent), 2.0f * scale);
         }
         const bool similar = page == kSimilarSoundsAction;
-        const char* label = similar ? L(Similar_OpenTooltip) : (page < 5 ? PageLabel(page) : L(Info_VisiblePages));
-        const char* id = similar ? "info.similarSounds" : (page < 5 ? PageId(page) : "info.pageVisibility");
+        const char* label = similar ? L(Similar_OpenTooltip) : (page < 4 ? PageLabel(page) : L(Info_VisiblePages));
+        const char* id = similar ? "info.similarSounds" : (page < 4 ? PageId(page) : "info.pageVisibility");
         ThemeInspector::RegisterLastItem(id, label, "src/FileInfoPanel.cpp");
         if (hovered) ImGui::SetTooltip("%s", label);
         ImGui::PopID();
@@ -283,7 +272,7 @@ bool RenderFileInfoPageActions(AppState& state, ImVec2 position, float height, f
         return clicked;
     };
     bool similarClicked = pages.similarSoundsVisible && !similarInMenu && button(kSimilarSoundsAction, false);
-    for (int i=0; i<5; ++i) {
+    for (int i=0; i<4; ++i) {
         if (!pages.IsVisible(static_cast<InfoPage>(i), kDiagnostics) || (compact && pages.selected != i)) continue;
         if (button(i, pages.selected == i) && pages.Select(static_cast<InfoPage>(i),kDiagnostics)) state.settingsDirty = true;
     }
@@ -294,7 +283,7 @@ bool RenderFileInfoPageActions(AppState& state, ImVec2 position, float height, f
                 similarClicked = ImGui::MenuItem(L(Similar_OpenTooltip));
                 ThemeInspector::RegisterLastItem("info.similarSounds", L(Similar_OpenTooltip), "src/FileInfoPanel.cpp");
             }
-            for (int i=0; i<5; ++i) {
+            for (int i=0; i<4; ++i) {
                 if (!pages.IsVisible(static_cast<InfoPage>(i),kDiagnostics)) continue;
                 ImGui::PushID(i);
                 if (ImGui::MenuItem(PageLabel(i), nullptr, pages.selected==i)) {
@@ -308,7 +297,7 @@ bool RenderFileInfoPageActions(AppState& state, ImVec2 position, float height, f
         ImGui::TextDisabled("%s", L(Info_VisiblePages));
         if (ImGui::MenuItem(L(Similar_Title), nullptr, &pages.similarSoundsVisible)) state.settingsDirty = true;
         ThemeInspector::RegisterLastItem("info.visibility.similarSounds", L(Similar_Title), "src/FileInfoPanel.cpp");
-        for (int i=0; i<5; ++i) {
+        for (int i=0; i<4; ++i) {
             const auto page = static_cast<InfoPage>(i);
             if (!InfoPageNavigation::Available(page,kDiagnostics)) continue;
             const bool visible = pages.IsVisible(page,kDiagnostics);
@@ -337,12 +326,6 @@ void RenderFileInfoPanelContent(AppState& state, float panelWidth) {
         if (!state.infoEditSession.active && pages.Select(InfoPage::Artwork,kDiagnostics)) state.settingsDirty = true;
         state.switchToCoverTabAfterRebuild = false;
     }
-    #ifdef _WIN32
-    if (pages.selected == static_cast<int>(InfoPage::Performance)) {
-        RenderPerformanceMonitorContent(state);
-        return;
-    }
-    #endif
     const FileInfoPanelChrome chrome = MakeFileInfoPanelChrome();
     RenderFileInfoFieldVisibilityMenu(state);
     RenderFileInfoPanelTabContents(state, panelWidth, chrome);

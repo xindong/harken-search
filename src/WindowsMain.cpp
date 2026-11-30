@@ -137,7 +137,6 @@ namespace { inline void TickHarkenSearchSmokeWindow() {} }
 #include "TransferEngine.h"
 #include "DevToolsModule.h"
 #include "FrameBudgetDiagnostics.h"
-#include "InfoPerformanceMonitor.h"
 #include "DiagnosticsLogger.h"
 #include "UserActionLog.h"
 #include "WaapiClient.h"
@@ -212,8 +211,6 @@ static void AcknowledgeBootstrapHealthAfterUiPresented() {
 #include <iterator>
 #include <functional>
 #include <sstream>
-
-#include "PerformanceMonitorWindow.inl"
 
 #if defined(__has_include)
 #if __has_include(<WebView2.h>)
@@ -14319,7 +14316,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         if (mainWindowHidden && state.diagnosticOverlayMonitor.IsOpen()) state.diagnosticOverlayMonitor.Pause();
 #endif
         if (mainWindowHidden && !HarkenSearchHasHostedPlatformViewports()) {
-            harken::performance::SetEnabled(false);
 #if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
             AbortFrameBudgetCapture(state, "window_hidden", "visibility");
 #endif
@@ -14726,14 +14722,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         const auto dockTraceRenderStart = std::chrono::steady_clock::now();
 #endif
         DevTools_BeginFramePhase("RenderUI");
-        {
-            harken::performance::Scope activity(harken::performance::Module::Interface);
-            g_performanceMonitorRendered = false;
-            RenderUI(state);
-        }
+        RenderUI(state);
         harken::settings::EndAppearancePreview(state);
-        if (!g_performanceMonitorRendered)
-            harken::performance::SetEnabled(false);
         GuardInfoMetadataContext(state);
         RenderInfoMetadataLeavePrompt(state);
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
@@ -15328,10 +15318,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             ImVec4 clearBg = GetThemeClearColor();
             glClearColor(clearBg.x, clearBg.y, clearBg.z, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
-            {
-                harken::performance::Scope activity(harken::performance::Module::Interface);
-                ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-            }
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 #if ARIS_PREVIEW_ISOLATION
             // Capture the actual rendered client frame on an inactive desktop,
             // where Windows PrintWindow cannot capture this OpenGL surface.

@@ -320,8 +320,7 @@ ProcessMemoryUsageResult QueryCurrentProcessMemoryUsage() {
         return {ProcessMemoryUsageStatus::QueryFailed, 0};
     }
     return {ProcessMemoryUsageStatus::Success,
-            static_cast<uint64_t>(counters.PrivateUsage),
-            static_cast<uint64_t>(counters.WorkingSetSize)};
+            static_cast<uint64_t>(counters.PrivateUsage)};
 }
 
 std::optional<ProcessCpuTimeResult> QueryCurrentProcessCpuTime() {

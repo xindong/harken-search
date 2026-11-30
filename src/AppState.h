@@ -1698,7 +1698,6 @@ struct AppState {
     bool showPlaylistDialog = false;
     bool showCreateFolderDialog = false;
     bool showSettingsDialog = false;
-    aura::ui::StandaloneWindowState performanceMonitorWindow;
     bool openDawIntegrationSettings = false;
 
     // 子播放列表 dialog state (transient, F-017 v2)

@@ -1,32 +1,29 @@
 #pragma once
 
 // UI-only page selection; independent of audio, database and drawing.
-enum class InfoPage { Metadata = 0, Artwork = 1, Transfer = 2, Playback = 3, Performance = 4 };
+enum class InfoPage { Metadata = 0, Artwork = 1, Transfer = 2, Playback = 3 };
 struct InfoPageNavigation {
-    int visibleMask = 31;
+    int visibleMask = 15;
     int selected = 1;
     // A window shortcut, independent of the selectable content pages.
     bool similarSoundsVisible = true;
     static bool Available(InfoPage page, bool diagnostics) {
         const int index = static_cast<int>(page);
-        #ifndef _WIN32
-        if (page == InfoPage::Performance) return false;
-        #endif
-        return index >= 0 && index < 5 && (diagnostics || page != InfoPage::Transfer);
+        return index >= 0 && index < 4 && (diagnostics || page != InfoPage::Transfer);
     }
     bool IsVisible(InfoPage page, bool diagnostics) const {
         return Available(page, diagnostics) && (visibleMask & (1 << static_cast<int>(page))) != 0;
     }
     int VisibleCount(bool diagnostics) const {
         int count = 0;
-        for (int i = 0; i < 5; ++i) if (IsVisible(static_cast<InfoPage>(i), diagnostics)) ++count;
+        for (int i = 0; i < 4; ++i) if (IsVisible(static_cast<InfoPage>(i), diagnostics)) ++count;
         return count;
     }
     void Normalize(bool diagnostics) {
-        visibleMask &= 31;
+        visibleMask &= 15;
         if (!VisibleCount(diagnostics)) visibleMask |= 2;
         if (!IsVisible(static_cast<InfoPage>(selected), diagnostics)) {
-            for (int i = 0; i < 5; ++i) {
+            for (int i = 0; i < 4; ++i) {
                 if (IsVisible(static_cast<InfoPage>(i), diagnostics)) { selected = i; break; }
             }
         }
