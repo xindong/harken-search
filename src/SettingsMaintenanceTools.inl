@@ -245,7 +245,7 @@
                         s_scanFailureError.clear();
                         if (!scanFailureStore.List(s_scanFailureReports)) s_scanFailureError = scanFailureStore.Error();
                     };
-                    if (aura::ui::ActionButton(L(Set_ScanFailureHistoryOpen), ImVec2(actionW, 28))) {
+                    if (aura::ui::ActionButton(L(Set_ScanFailureHistoryOpen), ImVec2(actionW, actionH))) {
                         refreshScanFailureReports();
                         ImGui::OpenPopup("###ScanFailureHistory");
                     }
@@ -380,12 +380,12 @@
                         ImGui::Spacing();
                         ImGui::Separator();
                         ImGui::Spacing();
-                        if (aura::ui::ActionButton(L(Set_ScanFailureHistoryRefresh), ImVec2(120, 32), aura::ui::ButtonVariant::Quiet)) {
+                        if (aura::ui::ActionButton(L(Set_ScanFailureHistoryRefresh), ImVec2(120, actionH), aura::ui::ButtonVariant::Quiet)) {
                             refreshScanFailureReports();
                         }
                         su::Observe("scan-failures-refresh");
                         ImGui::SameLine(0.0f, 8.0f);
-                        if (aura::ui::ActionButton(L(Close), ImVec2(100, 32), aura::ui::ButtonVariant::PrimarySearch)) {
+                        if (aura::ui::ActionButton(L(Close), ImVec2(100, actionH), aura::ui::ButtonVariant::PrimarySearch)) {
                             ImGui::CloseCurrentPopup();
                         }
                         su::Observe("scan-failures-close");
