@@ -7554,11 +7554,13 @@ static void PollQaCommandFile(AppState& state) {
                     !s_magicEqQaPointer.pending &&
                     (((phase == "hover" || phase == "down") && !s_magicEqQaPointer.held) || ((phase == "up" || phase == "move") && s_magicEqQaPointer.held))) {
                     // Coordinates are client-relative (the capture frame's space).
-                    // Do not queue a mouse-viewport event: forcing the main viewport
-                    // while the pointer drags inside the table stalls ImGui's drags on
-                    // an isolated desktop, and every QA target lives in that viewport.
-                    s_magicEqQaPointer = {true, phase != "hover" && phase != "move", phase == "down" || phase == "move",
-                        x, y, 0};
+                    // A resting pointer still needs its viewport so ImGui resolves
+                    // hover (tooltips); while a button is held the event must not be
+                    // queued, or drags stall on an isolated desktop.
+                    const auto* viewport = ImGui::GetMainViewport();
+                    const bool held = phase == "down" || phase == "move";
+                    s_magicEqQaPointer = {true, phase != "hover" && phase != "move", held, x, y,
+                        held ? 0 : viewport->ID};
                     ok = true;
                 }
             }
@@ -9043,7 +9045,9 @@ static void PollQaCommandFile(AppState& state) {
                 {"scroll_x", qr.listTableScrollX}, {"scroll_max_x", qr.listTableScrollMaxX},
                 {"inner_width", qr.listTableInnerWidth}, {"outer_width", qr.listTableOuterWidth},
                 {"outer_x0", qr.listTableOuterX0}, {"outer_x1", qr.listTableOuterX1},
-                {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme}}
+                {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme},
+                {"heat_tooltip", qr.listHeatTooltip},
+                {"heat_cell", {qr.listHeatCellX0, qr.listHeatCellY0, qr.listHeatCellX1, qr.listHeatCellY1}}}
             ).dump();
         }
 #endif

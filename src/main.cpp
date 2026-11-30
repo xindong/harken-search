@@ -43897,7 +43897,11 @@ void RenderUI(AppState& state) {
         if (showAuditionHeat) fixedColsWidth += auditionHeatWidth;
         float minInnerWidth = fixedColsWidth + 600.0f;  // 至少600px给文件名+波形
         float availWidth = ImGui::GetContentRegionAvail().x;
-        float innerWidth = (std::max)(minInnerWidth, availWidth);
+        // A transient vertical scrollbar animates the available width. Folding that
+        // back into the table's explicit content width re-lays out (and repaints)
+        // the whole list every frame, so only ask for the fixed minimum when the
+        // fixed columns genuinely do not fit; otherwise let the table size itself.
+        float innerWidth = minInnerWidth > availWidth ? minInnerWidth : 0.0f;
         float flexibleColsWidth = (std::max)(600.0f, availWidth - fixedColsWidth);
         float fileNameColW = flexibleColsWidth * (5.2f / (5.2f + 3.2f));
         float waveformColW = flexibleColsWidth - fileNameColW;
@@ -44079,6 +44083,9 @@ void RenderUI(AppState& state) {
             state.qaRegions.listTableInnerWidth = resultsTable->InnerRect.GetWidth();
             state.qaRegions.listTableScrollX = ImGui::GetScrollX();
             state.qaRegions.listTableScrollMaxX = ImGui::GetScrollMaxX();
+            // Cleared once per frame; only the heat cell under the QA pointer
+            // writes its hint, so the readback cannot report a neighbour row.
+            state.qaRegions.listHeatTooltip.clear();
 #endif
             // The scrollable table owns a later regular draw list than the
             // surrounding CenterFileList child. Anchor the frame there so it
@@ -47227,10 +47234,38 @@ void RenderUI(AppState& state) {
                         if (ImGui::TableGetColumnIndex() != auditionHeatColumnIndex) {
                             ImGui::TableSetColumnIndex(auditionHeatColumnIndex);
                         }
-                        const float heatCellWidth = (std::max)(ImGui::GetContentRegionAvail().x, 0.0f);
-                        const float heatCellHeight = ImGui::GetTextLineHeight();
+                        // Never let the cell claim more than its own column: an oversized
+                        // dummy would push the row content width around every frame.
+                        const float heatColumnWidth = resultsTable->Columns[auditionHeatColumnIndex].WidthGiven;
+                        const float heatCellWidth = (std::max)((std::min)(ImGui::GetContentRegionAvail().x,
+                                                                         heatColumnWidth), 0.0f);
+                        // Cover the whole row so hovering anywhere in the cell shows the
+                        // hint, not just the text line.
+                        const float heatCellHeight = (std::max)(
+                            resultsTable->RowPosY2 - resultsTable->RowPosY1, ImGui::GetTextLineHeight());
                         const ImVec2 heatCellMin = ImGui::GetCursorScreenPos();
                         ImGui::Dummy(ImVec2(heatCellWidth, heatCellHeight));
+                        char heatTooltip[96];
+                        snprintf(heatTooltip, sizeof(heatTooltip), L(Main_AuditionHeatTooltipFmt), record.playCount);
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_NoSharedDelay)) {
+                            // Data, not guidance: the count stays readable even when the
+                            // guided-tooltip mode is off.
+                            ImGui::SetTooltip("%s", heatTooltip);
+                        }
+#if ARIS_PREVIEW_ISOLATION
+                        // A resting QA pointer resolves by cell rectangle: prompt
+                        // plumbing (hover/viewport) is not available on the isolated
+                        // desktop, but the text this cell would show is what matters.
+                        const ImVec2 qaMouse = ImGui::GetMousePos();
+                        const bool qaPointerInCell = qaMouse.x >= heatCellMin.x &&
+                            qaMouse.x <= heatCellMin.x + heatCellWidth &&
+                            qaMouse.y >= heatCellMin.y && qaMouse.y <= heatCellMin.y + heatCellHeight;
+                        if (qaPointerInCell) state.qaRegions.listHeatTooltip = heatTooltip;
+                        state.qaRegions.listHeatCellX0 = heatCellMin.x;
+                        state.qaRegions.listHeatCellY0 = heatCellMin.y;
+                        state.qaRegions.listHeatCellX1 = heatCellMin.x + heatCellWidth;
+                        state.qaRegions.listHeatCellY1 = heatCellMin.y + heatCellHeight;
+#endif
                         const auto heatRgb = harken::results::AuditionHeatRgb(record.playCount, kUseLightResultsChrome);
                         const float heatRadius = harken::results::AuditionHeatDotRadius(heatCellWidth, listFontPx);
                         if (heatRgb != 0 && heatRadius > 0.0f) {
