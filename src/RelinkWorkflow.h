@@ -12,7 +12,7 @@ constexpr unsigned kRelinkShutdownJoinTimeoutMs = 10000;
 // workers preserve the existing publication order; render calls return true
 // only when the composition root must refresh search results.
 void EvaluateRelinkForRecord(AppState& state, const AudioRecord& record);
-// Starts the batch scan. The window button and the isolated QA harness share
+// Starts the batch scan. The window button and the isolated QA driver share
 // this entry so both exercise the same code path.
 void StartRelinkToolScan(AppState& state);
 void PumpRelinkWorkflow(AppState& state);

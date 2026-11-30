@@ -332,8 +332,8 @@ bool RenderRelinkBanner(AppState& state) {
     return refreshSearch;
 }
 
-// Starts the batch relink scan for the maintenance panel. The panel button and
-// the isolated QA harness both call this so they drive the same code path.
+// Starts the batch scan. The window button and the isolated QA driver share
+// this entry so both drive the same code path.
 void StartRelinkToolScan(AppState& state) {
         state.relinkTool.scanning = true;
         state.relinkTool.results.clear();
