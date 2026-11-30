@@ -6,6 +6,8 @@
 #include "DefaultAudioPlayerAssociation.h"
 #include "CoverBrowseSurfaceState.h"
 #include "PathUtils.h"  // Canonical folder filtering.
+#include "ScanFailureHistoryCapture.h"
+#include "ScanFailureExport.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
 #endif
@@ -55,6 +57,7 @@
 #include "FileInfoPanel.h"
 #include "Version.h"
 #include "RelinkWorkflow.h"
+#include "DockLayout.h"
 #include "update/HarkenSearchUpdateComposition.h"
 #include "update/HarkenSearchUpdateNoticeUi.h"
 #include "BackfillWorkerPool.h"
@@ -3092,9 +3095,8 @@ static bool BeginFolderScan(
         std::snprintf(state.browserPathBuffer, sizeof(state.browserPathBuffer), "%s", path.c_str());
     }
 
-    if (Platform::FileSystem::IsNetworkPath(path)) {
-        removeMissing = false;
-    }
+    // Read-only (network) libraries keep the caller's removeMissing choice; the scan layer
+    // keeps records whose source cannot be probed and never cleans an unreachable root.
      state.scanRecursive = recursive;
     state.scanUpdateExisting = updateExisting;
     state.scanRemoveMissing = removeMissing;
@@ -3338,6 +3340,12 @@ static bool BeginFolderScan(
             state.scanErrorCount = combined.errors;
             state.scanIngestDurationMs = combined.ingestDurationMs;
             state.addScanErrors(combined.errorMessages, combined.errorMessageCounts, combined.errorCategoryCounts, combined.unreachable);
+            // Same record as the UI completion path; the harness scan must not be a
+            // second, silent way to finish a scan.
+            HarkenSearch::RecordScanFailureHistory(state, combined.total, combined.ingested,
+                combined.skipped, combined.failedFiles, combined.unreachable,
+                combined.fatalFailure, combined.errorMessages, combined.errorMessageCounts,
+                combined.errorCategoryCounts);
             if (precomputeWaveforms && !cancelled) {
                 state.scanWorkflowStage.store(
                     HarkenSearch::ScanWorkflowStage::CachingMiniWaveforms,
@@ -4976,18 +4984,38 @@ static void PollQaCommandFile(AppState& state) {
             if (action == "shortcut_test_background") state.qaAllowBackgroundKeybinding = getBool(raw,"enabled",false);
             if (action == "layout_restore_error") su::SettingsEditor().error=std::string(L(SetUX_SaveFailedAndSomePaletteFilesCouldNotBeRestoredCheckTheSettingsFolder))+" "+L(SetUX_OutputRestoreFailed);
             if (action == "save_preview_frame") { su::previewSaveResult=false;su::savePreviewOnce=true; }
+            if (action == "scan_failures_export") {
+                // QA helper: write one stored report to a path inside the isolation
+                // root with the same serializer the export button uses, so a
+                // capture script can read the real CSV without the native dialog.
+                const std::string reportId = getStr(raw, "id");
+                const std::string target = getStr(raw, "path");
+                HarkenSearch::ScanFailureReport report;
+                std::string error;
+                HarkenSearch::ScanFailureHistoryStore store(
+                    HarkenSearch::DefaultScanFailureHistoryDirectory(Platform::GetAppDataDir()));
+                bool ok = !reportId.empty() && !target.empty() &&
+                    Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(target) &&
+                    store.Load(reportId, report) &&
+                    HarkenSearch::ExportScanFailureReportCsv(report, target, &error);
+                if (!ok && error.empty()) error = "report or path rejected";
+                result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
+            }
             if (action == "key") {
                 const auto name=getStr(raw,"key");
                 const bool down=getBool(raw,"down",false);
-                const ImGuiKey key=name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:ImGuiKey_None;
+                const ImGuiKey key=name=="Shift"?ImGuiMod_Shift:name=="Space"?ImGuiKey_Space:name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:ImGuiKey_None;
                 if(key!=ImGuiKey_None) ImGui::GetIO().AddKeyEvent(key,down);
             }
             if (action == "scroll") {
-                // QA helper: jump the settings body to a scroll offset so the
-                // capture script can reach controls below the fold.
+                // QA helper: jump a settings scroll surface to an offset so the
+                // capture script can reach controls below the fold. The tool body
+                // is named explicitly; otherwise only the settings page scrolls.
                 const float target=(float)getInt(raw,"y",0);
+                const std::string scrollWindow=getStr(raw,"window");
+                const std::string needle=scrollWindow.empty()?"SettingsBody":scrollWindow;
                 for(auto* window:ImGui::GetCurrentContext()->Windows)
-                    if(window->WasActive && std::string(window->Name).find("SettingsBody")!=std::string::npos)
+                    if(window->WasActive && std::string(window->Name).find(needle)!=std::string::npos)
                         window->Scroll.y=target;
             }
             if (action == "resize") {
@@ -4996,6 +5024,18 @@ static void PollQaCommandFile(AppState& state) {
             if (action == "page") {
                 const auto page=getStr(raw,"page");
                 if(page=="daw") { su::SettingsEditor().page=su::Page::DawIntegration; su::SettingsEditor().scrollToTop=true; }
+                else if(page=="library") { su::SettingsEditor().page=su::Page::Library; su::SettingsEditor().scrollToTop=true; }
+            }
+            if (action == "tool") {
+                // QA helper: open a settings tool dialog without pointer input so a
+                // capture can size the dialog for the current viewport.
+                const auto tool=getStr(raw,"tool");
+                if(!tool.empty()) { su::SettingsEditor().action=tool; su::SettingsEditor().open=true; }
+            }
+            if (action == "tool_scroll") {
+                for (auto* window : ImGui::GetCurrentContext()->Windows)
+                    if (window->WasActive && std::string(window->Name).find("SettingsToolBody") != std::string::npos)
+                        window->Scroll.y = (float)getInt(raw, "y", 100000);
             }
             if (action == "daw_reaper_config") su::SettingsEditor().reaperConfigOpen=getBool(raw,"open",true);
             if (action == "daw_reaper_diagnostics") su::SettingsEditor().reaperDiagnosticsOpen=getBool(raw,"open",true);
@@ -5910,6 +5950,32 @@ static void PollQaCommandFile(AppState& state) {
                 state.batchRuleEditMessage.clear();
                 state.batchRuleEditFailed = false;
                 result = previewJson("clear", false);
+            } else if (action == "queue_probe") {
+                const ImGuiContext& ui = *ImGui::GetCurrentContext();
+                ImGuiWindow* focusedWindow = ui.NavWindow;
+                std::string focused;
+                if (focusedWindow && std::string_view(focusedWindow->Name).find("##BatchEditRules") != std::string_view::npos) {
+                    for (const char* control : {"##RuleEditSearch", "##RuleEditReplace",
+                            "##BatchQueueUp", "##BatchQueueDown", "##BatchQueueRemove"}) {
+                        if (focusedWindow->GetID(control) == ui.NavId) focused = control;
+                    }
+                }
+                nlohmann::json ruleValues = nlohmann::json::array();
+                for (const auto& rule : state.batchRuleEditRules) ruleValues.push_back(rule.value);
+                nlohmann::json windows = nlohmann::json::array();
+                for (const ImGuiWindow* window : ui.Windows) {
+                    if (!window->WasActive || std::string_view(window->Name).find("Floating-mod-batch-edit") == std::string_view::npos) continue;
+                    windows.push_back({{"name", window->Name}, {"scroll", window->Scroll.y},
+                        {"scroll_max", window->ScrollMax.y}, {"bounds", {window->Pos.x, window->Pos.y,
+                            window->Size.x, window->Size.y}}});
+                }
+                result = nlohmann::json({{"ok", true}, {"focus", focused}, {"rules", ruleValues},
+                    {"selected", state.batchRuleEditSelectedIndex}, {"scale", state.settings.uiScalePercent},
+                    {"windows", windows}}).dump();
+            } else if (action == "wheel" && MagicEqQaIsolationReady()) {
+                const float delta = static_cast<float>(std::clamp(getDouble(raw, "delta", -3.0), -8.0, 8.0));
+                ImGui::GetIO().AddMouseWheelEvent(0.0f, delta);
+                result = R"({"ok":true})";
             } else {
                 result = previewJson("state", false);
             }
@@ -8146,6 +8212,86 @@ static void PollQaCommandFile(AppState& state) {
                  "\"cancel_requested\":" + std::string(state.coverRebuildCancel ? "true" : "false") +
                  "}";
 
+    } else if (cmd == "relink_qa") {
+#if ARIS_PREVIEW_ISOLATION
+        // Isolated QA driver for the batch relink panel: opens the same panel
+        // the user sees, sets an extra search folder, starts the real scan and
+        // reports the live progress the panel is drawing this frame.
+        if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire)) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else {
+            namespace su = harken::settings;
+            const std::string action = getStr(raw, "action");
+            if (action == "open") {
+                // Same two flags the Tools menu item sets.
+                state.showRelinkDialog = true;
+                state.panelRelink.visible = true;
+            } else if (action == "dock") {
+                // Move the module through the same dock-layout calls a title-bar
+                // drop uses: detach, then let the visibility sync re-insert it.
+                extern aura::ui::dock::DockLayout g_dockLayout;
+                const std::string side = getStr(raw, "side");
+                if (g_dockLayout.Find("mod-relink")) g_dockLayout.Detach("mod-relink");
+                g_dockLayout.RemoveFloat("mod-relink");
+                state.panelRelink.floating = side == "float";
+                if (side == "left") state.panelRelink.dockSide = DockSide::Left;
+                if (side == "right") state.panelRelink.dockSide = DockSide::Right;
+                if (side == "bottom") state.panelRelink.dockSide = DockSide::Bottom;
+                state.panelRelink.visible = true;
+                state.showRelinkDialog = true;
+            } else if (action == "root") {
+                state.relinkTool.searchRoot = getStr(raw, "path");
+            } else if (action == "start") {
+                aura::ui::StartRelinkToolScan(state);
+            }
+            const auto& progress = state.relinkToolProgress;
+            int canLink = 0, needChoice = 0, notFound = 0;
+            for (const auto& entry : state.relinkTool.results) {
+                if (entry.second.size() == 1) ++canLink;
+                else if (entry.second.size() > 1) ++needChoice;
+                else ++notFound;
+            }
+            const auto stage = progress.Stage();
+            const char* stageName = stage == Database::RelinkSearchStage::CollectingMissing ? "collecting"
+                : stage == Database::RelinkSearchStage::Indexing ? "indexing"
+                : stage == Database::RelinkSearchStage::ScanningRoots ? "scanning"
+                : "idle";
+            const char* statusName = "not_started";
+            switch (state.relinkTool.searchReport.status) {
+                case Database::RelinkSearchStatus::Searching: statusName = "searching"; break;
+                case Database::RelinkSearchStatus::Completed: statusName = "completed"; break;
+                case Database::RelinkSearchStatus::Cancelled: statusName = "cancelled"; break;
+                case Database::RelinkSearchStatus::PartialFailure: statusName = "partial_failure"; break;
+                case Database::RelinkSearchStatus::Failed: statusName = "failed"; break;
+                case Database::RelinkSearchStatus::NotStarted: break;
+            }
+            result = nlohmann::json({
+                {"ok", true},
+                {"frame", ImGui::GetFrameCount()},
+                {"stage", stageName},
+                {"status", statusName},
+                {"root_index", progress.rootIndex.load(std::memory_order_acquire)},
+                {"root_total", progress.rootTotal.load(std::memory_order_acquire)},
+                {"current_root", progress.CurrentRoot()},
+                {"missing_records", progress.missingRecords.load(std::memory_order_acquire)},
+                {"scanned", progress.scannedEntries.load(std::memory_order_acquire)},
+                {"matched", progress.matchedCandidates.load(std::memory_order_acquire)},
+                {"failed_roots", state.relinkTool.searchReport.failedRoots.size()},
+                {"can_link", canLink},
+                {"need_choice", needChoice},
+                {"not_found", notFound},
+                {"update_failures", state.relinkTool.updateFailures.size()},
+                // IsPopupOpen would need a live window ID stack; the editor flag
+                // and the panel's own frame stamp are the same truth.
+                {"window_visible", state.panelRelink.visible},
+                {"window_floating", state.panelRelink.floating},
+                {"window_side", (int)state.panelRelink.dockSide},
+                {"panel_frame", aura::ui::RelinkToolRenderedFrame()}
+            }).dump();
+        }
+#else
+        result = R"({"ok":false,"error":"preview_isolation_disabled"})";
+#endif
     } else if (!HarkenSearch::BetaFeatureFlags::kExposeWwiseTransfer &&
                cmd.rfind("wwise_", 0) == 0) {
         DIAG_ACTION_FMT("Wwise", "DisabledForBeta:cmd=%s", cmd.c_str());

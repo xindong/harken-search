@@ -71,6 +71,10 @@
 #include "sqlite3.h"
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
+#include "ScanFailureDetailUi.h"
+#include "ScanFailureExport.h"
+#include "ScanFailureHistory.h"
+#include "ScanFailureHistoryCapture.h"
 #include "PathUtils.h"  // Canonical folder filters and scroll targets.
 #include "FolderTreeContextActions.h"
 #include "SearchQuery.h"
@@ -146,6 +150,7 @@
 #include "platform/settings_import_dialog.h"
 #include "platform/cover_image_import_dialog.h"
 #include "platform/region_wav_export_dialog.h"
+#include "platform/scan_failure_export_dialog.h"
 #include "platform/thesaurus_json_dialog.h"
 #include "platform/harken_user_data_layout.h"
 #include "Localization.h"
@@ -11289,6 +11294,7 @@ void RefreshSearchResults(AppState& state, bool resetPagination) {
     RefreshSearchResultsWithRowLimit(state, resetPagination, AppState::PAGE_SIZE);
 }
 
+
 void PumpScanCoverResultsRefresh(AppState& state, bool coverBackfillUpdated) {
     auto& refresh = state.scanCoverResultsRefresh;
     if (refresh.scanGeneration == 0) return;
@@ -14471,13 +14477,43 @@ static bool BatchQueueIconButton(const char* id, const char* glyph, const char* 
     // uses, so the button and its glyph grow with DPI / interface scale instead of
     // staying a 20px target at 150%.
     const float side = aris::design::kControlHeightSm * aura::ui::dpi::UiScale();
+    ImGuiContext& navigation = *ImGui::GetCurrentContext();
+    ImGuiIO& io = navigation.IO;
+    const ImGuiConfigFlags savedConfig = io.ConfigFlags;
+    const bool nativeKeyboardNavigation = (savedConfig & ImGuiConfigFlags_NavEnableKeyboard) != 0;
+    const bool queueTabbing = !nativeKeyboardNavigation &&
+        navigation.NavMoveScoringItems && (navigation.NavMoveFlags & ImGuiNavMoveFlags_IsTabbing) &&
+        navigation.NavWindow == ImGui::GetCurrentWindow();
+    const ImGuiID buttonId = ImGui::GetID(id);
+    if (queueTabbing && navigation.NavId == buttonId) {
+        if (navigation.NavTabbingDir >= 0) {
+            navigation.NavTabbingDir = 1;
+            if (!enabled) navigation.NavTabbingCounter = 1;
+        } else if (!enabled && navigation.NavMoveResultLocal.ID != 0) {
+            navigation.NavMoveScoringItems = false;
+        }
+    }
+
     bool clicked = false;
     if (!enabled) ImGui::BeginDisabled();
     {
         ActionButtonStyle::Scope scope(palette);
+        if (queueTabbing) io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         clicked = ImGui::Button(id, ImVec2(side, side));
+        io.ConfigFlags = savedConfig;
     }
-    DrawFocusRing();
+    if (enabled || nativeKeyboardNavigation) DrawFocusRing();
+    if (enabled && !clicked && !nativeKeyboardNavigation && focus::IsKeyboardInputActive() &&
+        ImGui::IsItemFocused() && ImGui::IsWindowFocused() && !ImGui::IsAnyItemActive() &&
+        navigation.NavJustMovedToId != buttonId && !io.KeyMods) {
+        for (const ImGuiKey key : {ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space}) {
+            if (ImGui::IsKeyPressed(key, ImGuiInputFlags_None, ImGuiKeyOwner_NoOwner)) {
+                ImGui::SetKeyOwner(key, buttonId, ImGuiInputFlags_LockUntilRelease);
+                clicked = true;
+                break;
+            }
+        }
+    }
     const ImVec2 min = ImGui::GetItemRectMin();
     const ImVec2 max = ImGui::GetItemRectMax();
     DrawInkCenteredGlyph(ImGui::GetWindowDrawList(), glyph, min, max,
@@ -22945,61 +22981,9 @@ static int PushWaveformShellStyle(const ThemeColorScheme& tcs) {
     return 7;
 }
 
-static void DrawUnifiedProgressBar(float fraction, const ImVec2& sizeArg,
-                                   const char* overlayText = nullptr, bool splitTextContrast = false) {
-    auto mixColor = [](const ImVec4& a, const ImVec4& b, float t) -> ImVec4 {
-        return ImVec4(
-            a.x + (b.x - a.x) * t,
-            a.y + (b.y - a.y) * t,
-            a.z + (b.z - a.z) * t,
-            a.w + (b.w - a.w) * t);
-    };
-    auto withAlpha = [](const ImVec4& c, float alpha) -> ImVec4 {
-        return ImVec4(c.x, c.y, c.z, alpha);
-    };
-    fraction = std::clamp(fraction, 0.0f, 1.0f);
-    float barW = sizeArg.x > 0 ? sizeArg.x : ImGui::GetContentRegionAvail().x;
-    float barH = sizeArg.y > 0 ? sizeArg.y : 10.0f;
-    ImVec2 pos = ImGui::GetCursorScreenPos();
-    ImVec2 size(barW, barH);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const auto& tcs = ThemeColors::current();
-    const float rounding = 2.0f;
-    ImU32 colTrack = ImGui::GetColorU32(ImGuiCol_FrameBg);
-    ImU32 colFill = ImGui::GetColorU32(withAlpha(tcs.controlAccent, 1.0f));
-    ImU32 colBorder = ImGui::GetColorU32(ImGuiCol_Border, 0.5f);
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), colTrack, rounding);
-    if (fraction > 0.001f) {
-        float fillW = size.x * fraction;
-        dl->AddRectFilled(pos, ImVec2(pos.x + fillW, pos.y + size.y), colFill, rounding);
-    }
-    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), colBorder, rounding);
-    if (overlayText && overlayText[0]) {
-        ImVec2 textSize = ImGui::CalcTextSize(overlayText);
-        ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
-        if (splitTextContrast) {
-            const float fillEnd = pos.x + size.x * fraction;
-            const ImVec4 fillInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.controlAccent, 4.5);
-            const ImVec4 trackInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.frameBgBase, 4.5);
-            dl->PushClipRect(pos, ImVec2(fillEnd, pos.y + size.y), true);
-            dl->AddText(textPos, ImGui::GetColorU32(fillInk), overlayText);
-            dl->PopClipRect();
-            dl->PushClipRect(ImVec2(fillEnd, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), true);
-            dl->AddText(textPos, ImGui::GetColorU32(trackInk), overlayText);
-            dl->PopClipRect();
-        } else {
-        const ImVec4 textCol = fraction >= 0.55f
-            ? withAlpha(mixColor(tcs.mainWindowBG, tcs.interfaceText, 0.24f), 1.0f)
-            : withAlpha(tcs.interfaceText, 1.0f);
-        const ImVec4 shadowCol = fraction >= 0.55f
-            ? withAlpha(mixColor(tcs.mainWindowBG, tcs.chromeBorder, 0.56f), 0.26f)
-            : withAlpha(mixColor(tcs.mainWindowBG, tcs.chromeBorder, 0.60f), 0.74f);
-        dl->AddText(ImVec2(textPos.x + 1, textPos.y + 1), ImGui::GetColorU32(shadowCol), overlayText);
-        dl->AddText(textPos, ImGui::GetColorU32(textCol), overlayText);
-        }
-    }
-    ImGui::Dummy(size);
-}
+// The unified progress bar lives in the shared widget layer so tool windows
+// outside this translation unit can use the same component.
+using aura::ui::DrawUnifiedProgressBar;
 
 // Sync legacy globals FROM ThemeColorScheme (read-only mirror).
 // Legacy vars are kept for backward compat; ThemeColorScheme is the sole source of truth.
@@ -28603,6 +28587,7 @@ std::string SetupDockGestureFixtureForQa(AppState& state, std::string_view resiz
             {"mod-workflow", &state.panelWorkflow, &state.showWorkflowDialog},
             {"mod-transfer", &state.panelTransfer, &state.showTransferDialog},
             {"mod-batch-edit", &state.panelBatchEdit, nullptr},
+            {"mod-relink", &state.panelRelink, &state.showRelinkDialog},
         };
         const FixturePanel* target = nullptr;
         for (const auto& entry : modules) {
@@ -28791,7 +28776,8 @@ static void MirrorDockRootExtent(AppState& state, aura::ui::dock::DockSide root,
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries)
             if (aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(root), entry.id))
                 entry.panel->dockedHeight = rect.height;
@@ -34537,7 +34523,6 @@ void RenderUI(AppState& state) {
             ImGui::TextWrapped("%s", modeSummary.c_str());
             const bool pendingHasNetwork = std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
                 [](const std::string& path) { return Platform::FileSystem::IsNetworkPath(path); });
-            if (pendingHasNetwork) state.scanRemoveMissing = false;
             if (state.scanRemoveMissing) ImGui::TextWrapped("%s", L(ScanUi_RemoveReminder));
             if (state.scanBuildSimilarityIndexAfterScan) ImGui::TextDisabled("%s", L(ScanUi_SimilarEnabled));
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
@@ -34561,10 +34546,15 @@ void RenderUI(AppState& state) {
                         state.scanWorkerThreads = std::clamp(state.scanWorkerThreads, 1, 64);
                 }
                 ImGui::Spacing();
-                ImGui::BeginDisabled(pendingHasNetwork);
+                // Read-only (network) libraries may clear their own Harken index: the scan
+                // layer keeps every record whose source cannot be probed, so nothing on the
+                // share is touched and an unreachable or denied root cleans nothing.
                 ImGui::Checkbox(L(ScanUi_RemoveInvalid), &state.scanRemoveMissing);
-                ImGui::EndDisabled();
-                if (pendingHasNetwork && HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
+                ThemeInspector::RegisterLastItem("scan.option.removeMissing");
+                if (pendingHasNetwork) {
+                    if (HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
+                    ImGui::TextWrapped("%s", L(ScanUi_ReadonlyCleanMissingHint));
+                }
                 ImGui::Checkbox(L(Main_BuildSimilarIndexCheck), &state.scanBuildSimilarityIndexAfterScan);
                 if (ScanFoldersHaveNetworkAndMappedDrive(state.pendingScanFolders)) ImGui::TextWrapped("%s", L(Scan_NetworkDualPathWarn));
                 ImGui::TreePop();
@@ -34608,14 +34598,11 @@ void RenderUI(AppState& state) {
                 std::shared_ptr<std::atomic<bool>> scanCancelToken = state.getActiveScanCancelToken();
                 bool recursive = state.scanRecursive;
                 bool updateExisting = lightweightInsert ? false : state.scanUpdateExisting;
+                // removeMissing keeps the user's choice for read-only libraries too. The
+                // safety gate lives in Database::scanDirectoryEx: an unreachable or denied
+                // root never reaches cleanup, and only per-file Missing is removed.
                 bool removeMissing = lightweightInsert ? false : state.scanRemoveMissing;
                 int workerThreads = state.scanWorkerThreads;
-                for (const auto& folder : foldersToScan) {
-                    if (Platform::FileSystem::IsNetworkPath(folder)) {
-                        removeMissing = false;
-                        break;
-                    }
-                }
                 DIAG_SYSTEM_FMT("Scan", "ScanStart: %zu folders", foldersToScan.size());
                 // The scan strategy controls waveform precompute. Fast mode defers it
                 // while visible-row and current-file lanes continue loading on demand.
@@ -34929,6 +34916,13 @@ void RenderUI(AppState& state) {
                         state.scanIngestedCount = combined.ingested;
                         state.scanIngestDurationMs = combined.ingestDurationMs;
                         state.addScanErrors(combined.errorMessages, combined.errorMessageCounts, combined.errorCategoryCounts, combined.unreachable);
+                        // The result popup was the only place showing these failures.
+                        // Keep them on this computer so the same list is still readable
+                        // from settings after a restart or another library switch.
+                        HarkenSearch::RecordScanFailureHistory(state, combined.total, combined.ingested,
+                            combined.skipped, combined.failedFiles, combined.unreachable,
+                            combined.fatalFailure, combined.errorMessages, combined.errorMessageCounts,
+                            combined.errorCategoryCounts);
                         DIAG_SYSTEM_FMT("Scan",
                                         "ScanIndexComplete: total=%d added=%d updated=%d skipped=%d removed=%d errors=%d ingested=%d ingestMs=%lld cancelled=%d",
                                         combined.total,
@@ -35628,7 +35622,17 @@ void RenderUI(AppState& state) {
                             ImGui::TextWrapped("%s", L(Scan_NetworkLibraryUnreachable));
                             const auto context = error.substr(networkKey + std::strlen("Scan_NetworkLibraryUnreachable"));
                             if (!context.empty()) ImGui::TextWrapped("%s", context.c_str());
-                        } else ImGui::TextWrapped("%s", error.c_str());
+                        } else {
+                            const auto detail = HarkenSearch::DescribeScanFailure(error);
+                            if (HarkenSearch::ScanFailureHasExplanation(detail)) {
+                                ImGui::TextWrapped("%s", detail.reason.c_str());
+                                if (!detail.advice.empty()) ImGui::TextWrapped("%s", detail.advice.c_str());
+                                if (!detail.path.empty())
+                                    ImGui::TextWrapped("%s%s", L(Main_PathLabelSpace), detail.path.c_str());
+                            } else {
+                                ImGui::TextWrapped("%s", detail.raw.c_str());
+                            }
+                        }
                         ImGui::TreePop();
                     }
                     ImGui::PopID();
@@ -38777,6 +38781,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-workflow") return &state.panelWorkflow;
         if (id == "mod-transfer") return &state.panelTransfer;
         if (id == "mod-batch-edit") return &state.panelBatchEdit;
+        if (id == "mod-relink") return &state.panelRelink;
         return nullptr;
     };
     const auto tabAvailable = [&](std::string_view id) {
@@ -38888,6 +38893,7 @@ void RenderUI(AppState& state) {
     state.showTagBrowser = state.panelTagBrowser.visible;
     state.showWorkflowDialog = state.panelWorkflow.visible;
     state.showTransferDialog = state.panelTransfer.visible;
+    state.showRelinkDialog = state.panelRelink.visible;
     syncDockModuleVisibility("mod-ucs-browser", state.panelUCSBrowser.visible,
         state.panelUCSBrowser.floating, PanelSideToDockSide(state.panelUCSBrowser.dockSide), 0.24f);
     syncDockModuleVisibility("mod-tag-browser", state.panelTagBrowser.visible,
@@ -38898,6 +38904,8 @@ void RenderUI(AppState& state) {
         state.panelTransfer.floating, PanelSideToDockSide(state.panelTransfer.dockSide), 0.28f);
     syncDockModuleVisibility("mod-batch-edit", state.panelBatchEdit.visible,
         state.panelBatchEdit.floating, PanelSideToDockSide(state.panelBatchEdit.dockSide), 0.40f);
+    syncDockModuleVisibility("mod-relink", state.panelRelink.visible,
+        state.panelRelink.floating, PanelSideToDockSide(state.panelRelink.dockSide), 0.28f);
 
     const auto moduleDockedInRegion = [&](const char* moduleId, aura::ui::dock::DockSide region) {
         return aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(region), moduleId);
@@ -38926,7 +38934,8 @@ void RenderUI(AppState& state) {
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries)
             if (moduleDockedInRegion(entry.id, side)) return &entry.panel->dockedHeight;
         return nullptr;
@@ -40495,7 +40504,8 @@ void RenderUI(AppState& state) {
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries) {
             if (!moduleDockedInRegion(entry.id, side)) continue;
             auto& panel = *entry.panel;
@@ -40594,7 +40604,8 @@ void RenderUI(AppState& state) {
     const auto usesDockToolPalette = [](std::string_view module) {
         return module == "info" || module == "similar-sounds" || module == "mod-ucs-browser" ||
                module == "mod-tag-browser" || module == "mod-workflow" ||
-               module == "mod-transfer" || module == "mod-batch-edit";
+               module == "mod-transfer" || module == "mod-batch-edit" ||
+               module == "mod-relink";
     };
     struct DockToolPalette {
         ImVec4 body;
@@ -41159,6 +41170,10 @@ void RenderUI(AppState& state) {
             renderGroupedUtility(state.panelTransfer, state.showTransferDialog, RenderTransferDialogContent);
         } else if (module == "mod-batch-edit") {
             DrawBatchEditPanel(state);
+        } else if (module == "mod-relink") {
+            if (aura::ui::RenderRelinkContent(state)) {
+                RefreshSearchResults(state, true);
+            }
         }
     };
     const auto drawSimilarBodyPerimeter = [&](ImVec2 pos, ImVec2 size) {
@@ -41371,6 +41386,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-tag-browser") return L(ModuleUI_TagSystemTitle);
         if (id == "mod-workflow") return L(ModuleUI_WorkflowTitle);
         if (id == "mod-batch-edit") return L(Dlg_BatchOp);
+        if (id == "mod-relink") return L(Relink_Title);
         return L(ModuleUI_TransferTitle);
     };
     auto detachDockTab = [&](std::string_view id, bool dragging) {
@@ -52718,6 +52734,8 @@ void RenderUI(AppState& state) {
             return PanelSideToDockSide(state.panelTransfer.dockSide);
         if (std::strcmp(moduleId, "mod-batch-edit") == 0)
             return PanelSideToDockSide(state.panelBatchEdit.dockSide);
+        if (std::strcmp(moduleId, "mod-relink") == 0)
+            return PanelSideToDockSide(state.panelRelink.dockSide);
         return DockSide::Left;
     };
 
@@ -52736,6 +52754,7 @@ void RenderUI(AppState& state) {
         if (std::strcmp(moduleId, "mod-workflow") == 0) return extent(state.panelWorkflow);
         if (std::strcmp(moduleId, "mod-transfer") == 0) return extent(state.panelTransfer);
         if (std::strcmp(moduleId, "mod-batch-edit") == 0) return extent(state.panelBatchEdit);
+        if (std::strcmp(moduleId, "mod-relink") == 0) return extent(state.panelRelink);
         return 0.0f;
     };
 
@@ -53174,6 +53193,9 @@ void RenderUI(AppState& state) {
     renderFunctionFloatingWindow("mod-workflow", state.panelWorkflow,
         &state.showWorkflowDialog, L(ModuleUI_WorkflowTitle),
         "##FloatWorkflowMenu", 560.0f, 360.0f);
+    renderFunctionFloatingWindow("mod-relink", state.panelRelink,
+        &state.showRelinkDialog, L(Relink_Title),
+        "##FloatRelinkMenu", 560.0f, 420.0f);
     renderFunctionFloatingWindow("mod-transfer", state.panelTransfer,
         &state.showTransferDialog, L(ModuleUI_TransferTitle),
         "##FloatTransferMenu", 480.0f, 360.0f);
@@ -53627,6 +53649,9 @@ void RenderUI(AppState& state) {
         renderFunctionDockedModule(leaf, "mod-batch-edit", state.panelBatchEdit,
             &state.panelBatchEdit.visible, L(Dlg_BatchOp),
             "##DockedBatchEdit", "##DockedBatchEditMenu");
+        renderFunctionDockedModule(leaf, "mod-relink", state.panelRelink,
+            &state.showRelinkDialog, L(Relink_Title),
+            "##DockedRelink", "##DockedRelinkMenu");
     }
 
     {

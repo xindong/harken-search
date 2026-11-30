@@ -2389,7 +2389,8 @@ struct AppState {
     Database::RelinkSearchResult pendingRelinkToolSearchReport;
     uint64_t                 pendingRelinkToolGeneration = 0;
     std::atomic<uint64_t>    relinkToolSearchGeneration{0};
-    std::atomic<uint64_t>    relinkToolSearchScannedEntries{0};
+    // 工具面板的实时扫描进度：阶段、目录序号/总数、已扫描项、已匹配条数。
+    Database::RelinkSearchProgress relinkToolProgress;
     std::thread              relinkToolSearchThread;
     std::atomic<bool> relinkToolSearchDone{false};
     std::atomic<bool> relinkBannerSearchCancel{false};
@@ -2932,6 +2933,16 @@ struct AppState {
         panel.floatH = 700.0f;
         return panel;
     }();
+    PanelState panelRelink = [] {
+        PanelState panel;
+        panel.visible = false;
+        panel.dockSide = DockSide::Right;
+        panel.dockedWidth = 560.0f;
+        panel.floatW = 760.0f;
+        panel.floatH = 620.0f;
+        return panel;
+    }();
+    bool showRelinkDialog = false;
     std::vector<ModulePanelInstanceState> modulePanels;
     ModulePanelLayoutState modulePanelLayout;
     
