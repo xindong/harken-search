@@ -118,7 +118,7 @@ bool PreviewIsolationAllowsDataPathUtf8(const std::string& pathUtf8) {
 
 void ApplyPreviewIsolationProcessEnvironment() {
     // The isolation environment variables (LOCALAPPDATA/APPDATA/TEMP) are the
-    // Windows harness contract. macOS is isolated with HOME and TMPDIR by the
+    // Windows test-host contract. macOS is isolated with HOME and TMPDIR by the
     // caller, so there is nothing to rewrite here and nothing is pretended.
 }
 
