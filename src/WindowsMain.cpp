@@ -57,6 +57,7 @@
 #include "FileInfoPanel.h"
 #include "Version.h"
 #include "RelinkWorkflow.h"
+#include "DockLayout.h"
 #include "update/HarkenSearchUpdateComposition.h"
 #include "update/HarkenSearchUpdateNoticeUi.h"
 #include "BackfillWorkerPool.h"
@@ -5031,6 +5032,11 @@ static void PollQaCommandFile(AppState& state) {
                 const auto tool=getStr(raw,"tool");
                 if(!tool.empty()) { su::SettingsEditor().action=tool; su::SettingsEditor().open=true; }
             }
+            if (action == "tool_scroll") {
+                for (auto* window : ImGui::GetCurrentContext()->Windows)
+                    if (window->WasActive && std::string(window->Name).find("SettingsToolBody") != std::string::npos)
+                        window->Scroll.y = (float)getInt(raw, "y", 100000);
+            }
             if (action == "daw_reaper_config") su::SettingsEditor().reaperConfigOpen=getBool(raw,"open",true);
             if (action == "daw_reaper_diagnostics") su::SettingsEditor().reaperDiagnosticsOpen=getBool(raw,"open",true);
             const auto& observation=su::observation;
@@ -8204,6 +8210,86 @@ static void PollQaCommandFile(AppState& state) {
                  "\"cancel_requested\":" + std::string(state.coverRebuildCancel ? "true" : "false") +
                  "}";
 
+    } else if (cmd == "relink_qa") {
+#if ARIS_PREVIEW_ISOLATION
+        // Isolated QA driver for the batch relink panel: opens the same panel
+        // the user sees, sets an extra search folder, starts the real scan and
+        // reports the live progress the panel is drawing this frame.
+        if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire)) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else {
+            namespace su = harken::settings;
+            const std::string action = getStr(raw, "action");
+            if (action == "open") {
+                // Same two flags the Tools menu item sets.
+                state.showRelinkDialog = true;
+                state.panelRelink.visible = true;
+            } else if (action == "dock") {
+                // Move the module through the same dock-layout calls a title-bar
+                // drop uses: detach, then let the visibility sync re-insert it.
+                extern aura::ui::dock::DockLayout g_dockLayout;
+                const std::string side = getStr(raw, "side");
+                if (g_dockLayout.Find("mod-relink")) g_dockLayout.Detach("mod-relink");
+                g_dockLayout.RemoveFloat("mod-relink");
+                state.panelRelink.floating = side == "float";
+                if (side == "left") state.panelRelink.dockSide = DockSide::Left;
+                if (side == "right") state.panelRelink.dockSide = DockSide::Right;
+                if (side == "bottom") state.panelRelink.dockSide = DockSide::Bottom;
+                state.panelRelink.visible = true;
+                state.showRelinkDialog = true;
+            } else if (action == "root") {
+                state.relinkTool.searchRoot = getStr(raw, "path");
+            } else if (action == "start") {
+                aura::ui::StartRelinkToolScan(state);
+            }
+            const auto& progress = state.relinkToolProgress;
+            int canLink = 0, needChoice = 0, notFound = 0;
+            for (const auto& entry : state.relinkTool.results) {
+                if (entry.second.size() == 1) ++canLink;
+                else if (entry.second.size() > 1) ++needChoice;
+                else ++notFound;
+            }
+            const auto stage = progress.Stage();
+            const char* stageName = stage == Database::RelinkSearchStage::CollectingMissing ? "collecting"
+                : stage == Database::RelinkSearchStage::Indexing ? "indexing"
+                : stage == Database::RelinkSearchStage::ScanningRoots ? "scanning"
+                : "idle";
+            const char* statusName = "not_started";
+            switch (state.relinkTool.searchReport.status) {
+                case Database::RelinkSearchStatus::Searching: statusName = "searching"; break;
+                case Database::RelinkSearchStatus::Completed: statusName = "completed"; break;
+                case Database::RelinkSearchStatus::Cancelled: statusName = "cancelled"; break;
+                case Database::RelinkSearchStatus::PartialFailure: statusName = "partial_failure"; break;
+                case Database::RelinkSearchStatus::Failed: statusName = "failed"; break;
+                case Database::RelinkSearchStatus::NotStarted: break;
+            }
+            result = nlohmann::json({
+                {"ok", true},
+                {"frame", ImGui::GetFrameCount()},
+                {"stage", stageName},
+                {"status", statusName},
+                {"root_index", progress.rootIndex.load(std::memory_order_acquire)},
+                {"root_total", progress.rootTotal.load(std::memory_order_acquire)},
+                {"current_root", progress.CurrentRoot()},
+                {"missing_records", progress.missingRecords.load(std::memory_order_acquire)},
+                {"scanned", progress.scannedEntries.load(std::memory_order_acquire)},
+                {"matched", progress.matchedCandidates.load(std::memory_order_acquire)},
+                {"failed_roots", state.relinkTool.searchReport.failedRoots.size()},
+                {"can_link", canLink},
+                {"need_choice", needChoice},
+                {"not_found", notFound},
+                {"update_failures", state.relinkTool.updateFailures.size()},
+                // IsPopupOpen would need a live window ID stack; the editor flag
+                // and the panel's own frame stamp are the same truth.
+                {"window_visible", state.panelRelink.visible},
+                {"window_floating", state.panelRelink.floating},
+                {"window_side", (int)state.panelRelink.dockSide},
+                {"panel_frame", aura::ui::RelinkToolRenderedFrame()}
+            }).dump();
+        }
+#else
+        result = R"({"ok":false,"error":"preview_isolation_disabled"})";
+#endif
     } else if (!HarkenSearch::BetaFeatureFlags::kExposeWwiseTransfer &&
                cmd.rfind("wwise_", 0) == 0) {
         DIAG_ACTION_FMT("Wwise", "DisabledForBeta:cmd=%s", cmd.c_str());

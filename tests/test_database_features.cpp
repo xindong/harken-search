@@ -5094,8 +5094,9 @@ static int testRelinkSearchReportsStatusReasonAndProgress() {
 
     std::atomic<bool> cancel{false};
     std::atomic<uint64_t> scannedEntries{0};
+    Database::RelinkSearchProgress progress;
     const auto matched = db.findRelinkCandidatesDetailed(
-        {searchRoot.string()}, &cancel, &scannedEntries);
+        {searchRoot.string()}, &cancel, &scannedEntries, &progress);
     const bool exactMatch = inserted &&
         matched.status == Database::RelinkSearchStatus::Completed &&
         matched.candidates.size() == 1 &&
@@ -5105,6 +5106,17 @@ static int testRelinkSearchReportsStatusReasonAndProgress() {
             Database::RelinkMatchReason::ExactFileNameAndSize &&
         matched.scannedEntries > 0 &&
         scannedEntries.load(std::memory_order_acquire) == matched.scannedEntries;
+    // Progress must describe what the search actually did, not an estimate:
+    // one missing record, one searched folder, one live counter, one match.
+    const bool progressIsLive =
+        progress.Stage() == Database::RelinkSearchStage::ScanningRoots &&
+        progress.missingRecords.load(std::memory_order_acquire) == 1 &&
+        progress.rootTotal.load(std::memory_order_acquire) == 1 &&
+        progress.rootIndex.load(std::memory_order_acquire) == 1 &&
+        progress.scannedEntries.load(std::memory_order_acquire) ==
+            matched.scannedEntries &&
+        progress.matchedCandidates.load(std::memory_order_acquire) == 1 &&
+        progress.CurrentRoot() == searchRoot.string();
 
     const auto noRoots = db.findRelinkCandidatesDetailed({}, &cancel);
     const bool emptySearchIsComplete =
@@ -5123,10 +5135,10 @@ static int testRelinkSearchReportsStatusReasonAndProgress() {
     const bool cancellationIsDistinct =
         cancelled.status == Database::RelinkSearchStatus::Cancelled;
 
-    const bool passed = exactMatch && emptySearchIsComplete &&
+    const bool passed = exactMatch && progressIsLive && emptySearchIsComplete &&
                         unreadableRootIsFailure && cancellationIsDistinct;
     std::cout << (passed ? "PASS" : "FAIL")
-              << ": relink search reports exact matches, progress, empty, failed, and cancelled outcomes\n";
+              << ": relink search reports exact matches, live progress, empty, failed, and cancelled outcomes\n";
     db.close();
     fs::remove_all(root);
     return passed ? 0 : 1;

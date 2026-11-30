@@ -11294,6 +11294,7 @@ void RefreshSearchResults(AppState& state, bool resetPagination) {
     RefreshSearchResultsWithRowLimit(state, resetPagination, AppState::PAGE_SIZE);
 }
 
+
 void PumpScanCoverResultsRefresh(AppState& state, bool coverBackfillUpdated) {
     auto& refresh = state.scanCoverResultsRefresh;
     if (refresh.scanGeneration == 0) return;
@@ -22980,61 +22981,9 @@ static int PushWaveformShellStyle(const ThemeColorScheme& tcs) {
     return 7;
 }
 
-static void DrawUnifiedProgressBar(float fraction, const ImVec2& sizeArg,
-                                   const char* overlayText = nullptr, bool splitTextContrast = false) {
-    auto mixColor = [](const ImVec4& a, const ImVec4& b, float t) -> ImVec4 {
-        return ImVec4(
-            a.x + (b.x - a.x) * t,
-            a.y + (b.y - a.y) * t,
-            a.z + (b.z - a.z) * t,
-            a.w + (b.w - a.w) * t);
-    };
-    auto withAlpha = [](const ImVec4& c, float alpha) -> ImVec4 {
-        return ImVec4(c.x, c.y, c.z, alpha);
-    };
-    fraction = std::clamp(fraction, 0.0f, 1.0f);
-    float barW = sizeArg.x > 0 ? sizeArg.x : ImGui::GetContentRegionAvail().x;
-    float barH = sizeArg.y > 0 ? sizeArg.y : 10.0f;
-    ImVec2 pos = ImGui::GetCursorScreenPos();
-    ImVec2 size(barW, barH);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const auto& tcs = ThemeColors::current();
-    const float rounding = 2.0f;
-    ImU32 colTrack = ImGui::GetColorU32(ImGuiCol_FrameBg);
-    ImU32 colFill = ImGui::GetColorU32(withAlpha(tcs.controlAccent, 1.0f));
-    ImU32 colBorder = ImGui::GetColorU32(ImGuiCol_Border, 0.5f);
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), colTrack, rounding);
-    if (fraction > 0.001f) {
-        float fillW = size.x * fraction;
-        dl->AddRectFilled(pos, ImVec2(pos.x + fillW, pos.y + size.y), colFill, rounding);
-    }
-    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), colBorder, rounding);
-    if (overlayText && overlayText[0]) {
-        ImVec2 textSize = ImGui::CalcTextSize(overlayText);
-        ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
-        if (splitTextContrast) {
-            const float fillEnd = pos.x + size.x * fraction;
-            const ImVec4 fillInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.controlAccent, 4.5);
-            const ImVec4 trackInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.frameBgBase, 4.5);
-            dl->PushClipRect(pos, ImVec2(fillEnd, pos.y + size.y), true);
-            dl->AddText(textPos, ImGui::GetColorU32(fillInk), overlayText);
-            dl->PopClipRect();
-            dl->PushClipRect(ImVec2(fillEnd, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), true);
-            dl->AddText(textPos, ImGui::GetColorU32(trackInk), overlayText);
-            dl->PopClipRect();
-        } else {
-        const ImVec4 textCol = fraction >= 0.55f
-            ? withAlpha(mixColor(tcs.mainWindowBG, tcs.interfaceText, 0.24f), 1.0f)
-            : withAlpha(tcs.interfaceText, 1.0f);
-        const ImVec4 shadowCol = fraction >= 0.55f
-            ? withAlpha(mixColor(tcs.mainWindowBG, tcs.chromeBorder, 0.56f), 0.26f)
-            : withAlpha(mixColor(tcs.mainWindowBG, tcs.chromeBorder, 0.60f), 0.74f);
-        dl->AddText(ImVec2(textPos.x + 1, textPos.y + 1), ImGui::GetColorU32(shadowCol), overlayText);
-        dl->AddText(textPos, ImGui::GetColorU32(textCol), overlayText);
-        }
-    }
-    ImGui::Dummy(size);
-}
+// The unified progress bar lives in the shared widget layer so tool windows
+// outside this translation unit can use the same component.
+using aura::ui::DrawUnifiedProgressBar;
 
 // Sync legacy globals FROM ThemeColorScheme (read-only mirror).
 // Legacy vars are kept for backward compat; ThemeColorScheme is the sole source of truth.
@@ -28638,6 +28587,7 @@ std::string SetupDockGestureFixtureForQa(AppState& state, std::string_view resiz
             {"mod-workflow", &state.panelWorkflow, &state.showWorkflowDialog},
             {"mod-transfer", &state.panelTransfer, &state.showTransferDialog},
             {"mod-batch-edit", &state.panelBatchEdit, nullptr},
+            {"mod-relink", &state.panelRelink, &state.showRelinkDialog},
         };
         const FixturePanel* target = nullptr;
         for (const auto& entry : modules) {
@@ -28826,7 +28776,8 @@ static void MirrorDockRootExtent(AppState& state, aura::ui::dock::DockSide root,
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries)
             if (aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(root), entry.id))
                 entry.panel->dockedHeight = rect.height;
@@ -38830,6 +38781,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-workflow") return &state.panelWorkflow;
         if (id == "mod-transfer") return &state.panelTransfer;
         if (id == "mod-batch-edit") return &state.panelBatchEdit;
+        if (id == "mod-relink") return &state.panelRelink;
         return nullptr;
     };
     const auto tabAvailable = [&](std::string_view id) {
@@ -38941,6 +38893,7 @@ void RenderUI(AppState& state) {
     state.showTagBrowser = state.panelTagBrowser.visible;
     state.showWorkflowDialog = state.panelWorkflow.visible;
     state.showTransferDialog = state.panelTransfer.visible;
+    state.showRelinkDialog = state.panelRelink.visible;
     syncDockModuleVisibility("mod-ucs-browser", state.panelUCSBrowser.visible,
         state.panelUCSBrowser.floating, PanelSideToDockSide(state.panelUCSBrowser.dockSide), 0.24f);
     syncDockModuleVisibility("mod-tag-browser", state.panelTagBrowser.visible,
@@ -38951,6 +38904,8 @@ void RenderUI(AppState& state) {
         state.panelTransfer.floating, PanelSideToDockSide(state.panelTransfer.dockSide), 0.28f);
     syncDockModuleVisibility("mod-batch-edit", state.panelBatchEdit.visible,
         state.panelBatchEdit.floating, PanelSideToDockSide(state.panelBatchEdit.dockSide), 0.40f);
+    syncDockModuleVisibility("mod-relink", state.panelRelink.visible,
+        state.panelRelink.floating, PanelSideToDockSide(state.panelRelink.dockSide), 0.28f);
 
     const auto moduleDockedInRegion = [&](const char* moduleId, aura::ui::dock::DockSide region) {
         return aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(region), moduleId);
@@ -38979,7 +38934,8 @@ void RenderUI(AppState& state) {
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries)
             if (moduleDockedInRegion(entry.id, side)) return &entry.panel->dockedHeight;
         return nullptr;
@@ -40548,7 +40504,8 @@ void RenderUI(AppState& state) {
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries) {
             if (!moduleDockedInRegion(entry.id, side)) continue;
             auto& panel = *entry.panel;
@@ -40647,7 +40604,8 @@ void RenderUI(AppState& state) {
     const auto usesDockToolPalette = [](std::string_view module) {
         return module == "info" || module == "similar-sounds" || module == "mod-ucs-browser" ||
                module == "mod-tag-browser" || module == "mod-workflow" ||
-               module == "mod-transfer" || module == "mod-batch-edit";
+               module == "mod-transfer" || module == "mod-batch-edit" ||
+               module == "mod-relink";
     };
     struct DockToolPalette {
         ImVec4 body;
@@ -41212,6 +41170,10 @@ void RenderUI(AppState& state) {
             renderGroupedUtility(state.panelTransfer, state.showTransferDialog, RenderTransferDialogContent);
         } else if (module == "mod-batch-edit") {
             DrawBatchEditPanel(state);
+        } else if (module == "mod-relink") {
+            if (aura::ui::RenderRelinkContent(state)) {
+                RefreshSearchResults(state, true);
+            }
         }
     };
     const auto drawSimilarBodyPerimeter = [&](ImVec2 pos, ImVec2 size) {
@@ -41424,6 +41386,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-tag-browser") return L(ModuleUI_TagSystemTitle);
         if (id == "mod-workflow") return L(ModuleUI_WorkflowTitle);
         if (id == "mod-batch-edit") return L(Dlg_BatchOp);
+        if (id == "mod-relink") return L(Relink_Title);
         return L(ModuleUI_TransferTitle);
     };
     auto detachDockTab = [&](std::string_view id, bool dragging) {
@@ -52736,6 +52699,8 @@ void RenderUI(AppState& state) {
             return PanelSideToDockSide(state.panelTransfer.dockSide);
         if (std::strcmp(moduleId, "mod-batch-edit") == 0)
             return PanelSideToDockSide(state.panelBatchEdit.dockSide);
+        if (std::strcmp(moduleId, "mod-relink") == 0)
+            return PanelSideToDockSide(state.panelRelink.dockSide);
         return DockSide::Left;
     };
 
@@ -52754,6 +52719,7 @@ void RenderUI(AppState& state) {
         if (std::strcmp(moduleId, "mod-workflow") == 0) return extent(state.panelWorkflow);
         if (std::strcmp(moduleId, "mod-transfer") == 0) return extent(state.panelTransfer);
         if (std::strcmp(moduleId, "mod-batch-edit") == 0) return extent(state.panelBatchEdit);
+        if (std::strcmp(moduleId, "mod-relink") == 0) return extent(state.panelRelink);
         return 0.0f;
     };
 
@@ -53192,6 +53158,9 @@ void RenderUI(AppState& state) {
     renderFunctionFloatingWindow("mod-workflow", state.panelWorkflow,
         &state.showWorkflowDialog, L(ModuleUI_WorkflowTitle),
         "##FloatWorkflowMenu", 560.0f, 360.0f);
+    renderFunctionFloatingWindow("mod-relink", state.panelRelink,
+        &state.showRelinkDialog, L(Relink_Title),
+        "##FloatRelinkMenu", 560.0f, 420.0f);
     renderFunctionFloatingWindow("mod-transfer", state.panelTransfer,
         &state.showTransferDialog, L(ModuleUI_TransferTitle),
         "##FloatTransferMenu", 480.0f, 360.0f);
@@ -53645,6 +53614,9 @@ void RenderUI(AppState& state) {
         renderFunctionDockedModule(leaf, "mod-batch-edit", state.panelBatchEdit,
             &state.panelBatchEdit.visible, L(Dlg_BatchOp),
             "##DockedBatchEdit", "##DockedBatchEditMenu");
+        renderFunctionDockedModule(leaf, "mod-relink", state.panelRelink,
+            &state.showRelinkDialog, L(Relink_Title),
+            "##DockedRelink", "##DockedRelinkMenu");
     }
 
     {

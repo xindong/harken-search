@@ -332,56 +332,9 @@ bool RenderRelinkBanner(AppState& state) {
     return refreshSearch;
 }
 
-bool RenderRelinkTool(AppState& state) {
-    bool refreshSearch = false;
-    const auto& tcs = ThemeColors::current();
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::TextColored(tcs.metadataPanelLabel, "%s", L(Relink_Title));
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    static char rlkRootBuf[1024] = {};
-    if (!state.relinkTool.searchRoot.empty() &&
-        state.relinkTool.searchRoot.size() < sizeof(rlkRootBuf) &&
-        rlkRootBuf[0] == '\0') {
-        std::memcpy(
-            rlkRootBuf,
-            state.relinkTool.searchRoot.c_str(),
-            state.relinkTool.searchRoot.size() + 1);
-    }
-
-    const float buttonWidth = 70.0f;
-    const float scanButtonWidth = 90.0f;
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float contentRight = (std::min)(
-        ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x,
-        ImGui::GetWindowDrawList()->GetClipRectMax().x);
-    const float contentWidth = contentRight - ImGui::GetCursorScreenPos().x;
-    ImGui::SetNextItemWidth(
-        contentWidth -
-        buttonWidth - scanButtonWidth - spacing * 2.0f);
-    if (ImGui::InputText(u8"##rlkRoot", rlkRootBuf, sizeof(rlkRootBuf))) {
-        state.relinkTool.searchRoot = rlkRootBuf;
-    }
-    ImGui::SameLine();
-    if (aura::ui::ActionButton(L(DAW_Browse), ImVec2(buttonWidth, 0))) {
-        const std::string folder = Platform::BrowseFolderDialogModern(
-            HarkenSearch::UiHost::MainWindowOwner(), u8"选择音频文件夹");
-        if (!folder.empty()) {
-#ifdef _WIN32
-            strncpy_s(rlkRootBuf, sizeof(rlkRootBuf), folder.c_str(), _TRUNCATE);
-#else
-            std::snprintf(rlkRootBuf, sizeof(rlkRootBuf), "%s", folder.c_str());
-#endif
-            state.relinkTool.searchRoot = folder;
-        }
-    }
-    ImGui::SameLine();
-
-    const bool wasScanning = state.relinkTool.scanning;
-    if (wasScanning) ImGui::BeginDisabled();
-    if (aura::ui::ActionButton(L(Relink_AutoMatch), ImVec2(scanButtonWidth, 0), aura::ui::ButtonVariant::PrimarySearch)) {
+// Starts the batch scan. The window button and the isolated QA driver share
+// this entry so both drive the same code path.
+void StartRelinkToolScan(AppState& state) {
         state.relinkTool.scanning = true;
         state.relinkTool.results.clear();
         state.relinkTool.confirmed = false;
@@ -390,7 +343,7 @@ bool RenderRelinkTool(AppState& state) {
         state.relinkTool.failedRootsExpanded = false;
         state.relinkTool.searchReport = {};
         state.relinkTool.searchReport.status = Database::RelinkSearchStatus::Searching;
-        state.relinkToolSearchScannedEntries.store(0, std::memory_order_release);
+        state.relinkToolProgress.Reset();
         state.relinkToolSearchDone.store(false, std::memory_order_relaxed);
         const uint64_t generation =
             state.relinkToolSearchGeneration.fetch_add(
@@ -418,7 +371,8 @@ bool RenderRelinkTool(AppState& state) {
                 auto report = state.database.findRelinkCandidatesDetailed(
                     roots,
                     &state.relinkToolSearchCancel,
-                    &state.relinkToolSearchScannedEntries);
+                    nullptr,
+                    &state.relinkToolProgress);
                 auto results = report.candidates;
                 if (state.relinkToolSearchGeneration.load(std::memory_order_acquire) !=
                     generation) {
@@ -435,6 +389,66 @@ bool RenderRelinkTool(AppState& state) {
                 state.relinkToolSearchDone.store(true, std::memory_order_release);
             });
         }
+}
+
+namespace {
+unsigned g_relinkToolRenderedFrame = 0;
+}
+
+unsigned RelinkToolRenderedFrame() { return g_relinkToolRenderedFrame; }
+
+// The relink body owns no window chrome: the dock/floating host draws the shell,
+// so the same content serves the tool window and any future entry point.
+bool RenderRelinkContent(AppState& state) {
+    g_relinkToolRenderedFrame = static_cast<unsigned>(ImGui::GetFrameCount());
+    bool refreshSearch = false;
+    const auto& tcs = ThemeColors::current();
+
+    static char rlkRootBuf[1024] = {};
+    if (!state.relinkTool.searchRoot.empty() &&
+        state.relinkTool.searchRoot.size() < sizeof(rlkRootBuf) &&
+        rlkRootBuf[0] == '\0') {
+        std::memcpy(
+            rlkRootBuf,
+            state.relinkTool.searchRoot.c_str(),
+            state.relinkTool.searchRoot.size() + 1);
+    }
+
+    const float buttonWidth = 70.0f;
+    const float scanButtonWidth = 90.0f;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float contentRight = (std::min)(
+        ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x,
+        ImGui::GetWindowDrawList()->GetClipRectMax().x);
+    const float contentWidth = contentRight - ImGui::GetCursorScreenPos().x;
+    // The panel is a dock module now, so it can be as narrow as the left column:
+    // below this width the folder box takes its own row instead of shrinking.
+    const float reservedWidth = buttonWidth + scanButtonWidth + spacing * 2.0f;
+    const bool stackControls = contentWidth - reservedWidth < 180.0f;
+
+    ImGui::SetNextItemWidth(stackControls ? contentWidth : contentWidth - reservedWidth);
+    if (ImGui::InputText(u8"##rlkRoot", rlkRootBuf, sizeof(rlkRootBuf))) {
+        state.relinkTool.searchRoot = rlkRootBuf;
+    }
+    if (!stackControls) ImGui::SameLine();
+    if (aura::ui::ActionButton(L(DAW_Browse), ImVec2(buttonWidth, 0))) {
+        const std::string folder = Platform::BrowseFolderDialogModern(
+            HarkenSearch::UiHost::MainWindowOwner(), u8"选择音频文件夹");
+        if (!folder.empty()) {
+#ifdef _WIN32
+            strncpy_s(rlkRootBuf, sizeof(rlkRootBuf), folder.c_str(), _TRUNCATE);
+#else
+            std::snprintf(rlkRootBuf, sizeof(rlkRootBuf), "%s", folder.c_str());
+#endif
+            state.relinkTool.searchRoot = folder;
+        }
+    }
+
+    const bool wasScanning = state.relinkTool.scanning;
+    if (wasScanning) ImGui::BeginDisabled();
+    if (!stackControls) ImGui::SameLine();
+    if (aura::ui::ActionButton(L(Relink_AutoMatch), ImVec2(scanButtonWidth, 0), aura::ui::ButtonVariant::PrimarySearch)) {
+        StartRelinkToolScan(state);
     }
     if (wasScanning) {
         ImGui::EndDisabled();
@@ -464,16 +478,53 @@ bool RenderRelinkTool(AppState& state) {
     }
 
     const auto& searchReport = state.relinkTool.searchReport;
+    const auto& searchProgress = state.relinkToolProgress;
     if (searchReport.status == Database::RelinkSearchStatus::Searching) {
-        const uint64_t scanned = state.relinkToolSearchScannedEntries.load(
-            std::memory_order_acquire);
+        const auto stage = searchProgress.Stage();
         if (state.relinkToolSearchCancel.load(std::memory_order_acquire)) {
             ImGui::TextDisabled("%s", L(Relink_SearchStopping));
+        } else if (stage == Database::RelinkSearchStage::CollectingMissing) {
+            ImGui::TextDisabled(L(Relink_ProgressCollectingFmt),
+                static_cast<unsigned long long>(
+                    searchProgress.missingRecords.load(std::memory_order_acquire)));
+        } else if (stage == Database::RelinkSearchStage::Indexing) {
+            ImGui::TextDisabled(L(Relink_ProgressIndexingFmt),
+                static_cast<unsigned long long>(
+                    searchProgress.missingRecords.load(std::memory_order_acquire)));
         } else {
-            ImGui::TextDisabled(L(Relink_SearchingFmt),
-                static_cast<unsigned long long>(scanned));
+            // Stage three: report which folder is being scanned right now.
+            // The numbers are live counters from the search worker; nothing is
+            // estimated, and the folder line is hidden until a root is opened.
+            const unsigned rootIndex = static_cast<unsigned>(
+                searchProgress.rootIndex.load(std::memory_order_acquire));
+            const unsigned rootTotal = static_cast<unsigned>(
+                searchProgress.rootTotal.load(std::memory_order_acquire));
+            const std::string currentRoot = searchProgress.CurrentRoot();
+            ImGui::TextDisabled(L(Relink_ProgressScanningFmt), rootIndex, rootTotal);
+            if (!currentRoot.empty()) {
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextDisabled("%s", currentRoot.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            char rootLabel[64];
+            std::snprintf(rootLabel, sizeof(rootLabel),
+                          L(Relink_ProgressRootLabelFmt), rootIndex, rootTotal);
+            const float rootFraction = rootTotal > 0
+                ? static_cast<float>(rootIndex) / static_cast<float>(rootTotal)
+                : 0.0f;
+            aura::ui::DrawUnifiedProgressBar(
+                rootFraction, ImVec2(-1.0f, 18.0f), rootLabel);
+            char countLabel[128];
+            std::snprintf(countLabel, sizeof(countLabel),
+                          L(Relink_ProgressCountsFmt),
+                          static_cast<unsigned long long>(
+                              searchProgress.scannedEntries.load(std::memory_order_acquire)),
+                          static_cast<unsigned long long>(
+                              searchProgress.matchedCandidates.load(std::memory_order_acquire)));
+            ImGui::TextDisabled("%s", countLabel);
             ImGui::SameLine();
-            if (ImGui::SmallButton(L(Relink_CancelSearch))) {
+            if (aura::ui::SmallActionButton(
+                    L(Relink_CancelSearch), aura::ui::ButtonVariant::Quiet)) {
                 RequestRelinkSearchCancel(state.relinkToolSearchCancel);
             }
         }
@@ -485,7 +536,9 @@ bool RenderRelinkTool(AppState& state) {
             ImGui::TextDisabled(L(Relink_NoCandidatesFmt),
                 static_cast<unsigned long long>(searchReport.scannedEntries));
         } else {
-            ImGui::TextDisabled(L(Relink_SearchCompletedFmt),
+            ImGui::TextDisabled(L(Relink_SearchCompletedRootsFmt),
+                static_cast<unsigned>(
+                    searchProgress.rootTotal.load(std::memory_order_acquire)),
                 static_cast<unsigned long long>(searchReport.scannedEntries));
         }
     } else if (searchReport.status == Database::RelinkSearchStatus::Cancelled) {
@@ -640,5 +693,6 @@ bool RenderRelinkTool(AppState& state) {
 
     return refreshSearch;
 }
+
 
 } // namespace aura::ui

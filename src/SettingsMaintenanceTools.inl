@@ -486,4 +486,10 @@
                     }
 
 
-if (aura::ui::RenderRelinkTool(state)) RefreshSearchResults(state, true);
+ImGui::Spacing();
+ImGui::Separator();
+ImGui::TextDisabled("%s", L(Relink_Title));
+if (aura::ui::ActionButton(L(Relink_OpenWindowBtn), ImVec2(180, 28))) {
+    state.showRelinkDialog = true;
+    state.panelRelink.visible = true;
+}
