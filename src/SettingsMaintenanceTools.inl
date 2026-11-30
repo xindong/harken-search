@@ -488,6 +488,10 @@
 
 ImGui::Spacing();
 ImGui::Separator();
+if (state.openRelinkMaintenanceSettings) {
+    ImGui::SetScrollHereY(0.0f);
+    state.openRelinkMaintenanceSettings = false;
+}
 ImGui::TextDisabled("%s", L(Relink_Title));
 if (aura::ui::ActionButton(L(Relink_OpenWindowBtn), ImVec2(180, 28))) {
     state.showRelinkDialog = true;

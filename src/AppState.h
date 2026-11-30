@@ -1721,6 +1721,7 @@ struct AppState {
     bool showCreateFolderDialog = false;
     bool showSettingsDialog = false;
     bool openDawIntegrationSettings = false;
+    bool openRelinkMaintenanceSettings = false;
 
     // 子播放列表 dialog state (transient, F-017 v2)
     bool   pendingNewSubDialog = false;

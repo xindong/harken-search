@@ -312,6 +312,7 @@ bool RenderRelinkBanner(AppState& state) {
         if (Button(L(Relink_OpenSettingsBtn), primary)) {
             RequestRelinkSearchCancel(state.relinkBannerSearchCancel);
             state.relinkBanner.visible = false;
+            state.openRelinkMaintenanceSettings = true;
             state.showSettingsDialog = true;
             ImGui::CloseCurrentPopup();
         }

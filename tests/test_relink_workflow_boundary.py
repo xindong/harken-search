@@ -49,6 +49,22 @@ assert MAIN.count("renderFunctionDockedModule(leaf, \"mod-relink\"") == 1
 assert MAIN.count("renderFunctionFloatingWindow(\"mod-relink\"") == 1
 assert MAIN.count("RenderRelinkContent(state)") == 1
 
+open_settings_action = source.split("if (Button(L(Relink_OpenSettingsBtn), primary))", 1)[1].split("ImGui::CloseCurrentPopup();", 1)[0]
+assert "state.openRelinkMaintenanceSettings = true;" in open_settings_action
+assert "state.showSettingsDialog = true;" in open_settings_action
+settings_open = SETTINGS_DIALOG.split("if (state.showSettingsDialog)", 1)[1].split('ImGui::OpenPopup("###HarkenSettings")', 1)[0]
+relink_destination = settings_open.split("if (state.openRelinkMaintenanceSettings)", 1)[1].split("}", 1)[0]
+assert "editor.page=su::Page::Library;" in relink_destination
+assert 'requestAction("maintenance");' in relink_destination
+relink_anchor_parts = SETTINGS_MAINTENANCE.split("if (state.openRelinkMaintenanceSettings)", 1)
+assert len(relink_anchor_parts) == 2, "settings maintenance must consume the relink jump flag"
+_after_anchor = relink_anchor_parts[1]
+heading_index = _after_anchor.find('ImGui::TextDisabled("%s", L(Relink_Title));')
+assert heading_index > 0, "relink section heading must follow the jump anchor"
+relink_heading = _after_anchor[:heading_index]
+assert "ImGui::SetScrollHereY(0.0f);" in relink_heading
+assert "state.openRelinkMaintenanceSettings = false;" in relink_heading
+
 for forbidden in (
     "static void PumpRelinkBannerResults",
     "static void RenderRelinkBanner",
