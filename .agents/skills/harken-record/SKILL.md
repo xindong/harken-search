@@ -2,7 +2,7 @@
 name: harken-record
 description: Harken Search 的 Bug / 需求记录入口：把用户口述整理成一张能直接开工的卡。追问、计划确认、写入与回读全部按 Cuevi 的 cuevi-recording-feedback 执行，本页只补本项目的固定目标与证据要求。
 extends: cuevi-recording-feedback
-base: 65b16792
+base: 4cb1ad6c
 ---
 
 > **默认回落到 QV 规则。** 本页只写 Harken 特有细节。手动启动本阶段时先读 `GET /v1/workflow-rules/one-in-one-out`（或插件 `cuevi_workflow_rule`）；这里没写的步骤一律按 QV 规则正文执行，冲突时规则赢，本页只能更严、不能放松。

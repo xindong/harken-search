@@ -2,7 +2,7 @@
 name: harken-card-closeout
 description: 用户在本卡会话输入 /harken-card-closeout、说「走收尾流程」或确认「这版通过」时使用。这条命令本身就是当前卡、当前 QA 轮次候选的人工验收通过，也是整条收尾授权：合入 qa/current、删本地与远端分支、结卡 done、归档 Cuevi 卡片，并补一张 Mac 跟进卡。一轮走完，不回头再要确认。只在本仓库任务里生效；不用于开发自验、委托 AI 验收或正式发布。
 extends: cuevi-acceptance-closeout
-base: 9349cfe6
+base: 9cdc9bcf
 ---
 
 > **默认回落到 QV 规则。** 本页只写 Harken 特有细节。手动启动本阶段时先读 `GET /v1/workflow-rules/one-in-one-out`（或插件 `cuevi_workflow_rule`）；这里没写的步骤一律按 QV 规则正文执行，冲突时规则赢，本页只能更严、不能放松。 操作手法按插件技能 `cuevi-acceptance-closeout`。
