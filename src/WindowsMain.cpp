@@ -4915,7 +4915,7 @@ static void PollQaCommandFile(AppState& state) {
             if (action == "key") {
                 const auto name=getStr(raw,"key");
                 const bool down=getBool(raw,"down",false);
-                const ImGuiKey key=name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:ImGuiKey_None;
+                const ImGuiKey key=name=="Shift"?ImGuiMod_Shift:name=="Space"?ImGuiKey_Space:name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:ImGuiKey_None;
                 if(key!=ImGuiKey_None) ImGui::GetIO().AddKeyEvent(key,down);
             }
             if (action == "scroll") {
@@ -5846,6 +5846,32 @@ static void PollQaCommandFile(AppState& state) {
                 state.batchRuleEditMessage.clear();
                 state.batchRuleEditFailed = false;
                 result = previewJson("clear", false);
+            } else if (action == "queue_probe") {
+                const ImGuiContext& ui = *ImGui::GetCurrentContext();
+                ImGuiWindow* focusedWindow = ui.NavWindow;
+                std::string focused;
+                if (focusedWindow && std::string_view(focusedWindow->Name).find("##BatchEditRules") != std::string_view::npos) {
+                    for (const char* control : {"##RuleEditSearch", "##RuleEditReplace",
+                            "##BatchQueueUp", "##BatchQueueDown", "##BatchQueueRemove"}) {
+                        if (focusedWindow->GetID(control) == ui.NavId) focused = control;
+                    }
+                }
+                nlohmann::json ruleValues = nlohmann::json::array();
+                for (const auto& rule : state.batchRuleEditRules) ruleValues.push_back(rule.value);
+                nlohmann::json windows = nlohmann::json::array();
+                for (const ImGuiWindow* window : ui.Windows) {
+                    if (!window->WasActive || std::string_view(window->Name).find("Floating-mod-batch-edit") == std::string_view::npos) continue;
+                    windows.push_back({{"name", window->Name}, {"scroll", window->Scroll.y},
+                        {"scroll_max", window->ScrollMax.y}, {"bounds", {window->Pos.x, window->Pos.y,
+                            window->Size.x, window->Size.y}}});
+                }
+                result = nlohmann::json({{"ok", true}, {"focus", focused}, {"rules", ruleValues},
+                    {"selected", state.batchRuleEditSelectedIndex}, {"scale", state.settings.uiScalePercent},
+                    {"windows", windows}}).dump();
+            } else if (action == "wheel" && MagicEqQaIsolationReady()) {
+                const float delta = static_cast<float>(std::clamp(getDouble(raw, "delta", -3.0), -8.0, 8.0));
+                ImGui::GetIO().AddMouseWheelEvent(0.0f, delta);
+                result = R"({"ok":true})";
             } else {
                 result = previewJson("state", false);
             }
