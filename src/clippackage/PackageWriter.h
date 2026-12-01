@@ -44,7 +44,7 @@ struct PackOutcome {
 };
 
 // Writes a new package in which every layer plays from its first frame at the
-// start of the timeline, together with a mix preview of all layers. The
+// start of the timeline, together with a WAVE mix preview of all layers. The
 // destination is replaced only after the whole package has been written.
 PackOutcome WritePackage(const std::filesystem::path &destination, const std::string &title, uint32_t rate,
                          const std::vector<PackLayer> &layers, const std::function<bool()> &cancelled = {});

@@ -324,45 +324,6 @@ if(MSVC)
     target_compile_options(harken_wavpack PRIVATE /W0 /utf-8)
 endif()
 
-# Ogg Vorbis encoder for the mix preview of written clip packages
-# (BSD-3-Clause, see thirdparty/libogg/COPYING and thirdparty/libvorbis/COPYING).
-set(LIBOGG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/libogg)
-set(LIBVORBIS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/libvorbis)
-add_library(harken_vorbis_encoder STATIC
-    ${LIBOGG_DIR}/src/bitwise.c
-    ${LIBOGG_DIR}/src/framing.c
-    ${LIBVORBIS_DIR}/lib/analysis.c
-    ${LIBVORBIS_DIR}/lib/bitrate.c
-    ${LIBVORBIS_DIR}/lib/block.c
-    ${LIBVORBIS_DIR}/lib/codebook.c
-    ${LIBVORBIS_DIR}/lib/envelope.c
-    ${LIBVORBIS_DIR}/lib/floor0.c
-    ${LIBVORBIS_DIR}/lib/floor1.c
-    ${LIBVORBIS_DIR}/lib/info.c
-    ${LIBVORBIS_DIR}/lib/lookup.c
-    ${LIBVORBIS_DIR}/lib/lpc.c
-    ${LIBVORBIS_DIR}/lib/lsp.c
-    ${LIBVORBIS_DIR}/lib/mapping0.c
-    ${LIBVORBIS_DIR}/lib/mdct.c
-    ${LIBVORBIS_DIR}/lib/psy.c
-    ${LIBVORBIS_DIR}/lib/registry.c
-    ${LIBVORBIS_DIR}/lib/res0.c
-    ${LIBVORBIS_DIR}/lib/sharedbook.c
-    ${LIBVORBIS_DIR}/lib/smallft.c
-    ${LIBVORBIS_DIR}/lib/synthesis.c
-    ${LIBVORBIS_DIR}/lib/vorbisenc.c
-    ${LIBVORBIS_DIR}/lib/window.c
-)
-target_include_directories(harken_vorbis_encoder
-    PUBLIC ${LIBOGG_DIR}/include ${LIBVORBIS_DIR}/include
-    PRIVATE ${LIBVORBIS_DIR}/lib)
-if(MSVC)
-    target_compile_definitions(harken_vorbis_encoder PRIVATE _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(harken_vorbis_encoder PRIVATE /W0 /utf-8)
-else()
-    target_compile_options(harken_vorbis_encoder PRIVATE -w)
-endif()
-
 # ImGui source files
 set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/imgui)
 
@@ -3255,12 +3216,10 @@ set(HARKEN_CLIP_TIMELINE_SOURCES
     src/clippackage/Timeline.cpp src/clippackage/PackageWriter.cpp thirdparty/tinyxml2/tinyxml2.cpp)
 target_sources(HarkenSearch PRIVATE ${HARKEN_CLIP_TIMELINE_SOURCES} src/clippackage/TrackView.cpp
     src/clippackage/PackCommand.cpp)
-target_link_libraries(HarkenSearch PRIVATE harken_vorbis_encoder)
 
 add_executable(TestClipPackage EXCLUDE_FROM_ALL tests/test_clip_package.cpp
     tests/miniaudio_impl.cpp src/platform/wavpack_decoding_backend.cpp ${HARKEN_CLIP_TIMELINE_SOURCES})
 target_include_directories(TestClipPackage PRIVATE src thirdparty)
-target_link_libraries(TestClipPackage PRIVATE harken_vorbis_encoder)
 target_compile_features(TestClipPackage PRIVATE cxx_std_17)
 if(MSVC)
     target_compile_options(TestClipPackage PRIVATE /utf-8)

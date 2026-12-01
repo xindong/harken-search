@@ -1370,6 +1370,21 @@ std::string SaveFileDialog(void* ownerWindow, const std::string& title, const st
     ofn.nMaxFile = MAX_PATH;
     std::wstring wTitle = TextEncoding::Utf8ToWide(title);
     ofn.lpstrTitle = wTitle.c_str();
+    // A "label|*.ext" filter names the file type and supplies the extension
+    // added to a name typed without one.
+    std::wstring wFilter = TextEncoding::Utf8ToWide(filter);
+    std::wstring wExtension;
+    const size_t separator = wFilter.find(L'|');
+    if (separator != std::wstring::npos) {
+        const size_t dot = wFilter.rfind(L'.');
+        if (dot != std::wstring::npos && dot > separator)
+            wExtension = wFilter.substr(dot + 1);
+        wFilter[separator] = L'\0';
+        wFilter.append(2, L'\0');
+        ofn.lpstrFilter = wFilter.c_str();
+        if (!wExtension.empty())
+            ofn.lpstrDefExt = wExtension.c_str();
+    }
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
     if (GetSaveFileNameW(&ofn)) {
         return TextEncoding::WideToUtf8(szFile);

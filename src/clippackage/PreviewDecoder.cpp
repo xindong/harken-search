@@ -25,10 +25,16 @@ template <class Char> ma_result Open(const Char *path, ma_data_source **output) 
         Archive package(ToPath(path));
         if (!package.Read(Preview, MaxResourceBytes, reader->bytes))
             return MA_INVALID_FILE;
-        auto config = ma_decoder_config_init(ma_format_f32, 0, 0);
-        config.encodingFormat = ma_encoding_format_vorbis;
-        const auto result =
-            ma_decoder_init_memory(reader->bytes.data(), reader->bytes.size(), &config, reader.get());
+        // Nuendo writes the preview as Ogg Vorbis; packages written here hold
+        // WAVE audio. No other encoding is tried on the preview bytes.
+        ma_result result = MA_INVALID_FILE;
+        for (const auto encoding : {ma_encoding_format_vorbis, ma_encoding_format_wav}) {
+            auto config = ma_decoder_config_init(ma_format_f32, 0, 0);
+            config.encodingFormat = encoding;
+            result = ma_decoder_init_memory(reader->bytes.data(), reader->bytes.size(), &config, reader.get());
+            if (result == MA_SUCCESS)
+                break;
+        }
         if (result != MA_SUCCESS)
             return result;
         *output = static_cast<ma_decoder *>(reader.release());

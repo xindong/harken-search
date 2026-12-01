@@ -77,7 +77,8 @@ void Start(AppState& state) {
     }
     if (sources.empty())
         return;
-    const std::string chosen = Platform::SaveFileDialog(g_hwnd, L(ClipPack_SaveTitle));
+    const std::string fileType = std::string(L(ClipPack_FileType)) + " (*" + Extension + ")|*" + Extension;
+    const std::string chosen = Platform::SaveFileDialog(g_hwnd, L(ClipPack_SaveTitle), fileType);
     if (chosen.empty())
         return;
     fs::path destination = fs::u8path(chosen);
