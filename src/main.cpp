@@ -14446,6 +14446,58 @@ static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rul
     return L(Batch_RuleEditUnsupportedRule);
 }
 
+#ifdef __APPLE__
+static void DrawInkCenteredGlyph(ImDrawList* draw, const char* glyphUtf8,
+                                const ImVec2& rectMin, const ImVec2& rectMax,
+                                ImU32 color, float boxHeight) {
+    const float centerX = (rectMin.x + rectMax.x) * 0.5f;
+    const float centerY = (rectMin.y + rectMax.y) * 0.5f;
+    const float pixelScale = ImMax(1.0f, ImGui::GetIO().DisplayFramebufferScale.y);
+    const float viewportY = ImGui::GetWindowViewport()->Pos.y;
+    const auto snapY = [pixelScale, viewportY](float position) {
+        return viewportY + ImFloor((position - viewportY) * pixelScale + 0.5f) / pixelScale;
+    };
+    const float top = snapY(centerY - boxHeight * 0.5f);
+    const float bottom = snapY(centerY + boxHeight * 0.5f);
+    const float stroke = boxHeight * 0.15f;
+    const float halfStroke = stroke * 0.5f;
+
+    if (std::strcmp(glyphUtf8, ICON_LC_TRASH) == 0) {
+        const float halfWidth = boxHeight * 0.35f;
+        const float lid = top + stroke * 1.5f;
+        draw->AddRectFilled(ImVec2(centerX - stroke, top),
+                            ImVec2(centerX + stroke, lid), color);
+        draw->AddRectFilled(ImVec2(centerX - halfWidth - halfStroke, lid),
+                            ImVec2(centerX + halfWidth + halfStroke, lid + stroke), color);
+        draw->AddRectFilled(ImVec2(centerX - halfWidth, lid + stroke),
+                            ImVec2(centerX - halfWidth + stroke, bottom - stroke), color);
+        draw->AddRectFilled(ImVec2(centerX + halfWidth - stroke, lid + stroke),
+                            ImVec2(centerX + halfWidth, bottom - stroke), color);
+        draw->AddRectFilled(ImVec2(centerX - halfWidth, bottom - stroke),
+                            ImVec2(centerX + halfWidth, bottom), color);
+        return;
+    }
+
+    draw->AddRectFilled(ImVec2(centerX - halfStroke, top),
+                        ImVec2(centerX + halfStroke, bottom), color);
+    const bool down = std::strcmp(glyphUtf8, ICON_LC_ARROW_DOWN) == 0;
+    const float tip = down ? bottom : top;
+    const float direction = down ? -1.0f : 1.0f;
+    const float wing = boxHeight * 0.36f;
+    const float run = boxHeight * 0.33f;
+    const ImDrawListFlags savedFlags = draw->Flags;
+    draw->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+    for (const float side : {-1.0f, 1.0f}) {
+        const float innerX = centerX + side * halfStroke;
+        draw->AddQuadFilled(ImVec2(innerX, tip),
+                            ImVec2(centerX + side * wing, tip + direction * run),
+                            ImVec2(centerX + side * (wing - halfStroke),
+                                   tip + direction * (run + halfStroke)),
+                            ImVec2(innerX, tip + direction * stroke), color);
+    }
+    draw->Flags = savedFlags;
+}
+#else
 // Queue action icons must read as one set: the Lucide glyphs have different ink
 // boxes (the trash is taller than the arrows), so text-line centring leaves them
 // visibly off. Draw each glyph from the font atlas scaled to one ink height and
@@ -14499,6 +14551,7 @@ static void DrawInkCenteredGlyph(ImDrawList* draw, const char* glyphUtf8,
                    ImVec2(center.x + halfW, center.y + halfH),
                    ImVec2(glyph->U0, glyph->V0), ImVec2(glyph->U1, glyph->V1), color);
 }
+#endif
 
 // Icon button for the rule queue: the shared secondary frame, with the glyph
 // drawn ink-centred so the arrows and the trash share one optical centre.
