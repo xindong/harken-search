@@ -1,4 +1,5 @@
 #include "clippackage/ClipPackage.h"
+#include "clippackage/PackageWriter.h"
 #include "clippackage/Timeline.h"
 #include "platform/audio_decoding_backends.h"
 #include <cmath>
@@ -75,6 +76,45 @@ int main(int argc, char **argv) {
             ma_decoder decoder{};
             Check(OpenThroughProductDecoder(path, decoder) != MA_SUCCESS,
                   "A package without a mix preview must not be playable");
+            return 0;
+        }
+        if (mode == "pack" || mode == "pack-layers") {
+            std::vector<std::string> names;
+            PackOutcome outcome;
+            if (mode == "pack") {
+                std::vector<PackSource> sources;
+                for (int i = 3; i < argc; ++i) {
+                    const auto file = std::filesystem::u8path(argv[i]);
+                    sources.push_back({file, file.stem().u8string()});
+                    names.push_back(sources.back().name);
+                }
+                outcome = PackFiles(path, "Packed", sources);
+            } else {
+                // Two layers share a name and their audio, the third differs.
+                std::vector<float> tone(4800 * 2), other(2400 * 2);
+                for (size_t i = 0; i < tone.size(); ++i)
+                    tone[i] = .5f * std::sin(float(i / 2) * .05f);
+                for (size_t i = 0; i < other.size(); ++i)
+                    other[i] = .25f * std::sin(float(i / 2) * .2f);
+                names = {u8"低音 <1>", u8"低音 <1>", "High"};
+                outcome = WritePackage(path, u8"分层 & \"测试\"", 48000,
+                                       {{names[0], tone}, {names[1], tone}, {names[2], other}});
+            }
+            Check(outcome.result == PackResult::Ok, "Packing failed");
+            const auto packed = ReadTimeline(path);
+            Check(packed.hasPreview && !packed.incomplete && packed.tracks.size() == names.size(),
+                  "Packed tracks lost");
+            for (size_t i = 0; i < names.size(); ++i) {
+                const auto &track = packed.tracks[i];
+                Check(track.name == names[i] && track.events.size() == 1, "Packed track differs");
+                const auto &event = track.events[0];
+                Check(event.start == 0 && event.duration > 0 && event.name == names[i] &&
+                          !event.sourceResource.empty() && event.canRender,
+                      "Packed event differs");
+                std::cout << "Track " << i << " " << event.duration << " " << event.sourceRate << " "
+                          << event.sourceStart << "\n";
+            }
+            ComparePreview(path);
             return 0;
         }
         auto t = ReadTimeline(path);

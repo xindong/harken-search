@@ -33,6 +33,19 @@ def archive(entries):
             directory("..")
     return body + index + b"443752F15680439CAC5CB48A13A8D6DE" + struct.pack("<III4s", len(index), count, 48, b"SRF3")
 
+def members(data):
+    """Names and bytes of the files listed in a container index."""
+    size, count = struct.unpack_from("<II", data, len(data) - 16)
+    index, found = data[-48 - size:-48], []
+    position = 0
+    for _ in range(count):
+        kind, offset, length = struct.unpack_from("<IQQ", index, position)
+        end = index.index(b"\0", position + 20)
+        if kind == 10:
+            found.append((index[position + 20:end].decode(), data[offset:offset + length]))
+        position = end + 1
+    return found
+
 def main(executable):
     audio = io.BytesIO()
     with wave.open(audio, "wb") as wav:
@@ -92,6 +105,30 @@ def main(executable):
             wav.writeframes(random.Random(7).randbytes(48000 * 6))
         path.write_bytes(archive([("package.xml", xml, False), ("Audio/noise.wav", noise.getvalue(), False)]))
         subprocess.run([executable, "unplayable", str(path)], check=True)
+        # Packing turns each source into a full-length stereo 24-bit track at the highest source rate.
+        sources = []
+        for name, channels, rate in [("mono.wav", 1, 44100), ("stereo.wav", 2, 48000)]:
+            with wave.open(str(Path(temp) / name), "wb") as wav:
+                wav.setparams((channels, 2, rate, 0, "NONE", ""))
+                wav.writeframes(random.Random(rate).randbytes(rate * channels * 2))
+            sources.append(str(Path(temp) / name))
+        packed = Path(temp) / "packed.clippackage"
+        subprocess.run([executable, "pack", str(packed), *sources], check=True)
+        listed = members(packed.read_bytes())
+        assert [name for name, _ in listed][2:] == ["audiopreview.ogg", "package.xml"]
+        for (name, audio_bytes), stem in zip(listed, ["mono-", "stereo-"]):
+            assert name.startswith(stem) and name.endswith(".wav")
+            assert struct.unpack_from("<HHIIHH", audio_bytes, 20) == (1, 2, 48000, 288000, 6, 24)
+            assert struct.unpack_from("<I", audio_bytes, 40)[0] == 48000 * 6
+        assert not Path(str(packed) + ".part").exists()
+        # Equal layers share one member; names outside ASCII are listed behind a byte order mark.
+        subprocess.run([executable, "pack-layers", str(packed), "-"], check=True)
+        layered = [name for name, _ in members(packed.read_bytes())]
+        assert len(layered) == 4 and layered[0].startswith("\ufeff\u4f4e\u97f3 _1_-") and layered[1].startswith("High-")
+        layout = members(packed.read_bytes())[3][1].decode()
+        assert layered[0][1:] in layout and "\ufeff" not in layout
+        subprocess.run([executable, "pack-layers", str(packed), "-"], check=True)
+        assert [name for name, _ in members(packed.read_bytes())] == layered
 
 if __name__ == "__main__":
     main(sys.argv[1])

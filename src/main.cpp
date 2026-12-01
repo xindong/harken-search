@@ -207,6 +207,7 @@
 #include "CoverBatchOperationWorkflow.h"
 #include "EmbedMetadataBatchRuntime.h"
 #include "OriginalAudioWriteConfirmGate.h"
+#include "clippackage/PackCommand.h"
 #include "clippackage/TrackView.h"
 #include "CoverRebuildRecordProcessor.h"
 #include "CoverRebuildLifecycleWorkflow.h"
@@ -38539,6 +38540,7 @@ void RenderUI(AppState& state) {
                 // Default root: current file browser path
                 snprintf(state.folderRenameRoot, sizeof(state.folderRenameRoot), "%s", state.fileBrowser.getCurrentPath().c_str());
             }
+            harken::clippackage::DrawPackMenuItem(state);
 
             if (ProductEdition::hasFeature("ai_engine")) {
                 ImGui::Separator();
@@ -38884,6 +38886,8 @@ void RenderUI(AppState& state) {
             s_lastViewState = state.captureViewState();
         }
     }
+
+    harken::clippackage::PumpPack(state);
 
     // TOP TOOLBAR - Search and Buttons
 

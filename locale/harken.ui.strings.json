@@ -15485,6 +15485,15 @@
     {"id":"ClipTracks_Solo","type":"ui","zh":"独听此轨，再点恢复混音","en":"Solo this track. Click again to return to the mix.","ja":"このトラックをソロ再生。再クリックでミックスに戻ります。"},
     {"id":"ClipTracks_SoloUnavailable","type":"ui","zh":"此轨没有可独听的完整音频","en":"A complete solo is unavailable for this track.","ja":"このトラックのソロ音声は利用できません。"},
     {"id":"ClipTracks_DragWave","type":"ui","zh":"拖出原始 WAV 文件","en":"Drag out the original WAV file","ja":"元の WAV ファイルをドラッグ"},
-    {"id":"ClipTracks_SoloButton","type":"ui","zh":"独听","en":"Solo","ja":"ソロ"}
+    {"id":"ClipTracks_SoloButton","type":"ui","zh":"独听","en":"Solo","ja":"ソロ"},
+    {"id":"Tools_PackClipPackage","type":"ui","zh":"打包为剪辑包...","en":"Pack as Clip Package...","ja":"クリップパッケージにまとめる..."},
+    {"id":"ClipPack_SaveTitle","type":"ui","zh":"保存剪辑包","en":"Save Clip Package","ja":"クリップパッケージを保存"},
+    {"id":"ClipPack_RunningFmt","type":"ui","zh":"正在打包 %d 个声音...","en":"Packing %d sounds...","ja":"%d 個のサウンドをまとめています..."},
+    {"id":"ClipPack_DoneFmt","type":"ui","zh":"已打包 %d 个声音：%s","en":"Packed %d sounds: %s","ja":"%d 個のサウンドをまとめました: %s"},
+    {"id":"ClipPack_TooManyFmt","type":"ui","zh":"一个包最多放 %d 个声音","en":"A package holds at most %d sounds","ja":"1 つのパッケージに入れられるサウンドは %d 個までです"},
+    {"id":"ClipPack_DecodeFailedFmt","type":"ui","zh":"无法读取：%s","en":"Cannot read: %s","ja":"読み込めません: %s"},
+    {"id":"ClipPack_TooLongFmt","type":"ui","zh":"声音太长，放不进包：%s","en":"Too long for a package: %s","ja":"長すぎてパッケージに入りません: %s"},
+    {"id":"ClipPack_ExistsFmt","type":"ui","zh":"已有同名文件，没有覆盖：%s","en":"A file with this name exists and was kept: %s","ja":"同名のファイルがあるため上書きしませんでした: %s"},
+    {"id":"ClipPack_Failed","type":"ui","zh":"打包失败，没有写出文件","en":"Packing failed; no file was written","ja":"まとめられませんでした。ファイルは書き出されていません"}
   ]
 }
