@@ -513,6 +513,7 @@ static std::string TrimLine(const std::string& s) {
     return s.substr(a, b - a);
 }
 
+#ifdef _WIN32
 static bool ParseBool(const std::string& v, bool defVal) {
     std::string s = v;
     std::transform(s.begin(), s.end(), s.begin(), ::tolower);
@@ -528,6 +529,7 @@ static int ParseInt(const std::string& v, int defVal) {
 static float ParseFloat(const std::string& v, float defVal) {
     try { return std::stof(v); } catch (...) { return defVal; }
 }
+#endif
 
 static bool LooksLikeUtf8AsAnsiMojibake(const std::string& value) {
     if (value.empty()) return false;
@@ -623,6 +625,7 @@ static std::string SanitizeTabNameFromSettings(const std::string& rawValue) {
 namespace fs = std::filesystem;
 static fs::path Utf8ToPathMain(const std::string& str);
 
+#ifdef _WIN32
 static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::string& pathUtf8) {
     std::unordered_map<std::string, std::string> kv;
     std::string contents;
@@ -641,6 +644,7 @@ static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::
     }
     return kv;
 }
+#endif
 
 static bool SaveAppSettingsKeyValueFile(const std::string& pathUtf8, const std::vector<std::pair<std::string, std::string>>& items) {
     return harken::settings::SaveKeyValueFile(pathUtf8,items);
@@ -1909,12 +1913,14 @@ static std::string SaveDatabaseFileDialogUtf8(HWND owner) {
 
 #endif
 
+#ifdef _WIN32
 static std::string TrimCopy(std::string s) {
     auto isSpace = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
     while (!s.empty() && isSpace((unsigned char)s.front())) s.erase(s.begin());
     while (!s.empty() && isSpace((unsigned char)s.back())) s.pop_back();
     return s;
 }
+#endif
 
 static void AutoRenameTabBySearch(AppState& state, const std::string& searchText) {
     if (!state.settings.autoRenameTabBySearch) return;
@@ -1941,6 +1947,7 @@ static void AutoRenameTabBySearch(AppState& state, const std::string& searchText
     state.listTabs[state.activeTabIndex].name = displayName.empty() ? L(Misc_AllFiles) : displayName;
 }
 
+#ifdef _WIN32
 static std::string SanitizeWindowsName(std::string name) {
     const std::string invalid = "<>:\"/\\|?*";
     for (char& c : name) {
@@ -1951,12 +1958,15 @@ static std::string SanitizeWindowsName(std::string name) {
     if (name.empty()) name = "_";
     return name;
 }
+#endif
 
 // FolderRenameOp → AppState.h
 
 // OpenGL function loading (minimal)
+#ifdef _WIN32
 typedef BOOL(WINAPI* PFNWGLSWAPINTERVALEXTPROC)(int interval);
 PFNWGLSWAPINTERVALEXTPROC wglSwapIntervalEXT = nullptr;
+#endif
 
 // Global window handle for dialogs (defined in WindowsMain.cpp)
 // extern HWND g_hwnd; -- see WindowsMain.h
@@ -2850,6 +2860,7 @@ bool PitchKnob(const char* label, float* value, float minVal, float maxVal, floa
     return valueChanged;
 }
 
+#ifdef _WIN32
 #ifndef WM_COPYGLOBALDATA
 #define WM_COPYGLOBALDATA 0x0049
 #endif
@@ -3083,6 +3094,13 @@ public:
     HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
     HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**) override { return OLE_E_ADVISENOTSUPPORTED; }
 };
+#endif
+
+#ifdef _WIN32
+static constexpr bool kExternalFileDragAvailable = true;
+#else
+static constexpr bool kExternalFileDragAvailable = false;
+#endif
 
 // Drag operation guard to prevent multiple triggers
 static bool g_isDragging = false;
@@ -3143,7 +3161,9 @@ void ResetDragState() {
 }
 
 // Drag card state for visual feedback
+#ifdef _WIN32
 static bool g_mainWindowHiddenForDrag = false;
+#endif
 // g_hideWindowOnDragDelayMs → WindowsMain.h/cpp，由设置中的 hideWindowOnDragDelayMs 同步
 // g_savedPlacementForDragHide, g_savedPlacementForDragHideValid → WindowsMain.cpp
 
@@ -3160,6 +3180,7 @@ struct DragCardOrigin {
     std::wstring displayName;
 };
 
+#ifdef _WIN32
 static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks, int channels, int bars) {
     if (peaks.empty() || bars <= 0) return {};
     const int safeChannels = (std::max)(1, channels);
@@ -3181,6 +3202,7 @@ static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks,
     for (float& value : envelope) value = std::clamp(value, 0.0f, 1.0f);
     return envelope;
 }
+#endif
 
 static std::wstring DisplayNameForDragPath(const std::string& pathUtf8) {
     std::wstring wide = Utf8ToWide(pathUtf8);
@@ -3211,6 +3233,7 @@ static bool TryGetCachedDragPeaks(const std::string& pathUtf8, std::vector<float
     return false;
 }
 
+#ifdef _WIN32
 // 拖出小卡已有完整视觉反馈；用 1×1 全透明拖影屏蔽 Windows 默认的文件名浮标。
 static void SuppressDefaultDragImage(IDataObject* dataObject) {
     if (!dataObject) return;
@@ -3247,7 +3270,10 @@ static void SuppressDefaultDragImage(IDataObject* dataObject) {
 }
 
 // Start drag operation for files
+#endif
+
 void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr) {
+#ifdef _WIN32
     if (files.empty()) return;
     if (g_isDragging) return;  // Prevent re-entry
     if (g_dragInitiated) return;  // Already initiated drag for this click
@@ -3405,6 +3431,10 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         }
         finalizeDragState(false);
     }
+#else
+    (void)files;
+    (void)origin;
+#endif
 }
 
 // Drag temp files (cleaned up FIFO to avoid unbounded growth)
@@ -3459,6 +3489,7 @@ static void TrackTempDragFile(const std::string& pathUtf8, std::shared_ptr<const
     }
 }
 
+#ifdef _WIN32
 // Create a temp "alias" for a file so the DAW sees a different filename (suffix), without altering the original.
 static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, const std::string& desiredFileNameUtf8) {
     std::string dirUtf8 = GetTempDragDirUtf8();
@@ -3476,7 +3507,9 @@ static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, c
     TrackTempDragFile(dstUtf8);
     return dstUtf8;
 }
+#endif
 
+namespace drag_export {
 static void SplitFileNameUtf8(const std::string& pathUtf8, std::string& outStem, std::string& outExtWithDot) {
     try {
         fs::path p(Utf8ToWide(pathUtf8));
@@ -3489,6 +3522,7 @@ static void SplitFileNameUtf8(const std::string& pathUtf8, std::string& outStem,
     }
     outStem = SanitizeWindowsName(outStem);
     if (outExtWithDot.empty()) outExtWithDot = ".wav";
+}
 }
 
 // Forward declaration — defined below after helper functions
@@ -3533,6 +3567,7 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
                      bool keepHarkenSearchProcessingSuffix = true,
                      const DragCardOrigin* origin = nullptr,
                      const std::string& harkenMetaJson = std::string()) {
+    if (!kExternalFileDragAvailable) return;
     if (!engine.isLoaded()) return;
     if (g_isDragging) return;
 
@@ -3741,7 +3776,7 @@ static bool PrepareCurrentAudioForTransfer(AudioEngine& engine,
 
     if (needsProc || hasRegion) {
         std::string stem, ext;
-        SplitFileNameUtf8(engine.getFileInfo().filePath, stem, ext);
+        drag_export::SplitFileNameUtf8(engine.getFileInfo().filePath, stem, ext);
         std::string suffix;
         if (keepHarkenSearchProcessingSuffix) {
             suffix = hasRegion ? "_region" : "";
@@ -3840,7 +3875,7 @@ static bool ExportFileWithCurrentTransferProcessing(AudioEngine& currentEngine,
     }
 
     std::string stem, ext;
-    SplitFileNameUtf8(sourcePath, stem, ext);
+    drag_export::SplitFileNameUtf8(sourcePath, stem, ext);
     std::string tempDir = GetTempDragDirUtf8();
     std::string finalName = MakeUniqueDragName(
         tempDir, stem + BuildTransferSuffix(processingSnapshot, includeRegion, keepHarkenSearchProcessingSuffix), ".wav");
@@ -3968,6 +4003,7 @@ static bool BuildTransferPayloadForPaths(AudioEngine& engine,
 }
 
 void StartAudioFileDrag(AppState& state, const std::string& filePath) {
+    if (!kExternalFileDragAvailable) return;
     if (filePath.empty() || g_isDragging || g_dragInitiated) return;
     std::vector<std::string> files;
     std::string error;
@@ -4906,6 +4942,7 @@ static std::wstring FindInstalledSteinbergExecutable(const DawTarget& target) {
     return L"";
 }
 
+#ifdef _WIN32
 static std::wstring FindReaperUserPluginsDir(const DawTarget& target) {
     if (Platform::HarkenUserData::PreviewIsolationActive()) return L"";
 
@@ -4983,6 +5020,7 @@ static bool EnsureReaperExtensionInstalled(const DawTarget& target, std::string&
         " — restart REAPER to activate";
     return true;
 }
+#endif
 
 static bool IsNonBlockingReaperInstallFailure(const std::string& msg) {
     return msg.find("REAPER is using it") != std::string::npos;
@@ -8713,7 +8751,7 @@ static inline bool IsSuggestSep(char c) {
     }
 }
 
-static std::string NormalizeSuggestText(const std::string& s) {
+std::string NormalizeSuggestText(const std::string& s) {
     std::string out;
     out.reserve(s.size());
     bool prevSpace = true;
@@ -9465,9 +9503,6 @@ static constexpr int64_t kCoverWallFolderDiscoveryMaxFiles = 50000;
 
 // state.coverWall.fallbackItems / ResultsGen / FacetsGen → state.coverWall.fallbackItems / fallbackResultsGen / fallbackFacetsGen
 
-// Helper: Refresh search results with pagination support
-// Forward declarations (used by RefreshSearchResults)
-static void ApplyFiltersAndRefresh(AppState& state);
 // FilterResultsByFileType declared in WindowsMain.h (non-static)
 
 
@@ -11434,7 +11469,7 @@ static void LoadAllResultsUnderCurrentFilter(AppState& state) {
 }
 
 // Helper: Load more results (for infinite scroll)
-static void LoadMoreResults(AppState& state) {
+void LoadMoreResults(AppState& state) {
     if (state.loadingMore) return;
     if (state.asyncSearchInProgress) return;
 
@@ -16840,7 +16875,7 @@ void ActivatePlaylistView(AppState& state,
     state.syncToTab();
 }
 
-static void ApplyFiltersAndRefresh(AppState& state) {
+void ApplyFiltersAndRefresh(AppState& state) {
     RefreshSearchResults(state, true);
 }
 
@@ -23584,6 +23619,71 @@ void ApplyCustomColors(const AppSettings& settings) {
         settings.customWaveformColor,
         settings.customVolumeColor);
     SyncLegacyColorsFromTheme();
+}
+
+// The one visual-theme entry every host calls.
+//
+// Windows WinMain and the macOS host must never choose colors themselves: they
+// hand the already-loaded settings to this function, which resolves the theme
+// the settings ask for (stock preset / user theme file / custom colors over a
+// stock preset) through ThemeColors, then applies the interface scale on top.
+// Every color a surface paints comes from that resolved scheme, so this stays
+// the only place that writes ImGui's style colors or the waveform globals.
+void ApplyThemeForSettings(const AppState& state, float scale) {
+    const bool customThemeSelected =
+        state.settings.theme == AppTheme::Custom && !state.settings.customThemeName.empty();
+    const std::string settingsFileUtf8 =
+        g_appSettingsPathUtf8.empty()
+            ? Platform::HarkenUserData::JoinExeFileUtf8(GetExeDirUtf8(), "settings.ini")
+            : g_appSettingsPathUtf8;
+    bool appliedVisualTheme = false;
+
+    if (harken::theme_schedule::Ready() && state.settings.theme == AppTheme::Custom &&
+        ThemeColors::customized()) {
+        ThemeColors::applyToImGui();
+        appliedVisualTheme = true;
+    } else if (state.settings.theme == AppTheme::Custom && !state.settings.customThemeName.empty()) {
+        if (!ThemeColors::customized()) {
+            try {
+                const std::filesystem::path settingsFile = std::filesystem::u8path(settingsFileUtf8);
+                const std::filesystem::path customPath =
+                    harken::theme_library::CustomThemePath(settingsFile);
+                const std::filesystem::path legacyPath = std::filesystem::u8path(
+                    Platform::HarkenUserData::JoinExeFileUtf8(GetExeDirUtf8(), "theme_custom.json"));
+                std::string adoptError;
+                harken::theme_library::AdoptLegacyCustomTheme(legacyPath, customPath, adoptError);
+                appliedVisualTheme = ThemeColors::loadAndApplyThemeFile(customPath.u8string());
+            } catch (...) {}
+        }
+        if (!appliedVisualTheme && ThemeColors::customized()) {
+            ThemeColors::applyToImGui();
+            appliedVisualTheme = true;
+        }
+        if (!appliedVisualTheme) {
+            ApplyTheme(AppTheme::Dark);
+            appliedVisualTheme = true;
+        }
+    } else {
+        if (!state.showThemeEditor) {
+            ThemeColors::deactivateCustomTheme();
+        }
+        ApplyTheme(state.settings.theme);
+        appliedVisualTheme = true;
+        if (state.settings.useCustomColors) {
+            ApplyCustomColors(state.settings);
+        }
+        if (!state.settings.useCustomColors &&
+            ThemeColors::shouldApplyCurrentScheme(state.showThemeEditor, customThemeSelected)) {
+            ThemeColors::applyToImGui();
+        }
+    }
+    if (!appliedVisualTheme &&
+        ThemeColors::shouldApplyCurrentScheme(state.showThemeEditor, customThemeSelected)) {
+        ThemeColors::applyToImGui();
+    }
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.ScaleAllSizes(scale);
+    ThemeColors::discardPendingUiChromeResync();
 }
 
 // FFT and spectrogram generation
@@ -30468,10 +30568,15 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
             // Cache wheel deltas BEFORE consuming them (otherwise zoom/pan will never see input)
             const float wheel = io.MouseWheel;
             const float wheelH = io.MouseWheelH;
+#ifdef _WIN32
             // When the user clicks WebUI controls (WebView2), keyboard focus may move away from the ImGui host.
             // In that case ImGui's modifier flags may not update, but we still want Ctrl/Shift wheel zoom to work.
             const bool ctrlDown = io.KeyCtrl || ((::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
             const bool shiftDown = io.KeyShift || ((::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
+#else
+            const bool ctrlDown = io.KeyCtrl;
+            const bool shiftDown = io.KeyShift;
+#endif
 
             bool plainTab = ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !ctrlDown && !io.KeyAlt;
             if (plainTab && waveformValid && state.audioEngine.isLoaded()) {
@@ -30595,8 +30700,8 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                 exportZoneH = std::max(1.0f, waveformPos.y + waveformHeight - exportZoneY0);
             }
             const float exportTopH = std::max(12.0f, exportZoneH * 0.15f);
-            dawTopZone = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
-            isTop15 = dawTopZone;
+            isTop15 = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
+            dawTopZone = kExternalFileDragAvailable && isTop15;
 
             bool rawFadeIn = hitFadeInHandle(
                 mousePos.x, mousePos.y, inPt, outPt, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
@@ -44772,7 +44877,7 @@ void RenderUI(AppState& state) {
 
 // Drag support - use Windows OLE DoDragDrop for external apps (DAWs).
                     // Track drag start on mouse down
-                    if (!entry.isDirectory && ImGui::IsItemActive()) {
+                    if (kExternalFileDragAvailable && !entry.isDirectory && ImGui::IsItemActive()) {
                         if (ImGui::IsMouseClicked(0)) {
                             g_dragStartMousePos = ImGui::GetMousePos();
                             g_dragItemId = entryIndex;
@@ -46609,7 +46714,7 @@ void RenderUI(AppState& state) {
                     }
 
                     // Track drag start on mouse down
-                    if (ImGui::IsItemActive()) {
+                    if (kExternalFileDragAvailable && ImGui::IsItemActive()) {
                         int dbItemId = i + 10000;  // Offset to avoid collision with browser items
                         if (ImGui::IsMouseClicked(0)) {
                             g_dragStartMousePos = ImGui::GetMousePos();
@@ -52090,8 +52195,8 @@ void RenderUI(AppState& state) {
                 exportZoneH = std::max(1.0f, waveformPos.y + waveformHeight - exportZoneY0);
             }
             const float exportTopH = std::max(12.0f, exportZoneH * 0.15f);
-            dawTopZone = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
-            isTop15 = dawTopZone;
+            isTop15 = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
+            dawTopZone = kExternalFileDragAvailable && isTop15;
 
             bool rawFadeIn = hitFadeInHandle(
                 mousePos.x, mousePos.y, inPt, outPt, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,

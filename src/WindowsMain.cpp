@@ -10056,58 +10056,11 @@ static int SnapUiFontSizePx(int px) {
     return best;
 }
 
+// The sequence itself lives in main.cpp (ApplyThemeForSettings) so the macOS
+// host and this host share exactly one theme path; this keeps the historical
+// name used by the frame loop and startup below.
 static void ApplyThemeAndScaleForSettings(const AppState& state, float scale) {
-    const bool customThemeSelected =
-        state.settings.theme == AppTheme::Custom && !state.settings.customThemeName.empty();
-    bool appliedVisualTheme = false;
-
-    if (harken::theme_schedule::Ready() && state.settings.theme == AppTheme::Custom && ThemeColors::customized()) {
-        ThemeColors::applyToImGui();
-        appliedVisualTheme = true;
-    } else if (state.settings.theme == AppTheme::Custom && !state.settings.customThemeName.empty()) {
-        if (!ThemeColors::customized()) {
-            try {
-                const std::filesystem::path settingsFile = std::filesystem::u8path(
-                    g_appSettingsPathUtf8.empty() ? (GetExeDirUtf8() + "\\settings.ini")
-                                                  : g_appSettingsPathUtf8);
-                const std::filesystem::path customPath =
-                    harken::theme_library::CustomThemePath(settingsFile);
-                const std::filesystem::path legacyPath =
-                    std::filesystem::u8path(GetExeDirUtf8() + "\\theme_custom.json");
-                std::string adoptError;
-                harken::theme_library::AdoptLegacyCustomTheme(legacyPath, customPath, adoptError);
-                appliedVisualTheme = ThemeColors::loadAndApplyThemeFile(customPath.u8string());
-            } catch (...) {}
-        }
-        if (!appliedVisualTheme && ThemeColors::customized()) {
-            ThemeColors::applyToImGui();
-            appliedVisualTheme = true;
-        }
-        if (!appliedVisualTheme) {
-            ApplyTheme(AppTheme::Dark);
-            appliedVisualTheme = true;
-        }
-    } else {
-        if (!state.showThemeEditor) {
-            ThemeColors::deactivateCustomTheme();
-        }
-        ApplyTheme(state.settings.theme);
-        appliedVisualTheme = true;
-        if (state.settings.useCustomColors) {
-            ApplyCustomColors(state.settings);
-        }
-        if (!state.settings.useCustomColors &&
-            ThemeColors::shouldApplyCurrentScheme(state.showThemeEditor, customThemeSelected)) {
-            ThemeColors::applyToImGui();
-        }
-    }
-    if (!appliedVisualTheme &&
-        ThemeColors::shouldApplyCurrentScheme(state.showThemeEditor, customThemeSelected)) {
-        ThemeColors::applyToImGui();
-    }
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.ScaleAllSizes(scale);
-    ThemeColors::discardPendingUiChromeResync();
+    ApplyThemeForSettings(state, scale);
 }
 
 static ImVec4 GetThemeClearColor() {
@@ -14129,7 +14082,26 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         const auto argument = Platform::ReadProcessArgument(argumentIndex);
         if (argument.status != Platform::ProcessArgumentStatus::Success) break;
         if (argument.value != L"--refresh-pinned-taskbar-icons") continue;
-        (void)Platform::RefreshPinnedTaskbarIcons();
+        const std::uint32_t refreshedCount =
+            Platform::RefreshPinnedTaskbarIcons(/*refreshShellIconsAfterUpgrade=*/true);
+        // Leave a receipt: without it "no pin matched" and "matched but Explorer
+        // ignored the notification" are indistinguishable when verifying an
+        // upgrade after the fact.
+        {
+            wchar_t tempPath[MAX_PATH * 2] = {};
+            const DWORD tempLength =
+                ::GetTempPathW(static_cast<DWORD>(std::size(tempPath)), tempPath);
+            if (tempLength > 0 && tempLength < std::size(tempPath)) {
+                std::wstring receiptPath(tempPath);
+                receiptPath += L"harken-pinned-refresh.log";
+                if (FILE* receipt = ::_wfopen(receiptPath.c_str(), L"a")) {
+                    std::fwprintf(receipt, L"refreshed=%u\n", refreshedCount);
+                    std::fclose(receipt);
+                }
+            }
+            std::printf("refreshed=%u\n", refreshedCount);
+            std::fflush(stdout);
+        }
         return 0;
     }
 

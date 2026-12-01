@@ -2668,7 +2668,7 @@ struct AppState {
     int64_t randomTotalPool = 0;
     std::set<int64_t> playedFileIds;
     bool randomAllPlayed = false;
-    static const int RANDOM_PAGE_SIZE = 50;
+    static constexpr int RANDOM_PAGE_SIZE = 50;
     
     void resetRandomSampling();
 
@@ -2693,7 +2693,7 @@ struct AppState {
     // 主波形默认高精度
     // Main waveform default precision. Higher zoom-only detail is generated
     // on demand and should not be treated as the persistent default cache tier.
-    static const int WAVEFORM_DEFAULT_DETAIL_PEAKS = 3000;
+    static constexpr int WAVEFORM_DEFAULT_DETAIL_PEAKS = 3000;
     
 // 内存预算管理器（字节预算）
     class MemoryBudget* memoryBudget = nullptr;  // 全局内存预算管理器
