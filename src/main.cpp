@@ -71,6 +71,8 @@
 #include "sqlite3.h"
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
+#include "ScanFailureDetailUi.h"
+#include "ScanFailureExport.h"
 #include "ScanFailureHistory.h"
 #include "ScanFailureHistoryCapture.h"
 #include "PathUtils.h"  // Canonical folder filters and scroll targets.
@@ -148,6 +150,7 @@
 #include "platform/settings_import_dialog.h"
 #include "platform/cover_image_import_dialog.h"
 #include "platform/region_wav_export_dialog.h"
+#include "platform/scan_failure_export_dialog.h"
 #include "platform/thesaurus_json_dialog.h"
 #include "platform/harken_user_data_layout.h"
 #include "Localization.h"
@@ -509,6 +512,7 @@ static std::string TrimLine(const std::string& s) {
     return s.substr(a, b - a);
 }
 
+#ifdef _WIN32
 static bool ParseBool(const std::string& v, bool defVal) {
     std::string s = v;
     std::transform(s.begin(), s.end(), s.begin(), ::tolower);
@@ -524,6 +528,7 @@ static int ParseInt(const std::string& v, int defVal) {
 static float ParseFloat(const std::string& v, float defVal) {
     try { return std::stof(v); } catch (...) { return defVal; }
 }
+#endif
 
 static bool LooksLikeUtf8AsAnsiMojibake(const std::string& value) {
     if (value.empty()) return false;
@@ -619,6 +624,7 @@ static std::string SanitizeTabNameFromSettings(const std::string& rawValue) {
 namespace fs = std::filesystem;
 static fs::path Utf8ToPathMain(const std::string& str);
 
+#ifdef _WIN32
 static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::string& pathUtf8) {
     std::unordered_map<std::string, std::string> kv;
     std::string contents;
@@ -637,6 +643,7 @@ static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::
     }
     return kv;
 }
+#endif
 
 static bool SaveAppSettingsKeyValueFile(const std::string& pathUtf8, const std::vector<std::pair<std::string, std::string>>& items) {
     return harken::settings::SaveKeyValueFile(pathUtf8,items);
@@ -1905,12 +1912,14 @@ static std::string SaveDatabaseFileDialogUtf8(HWND owner) {
 
 #endif
 
+#ifdef _WIN32
 static std::string TrimCopy(std::string s) {
     auto isSpace = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
     while (!s.empty() && isSpace((unsigned char)s.front())) s.erase(s.begin());
     while (!s.empty() && isSpace((unsigned char)s.back())) s.pop_back();
     return s;
 }
+#endif
 
 static void AutoRenameTabBySearch(AppState& state, const std::string& searchText) {
     if (!state.settings.autoRenameTabBySearch) return;
@@ -1937,6 +1946,7 @@ static void AutoRenameTabBySearch(AppState& state, const std::string& searchText
     state.listTabs[state.activeTabIndex].name = displayName.empty() ? L(Misc_AllFiles) : displayName;
 }
 
+#ifdef _WIN32
 static std::string SanitizeWindowsName(std::string name) {
     const std::string invalid = "<>:\"/\\|?*";
     for (char& c : name) {
@@ -1947,12 +1957,15 @@ static std::string SanitizeWindowsName(std::string name) {
     if (name.empty()) name = "_";
     return name;
 }
+#endif
 
 // FolderRenameOp → AppState.h
 
 // OpenGL function loading (minimal)
+#ifdef _WIN32
 typedef BOOL(WINAPI* PFNWGLSWAPINTERVALEXTPROC)(int interval);
 PFNWGLSWAPINTERVALEXTPROC wglSwapIntervalEXT = nullptr;
+#endif
 
 // Global window handle for dialogs (defined in WindowsMain.cpp)
 // extern HWND g_hwnd; -- see WindowsMain.h
@@ -2846,6 +2859,7 @@ bool PitchKnob(const char* label, float* value, float minVal, float maxVal, floa
     return valueChanged;
 }
 
+#ifdef _WIN32
 #ifndef WM_COPYGLOBALDATA
 #define WM_COPYGLOBALDATA 0x0049
 #endif
@@ -3079,6 +3093,13 @@ public:
     HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
     HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**) override { return OLE_E_ADVISENOTSUPPORTED; }
 };
+#endif
+
+#ifdef _WIN32
+static constexpr bool kExternalFileDragAvailable = true;
+#else
+static constexpr bool kExternalFileDragAvailable = false;
+#endif
 
 // Drag operation guard to prevent multiple triggers
 static bool g_isDragging = false;
@@ -3139,7 +3160,9 @@ void ResetDragState() {
 }
 
 // Drag card state for visual feedback
+#ifdef _WIN32
 static bool g_mainWindowHiddenForDrag = false;
+#endif
 // g_hideWindowOnDragDelayMs → WindowsMain.h/cpp，由设置中的 hideWindowOnDragDelayMs 同步
 // g_savedPlacementForDragHide, g_savedPlacementForDragHideValid → WindowsMain.cpp
 
@@ -3156,6 +3179,7 @@ struct DragCardOrigin {
     std::wstring displayName;
 };
 
+#ifdef _WIN32
 static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks, int channels, int bars) {
     if (peaks.empty() || bars <= 0) return {};
     const int safeChannels = (std::max)(1, channels);
@@ -3177,6 +3201,7 @@ static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks,
     for (float& value : envelope) value = std::clamp(value, 0.0f, 1.0f);
     return envelope;
 }
+#endif
 
 static std::wstring DisplayNameForDragPath(const std::string& pathUtf8) {
     std::wstring wide = Utf8ToWide(pathUtf8);
@@ -3207,6 +3232,7 @@ static bool TryGetCachedDragPeaks(const std::string& pathUtf8, std::vector<float
     return false;
 }
 
+#ifdef _WIN32
 // 拖出小卡已有完整视觉反馈；用 1×1 全透明拖影屏蔽 Windows 默认的文件名浮标。
 static void SuppressDefaultDragImage(IDataObject* dataObject) {
     if (!dataObject) return;
@@ -3243,7 +3269,10 @@ static void SuppressDefaultDragImage(IDataObject* dataObject) {
 }
 
 // Start drag operation for files
+#endif
+
 void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr) {
+#ifdef _WIN32
     if (files.empty()) return;
     if (g_isDragging) return;  // Prevent re-entry
     if (g_dragInitiated) return;  // Already initiated drag for this click
@@ -3401,6 +3430,10 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         }
         finalizeDragState(false);
     }
+#else
+    (void)files;
+    (void)origin;
+#endif
 }
 
 // Drag temp files (cleaned up FIFO to avoid unbounded growth)
@@ -3450,6 +3483,7 @@ static void TrackTempDragFile(const std::string& pathUtf8) {
     }
 }
 
+#ifdef _WIN32
 // Create a temp "alias" for a file so the DAW sees a different filename (suffix), without altering the original.
 static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, const std::string& desiredFileNameUtf8) {
     std::string dirUtf8 = GetTempDragDirUtf8();
@@ -3467,7 +3501,9 @@ static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, c
     TrackTempDragFile(dstUtf8);
     return dstUtf8;
 }
+#endif
 
+namespace drag_export {
 static void SplitFileNameUtf8(const std::string& pathUtf8, std::string& outStem, std::string& outExtWithDot) {
     try {
         fs::path p(Utf8ToWide(pathUtf8));
@@ -3480,6 +3516,7 @@ static void SplitFileNameUtf8(const std::string& pathUtf8, std::string& outStem,
     }
     outStem = SanitizeWindowsName(outStem);
     if (outExtWithDot.empty()) outExtWithDot = ".wav";
+}
 }
 
 // Forward declaration — defined below after helper functions
@@ -3524,6 +3561,7 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
                      bool keepHarkenSearchProcessingSuffix = true,
                      const DragCardOrigin* origin = nullptr,
                      const std::string& harkenMetaJson = std::string()) {
+    if (!kExternalFileDragAvailable) return;
     if (!engine.isLoaded()) return;
     if (g_isDragging) return;
 
@@ -3732,7 +3770,7 @@ static bool PrepareCurrentAudioForTransfer(AudioEngine& engine,
 
     if (needsProc || hasRegion) {
         std::string stem, ext;
-        SplitFileNameUtf8(engine.getFileInfo().filePath, stem, ext);
+        drag_export::SplitFileNameUtf8(engine.getFileInfo().filePath, stem, ext);
         std::string suffix;
         if (keepHarkenSearchProcessingSuffix) {
             suffix = hasRegion ? "_region" : "";
@@ -3831,7 +3869,7 @@ static bool ExportFileWithCurrentTransferProcessing(AudioEngine& currentEngine,
     }
 
     std::string stem, ext;
-    SplitFileNameUtf8(sourcePath, stem, ext);
+    drag_export::SplitFileNameUtf8(sourcePath, stem, ext);
     std::string tempDir = GetTempDragDirUtf8();
     std::string finalName = MakeUniqueDragName(
         tempDir, stem + BuildTransferSuffix(processingSnapshot, includeRegion, keepHarkenSearchProcessingSuffix), ".wav");
@@ -3959,6 +3997,7 @@ static bool BuildTransferPayloadForPaths(AudioEngine& engine,
 }
 
 void StartAudioFileDrag(AppState& state, const std::string& filePath) {
+    if (!kExternalFileDragAvailable) return;
     if (filePath.empty() || g_isDragging || g_dragInitiated) return;
     std::vector<std::string> files;
     std::string error;
@@ -4890,6 +4929,7 @@ static std::wstring FindInstalledSteinbergExecutable(const DawTarget& target) {
     return L"";
 }
 
+#ifdef _WIN32
 static std::wstring FindReaperUserPluginsDir(const DawTarget& target) {
     if (Platform::HarkenUserData::PreviewIsolationActive()) return L"";
 
@@ -4967,6 +5007,7 @@ static bool EnsureReaperExtensionInstalled(const DawTarget& target, std::string&
         " — restart REAPER to activate";
     return true;
 }
+#endif
 
 static bool IsNonBlockingReaperInstallFailure(const std::string& msg) {
     return msg.find("REAPER is using it") != std::string::npos;
@@ -8695,7 +8736,7 @@ static inline bool IsSuggestSep(char c) {
     }
 }
 
-static std::string NormalizeSuggestText(const std::string& s) {
+std::string NormalizeSuggestText(const std::string& s) {
     std::string out;
     out.reserve(s.size());
     bool prevSpace = true;
@@ -9447,9 +9488,6 @@ static constexpr int64_t kCoverWallFolderDiscoveryMaxFiles = 50000;
 
 // state.coverWall.fallbackItems / ResultsGen / FacetsGen → state.coverWall.fallbackItems / fallbackResultsGen / fallbackFacetsGen
 
-// Helper: Refresh search results with pagination support
-// Forward declarations (used by RefreshSearchResults)
-static void ApplyFiltersAndRefresh(AppState& state);
 // FilterResultsByFileType declared in WindowsMain.h (non-static)
 
 
@@ -11291,6 +11329,7 @@ void RefreshSearchResults(AppState& state, bool resetPagination) {
     RefreshSearchResultsWithRowLimit(state, resetPagination, AppState::PAGE_SIZE);
 }
 
+
 void PumpScanCoverResultsRefresh(AppState& state, bool coverBackfillUpdated) {
     auto& refresh = state.scanCoverResultsRefresh;
     if (refresh.scanGeneration == 0) return;
@@ -11415,7 +11454,7 @@ static void LoadAllResultsUnderCurrentFilter(AppState& state) {
 }
 
 // Helper: Load more results (for infinite scroll)
-static void LoadMoreResults(AppState& state) {
+void LoadMoreResults(AppState& state) {
     if (state.loadingMore) return;
     if (state.asyncSearchInProgress) return;
 
@@ -16821,7 +16860,7 @@ void ActivatePlaylistView(AppState& state,
     state.syncToTab();
 }
 
-static void ApplyFiltersAndRefresh(AppState& state) {
+void ApplyFiltersAndRefresh(AppState& state) {
     RefreshSearchResults(state, true);
 }
 
@@ -22977,61 +23016,9 @@ static int PushWaveformShellStyle(const ThemeColorScheme& tcs) {
     return 7;
 }
 
-static void DrawUnifiedProgressBar(float fraction, const ImVec2& sizeArg,
-                                   const char* overlayText = nullptr, bool splitTextContrast = false) {
-    auto mixColor = [](const ImVec4& a, const ImVec4& b, float t) -> ImVec4 {
-        return ImVec4(
-            a.x + (b.x - a.x) * t,
-            a.y + (b.y - a.y) * t,
-            a.z + (b.z - a.z) * t,
-            a.w + (b.w - a.w) * t);
-    };
-    auto withAlpha = [](const ImVec4& c, float alpha) -> ImVec4 {
-        return ImVec4(c.x, c.y, c.z, alpha);
-    };
-    fraction = std::clamp(fraction, 0.0f, 1.0f);
-    float barW = sizeArg.x > 0 ? sizeArg.x : ImGui::GetContentRegionAvail().x;
-    float barH = sizeArg.y > 0 ? sizeArg.y : 10.0f;
-    ImVec2 pos = ImGui::GetCursorScreenPos();
-    ImVec2 size(barW, barH);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const auto& tcs = ThemeColors::current();
-    const float rounding = 2.0f;
-    ImU32 colTrack = ImGui::GetColorU32(ImGuiCol_FrameBg);
-    ImU32 colFill = ImGui::GetColorU32(withAlpha(tcs.controlAccent, 1.0f));
-    ImU32 colBorder = ImGui::GetColorU32(ImGuiCol_Border, 0.5f);
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), colTrack, rounding);
-    if (fraction > 0.001f) {
-        float fillW = size.x * fraction;
-        dl->AddRectFilled(pos, ImVec2(pos.x + fillW, pos.y + size.y), colFill, rounding);
-    }
-    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), colBorder, rounding);
-    if (overlayText && overlayText[0]) {
-        ImVec2 textSize = ImGui::CalcTextSize(overlayText);
-        ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
-        if (splitTextContrast) {
-            const float fillEnd = pos.x + size.x * fraction;
-            const ImVec4 fillInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.controlAccent, 4.5);
-            const ImVec4 trackInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.frameBgBase, 4.5);
-            dl->PushClipRect(pos, ImVec2(fillEnd, pos.y + size.y), true);
-            dl->AddText(textPos, ImGui::GetColorU32(fillInk), overlayText);
-            dl->PopClipRect();
-            dl->PushClipRect(ImVec2(fillEnd, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), true);
-            dl->AddText(textPos, ImGui::GetColorU32(trackInk), overlayText);
-            dl->PopClipRect();
-        } else {
-        const ImVec4 textCol = fraction >= 0.55f
-            ? withAlpha(mixColor(tcs.mainWindowBG, tcs.interfaceText, 0.24f), 1.0f)
-            : withAlpha(tcs.interfaceText, 1.0f);
-        const ImVec4 shadowCol = fraction >= 0.55f
-            ? withAlpha(mixColor(tcs.mainWindowBG, tcs.chromeBorder, 0.56f), 0.26f)
-            : withAlpha(mixColor(tcs.mainWindowBG, tcs.chromeBorder, 0.60f), 0.74f);
-        dl->AddText(ImVec2(textPos.x + 1, textPos.y + 1), ImGui::GetColorU32(shadowCol), overlayText);
-        dl->AddText(textPos, ImGui::GetColorU32(textCol), overlayText);
-        }
-    }
-    ImGui::Dummy(size);
-}
+// The unified progress bar lives in the shared widget layer so tool windows
+// outside this translation unit can use the same component.
+using aura::ui::DrawUnifiedProgressBar;
 
 // Sync legacy globals FROM ThemeColorScheme (read-only mirror).
 // Legacy vars are kept for backward compat; ThemeColorScheme is the sole source of truth.
@@ -23617,6 +23604,71 @@ void ApplyCustomColors(const AppSettings& settings) {
         settings.customWaveformColor,
         settings.customVolumeColor);
     SyncLegacyColorsFromTheme();
+}
+
+// The one visual-theme entry every host calls.
+//
+// Windows WinMain and the macOS host must never choose colors themselves: they
+// hand the already-loaded settings to this function, which resolves the theme
+// the settings ask for (stock preset / user theme file / custom colors over a
+// stock preset) through ThemeColors, then applies the interface scale on top.
+// Every color a surface paints comes from that resolved scheme, so this stays
+// the only place that writes ImGui's style colors or the waveform globals.
+void ApplyThemeForSettings(const AppState& state, float scale) {
+    const bool customThemeSelected =
+        state.settings.theme == AppTheme::Custom && !state.settings.customThemeName.empty();
+    const std::string settingsFileUtf8 =
+        g_appSettingsPathUtf8.empty()
+            ? Platform::HarkenUserData::JoinExeFileUtf8(GetExeDirUtf8(), "settings.ini")
+            : g_appSettingsPathUtf8;
+    bool appliedVisualTheme = false;
+
+    if (harken::theme_schedule::Ready() && state.settings.theme == AppTheme::Custom &&
+        ThemeColors::customized()) {
+        ThemeColors::applyToImGui();
+        appliedVisualTheme = true;
+    } else if (state.settings.theme == AppTheme::Custom && !state.settings.customThemeName.empty()) {
+        if (!ThemeColors::customized()) {
+            try {
+                const std::filesystem::path settingsFile = std::filesystem::u8path(settingsFileUtf8);
+                const std::filesystem::path customPath =
+                    harken::theme_library::CustomThemePath(settingsFile);
+                const std::filesystem::path legacyPath = std::filesystem::u8path(
+                    Platform::HarkenUserData::JoinExeFileUtf8(GetExeDirUtf8(), "theme_custom.json"));
+                std::string adoptError;
+                harken::theme_library::AdoptLegacyCustomTheme(legacyPath, customPath, adoptError);
+                appliedVisualTheme = ThemeColors::loadAndApplyThemeFile(customPath.u8string());
+            } catch (...) {}
+        }
+        if (!appliedVisualTheme && ThemeColors::customized()) {
+            ThemeColors::applyToImGui();
+            appliedVisualTheme = true;
+        }
+        if (!appliedVisualTheme) {
+            ApplyTheme(AppTheme::Dark);
+            appliedVisualTheme = true;
+        }
+    } else {
+        if (!state.showThemeEditor) {
+            ThemeColors::deactivateCustomTheme();
+        }
+        ApplyTheme(state.settings.theme);
+        appliedVisualTheme = true;
+        if (state.settings.useCustomColors) {
+            ApplyCustomColors(state.settings);
+        }
+        if (!state.settings.useCustomColors &&
+            ThemeColors::shouldApplyCurrentScheme(state.showThemeEditor, customThemeSelected)) {
+            ThemeColors::applyToImGui();
+        }
+    }
+    if (!appliedVisualTheme &&
+        ThemeColors::shouldApplyCurrentScheme(state.showThemeEditor, customThemeSelected)) {
+        ThemeColors::applyToImGui();
+    }
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.ScaleAllSizes(scale);
+    ThemeColors::discardPendingUiChromeResync();
 }
 
 // FFT and spectrogram generation
@@ -28635,6 +28687,7 @@ std::string SetupDockGestureFixtureForQa(AppState& state, std::string_view resiz
             {"mod-workflow", &state.panelWorkflow, &state.showWorkflowDialog},
             {"mod-transfer", &state.panelTransfer, &state.showTransferDialog},
             {"mod-batch-edit", &state.panelBatchEdit, nullptr},
+            {"mod-relink", &state.panelRelink, &state.showRelinkDialog},
         };
         const FixturePanel* target = nullptr;
         for (const auto& entry : modules) {
@@ -28823,7 +28876,8 @@ static void MirrorDockRootExtent(AppState& state, aura::ui::dock::DockSide root,
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries)
             if (aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(root), entry.id))
                 entry.panel->dockedHeight = rect.height;
@@ -30497,10 +30551,15 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
             // Cache wheel deltas BEFORE consuming them (otherwise zoom/pan will never see input)
             const float wheel = io.MouseWheel;
             const float wheelH = io.MouseWheelH;
+#ifdef _WIN32
             // When the user clicks WebUI controls (WebView2), keyboard focus may move away from the ImGui host.
             // In that case ImGui's modifier flags may not update, but we still want Ctrl/Shift wheel zoom to work.
             const bool ctrlDown = io.KeyCtrl || ((::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
             const bool shiftDown = io.KeyShift || ((::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
+#else
+            const bool ctrlDown = io.KeyCtrl;
+            const bool shiftDown = io.KeyShift;
+#endif
 
             bool plainTab = ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !ctrlDown && !io.KeyAlt;
             if (plainTab && waveformValid && state.audioEngine.isLoaded()) {
@@ -30624,8 +30683,8 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                 exportZoneH = std::max(1.0f, waveformPos.y + waveformHeight - exportZoneY0);
             }
             const float exportTopH = std::max(12.0f, exportZoneH * 0.15f);
-            dawTopZone = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
-            isTop15 = dawTopZone;
+            isTop15 = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
+            dawTopZone = kExternalFileDragAvailable && isTop15;
 
             bool rawFadeIn = hitFadeInHandle(
                 mousePos.x, mousePos.y, inPt, outPt, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
@@ -35668,7 +35727,17 @@ void RenderUI(AppState& state) {
                             ImGui::TextWrapped("%s", L(Scan_NetworkLibraryUnreachable));
                             const auto context = error.substr(networkKey + std::strlen("Scan_NetworkLibraryUnreachable"));
                             if (!context.empty()) ImGui::TextWrapped("%s", context.c_str());
-                        } else ImGui::TextWrapped("%s", error.c_str());
+                        } else {
+                            const auto detail = HarkenSearch::DescribeScanFailure(error);
+                            if (HarkenSearch::ScanFailureHasExplanation(detail)) {
+                                ImGui::TextWrapped("%s", detail.reason.c_str());
+                                if (!detail.advice.empty()) ImGui::TextWrapped("%s", detail.advice.c_str());
+                                if (!detail.path.empty())
+                                    ImGui::TextWrapped("%s%s", L(Main_PathLabelSpace), detail.path.c_str());
+                            } else {
+                                ImGui::TextWrapped("%s", detail.raw.c_str());
+                            }
+                        }
                         ImGui::TreePop();
                     }
                     ImGui::PopID();
@@ -38817,6 +38886,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-workflow") return &state.panelWorkflow;
         if (id == "mod-transfer") return &state.panelTransfer;
         if (id == "mod-batch-edit") return &state.panelBatchEdit;
+        if (id == "mod-relink") return &state.panelRelink;
         return nullptr;
     };
     const auto tabAvailable = [&](std::string_view id) {
@@ -38928,6 +38998,7 @@ void RenderUI(AppState& state) {
     state.showTagBrowser = state.panelTagBrowser.visible;
     state.showWorkflowDialog = state.panelWorkflow.visible;
     state.showTransferDialog = state.panelTransfer.visible;
+    state.showRelinkDialog = state.panelRelink.visible;
     syncDockModuleVisibility("mod-ucs-browser", state.panelUCSBrowser.visible,
         state.panelUCSBrowser.floating, PanelSideToDockSide(state.panelUCSBrowser.dockSide), 0.24f);
     syncDockModuleVisibility("mod-tag-browser", state.panelTagBrowser.visible,
@@ -38938,6 +39009,8 @@ void RenderUI(AppState& state) {
         state.panelTransfer.floating, PanelSideToDockSide(state.panelTransfer.dockSide), 0.28f);
     syncDockModuleVisibility("mod-batch-edit", state.panelBatchEdit.visible,
         state.panelBatchEdit.floating, PanelSideToDockSide(state.panelBatchEdit.dockSide), 0.40f);
+    syncDockModuleVisibility("mod-relink", state.panelRelink.visible,
+        state.panelRelink.floating, PanelSideToDockSide(state.panelRelink.dockSide), 0.28f);
 
     const auto moduleDockedInRegion = [&](const char* moduleId, aura::ui::dock::DockSide region) {
         return aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(region), moduleId);
@@ -38966,7 +39039,8 @@ void RenderUI(AppState& state) {
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries)
             if (moduleDockedInRegion(entry.id, side)) return &entry.panel->dockedHeight;
         return nullptr;
@@ -40535,7 +40609,8 @@ void RenderUI(AppState& state) {
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries) {
             if (!moduleDockedInRegion(entry.id, side)) continue;
             auto& panel = *entry.panel;
@@ -40634,7 +40709,8 @@ void RenderUI(AppState& state) {
     const auto usesDockToolPalette = [](std::string_view module) {
         return module == "info" || module == "similar-sounds" || module == "mod-ucs-browser" ||
                module == "mod-tag-browser" || module == "mod-workflow" ||
-               module == "mod-transfer" || module == "mod-batch-edit";
+               module == "mod-transfer" || module == "mod-batch-edit" ||
+               module == "mod-relink";
     };
     struct DockToolPalette {
         ImVec4 body;
@@ -41199,6 +41275,10 @@ void RenderUI(AppState& state) {
             renderGroupedUtility(state.panelTransfer, state.showTransferDialog, RenderTransferDialogContent);
         } else if (module == "mod-batch-edit") {
             DrawBatchEditPanel(state);
+        } else if (module == "mod-relink") {
+            if (aura::ui::RenderRelinkContent(state)) {
+                RefreshSearchResults(state, true);
+            }
         }
     };
     const auto drawSimilarBodyPerimeter = [&](ImVec2 pos, ImVec2 size) {
@@ -41411,6 +41491,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-tag-browser") return L(ModuleUI_TagSystemTitle);
         if (id == "mod-workflow") return L(ModuleUI_WorkflowTitle);
         if (id == "mod-batch-edit") return L(Dlg_BatchOp);
+        if (id == "mod-relink") return L(Relink_Title);
         return L(ModuleUI_TransferTitle);
     };
     auto detachDockTab = [&](std::string_view id, bool dragging) {
@@ -43937,7 +44018,11 @@ void RenderUI(AppState& state) {
         if (showAuditionHeat) fixedColsWidth += auditionHeatWidth;
         float minInnerWidth = fixedColsWidth + 600.0f;  // 至少600px给文件名+波形
         float availWidth = ImGui::GetContentRegionAvail().x;
-        float innerWidth = (std::max)(minInnerWidth, availWidth);
+        // A transient vertical scrollbar animates the available width. Folding that
+        // back into the table's explicit content width re-lays out (and repaints)
+        // the whole list every frame, so only ask for the fixed minimum when the
+        // fixed columns genuinely do not fit; otherwise let the table size itself.
+        float innerWidth = minInnerWidth > availWidth ? minInnerWidth : 0.0f;
         float flexibleColsWidth = (std::max)(600.0f, availWidth - fixedColsWidth);
         float fileNameColW = flexibleColsWidth * (5.2f / (5.2f + 3.2f));
         float waveformColW = flexibleColsWidth - fileNameColW;
@@ -44119,6 +44204,9 @@ void RenderUI(AppState& state) {
             state.qaRegions.listTableInnerWidth = resultsTable->InnerRect.GetWidth();
             state.qaRegions.listTableScrollX = ImGui::GetScrollX();
             state.qaRegions.listTableScrollMaxX = ImGui::GetScrollMaxX();
+            // Cleared once per frame; only the heat cell under the QA pointer
+            // writes its hint, so the readback cannot report a neighbour row.
+            state.qaRegions.listHeatTooltip.clear();
 #endif
             // The scrollable table owns a later regular draw list than the
             // surrounding CenterFileList child. Anchor the frame there so it
@@ -44755,7 +44843,7 @@ void RenderUI(AppState& state) {
 
 // Drag support - use Windows OLE DoDragDrop for external apps (DAWs).
                     // Track drag start on mouse down
-                    if (!entry.isDirectory && ImGui::IsItemActive()) {
+                    if (kExternalFileDragAvailable && !entry.isDirectory && ImGui::IsItemActive()) {
                         if (ImGui::IsMouseClicked(0)) {
                             g_dragStartMousePos = ImGui::GetMousePos();
                             g_dragItemId = entryIndex;
@@ -46592,7 +46680,7 @@ void RenderUI(AppState& state) {
                     }
 
                     // Track drag start on mouse down
-                    if (ImGui::IsItemActive()) {
+                    if (kExternalFileDragAvailable && ImGui::IsItemActive()) {
                         int dbItemId = i + 10000;  // Offset to avoid collision with browser items
                         if (ImGui::IsMouseClicked(0)) {
                             g_dragStartMousePos = ImGui::GetMousePos();
@@ -47267,10 +47355,38 @@ void RenderUI(AppState& state) {
                         if (ImGui::TableGetColumnIndex() != auditionHeatColumnIndex) {
                             ImGui::TableSetColumnIndex(auditionHeatColumnIndex);
                         }
-                        const float heatCellWidth = (std::max)(ImGui::GetContentRegionAvail().x, 0.0f);
-                        const float heatCellHeight = ImGui::GetTextLineHeight();
+                        // Never let the cell claim more than its own column: an oversized
+                        // dummy would push the row content width around every frame.
+                        const float heatColumnWidth = resultsTable->Columns[auditionHeatColumnIndex].WidthGiven;
+                        const float heatCellWidth = (std::max)((std::min)(ImGui::GetContentRegionAvail().x,
+                                                                         heatColumnWidth), 0.0f);
+                        // Cover the whole row so hovering anywhere in the cell shows the
+                        // hint, not just the text line.
+                        const float heatCellHeight = (std::max)(
+                            resultsTable->RowPosY2 - resultsTable->RowPosY1, ImGui::GetTextLineHeight());
                         const ImVec2 heatCellMin = ImGui::GetCursorScreenPos();
                         ImGui::Dummy(ImVec2(heatCellWidth, heatCellHeight));
+                        char heatTooltip[96];
+                        snprintf(heatTooltip, sizeof(heatTooltip), L(Main_AuditionHeatTooltipFmt), record.playCount);
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_NoSharedDelay)) {
+                            // Data, not guidance: the count stays readable even when the
+                            // guided-tooltip mode is off.
+                            ImGui::SetTooltip("%s", heatTooltip);
+                        }
+#if ARIS_PREVIEW_ISOLATION
+                        // A resting QA pointer resolves by cell rectangle: prompt
+                        // plumbing (hover/viewport) is not available on the isolated
+                        // desktop, but the text this cell would show is what matters.
+                        const ImVec2 qaMouse = ImGui::GetMousePos();
+                        const bool qaPointerInCell = qaMouse.x >= heatCellMin.x &&
+                            qaMouse.x <= heatCellMin.x + heatCellWidth &&
+                            qaMouse.y >= heatCellMin.y && qaMouse.y <= heatCellMin.y + heatCellHeight;
+                        if (qaPointerInCell) state.qaRegions.listHeatTooltip = heatTooltip;
+                        state.qaRegions.listHeatCellX0 = heatCellMin.x;
+                        state.qaRegions.listHeatCellY0 = heatCellMin.y;
+                        state.qaRegions.listHeatCellX1 = heatCellMin.x + heatCellWidth;
+                        state.qaRegions.listHeatCellY1 = heatCellMin.y + heatCellHeight;
+#endif
                         const auto heatRgb = harken::results::AuditionHeatRgb(record.playCount, kUseLightResultsChrome);
                         const float heatRadius = harken::results::AuditionHeatDotRadius(heatCellWidth, listFontPx);
                         if (heatRgb != 0 && heatRadius > 0.0f) {
@@ -52045,8 +52161,8 @@ void RenderUI(AppState& state) {
                 exportZoneH = std::max(1.0f, waveformPos.y + waveformHeight - exportZoneY0);
             }
             const float exportTopH = std::max(12.0f, exportZoneH * 0.15f);
-            dawTopZone = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
-            isTop15 = dawTopZone;
+            isTop15 = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
+            dawTopZone = kExternalFileDragAvailable && isTop15;
 
             bool rawFadeIn = hitFadeInHandle(
                 mousePos.x, mousePos.y, inPt, outPt, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
@@ -52723,6 +52839,8 @@ void RenderUI(AppState& state) {
             return PanelSideToDockSide(state.panelTransfer.dockSide);
         if (std::strcmp(moduleId, "mod-batch-edit") == 0)
             return PanelSideToDockSide(state.panelBatchEdit.dockSide);
+        if (std::strcmp(moduleId, "mod-relink") == 0)
+            return PanelSideToDockSide(state.panelRelink.dockSide);
         return DockSide::Left;
     };
 
@@ -52741,6 +52859,7 @@ void RenderUI(AppState& state) {
         if (std::strcmp(moduleId, "mod-workflow") == 0) return extent(state.panelWorkflow);
         if (std::strcmp(moduleId, "mod-transfer") == 0) return extent(state.panelTransfer);
         if (std::strcmp(moduleId, "mod-batch-edit") == 0) return extent(state.panelBatchEdit);
+        if (std::strcmp(moduleId, "mod-relink") == 0) return extent(state.panelRelink);
         return 0.0f;
     };
 
@@ -53179,6 +53298,9 @@ void RenderUI(AppState& state) {
     renderFunctionFloatingWindow("mod-workflow", state.panelWorkflow,
         &state.showWorkflowDialog, L(ModuleUI_WorkflowTitle),
         "##FloatWorkflowMenu", 560.0f, 360.0f);
+    renderFunctionFloatingWindow("mod-relink", state.panelRelink,
+        &state.showRelinkDialog, L(Relink_Title),
+        "##FloatRelinkMenu", 560.0f, 420.0f);
     renderFunctionFloatingWindow("mod-transfer", state.panelTransfer,
         &state.showTransferDialog, L(ModuleUI_TransferTitle),
         "##FloatTransferMenu", 480.0f, 360.0f);
@@ -53632,6 +53754,9 @@ void RenderUI(AppState& state) {
         renderFunctionDockedModule(leaf, "mod-batch-edit", state.panelBatchEdit,
             &state.panelBatchEdit.visible, L(Dlg_BatchOp),
             "##DockedBatchEdit", "##DockedBatchEditMenu");
+        renderFunctionDockedModule(leaf, "mod-relink", state.panelRelink,
+            &state.showRelinkDialog, L(Relink_Title),
+            "##DockedRelink", "##DockedRelinkMenu");
     }
 
     {

@@ -242,7 +242,11 @@ class NetworkPathContract(unittest.TestCase):
     def test_scan_cancel_clears_scanning_flag(self) -> None:
         self.assertIn("requestCancelScanTask", MAIN)
         self.assertIn("scanWasCancelled", MAIN)
-        finish = MAIN.split("state.scanWasCancelled = rollbackCancelled", 1)[1]
+        # The finish block writes the terminal cancellation flag as `cancelled`
+        # (a pause leaves scanWasCancelled false and sets scanWasPaused) and then
+        # clears isScanning; anchor on that assignment so a moved or
+        # short-circuited finish still fails here.
+        finish = MAIN.split("state.scanWasCancelled = cancelled;", 1)[1]
         self.assertIn("isScanning = false", finish)
 
     def test_network_root_probe_timeout_does_not_destroy_unready_future(self) -> None:

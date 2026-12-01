@@ -78,6 +78,32 @@ std::string BuildScanFailureReportId(std::int64_t finishedAtMs, std::uint32_t sa
 // Local "2026-11-25 14:30" label for one report time; empty for a missing time.
 std::string FormatScanFailureReportTime(std::int64_t finishedAtMs);
 
+// One CSV export's column titles. The caller supplies them in the current UI
+// language; the store itself keeps no user-facing copy.
+struct ScanFailureCsvColumns {
+    std::string scannedAt;
+    std::string folders;
+    std::string file;
+    std::string path;
+    std::string category;
+    std::string reason;
+    std::string represented;
+};
+
+// One row per recorded failure, header first, CRLF line ends. Empty when the
+// report has no completion time or the category labels are missing: a file with
+// guessed columns or invented text is worse than a failed export.
+std::string SerializeScanFailureReportCsv(const ScanFailureReport& report,
+                                          const ScanFailureCsvColumns& columns,
+                                          const std::vector<std::string>& categoryLabels);
+
+// The same CSV with a UTF-8 BOM on Windows, so Excel shows Chinese correctly.
+// error (optional) explains a failed write for the page that reports it.
+bool WriteScanFailureReportCsvFile(const std::string& pathUtf8, const ScanFailureReport& report,
+                                  const ScanFailureCsvColumns& columns,
+                                  const std::vector<std::string>& categoryLabels,
+                                  std::string* error = nullptr);
+
 // Wall-clock milliseconds; the report time is a real timestamp, not a duration.
 std::int64_t NowUnixMilliseconds();
 

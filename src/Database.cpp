@@ -31,6 +31,7 @@
 #include "WaveformPrewarmPolicy.h"
 #include "Utils.h"     // Unicode search-data helpers.
 #include "PathUtils.h" // Canonical folder-path migration.
+#include "ScanFailureClassification.h" // Skip threshold shared with the UI reason.
 #include "../thirdparty/sqlite/sqlite3.h"
 #include "../thirdparty/nlohmann_json.hpp"
 #define XXH_INLINE_ALL
@@ -1201,8 +1202,9 @@ static bool isHiddenPath(const fs::path& p) {
     return false;
 }
 
-// Files below 128 bytes cannot contain a valid audio header; a WAV header alone is 44 bytes.
-static const uint64_t kMinAudioFileSize = 128;
+// Files below the shared minimum cannot contain a valid audio header; a WAV
+// header alone is 44 bytes.
+static const uint64_t kMinAudioFileSize = HarkenSearch::kScanMinimumAudioBytes;
 
 static int64_t getCurrentTimestamp() {
     return static_cast<int64_t>(std::time(nullptr));
@@ -13462,10 +13464,12 @@ Database::findRelinkCandidates(const std::vector<std::string>& searchRoots,
 Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     const std::vector<std::string>& searchRoots,
     std::atomic<bool>* cancelFlag,
-    std::atomic<uint64_t>* scannedEntries)
+    std::atomic<uint64_t>* scannedEntries,
+    RelinkSearchProgress* progress)
 {
     RelinkSearchResult report;
     if (scannedEntries) scannedEntries->store(0, std::memory_order_release);
+    if (progress) progress->Reset();
 
     auto isCancelled = [&]() {
         return cancelFlag && cancelFlag->load(std::memory_order_acquire);
@@ -13496,6 +13500,7 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     }
 
     // Step A: load orphaned records whose paths no longer exist on disk.
+    if (progress) progress->SetStage(RelinkSearchStage::CollectingMissing);
     const char* orphanSql =
         "SELECT id, file_path, file_name, file_size, total_frames, sample_rate "
         "FROM audio_files";
@@ -13532,6 +13537,10 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
                 c.totalFrames = sqlite3_column_int64(stmt, 4);
                 c.sampleRate  = sqlite3_column_int  (stmt, 5);
                 orphans.push_back(std::move(c));
+                if (progress) {
+                    progress->missingRecords.store(orphans.size(),
+                                                   std::memory_order_release);
+                }
             }
         } catch (...) {}
     }
@@ -13558,6 +13567,7 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
         report.candidates[i].first = orphans[i];
 
     // Step B: build an O(1) map keyed by file name and size.
+    if (progress) progress->SetStage(RelinkSearchStage::Indexing);
     using NameSizeKey = std::pair<std::string, int64_t>;
     struct NameSizeHash {
         size_t operator()(const NameSizeKey& k) const {
@@ -13572,6 +13582,11 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     }
 
     // Step C: walk search roots, filter audio files, and probe the map in O(1).
+    if (progress) {
+        progress->rootTotal.store(static_cast<uint32_t>(searchRoots.size()),
+                                  std::memory_order_release);
+        progress->SetStage(RelinkSearchStage::ScanningRoots);
+    }
     size_t openedRoots = 0;
     uint64_t entriesScanned = 0;
     auto recordFailedRoot = [&](const std::string& root) {
@@ -13582,6 +13597,11 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     };
     for (const auto& root : searchRoots) {
         if (isCancelled()) break;
+        if (progress) {
+            progress->rootIndex.store(progress->rootIndex.load(std::memory_order_acquire) + 1,
+                                      std::memory_order_release);
+            progress->SetCurrentRoot(root);
+        }
         try {
             Platform::FileSystem::DirectoryIterator iterator;
             if (!iterator.Open(root, true, true)) {
@@ -13604,6 +13624,10 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
                 if (scannedEntries) {
                     scannedEntries->store(entriesScanned, std::memory_order_release);
                 }
+                if (progress) {
+                    progress->scannedEntries.store(entriesScanned,
+                                                   std::memory_order_release);
+                }
                 if (!entry.isRegularFile) continue;
                 const auto nativePath = Utf8ToPath(entry.pathUtf8);
                 auto ext = nativePath.extension().string();
@@ -13619,6 +13643,11 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
                 if (it != nameSizeIndex.end()) {
                     const std::string& fullPath = entry.pathUtf8;
                     for (size_t idx : it->second) {
+                        if (report.candidates[idx].second.empty() && progress) {
+                            progress->matchedCandidates.store(
+                                progress->matchedCandidates.load(std::memory_order_acquire) + 1,
+                                std::memory_order_release);
+                        }
                         report.candidates[idx].second.push_back(
                             {fullPath, RelinkMatchReason::ExactFileNameAndSize});
                     }
@@ -13634,6 +13663,7 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     }
 
     report.scannedEntries = entriesScanned;
+    if (progress) progress->scannedEntries.store(entriesScanned, std::memory_order_release);
     if (isCancelled()) {
         report.status = RelinkSearchStatus::Cancelled;
     } else if (!report.failedRoots.empty()) {
@@ -17204,9 +17234,13 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         wi.fileMtime = Platform::FileSystem::LastWriteTimeUnixSeconds(wi.filePath);
 
         // Files below kMinAudioFileSize cannot contain valid audio and are skipped.
+        // The recorded numbers let the failure list explain the skip instead of
+        // repeating a bare "too small" note.
         if (wi.fileSize < kMinAudioFileSize) {
             wi.scanTerminalFailure = true;
-            wi.scanTerminalFailureMessage = "Audio file too small to decode: " + wi.filePath;
+            wi.scanTerminalFailureMessage = "Audio file too small to decode (" +
+                std::to_string(wi.fileSize) + " bytes, minimum " +
+                std::to_string(kMinAudioFileSize) + "): " + wi.filePath;
             work.push_back(std::move(wi));
             return;
         }

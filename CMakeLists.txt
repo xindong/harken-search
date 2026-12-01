@@ -488,6 +488,7 @@ if(WIN32)
     set(AURO_SETTINGS_IMPORT_DIALOG_SOURCE src/platform/settings_import_dialog_win32.cpp)
     set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_win32.cpp)
     set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_win32.cpp)
+    set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_win32.cpp)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_win32.cpp)
     set(AURO_PROTOOLS_PATH_ENCODING_SOURCE src/platform/pro_tools_path_encoding_win32.cpp)
 else()
@@ -496,6 +497,11 @@ else()
     set(AURO_SEARCH_TEXT_GB2312_SOURCE src/platform/search_text_gb2312_std.cpp)
     set(AURO_THEME_JSON_DIALOGS_SOURCE src/platform/theme_json_dialogs_std.cpp)
     set(AURO_DATABASE_FILE_DIALOG_SOURCE src/platform/database_file_dialog_std.cpp)
+    if(APPLE)
+        # The open-library picker is a native panel on macOS; the std source is a
+        # cancel-only stub and would leave the product button dead.
+        set(AURO_DATABASE_FILE_DIALOG_SOURCE src/platform/database_file_dialog_macos.mm)
+    endif()
     set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_std.cpp)
     set(AURO_AVATAR_IMAGE_FILE_DIALOG_SOURCE src/platform/avatar_image_file_dialog_std.cpp)
     set(AURO_REAPER_FILE_LIST_DIALOG_SOURCE src/platform/reaper_file_list_dialog_std.cpp)
@@ -503,12 +509,14 @@ else()
     set(AURO_SETTINGS_IMPORT_DIALOG_SOURCE src/platform/settings_import_dialog_std.cpp)
     set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_std.cpp)
     set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
+    set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_std.cpp)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_std.cpp)
     set(AURO_PROTOOLS_PATH_ENCODING_SOURCE src/platform/pro_tools_path_encoding_std.cpp)
 endif()
 
 # Application source files
-# main.cpp is Windows-only (13K LOC); macOS uses app_entry_macos.mm
+# WindowsMain.cpp owns the Windows host; macOS builds macos_app_host.mm
+# (window + frame loop) and windowsmain_macos.mm (shell services) instead.
 set(APP_SOURCES
     ${AURO_MEDIA_FOUNDATION_AUDIO_SOURCE}
     ${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}
@@ -522,6 +530,7 @@ set(APP_SOURCES
     ${AURO_SETTINGS_IMPORT_DIALOG_SOURCE}
     ${AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE}
     ${AURO_REGION_WAV_EXPORT_DIALOG_SOURCE}
+    ${AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE}
     ${AURO_AUDIO_FILE_DIALOG_SOURCE}
     src/AppState.cpp
     src/Utils.cpp
@@ -865,6 +874,7 @@ elseif(APPLE)
     set(AURO_EMERGENCY_FILE_WRITER_SOURCE src/platform/emergency_file_writer_std.cpp)
     set(AURO_THREAD_ID_SOURCE src/platform/thread_id_std.cpp)
     list(APPEND APP_SOURCES
+        src/main.cpp
         src/platform/image_codec_macos.mm
         src/platform/platform_macos.mm
         src/platform/system_macos.mm
@@ -881,8 +891,12 @@ elseif(APPLE)
         src/platform/process_launch_macos.cpp
         src/platform/process_query_unsupported.cpp
         src/platform/durable_file_ops_macos.cpp
-        src/platform/app_entry_macos.mm
-        src/platform/main_stubs_macos.cpp
+        src/platform/shim_window_macos.mm
+        src/platform/ui_fonts_macos.cpp
+        # The macOS host (WindowsMain.cpp's counterpart) plus the shell
+        # services RenderUI calls by their WindowsMain.h names.
+        src/platform/windowsmain_macos.mm
+        src/platform/macos_app_host.mm
     )
     # whisper.cpp and aubio are not available on macOS; use no-op stubs.
     list(REMOVE_ITEM APP_SOURCES src/AIEngine.cpp src/BpmDetector.cpp src/KeyDetector.cpp)
@@ -1761,6 +1775,28 @@ if(WIN32)
     )
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
+    add_executable(TestPlatformMacWindowCoordinates EXCLUDE_FROM_ALL
+        tests/test_platform_mac_window_coordinates.mm
+        src/platform/shim_window_macos.mm
+    )
+    target_include_directories(TestPlatformMacWindowCoordinates PRIVATE src thirdparty/imgui)
+    target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
+    target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
+    add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestPlatformMacUiFonts EXCLUDE_FROM_ALL
+        tests/test_platform_mac_ui_fonts.cpp
+        src/platform/ui_fonts_macos.cpp
+        src/platform/executable_path_macos.mm
+        src/LucideFont.cpp
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacUiFonts PRIVATE src ${IMGUI_DIR})
+    target_compile_features(TestPlatformMacUiFonts PRIVATE cxx_std_17)
+    target_link_libraries(TestPlatformMacUiFonts PRIVATE "-framework Foundation")
+    add_test(NAME TestPlatformMacUiFonts COMMAND TestPlatformMacUiFonts)
+    set_tests_properties(TestPlatformMacUiFonts PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    aura_set_test_labels(TestPlatformMacUiFonts core)
     target_link_libraries(HarkenSearch PRIVATE
         Threads::Threads
         "-framework Cocoa"
@@ -2433,6 +2469,15 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     aura_set_test_labels(TestHarkenSearchVisibleCopyScan core)
+
+    add_test(
+        NAME TestMacosHostThemeContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_theme_contract -v
+    )
+    set_tests_properties(TestMacosHostThemeContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostThemeContract core)
     add_test(
         NAME TestHarkenSearchDeliverableNamesScan
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_harken_search_deliverable_names_scan -v

@@ -7,6 +7,7 @@
 #include "CoverBrowseSurfaceState.h"
 #include "PathUtils.h"  // Canonical folder filtering.
 #include "ScanFailureHistoryCapture.h"
+#include "ScanFailureExport.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
 #endif
@@ -56,6 +57,7 @@
 #include "FileInfoPanel.h"
 #include "Version.h"
 #include "RelinkWorkflow.h"
+#include "DockLayout.h"
 #include "update/HarkenSearchUpdateComposition.h"
 #include "update/HarkenSearchUpdateNoticeUi.h"
 #include "BackfillWorkerPool.h"
@@ -4982,6 +4984,23 @@ static void PollQaCommandFile(AppState& state) {
             if (action == "shortcut_test_background") state.qaAllowBackgroundKeybinding = getBool(raw,"enabled",false);
             if (action == "layout_restore_error") su::SettingsEditor().error=std::string(L(SetUX_SaveFailedAndSomePaletteFilesCouldNotBeRestoredCheckTheSettingsFolder))+" "+L(SetUX_OutputRestoreFailed);
             if (action == "save_preview_frame") { su::previewSaveResult=false;su::savePreviewOnce=true; }
+            if (action == "scan_failures_export") {
+                // QA helper: write one stored report to a path inside the isolation
+                // root with the same serializer the export button uses, so a
+                // capture script can read the real CSV without the native dialog.
+                const std::string reportId = getStr(raw, "id");
+                const std::string target = getStr(raw, "path");
+                HarkenSearch::ScanFailureReport report;
+                std::string error;
+                HarkenSearch::ScanFailureHistoryStore store(
+                    HarkenSearch::DefaultScanFailureHistoryDirectory(Platform::GetAppDataDir()));
+                bool ok = !reportId.empty() && !target.empty() &&
+                    Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(target) &&
+                    store.Load(reportId, report) &&
+                    HarkenSearch::ExportScanFailureReportCsv(report, target, &error);
+                if (!ok && error.empty()) error = "report or path rejected";
+                result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
+            }
             if (action == "key") {
                 const auto name=getStr(raw,"key");
                 const bool down=getBool(raw,"down",false);
@@ -5012,6 +5031,11 @@ static void PollQaCommandFile(AppState& state) {
                 // capture can size the dialog for the current viewport.
                 const auto tool=getStr(raw,"tool");
                 if(!tool.empty()) { su::SettingsEditor().action=tool; su::SettingsEditor().open=true; }
+            }
+            if (action == "tool_scroll") {
+                for (auto* window : ImGui::GetCurrentContext()->Windows)
+                    if (window->WasActive && std::string(window->Name).find("SettingsToolBody") != std::string::npos)
+                        window->Scroll.y = (float)getInt(raw, "y", 100000);
             }
             if (action == "daw_reaper_config") su::SettingsEditor().reaperConfigOpen=getBool(raw,"open",true);
             if (action == "daw_reaper_diagnostics") su::SettingsEditor().reaperDiagnosticsOpen=getBool(raw,"open",true);
@@ -7596,11 +7620,13 @@ static void PollQaCommandFile(AppState& state) {
                     !s_magicEqQaPointer.pending &&
                     (((phase == "hover" || phase == "down") && !s_magicEqQaPointer.held) || ((phase == "up" || phase == "move") && s_magicEqQaPointer.held))) {
                     // Coordinates are client-relative (the capture frame's space).
-                    // Do not queue a mouse-viewport event: forcing the main viewport
-                    // while the pointer drags inside the table stalls ImGui's drags on
-                    // an isolated desktop, and every QA target lives in that viewport.
-                    s_magicEqQaPointer = {true, phase != "hover" && phase != "move", phase == "down" || phase == "move",
-                        x, y, 0};
+                    // A resting pointer still needs its viewport so ImGui resolves
+                    // hover (tooltips); while a button is held the event must not be
+                    // queued, or drags stall on an isolated desktop.
+                    const auto* viewport = ImGui::GetMainViewport();
+                    const bool held = phase == "down" || phase == "move";
+                    s_magicEqQaPointer = {true, phase != "hover" && phase != "move", held, x, y,
+                        held ? 0 : viewport->ID};
                     ok = true;
                 }
             }
@@ -8186,6 +8212,86 @@ static void PollQaCommandFile(AppState& state) {
                  "\"cancel_requested\":" + std::string(state.coverRebuildCancel ? "true" : "false") +
                  "}";
 
+    } else if (cmd == "relink_qa") {
+#if ARIS_PREVIEW_ISOLATION
+        // Isolated QA driver for the batch relink panel: opens the same panel
+        // the user sees, sets an extra search folder, starts the real scan and
+        // reports the live progress the panel is drawing this frame.
+        if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire)) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else {
+            namespace su = harken::settings;
+            const std::string action = getStr(raw, "action");
+            if (action == "open") {
+                // Same two flags the Tools menu item sets.
+                state.showRelinkDialog = true;
+                state.panelRelink.visible = true;
+            } else if (action == "dock") {
+                // Move the module through the same dock-layout calls a title-bar
+                // drop uses: detach, then let the visibility sync re-insert it.
+                extern aura::ui::dock::DockLayout g_dockLayout;
+                const std::string side = getStr(raw, "side");
+                if (g_dockLayout.Find("mod-relink")) g_dockLayout.Detach("mod-relink");
+                g_dockLayout.RemoveFloat("mod-relink");
+                state.panelRelink.floating = side == "float";
+                if (side == "left") state.panelRelink.dockSide = DockSide::Left;
+                if (side == "right") state.panelRelink.dockSide = DockSide::Right;
+                if (side == "bottom") state.panelRelink.dockSide = DockSide::Bottom;
+                state.panelRelink.visible = true;
+                state.showRelinkDialog = true;
+            } else if (action == "root") {
+                state.relinkTool.searchRoot = getStr(raw, "path");
+            } else if (action == "start") {
+                aura::ui::StartRelinkToolScan(state);
+            }
+            const auto& progress = state.relinkToolProgress;
+            int canLink = 0, needChoice = 0, notFound = 0;
+            for (const auto& entry : state.relinkTool.results) {
+                if (entry.second.size() == 1) ++canLink;
+                else if (entry.second.size() > 1) ++needChoice;
+                else ++notFound;
+            }
+            const auto stage = progress.Stage();
+            const char* stageName = stage == Database::RelinkSearchStage::CollectingMissing ? "collecting"
+                : stage == Database::RelinkSearchStage::Indexing ? "indexing"
+                : stage == Database::RelinkSearchStage::ScanningRoots ? "scanning"
+                : "idle";
+            const char* statusName = "not_started";
+            switch (state.relinkTool.searchReport.status) {
+                case Database::RelinkSearchStatus::Searching: statusName = "searching"; break;
+                case Database::RelinkSearchStatus::Completed: statusName = "completed"; break;
+                case Database::RelinkSearchStatus::Cancelled: statusName = "cancelled"; break;
+                case Database::RelinkSearchStatus::PartialFailure: statusName = "partial_failure"; break;
+                case Database::RelinkSearchStatus::Failed: statusName = "failed"; break;
+                case Database::RelinkSearchStatus::NotStarted: break;
+            }
+            result = nlohmann::json({
+                {"ok", true},
+                {"frame", ImGui::GetFrameCount()},
+                {"stage", stageName},
+                {"status", statusName},
+                {"root_index", progress.rootIndex.load(std::memory_order_acquire)},
+                {"root_total", progress.rootTotal.load(std::memory_order_acquire)},
+                {"current_root", progress.CurrentRoot()},
+                {"missing_records", progress.missingRecords.load(std::memory_order_acquire)},
+                {"scanned", progress.scannedEntries.load(std::memory_order_acquire)},
+                {"matched", progress.matchedCandidates.load(std::memory_order_acquire)},
+                {"failed_roots", state.relinkTool.searchReport.failedRoots.size()},
+                {"can_link", canLink},
+                {"need_choice", needChoice},
+                {"not_found", notFound},
+                {"update_failures", state.relinkTool.updateFailures.size()},
+                // IsPopupOpen would need a live window ID stack; the editor flag
+                // and the panel's own frame stamp are the same truth.
+                {"window_visible", state.panelRelink.visible},
+                {"window_floating", state.panelRelink.floating},
+                {"window_side", (int)state.panelRelink.dockSide},
+                {"panel_frame", aura::ui::RelinkToolRenderedFrame()}
+            }).dump();
+        }
+#else
+        result = R"({"ok":false,"error":"preview_isolation_disabled"})";
+#endif
     } else if (!HarkenSearch::BetaFeatureFlags::kExposeWwiseTransfer &&
                cmd.rfind("wwise_", 0) == 0) {
         DIAG_ACTION_FMT("Wwise", "DisabledForBeta:cmd=%s", cmd.c_str());
@@ -9085,7 +9191,9 @@ static void PollQaCommandFile(AppState& state) {
                 {"scroll_x", qr.listTableScrollX}, {"scroll_max_x", qr.listTableScrollMaxX},
                 {"inner_width", qr.listTableInnerWidth}, {"outer_width", qr.listTableOuterWidth},
                 {"outer_x0", qr.listTableOuterX0}, {"outer_x1", qr.listTableOuterX1},
-                {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme}}
+                {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme},
+                {"heat_tooltip", qr.listHeatTooltip},
+                {"heat_cell", {qr.listHeatCellX0, qr.listHeatCellY0, qr.listHeatCellX1, qr.listHeatCellY1}}}
             ).dump();
         }
 #endif
@@ -9941,58 +10049,11 @@ static int SnapUiFontSizePx(int px) {
     return best;
 }
 
+// The sequence itself lives in main.cpp (ApplyThemeForSettings) so the macOS
+// host and this host share exactly one theme path; this keeps the historical
+// name used by the frame loop and startup below.
 static void ApplyThemeAndScaleForSettings(const AppState& state, float scale) {
-    const bool customThemeSelected =
-        state.settings.theme == AppTheme::Custom && !state.settings.customThemeName.empty();
-    bool appliedVisualTheme = false;
-
-    if (harken::theme_schedule::Ready() && state.settings.theme == AppTheme::Custom && ThemeColors::customized()) {
-        ThemeColors::applyToImGui();
-        appliedVisualTheme = true;
-    } else if (state.settings.theme == AppTheme::Custom && !state.settings.customThemeName.empty()) {
-        if (!ThemeColors::customized()) {
-            try {
-                const std::filesystem::path settingsFile = std::filesystem::u8path(
-                    g_appSettingsPathUtf8.empty() ? (GetExeDirUtf8() + "\\settings.ini")
-                                                  : g_appSettingsPathUtf8);
-                const std::filesystem::path customPath =
-                    harken::theme_library::CustomThemePath(settingsFile);
-                const std::filesystem::path legacyPath =
-                    std::filesystem::u8path(GetExeDirUtf8() + "\\theme_custom.json");
-                std::string adoptError;
-                harken::theme_library::AdoptLegacyCustomTheme(legacyPath, customPath, adoptError);
-                appliedVisualTheme = ThemeColors::loadAndApplyThemeFile(customPath.u8string());
-            } catch (...) {}
-        }
-        if (!appliedVisualTheme && ThemeColors::customized()) {
-            ThemeColors::applyToImGui();
-            appliedVisualTheme = true;
-        }
-        if (!appliedVisualTheme) {
-            ApplyTheme(AppTheme::Dark);
-            appliedVisualTheme = true;
-        }
-    } else {
-        if (!state.showThemeEditor) {
-            ThemeColors::deactivateCustomTheme();
-        }
-        ApplyTheme(state.settings.theme);
-        appliedVisualTheme = true;
-        if (state.settings.useCustomColors) {
-            ApplyCustomColors(state.settings);
-        }
-        if (!state.settings.useCustomColors &&
-            ThemeColors::shouldApplyCurrentScheme(state.showThemeEditor, customThemeSelected)) {
-            ThemeColors::applyToImGui();
-        }
-    }
-    if (!appliedVisualTheme &&
-        ThemeColors::shouldApplyCurrentScheme(state.showThemeEditor, customThemeSelected)) {
-        ThemeColors::applyToImGui();
-    }
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.ScaleAllSizes(scale);
-    ThemeColors::discardPendingUiChromeResync();
+    ApplyThemeForSettings(state, scale);
 }
 
 static ImVec4 GetThemeClearColor() {
@@ -14014,7 +14075,26 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         const auto argument = Platform::ReadProcessArgument(argumentIndex);
         if (argument.status != Platform::ProcessArgumentStatus::Success) break;
         if (argument.value != L"--refresh-pinned-taskbar-icons") continue;
-        (void)Platform::RefreshPinnedTaskbarIcons();
+        const std::uint32_t refreshedCount =
+            Platform::RefreshPinnedTaskbarIcons(/*refreshShellIconsAfterUpgrade=*/true);
+        // Leave a receipt: without it "no pin matched" and "matched but Explorer
+        // ignored the notification" are indistinguishable when verifying an
+        // upgrade after the fact.
+        {
+            wchar_t tempPath[MAX_PATH * 2] = {};
+            const DWORD tempLength =
+                ::GetTempPathW(static_cast<DWORD>(std::size(tempPath)), tempPath);
+            if (tempLength > 0 && tempLength < std::size(tempPath)) {
+                std::wstring receiptPath(tempPath);
+                receiptPath += L"harken-pinned-refresh.log";
+                if (FILE* receipt = ::_wfopen(receiptPath.c_str(), L"a")) {
+                    std::fwprintf(receipt, L"refreshed=%u\n", refreshedCount);
+                    std::fclose(receipt);
+                }
+            }
+            std::printf("refreshed=%u\n", refreshedCount);
+            std::fflush(stdout);
+        }
         return 0;
     }
 

@@ -107,3 +107,8 @@ void ApplyTheme(AppTheme theme);
 
 // Apply custom colors on top of theme
 void ApplyCustomColors(const AppSettings& settings);
+
+// Resolve the theme the loaded settings ask for and apply it (palette, ImGui
+// style colors, waveform globals) with the interface scale on top. This is the
+// only theme entry a host may call; hosts must not set colors themselves.
+void ApplyThemeForSettings(const AppState& state, float scale);

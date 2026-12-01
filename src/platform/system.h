@@ -235,7 +235,7 @@ void NotifyShellAssociationsChanged();
 // this executable with its default icon. Read-only: never rewrites a shortcut,
 // never touches a pin with a user-chosen icon, never clears the icon cache.
 // Returns how many pins were refreshed; 0 when unsupported or nothing matched.
-std::uint32_t RefreshPinnedTaskbarIcons();
+std::uint32_t RefreshPinnedTaskbarIcons(bool refreshShellIconsAfterUpgrade = false);
 
 RegistryStringResult QueryEffectiveFileAssociation(const std::string& extensionUtf8);
 bool LaunchDefaultAppsSettings();

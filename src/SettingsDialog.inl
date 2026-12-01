@@ -219,7 +219,11 @@
         editor.reaperConsentDestination.clear();
 #endif
         editor.page=state.openDawIntegrationSettings ? su::Page::DawIntegration : su::Page::Appearance;
-        if (state.openDawIntegrationSettings) {
+        if (state.openRelinkMaintenanceSettings) {
+            editor.page=su::Page::Library;
+            requestAction("maintenance");
+        }
+        if (state.openDawIntegrationSettings || state.openRelinkMaintenanceSettings) {
             editor.highlightId.clear();
             editor.scrollToTop=true;
         }
