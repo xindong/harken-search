@@ -53,6 +53,9 @@
 #endif
 
 #include "AppState.h"
+#if defined(HARKEN_YAMNET_QA_SCAN)
+#include "YamnetQaScan.h"
+#endif
 #include "SettingsDialogState.h"
 #include "FileInfoPanel.h"
 #include "Version.h"
@@ -3921,6 +3924,56 @@ static bool MagicEqQaIsolationReady() {
     return ready;
 }
 
+#if defined(HARKEN_YAMNET_QA_SCAN)
+static YamnetQaScan s_yamnetQaScan;
+
+static std::string YamnetQaLibrary(const AppState& state) {
+    if (!state.database.isOpen() || state.dbSwitchInProgress || !state.pendingDbPath.empty()) return {};
+    return state.database.getMainDbPath();
+}
+
+static void UpdateYamnetQaScan(const AppState& state) {
+    if (!MagicEqQaIsolationReady()) return;
+    const bool busy = state.audioEngine.isPlaying() || state.asyncSearchInProgress ||
+        state.pendingSearchRequestId != 0 || state.pendingFacetRequestId != 0 ||
+        !state.pendingDetailFilePath.empty() || state.audioEngine.isWaveformDetailPending() ||
+        state.isScanning.load(std::memory_order_relaxed) ||
+        state.scanCompletionPending.load(std::memory_order_relaxed);
+    s_yamnetQaScan.Update(YamnetQaLibrary(state), busy);
+}
+
+static std::string ControlYamnetQaScan(const AppState& state, const std::string& action) {
+    if (!MagicEqQaIsolationReady()) return R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+    UpdateYamnetQaScan(state);
+    bool accepted = true;
+    if (action == "enable") s_yamnetQaScan.SetEnabled(true);
+    else if (action == "disable") s_yamnetQaScan.SetEnabled(false);
+    else if (action == "start") accepted = s_yamnetQaScan.Start(YamnetQaLibrary(state));
+    else if (action == "pause" || action == "resume") accepted = s_yamnetQaScan.Pause(action == "pause");
+    else if (action == "cancel") s_yamnetQaScan.Cancel();
+    else if (action != "status") return R"({"ok":false,"error":"unknown_yamnet_qa_action"})";
+
+    const auto snapshot = s_yamnetQaScan.GetSnapshot();
+    using Phase = YamnetQaScanGate::Phase;
+    const char* phase = "idle";
+    switch (snapshot.phase) {
+        case Phase::Idle: break;
+        case Phase::Running: phase = "running"; break;
+        case Phase::Paused: phase = "paused"; break;
+        case Phase::Cancelling: phase = "cancelling"; break;
+        case Phase::Completed: phase = "completed"; break;
+        case Phase::Cancelled: phase = "cancelled"; break;
+        case Phase::Failed: phase = "failed"; break;
+    }
+    return nlohmann::json{
+        {"ok", accepted}, {"cmd", "yamnet_qa"}, {"state", phase}, {"enabled", snapshot.enabled},
+        {"foreground_busy", snapshot.foregroundBusy}, {"model_sessions", snapshot.modelSessions},
+        {"indexed", snapshot.indexed}, {"skipped", snapshot.skipped}, {"failed", snapshot.failed},
+        {"error", accepted ? snapshot.error : "action_not_available"}
+    }.dump();
+}
+#endif
+
 static void ApplyMagicEqQaPointerBeforeFrame() {
 #if ARIS_PREVIEW_ISOLATION
     if (s_qaDialogResizeDrag.active) {
@@ -4304,6 +4357,11 @@ static void PollQaCommandFile(AppState& state) {
     std::string cmd = getStr(raw, "cmd");
     std::string result;
 
+#if defined(HARKEN_YAMNET_QA_SCAN)
+    if (cmd == "yamnet_qa") {
+        result = ControlYamnetQaScan(state, getStr(raw, "action"));
+    } else
+#endif
     if (cmd == "prepare_frame_budget_cold_mini") {
         char* runtimeRaw = nullptr; size_t runtimeLen = 0;
         _dupenv_s(&runtimeRaw, &runtimeLen, "AURA_RUNTIME_ROOT");
@@ -15152,6 +15210,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // Functional harness lanes may intentionally run without foreground focus;
         // command processing must not depend on active rendering.
 #if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
+#if defined(HARKEN_YAMNET_QA_SCAN)
+        UpdateYamnetQaScan(state);
+#endif
         if (!aura::diagnostics::FrameBudgetDiagnostics::isCaptureActive()) {
             PollQaCommandFile(state);
         }
@@ -16407,6 +16468,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     state.backfillQueue.onDbClosing(state.backfillDbGeneration);
     logShutdownStage("BackfillQueueClosingEnd");
     logShutdownStage("DatabaseCloseBegin");
+#if defined(HARKEN_YAMNET_QA_SCAN)
+    s_yamnetQaScan.Shutdown();
+#endif
     state.folderRemoval.Wait();
     // 批量改元数据的后台线程同样拿着这个连接：先叫停再等它退出，然后才关库。
     state.metadataBatch.RequestCancel();

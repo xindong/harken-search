@@ -7,6 +7,11 @@ target_include_directories(TestPerformanceMonitor PRIVATE src)
 target_compile_features(TestPerformanceMonitor PRIVATE cxx_std_17)
 add_test(NAME PerformanceMonitor COMMAND TestPerformanceMonitor)
 
+add_executable(TestYamnetQaScanGate EXCLUDE_FROM_ALL tests/test_yamnet_qa_scan_gate.cpp)
+target_include_directories(TestYamnetQaScanGate PRIVATE src)
+target_compile_features(TestYamnetQaScanGate PRIVATE cxx_std_17)
+add_test(NAME YamnetQaScanGate COMMAND TestYamnetQaScanGate)
+
 add_executable(TestDiagnosticOverlayLayout EXCLUDE_FROM_ALL tests/test_diagnostic_overlay_layout.cpp)
 target_include_directories(TestDiagnosticOverlayLayout PRIVATE src)
 target_compile_features(TestDiagnosticOverlayLayout PRIVATE cxx_std_17)
@@ -2078,6 +2083,23 @@ endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_similarity_runtime.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_search_behavior_tests.cmake" OPTIONAL)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_external_ai_mcp.cmake")
+
+option(HARKEN_YAMNET_QA_SCAN "Enable the internal isolated Windows YAMNet scan" OFF)
+if(HARKEN_YAMNET_QA_SCAN)
+    if(NOT WIN32 OR NOT AURA_BUILD_DIAGNOSTICS OR NOT ARIS_PREVIEW_ISOLATION OR
+       AURA_INTERNAL_BETA OR ARIS_PORTABLE_PREVIEW OR ARIS_BOOTSTRAP_RELEASE_BUILD OR
+       ARIS_BOOTSTRAP_PACKAGE_KEY_ID OR ARIS_BOOTSTRAP_PACKAGE_PUBLIC_KEY_HEX OR
+       NOT _aris_preview_root MATCHES "^[A-Za-z]:/[^/]" OR
+       _aris_preview_root MATCHES "(^|/)[.][.]?(/|$)" OR
+       _aris_preview_root STREQUAL "D:/Aris-QA/RQ-20261010-NONDOCK-PREVIEW-preview-nondock-745")
+        message(FATAL_ERROR "HARKEN_YAMNET_QA_SCAN requires an unsigned diagnostics build with an explicit fixed Windows isolation root")
+    endif()
+    if(NOT HARKEN_ONNXRUNTIME_ROOT)
+        message(FATAL_ERROR "HARKEN_YAMNET_QA_SCAN requires the pinned HARKEN_ONNXRUNTIME_ROOT")
+    endif()
+    target_sources(HarkenSearch PRIVATE src/YamnetQaScan.cpp)
+    target_compile_definitions(HarkenSearch PRIVATE HARKEN_YAMNET_QA_SCAN=1)
+endif()
 
 # Batch1 pinyin Database behavior test. This target pins isolation ROOT to the
 # canonical test-databases card directory; HarkenSearch keeps the product preview ROOT.
