@@ -43988,7 +43988,7 @@ void RenderUI(AppState& state) {
         const bool needsDbSetup =
             state.viewMode != ViewMode::Browser &&
             state.startupNeedsDatabaseSetup && !state.database.isOpen();
-        ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable |
+        ImGuiTableFlags tableFlags = harken::results::kColumnResizeFlags | ImGuiTableFlags_Reorderable |
                                       ImGuiTableFlags_Hideable |
                                       harken::results::TableOuterFlags(emptyLibraryFileTable) |
                                       ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |

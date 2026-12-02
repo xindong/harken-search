@@ -1298,6 +1298,10 @@ void ImGui::TableUpdateBorders(ImGuiTable* table)
     const float hit_y1 = (table->FreezeRowsCount >= 1 ? table->OuterRect.Min.y : table->WorkRect.Min.y) + table->AngledHeadersHeight;
     const float hit_y2_body = ImMax(table->OuterRect.Max.y, hit_y1 + table_instance->LastOuterHeight - table->AngledHeadersHeight);
     const float hit_y2_head = hit_y1 + table_instance->LastTopHeadersRowHeight;
+    const bool resize_from_headers_only = (table->Flags & (ImGuiTableFlags_NoBordersInBody | ImGuiTableFlags_ResizeFromHeadersOnly)) != 0;
+    if (resize_from_headers_only && !table->IsUsingHeaders)
+        return;
+    const float border_y2_hit = resize_from_headers_only ? hit_y2_head : hit_y2_body;
 
     for (int order_n = 0; order_n < table->ColumnsCount; order_n++)
     {
@@ -1307,11 +1311,6 @@ void ImGui::TableUpdateBorders(ImGuiTable* table)
         const int column_n = table->DisplayOrderToIndex[order_n];
         ImGuiTableColumn* column = &table->Columns[column_n];
         if (column->Flags & (ImGuiTableColumnFlags_NoResize | ImGuiTableColumnFlags_NoDirectResize_))
-            continue;
-
-        // ImGuiTableFlags_NoBordersInBodyUntilResize will be honored in TableDrawBorders()
-        const float border_y2_hit = (table->Flags & ImGuiTableFlags_NoBordersInBody) ? hit_y2_head : hit_y2_body;
-        if ((table->Flags & ImGuiTableFlags_NoBordersInBody) && table->IsUsingHeaders == false)
             continue;
 
         if (!column->IsVisibleX && table->LastResizedColumn != column_n)
