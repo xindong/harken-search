@@ -88,21 +88,43 @@ class ScanPauseResumeContract(unittest.TestCase):
         self.assertEqual(LOCALIZED["Main_StopBtn"]["zh"], "停止…")
         self.assertEqual(LOCALIZED["Scan_StopScan"]["zh"], "停止扫描")
 
-    def test_pause_keeps_counts_but_cancel_zeroes_them(self):
-        self.assertIn("const bool rollbackCancelled", MAIN)
-        finish_start = MAIN.index("auto finishInterruptedScanSession")
+    def test_keep_committed_stop_preserves_counts_but_rollback_zeroes_them(self):
+        initial_start = MAIN.index("bool cancelled = isCancelled();")
+        finish_start = MAIN.index("auto finishInterruptedScanSession", initial_start)
+        initial = MAIN[initial_start:finish_start]
+        self.assertIn("HarkenSearch::PlanScanStop(stopDisposition);", initial)
+        self.assertRegex(
+            initial,
+            r"const bool keepCommittedInterrupted =\s*paused \|\| \(cancelled && stopPlan\.keepCommitted\);",
+        )
+        zero = initial.split("auto zeroCancelledSummary = [&]() {", 1)[1].split("};", 1)[0]
+        for count in ("added", "updated", "removed", "ingested"):
+            self.assertIn(f"combined.{count} = 0;", zero)
         rollback_start = MAIN.index("const bool rollbackOk =", finish_start)
         finish_end = MAIN.index("};", rollback_start)
-        self.assertNotIn("zeroCancelledSummary();", MAIN[finish_start:rollback_start])
-        self.assertIn("zeroCancelledSummary();", MAIN[rollback_start:finish_end])
-        resume_start = MAIN.index("const bool resumeBackground =")
-        resume_end = MAIN.index("// Full scans retain their foreground", resume_start)
-        self.assertEqual(MAIN[:resume_start].count("finishInterruptedScanSession(paused);"), 2)
+        keep = MAIN[finish_start:rollback_start]
+        rollback = MAIN[rollback_start:finish_end]
+        self.assertIn("if (keepCommitted)", keep)
+        self.assertIn("scanDb.discardScanRollbackSession();", keep)
+        self.assertNotIn("zeroCancelledSummary();", keep)
+        self.assertIn("scanDb.rollbackActiveScanSession(&state.backfillQueue);", rollback)
+        self.assertIn("zeroCancelledSummary();", rollback)
+        resume_start = MAIN.index("const bool resumeBackground =", finish_end)
+        resume_end = MAIN.index("if (!cancelled && !resumeBackground) {", resume_start)
+        before_resume = MAIN[finish_end:resume_start]
+        self.assertEqual(before_resume.count("finishInterruptedScanSession("), 2)
+        self.assertRegex(
+            before_resume,
+            r"if \(keepCommittedInterrupted \|\| rollbackCancelled\) \{\s*"
+            r"finishInterruptedScanSession\(keepCommittedInterrupted\);\s*\}",
+        )
+        self.assertIn("finishInterruptedScanSession(completionPlan.keepCommitted);", before_resume)
         resume = MAIN[resume_start:resume_end]
         before_queue, after_queue = resume.split("const auto queueSnapshot =", 1)
-        self.assertEqual(before_queue.count("finishInterruptedScanSession(paused);"), 1)
-        self.assertEqual(after_queue.count("finishInterruptedScanSession(paused);"), 1)
-        self.assertLess(after_queue.index("finishInterruptedScanSession(paused);"),
+        finish = "finishInterruptedScanSession(stopPlan.keepCommitted);"
+        self.assertEqual(before_queue.count(finish), 1)
+        self.assertEqual(after_queue.count(finish), 1)
+        self.assertLess(after_queue.index(finish),
                         after_queue.index("scanDb.discardScanRollbackSession();"))
 
     def test_full_scan_timeout_cannot_publish_false_completion(self):
