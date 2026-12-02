@@ -52287,7 +52287,11 @@ void RenderUI(AppState& state) {
                     ImGui::Separator();
                     ImGui::TextUnformatted(L(Main_ClickAnySeekHint));
                 } else {
+#if defined(__APPLE__)
+                    ImGui::TextUnformatted(L(Main_MainAreaSelectHintMac));
+#else
                     ImGui::TextUnformatted(L(Main_MainAreaSelectHint));
+#endif
                     ImGui::Separator();
                     ImGui::TextUnformatted(L(Main_FadeHandlesHint));
                 }
