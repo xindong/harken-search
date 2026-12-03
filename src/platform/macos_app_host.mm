@@ -243,7 +243,8 @@ static LStr StartupPhaseText(StartupPhase phase, bool hasCovers) {
     }
 }
 
-static void RenderStartupProgress(const StartupProgress& progress, bool hasCovers) {
+static void RenderStartupProgress(const StartupProgress& progress, bool hasCovers,
+                                  StartupProgress::Clock::time_point now) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(viewport->Size.x - 32.0f, 420.0f);
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -255,11 +256,14 @@ static void RenderStartupProgress(const StartupProgress& progress, bool hasCover
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::TextUnformatted(GetLocalizedString(StartupPhaseText(progress.phase(), hasCovers)));
-    char label[32];
-    std::snprintf(label, sizeof(label), "%d/%d", progress.completed(), StartupProgress::total);
+    std::string label = std::to_string(progress.completed()) + "/" + std::to_string(StartupProgress::total);
+    if (progress.showSlowHint(now)) {
+        label += " · ";
+        label += GetLocalizedString(LStr::Splash_StageSlowHint);
+    }
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ThemeColors::current().toolbarAccent);
     ImGui::ProgressBar(static_cast<float>(progress.completed()) / StartupProgress::total,
-                       ImVec2(-FLT_MIN, 0.0f), label);
+                       ImVec2(-FLT_MIN, 0.0f), label.c_str());
     ImGui::PopStyleColor();
     ImGui::End();
 }
@@ -502,7 +506,8 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
 - (void)renderFrame {
     if (self.shouldClose) return;
-    if (!_startup.canRender(StartupProgress::Clock::now())) return;
+    const auto now = StartupProgress::Clock::now();
+    if (!_startup.canRender(now)) return;
     [[self.glView openGLContext] makeCurrentContext];
 
     if (g_appState) UpdateThemeForFrame(*g_appState);
@@ -515,7 +520,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     if (std::getenv("HARKEN_UI_INPUT_PROBE")) ProbeInput(ImGui::GetIO());
 
     if (_startup.active()) {
-        RenderStartupProgress(_startup, !_startupCovers.empty());
+        RenderStartupProgress(_startup, !_startupCovers.empty(), now);
     } else if (_appState) {
         AppState& state = *_appState;
         if (state.dbSwitchNeedsRefresh) {

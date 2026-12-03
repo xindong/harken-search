@@ -1440,6 +1440,15 @@ endif()
 add_test(NAME TestSwitchDatabaseBoundary COMMAND TestSwitchDatabaseBoundary)
 aura_set_test_labels(TestSwitchDatabaseBoundary core)
 
+if(APPLE)
+    add_executable(TestMacosStartupSlowHint EXCLUDE_FROM_ALL
+        tests/test_macos_startup_slow_hint.cpp
+    )
+    target_include_directories(TestMacosStartupSlowHint PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME TestMacosStartupSlowHint COMMAND TestMacosStartupSlowHint)
+    aura_set_test_labels(TestMacosStartupSlowHint core)
+endif()
+
 # Clear-Play-History side-effect contract: must not touch cover/waveform caches.
 # Pins the 2026-06-12 bug fix where the Tools menu entry incorrectly called
 # performGlobalMemoryGC() and wiped the cover wall textures.
