@@ -135,6 +135,19 @@ int main(int argc, char** argv) {
         check(ParseHarkenSearchReleaseNotes(bytes, notes.releases), "actual published release document parses");
         check(FindHarkenSearchReleaseNotes(notes.releases, "1.0.37") != nullptr, "actual published 1.0.37 is selectable");
     }
+    if (argc == 3) {
+        std::ifstream file(argv[1], std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(file)), {});
+        ReleaseNotesUiState bundled;
+        check(ParseHarkenSearchReleaseNotes(bytes, bundled.releases), "bundled release notes parse offline");
+        const auto* preview = SelectHarkenSearchLocalDisplayReleaseNotes(bundled, argv[2]);
+        const auto history = BuildHarkenSearchReleaseNotesHistory(bundled, argv[2]);
+        check(preview && preview->version == argv[2] && !preview->headline.empty() &&
+              !preview->items.empty() && !preview->items.front().text.empty(),
+              "offline preview shows the installed release title and body");
+        check(preview && !history.empty() && history.front() == preview,
+              "offline history and preview use the same bundled release record");
+    }
     std::printf("notice-content: %d failures\n", failures);
     return failures ? 1 : 0;
 }

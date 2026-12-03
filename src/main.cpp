@@ -31,6 +31,7 @@
 #include "imgui_impl_win32.h"
 #elif defined(__APPLE__)
 #include "imgui_impl_osx.h"
+#include "platform/executable_path.h"
 // The shared UI keeps MSVC CRT spellings and Win32 type names; the macOS shim
 // supplies them without a Windows SDK. Windows uses the real headers.
 #include "platform/harken_macos_win32_shim.h"
@@ -686,10 +687,16 @@ static void LoadReleaseNotesFromExeDir(bool forceReload) {
     g_releaseNotesUiState.message.clear();
     g_releaseNotesUiState.releases.clear();
 
-    const std::string notesDir = GetExeDirUtf8() + "\\";
+#ifdef __APPLE__
+    const auto executable = Platform::GetExecutablePath();
+    if (executable.status != Platform::ExecutablePathStatus::Success) return;
+    const fs::path notesDir = Utf8ToPathMain(executable.pathUtf8).parent_path().parent_path() / "Resources";
+#else
+    const fs::path notesDir = Utf8ToPathMain(GetExeDirUtf8());
+#endif
     std::string jsonText;
     const auto readNotes = [&](const char* filename) {
-        const std::string notesPath = notesDir + filename;
+        const std::string notesPath = PathToUtf8Main(notesDir / filename);
         return Platform::FileSystem::ReadFileText(notesPath, jsonText);
     };
     if ((!readNotes(aris::update::kUpdateReleaseNotesFilename) &&
@@ -9337,15 +9344,7 @@ static std::string ParentFolderFromUtf8Path(const std::string& pathUtf8) {
 
 static std::string RelatedPathFacetDisplayLabel(const std::string& folderPathUtf8) {
     const std::string leaf = BaseNameFromUtf8Path(folderPathUtf8);
-    if (leaf.empty()) return folderPathUtf8;
-
-    const std::string parentPath = ParentFolderFromUtf8Path(folderPathUtf8);
-    const std::string parent = BaseNameFromUtf8Path(parentPath);
-    if (parent.empty() || parent == leaf || (parent.size() == 2 && parent[1] == ':')) {
-        return leaf;
-    }
-
-    return parent + " / " + leaf;
+    return leaf.empty() ? folderPathUtf8 : leaf;
 }
 
 // 封面墙按文件夹相邻排序：取每条封面对应的文件夹路径（用于排序主键）
@@ -14446,6 +14445,58 @@ static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rul
     return L(Batch_RuleEditUnsupportedRule);
 }
 
+#ifdef __APPLE__
+static void DrawInkCenteredGlyph(ImDrawList* draw, const char* glyphUtf8,
+                                const ImVec2& rectMin, const ImVec2& rectMax,
+                                ImU32 color, float boxHeight) {
+    const float centerX = (rectMin.x + rectMax.x) * 0.5f;
+    const float centerY = (rectMin.y + rectMax.y) * 0.5f;
+    const float pixelScale = ImMax(1.0f, ImGui::GetIO().DisplayFramebufferScale.y);
+    const float viewportY = ImGui::GetWindowViewport()->Pos.y;
+    const auto snapY = [pixelScale, viewportY](float position) {
+        return viewportY + ImFloor((position - viewportY) * pixelScale + 0.5f) / pixelScale;
+    };
+    const float top = snapY(centerY - boxHeight * 0.5f);
+    const float bottom = snapY(centerY + boxHeight * 0.5f);
+    const float stroke = boxHeight * 0.15f;
+    const float halfStroke = stroke * 0.5f;
+
+    if (std::strcmp(glyphUtf8, ICON_LC_TRASH) == 0) {
+        const float halfWidth = boxHeight * 0.35f;
+        const float lid = top + stroke * 1.5f;
+        draw->AddRectFilled(ImVec2(centerX - stroke, top),
+                            ImVec2(centerX + stroke, lid), color);
+        draw->AddRectFilled(ImVec2(centerX - halfWidth - halfStroke, lid),
+                            ImVec2(centerX + halfWidth + halfStroke, lid + stroke), color);
+        draw->AddRectFilled(ImVec2(centerX - halfWidth, lid + stroke),
+                            ImVec2(centerX - halfWidth + stroke, bottom - stroke), color);
+        draw->AddRectFilled(ImVec2(centerX + halfWidth - stroke, lid + stroke),
+                            ImVec2(centerX + halfWidth, bottom - stroke), color);
+        draw->AddRectFilled(ImVec2(centerX - halfWidth, bottom - stroke),
+                            ImVec2(centerX + halfWidth, bottom), color);
+        return;
+    }
+
+    draw->AddRectFilled(ImVec2(centerX - halfStroke, top),
+                        ImVec2(centerX + halfStroke, bottom), color);
+    const bool down = std::strcmp(glyphUtf8, ICON_LC_ARROW_DOWN) == 0;
+    const float tip = down ? bottom : top;
+    const float direction = down ? -1.0f : 1.0f;
+    const float wing = boxHeight * 0.36f;
+    const float run = boxHeight * 0.33f;
+    const ImDrawListFlags savedFlags = draw->Flags;
+    draw->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+    for (const float side : {-1.0f, 1.0f}) {
+        const float innerX = centerX + side * halfStroke;
+        draw->AddQuadFilled(ImVec2(innerX, tip),
+                            ImVec2(centerX + side * wing, tip + direction * run),
+                            ImVec2(centerX + side * (wing - halfStroke),
+                                   tip + direction * (run + halfStroke)),
+                            ImVec2(innerX, tip + direction * stroke), color);
+    }
+    draw->Flags = savedFlags;
+}
+#else
 // Queue action icons must read as one set: the Lucide glyphs have different ink
 // boxes (the trash is taller than the arrows), so text-line centring leaves them
 // visibly off. Draw each glyph from the font atlas scaled to one ink height and
@@ -14499,6 +14550,7 @@ static void DrawInkCenteredGlyph(ImDrawList* draw, const char* glyphUtf8,
                    ImVec2(center.x + halfW, center.y + halfH),
                    ImVec2(glyph->U0, glyph->V0), ImVec2(glyph->U1, glyph->V1), color);
 }
+#endif
 
 // Icon button for the rule queue: the shared secondary frame, with the glyph
 // drawn ink-centred so the arrows and the trash share one optical centre.
@@ -14566,8 +14618,12 @@ static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLab
 
     ImGui::Separator();
     ImGui::Text(L(Main_ActionQueueFmt), count);
+    ImGuiChildFlags queueChildFlags = ImGuiChildFlags_Borders;
+#ifdef __APPLE__
+    queueChildFlags |= ImGuiChildFlags_NavFlattened;
+#endif
     BeginTransientScrollbarChild("##BatchEditQueue",
-        ImVec2(0.0f, BatchEditQueueHeight(ImGui::GetFrameHeightWithSpacing())), true);
+        ImVec2(0.0f, BatchEditQueueHeight(ImGui::GetFrameHeightWithSpacing())), queueChildFlags);
     bool changed = false;
     for (int index = 0; index < count; ++index) {
         ImGui::PushID(index);
@@ -43988,7 +44044,7 @@ void RenderUI(AppState& state) {
         const bool needsDbSetup =
             state.viewMode != ViewMode::Browser &&
             state.startupNeedsDatabaseSetup && !state.database.isOpen();
-        ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable |
+        ImGuiTableFlags tableFlags = harken::results::kColumnResizeFlags | ImGuiTableFlags_Reorderable |
                                       ImGuiTableFlags_Hideable |
                                       harken::results::TableOuterFlags(emptyLibraryFileTable) |
                                       ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |

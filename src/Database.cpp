@@ -15895,6 +15895,11 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         !m_scanRollbackSessionActive &&
         cancelFlag != nullptr &&
         prepareScanRollbackJournal();
+    const bool useFastScanMode = sessionOwnedByThisCall && m_isPrimaryConnection
+#ifdef __APPLE__
+        && cancelFlag != &m_watcherRescanCancel
+#endif
+        ;
 
     struct FastScanModeGuard {
         Database* owner = nullptr;
@@ -15909,7 +15914,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 owner->exitFastScanMode();
             }
         }
-    } fastScanModeGuard(this, sessionOwnedByThisCall && m_isPrimaryConnection);
+    } fastScanModeGuard(this, useFastScanMode);
 
     // Define cancellation check early
     auto isCancelled = [&]() -> bool {
@@ -17756,13 +17761,25 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
     // Optional: remove missing files under this folder（先读完路径再验盘，避免长事务占锁）
     if (removeMissing && !wasCancelled && !fatalScanError) {
         reportPostStage(L(ScanPost_CleanMissing));
-        std::string prefix = dirPath;
-        std::string sql = "SELECT file_path FROM audio_files WHERE file_path LIKE ?;";
+        const bool windowsSeparators = fs::path::preferred_separator == '\\';
+        const auto directoryEnd = dirPath.find_last_not_of(windowsSeparators ? "/\\" : "/");
+        const std::string folder = directoryEnd == std::string::npos
+            ? std::string{} : dirPath.substr(0, directoryEnd + 1);
+        const std::string exactFolder = dir.has_root_directory() && !dir.has_relative_path()
+            ? dir.root_path().u8string() : folder;
+        const std::string slashPrefix = folder.empty() ? dirPath.substr(0, 1) : folder + '/';
+        const std::string backslashPrefix = windowsSeparators && !folder.empty() ? folder + '\\' : slashPrefix;
+        const char* sql =
+            "SELECT file_path FROM audio_files WHERE file_path = ?1 COLLATE NOCASE"
+            " OR file_path LIKE ?2 ESCAPE '\\' OR file_path LIKE ?3 ESCAPE '\\';";
         sqlite3_stmt* st = nullptr;
         std::vector<std::string> pathsUnderPrefix;
-        if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &st, nullptr) == SQLITE_OK) {
-            std::string pat = prefix + "%";
-            sqlite3_bind_text(st, 1, pat.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_prepare_v2(m_db, sql, -1, &st, nullptr) == SQLITE_OK) {
+            const std::string slashPattern = EscapeLikePatternLiteral(slashPrefix) + '%';
+            const std::string backslashPattern = EscapeLikePatternLiteral(backslashPrefix) + '%';
+            sqlite3_bind_text(st, 1, exactFolder.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, slashPattern.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 3, backslashPattern.c_str(), -1, SQLITE_TRANSIENT);
             while (sqlite3_step(st) == SQLITE_ROW) {
                 if (isCancelled()) break;
                 std::string fp = safeGetText(st, 0);

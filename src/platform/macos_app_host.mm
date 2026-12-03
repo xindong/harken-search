@@ -23,6 +23,7 @@
 #include "imgui_impl_osx.h"
 
 #include "AppState.h"
+#include "BackfillWorkerPool.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
 #include "UIRenderer.h"
@@ -31,6 +32,7 @@
 #include "platform/harken_user_data_layout.h"
 #include "platform/shim_window.h"
 #include "platform/system.h"
+#include "ui/UiScale.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -72,19 +74,24 @@ static void ProbeInput(const ImGuiIO& io) {
 static void UpdateThemeForFrame(AppState& state) {
     harken::theme_schedule::Tick(state);
     static int lastTheme = -9999;
+    static int lastInterfacePercent = -1;
     static bool lastUseCustomColors = false;
     static bool lastShowThemeEditor = false;
     const int themeNow = static_cast<int>(state.settings.theme);
     const bool useCustomNow = state.settings.useCustomColors;
     const bool editorNow = state.showThemeEditor;
+    const int interfacePercent = aura::ui::dpi::ResolveInterfaceScalePercent(state.settings.uiScalePercent);
     if (themeNow == lastTheme && useCustomNow == lastUseCustomColors &&
-        editorNow == lastShowThemeEditor && !ThemeColors::hasPendingUiChromeResync()) {
+        editorNow == lastShowThemeEditor && interfacePercent == lastInterfacePercent &&
+        !ThemeColors::hasPendingUiChromeResync()) {
         return;
     }
-    // Scale 1.0: the host builds fonts at their pixel sizes (kChromeFontPx ==
-    // kTypographyBasePx), which is the Windows 100% baseline.
-    ApplyThemeForSettings(state, 1.0f);
+    const float interfaceScale = aura::ui::dpi::InterfaceScaleFactor(interfacePercent);
+    aura::ui::dpi::SetInterfaceScalePercent(interfacePercent);
+    ApplyThemeForSettings(state, interfaceScale);
+    ImGui::GetStyle().FontScaleMain = interfaceScale;
     lastTheme = themeNow;
+    lastInterfacePercent = interfacePercent;
     lastUseCustomColors = useCustomNow;
     lastShowThemeEditor = editorNow;
 }
@@ -287,7 +294,31 @@ static void ProbeTheme(const AppState& state) {
 
     if (std::getenv("HARKEN_UI_INPUT_PROBE")) ProbeInput(ImGui::GetIO());
 
-    if (g_appState) RenderUI(*g_appState);
+    if (_appState) {
+        AppState& state = *_appState;
+        if (state.dbSwitchNeedsRefresh) {
+            state.dbSwitchNeedsRefresh = false;
+            RefreshSearchResults(state, true);
+        }
+        PumpDatabaseSwitchIfPending(state);
+
+        const double watcherNow = ImGui::GetTime();
+        if (!state.dbSwitchInProgress && !state.isScanning.load() &&
+            watcherNow - state.lastWatcherRefreshTime >= 1.0) {
+            state.lastWatcherRefreshTime = watcherNow;
+            state.database.refreshFileSystemWatcher();
+        }
+
+        if (state.audioEngine.pumpLoadFileIfPending()) {
+            state.lastSelectionOrLoadTime = ImGui::GetTime();
+            state.loadErrorToast.clear();
+            state.loadErrorToastUntil = 0.0;
+            OnAudioLoadPumped(state);
+            state.audioEngine.playIfLoadReady();
+        }
+
+        RenderUI(state);
+    }
 
     ImGui::Render();
 
@@ -331,6 +362,11 @@ static void ProbeTheme(const AppState& state) {
     [self.renderTimer invalidate];
     self.renderTimer = nil;
     [[self.glView openGLContext] makeCurrentContext];
+    if (_appState) {
+        WaitForDatabaseSwitchThread();
+        aura::GlobalBackfillWorkerPool().stop();
+        _appState->database.stopFileSystemWatcher();
+    }
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();
     ImGui::DestroyContext();

@@ -48,6 +48,12 @@ class BatchDialogContract(unittest.TestCase):
         self.assertIn("ImGuiKey_Enter", button)
         self.assertIn("ImGuiKey_Space", button)
 
+    def test_macos_tabbing_can_leave_the_queue_rows_for_the_actions(self) -> None:
+        start = self.main.index('BeginTransientScrollbarChild("##BatchEditQueue"')
+        queue = self.main[self.main.rindex("ImGui::Text(L(Main_ActionQueueFmt)", 0, start):start + 160]
+        self.assertRegex(queue, r"#ifdef __APPLE__\s+queueChildFlags \|= ImGuiChildFlags_NavFlattened;")
+        self.assertIn("BatchEditQueueHeight(ImGui::GetFrameHeightWithSpacing())), queueChildFlags);", queue)
+
     def test_tools_and_selection_open_one_dock_panel(self) -> None:
         start = self.main.index("if (toolsMenuOpen)")
         tools = self.main[start:self.main.index("ImGui::EndMenu()", start)]

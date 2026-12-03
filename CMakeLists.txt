@@ -7,6 +7,11 @@ target_include_directories(TestPerformanceMonitor PRIVATE src)
 target_compile_features(TestPerformanceMonitor PRIVATE cxx_std_17)
 add_test(NAME PerformanceMonitor COMMAND TestPerformanceMonitor)
 
+add_executable(TestYamnetQaScanGate EXCLUDE_FROM_ALL tests/test_yamnet_qa_scan_gate.cpp)
+target_include_directories(TestYamnetQaScanGate PRIVATE src)
+target_compile_features(TestYamnetQaScanGate PRIVATE cxx_std_17)
+add_test(NAME YamnetQaScanGate COMMAND TestYamnetQaScanGate)
+
 add_executable(TestDiagnosticOverlayLayout EXCLUDE_FROM_ALL tests/test_diagnostic_overlay_layout.cpp)
 target_include_directories(TestDiagnosticOverlayLayout PRIVATE src)
 target_compile_features(TestDiagnosticOverlayLayout PRIVATE cxx_std_17)
@@ -1337,11 +1342,18 @@ if(WIN32)
         ${RESOURCE_FILES}
     )
 elseif(APPLE)
+    set(HARKEN_MAC_RELEASE_NOTES "${CMAKE_CURRENT_BINARY_DIR}/aris_release_notes.json")
+    configure_file(installer/harken_release_history.json "${HARKEN_MAC_RELEASE_NOTES}" COPYONLY)
+    set_source_files_properties("${HARKEN_MAC_RELEASE_NOTES}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     add_executable(HarkenSearch MACOSX_BUNDLE
         ${APP_SOURCES}
         ${IMGUI_SOURCES}
         ${SQLITE_SOURCES}
+        "${HARKEN_MAC_RELEASE_NOTES}"
     )
+    add_test(NAME MacBundledUpdateNoticeContent COMMAND TestUpdateNoticeContent
+        "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Resources/aris_release_notes.json"
+        "${PROJECT_VERSION}")
 else()
     add_executable(HarkenSearch
         ${APP_SOURCES}
@@ -2079,6 +2091,23 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_similarity_runtime.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_search_behavior_tests.cmake" OPTIONAL)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_external_ai_mcp.cmake")
 
+option(HARKEN_YAMNET_QA_SCAN "Enable the internal isolated Windows YAMNet scan" OFF)
+if(HARKEN_YAMNET_QA_SCAN)
+    if(NOT WIN32 OR NOT AURA_BUILD_DIAGNOSTICS OR NOT ARIS_PREVIEW_ISOLATION OR
+       AURA_INTERNAL_BETA OR ARIS_PORTABLE_PREVIEW OR ARIS_BOOTSTRAP_RELEASE_BUILD OR
+       ARIS_BOOTSTRAP_PACKAGE_KEY_ID OR ARIS_BOOTSTRAP_PACKAGE_PUBLIC_KEY_HEX OR
+       NOT _aris_preview_root MATCHES "^[A-Za-z]:/[^/]" OR
+       _aris_preview_root MATCHES "(^|/)[.][.]?(/|$)" OR
+       _aris_preview_root STREQUAL "D:/Aris-QA/RQ-20261010-NONDOCK-PREVIEW-preview-nondock-745")
+        message(FATAL_ERROR "HARKEN_YAMNET_QA_SCAN requires an unsigned diagnostics build with an explicit fixed Windows isolation root")
+    endif()
+    if(NOT HARKEN_ONNXRUNTIME_ROOT)
+        message(FATAL_ERROR "HARKEN_YAMNET_QA_SCAN requires the pinned HARKEN_ONNXRUNTIME_ROOT")
+    endif()
+    target_sources(HarkenSearch PRIVATE src/YamnetQaScan.cpp)
+    target_compile_definitions(HarkenSearch PRIVATE HARKEN_YAMNET_QA_SCAN=1)
+endif()
+
 # Batch1 pinyin Database behavior test. This target pins isolation ROOT to the
 # canonical test-databases card directory; HarkenSearch keeps the product preview ROOT.
 if(WIN32)
@@ -2478,6 +2507,14 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     aura_set_test_labels(TestMacosHostThemeContract core)
+    add_test(
+        NAME TestMacosHostLibraryWatcherContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_library_watcher_contract -v
+    )
+    set_tests_properties(TestMacosHostLibraryWatcherContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostLibraryWatcherContract core)
     add_test(
         NAME TestHarkenSearchDeliverableNamesScan
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_harken_search_deliverable_names_scan -v
@@ -3146,6 +3183,19 @@ if(MSVC)
     target_compile_options(TestWavPackDecode PRIVATE /W3 /utf-8)
 endif()
 add_test(NAME WavPackDecode COMMAND TestWavPackDecode)
+
+if(APPLE)
+    target_sources(TestWavPackDecode PRIVATE src/platform/file_watcher.cpp)
+    target_link_libraries(TestWavPackDecode PRIVATE Threads::Threads "-framework CoreServices")
+
+    add_executable(TestMacLibraryWatcher EXCLUDE_FROM_ALL
+        tests/test_mac_library_watcher.cpp
+        src/platform/file_watcher.cpp)
+    target_include_directories(TestMacLibraryWatcher PRIVATE src)
+    target_link_libraries(TestMacLibraryWatcher PRIVATE Threads::Threads "-framework CoreServices")
+    add_test(NAME MacLibraryWatcher COMMAND TestMacLibraryWatcher)
+    set_tests_properties(MacLibraryWatcher PROPERTIES TIMEOUT 25)
+endif()
 
 add_executable(TestMp3Id3Reader EXCLUDE_FROM_ALL
     tests/test_mp3_id3_reader.cpp
