@@ -47,6 +47,13 @@ ctest --test-dir build_debug_arm64 --output-on-failure
 
 以下是 Harken 自己的验收口径，在 QV 规则之上再加严，不放松任何一条：
 
+- **送验前（开发中 → 待验收）**：commit 到本卡分支 → push 本卡分支到 origin。两件缺一不许送验；候选 SHA 要在此刻固定，验收回执的 `candidateSha` 靠它。旧规矩「不提交、不推送、不自行合并」已作废。
+- **合并前**：必须有已通过必过检查的 PR 开到 `qa/current`，并把 PR 号与候选 SHA 回填卡片。PR 不必在送验时就开。
+- **证据**：本机产出且可回读；先写口径（输入、命令、期望输出、通过条件）再报数字；拿不到写「未验证」。
+- **收尾链路**：传证据附件回读 id → `POST /pre-merge-acceptance`（ai 或 human）→ 合并 → 合并后复测（填 `verificationUri`/`verifiedAt`）→ `POST /complete-verified`（`evidenceUri=cuevi:attachment:<id>`，`candidateSha=acceptedCandidateSha`，`verifiedAt>=confirmedAt`）→ `POST /archive` → 回读 `done + archived`。
+- **回填**：PR 号用 `POST /v1/work-items/<卡号>/pull-request` 上报，候选 SHA 进 `POST /v1/progress` 的 `commitsOrArtifacts`，写完回读。
+- **Windows 唯一例外**：用户能看见的界面/前端变化走人工 QA（同一候选包 + SHA-256、自包含 HTML 报告、真机截图或 ≥15fps 录屏，写清只看哪几项）；用户确认后 `method=human` 必须带 `confirmationRef` 与 `confirmationQuote`。纯后台、数据、性能类改动不需要人验。
+
 - 视觉或听感卡：明暗两套配色都要实际可读；关键检查点另附 3 倍放大截图。
 - 简单检查点默认用 GIF 展示（3–8 秒、约 15 fps、自动循环、≤15 MB）；多步流程、连续拖动滚动、需要判断时长或听感的，用原分辨率、**至少 15 fps** 的 MP4，听感必须保留实机声音。
 - 送验证据四样：自包含单文件 HTML 报告、实机截图、候选包 + SHA-256、动图或录屏。少一样就只报进展，不送验。
