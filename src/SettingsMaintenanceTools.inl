@@ -488,12 +488,12 @@
 
 ImGui::Spacing();
 ImGui::Separator();
+ImGui::TextDisabled("%s", L(Relink_Title));
 if (state.openRelinkMaintenanceSettings) {
     ImGui::SetScrollHereY(0.0f);
     state.openRelinkMaintenanceSettings = false;
 }
-ImGui::TextDisabled("%s", L(Relink_Title));
-if (aura::ui::ActionButton(L(Relink_OpenWindowBtn), ImVec2(180, 28))) {
+if (aura::ui::ActionButton(L(Relink_OpenWindowBtn))) {
     state.showRelinkDialog = true;
     state.panelRelink.visible = true;
 }
