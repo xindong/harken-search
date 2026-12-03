@@ -31628,6 +31628,7 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual) 
     state.batchFeatureCompletionNotice.store(false);
     state.batchFeatureProgress.store(0);
     state.batchFeatureTotal.store(0);
+    state.batchFeatureChecking.store(-1);
     state.batchFeatureSkipped.store(0);
     state.batchFeatureSaved.store(0);
     state.batchFeatureResults.Reset(0);
@@ -31656,6 +31657,7 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual) 
                     state.batchFeatureProgress.store(progress.completed);
                     state.batchFeatureSkipped.store(progress.skipped);
                     state.batchFeatureSaved.store(progress.saved);
+                    state.batchFeatureChecking.store(progress.checking.value_or(-1));
                     PublishBatchSimilarityOutcome(state, progress);
                 }, recheckAll ? HarkenSearch::SimilarityIndexScope::ValidateAll
                               : HarkenSearch::SimilarityIndexScope::PendingOnly, similarityConcurrency);
@@ -31667,6 +31669,7 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual) 
             std::lock_guard<std::mutex> lock(state.batchFeatureResultMutex);
             state.batchFeatureResult = std::move(result);
         }
+        state.batchFeatureChecking.store(-1);
         state.batchFeatureCompletionNotice.store(complete);
         state.batchFeatureExtracting.store(false);
     });
@@ -31735,14 +31738,19 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     }
     ThemeInspector::RegisterLastItem("similar.index.count");
     if (extracting) {
-        const int progress = state.batchFeatureProgress.load();
+        const int checking = state.batchFeatureChecking.load();
+        const int progress = checking >= 0 ? checking : state.batchFeatureProgress.load();
         const int total = std::max(state.batchFeatureTotal.load(), 1);
         const int reused = state.batchFeatureSkipped.load();
         const int saved = state.batchFeatureSaved.load();
         const float fraction = std::clamp(static_cast<float>(progress) / total, 0.0f, 1.0f);
         char progressLabel[48];
         snprintf(progressLabel, sizeof(progressLabel), "%d / %d", progress, total);
-        ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+        if (checking >= 0) {
+            ImGui::Text(L(Main_SimIndexCheckingFmt), checking, total);
+        } else {
+            ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+        }
         DrawUnifiedProgressBar(fraction, ImVec2(-1, 18), progressLabel, true);
         if (state.manualSimilarityTask && ImGui::IsItemVisible())
             state.manualSimilarityProgressVisibleFrame = ImGui::GetFrameCount();
