@@ -8641,6 +8641,27 @@
       "ja": "既定は表示のみ、有効にすると変更可能"
     },
     {
+      "id": "Set_ShortcutGroupFixed",
+      "type": "ui",
+      "zh": "固定键位（不可修改）",
+      "en": "Fixed shortcuts (not editable)",
+      "ja": "固定キー（変更できません）"
+    },
+    {
+      "id": "Set_ShortcutFixedBadge",
+      "type": "ui",
+      "zh": "固定",
+      "en": "Fixed",
+      "ja": "固定"
+    },
+    {
+      "id": "ScDesc_ReopenTab",
+      "type": "ui",
+      "zh": "重开已关闭的标签",
+      "en": "Reopen closed tab",
+      "ja": "閉じたタブを開き直す"
+    },
+    {
       "id": "Main_ShortcutRecordHint",
       "type": "ui",
       "zh": "提示: 点击快捷键列进入录制模式，然后按下新的按键组合。按 Esc 取消录制。",
@@ -8709,13 +8730,6 @@
       "zh": "取消重建",
       "en": "Cancel rebuild",
       "ja": "再構築をキャンセル"
-    },
-    {
-      "id": "Main_RecentlyUsedLabel",
-      "type": "ui",
-      "zh": "最近使用:",
-      "en": "Recently used:",
-      "ja": "最近使用："
     },
     {
       "id": "Main_ContinuousShuffleTip",

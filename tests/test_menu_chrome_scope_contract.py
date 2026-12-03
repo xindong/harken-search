@@ -86,7 +86,7 @@ class MenuChromeScopeContract(unittest.TestCase):
         markers = (
             f"{push} menuSpacing);",
             "ImGui::BeginMenu(L(Menu_File))",
-            "RenderToolsMenu(state);",
+            "RenderToolsMenuItems(state);",
             "ImGui::BeginMenu(L(Menu_Settings))",
             "ImGui::BeginMenu(L(Menu_Help))",
             "menuChromeHelp.reset();",
@@ -94,7 +94,7 @@ class MenuChromeScopeContract(unittest.TestCase):
         )
         positions = [chrome.index(marker) for marker in markers]
         self.assertEqual(positions, sorted(positions))
-        before_settings = chrome.split("RenderToolsMenu(state);", 1)[1].split("ImGui::BeginMenu(L(Menu_Settings))", 1)[0]
+        before_settings = chrome.split("RenderToolsMenuItems(state);", 1)[1].split("ImGui::BeginMenu(L(Menu_Settings))", 1)[0]
         self.assertNotIn("ImGui::SetCursorPosX(", before_settings)
         self.assertRegex(
             chrome,
@@ -176,7 +176,7 @@ class MenuChromeScopeContract(unittest.TestCase):
         chrome = main.split("// TOP MENU BAR", 1)[1].split("// MAIN LAYOUT", 1)[0]
         self.assertCountEqual(re.findall(r"QaProbeMenuBarItem\(state, L\(Menu_(\w+)\)\)", chrome),
                               ["File", "Edit", "View", "Database", "Playlist", "Tools", "Settings", "Help"])
-        self.assertNotIn("QaProbeMenuBarItem(", module.split("void RenderToolsMenu(", 1)[1].split("// 1)", 1)[0])
+        self.assertNotIn("QaProbeMenuBarItem(", module.split("void RenderToolsMenuItems(", 1)[1].split("// 1)", 1)[0])
         self.assertIn("state.qaRegions.menuBarFontPixels = ImGui::GetFontSize();", chrome)
         self.assertIn("GetMenuPopupFontPixelsForQa(*w)", windows)
 
@@ -209,12 +209,55 @@ class MenuChromeScopeContract(unittest.TestCase):
                 self.assertTrue(body.rstrip().endswith(f"{chrome}.reset();"))
                 self.assertRegex(end, rf"^\s*}}\s*{shell}\.reset\(\);")
 
-    def test_appended_tools_popup_unwinds_before_end_menu(self):
+    def test_shared_tools_popup_unwinds_before_end_menu_and_keeps_module_actions(self):
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        chrome = main.split("// TOP MENU BAR", 1)[1].split("// MAIN LAYOUT", 1)[0]
+        tools = chrome.split("ImGui::BeginMenu(L(Menu_Tools))", 1)[1].split("ImGui::BeginMenu(L(Menu_Settings))", 1)[0]
+        self.assertRegex(tools, r"RenderToolsMenuItems\(state\);\s*\}\s*menuChromeTools\.reset\(\);\s*ImGui::EndMenu\(\);")
         module = (ROOT / "src/ModuleUI.cpp").read_text(encoding="utf-8")
-        tools = module.split("void RenderToolsMenu(", 1)[1].split("// 1)", 1)[0]
-        self.assertRegex(tools, r"ThemeMenuPopupStyleScope menuChromeTools\b")
-        self.assertRegex(tools, r"menuChromeTools\.reset\(\);\s*ImGui::EndMenu\(\);",
-                         "Tools popup style must unwind before ImGui ends the appended window")
+        items = module.split("void RenderToolsMenuItems(", 1)[1].split("// 1)", 1)[0]
+        self.assertNotRegex(items, r"(?:Begin|End)Menu\(|ThemeMenuPopupStyleScope")
+        self.assertCountEqual(re.findall(r"ImGui::MenuItem\(L\((\w+)\)", items), [
+            "Module_UCSBrowser", "Module_TagSystem", "Module_FieldManager", "Module_EmbedMetadata",
+            "Module_NamingScript", "Module_WorkflowEngine", "Module_FileTransfer", "Module_ThemeEditor",
+            "ModuleUI_RebuildFTS",
+        ])
+
+    def test_file_and_database_menu_do_not_duplicate_database_actions(self):
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        chrome = main.split("// TOP MENU BAR", 1)[1].split("// MAIN LAYOUT", 1)[0]
+        self.assertEqual(chrome.count("ImGui::BeginMenu(L(Menu_Database))"), 1)
+        file_menu = chrome.split("ImGui::BeginMenu(L(Menu_File))", 1)[1].split("ImGui::BeginMenu(L(Menu_Edit))", 1)[0]
+        self.assertNotRegex(file_menu, r"File_OpenDB|File_NewDB|Menu_RecentDB")
+        database_menu = chrome.split("ImGui::BeginMenu(L(Menu_Database))", 1)[1].split("ImGui::BeginMenu(L(Menu_Playlist))", 1)[0]
+        for token in ("File_OpenDB", "File_NewDB", "Menu_RecentDB"):
+            self.assertEqual(database_menu.count(f"L({token})"), 1)
+
+    def test_open_menu_labels_and_input_use_distinct_fixed_bindings(self):
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        keys = main.split("// SECTION 2 - Keybindings and Shortcuts", 1)[1]
+        folder = keys.split("static void OpenFolderInBrowser(", 1)[1].split("static void ProcessKeybindings(", 1)[0]
+        self.assertIn("OpenFolderDialog(g_hwnd)", folder)
+        self.assertIn("state.fileBrowser.navigateTo(folder)", folder)
+        self.assertIn("state.viewMode = ViewMode::Browser", folder)
+        self.assertIn("kOpenFolderBinding{ImGuiKey_O, true, true, false}", keys)
+        self.assertIn("kOpenDatabaseBinding{ImGuiKey_O, true, false, false}", keys)
+        self.assertRegex(keys, r"isFixedShortcutPressed\(kOpenFolderBinding\)\)\s*\{\s*OpenFolderInBrowser\(state\);")
+        self.assertRegex(keys, r"isFixedShortcutPressed\(kOpenDatabaseBinding\)\)\s*\{\s*const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8")
+        self.assertRegex(keys, r"MenuItem\(L\(File_OpenFolder\), kOpenFolderBinding\.toString\(\)\.c_str\(\)\)\)\s*\{\s*OpenFolderInBrowser\(state\);")
+        self.assertIn("MenuItem(L(File_OpenDB), kOpenDatabaseBinding.toString().c_str())", keys)
+
+    def test_nine_fixed_shortcuts_use_only_read_only_table_cells(self):
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        table = main.split("kFixedShortcuts[] = {", 1)[1].split("};", 1)[0]
+        self.assertCountEqual(re.findall(r"\{LStr::(\w+),", table), [
+            "File_OpenDB", "File_NewDB", "File_OpenFolder", "Undo_UndoBtn", "Undo_RedoBtn",
+            "ScDesc_ReopenTab", "Ctx_CopyFilePath", "Ctx_CopyCover", "Ctx_PasteCover",
+        ])
+        rows = main.split("L(Set_ShortcutGroupFixed)", 1)[1].split("ImGui::EndTable();", 1)[0]
+        self.assertIn("for (const auto& shortcut : kFixedShortcuts)", rows)
+        self.assertIn("L(Set_ShortcutFixedBadge)", rows)
+        self.assertNotRegex(rows, r"renderShortcutRow|g_shortcuts|recordingShortcutIndex|(?:SmallAction)?Button|Selectable")
 
 
 if __name__ == "__main__":

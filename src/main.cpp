@@ -1239,6 +1239,35 @@ int g_sidebarPickerInitialFrame = -1;
 
 // SECTION 2 - Keybindings and Shortcuts
 
+static constexpr KeyBinding kOpenDatabaseBinding{ImGuiKey_O, true, false, false};
+static constexpr KeyBinding kNewDatabaseBinding{ImGuiKey_N, true, false, false};
+static constexpr KeyBinding kOpenFolderBinding{ImGuiKey_O, true, true, false};
+
+struct FixedShortcutEntry {
+    LStr label;
+    KeyBinding binding;
+};
+
+static constexpr FixedShortcutEntry kFixedShortcuts[] = {
+    {LStr::File_OpenDB, kOpenDatabaseBinding},
+    {LStr::File_NewDB, kNewDatabaseBinding},
+    {LStr::File_OpenFolder, kOpenFolderBinding},
+    {LStr::Undo_UndoBtn, {ImGuiKey_Z, true, false, false}},
+    {LStr::Undo_RedoBtn, {ImGuiKey_Y, true, false, false}},
+    {LStr::ScDesc_ReopenTab, {ImGuiKey_T, true, true, false}},
+    {LStr::Ctx_CopyFilePath, {ImGuiKey_C, true, false, true}},
+    {LStr::Ctx_CopyCover, {ImGuiKey_C, true, true, false}},
+    {LStr::Ctx_PasteCover, {ImGuiKey_V, true, true, false}},
+};
+
+static void OpenFolderInBrowser(AppState& state) {
+    const std::string folder = OpenFolderDialog(g_hwnd);
+    if (!folder.empty()) {
+        state.fileBrowser.navigateTo(folder);
+        state.viewMode = ViewMode::Browser;
+    }
+}
+
 static void ProcessKeybindings(AppState& state) {
     // The first-library modal must also block shortcuts handled outside ImGui.
     if (state.startupNeedsDatabaseSetup) return;
@@ -1694,20 +1723,22 @@ static void ProcessKeybindings(AppState& state) {
                     RefreshSearchResults(state, true);
                 }
             }
-            // Ctrl+N: New Database
-            if (!io.WantTextInput &&
-                io.KeyCtrl && !io.KeyShift && !io.KeyAlt &&
-                ImGui::IsKeyPressed(ImGuiKey_N, false)) {
+            const auto isFixedShortcutPressed = [&io](const KeyBinding& binding) {
+                return !io.WantTextInput &&
+                    io.KeyCtrl == binding.ctrl && io.KeyShift == binding.shift &&
+                    io.KeyAlt == binding.alt && ImGui::IsKeyPressed(binding.key, false);
+            };
+            if (isFixedShortcutPressed(kNewDatabaseBinding)) {
                 state.showNewDbDialog = true;
             }
+            if (isFixedShortcutPressed(kOpenFolderBinding)) {
+                OpenFolderInBrowser(state);
+            }
 #ifdef _WIN32
-            // Ctrl+O: Open Database
-            if (!io.WantTextInput &&
-                io.KeyCtrl && !io.KeyShift && !io.KeyAlt &&
-                ImGui::IsKeyPressed(ImGuiKey_O, false)) {
-                std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8(g_hwnd);
-                if (!p.empty()) {
-                    SwitchDatabase(state, p);
+            if (isFixedShortcutPressed(kOpenDatabaseBinding)) {
+                const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8(g_hwnd);
+                if (!databasePath.empty()) {
+                    SwitchDatabase(state, databasePath);
                 }
             }
 #endif
@@ -37326,6 +37357,24 @@ void RenderUI(AppState& state) {
                 }
             }
 
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::PushStyleColor(ImGuiCol_Text, ThemeColors::current().interfaceText);
+            ImGui::TextWrapped("%s", L(Set_ShortcutGroupFixed));
+            ImGui::PopStyleColor();
+
+            for (const auto& shortcut : kFixedShortcuts) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextWrapped("%s", GetLocalizedString(shortcut.label));
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(shortcut.binding.toString().c_str());
+                ImGui::TableSetColumnIndex(2);
+                ImGui::TextDisabled("%s", L(Set_ShortcutFixedBadge));
+                ImGui::TableSetColumnIndex(3);
+                ImGui::TextDisabled("-");
+            }
+
             ImGui::EndTable();
         }
 
@@ -37598,12 +37647,8 @@ void RenderUI(AppState& state) {
         if (fileMenuOpen) {
             ThemeMenuPopupStyleScope menuChromeFile(GetUIFontRegular());
             { ChromeTextScope _readingMenuFile; // menu dropdowns share the chrome face.
-            if (ImGui::MenuItem(L(File_OpenFolder), "Ctrl+O")) {
-                std::string folder = OpenFolderDialog(g_hwnd);
-                if (!folder.empty()) {
-                    state.fileBrowser.navigateTo(folder);
-                    state.viewMode = ViewMode::Browser;
-                }
+            if (ImGui::MenuItem(L(File_OpenFolder), kOpenFolderBinding.toString().c_str())) {
+                OpenFolderInBrowser(state);
             }
             if (ImGui::MenuItem(L(File_ScanFolderToDB), "Ctrl+Shift+S")) {
                 state.scanDialogAutoStart = false;
@@ -37671,84 +37716,6 @@ void RenderUI(AppState& state) {
                     DrawUnifiedProgressBar(prog, ImVec2(-1, 0), buf);
                     if (aura::ui::SmallActionButton(L(Main_CancelRebuildBtn), aura::ui::ButtonVariant::Quiet)) state.waveformRebuildCancel = true;
                 }
-            }
-
-            ImGui::Separator();
-
-            // Database management submenu
-            if (ImGui::BeginMenu(L(Menu_Database))) {
-                ThemeMenuPopupStyleScope menuChromeFileDb(GetUIFontRegular());
-                // Current database info
-                if (!state.currentDbPathUtf8.empty()) {
-                    std::string dbName = GetDatabaseDisplayNameUtf8(state.currentDbPathUtf8);
-                    ImGui::TextColored(ImVec4(0.5f, 0.8f, 0.3f, 1.0f), "%s %s", L(DB_CurrentDB), dbName.c_str());
-                    ImGui::Separator();
-                }
-
-                if (ImGui::MenuItem(L(File_NewDB))) {
-                    state.showNewDbDialog = true;
-                }
-
-                if (ImGui::MenuItem(L(File_OpenDB))) {
-                    std::string openPath = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
-                        g_hwnd,
-                        GetDefaultDbDirWide());
-                    if (!openPath.empty()) {
-                        // 新数据库 → 重启程序走 splash 加载
-                        SwitchDatabase(state, openPath);
-                    }
-                }
-
-                // 波形重建已移至外层 Database 菜单
-
-                // Recent databases
-                if (!state.recentDbPathsUtf8.empty()) {
-                    ImGui::Separator();
-                    ImGui::TextDisabled(L(Main_RecentlyUsedLabel));
-
-                    int removeIdx = -1;
-                    for (int i = 0; i < (int)state.recentDbPathsUtf8.size(); ++i) {
-                        const std::string& path = state.recentDbPathsUtf8[i];
-                        std::string displayName = GetDatabaseDisplayNameUtf8(path);
-
-                        // Mark current database
-                        bool isCurrent = (path == state.currentDbPathUtf8);
-                        if (isCurrent) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.8f, 0.3f, 1.0f));
-                            displayName = u8"[OK] " + displayName;
-                        }
-
-                        ImGui::PushID(i);
-                        if (ImGui::MenuItem(displayName.c_str())) {
-                            if (!isCurrent) {
-                                SwitchDatabase(state, path);
-                            }
-                        }
-                        if (HoveredForHelp()) {
-                            HarkenSearch::SetTooltip("%s", path.c_str());
-                        }
-
-                        // Right-click to remove from recent list
-                        if (ImGui::BeginPopupContextItem("##RemoveRecent")) {
-                            if (ImGui::MenuItem(L(File_RemoveFromList))) {
-                                removeIdx = i;
-                            }
-                            ImGui::EndPopup();
-                        }
-                        ImGui::PopID();
-
-                        if (isCurrent) ImGui::PopStyleColor();
-                    }
-
-                    // Remove from recent list if requested
-                    if (removeIdx >= 0 && removeIdx < (int)state.recentDbPathsUtf8.size()) {
-                        state.recentDbPathsUtf8.erase(state.recentDbPathsUtf8.begin() + removeIdx);
-                        MarkSettingsDirty(state);
-                    }
-                }
-
-                menuChromeFileDb.reset();
-                ImGui::EndMenu();
             }
 
             ImGui::Separator();
@@ -38054,7 +38021,7 @@ void RenderUI(AppState& state) {
 
             ImGui::BeginDisabled(state.isScanning.load());
 #ifdef _WIN32
-            if (ImGui::MenuItem(L(File_OpenDB), "Ctrl+O")) {
+            if (ImGui::MenuItem(L(File_OpenDB), kOpenDatabaseBinding.toString().c_str())) {
                 std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
                     g_hwnd,
                     GetDefaultDbDirWide());
@@ -38063,12 +38030,13 @@ void RenderUI(AppState& state) {
                     SwitchDatabase(state, p);
                 }
             }
-            if (ImGui::MenuItem(L(File_NewDB), "Ctrl+N")) {
+            if (ImGui::MenuItem(L(File_NewDB), kNewDatabaseBinding.toString().c_str())) {
                 state.showNewDbDialog = true;
             }
 #endif
             if (!state.recentDbPathsUtf8.empty() && ImGui::BeginMenu(L(Menu_RecentDB))) {
                 ThemeMenuPopupStyleScope menuChromeRecentDb(GetUIFontRegular());
+                std::optional<size_t> removeIndex;
                 for (size_t i = 0; i < state.recentDbPathsUtf8.size(); ++i) {
                     const std::string& p = state.recentDbPathsUtf8[i];
                     bool isCurrent = (!state.currentDbPathUtf8.empty() && p == state.currentDbPathUtf8);
@@ -38076,7 +38044,17 @@ void RenderUI(AppState& state) {
                     if (ImGui::MenuItem(p.c_str(), nullptr, isCurrent)) {
                         SwitchDatabase(state, p);
                     }
+                    if (ImGui::BeginPopupContextItem("##RemoveRecent")) {
+                        if (ImGui::MenuItem(L(File_RemoveFromList))) {
+                            removeIndex = i;
+                        }
+                        ImGui::EndPopup();
+                    }
                     ImGui::PopID();
+                }
+                if (removeIndex) {
+                    state.recentDbPathsUtf8.erase(state.recentDbPathsUtf8.begin() + *removeIndex);
+                    MarkSettingsDirty(state);
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem(L(DB_ClearRecent))) {
@@ -38314,12 +38292,12 @@ void RenderUI(AppState& state) {
                 }
             }
 
+            ImGui::Separator();
+            RenderToolsMenuItems(state);
             }
             menuChromeTools.reset();
             ImGui::EndMenu();
         }
-        // 工具菜单 (UCS/标签/嵌入/命名/传输/工作流/主题)
-        RenderToolsMenu(state);
 
         const bool settingsMenuOpen = ImGui::BeginMenu(L(Menu_Settings));
 #if ARIS_PREVIEW_ISOLATION

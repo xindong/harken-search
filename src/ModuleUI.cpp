@@ -195,74 +195,67 @@ void InitializeModules() {
 
 // 工具菜单
 
-void RenderToolsMenu(AppState& state) {
-    if (ImGui::BeginMenu(L(Menu_Tools))) {
-        // 工具菜单和其他下拉菜单共用菜单栏外壳；这里只接管菜单项颜色、行距和弹层阴影。
-        ThemeMenuPopupStyleScope menuChromeTools;
-        ImGui::TextDisabled("%s", L(Module_CategoryTags));
-        if (ImGui::MenuItem(L(Module_UCSBrowser))) {
-            state.showUCSBrowser = true;
-            state.panelUCSBrowser.visible = true;
-        }
-        if (ImGui::MenuItem(L(Module_TagSystem))) {
-            state.showTagBrowser = true;
-            state.panelTagBrowser.visible = true;
-        }
-        if (ImGui::MenuItem(L(Module_FieldManager))) {
-            state.showFieldManager = true;
-        }
+void RenderToolsMenuItems(AppState& state) {
+    ImGui::TextDisabled("%s", L(Module_CategoryTags));
+    if (ImGui::MenuItem(L(Module_UCSBrowser))) {
+        state.showUCSBrowser = true;
+        state.panelUCSBrowser.visible = true;
+    }
+    if (ImGui::MenuItem(L(Module_TagSystem))) {
+        state.showTagBrowser = true;
+        state.panelTagBrowser.visible = true;
+    }
+    if (ImGui::MenuItem(L(Module_FieldManager))) {
+        state.showFieldManager = true;
+    }
 
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", L(Module_MetadataProcess));
+    if (ImGui::MenuItem(L(Module_EmbedMetadata))) {
+        state.showEmbedDialog = true;
+    }
+    if (ImGui::MenuItem(L(Module_NamingScript))) {
+        state.showNamingDialog = true;
+    }
+    if (ImGui::MenuItem(L(Module_WorkflowEngine))) {
+        state.showWorkflowDialog = true;
+        state.panelWorkflow.visible = true;
+    }
+
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", L(Module_FileOps));
+    if (ImGui::MenuItem(L(Module_FileTransfer))) {
+        state.showTransferDialog = true;
+        state.panelTransfer.visible = true;
+    }
+
+    if (ProductEdition::hasFeature("theme_editor")) {
         ImGui::Separator();
-        ImGui::TextDisabled("%s", L(Module_MetadataProcess));
-        if (ImGui::MenuItem(L(Module_EmbedMetadata))) {
-            state.showEmbedDialog = true;
+        ImGui::TextDisabled("%s", L(Module_Appearance));
+        if (ImGui::MenuItem(L(Module_ThemeEditor))) {
+            state.showThemeEditor = true;
         }
-        if (ImGui::MenuItem(L(Module_NamingScript))) {
-            state.showNamingDialog = true;
-        }
-        if (ImGui::MenuItem(L(Module_WorkflowEngine))) {
-            state.showWorkflowDialog = true;
-            state.panelWorkflow.visible = true;
-        }
+    }
 
-        ImGui::Separator();
-        ImGui::TextDisabled("%s", L(Module_FileOps));
-        if (ImGui::MenuItem(L(Module_FileTransfer))) {
-            state.showTransferDialog = true;
-            state.panelTransfer.visible = true;
-        }
-
-        if (ProductEdition::hasFeature("theme_editor")) {
-            ImGui::Separator();
-            ImGui::TextDisabled("%s", L(Module_Appearance));
-            if (ImGui::MenuItem(L(Module_ThemeEditor))) {
-                state.showThemeEditor = true;
+    ImGui::Separator();
+    ImGui::TextDisabled(L(ModuleUI_MaintenanceMenu));
+    {
+        bool rebuilding = state.ftsRebuildProgress.load() >= 0.0f;
+        if (ImGui::MenuItem(L(ModuleUI_RebuildFTS), nullptr, false, !rebuilding)) {
+            if (state.database.isOpen()) {
+                state.ftsRebuildProgress.store(0.0f);
+                state.ftsRebuildCancel.store(false);
+                std::thread([&state]() {
+                    const bool rebuilt = state.database.rebuildFtsIndexBatched(
+                        2000, &state.ftsRebuildProgress, &state.ftsRebuildCancel);
+                    state.ftsRebuildProgress.store(-1.0f); // done
+                    state.loadErrorToast = rebuilt
+                        ? L(Module_IdxRebuilt)
+                        : std::string(L(ModuleUI_RebuildFTS)) + ": " + L(Export_Failed);
+                    state.loadErrorToastUntil = ImGui::GetTime() + 3.0;
+                }).detach();
             }
         }
-
-        ImGui::Separator();
-        ImGui::TextDisabled(L(ModuleUI_MaintenanceMenu));
-        {
-            bool rebuilding = state.ftsRebuildProgress.load() >= 0.0f;
-            if (ImGui::MenuItem(L(ModuleUI_RebuildFTS), nullptr, false, !rebuilding)) {
-                if (state.database.isOpen()) {
-                    state.ftsRebuildProgress.store(0.0f);
-                    state.ftsRebuildCancel.store(false);
-                    std::thread([&state]() {
-                        const bool rebuilt = state.database.rebuildFtsIndexBatched(
-                            2000, &state.ftsRebuildProgress, &state.ftsRebuildCancel);
-                        state.ftsRebuildProgress.store(-1.0f); // done
-                        state.loadErrorToast = rebuilt
-                            ? L(Module_IdxRebuilt)
-                            : std::string(L(ModuleUI_RebuildFTS)) + ": " + L(Export_Failed);
-                        state.loadErrorToastUntil = ImGui::GetTime() + 3.0;
-                    }).detach();
-                }
-            }
-        }
-
-        menuChromeTools.reset();
-        ImGui::EndMenu();
     }
 }
 
