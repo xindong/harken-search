@@ -54,3 +54,26 @@ def test_function_window_states_are_persisted_and_have_dock_ids():
         assert f'"{module_id}"' in main
     assert 'id.find("mod-") == 0' in layout
     assert 'cmd == "function_window"' in windows_main
+
+
+def test_clip_track_window_uses_the_function_window_shell():
+    track_view = read("src/clippackage/TrackView.cpp")
+    header = read("src/clippackage/TrackView.h")
+    app_state = read("src/AppState.h")
+    main = read("src/main.cpp")
+    windows_main = read("src/WindowsMain.cpp")
+    tab_groups = read("src/DockTabGroups.h")
+    assert "void RenderTrackWindowContent(AppState& state)" in track_view
+    assert "void RenderTrackWindowContent(AppState& state)" in header
+    # The shared shell owns the window; the body must not open one of its own.
+    assert "ImGui::Begin(" not in track_view
+    assert "BeginTransientScrollbarWindow" not in track_view
+    # Event waveforms are drawn by the renderer the result lists use.
+    assert "DrawMiniWaveform(" in track_view
+    assert "panelClipTracks" in app_state
+    assert 'loadPanel("panelClipTracks"' in main
+    assert 'savePanel("panelClipTracks"' in main
+    assert 'renderFunctionDockedModule(leaf, "mod-clip-tracks"' in main
+    assert 'renderFunctionFloatingWindow("mod-clip-tracks"' in main
+    assert 'id == "mod-clip-tracks"' in tab_groups
+    assert 'module == "clip-tracks"' in windows_main

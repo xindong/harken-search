@@ -12,6 +12,7 @@
 #include "AppState.h"  // For AppSettings
 #include "BackfillQueue.h"
 #include "BackfillWorkerPool.h"
+#include "clippackage/ClipPackageFormat.h"
 #include "BackgroundIoPolicy.h"
 #include "CoverModule.h"  // InvalidateCoverForPath clears stale UI artwork after a path change.
 #include "CoverWallSelectionKey.h"
@@ -1133,7 +1134,7 @@ static bool AreWaveformCacheKeysEquivalentForScan(const std::string& storedKey,
 
 // Audio file extensions
 static const std::set<std::string> AUDIO_EXTENSIONS = {
-    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv"
+    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension
 };
 
 static bool isAudioFile(const std::string& ext) {
@@ -14479,6 +14480,7 @@ static std::string ReaperImportFormatFromExtension(std::string ext) {
     if (ext == ".aiff" || ext == ".aif") return "AIFF";
     if (ext == ".m4a") return "M4A";
     if (ext == ".wma") return "WMA";
+    if (ext == harken::clippackage::Extension) return harken::clippackage::Format;
     if (ext == ".wv") return "WV";
     return "Unknown";
 }
@@ -16195,6 +16197,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
             else if (ext == ".aiff" || ext == ".aif") record.format = "AIFF";
             else if (ext == ".m4a") record.format = "M4A";
             else if (ext == ".wma") record.format = "WMA";
+            else if (ext == harken::clippackage::Extension) record.format = harken::clippackage::Format;
             else if (ext == ".wv") record.format = "WV";
             else record.format = "Unknown";
         };
@@ -22706,6 +22709,7 @@ void Database::handleFileSystemEvent(const std::string& filePath, bool isAdded, 
         }
 
         record.extension = GetExtensionUtf8(filePath);
+        if (harken::clippackage::IsPackagePath(record.extension)) record.format = harken::clippackage::Format;
         record.fileSize = fileInfo.sizeBytes;
         record.fileMtime = Platform::FileSystem::LastWriteTimeUnixSeconds(filePath);
         if (!readAudioFileInfo(path, record.sampleRate, record.channels, record.totalFrames,

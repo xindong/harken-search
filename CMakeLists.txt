@@ -3227,8 +3227,36 @@ endif()
 add_test(NAME VorbisMetadataReader COMMAND TestVorbisMetadataReader)
 aura_set_test_labels(VorbisMetadataReader core)
 
-# WavPack decoding backend
-function(_harken_attach_wavpack_decoder target)
+# Clip package reader and mix-preview decoding backend. An INTERFACE
+# library compiles these sources with each consumer's CRT policy (the app uses
+# /MD in Debug).
+add_library(harken_clip_package INTERFACE)
+target_sources(harken_clip_package INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/clippackage/ClipPackage.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/clippackage/PreviewDecoder.cpp")
+set(HARKEN_CLIP_TIMELINE_SOURCES
+    src/clippackage/Timeline.cpp src/clippackage/PackageWriter.cpp thirdparty/tinyxml2/tinyxml2.cpp)
+target_sources(HarkenSearch PRIVATE ${HARKEN_CLIP_TIMELINE_SOURCES} src/clippackage/TrackView.cpp
+    src/clippackage/PackCommand.cpp)
+
+add_executable(TestClipPackage EXCLUDE_FROM_ALL tests/test_clip_package.cpp
+    tests/miniaudio_impl.cpp src/platform/wavpack_decoding_backend.cpp ${HARKEN_CLIP_TIMELINE_SOURCES})
+target_include_directories(TestClipPackage PRIVATE src thirdparty)
+target_compile_features(TestClipPackage PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestClipPackage PRIVATE /utf-8)
+endif()
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ClipPackageReadOnly COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_clip_package_fixtures.py" "$<TARGET_FILE:TestClipPackage>")
+endif()
+
+# Sources whose includes already define the bundled miniz for their target.
+set(HARKEN_MINIZ_DEFINING_SOURCES
+    Database.cpp test_diagnostic_log_bundle.cpp test_update_ready_release_notes.cpp)
+
+# Custom decoding backends (WavPack, clip package mix preview)
+function(_harken_attach_decoding_backends target)
     get_target_property(_harken_sources ${target} SOURCES)
     if(NOT _harken_sources)
         return()
@@ -3236,8 +3264,12 @@ function(_harken_attach_wavpack_decoder target)
     set(_harken_needs_decoder FALSE)
     set(_harken_reads_metadata FALSE)
     set(_harken_has_decoder_source FALSE)
+    set(_harken_defines_miniz FALSE)
     foreach(_harken_source IN LISTS _harken_sources)
         get_filename_component(_harken_source_name "${_harken_source}" NAME)
+        if(_harken_source_name IN_LIST HARKEN_MINIZ_DEFINING_SOURCES)
+            set(_harken_defines_miniz TRUE)
+        endif()
         if(_harken_source_name STREQUAL "audio_file_miniaudio.cpp"
            OR _harken_source_name STREQUAL "audio_data_source_miniaudio.cpp"
            OR _harken_source_name STREQUAL "database_audio_probe_miniaudio.cpp")
@@ -3251,6 +3283,13 @@ function(_harken_attach_wavpack_decoder target)
     if(NOT (_harken_needs_decoder OR _harken_reads_metadata OR _harken_has_decoder_source))
         return()
     endif()
+    if(_harken_needs_decoder OR _harken_has_decoder_source)
+        target_link_libraries(${target} PRIVATE harken_clip_package)
+        # The clip package reader unpacks zlib resources with miniz.
+        if(NOT _harken_defines_miniz)
+            target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/miniz_impl.cpp)
+        endif()
+    endif()
     if(_harken_needs_decoder AND NOT _harken_has_decoder_source)
         target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/wavpack_decoding_backend.cpp)
     endif()
@@ -3260,9 +3299,9 @@ function(_harken_attach_wavpack_decoder target)
     endif()
 endfunction()
 
-# Every miniaudio-based test or tool needs the WV decode backend that the shared
-# audio sources call, not just the main application.
+# Every miniaudio-based test or tool needs the decoding backends that the shared
+# audio sources register, not just the main application.
 get_property(_harken_build_targets DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_harken_wavpack_target IN LISTS _harken_build_targets)
-    _harken_attach_wavpack_decoder(${_harken_wavpack_target})
+    _harken_attach_decoding_backends(${_harken_wavpack_target})
 endforeach()
