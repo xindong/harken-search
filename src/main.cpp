@@ -9337,15 +9337,7 @@ static std::string ParentFolderFromUtf8Path(const std::string& pathUtf8) {
 
 static std::string RelatedPathFacetDisplayLabel(const std::string& folderPathUtf8) {
     const std::string leaf = BaseNameFromUtf8Path(folderPathUtf8);
-    if (leaf.empty()) return folderPathUtf8;
-
-    const std::string parentPath = ParentFolderFromUtf8Path(folderPathUtf8);
-    const std::string parent = BaseNameFromUtf8Path(parentPath);
-    if (parent.empty() || parent == leaf || (parent.size() == 2 && parent[1] == ':')) {
-        return leaf;
-    }
-
-    return parent + " / " + leaf;
+    return leaf.empty() ? folderPathUtf8 : leaf;
 }
 
 // 封面墙按文件夹相邻排序：取每条封面对应的文件夹路径（用于排序主键）
