@@ -92,7 +92,7 @@ int main() {
     check(!mainSource.empty(), "main.cpp source is readable");
     check(mainSource.find("OpenDatabaseAndRestart(") == std::string::npos,
           "SEMANTIC: user-triggered DB switching does not expose the legacy relaunch helper");
-    check(mainSource.find("SwitchDatabase(state, openPath);") != std::string::npos,
+    check(mainSource.find("SwitchDatabase(state, openPath, false, &newDbError)") != std::string::npos,
           "SEMANTIC: open-database UI path uses the in-process switch flow");
     check(mainSource.find("SwitchDatabase(state, p);") != std::string::npos,
           "SEMANTIC: Ctrl+O/menu open-database paths use the in-process switch flow");

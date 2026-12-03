@@ -140,8 +140,7 @@ int main() {
     check(mainSource.find("DatabaseSetupButton(createLabel, setupRow.create, setupPalette, DatabaseSetupAction::Create)") != std::string::npos &&
               mainSource.find("SwitchDatabase(state, fullPath, true, &newDbError, newDbCacheMode, confirmOverwrite, deferredStart)") != std::string::npos,
           "First-library setup creates the named database through the guarded switch flow");
-    check(mainSource.find("OpenDatabaseAndRestart(state, openPath);") != std::string::npos ||
-              mainSource.find("SwitchDatabase(state, openPath);") != std::string::npos,
+    check(mainSource.find("!openPath.empty() && SwitchDatabase(state, openPath, false, &newDbError)") != std::string::npos,
           "No-database empty state opens the selected database through the guarded open/switch flow");
     check(windowsMain.find("title = Lw(WinTitle_NoDatabase);") != std::string::npos &&
               windowsMain.find("SetWindowTextW(hwnd, title.c_str());") != std::string::npos,
