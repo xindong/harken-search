@@ -372,6 +372,11 @@ static void ProbeTheme(const AppState& state) {
     [[self.glView openGLContext] makeCurrentContext];
     if (_appState) {
         WaitForDatabaseSwitchThread();
+        _appState->requestCancelScanTask();
+        if (_appState->scanThread.joinable()) {
+            _appState->scanThread.join();
+        }
+        _appState->joinRetiredScanThreads();
         aura::GlobalBackfillWorkerPool().stop();
         _appState->database.stopFileSystemWatcher();
         CoverModule::ShutdownCoverWallPrecache();
