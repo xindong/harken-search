@@ -1780,6 +1780,16 @@ if(WIN32)
     )
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
+    add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
+        tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
+        src/platform/system_macos.mm
+        src/platform/text_encoding_std.cpp
+    )
+    target_include_directories(TestPlatformMacPinnedTaskbarIconRefresh PRIVATE src)
+    target_compile_features(TestPlatformMacPinnedTaskbarIconRefresh PRIVATE cxx_std_17)
+    target_link_libraries(TestPlatformMacPinnedTaskbarIconRefresh PRIVATE "-framework Cocoa" "-framework IOKit")
+    add_test(NAME TestPlatformMacPinnedTaskbarIconRefresh COMMAND TestPlatformMacPinnedTaskbarIconRefresh)
+    aura_set_test_labels(TestPlatformMacPinnedTaskbarIconRefresh core)
     add_executable(TestPlatformMacWindowCoordinates EXCLUDE_FROM_ALL
         tests/test_platform_mac_window_coordinates.mm
         src/platform/shim_window_macos.mm
