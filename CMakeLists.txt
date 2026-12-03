@@ -2526,6 +2526,14 @@ if(Python3_Interpreter_FOUND)
     )
     aura_set_test_labels(TestMacosHostLibraryWatcherContract core)
     add_test(
+        NAME TestMacosHostDatabaseSwitchContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_database_switch_contract -v
+    )
+    set_tests_properties(TestMacosHostDatabaseSwitchContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostDatabaseSwitchContract core)
+    add_test(
         NAME TestHarkenSearchDeliverableNamesScan
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_harken_search_deliverable_names_scan -v
     )
