@@ -40,3 +40,33 @@
 
 - 共享看板 `http://172.27.82.141:4319`；本目录 `.cuevi` 绑定的是 Windows 项目，**这是预期的**：Mac 线一律用显式 ID 写入 Mac 项目 `project-5f21fc53-1ef4-48f5-9a09-ed34f72d9fbf`，不要改绑定。
 - 构建口径：arm64 Debug、Ninja、`-DCMAKE_OSX_ARCHITECTURES=arm64`；先增量，不要每轮全量重编。
+
+## 六、权威来源与全自动（钟子裕 2026-12-03 指令）
+
+**所有 Mac 流程以 Cuevi 的 Mac 工作区蓝图为准**，本文件只补充执行细节：
+
+- 项目 `project-5f21fc53-1ef4-48f5-9a09-ed34f72d9fbf`（Harken Search macOS）
+- 看板 `board-702be56d-e9fb-4628-a755-27c582134568`
+- 里程碑 `milestone-e6f23801-9400-4405-b154-8544bdb3c1a1`
+
+**Mac 侧全自动，不需要人插手**：Windows 已验证过的功能才流转到 Mac，Mac 不需要人重新判断。
+
+- 遇到卡点自己解：改调度提示词、拆卡、补接口参数、修脚本，都是执行单元的活。
+- 只有物理类才找人：开机、解锁屏幕、拔插设备、重新登录账号。
+- 验收、合并、归档都在授权范围内，发版需单独授权。
+
+### 收尾的完整链路（少一步都会卡住）
+
+```
+验收实测 → 传证据附件（role=evidence）
+  → POST /v1/work-items/{id}/pre-merge-acceptance（method=ai, result=passed,
+      candidateSha, packagePath, packageSha256, evidenceAttachmentId,
+      confirmedAt, actorKind=ai, actorLabel, sessionId, expectedRevision, idempotencyKey）
+  → 合并 PR（gh pr merge <PR> --merge；macOS 没有 flock，不要用它）
+  → POST /v1/work-items/{id}/complete-verified
+      acceptance.evidenceUri 必须是 cuevi:attachment:<同一 attachmentId>
+      acceptance.candidateSha 必须等于 qaMerge.acceptedCandidateSha
+      verifiedAt >= confirmedAt
+  → POST /v1/work-items/{id}/archive
+  → 回读到 done + archived 才算完成
+```
