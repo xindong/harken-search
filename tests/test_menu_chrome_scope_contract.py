@@ -249,9 +249,15 @@ class MenuChromeScopeContract(unittest.TestCase):
         self.assertIn("kOpenFolderBinding{ImGuiKey_O, true, true, false}", keys)
         self.assertIn("kOpenDatabaseBinding{ImGuiKey_O, true, false, false}", keys)
         self.assertRegex(keys, r"isFixedShortcutPressed\(kOpenFolderBinding\)\)\s*\{\s*OpenFolderInBrowser\(state\);")
-        self.assertRegex(keys, r"isFixedShortcutPressed\(kOpenDatabaseBinding\)\)\s*\{\s*const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8")
-        self.assertRegex(keys, r"MenuItem\(L\(File_OpenFolder\), kOpenFolderBinding\.toString\(\)\.c_str\(\)\)\)\s*\{\s*OpenFolderInBrowser\(state\);")
-        self.assertIn("MenuItem(L(File_OpenDB), kOpenDatabaseBinding.toString().c_str())", keys)
+        self.assertRegex(keys, r"isFixedShortcutPressed\(kOpenDatabaseBinding\)\)\s*\{\s*#ifdef _WIN32\s*const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8[\s\S]*?#else\s*if \(!io.KeySuper\)\s*\{\s*OpenDatabaseInDefaultDirectory\(state\);\s*\}\s*#endif")
+        self.assertRegex(keys, r"MenuItem\(L\(File_OpenFolder\), FixedOpenShortcutText\(kOpenFolderBinding\)\.c_str\(\)\)\)\s*\{\s*OpenFolderInBrowser\(state\);")
+        database_menu = keys.split("if (databaseMenuOpen)", 1)[1].split("if (!state.recentDbPathsUtf8", 1)[0]
+        self.assertRegex(database_menu, r"MenuItem\(L\(File_OpenDB\), FixedOpenShortcutText\(kOpenDatabaseBinding\)\.c_str\(\)\)\)\s*\{\s*OpenDatabaseInDefaultDirectory\(state\);\s*\}\s*#ifdef _WIN32\s*if \(ImGui::MenuItem\(L\(File_NewDB\)")
+        picker = keys.split("static void OpenDatabaseInDefaultDirectory(", 1)[1].split("static void ProcessKeybindings(", 1)[0]
+        self.assertIn("OpenDatabaseFileDialogWithInitialDirectoryUtf8", picker)
+        self.assertRegex(picker, r"if \(!databasePath\.empty\(\)\)\s*\{\s*SwitchDatabase\(state, databasePath\);")
+        labels = keys.split("static std::string FixedOpenShortcutText(", 1)[1].split("\n}", 1)[0]
+        self.assertRegex(labels, r'#ifdef __APPLE__[\s\S]*ReservedOpenShortcutLabel\(binding\)[\s\S]*"Cmd"')
 
     def test_open_bindings_are_reserved_in_dispatch_and_recording(self):
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
@@ -260,7 +266,8 @@ class MenuChromeScopeContract(unittest.TestCase):
             self.assertIn(f"left.{field} == right.{field}", matcher)
         reservation = main.split("static std::optional<LStr> ReservedOpenShortcutLabel(", 1)[1].split("\n}", 1)[0]
         self.assertIn("ShortcutBindingsMatch(binding, kOpenFolderBinding)", reservation)
-        self.assertRegex(reservation, r"#ifdef _WIN32[\s\S]*ShortcutBindingsMatch\(binding, kOpenDatabaseBinding\)")
+        self.assertIn("ShortcutBindingsMatch(binding, kOpenDatabaseBinding)", reservation)
+        self.assertNotIn("#if", reservation)
         dispatch = main.split("auto IsShortcutPressedSnapshot =", 1)[1].split("// Transport Play/Pause", 1)[0]
         self.assertRegex(dispatch, r"if \(kb\.key == ImGuiKey_None \|\| ReservedOpenShortcutLabel\(kb\)\) return false;")
         fixed_dispatch = main.split("const auto isFixedShortcutPressed =", 1)[1].split("if (isFixedShortcutPressed(kNewDatabaseBinding))", 1)[0]
@@ -278,6 +285,7 @@ class MenuChromeScopeContract(unittest.TestCase):
         ])
         rows = main.split("L(Set_ShortcutGroupFixed)", 1)[1].split("ImGui::EndTable();", 1)[0]
         self.assertIn("for (const auto& shortcut : kFixedShortcuts)", rows)
+        self.assertIn("FixedOpenShortcutText(shortcut.binding)", rows)
         self.assertIn("L(Set_ShortcutFixedBadge)", rows)
         self.assertNotRegex(rows, r"renderShortcutRow|g_shortcuts|recordingShortcutIndex|(?:SmallAction)?Button|Selectable")
 
