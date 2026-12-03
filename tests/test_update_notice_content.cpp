@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
               "inline English fields keep the existing structured and flat note formats");
     }
     {
-        const std::string mixed = R"({"schema_version":3,"releases":[{"version":"1.0.47","release_date":"2026-11-30","headline":"公告标题","headline_en":"\t\u3000","entries":[{"title":"第一项","description":"第一项说明","title_en":"First title","description_en":"First details"},{"title":"第二项","description":"第二项说明","title_en":" \t\n","description_en":"\u00a0\u3000"},{"title":"第三项","description":"第三项说明","description_en":"Third details"}]}]})";
+        const std::string mixed = R"({"schema_version":3,"releases":[{"version":"1.0.47","release_date":"2026-11-30","headline":"公告标题","headline_en":"\t\u3000","entries":[{"title":"第一项","description":"第一项说明","title_en":"First title","description_en":"First details"},{"title":"第二项","description":"第二项说明","title_en":" \t\n\u000b\u000c\r","description_en":"\u00a0\u3000"},{"title":"第三项","description":"第三项说明","description_en":"Third details"}]}]})";
         std::vector<ReleaseNotesEntry> releases;
         check(ParseHarkenSearchReleaseNotes(mixed, releases), "mixed v3 translations parse");
         const auto* release = FindHarkenSearchReleaseNotes(releases, "1.0.47");

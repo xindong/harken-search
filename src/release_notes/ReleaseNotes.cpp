@@ -123,9 +123,11 @@ bool IsBlankTranslation(std::string_view text) {
         u8"\u2028", u8"\u2029", u8"\u202f", u8"\u205f", u8"\u3000",
     };
     while (!text.empty()) {
-        const auto nonAsciiSpace = text.find_first_not_of(" \t\n\r\f\v");
-        if (nonAsciiSpace == std::string_view::npos) return true;
-        text.remove_prefix(nonAsciiSpace);
+        while (!text.empty() &&
+               (text.front() == ' ' || (text.front() >= '\t' && text.front() <= '\r'))) {
+            text.remove_prefix(1);
+        }
+        if (text.empty()) return true;
         const auto match = std::find_if(std::begin(unicodeSpaces), std::end(unicodeSpaces),
             [text](std::string_view space) { return text.substr(0, space.size()) == space; });
         if (match == std::end(unicodeSpaces)) return false;
