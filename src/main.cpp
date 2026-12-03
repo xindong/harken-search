@@ -31606,6 +31606,7 @@ static void PublishBatchSimilarityOutcome(AppState& state,
     HarkenSearch::BatchFeatureResultSnapshot snapshot;
     snapshot.available = true; snapshot.running = result == nullptr;
     snapshot.total = progress.total;
+    snapshot.checking = progress.checking.value_or(-1);
     // A semantic failure may still have saved acoustic features. Count the
     // file once, using completed/failed rather than saved + failed.
     snapshot.succeeded = std::max(0, progress.completed - progress.failed);
@@ -31681,6 +31682,12 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual) 
     });
 }
 
+static std::string FormatSimilarityCheckingProgress(const HarkenSearch::BatchFeatureResultSnapshot& progress) {
+    char detail[96];
+    std::snprintf(detail, sizeof(detail), L(Main_SimIndexCheckingFmt), progress.VisibleProgress(), progress.total);
+    return detail;
+}
+
 void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     const bool sharedSimilarStyle = state.settings.theme != AppTheme::Custom &&
         !state.settings.useCustomColors && !ThemeColors::customized();
@@ -31744,14 +31751,19 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     }
     ThemeInspector::RegisterLastItem("similar.index.count");
     if (extracting) {
-        const int progress = state.batchFeatureProgress.load();
-        const int total = std::max(state.batchFeatureTotal.load(), 1);
+        const auto batchProgress = state.batchFeatureResults.Snapshot();
+        const int progress = batchProgress.VisibleProgress();
+        const int total = std::max(batchProgress.total, 1);
         const int reused = state.batchFeatureSkipped.load();
         const int saved = state.batchFeatureSaved.load();
         const float fraction = std::clamp(static_cast<float>(progress) / total, 0.0f, 1.0f);
         char progressLabel[48];
         snprintf(progressLabel, sizeof(progressLabel), "%d / %d", progress, total);
-        ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+        if (batchProgress.IsChecking()) {
+            ImGui::TextUnformatted(FormatSimilarityCheckingProgress(batchProgress).c_str());
+        } else {
+            ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+        }
         DrawUnifiedProgressBar(fraction, ImVec2(-1, 18), progressLabel, true);
         if (state.manualSimilarityTask && ImGui::IsItemVisible())
             state.manualSimilarityProgressVisibleFrame = ImGui::GetFrameCount();
@@ -31993,9 +32005,11 @@ static void DrawScanSimilarityDialogs(AppState& state) {
             ImGui::PopFont();
             if (!state.manualSimilarityTask) ImGui::TextDisabled("%s", L(ScanUi_ImportComplete));
             if (result.total > 0 && !stopping) {
-                const float fraction = std::clamp(float(result.Processed()) / result.total, 0.f, 1.f);
+                const int progress = result.VisibleProgress();
+                const float fraction = std::clamp(static_cast<float>(progress) / result.total, 0.f, 1.f);
                 DrawUnifiedProgressBar(fraction, ImVec2(-1, 8.f));
-                ImGui::Text("%d / %d", result.Processed(), result.total);
+                if (result.IsChecking()) ImGui::TextUnformatted(FormatSimilarityCheckingProgress(result).c_str());
+                else ImGui::Text("%d / %d", progress, result.total);
                 ImGui::SameLine(); ImGui::TextDisabled("%.0f%%", fraction * 100.f);
                 if (!result.currentFile.empty()) ImGui::TextWrapped("%s", ScanDialogLeafName(result.currentFile).c_str());
             } else DrawScanWaitingBar();
@@ -32120,10 +32134,13 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
         std::string detail;
         float fraction = -1.0f;
         if (similar.running) {
-            detail = state.batchFeatureCancelRequested.load() ? L(ScanUi_StoppingAnalysis) : L(ScanUi_Analyzing);
+            const bool stopping = state.batchFeatureCancelRequested.load();
+            detail = stopping ? L(ScanUi_StoppingAnalysis) : L(ScanUi_Analyzing);
             if (similar.total > 0) {
-                detail += "  " + std::to_string(similar.Processed()) + " / " + std::to_string(similar.total);
-                fraction = std::clamp(static_cast<float>(similar.Processed()) / similar.total, 0.0f, 1.0f);
+                const int progress = similar.VisibleProgress();
+                if (similar.IsChecking() && !stopping) detail = FormatSimilarityCheckingProgress(similar);
+                else detail += "  " + std::to_string(progress) + " / " + std::to_string(similar.total);
+                fraction = std::clamp(static_cast<float>(progress) / similar.total, 0.0f, 1.0f);
             }
         } else {
             detail = similarPhase == Phase::Stopped ? L(Task_Stopped) :
@@ -54280,7 +54297,11 @@ void RenderUI(AppState& state) {
             const auto result = state.batchFeatureResults.Snapshot();
             ImGui::TextUnformatted(result.running ? L(ScanUi_SimilarTitle) :
                 result.stopped ? L(ScanUi_AnalysisStopped) : L(ScanUi_AnalysisComplete));
-            if (result.running && result.total > 0) { ImGui::SameLine(0, 12); ImGui::Text("%d / %d", result.Processed(), result.total); }
+            if (result.running && result.total > 0) {
+                ImGui::SameLine(0, 12);
+                if (result.IsChecking()) ImGui::TextUnformatted(FormatSimilarityCheckingProgress(result).c_str());
+                else ImGui::Text("%d / %d", result.VisibleProgress(), result.total);
+            }
             ImGui::SameLine(0, 16);
             if (aura::ui::SmallActionButton(result.running ? L(ScanUi_ViewProgress) : L(ScanUi_ViewResult), aura::ui::ButtonVariant::Quiet)) state.showScanSimilarityDialog = true;
             ThemeInspector::RegisterLastItem("scan.similar.show");

@@ -10152,6 +10152,13 @@
       "ja": "作業開始できます。ミニ波形は都度またはバックグラウンドで順次補完します。"
     },
     {
+      "id": "Main_SimIndexCheckingFmt",
+      "type": "ui",
+      "zh": "正在核对相似特征：%d / %d",
+      "en": "Checking similarity features: %d / %d",
+      "ja": "類似特徴を確認中：%d / %d"
+    },
+    {
       "id": "Main_SimIndexBuildingFmt",
       "type": "ui",
       "zh": "正在核对并解析相似特征：%d / %d（已复用 %d，已解析 %d）",
