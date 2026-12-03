@@ -3353,7 +3353,6 @@ struct AppState {
     uint64_t similarityAnalysisClearGeneration = 0; // UI-thread-only; invalidate displayed coverage after maintenance.
     std::atomic<int>  batchFeatureProgress{0};
     std::atomic<int>  batchFeatureTotal{0};
-    std::atomic<int>  batchFeatureChecking{-1};
     std::atomic<int>  batchFeatureSkipped{0};
     std::atomic<int>  batchFeatureSaved{0};
     std::thread batchFeatureThread;

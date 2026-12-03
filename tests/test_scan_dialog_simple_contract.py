@@ -197,6 +197,18 @@ def test_similarity_reports_actual_saved_and_failed_results():
     assert "##ScanSimilarityResult" in MAIN
 
 
+def test_similarity_checking_progress_reaches_each_existing_surface():
+    publish = MAIN.split("static void PublishBatchSimilarityOutcome", 1)[1].split("void StartBatchFeatureExtraction", 1)[0]
+    panel = MAIN.split("void DrawSimilarityIndexPanel(AppState& state, bool independentLayout)", 1)[1].split("static void DrawScanSimilarityDialogs", 1)[0]
+    dialog = MAIN.split("static void DrawScanSimilarityDialogs", 1)[1].split("static std::vector<LibraryTaskRow> BuildLibraryTaskRows", 1)[0]
+    background = MAIN.split("if (state.manualSimilarityNotice.Update", 1)[1].split("const auto pushDerivedRow", 1)[0]
+    scan_footer = MAIN.rsplit("else if (state.scanSimilarityOwned)", 1)[1]
+    assert "snapshot.checking = progress.checking.value_or(-1)" in publish
+    for surface in (panel, dialog, background, scan_footer):
+        assert ".VisibleProgress()" in surface
+        assert "FormatSimilarityCheckingProgress(" in surface
+
+
 def test_busy_folder_drop_keeps_current_file_and_reports_ignored_count():
     windows = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
     busy = windows.split("// Process folders - add to database", 1)[1].split("// Process files", 1)[0]
