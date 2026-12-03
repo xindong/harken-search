@@ -1260,6 +1260,21 @@ int g_sidebarPickerInitialFrame = -1;
 static constexpr KeyBinding kOpenDatabaseBinding{ImGuiKey_O, true, false, false};
 static constexpr KeyBinding kNewDatabaseBinding{ImGuiKey_N, true, false, false};
 static constexpr KeyBinding kOpenFolderBinding{ImGuiKey_O, true, true, false};
+static int recordingShortcutIndex = -1;
+static bool s_shortcutsWindowOpen = false;
+
+static constexpr bool ShortcutBindingsMatch(const KeyBinding& left, const KeyBinding& right) {
+    return left.key == right.key && left.ctrl == right.ctrl &&
+           left.shift == right.shift && left.alt == right.alt;
+}
+
+static std::optional<LStr> ReservedOpenShortcutLabel(const KeyBinding& binding) {
+    if (ShortcutBindingsMatch(binding, kOpenFolderBinding)) return LStr::File_OpenFolder;
+#ifdef _WIN32
+    if (ShortcutBindingsMatch(binding, kOpenDatabaseBinding)) return LStr::File_OpenDB;
+#endif
+    return std::nullopt;
+}
 
 struct FixedShortcutEntry {
     LStr label;
@@ -1365,7 +1380,7 @@ static void ProcessKeybindings(AppState& state) {
             const KeyBinding& kb = (g_shortcuts[i].customKey.key != ImGuiKey_None)
                                    ? g_shortcuts[i].customKey
                                    : g_shortcuts[i].defaultKey;
-            if (kb.key == ImGuiKey_None) return false;
+            if (kb.key == ImGuiKey_None || ReservedOpenShortcutLabel(kb)) return false;
             if (!IsKeyJustPressed(ks, kb.key)) return false;
             if (kb.ctrl != ks.keyCtrl) return false;
             if (kb.shift != ks.keyShift) return false;
@@ -1742,6 +1757,8 @@ static void ProcessKeybindings(AppState& state) {
                 }
             }
             const auto isFixedShortcutPressed = [&io](const KeyBinding& binding) {
+                if (s_shortcutsWindowOpen && recordingShortcutIndex >= 0 &&
+                    ReservedOpenShortcutLabel(binding)) return false;
                 return !io.WantTextInput &&
                     io.KeyCtrl == binding.ctrl && io.KeyShift == binding.shift &&
                     io.KeyAlt == binding.alt && ImGui::IsKeyPressed(binding.key, false);
@@ -37478,9 +37495,6 @@ void RenderUI(AppState& state) {
     }
 
     // Shortcuts dialog
-    static int recordingShortcutIndex = -1;  // Index of shortcut being recorded, -1 = none
-
-    static bool s_shortcutsWindowOpen = false;
     if (state.showShortcutsDialog) {
         s_shortcutsWindowOpen = true;
         state.showShortcutsDialog = false;
@@ -37545,22 +37559,23 @@ void RenderUI(AppState& state) {
                         newBinding.shift = io.KeyShift;
                         newBinding.alt   = io.KeyAlt;
 
-                        int conflictIdx = -1;
-                        for (int j = 0; j < SHORTCUT_COUNT; j++) {
-                            if (j == recordingShortcutIndex) continue;
-                            const KeyBinding& eff = (g_shortcuts[j].customKey.key != ImGuiKey_None)
-                                                    ? g_shortcuts[j].customKey
-                                                    : g_shortcuts[j].defaultKey;
-                            if (eff.key == newBinding.key && eff.ctrl == newBinding.ctrl &&
-                                eff.shift == newBinding.shift && eff.alt == newBinding.alt) {
-                                conflictIdx = j;
-                                break;
+                        std::optional<LStr> conflictLabel = ReservedOpenShortcutLabel(newBinding);
+                        if (!conflictLabel) {
+                            for (int shortcutIndex = 0; shortcutIndex < SHORTCUT_COUNT; ++shortcutIndex) {
+                                if (shortcutIndex == recordingShortcutIndex) continue;
+                                const ShortcutEntry& entry = g_shortcuts[shortcutIndex];
+                                const KeyBinding& binding = entry.customKey.key != ImGuiKey_None
+                                    ? entry.customKey : entry.defaultKey;
+                                if (ShortcutBindingsMatch(binding, newBinding)) {
+                                    conflictLabel = entry.name;
+                                    break;
+                                }
                             }
                         }
 
-                        if (conflictIdx >= 0) {
+                        if (conflictLabel) {
                             state.loadErrorToast = std::string(L(Main_ConflictHitA)) +
-                                                   GetLocalizedString(g_shortcuts[conflictIdx].name) + L(Main_ConflictHitB);
+                                                   GetLocalizedString(*conflictLabel) + L(Main_ConflictHitB);
                             state.loadErrorToastUntil = ImGui::GetTime() + 4.0;
                             // Stay in recording mode — don't assign
                         } else {

@@ -253,6 +253,22 @@ class MenuChromeScopeContract(unittest.TestCase):
         self.assertRegex(keys, r"MenuItem\(L\(File_OpenFolder\), kOpenFolderBinding\.toString\(\)\.c_str\(\)\)\)\s*\{\s*OpenFolderInBrowser\(state\);")
         self.assertIn("MenuItem(L(File_OpenDB), kOpenDatabaseBinding.toString().c_str())", keys)
 
+    def test_open_bindings_are_reserved_in_dispatch_and_recording(self):
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        matcher = main.split("static constexpr bool ShortcutBindingsMatch(", 1)[1].split("\n}", 1)[0]
+        for field in ("key", "ctrl", "shift", "alt"):
+            self.assertIn(f"left.{field} == right.{field}", matcher)
+        reservation = main.split("static std::optional<LStr> ReservedOpenShortcutLabel(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("ShortcutBindingsMatch(binding, kOpenFolderBinding)", reservation)
+        self.assertRegex(reservation, r"#ifdef _WIN32[\s\S]*ShortcutBindingsMatch\(binding, kOpenDatabaseBinding\)")
+        dispatch = main.split("auto IsShortcutPressedSnapshot =", 1)[1].split("// Transport Play/Pause", 1)[0]
+        self.assertRegex(dispatch, r"if \(kb\.key == ImGuiKey_None \|\| ReservedOpenShortcutLabel\(kb\)\) return false;")
+        fixed_dispatch = main.split("const auto isFixedShortcutPressed =", 1)[1].split("if (isFixedShortcutPressed(kNewDatabaseBinding))", 1)[0]
+        self.assertRegex(fixed_dispatch, r"s_shortcutsWindowOpen && recordingShortcutIndex >= 0 &&\s+ReservedOpenShortcutLabel\(binding\)\) return false;")
+        recording = main.split("KeyBinding newBinding;", 1)[1].split("static bool shortcutsEditable", 1)[0]
+        self.assertIn("conflictLabel = ReservedOpenShortcutLabel(newBinding);", recording)
+        self.assertRegex(recording, r"if \(conflictLabel\)[\s\S]*GetLocalizedString\(\*conflictLabel\)[\s\S]*else \{[\s\S]*\.customKey = newBinding;")
+
     def test_nine_fixed_shortcuts_use_only_read_only_table_cells(self):
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         table = main.split("kFixedShortcuts[] = {", 1)[1].split("};", 1)[0]
