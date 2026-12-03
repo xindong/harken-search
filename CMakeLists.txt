@@ -1342,11 +1342,18 @@ if(WIN32)
         ${RESOURCE_FILES}
     )
 elseif(APPLE)
+    set(HARKEN_MAC_RELEASE_NOTES "${CMAKE_CURRENT_BINARY_DIR}/aris_release_notes.json")
+    configure_file(installer/harken_release_history.json "${HARKEN_MAC_RELEASE_NOTES}" COPYONLY)
+    set_source_files_properties("${HARKEN_MAC_RELEASE_NOTES}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     add_executable(HarkenSearch MACOSX_BUNDLE
         ${APP_SOURCES}
         ${IMGUI_SOURCES}
         ${SQLITE_SOURCES}
+        "${HARKEN_MAC_RELEASE_NOTES}"
     )
+    add_test(NAME MacBundledUpdateNoticeContent COMMAND TestUpdateNoticeContent
+        "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Resources/aris_release_notes.json"
+        "${PROJECT_VERSION}")
 else()
     add_executable(HarkenSearch
         ${APP_SOURCES}

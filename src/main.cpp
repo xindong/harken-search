@@ -31,6 +31,7 @@
 #include "imgui_impl_win32.h"
 #elif defined(__APPLE__)
 #include "imgui_impl_osx.h"
+#include "platform/executable_path.h"
 // The shared UI keeps MSVC CRT spellings and Win32 type names; the macOS shim
 // supplies them without a Windows SDK. Windows uses the real headers.
 #include "platform/harken_macos_win32_shim.h"
@@ -686,10 +687,16 @@ static void LoadReleaseNotesFromExeDir(bool forceReload) {
     g_releaseNotesUiState.message.clear();
     g_releaseNotesUiState.releases.clear();
 
-    const std::string notesDir = GetExeDirUtf8() + "\\";
+#ifdef __APPLE__
+    const auto executable = Platform::GetExecutablePath();
+    if (executable.status != Platform::ExecutablePathStatus::Success) return;
+    const fs::path notesDir = Utf8ToPathMain(executable.pathUtf8).parent_path().parent_path() / "Resources";
+#else
+    const fs::path notesDir = Utf8ToPathMain(GetExeDirUtf8());
+#endif
     std::string jsonText;
     const auto readNotes = [&](const char* filename) {
-        const std::string notesPath = notesDir + filename;
+        const std::string notesPath = PathToUtf8Main(notesDir / filename);
         return Platform::FileSystem::ReadFileText(notesPath, jsonText);
     };
     if ((!readNotes(aris::update::kUpdateReleaseNotesFilename) &&
