@@ -251,8 +251,8 @@ static void ProbeTheme(const AppState& state) {
     // only input; the palette, ImGui style colors and waveform colors all come
     // from ThemeColors through the shared ApplyThemeForSettings entry.
     harken::theme_schedule::Initialize(g_appSettingsPathUtf8);
-    ApplyThemeForSettings(*_appState, 1.0f);
     harken::theme_schedule::Tick(*_appState, true);
+    UpdateThemeForFrame(*_appState);
     // Same startup step the Windows host performs: reopen the library that was
     // last used, through the product's own database switch path.
     if (!_appState->currentDbPathUtf8.empty() &&
