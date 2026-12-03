@@ -691,6 +691,64 @@ void TestBrowserNarrowRowsAndDefaultColumnBudget() {
           "wide Browser defaults allocate the visible remainder to the file name");
 }
 
+void TestResultsColumnResizeStartsInHeaderOnly() {
+    using namespace harken::results;
+    CreateResultsTestContext();
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 headerSeparator;
+    ImVec2 bodySeparator;
+    const auto drawFrame = [&]() {
+        BeginResultsTestFrame(720.0f);
+        float width = 0.0f;
+        if (BeginTransientScrollbarTable(TableName(false), 2,
+                kColumnResizeFlags | TableOuterFlags(false) |
+                ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY)) {
+            ImGui::TableSetupColumn("File name", ImGuiTableColumnFlags_WidthFixed, 240.0f);
+            ImGui::TableSetupColumn("Waveform", ImGuiTableColumnFlags_WidthFixed, 160.0f);
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+            for (int column = 0; column < 2; ++column) {
+                ImGui::TableSetColumnIndex(column);
+                ImGui::TableHeader(ImGui::TableGetColumnName(column));
+            }
+            const ImGuiTable* table = ImGui::GetCurrentTable();
+            width = table->Columns[0].WidthRequest;
+            const float separatorX = table->Columns[0].MaxX;
+            headerSeparator = ImVec2(separatorX, (table->RowPosY1 + table->RowPosY2) * 0.5f);
+            ImGui::TableNextRow(ImGuiTableRowFlags_None, 30.0f);
+            bodySeparator = ImVec2(separatorX, table->RowPosY1 + 15.0f);
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted("Example.wav");
+            ImGui::EndTable();
+        } else {
+            Check(false, "resize fixture renders the results table");
+        }
+        EndResultsTestFrame();
+        return width;
+    };
+
+    const auto dragSeparator = [&](ImVec2 origin) {
+        io.AddMousePosEvent(origin.x, origin.y);
+        drawFrame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        drawFrame();
+        io.AddMousePosEvent(origin.x + 48.0f, origin.y);
+        drawFrame();
+        drawFrame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        drawFrame();
+        return drawFrame();
+    };
+
+    drawFrame();
+    const float initialWidth = drawFrame();
+    const float afterBodyDrag = dragSeparator(bodySeparator);
+    Check(Near(afterBodyDrag, initialWidth), "dragging a body separator does not change the column width");
+    const float afterHeaderDrag = dragSeparator(headerSeparator);
+    Check(afterHeaderDrag > afterBodyDrag + 20.0f, "dragging a header separator still widens the column");
+    ImGui::DestroyContext();
+}
+
 void DrawResultsSettingsTestTable(bool browser, float replacement) {
     BeginResultsTestFrame(720.0f);
     const bool visible = BeginTransientScrollbarTable(harken::results::TableName(browser), 3,
@@ -761,6 +819,7 @@ int main() {
     TestModuleShellScopeBalancesBeginEndAndStyles();
     TestResultsPanelPaddingAndBrowserPathAlignment();
     TestBrowserNarrowRowsAndDefaultColumnBudget();
+    TestResultsColumnResizeStartsInHeaderOnly();
     TestBrowserSettingsDoNotOverwriteDatabaseAndPlaylist();
 
     if (g_failures == 0) {
