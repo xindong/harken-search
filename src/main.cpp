@@ -15961,44 +15961,6 @@ static void RefreshFolderTreeAfterDbRemoval(AppState& state, const std::string& 
     state.folderTreeCollapseAll = true;
 }
 
-static void ScheduleDatabasePackageCompactAfterFolderRemoval(const std::string& dbPathUtf8) {
-    if (dbPathUtf8.empty()) return;
-    std::thread([dbPathUtf8]() {
-        auto isRetryableLockError = [](const std::string& error) {
-            std::string lower = error;
-            std::transform(lower.begin(), lower.end(), lower.begin(),
-                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-            return lower.find("locked") != std::string::npos ||
-                   lower.find("busy") != std::string::npos;
-        };
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        for (int attempt = 0; attempt < 12; ++attempt) {
-            Database compactDb;
-            if (!compactDb.open(dbPathUtf8)) {
-                return;
-            }
-            std::string error;
-            const bool ok = compactDb.compactCachePackage(error);
-            compactDb.close();
-            if (ok) {
-                DIAG_ACTION_FMT("Database",
-                                "AutoCompactCachePackage: reason=remove_folder_subtree_async ok=1 attempt=%d",
-                                attempt + 1);
-                return;
-            }
-            DIAG_ACTION_FMT("Database",
-                            "AutoCompactCachePackage: reason=remove_folder_subtree_async ok=0 attempt=%d error=%s",
-                            attempt + 1,
-                            error.c_str());
-            if (!isRetryableLockError(error) || attempt == 11) {
-                return;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        }
-    }).detach();
-}
-
 void FinalizeFolderSubtreeDbRemoval(AppState& state,
                                     const std::string& targetPath,
                                     const FolderSubtreeRemovalResult& result) {
@@ -16047,9 +16009,6 @@ void FinalizeFolderSubtreeDbRemoval(AppState& state,
     state.bumpFacetsGen();
     ForceCoverWallReload(state);
     RefreshSearchResults(state, true);
-    if (result.removedFiles > 0) {
-        ScheduleDatabasePackageCompactAfterFolderRemoval(state.currentDbPathUtf8);
-    }
 }
 
 static void StartFolderSubtreeRemoval(AppState& state, const std::string& path, int64_t generation) {
