@@ -475,6 +475,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             --state.dbSwitchSettleFramesRemaining;
         }
         RenderUI(state);
+        FlushSettingsDirty(state);
     }
 
     ImGui::Render();
@@ -519,6 +520,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     Platform::Shim::RegisterMainWindow(nullptr);
     [self.renderTimer invalidate];
     self.renderTimer = nil;
+    if (_appState && _appState->settingsDirty) {
+        SaveAppSettings(*_appState);
+    }
     WaitForDatabaseSwitchThread();
     if (_appState) {
         _appState->waveformWorker.stop();

@@ -1351,9 +1351,16 @@ elseif(APPLE)
         ${SQLITE_SOURCES}
         "${HARKEN_MAC_RELEASE_NOTES}"
     )
+    set_target_properties(HarkenSearch PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.harken.search")
     add_test(NAME MacBundledUpdateNoticeContent COMMAND TestUpdateNoticeContent
         "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Resources/aris_release_notes.json"
         "${PROJECT_VERSION}")
+    add_test(NAME MacBundleIdentifier
+        COMMAND /usr/bin/plutil -extract CFBundleIdentifier raw -expect string -o -
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
+    set_tests_properties(MacBundleIdentifier PROPERTIES
+        PASS_REGULAR_EXPRESSION "^com[.]harken[.]search[ \r\n]*$")
 else()
     add_executable(HarkenSearch
         ${APP_SOURCES}
@@ -1787,6 +1794,7 @@ if(WIN32)
     )
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
+    target_compile_definitions(HarkenSearch PRIVATE IMGUI_USE_WCHAR32)
     add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
         tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
         src/platform/system_macos.mm
@@ -1815,6 +1823,7 @@ elseif(APPLE)
     )
     target_include_directories(TestPlatformMacUiFonts PRIVATE src ${IMGUI_DIR})
     target_compile_features(TestPlatformMacUiFonts PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacUiFonts PRIVATE IMGUI_USE_WCHAR32)
     target_link_libraries(TestPlatformMacUiFonts PRIVATE "-framework Foundation")
     add_test(NAME TestPlatformMacUiFonts COMMAND TestPlatformMacUiFonts)
     set_tests_properties(TestPlatformMacUiFonts PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -2517,6 +2526,13 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     aura_set_test_labels(TestMacosHostThemeContract core)
+    if(APPLE)
+        add_test(
+            NAME TestMacosBatchEditContract
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_batch_metadata_rule_edit_contract.py"
+        )
+        aura_set_test_labels(TestMacosBatchEditContract core)
+    endif()
     add_test(
         NAME TestMacosHostLibraryWatcherContract
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_library_watcher_contract -v
