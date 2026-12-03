@@ -948,11 +948,6 @@ if(WIN32)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_maintenance_action_height_contract.py")
     set_tests_properties(MaintenanceActionHeightContract PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-    add_test(NAME SettingsTransportGroupCardLayerSourceContract
-        COMMAND ${Python3_EXECUTABLE} -m pytest -q
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings_transport_group_card_layer.py")
-    set_tests_properties(SettingsTransportGroupCardLayerSourceContract PROPERTIES
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     add_executable(TestDockLayoutTree EXCLUDE_FROM_ALL tests/test_dock_layout_tree.cpp src/DockLayout.cpp)
     target_include_directories(TestDockLayoutTree PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_features(TestDockLayoutTree PRIVATE cxx_std_17)
@@ -2404,6 +2399,10 @@ aris_attach_generated_localization()
 # Generate integrity signature file (SHA-256 hash of exe for tamper detection)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME SettingsTransportGroupCardLayerSourceContract
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings_transport_group_card_layer.py")
+
     add_custom_command(TARGET HarkenSearch POST_BUILD
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_sig.py"
             "$<TARGET_FILE:HarkenSearch>" "$<TARGET_FILE:HarkenSearch>.sig"

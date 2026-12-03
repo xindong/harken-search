@@ -485,7 +485,7 @@
                 // An inset row keeps its separator inside the same column as the text,
                 // otherwise the line would run under the card's right padding.
                 const ImVec2 line=ImGui::GetCursorScreenPos();
-                if(rightInset>0.f)ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),ImVec2(line.x+rowW,line.y+3.f),false);
+                if(rightInset>0.f)ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),ImVec2(line.x+rowW,line.y+3.f),true);
                 ImGui::Separator();
                 if(rightInset>0.f)ImGui::PopClipRect();
             }
