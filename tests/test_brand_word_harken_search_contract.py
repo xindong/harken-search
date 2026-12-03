@@ -9,7 +9,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WINDOWS_MAIN = ROOT / "src" / "WindowsMain.cpp"
-MACOS_ENTRY = ROOT / "src" / "platform" / "app_entry_macos.mm"
+MACOS_ENTRY = ROOT / "src" / "platform" / "macos_app_host.mm"
 
 EXPECTED_BRAND = "Harken Search"
 EXPECTED_CLAMP = "clamp(22px,1.8vw,32px)"

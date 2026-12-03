@@ -287,6 +287,18 @@
     {"id":"ScanUi_FailedEmpty","type":"ui","zh":"无可用音频","en":"No usable audio","ja":"有効な音声がありません"},
     {"id":"ScanUi_FailedSave","type":"ui","zh":"保存失败","en":"Save failed","ja":"保存失敗"},
     {"id":"ScanUi_FailedOther","type":"ui","zh":"其他错误","en":"Other errors","ja":"その他のエラー"},
+    {"id":"ScanUi_EmptyTooSmallBytesFmt","type":"ui","zh":"文件只有 %d 字节","en":"The file is only %d bytes","ja":"ファイルは %d バイトしかありません"},
+    {"id":"ScanUi_EmptyTooSmallMinimumFmt","type":"ui","zh":"，小于可解码音频的最小 %d 字节","en":", below the %d-byte minimum for decodable audio","ja":"、デコード可能な最小 %d バイトを下回っています"},
+    {"id":"ScanUi_EmptyTooSmallAdvice","type":"ui","zh":"可能是没下载完、只是占位，或已经损坏的文件；补齐或重新获取后再扫描。","en":"It is probably an unfinished download, a placeholder or a damaged file; replace it and scan again.","ja":"ダウンロード未完了、プレースホルダー、または破損したファイルと思われます。完全なファイルを用意して再スキャンしてください。"},
+    {"id":"ScanUi_EmptyReason","type":"ui","zh":"解码后没有得到可用的音频采样","en":"Decoding produced no usable audio samples","ja":"デコードしても有効な音声サンプルが得られませんでした"},
+    {"id":"ScanUi_EmptyAdvice","type":"ui","zh":"文件可能是空的，或文件头已经损坏；换一份完整文件后再扫描。","en":"The file may be empty or its header damaged; scan a complete copy instead.","ja":"ファイルが空、またはヘッダーが破損している可能性があります。完全なファイルで再スキャンしてください。"},
+    {"id":"ScanFailureCsv_Time","type":"ui","zh":"扫描时间","en":"Scan time","ja":"スキャン日時"},
+    {"id":"ScanFailureCsv_Folders","type":"ui","zh":"扫描文件夹","en":"Scanned folders","ja":"スキャンしたフォルダー"},
+    {"id":"ScanFailureCsv_File","type":"ui","zh":"失败文件","en":"Failed file","ja":"失敗したファイル"},
+    {"id":"ScanFailureCsv_Path","type":"ui","zh":"文件路径","en":"File path","ja":"ファイルパス"},
+    {"id":"ScanFailureCsv_Category","type":"ui","zh":"原因类别","en":"Reason category","ja":"原因の分類"},
+    {"id":"ScanFailureCsv_Reason","type":"ui","zh":"失败原因","en":"Failure reason","ja":"失敗した理由"},
+    {"id":"ScanFailureCsv_Represented","type":"ui","zh":"代表文件数","en":"Files covered","ja":"対象ファイル数"},
     {"id":"ScanUi_FailuresTitleFmt","type":"ui","zh":"失败文件（%d）","en":"Failed files (%d)","ja":"失敗したファイル（%d）"},
     {"id":"ScanUi_GroupedFailureCountFmt","type":"ui","zh":"这一原因影响 %d 个文件；没有逐文件明细。","en":"This reason affects %d files; individual file details are unavailable.","ja":"この原因は %d ファイルに影響しています。ファイルごとの詳細はありません。"},
     {"id":"ScanUi_ViewFailures","type":"ui","zh":"查看失败文件","en":"View failed files","ja":"失敗したファイルを表示"},
@@ -2328,6 +2340,13 @@
       "ja": "試聴頻度"
     },
     {
+      "id": "Main_AuditionHeatTooltipFmt",
+      "type": "ui",
+      "zh": "试听 %d 次",
+      "en": "Played %d times",
+      "ja": "試聴 %d 回"
+    },
+    {
       "id": "Col_FilePath",
       "type": "ui",
       "zh": "文件夹路径",
@@ -3552,13 +3571,6 @@
       "ja": "検索を停止しています…"
     },
     {
-      "id": "Relink_SearchingFmt",
-      "type": "ui",
-      "zh": "正在扫描 · 已扫描 %llu 项",
-      "en": "Scanning · %llu items scanned",
-      "ja": "スキャン中 · %llu 項目を確認"
-    },
-    {
       "id": "Relink_CancelSearch",
       "type": "ui",
       "zh": "取消搜索",
@@ -3580,11 +3592,53 @@
       "ja": "候補ファイルなし · %llu 項目を確認"
     },
     {
-      "id": "Relink_SearchCompletedFmt",
+      "id": "Relink_OpenWindowBtn",
       "type": "ui",
-      "zh": "搜索完成 · 已扫描 %llu 项",
-      "en": "Search complete · %llu items scanned",
-      "ja": "検索完了 · %llu 項目を確認"
+      "zh": "打开批量重新关联窗口",
+      "en": "Open batch relink window",
+      "ja": "一括再リンクのウィンドウを開く"
+    },
+    {
+      "id": "Relink_ProgressCollectingFmt",
+      "type": "ui",
+      "zh": "正在查找缺失记录 · 已找到 %llu 条",
+      "en": "Finding missing records · %llu found",
+      "ja": "欠損レコードを確認中 · %llu 件"
+    },
+    {
+      "id": "Relink_ProgressIndexingFmt",
+      "type": "ui",
+      "zh": "正在建立匹配索引 · %llu 条记录",
+      "en": "Building match index · %llu records",
+      "ja": "照合インデックスを作成中 · %llu 件"
+    },
+    {
+      "id": "Relink_ProgressScanningFmt",
+      "type": "ui",
+      "zh": "正在扫描 %u / %u 个目录",
+      "en": "Scanning folder %u of %u",
+      "ja": "%u / %u フォルダーをスキャン中"
+    },
+    {
+      "id": "Relink_ProgressRootLabelFmt",
+      "type": "ui",
+      "zh": "%u / %u 目录",
+      "en": "%u / %u folders",
+      "ja": "%u / %u フォルダー"
+    },
+    {
+      "id": "Relink_ProgressCountsFmt",
+      "type": "ui",
+      "zh": "已扫描 %llu 项 · 已匹配 %llu 条",
+      "en": "%llu items scanned · %llu matched",
+      "ja": "%llu 項目を確認 · %llu 件一致"
+    },
+    {
+      "id": "Relink_SearchCompletedRootsFmt",
+      "type": "ui",
+      "zh": "搜索完成 · %u 个目录 · 已扫描 %llu 项",
+      "en": "Search complete · %u folders · %llu items scanned",
+      "ja": "検索完了 · %u フォルダー · %llu 項目を確認"
     },
     {
       "id": "Relink_SearchCancelledFmt",
@@ -5260,6 +5314,27 @@
       "ja": "無効なレコードをクリーンアップ"
     },
     {
+      "id": "Set_GroupInvalidRecords",
+      "type": "ui",
+      "zh": "无效记录清理",
+      "en": "Invalid record cleanup",
+      "ja": "無効なレコードのクリーンアップ"
+    },
+    {
+      "id": "Set_GroupCoverIndex",
+      "type": "ui",
+      "zh": "封面索引",
+      "en": "Cover index",
+      "ja": "ジャケットインデックス"
+    },
+    {
+      "id": "Set_CleanProgressFmt",
+      "type": "ui",
+      "zh": "%d%%  %d / %d",
+      "en": "%d%%  %d / %d",
+      "ja": "%d%%  %d / %d"
+    },
+    {
       "id": "Set_CancelClean",
       "type": "ui",
       "zh": "取消清理",
@@ -5321,6 +5396,83 @@
       "zh": "清空列表迷你波形缓存，下次扫描或浏览时自动重建。",
       "en": "Clear mini waveform list cache. Will rebuild on next scan or browse.",
       "ja": "リストのミニ波形キャッシュをクリアし、次回スキャンまたは閲覧時に自動で再構築します。"
+    },
+    {
+      "id": "Set_ScanFailureHistory",
+      "type": "ui",
+      "zh": "扫描失败记录",
+      "en": "Scan Failure Reports",
+      "ja": "スキャン失敗レポート"
+    },
+    {
+      "id": "Set_ScanFailureHistoryRetention",
+      "type": "ui",
+      "zh": "保留最近 30 天",
+      "en": "Kept for 30 days",
+      "ja": "直近 30 日間を保持"
+    },
+    {
+      "id": "Set_ScanFailureHistoryOpen",
+      "type": "ui",
+      "zh": "查看失败记录",
+      "en": "View Failure Reports",
+      "ja": "失敗レポートを表示"
+    },
+    {
+      "id": "Set_ScanFailureHistoryEmpty",
+      "type": "ui",
+      "zh": "还没有保留的失败记录。",
+      "en": "No failure reports are kept yet.",
+      "ja": "保存された失敗レポートはまだありません。"
+    },
+    {
+      "id": "Set_ScanFailureHistorySelect",
+      "type": "ui",
+      "zh": "选择一条记录，查看失败的文件和原因。",
+      "en": "Select a report to see which files failed and why.",
+      "ja": "レポートを選ぶと、失敗したファイルと原因を表示します。"
+    },
+    {
+      "id": "Set_ScanFailureHistoryOpenFailed",
+      "type": "ui",
+      "zh": "这条记录已经不在本机了。",
+      "en": "That report is no longer on this computer.",
+      "ja": "このレポートはこのコンピューターに残っていません。"
+    },
+    {
+      "id": "Set_ScanFailureHistoryRefresh",
+      "type": "ui",
+      "zh": "刷新",
+      "en": "Refresh",
+      "ja": "更新"
+    },
+    {
+      "id": "Set_ScanFailureExport",
+      "type": "ui",
+      "zh": "导出 CSV",
+      "en": "Export CSV",
+      "ja": "CSV をエクスポート"
+    },
+    {
+      "id": "Set_ScanFailureExportHint",
+      "type": "ui",
+      "zh": "把这次扫描的失败明细存成表格，可直接用表格软件打开。",
+      "en": "Save this scan's failures as a table a spreadsheet opens directly.",
+      "ja": "このスキャンの失敗明細を表として保存し、表計算ソフトで直接開けます。"
+    },
+    {
+      "id": "Set_ScanFailureExportedFmt",
+      "type": "ui",
+      "zh": "已导出：%s",
+      "en": "Exported: %s",
+      "ja": "書き出しました: %s"
+    },
+    {
+      "id": "Set_ScanFailureExportFailed",
+      "type": "ui",
+      "zh": "导出失败，请检查目标目录是否可写。",
+      "en": "Export failed. Check the destination folder.",
+      "ja": "書き出せません。保存先フォルダーを確認してください。"
     },
     {
       "id": "Set_AutoRenameTab",
@@ -5902,13 +6054,6 @@
       "zh": "移除快捷方式",
       "en": "Remove shortcut",
       "ja": "ショートカットを削除"
-    },
-    {
-      "id": "Misc_CleanGlobalMissing",
-      "type": "ui",
-      "zh": "清理全局缺失文件...",
-      "en": "Cleaning global missing files...",
-      "ja": "グローバル欠損ファイルをクリーンアップ中..."
     },
     {
       "id": "Misc_CleanGlobalPreparing",
@@ -8209,7 +8354,7 @@
     {
       "id": "Main_CloseBtn",
       "type": "ui",
-      "zh": "Close",
+      "zh": "关闭",
       "en": "Close",
       "ja": "閉じる"
     },
@@ -8580,7 +8725,7 @@
     {
       "id": "Main_ArisOutputSuffixCheck",
       "type": "ui",
-      "zh": "Harken Search output: keep processing suffixes",
+      "zh": "导出时保留处理后缀",
       "en": "Harken Search output: keep processing suffixes",
       "ja": "Harken Search 出力：処理サフィックスを保持"
     },
@@ -8690,13 +8835,6 @@
       "ja": "すべてのショートカットを既定値にリセット"
     },
     {
-      "id": "Main_NonEmptyDbRequiredTip",
-      "type": "ui",
-      "zh": "需要已打开且非空的数据库，且当前无扫描任务。",
-      "en": "Requires an open, non-empty database with no scan running.",
-      "ja": "空でないデータベースが開かれており、スキャン実行中でない必要があります。"
-    },
-    {
       "id": "Main_RebuildingWaveform",
       "type": "ui",
       "zh": "正在重建当前文件波形",
@@ -8709,6 +8847,41 @@
       "zh": "取消当前文件重建",
       "en": "Cancel current file rebuild",
       "ja": "現在の再構築をキャンセル"
+    },
+    {
+      "id": "Misc_CleanGlobalMissingConfirmTitle",
+      "type": "ui",
+      "zh": "清理缺失记录？",
+      "en": "Clean up missing records?",
+      "ja": "欠損レコードを整理しますか？"
+    },
+    {
+      "id": "Misc_CleanGlobalMissingConfirmFmt",
+      "type": "ui",
+      "zh": "将移除 %d 条记录（源文件不受影响）。此操作不可撤销。",
+      "en": "%d records will be removed (source files are not touched). This cannot be undone.",
+      "ja": "%d 件のレコードを削除します（元ファイルは変更されません）。元に戻せません。"
+    },
+    {
+      "id": "Misc_CleanGlobalMissingCounting",
+      "type": "ui",
+      "zh": "正在统计缺失条数…",
+      "en": "Counting missing records…",
+      "ja": "欠損件数を集計中…"
+    },
+    {
+      "id": "Main_RebuildWaveCacheConfirm",
+      "type": "ui",
+      "zh": "重建波形缓存？",
+      "en": "Rebuild waveform cache?",
+      "ja": "波形キャッシュを再構築しますか？"
+    },
+    {
+      "id": "Main_RebuildWaveCacheConfirmDetail",
+      "type": "ui",
+      "zh": "已有波形会被覆盖，重建期间这些文件显示为占位。",
+      "en": "Existing waveforms will be overwritten and show placeholders while rebuilding.",
+      "ja": "既存の波形は上書きされ、再構築中はプレースホルダ表示になります。"
     },
     {
       "id": "Main_MenuFillMissingWave",
@@ -11029,6 +11202,13 @@
       "ja": "すべてのファイル"
     },
     {
+      "id": "Dlg_FilterCsv",
+      "type": "ui",
+      "zh": "CSV 表格 (*.csv)",
+      "en": "CSV table (*.csv)",
+      "ja": "CSV 表 (*.csv)"
+    },
+    {
       "id": "Dlg_FilterAllFilesPat",
       "type": "ui",
       "zh": "All Files (*.*)",
@@ -11188,6 +11368,13 @@
       "zh": "导出主题 JSON",
       "en": "Export Theme JSON",
       "ja": "テーマ JSON をエクスポート"
+    },
+    {
+      "id": "Dlg_TitleExportScanFailures",
+      "type": "ui",
+      "zh": "导出扫描失败记录",
+      "en": "Export Scan Failure Records",
+      "ja": "スキャン失敗記録をエクスポート"
     },
     {
       "id": "ScDesc_PlayPause",
@@ -11738,9 +11925,9 @@
     {
       "id": "Splash_StageMountIntegrity",
       "type": "ui",
-      "zh": "正在挂载数据库并校验完整性…",
-      "en": "Mounting Database & Checking Integrity...",
-      "ja": "データベースのマウントと整合性チェック中…"
+      "zh": "正在打开数据库…",
+      "en": "Opening database…",
+      "ja": "データベースを開いています…"
     },
     {
       "id": "Splash_StageWaitDb",
@@ -11827,6 +12014,13 @@
       "ja": "まもなく準備完了…"
     },
     {
+      "id": "Splash_StageSlowHint",
+      "type": "ui",
+      "zh": "仍在进行…",
+      "en": "Still working…",
+      "ja": "進行中…"
+    },
+    {
      "id": "ScanPost_CleanMissing",
      "type": "ui",
      "zh": "正在清理缺失文件...",
@@ -11846,6 +12040,13 @@
       "zh": "这是只读网络库，不会修改网络共享上的文件。",
       "en": "This is a read-only network library. Files on the NAS will not be changed.",
       "ja": "これは読み取り専用のネットワークライブラリです。NAS 上のファイルは変更しません。"
+    },
+    {
+      "id": "ScanUi_ReadonlyCleanMissingHint",
+      "type": "ui",
+      "zh": "只读库只清理本地索引：网络不可达或没有访问权限时保留记录。",
+      "en": "Read-only libraries only clear the local index; records stay when the share is unreachable or access is denied.",
+      "ja": "読み取り専用ライブラリはローカル索引のみを整理します。共有に接続できない、またはアクセス権がない場合は記録を残します。"
     },
     {
       "id": "Scan_NetworkDualPathWarn",
@@ -15286,18 +15487,6 @@
     {"id":"Batch_RuleModeSetFixed","type":"ui","zh":"设为固定值","en":"Set fixed value","ja":"固定値に設定"},
     {"id":"Batch_RuleModeAppendBefore","type":"ui","zh":"追加到前面","en":"Append before","ja":"前に追加"},
     {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"},
-    {"id":"MacBaseline_OpenLibrary","type":"ui","zh":"打开素材库…","en":"Open Library...","ja":"ライブラリを開く…"},
-    {"id":"MacBaseline_OpenLibraryTitle","type":"ui","zh":"打开 Harken Search 素材库","en":"Open Harken Search Library","ja":"Harken Search ライブラリを開く"},
-    {"id":"MacBaseline_OpenLibraryError","type":"ui","zh":"无法打开素材库：%s","en":"Could not open library: %s","ja":"ライブラリを開けませんでした：%s"},
-    {"id":"MacBaseline_NotLibrary","type":"ui","zh":"此文件不是 Harken Search 素材库。","en":"This file is not a Harken Search library.","ja":"このファイルは Harken Search ライブラリではありません。"},
-    {"id":"MacBaseline_OpenLibraryHint","type":"ui","zh":"打开现有素材库以搜索音频文件。","en":"Open an existing library to search its audio files.","ja":"既存のライブラリを開いてオーディオファイルを検索します。"},
-    {"id":"MacBaseline_SearchPlaceholder","type":"ui","zh":"搜索音频文件","en":"Search audio files","ja":"オーディオファイルを検索"},
-    {"id":"MacBaseline_Search","type":"ui","zh":"搜索","en":"Search","ja":"検索"},
-    {"id":"MacBaseline_Results","type":"ui","zh":"%lld 条结果","en":"%lld results","ja":"%lld 件の結果"},
-    {"id":"MacBaseline_ResultLimit","type":"ui","zh":"显示前 %d 条结果","en":"Showing the first %d results","ja":"最初の %d 件の結果を表示"},
-    {"id":"MacBaseline_AllFolders","type":"ui","zh":"所有目录","en":"All folders","ja":"すべてのフォルダー"},
-    {"id":"MacBaseline_RenamePrefix","type":"ui","zh":"给当前结果加前缀（仅预览）","en":"Preview a filename prefix for these results","ja":"表示中のファイル名に付ける接頭辞をプレビュー"},
-    {"id":"MacBaseline_RenameInvalidPrefix","type":"ui","zh":"前缀不能包含路径分隔符。","en":"A prefix cannot contain path separators.","ja":"接頭辞にパスの区切り文字は使えません。"},
-    {"id":"MacBaseline_RenameReady","type":"ui","zh":"可改名","en":"Ready","ja":"変更可能"}
+    {"id":"Batch_EditScopeFmt","type":"ui","zh":"本次只修改「%s」列。","en":"This edit changes only the %s column.","ja":"今回変更するのは「%s」列のみです。"}
   ]
 }

@@ -7,6 +7,11 @@ target_include_directories(TestPerformanceMonitor PRIVATE src)
 target_compile_features(TestPerformanceMonitor PRIVATE cxx_std_17)
 add_test(NAME PerformanceMonitor COMMAND TestPerformanceMonitor)
 
+add_executable(TestYamnetQaScanGate EXCLUDE_FROM_ALL tests/test_yamnet_qa_scan_gate.cpp)
+target_include_directories(TestYamnetQaScanGate PRIVATE src)
+target_compile_features(TestYamnetQaScanGate PRIVATE cxx_std_17)
+add_test(NAME YamnetQaScanGate COMMAND TestYamnetQaScanGate)
+
 add_executable(TestDiagnosticOverlayLayout EXCLUDE_FROM_ALL tests/test_diagnostic_overlay_layout.cpp)
 target_include_directories(TestDiagnosticOverlayLayout PRIVATE src)
 target_compile_features(TestDiagnosticOverlayLayout PRIVATE cxx_std_17)
@@ -488,6 +493,7 @@ if(WIN32)
     set(AURO_SETTINGS_IMPORT_DIALOG_SOURCE src/platform/settings_import_dialog_win32.cpp)
     set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_win32.cpp)
     set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_win32.cpp)
+    set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_win32.cpp)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_win32.cpp)
     set(AURO_PROTOOLS_PATH_ENCODING_SOURCE src/platform/pro_tools_path_encoding_win32.cpp)
 else()
@@ -496,6 +502,11 @@ else()
     set(AURO_SEARCH_TEXT_GB2312_SOURCE src/platform/search_text_gb2312_std.cpp)
     set(AURO_THEME_JSON_DIALOGS_SOURCE src/platform/theme_json_dialogs_std.cpp)
     set(AURO_DATABASE_FILE_DIALOG_SOURCE src/platform/database_file_dialog_std.cpp)
+    if(APPLE)
+        # The open-library picker is a native panel on macOS; the std source is a
+        # cancel-only stub and would leave the product button dead.
+        set(AURO_DATABASE_FILE_DIALOG_SOURCE src/platform/database_file_dialog_macos.mm)
+    endif()
     set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_std.cpp)
     set(AURO_AVATAR_IMAGE_FILE_DIALOG_SOURCE src/platform/avatar_image_file_dialog_std.cpp)
     set(AURO_REAPER_FILE_LIST_DIALOG_SOURCE src/platform/reaper_file_list_dialog_std.cpp)
@@ -503,12 +514,14 @@ else()
     set(AURO_SETTINGS_IMPORT_DIALOG_SOURCE src/platform/settings_import_dialog_std.cpp)
     set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_std.cpp)
     set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
+    set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_std.cpp)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_std.cpp)
     set(AURO_PROTOOLS_PATH_ENCODING_SOURCE src/platform/pro_tools_path_encoding_std.cpp)
 endif()
 
 # Application source files
-# main.cpp is Windows-only (13K LOC); macOS uses app_entry_macos.mm
+# WindowsMain.cpp owns the Windows host; macOS builds macos_app_host.mm
+# (window + frame loop) and windowsmain_macos.mm (shell services) instead.
 set(APP_SOURCES
     ${AURO_MEDIA_FOUNDATION_AUDIO_SOURCE}
     ${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}
@@ -522,6 +535,7 @@ set(APP_SOURCES
     ${AURO_SETTINGS_IMPORT_DIALOG_SOURCE}
     ${AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE}
     ${AURO_REGION_WAV_EXPORT_DIALOG_SOURCE}
+    ${AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE}
     ${AURO_AUDIO_FILE_DIALOG_SOURCE}
     src/AppState.cpp
     src/Utils.cpp
@@ -588,6 +602,7 @@ set(APP_SOURCES
     src/LoadAllBatchRuntime.cpp
     src/AsyncSearchLoadAllResultStateAdapter.cpp
     src/SameFolderScanWorkflow.cpp
+    src/ScanFailureHistory.cpp
     src/FileTypeVisibilityPolicy.cpp
     src/AsyncSearchFacetResultWorkflow.cpp
     src/AsyncSearchFacetResultStateAdapter.cpp
@@ -864,6 +879,7 @@ elseif(APPLE)
     set(AURO_EMERGENCY_FILE_WRITER_SOURCE src/platform/emergency_file_writer_std.cpp)
     set(AURO_THREAD_ID_SOURCE src/platform/thread_id_std.cpp)
     list(APPEND APP_SOURCES
+        src/main.cpp
         src/platform/image_codec_macos.mm
         src/platform/platform_macos.mm
         src/platform/system_macos.mm
@@ -880,8 +896,12 @@ elseif(APPLE)
         src/platform/process_launch_macos.cpp
         src/platform/process_query_unsupported.cpp
         src/platform/durable_file_ops_macos.cpp
-        src/platform/app_entry_macos.mm
-        src/platform/main_stubs_macos.cpp
+        src/platform/shim_window_macos.mm
+        src/platform/ui_fonts_macos.cpp
+        # The macOS host (WindowsMain.cpp's counterpart) plus the shell
+        # services RenderUI calls by their WindowsMain.h names.
+        src/platform/windowsmain_macos.mm
+        src/platform/macos_app_host.mm
     )
     # whisper.cpp and aubio are not available on macOS; use no-op stubs.
     list(REMOVE_ITEM APP_SOURCES src/AIEngine.cpp src/BpmDetector.cpp src/KeyDetector.cpp)
@@ -922,6 +942,16 @@ if(WIN32)
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings_body_scroll_height.py")
     set_tests_properties(SettingsBodyScrollHeightSourceContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME MaintenanceActionHeightContract
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_maintenance_action_height_contract.py")
+    set_tests_properties(MaintenanceActionHeightContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME SettingsTransportGroupCardLayerSourceContract
+        COMMAND ${Python3_EXECUTABLE} -m pytest -q
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings_transport_group_card_layer.py")
+    set_tests_properties(SettingsTransportGroupCardLayerSourceContract PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     add_executable(TestDockLayoutTree EXCLUDE_FROM_ALL tests/test_dock_layout_tree.cpp src/DockLayout.cpp)
     target_include_directories(TestDockLayoutTree PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -1312,11 +1342,25 @@ if(WIN32)
         ${RESOURCE_FILES}
     )
 elseif(APPLE)
+    set(HARKEN_MAC_RELEASE_NOTES "${CMAKE_CURRENT_BINARY_DIR}/aris_release_notes.json")
+    configure_file(installer/harken_release_history.json "${HARKEN_MAC_RELEASE_NOTES}" COPYONLY)
+    set_source_files_properties("${HARKEN_MAC_RELEASE_NOTES}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     add_executable(HarkenSearch MACOSX_BUNDLE
         ${APP_SOURCES}
         ${IMGUI_SOURCES}
         ${SQLITE_SOURCES}
+        "${HARKEN_MAC_RELEASE_NOTES}"
     )
+    set_target_properties(HarkenSearch PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.harken.search")
+    add_test(NAME MacBundledUpdateNoticeContent COMMAND TestUpdateNoticeContent
+        "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Resources/aris_release_notes.json"
+        "${PROJECT_VERSION}")
+    add_test(NAME MacBundleIdentifier
+        COMMAND /usr/bin/plutil -extract CFBundleIdentifier raw -expect string -o -
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
+    set_tests_properties(MacBundleIdentifier PROPERTIES
+        PASS_REGULAR_EXPRESSION "^com[.]harken[.]search[ \r\n]*$")
 else()
     add_executable(HarkenSearch
         ${APP_SOURCES}
@@ -1750,6 +1794,38 @@ if(WIN32)
     )
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
+    add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
+        tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
+        src/platform/system_macos.mm
+        src/platform/text_encoding_std.cpp
+    )
+    target_include_directories(TestPlatformMacPinnedTaskbarIconRefresh PRIVATE src)
+    target_compile_features(TestPlatformMacPinnedTaskbarIconRefresh PRIVATE cxx_std_17)
+    target_link_libraries(TestPlatformMacPinnedTaskbarIconRefresh PRIVATE "-framework Cocoa" "-framework IOKit")
+    add_test(NAME TestPlatformMacPinnedTaskbarIconRefresh COMMAND TestPlatformMacPinnedTaskbarIconRefresh)
+    aura_set_test_labels(TestPlatformMacPinnedTaskbarIconRefresh core)
+    add_executable(TestPlatformMacWindowCoordinates EXCLUDE_FROM_ALL
+        tests/test_platform_mac_window_coordinates.mm
+        src/platform/shim_window_macos.mm
+    )
+    target_include_directories(TestPlatformMacWindowCoordinates PRIVATE src thirdparty/imgui)
+    target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
+    target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
+    add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestPlatformMacUiFonts EXCLUDE_FROM_ALL
+        tests/test_platform_mac_ui_fonts.cpp
+        src/platform/ui_fonts_macos.cpp
+        src/platform/executable_path_macos.mm
+        src/LucideFont.cpp
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacUiFonts PRIVATE src ${IMGUI_DIR})
+    target_compile_features(TestPlatformMacUiFonts PRIVATE cxx_std_17)
+    target_link_libraries(TestPlatformMacUiFonts PRIVATE "-framework Foundation")
+    add_test(NAME TestPlatformMacUiFonts COMMAND TestPlatformMacUiFonts)
+    set_tests_properties(TestPlatformMacUiFonts PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    aura_set_test_labels(TestPlatformMacUiFonts core)
     target_link_libraries(HarkenSearch PRIVATE
         Threads::Threads
         "-framework Cocoa"
@@ -2032,6 +2108,23 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_similarity_runtime.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_search_behavior_tests.cmake" OPTIONAL)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_external_ai_mcp.cmake")
 
+option(HARKEN_YAMNET_QA_SCAN "Enable the internal isolated Windows YAMNet scan" OFF)
+if(HARKEN_YAMNET_QA_SCAN)
+    if(NOT WIN32 OR NOT AURA_BUILD_DIAGNOSTICS OR NOT ARIS_PREVIEW_ISOLATION OR
+       AURA_INTERNAL_BETA OR ARIS_PORTABLE_PREVIEW OR ARIS_BOOTSTRAP_RELEASE_BUILD OR
+       ARIS_BOOTSTRAP_PACKAGE_KEY_ID OR ARIS_BOOTSTRAP_PACKAGE_PUBLIC_KEY_HEX OR
+       NOT _aris_preview_root MATCHES "^[A-Za-z]:/[^/]" OR
+       _aris_preview_root MATCHES "(^|/)[.][.]?(/|$)" OR
+       _aris_preview_root STREQUAL "D:/Aris-QA/RQ-20261010-NONDOCK-PREVIEW-preview-nondock-745")
+        message(FATAL_ERROR "HARKEN_YAMNET_QA_SCAN requires an unsigned diagnostics build with an explicit fixed Windows isolation root")
+    endif()
+    if(NOT HARKEN_ONNXRUNTIME_ROOT)
+        message(FATAL_ERROR "HARKEN_YAMNET_QA_SCAN requires the pinned HARKEN_ONNXRUNTIME_ROOT")
+    endif()
+    target_sources(HarkenSearch PRIVATE src/YamnetQaScan.cpp)
+    target_compile_definitions(HarkenSearch PRIVATE HARKEN_YAMNET_QA_SCAN=1)
+endif()
+
 # Batch1 pinyin Database behavior test. This target pins isolation ROOT to the
 # canonical test-databases card directory; HarkenSearch keeps the product preview ROOT.
 if(WIN32)
@@ -2246,6 +2339,71 @@ if(WIN32)
     )
     add_test(NAME PreviewNasDatabase COMMAND TestPreviewNasDatabase)
     aura_set_test_labels(PreviewNasDatabase db)
+
+    # HARKEN-20261125-READONLY-INDEX-CLEANUP: a read-only (network) library may clear
+    # its own index, and only sources that probe Missing are removed.
+    add_executable(TestReadonlyIndexCleanup EXCLUDE_FROM_ALL
+        tests/test_readonly_index_cleanup.cpp
+        tests/test_database_link_stubs.cpp
+        tests/test_appstate_link_stubs.cpp
+        src/AppState.cpp
+        src/FileTypeVisibilityPolicy.cpp
+        src/CoverReplacementFoundation.cpp
+        src/Database.cpp
+        src/BackfillQueue.cpp
+        src/BackfillWorkerPool.cpp
+        src/PathUtils.cpp
+        src/platform/file_watcher.cpp
+        src/Utils.cpp
+        src/MetadataReader.cpp
+        src/MetadataWriter.cpp
+        src/SearchQuery.cpp
+        src/SimilaritySearch.cpp
+        src/AudioEngine.cpp
+        src/platform/audio_playback_miniaudio.cpp
+        src/TagVocabularyMapper.cpp
+        src/DiagnosticsLogger.cpp
+        src/CenterSenseDataSource.cpp
+        src/CenterSenseDsp.cpp
+        src/TimeStretch.cpp
+        src/WaveformExtractor.cpp
+        src/NativeFloatReader.cpp
+        src/platform/audio_data_source_miniaudio.cpp
+        src/platform/wavpack_decoding_backend.cpp
+        src/platform/harken_user_data_layout.cpp
+        src/platform/harken_legacy_data_migrator.cpp
+        src/platform/filesystem_win32.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/audio_file_miniaudio.cpp
+        ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
+        ${AURO_THREAD_ID_SOURCE}
+        ${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}
+        ${AURO_MEDIA_FOUNDATION_AUDIO_SOURCE}
+        ${AURO_AUDIO_TEXT_SOURCE}
+        ${AURO_SEARCH_TEXT_GB2312_SOURCE}
+        ${SQLITE_SOURCES}
+    )
+    target_include_directories(TestReadonlyIndexCleanup PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
+        ${SQLITE_DIR}
+        ${IMGUI_DIR}
+    )
+    target_link_libraries(TestReadonlyIndexCleanup PRIVATE
+        opengl32 gdi32 ole32 windowscodecs uuid shell32 comdlg32 winmm mfplat mfreadwrite mfuuid
+    )
+    target_compile_definitions(TestReadonlyIndexCleanup PRIVATE
+        UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
+        AURO_TEST_EXTERNAL_PATH_ATTRIBUTES
+        AURO_FILESYSTEM_PROBE_PATH_TESTING
+    )
+    target_compile_options(TestReadonlyIndexCleanup PRIVATE /W3 /MP /utf-8)
+    set_target_properties(TestReadonlyIndexCleanup PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+    add_test(NAME ReadonlyIndexCleanup COMMAND TestReadonlyIndexCleanup)
+    aura_set_test_labels(ReadonlyIndexCleanup db)
 endif()
 
 aris_attach_generated_localization()
@@ -2357,6 +2515,38 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     aura_set_test_labels(TestHarkenSearchVisibleCopyScan core)
+
+    add_test(
+        NAME TestMacosHostThemeContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_theme_contract -v
+    )
+    set_tests_properties(TestMacosHostThemeContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostThemeContract core)
+    if(APPLE)
+        add_test(
+            NAME TestMacosBatchEditContract
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_batch_metadata_rule_edit_contract.py"
+        )
+        aura_set_test_labels(TestMacosBatchEditContract core)
+    endif()
+    add_test(
+        NAME TestMacosHostLibraryWatcherContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_library_watcher_contract -v
+    )
+    set_tests_properties(TestMacosHostLibraryWatcherContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostLibraryWatcherContract core)
+    add_test(
+        NAME TestMacosHostDatabaseSwitchContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_database_switch_contract -v
+    )
+    set_tests_properties(TestMacosHostDatabaseSwitchContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostDatabaseSwitchContract core)
     add_test(
         NAME TestHarkenSearchDeliverableNamesScan
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_harken_search_deliverable_names_scan -v
@@ -3025,6 +3215,19 @@ if(MSVC)
     target_compile_options(TestWavPackDecode PRIVATE /W3 /utf-8)
 endif()
 add_test(NAME WavPackDecode COMMAND TestWavPackDecode)
+
+if(APPLE)
+    target_sources(TestWavPackDecode PRIVATE src/platform/file_watcher.cpp)
+    target_link_libraries(TestWavPackDecode PRIVATE Threads::Threads "-framework CoreServices")
+
+    add_executable(TestMacLibraryWatcher EXCLUDE_FROM_ALL
+        tests/test_mac_library_watcher.cpp
+        src/platform/file_watcher.cpp)
+    target_include_directories(TestMacLibraryWatcher PRIVATE src)
+    target_link_libraries(TestMacLibraryWatcher PRIVATE Threads::Threads "-framework CoreServices")
+    add_test(NAME MacLibraryWatcher COMMAND TestMacLibraryWatcher)
+    set_tests_properties(MacLibraryWatcher PROPERTIES TIMEOUT 25)
+endif()
 
 add_executable(TestMp3Id3Reader EXCLUDE_FROM_ALL
     tests/test_mp3_id3_reader.cpp

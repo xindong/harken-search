@@ -219,9 +219,15 @@ class MenuChromeScopeContract(unittest.TestCase):
         self.assertNotRegex(items, r"(?:Begin|End)Menu\(|ThemeMenuPopupStyleScope")
         self.assertCountEqual(re.findall(r"ImGui::MenuItem\(L\((\w+)\)", items), [
             "Module_UCSBrowser", "Module_TagSystem", "Module_FieldManager", "Module_EmbedMetadata",
-            "Module_NamingScript", "Module_WorkflowEngine", "Module_FileTransfer", "Module_ThemeEditor",
+            "Module_NamingScript", "Module_WorkflowEngine", "Module_FileTransfer", "Relink_Title",
+            "Module_ThemeEditor",
             "ModuleUI_RebuildFTS",
         ])
+        self.assertRegex(
+            items,
+            r"ImGui::MenuItem\(L\(Relink_Title\)\)\)\s*\{\s*state\.showRelinkDialog = true;"
+            r"\s*state\.panelRelink\.visible = true;",
+        )
 
     def test_file_and_database_menu_do_not_duplicate_database_actions(self):
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")

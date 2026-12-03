@@ -292,6 +292,14 @@ struct ScanJobCardOptions {
 
 void ScanJobCard(const char* id, const ScanJobCardOptions& options);
 
+// Unified progress bar for long-running maintenance jobs. Each call owns its
+// own row: the caller supplies the fraction, the bar size, and an optional
+// centered overlay label. splitTextContrast re-draws the label with a contrast
+// colour over the filled and empty halves so long labels stay legible.
+void DrawUnifiedProgressBar(float fraction, const ImVec2& sizeArg,
+                            const char* overlayText = nullptr,
+                            bool splitTextContrast = false);
+
 enum class RecoveryBannerIntent { Info, Warning, Danger };
 
 struct RecoveryBannerOptions {

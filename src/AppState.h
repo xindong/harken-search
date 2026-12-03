@@ -1721,6 +1721,7 @@ struct AppState {
     bool showCreateFolderDialog = false;
     bool showSettingsDialog = false;
     bool openDawIntegrationSettings = false;
+    bool openRelinkMaintenanceSettings = false;
 
     // 子播放列表 dialog state (transient, F-017 v2)
     bool   pendingNewSubDialog = false;
@@ -1758,6 +1759,14 @@ struct AppState {
     std::string dbManagerSelectedPath;       // 当前在数据网格中选中的数据库路径
     bool showDbDestroyConfirmDialog = false; // 控制高危操作：销毁二次确认弹窗
     std::string dbDestroyErrorMsg;           // 销毁失败时的错误回显
+    // 清理全库缺失记录：二次确认（TASK-20261127-DBF8AD）。条数在弹窗前异步探测一次并缓存。
+    bool showCleanMissingConfirmDialog = false;
+    std::atomic<int> cleanMissingCandidateCount{-1};  // -1 = 尚未探测/探测中，>=0 = 可移除条数
+    std::atomic<bool> cleanMissingCountActive{false};
+    std::atomic<bool> cleanMissingCountCancel{false};
+    std::thread cleanMissingCountThread;   // 可 join：切库/退出前必须收掉，不能让它碰到已关闭的连接
+    // 完全重建波形缓存：二次确认（入口仍在文件菜单，TASK-20261127-DBF8AD）。
+    bool showWaveformRebuildConfirm = false;
 
     bool showCloseChoicePopup = false;
     bool closeChoiceRemember = false;
@@ -2381,7 +2390,8 @@ struct AppState {
     Database::RelinkSearchResult pendingRelinkToolSearchReport;
     uint64_t                 pendingRelinkToolGeneration = 0;
     std::atomic<uint64_t>    relinkToolSearchGeneration{0};
-    std::atomic<uint64_t>    relinkToolSearchScannedEntries{0};
+    // 工具面板的实时扫描进度：阶段、目录序号/总数、已扫描项、已匹配条数。
+    Database::RelinkSearchProgress relinkToolProgress;
     std::thread              relinkToolSearchThread;
     std::atomic<bool> relinkToolSearchDone{false};
     std::atomic<bool> relinkBannerSearchCancel{false};
@@ -2658,7 +2668,7 @@ struct AppState {
     int64_t randomTotalPool = 0;
     std::set<int64_t> playedFileIds;
     bool randomAllPlayed = false;
-    static const int RANDOM_PAGE_SIZE = 50;
+    static constexpr int RANDOM_PAGE_SIZE = 50;
     
     void resetRandomSampling();
 
@@ -2683,7 +2693,7 @@ struct AppState {
     // 主波形默认高精度
     // Main waveform default precision. Higher zoom-only detail is generated
     // on demand and should not be treated as the persistent default cache tier.
-    static const int WAVEFORM_DEFAULT_DETAIL_PEAKS = 3000;
+    static constexpr int WAVEFORM_DEFAULT_DETAIL_PEAKS = 3000;
     
 // 内存预算管理器（字节预算）
     class MemoryBudget* memoryBudget = nullptr;  // 全局内存预算管理器
@@ -2924,6 +2934,16 @@ struct AppState {
         panel.floatH = 700.0f;
         return panel;
     }();
+    PanelState panelRelink = [] {
+        PanelState panel;
+        panel.visible = false;
+        panel.dockSide = DockSide::Right;
+        panel.dockedWidth = 560.0f;
+        panel.floatW = 760.0f;
+        panel.floatH = 620.0f;
+        return panel;
+    }();
+    bool showRelinkDialog = false;
     std::vector<ModulePanelInstanceState> modulePanels;
     ModulePanelLayoutState modulePanelLayout;
     
@@ -3474,6 +3494,36 @@ struct AppState {
         std::vector<float> listRowOrigins, listRowHitHeights;
         std::vector<std::string> listRawNames, listRenderedNames;
         std::vector<bool> listRowDirectories;
+        // Draw-time geometry of the database results table, so a QA driver can
+        // address real column headers and rows without guessing pixels.
+        struct ListColumnProbe {
+            std::string name;
+            int index = 0;
+            int displayOrder = 0;
+            bool enabled = false;
+            bool resizable = false;
+            bool hideable = false;
+            float x0 = 0, y0 = 0, x1 = 0, y1 = 0, width = 0;
+        };
+        struct ListRowProbe {
+            std::string name;
+            int playCount = 0;
+            float y0 = 0, y1 = 0;
+        };
+        std::vector<ListColumnProbe> listColumns;
+        std::vector<ListRowProbe> listRows;
+        int listColumnsFrame = -1;
+        int listRowsFrame = -1;
+        float listTableOuterX0 = 0, listTableOuterX1 = 0;
+        float listTableInnerWidth = 0, listTableOuterWidth = 0;
+        float listTableScrollX = 0, listTableScrollMaxX = 0;
+        // Text the audition-heat dot would show while the pointer rests on it,
+        // plus the cell box it belongs to.
+        std::string listHeatTooltip;
+        float listHeatCellX0 = 0, listHeatCellY0 = 0, listHeatCellX1 = 0, listHeatCellY1 = 0;
+        // One-shot horizontal scroll request used by the results-table QA
+        // driver; -1 means "nothing pending".
+        float listPendingScrollX = -1.0f;
         int waveDrawFrame=-1, waveDrawStyle=-1, spectrumDrawFrame=-1;
         int menuBarFrame = -1, workspaceTopFrame = -1;
         struct MenuBarItemProbe { std::string label; float x0, y0, x1, y1; };

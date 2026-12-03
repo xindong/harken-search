@@ -1992,6 +1992,10 @@ if(WIN32)
     aura_set_test_labels(TestMagicEQCaptureLoss core)
 endif()
 
+add_test(NAME TestDestructiveMaintenanceGuard
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_destructive_maintenance_guard.py)
+aura_set_test_labels(TestDestructiveMaintenanceGuard ui)
+
 add_test(NAME TestMagicEQUiContract
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_magic_eq_ui_contract.py)
 aura_set_test_labels(TestMagicEQUiContract core)
@@ -6770,6 +6774,27 @@ if(MSVC)
 endif()
 add_test(NAME TestScanDialogPresentation COMMAND TestScanDialogPresentation)
 aura_set_test_labels(TestScanDialogPresentation core)
+
+add_executable(TestScanFailureHistory EXCLUDE_FROM_ALL
+    tests/test_scan_failure_history.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ScanFailureHistory.cpp)
+target_include_directories(TestScanFailureHistory PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty)
+if(MSVC)
+    target_compile_options(TestScanFailureHistory PRIVATE /W3 /utf-8)
+    set_target_properties(TestScanFailureHistory PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestScanFailureHistory COMMAND TestScanFailureHistory)
+aura_set_test_labels(TestScanFailureHistory core)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME TestScanFailureHistoryContract COMMAND ${Python3_EXECUTABLE} -m pytest -q
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_scan_failure_history_contract.py)
+    aura_set_test_labels(TestScanFailureHistoryContract core)
+endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME TestScanDialogSimpleContract COMMAND ${Python3_EXECUTABLE} -m pytest -q
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_scan_dialog_simple_contract.py

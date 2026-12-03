@@ -24,17 +24,30 @@ int main() {
             std::cerr << "Unexpected audition heat color for " << test.count << " plays\n";
             return 1;
         }
+        const std::uint32_t light = harken::results::AuditionHeatRgb(test.count, true);
+        if (test.expectedRgb == 0 ? light != 0 : light == test.expectedRgb) {
+            std::cerr << "Light-background heat color must differ without changing thresholds for "
+                      << test.count << " plays\n";
+            return 1;
+        }
     }
-    const auto narrow = harken::results::LayoutAuditionHeatRail(262.0f, 1010.0f, 88.0f);
-    const auto wide = harken::results::LayoutAuditionHeatRail(211.0f, 1587.0f, 88.0f);
-    const auto browser = harken::results::LayoutAuditionHeatRail(262.0f, 1010.0f, 0.0f);
-    const auto compact = harken::results::LayoutAuditionHeatRail(10.0f, 60.0f, 88.0f);
-    if (narrow.tableWidth != 922.0f || narrow.rightX != 1272.0f ||
-        wide.tableWidth != 1499.0f || wide.rightX != 1798.0f ||
-        browser.tableWidth != 1010.0f || browser.rightX != 1272.0f ||
-        compact.tableWidth != 30.0f || compact.rightX != 70.0f) {
-        std::cerr << "Audition heat rail did not reserve the visible right edge\n";
+
+    // Column width: tuned minimum wins until the header label needs more room.
+    if (harken::results::AuditionHeatColumnWidth(72.0f, 20.0f) != 72.0f ||
+        harken::results::AuditionHeatColumnWidth(72.0f, 120.0f) != 136.0f) {
+        std::cerr << "Audition heat column width did not follow the label\n";
         return 1;
     }
-    std::cout << "Audition heat: 18 threshold and blank cases, 4 right-edge layouts passed\n";
+
+    // Dot radius: a quarter of the list text height, never wider than the cell.
+    if (harken::results::AuditionHeatDotRadius(200.0f, 13.0f) != 3.25f ||
+        harken::results::AuditionHeatDotRadius(4.0f, 13.0f) != 2.0f ||
+        harken::results::AuditionHeatDotRadius(0.0f, 13.0f) != 0.0f ||
+        harken::results::AuditionHeatDotRadius(-8.0f, -3.0f) != 0.0f) {
+        std::cerr << "Audition heat dot radius left its cell bounds\n";
+        return 1;
+    }
+
+    std::cout << "Audition heat: 18 threshold cases, 4 light-theme samples, "
+                 "2 column widths and 4 dot radii passed\n";
 }

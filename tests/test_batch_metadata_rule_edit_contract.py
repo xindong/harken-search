@@ -37,6 +37,34 @@ class BatchDialogContract(unittest.TestCase):
         self.assertIn('ImGui::Combo("##BatchEditTarget"', self.main)
         self.assertNotIn("ImGui::RadioButton(L(Batch_EditTarget", self.main)
 
+    def test_rule_queue_keyboard_stays_local_to_the_rule_pane(self) -> None:
+        start = self.main.index("static bool BatchQueueIconButton(")
+        end = self.main.index("template <typename Rule, typename DrawLabel>", start)
+        button = self.main[start:end]
+        self.assertIn("ImGuiNavMoveFlags_IsTabbing", button)
+        self.assertIn("DrawFocusRing()", button)
+        self.assertIn("ImGui::IsItemFocused()", button)
+        self.assertIn("ImGui::IsWindowFocused()", button)
+        self.assertIn("ImGuiKey_Enter", button)
+        self.assertIn("ImGuiKey_Space", button)
+
+    def test_macos_tabbing_can_leave_the_queue_rows_for_the_actions(self) -> None:
+        start = self.main.index('BeginTransientScrollbarChild("##BatchEditQueue"')
+        queue = self.main[self.main.rindex("ImGui::Text(L(Main_ActionQueueFmt)", 0, start):start + 160]
+        self.assertRegex(queue, r"#ifdef __APPLE__\s+queueChildFlags \|= ImGuiChildFlags_NavFlattened;")
+        self.assertIn("BatchEditQueueHeight(ImGui::GetFrameHeightWithSpacing())), queueChildFlags);", queue)
+
+    def test_macos_editor_identifies_the_only_column_to_change(self) -> None:
+        start = self.main.index("static void DrawBatchEditPanel(AppState& state) {")
+        panel = self.main[start:self.main.index("ValidateBatchEditPreview(state);", start)]
+        self.assertRegex(
+            panel,
+            r'#(?:ifdef __APPLE__|if defined\(__APPLE__\))\s+'
+            r'if \(state\.batchEditTarget >= 0 && state\.batchEditTarget < IM_ARRAYSIZE\(targets\)\) \{\s+'
+            r'ImGui::TextWrapped\(L\(Batch_EditScopeFmt\), targets\[state\.batchEditTarget\]\);',
+        )
+        self.assertLess(panel.index('ImGui::Combo("##BatchEditTarget"'), panel.index("Batch_EditScopeFmt"))
+
     def test_tools_and_selection_open_one_dock_panel(self) -> None:
         start = self.main.index("if (toolsMenuOpen)")
         tools = self.main[start:self.main.index("ImGui::EndMenu()", start)]
@@ -134,7 +162,7 @@ class LocaleContract(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)), "duplicate locale ids")
         required = [
             "Batch_EditTarget", "Batch_EditTargetFileName", "Batch_EditTargetTitle",
-            "Batch_EditTargetDescription", "Batch_EditTargetKeywords", "Batch_EditTargetCategory",
+            "Batch_EditTargetDescription", "Batch_EditTargetKeywords", "Batch_EditTargetCategory", "Batch_EditScopeFmt",
             "Batch_EditRules", "Batch_RuleEditApplyBtn", "Batch_RuleEditStale",
             "Batch_RuleEditAppliedFmt", "Batch_RuleEditFailedFmt",
             "Batch_RuleEditNoChanges", "Batch_RuleEditBlocked",

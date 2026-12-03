@@ -9,7 +9,9 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <mach/mach.h>
 #include <pthread/qos.h>
+#include <sys/resource.h>
 #include <thread>
 #include <unistd.h>
 
@@ -269,11 +271,27 @@ bool WideToUtf8Buffer(const wchar_t* /*value*/, char* /*buffer*/, uint32_t /*cap
 }
 
 ProcessMemoryUsageResult QueryCurrentProcessMemoryUsage() {
-    return {};
+    task_vm_info_data_t usage{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&usage), &count) !=
+            KERN_SUCCESS || count < TASK_VM_INFO_REV1_COUNT || usage.phys_footprint == 0) {
+        return {ProcessMemoryUsageStatus::QueryFailed, 0};
+    }
+    return {ProcessMemoryUsageStatus::Success, usage.phys_footprint};
 }
 
 std::optional<ProcessCpuTimeResult> QueryCurrentProcessCpuTime() {
-    return {};
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) != 0) return {};
+
+    const auto processorCount = std::thread::hardware_concurrency();
+    if (processorCount == 0) return {};
+
+    const auto ticks = [](const timeval& time) {
+        return static_cast<uint64_t>(time.tv_sec) * 10000000 +
+               static_cast<uint64_t>(time.tv_usec) * 10;
+    };
+    return ProcessCpuTimeResult{ticks(usage.ru_utime) + ticks(usage.ru_stime), processorCount};
 }
 
 void CloseNativeHandle(void* /*handle*/) {}
@@ -397,7 +415,7 @@ bool DeleteRegistryValue(
 
 void NotifyShellAssociationsChanged() {
 }
-std::uint32_t RefreshPinnedTaskbarIcons() {
+std::uint32_t RefreshPinnedTaskbarIcons(bool) {
     return 0;
 }
 RegistryStringResult QueryEffectiveFileAssociation(const std::string& extensionUtf8) {
