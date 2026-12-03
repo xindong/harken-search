@@ -24,6 +24,8 @@
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
 #include "CoverModule.h"
+#include "FileBrowser.h"
+#include "Localization.h"
 #include "PlaybackHistoryStateAdapter.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
@@ -187,8 +189,33 @@ static void ProbeTheme(const AppState& state) {
     return [self draggingUpdated:sender] == NSDragOperationCopy;
 }
 
+- (void)showFinderDropNotice:(const char*)message {
+    if (self.attachedSheet) return;
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = [NSString stringWithUTF8String:message];
+    [alert addButtonWithTitle:[NSString stringWithUTF8String:L(Close)]];
+    [alert beginSheetModalForWindow:self completionHandler:nil];
+}
+
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
     self.finderDropHover = NO;
+    if (!g_appState || ([sender draggingSourceOperationMask] & NSDragOperationCopy) == 0) return NO;
+    NSArray<NSURL*>* urls = [[sender draggingPasteboard] readObjectsForClasses:@[[NSURL class]]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    if (urls.count == 0) return NO;
+    if (g_appState->isScanning.load()) {
+        [self showFinderDropNotice:L(ScanUi_FinderDropBusy)];
+        return NO;
+    }
+    for (NSURL* url in urls) {
+        NSNumber* isDirectory = nil;
+        if ([url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil] && isDirectory.boolValue) {
+            return NO;
+        }
+        const char* extension = url.pathExtension.UTF8String;
+        if (extension && *extension && FileBrowser::isAudioFile(std::string(".") + extension)) return NO;
+    }
+    [self showFinderDropNotice:L(ScanUi_FinderDropUnsupported)];
     return NO;
 }
 
