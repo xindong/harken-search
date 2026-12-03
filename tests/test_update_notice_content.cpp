@@ -8,8 +8,62 @@ int failures = 0;
 void check(bool ok, const char* why) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", why); ++failures; }
 }
+
+const ReleaseNotesEntry* loadLegacyNotice(ReleaseNotesUiState& state, const char* document) {
+    check(ParseHarkenSearchReleaseNotes(document, state.releases), "legacy notice parses");
+    const auto* preview = SelectHarkenSearchLocalDisplayReleaseNotes(state, "1.0.47");
+    const auto history = BuildHarkenSearchReleaseNotesHistory(state, "1.0.47");
+    check(preview && !history.empty() && history.front() == preview,
+          "local preview and history show the same legacy release");
+    return preview;
+}
+
+bool displaysInEnglish(const ReleaseNotesItem& item, std::string_view title, std::string_view text) {
+    return HarkenSearchReleaseNoteText(item.title, item.titleEn, true) == title &&
+           HarkenSearchReleaseNoteText(item.text, item.textEn, true) == text;
+}
+
+void checkLegacyNotices() {
+    ReleaseNotesUiState flat;
+    const auto* flatRelease = loadLegacyNotice(flat, R"({"schema_version":2,"releases":[
+        {"version":"1.0.47","release_date":"2026-11-25","headline":"旧平铺公告","headline_en":"Legacy flat notes","items":[
+            {"category":"导入修复","text":"恢复导入队列","title_en":"Import fix","text_en":"Restored the import queue"},
+            {"category":"播放改进","text":"保留试听位置","title_en":"Playback change","text_en":"Kept the audition position"}
+        ]}]})");
+    check(flatRelease && flatRelease->items.size() == 2 &&
+          flatRelease->items[0].text == u8"恢复导入队列" && flatRelease->items[1].text == u8"保留试听位置" &&
+          displaysInEnglish(flatRelease->items[0], "Import fix", "Restored the import queue") &&
+          displaysInEnglish(flatRelease->items[1], "Playback change", "Kept the audition position"),
+          "each flat notice keeps its matching translated title and body");
+
+    ReleaseNotesUiState grouped;
+    const auto* groupedRelease = loadLegacyNotice(grouped, R"({"schema_version":2,"releases":[
+        {"version":"1.0.47","release_date":"2026-11-25","contributors":["Harken QA"],"sections":[{
+            "title":"旧版搜索","title_en":"Legacy search","items":[{"name":"",
+                "list":["后缀筛选保留","路径搜索恢复","中文原文保留"],
+                "list_en":{"路径搜索恢复":"Path search was restored","后缀筛选保留":"Suffix filters were kept"}
+            }]
+        }]}]})");
+    check(groupedRelease && groupedRelease->items.size() == 1 &&
+          groupedRelease->items[0].text == u8"• 后缀筛选保留\n• 路径搜索恢复\n• 中文原文保留" &&
+          displaysInEnglish(groupedRelease->items[0], "Legacy search",
+                            u8"• Suffix filters were kept\n• Path search was restored\n• 中文原文保留"),
+          "reordered grouped notices follow the Chinese source text, not translation order");
+
+    ReleaseNotesUiState chinese;
+    const auto* chineseRelease = loadLegacyNotice(chinese, R"({"schema_version":2,"releases":[
+        {"version":"1.0.47","release_date":"2026-11-25","headline":"无英文的旧公告","contributors":["Harken QA"],"sections":[{
+            "title":"历史分组","items":[{"name":"","list":["旧筛选可以读取"]}]
+        }],"items":[{"category":"历史平铺","text":"旧播放记录可读取"}]}]})");
+    check(chineseRelease && chineseRelease->items.size() == 2 &&
+          HarkenSearchReleaseNoteText(chineseRelease->headline, chineseRelease->headlineEn, true) == u8"无英文的旧公告" &&
+          displaysInEnglish(chineseRelease->items[0], u8"历史分组", u8"• 旧筛选可以读取") &&
+          displaysInEnglish(chineseRelease->items[1], u8"历史平铺", u8"旧播放记录可读取"),
+          "English mode shows untranslated Chinese headlines, grouped items and flat items");
+}
 }
 int main(int argc, char** argv) {
+    checkLegacyNotices();
     const std::string document = R"({"schema_version":2,"releases":[{"version":"1.0.37","release_date":"2026-10-22","headline":"New update","contributors":["Dev"],"sections":[{"title":"Changes","items":[{"name":"Dev","list":[{"title":"A title","description":"Complete details"}]}]}]}]})";
     ReleaseNotesUiState notes;
     check(ParseHarkenSearchReleaseNotes(document, notes.releases), "existing structured schema parses");
