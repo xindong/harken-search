@@ -288,12 +288,27 @@ bool IsNetworkPath(const std::string& pathUtf8) {
 PathStatus ProbePath(const std::string& pathUtf8, std::string* errorMessage) {
     if (errorMessage) errorMessage->clear();
     try {
+        const auto path = std::filesystem::u8path(pathUtf8);
         std::error_code ec;
-        const bool exists = std::filesystem::exists(std::filesystem::u8path(pathUtf8), ec);
+        const bool exists = std::filesystem::exists(path, ec);
         if (ec) {
             if (errorMessage) *errorMessage = ec.message();
             return PathStatus::Error;
         }
+#ifdef __APPLE__
+        if (!exists && path.is_absolute()) {
+            auto component = path.begin();
+            if (++component != path.end() && *component == "Volumes" &&
+                ++component != path.end() && !component->empty() &&
+                *component != "." && *component != "..") {
+                const auto volume = std::filesystem::path("/Volumes") / *component;
+                if (!std::filesystem::is_directory(volume, ec)) {
+                    if (errorMessage && ec) *errorMessage = ec.message();
+                    return PathStatus::Unreachable;
+                }
+            }
+        }
+#endif
         return exists ? PathStatus::Present : PathStatus::Missing;
     } catch (const std::exception& error) {
         if (errorMessage) *errorMessage = error.what();
