@@ -12119,8 +12119,15 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
             state.scanRemovedCount = removed;
             state.scanPhase.store(AppState::ScanPhase::Idle);
             state.scanFinishedAtMs.store(AppState::nowSteadyMs(), std::memory_order_release);
+#ifdef __APPLE__
+            if (removed > 0) {
+                state.macMissingRecordsRefreshGeneration.store(scanGeneration, std::memory_order_release);
+            }
+#endif
             state.isScanning = false;
+#ifndef __APPLE__
             state.needsDatabaseRefresh = true;
+#endif
             if (!hadException)
                 if (removed > 0) state.setScanFileKeyStr(LStr::SCAN_CleanupDoneFmt, std::to_string(removed));
                 else state.setScanFileKey(LStr::SCAN_CleanupNone);
@@ -32985,6 +32992,16 @@ static std::string RenderUndoMenuLabel(LStr emptyLabel, LStr actionFormat, std::
 }
 
 void RenderUI(AppState& state) {
+#ifdef __APPLE__
+    if (!state.isScanning.load(std::memory_order_acquire)) {
+        const auto cleanupGeneration =
+            state.macMissingRecordsRefreshGeneration.exchange(0, std::memory_order_acq_rel);
+        if (cleanupGeneration != 0 && state.isScanTaskCurrent(cleanupGeneration) &&
+            !state.dbSwitchInProgress && state.database.isOpen()) {
+            RefreshSearchResults(state, true);
+        }
+    }
+#endif
     PumpExternalAiWriteBridge(state);
     // 批量改元数据是后台会话：每帧开头取一次结果，回填必须发生在界面线程。
     state.PumpMetadataBatch();
