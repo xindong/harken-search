@@ -24,6 +24,7 @@
 
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
+#include "CoverModule.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
 #include "UIRenderer.h"
@@ -144,7 +145,7 @@ static void ProbeTheme(const AppState& state) {
 }
 
 - (BOOL)acceptsFirstResponder {
-    return YES;
+    return NO;
 }
 
 - (BOOL)isOpaque {
@@ -301,6 +302,9 @@ static void ProbeTheme(const AppState& state) {
             RefreshSearchResults(state, true);
         }
         PumpDatabaseSwitchIfPending(state);
+        if (state.dbSwitchSettleFramesRemaining > 0) {
+            --state.dbSwitchSettleFramesRemaining;
+        }
 
         const double watcherNow = ImGui::GetTime();
         if (!state.dbSwitchInProgress && !state.isScanning.load() &&
@@ -366,6 +370,7 @@ static void ProbeTheme(const AppState& state) {
         WaitForDatabaseSwitchThread();
         aura::GlobalBackfillWorkerPool().stop();
         _appState->database.stopFileSystemWatcher();
+        CoverModule::ShutdownCoverWallPrecache();
     }
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();
