@@ -14566,8 +14566,12 @@ static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLab
 
     ImGui::Separator();
     ImGui::Text(L(Main_ActionQueueFmt), count);
+    ImGuiChildFlags queueChildFlags = ImGuiChildFlags_Borders;
+#ifdef __APPLE__
+    queueChildFlags |= ImGuiChildFlags_NavFlattened;
+#endif
     BeginTransientScrollbarChild("##BatchEditQueue",
-        ImVec2(0.0f, BatchEditQueueHeight(ImGui::GetFrameHeightWithSpacing())), true);
+        ImVec2(0.0f, BatchEditQueueHeight(ImGui::GetFrameHeightWithSpacing())), queueChildFlags);
     bool changed = false;
     for (int index = 0; index < count; ++index) {
         ImGui::PushID(index);

@@ -44,6 +44,17 @@ class MacosHostThemeContract(unittest.TestCase):
         self.assertIn("harken::theme_schedule::Initialize(g_appSettingsPathUtf8);", text)
         self.assertIn("ApplyThemeForSettings(*_appState, 1.0f);", text)
 
+    def test_host_applies_interface_scale_before_the_next_frame(self):
+        text = MACOS_HOST.read_text(encoding="utf-8")
+        update = text.split("static void UpdateThemeForFrame(AppState& state) {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("ResolveInterfaceScalePercent(state.settings.uiScalePercent)", update)
+        self.assertIn("interfacePercent == lastInterfacePercent", update)
+        self.assertIn("SetInterfaceScalePercent(interfacePercent)", update)
+        self.assertIn("ApplyThemeForSettings(state, interfaceScale)", update)
+        self.assertIn("FontScaleMain = interfaceScale", update)
+        frame = text.split("- (void)renderFrame {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(frame.index("UpdateThemeForFrame(*g_appState)"), frame.index("ImGui::NewFrame()"))
+
     def test_host_baseline_matches_windows_startup(self):
         # StyleColorsDark() may only seed ImGui's unset colour slots, exactly as
         # the Windows host does; the product scheme must be applied right after.

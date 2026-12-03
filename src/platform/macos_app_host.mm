@@ -31,6 +31,7 @@
 #include "platform/harken_user_data_layout.h"
 #include "platform/shim_window.h"
 #include "platform/system.h"
+#include "ui/UiScale.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -72,19 +73,24 @@ static void ProbeInput(const ImGuiIO& io) {
 static void UpdateThemeForFrame(AppState& state) {
     harken::theme_schedule::Tick(state);
     static int lastTheme = -9999;
+    static int lastInterfacePercent = -1;
     static bool lastUseCustomColors = false;
     static bool lastShowThemeEditor = false;
     const int themeNow = static_cast<int>(state.settings.theme);
     const bool useCustomNow = state.settings.useCustomColors;
     const bool editorNow = state.showThemeEditor;
+    const int interfacePercent = aura::ui::dpi::ResolveInterfaceScalePercent(state.settings.uiScalePercent);
     if (themeNow == lastTheme && useCustomNow == lastUseCustomColors &&
-        editorNow == lastShowThemeEditor && !ThemeColors::hasPendingUiChromeResync()) {
+        editorNow == lastShowThemeEditor && interfacePercent == lastInterfacePercent &&
+        !ThemeColors::hasPendingUiChromeResync()) {
         return;
     }
-    // Scale 1.0: the host builds fonts at their pixel sizes (kChromeFontPx ==
-    // kTypographyBasePx), which is the Windows 100% baseline.
-    ApplyThemeForSettings(state, 1.0f);
+    const float interfaceScale = aura::ui::dpi::InterfaceScaleFactor(interfacePercent);
+    aura::ui::dpi::SetInterfaceScalePercent(interfacePercent);
+    ApplyThemeForSettings(state, interfaceScale);
+    ImGui::GetStyle().FontScaleMain = interfaceScale;
     lastTheme = themeNow;
+    lastInterfacePercent = interfacePercent;
     lastUseCustomColors = useCustomNow;
     lastShowThemeEditor = editorNow;
 }
