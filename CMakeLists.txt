@@ -1794,6 +1794,7 @@ if(WIN32)
     )
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
+    target_compile_definitions(HarkenSearch PRIVATE IMGUI_USE_WCHAR32)
     add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
         tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
         src/platform/system_macos.mm
@@ -1822,6 +1823,7 @@ elseif(APPLE)
     )
     target_include_directories(TestPlatformMacUiFonts PRIVATE src ${IMGUI_DIR})
     target_compile_features(TestPlatformMacUiFonts PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacUiFonts PRIVATE IMGUI_USE_WCHAR32)
     target_link_libraries(TestPlatformMacUiFonts PRIVATE "-framework Foundation")
     add_test(NAME TestPlatformMacUiFonts COMMAND TestPlatformMacUiFonts)
     set_tests_properties(TestPlatformMacUiFonts PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
