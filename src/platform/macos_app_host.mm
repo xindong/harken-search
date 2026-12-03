@@ -5,8 +5,7 @@
 // and each frame it calls the product UI that the Windows build calls:
 // RenderUI(AppState&) from src/main.cpp.
 //
-// It draws nothing of its own. Any interface change belongs in main.cpp, which
-// both platforms share.
+// The startup screen is hosted here; the application UI stays in main.cpp.
 
 #ifdef __APPLE__
 
@@ -24,20 +23,26 @@
 
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
+#include "CoverCachedKeyItemBuilder.h"
+#include "Localization.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
 #include "UIRenderer.h"
 #include "Utils.h"
 #include "WindowsMain.h"
 #include "platform/harken_user_data_layout.h"
+#include "macos_startup_progress.h"
 #include "platform/shim_window.h"
 #include "platform/system.h"
 #include "ui/UiScale.h"
 
+#include <algorithm>
+#include <cfloat>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <vector>
 
 // Defined in src/main.cpp: the resolved settings and ImGui layout files the
 // product reads and writes. The Windows host sets them in WinMain.
@@ -153,8 +158,77 @@ static void ProbeTheme(const AppState& state) {
 
 @end
 
+using Platform::MacOS::StartupProgress;
+using StartupPhase = StartupProgress::Phase;
+
+static LStr StartupPhaseText(StartupPhase phase, bool hasCovers) {
+    switch (phase) {
+        case StartupPhase::OpenDatabase: return LStr::Splash_StageMountIntegrity;
+        case StartupPhase::WaitForDatabase: return LStr::Splash_StageWaitDb;
+        case StartupPhase::PrepareLibrary: return LStr::Splash_StagePrepLib;
+        case StartupPhase::StartSearch: return LStr::Splash_StageBgWorkers;
+        case StartupPhase::WaitForResults: return LStr::Splash_StagePrepLib;
+        case StartupPhase::PrepareCovers: return LStr::Splash_StageCoverWarm;
+        case StartupPhase::WarmCovers:
+            return hasCovers ? LStr::Splash_WarmFirstCover : LStr::Splash_PrepareCoverList;
+        default: return LStr::Splash_StageAlmostReady;
+    }
+}
+
+static void RenderStartupProgress(const StartupProgress& progress, bool hasCovers) {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(viewport->Size.x - 32.0f, 420.0f);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float height = style.WindowPadding.y * 2.0f + ImGui::GetTextLineHeight() +
+                         style.ItemSpacing.y + ImGui::GetFrameHeight();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height));
+    ImGui::Begin("##MacStartupProgress", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::TextUnformatted(GetLocalizedString(StartupPhaseText(progress.phase(), hasCovers)));
+    char label[32];
+    std::snprintf(label, sizeof(label), "%d/%d", progress.completed(), StartupProgress::total);
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ThemeColors::current().toolbarAccent);
+    ImGui::ProgressBar(static_cast<float>(progress.completed()) / StartupProgress::total,
+                       ImVec2(-FLT_MIN, 0.0f), label);
+    ImGui::PopStyleColor();
+    ImGui::End();
+}
+
+static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& state) {
+    constexpr size_t coverLimit = 12;
+    std::vector<CoverModule::CoverItem> covers;
+    for (const auto& facet : state.currentCoverFacets) {
+        CoverModule::CoverItem cover;
+        cover.key = facet.key;
+        cover.kind = facet.isEmbedded ? CoverModule::CoverKind::EmbeddedCover
+                                      : CoverModule::CoverKind::FolderCover;
+        if (facet.isEmbedded)
+            cover.filePathUtf8 = facet.path;
+        else
+            cover.folderPathUtf8 = facet.path;
+        cover.folderCoverSrcPathUtf8 = facet.sourcePath;
+        if (!aura::cover_wall::IsRealCoverWallItemCandidate(cover)) continue;
+        covers.push_back(std::move(cover));
+        if (covers.size() == coverLimit) break;
+    }
+    if (covers.empty()) {
+        const auto count = std::min(state.searchResults.size(), size_t{128});
+        aura::cover_wall::BuildCoverWallItemsFromCachedKeys(
+            std::vector<AudioRecord>(state.searchResults.begin(), state.searchResults.begin() + count),
+            covers);
+        if (covers.size() > coverLimit) covers.resize(coverLimit);
+    }
+    return covers;
+}
+
 @interface HarkenAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate> {
     std::unique_ptr<AppState> _appState;
+    StartupProgress _startup;
+    StartupProgress::Clock::time_point _startupDeadline;
+    std::vector<CoverModule::CoverItem> _startupCovers;
+    int _reportedStartupPhase;
 }
 @property (nonatomic, strong) NSWindow* window;
 @property (nonatomic, strong) HarkenAppOpenGLView* glView;
@@ -257,16 +331,8 @@ static void ProbeTheme(const AppState& state) {
     // last used, through the product's own database switch path.
     if (!_appState->currentDbPathUtf8.empty() &&
         PathExistsUtf8(_appState->currentDbPathUtf8)) {
-        AppendDiagLogF(L"STARTUP: reopening library %hs", _appState->currentDbPathUtf8.c_str());
-        const bool switched = BeginSwitchDatabase(*_appState, _appState->currentDbPathUtf8);
-        if (std::getenv("HARKEN_UI_INPUT_PROBE")) {
-            std::fprintf(stderr,
-                         "[probe] startup db='%s' switch=%d open=%d count=%d\n",
-                         _appState->currentDbPathUtf8.c_str(), switched ? 1 : 0,
-                         _appState->database.isOpen() ? 1 : 0,
-                         _appState->database.isOpen() ? _appState->database.getFileCount() : -1);
-            std::fflush(stderr);
-        }
+        _startup.start();
+        _reportedStartupPhase = -1;
     }
 
     Platform::Shim::RegisterMainWindow((__bridge void*)self.window);
@@ -281,8 +347,90 @@ static void ProbeTheme(const AppState& state) {
                                                       repeats:YES];
 }
 
+- (void)advanceStartupAfterPresent {
+    AppState& state = *_appState;
+    const auto now = StartupProgress::Clock::now();
+    const bool probe = std::getenv("HARKEN_STARTUP_PROGRESS_PROBE") != nullptr;
+    if (probe && _reportedStartupPhase != _startup.completed()) {
+        _reportedStartupPhase = _startup.completed();
+        std::fprintf(stderr, "[startup] presented %d/%d frame=%d covers=%zu\n",
+                     _reportedStartupPhase, StartupProgress::total,
+                     ImGui::GetFrameCount(), _startupCovers.size());
+        std::fflush(stderr);
+    }
+    switch (_startup.phase()) {
+        case StartupPhase::OpenDatabase:
+            _startup.presented(now);
+            AppendDiagLogF(L"STARTUP: reopening library %hs", state.currentDbPathUtf8.c_str());
+            if (BeginSwitchDatabase(state, state.currentDbPathUtf8))
+                _startup.advance();
+            else
+                _startup.cancel();
+            break;
+        case StartupPhase::WaitForDatabase:
+            PumpDatabaseSwitchIfPending(state);
+            if (!state.dbSwitchInProgress) {
+                if (state.dbSwitchJustCompleted && state.database.isOpen())
+                    _startup.advance();
+                else
+                    _startup.cancel();
+            }
+            break;
+        case StartupPhase::PrepareLibrary:
+            _startup.advance();
+            break;
+        case StartupPhase::StartSearch:
+            if (state.dbSwitchNeedsRefresh) {
+                state.dbSwitchNeedsRefresh = false;
+                RefreshSearchResults(state, true);
+            }
+            _startupDeadline = StartupProgress::Clock::now() + std::chrono::milliseconds(2800);
+            _startup.advance();
+            break;
+        case StartupPhase::WaitForResults:
+            (void)PumpOneAsyncSearchResult(state);
+            if ((!state.pendingSearchRequestId && !state.pendingFacetRequestId &&
+                 !state.asyncSearchInProgress) || now >= _startupDeadline)
+                _startup.advance();
+            break;
+        case StartupPhase::PrepareCovers:
+            _startupCovers = CollectStartupCovers(state);
+            _startupDeadline = StartupProgress::Clock::now() + std::chrono::milliseconds(2800);
+            _startup.advance();
+            break;
+        case StartupPhase::WarmCovers: {
+            CoverModule::PumpCoverTextureUploads(8, 3000);
+            size_t loaded = 0;
+            size_t failed = 0;
+            for (const auto& cover : _startupCovers) {
+                CoverModule::TextureHandle texture;
+                if (CoverModule::GetCoverTextureByKey(cover, texture) && texture.textureId)
+                    ++loaded;
+                else if (CoverModule::IsCoverKeyFailed(cover))
+                    ++failed;
+            }
+            const bool timedOut = now >= _startupDeadline;
+            if (_startup.finishWarmup(loaded + failed == _startupCovers.size(), timedOut)) {
+                if (probe) {
+                    std::fprintf(stderr, "[startup] covers total=%zu loaded=%zu failed=%zu timed_out=%d\n",
+                                 _startupCovers.size(), loaded, failed, timedOut ? 1 : 0);
+                    std::fflush(stderr);
+                }
+                _startupCovers.clear();
+            }
+            break;
+        }
+        case StartupPhase::Ready:
+            _startup.presented(now);
+            break;
+        case StartupPhase::Inactive:
+            break;
+    }
+}
+
 - (void)renderFrame {
     if (self.shouldClose) return;
+    if (!_startup.canRender(StartupProgress::Clock::now())) return;
     [[self.glView openGLContext] makeCurrentContext];
 
     if (g_appState) UpdateThemeForFrame(*g_appState);
@@ -294,7 +442,9 @@ static void ProbeTheme(const AppState& state) {
 
     if (std::getenv("HARKEN_UI_INPUT_PROBE")) ProbeInput(ImGui::GetIO());
 
-    if (_appState) {
+    if (_startup.active()) {
+        RenderStartupProgress(_startup, !_startupCovers.empty());
+    } else if (_appState) {
         AppState& state = *_appState;
         if (state.dbSwitchNeedsRefresh) {
             state.dbSwitchNeedsRefresh = false;
@@ -317,6 +467,9 @@ static void ProbeTheme(const AppState& state) {
             state.audioEngine.playIfLoadReady();
         }
 
+        if (state.dbSwitchSettleFramesRemaining > 0) {
+            --state.dbSwitchSettleFramesRemaining;
+        }
         RenderUI(state);
     }
 
@@ -331,6 +484,7 @@ static void ProbeTheme(const AppState& state) {
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     [[self.glView openGLContext] flushBuffer];
+    if (_startup.active()) [self advanceStartupAfterPresent];
 }
 
 // ImGui's macOS backend receives typed characters through the text-input
@@ -361,12 +515,16 @@ static void ProbeTheme(const AppState& state) {
     Platform::Shim::RegisterMainWindow(nullptr);
     [self.renderTimer invalidate];
     self.renderTimer = nil;
-    [[self.glView openGLContext] makeCurrentContext];
+    WaitForDatabaseSwitchThread();
     if (_appState) {
-        WaitForDatabaseSwitchThread();
+        _appState->waveformWorker.stop();
+        _appState->searchWorker.stop();
         aura::GlobalBackfillWorkerPool().stop();
         _appState->database.stopFileSystemWatcher();
     }
+    [[self.glView openGLContext] makeCurrentContext];
+    CoverModule::ShutdownCoverWallPrecache();
+    CoverModule::ClearAllCoverCaches();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();
     ImGui::DestroyContext();

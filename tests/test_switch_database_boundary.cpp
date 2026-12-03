@@ -2,6 +2,8 @@
 #include <fstream>
 #include <string>
 
+#include "platform/macos_startup_progress.h"
+
 static int g_pass = 0;
 static int g_fail = 0;
 
@@ -61,10 +63,30 @@ int main() {
 #ifdef AURA_SOURCE_DIR
     const char* mainCpp = AURA_SOURCE_DIR "/src/main.cpp";
     const char* audioEngineCpp = AURA_SOURCE_DIR "/src/AudioEngine.cpp";
+    const char* macHost = AURA_SOURCE_DIR "/src/platform/macos_app_host.mm";
 #else
     const char* mainCpp = "src/main.cpp";
     const char* audioEngineCpp = "src/AudioEngine.cpp";
+    const char* macHost = "src/platform/macos_app_host.mm";
 #endif
+
+    const std::string macHostSource = readTextFile(macHost);
+    const std::string macFrame = extractFunctionBody(macHostSource, "- (void)renderFrame {");
+    check(occursBefore(macFrame, "ImGui::NewFrame();", "PumpDatabaseSwitchIfPending(") &&
+          occursBefore(macFrame, "PumpDatabaseSwitchIfPending(", "RenderUI("),
+          "SEMANTIC: Mac applies database completion inside the frame before rendering");
+    check(occursBefore(macFrame, "if (state.dbSwitchNeedsRefresh)", "state.dbSwitchNeedsRefresh = false;") &&
+          occursBefore(macFrame, "state.dbSwitchNeedsRefresh = false;", "RefreshSearchResults(state, true);") &&
+          occursBefore(macFrame, "RefreshSearchResults(state, true);", "PumpDatabaseSwitchIfPending("),
+          "SEMANTIC: Mac refreshes the first results on the following frame");
+    check(occursBefore(macFrame, "state.dbSwitchSettleFramesRemaining > 0",
+                      "--state.dbSwitchSettleFramesRemaining;"),
+          "SEMANTIC: Mac exits the post-switch settling interval");
+    const std::string macShutdown =
+        extractFunctionBody(macHostSource, "- (void)applicationWillTerminate:");
+    check(occursBefore(macShutdown, "WaitForDatabaseSwitchThread();", "GlobalBackfillWorkerPool().stop();") &&
+          occursBefore(macShutdown, "GlobalBackfillWorkerPool().stop();", "_appState.reset();"),
+          "SEMANTIC: Mac stops database work before releasing AppState");
 
     const std::string mainSource = readTextFile(mainCpp);
     check(!mainSource.empty(), "main.cpp source is readable");
@@ -176,6 +198,45 @@ int main() {
         check(discardBody.find("m_seekToken.fetch_add(1") != std::string::npos,
               "SEMANTIC: DB-boundary audio discard invalidates stale seek completions");
     }
+
+    check(occursBefore(macShutdown, "CoverModule::ShutdownCoverWallPrecache();",
+                       "ImGui_ImplOpenGL3_Shutdown();"),
+          "Mac host joins cover warmup workers before destroying the render backend");
+
+    using Platform::MacOS::StartupProgress;
+    using Phase = StartupProgress::Phase;
+    using namespace std::chrono_literals;
+    StartupProgress startup;
+    const auto now = StartupProgress::Clock::time_point{};
+    check(!startup.active(), "No restored library means no startup progress");
+    startup.start();
+    check(startup.phase() == Phase::OpenDatabase && startup.completed() == 0,
+          "Restoring a library starts at zero");
+    startup.presented(now);
+    for (int expected = 1; expected <= 6; ++expected) {
+        startup.advance();
+        check(startup.completed() == expected, "Startup progress advances exactly one step");
+    }
+    check(!startup.canRender(now + 50ms), "A fast open does not erase the visible 0/7 frame");
+    check(startup.canRender(now + 150ms), "Startup rendering resumes after the opening frame hold");
+    startup.advance();
+    check(startup.phase() == Phase::WarmCovers, "Ordinary progress cannot publish completion");
+    check(!startup.finishWarmup(false, false), "Pending covers keep the progress at 6/7");
+    check(startup.finishWarmup(true, false), "Settled covers allow the final phase");
+    check(startup.completed() == 7, "The cover gate releases exactly 7/7");
+    check(!startup.finishWarmup(true, false), "Completion cannot be published twice");
+    startup.presented(now + 300ms);
+    check(!startup.canRender(now + 400ms), "Keep the final frame visible without repainting it");
+    check(startup.canRender(now + 550ms), "Resume rendering after the final frame hold");
+    check(!startup.active(), "Resume in the main UI, not a second 7/7 frame");
+
+    startup.start();
+    startup.cancel();
+    check(!startup.active(), "An unsuccessful reopen returns to the normal error UI");
+    check(!startup.finishWarmup(true, true), "An aborted startup cannot publish completion");
+    startup.start();
+    for (int expected = 1; expected <= 6; ++expected) startup.advance();
+    check(startup.finishWarmup(false, true), "The cover deadline cannot strand startup");
 
     std::printf("\n=== Summary: %d pass, %d fail ===\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
