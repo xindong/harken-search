@@ -84,7 +84,7 @@ class AuditionHeatContract(unittest.TestCase):
             main,
             r"// Audition heat is appended last so every older physical column\n"
             r"\s+// keeps its index in saved layouts\.[\s\S]{0,400}"
-            r"ImGui::TableSetupColumn\(L\(Col_AuditionHeat\), ImGuiTableColumnFlags_WidthFixed,\s*\n"
+            r"ImGui::TableSetupColumn\(L\(Col_AuditionHeat\), harken::results::kAuditionHeatColumnFlags,\s*\n"
             r"\s+auditionHeatWidth, 0\);",
         )
         # It is drawn as a normal cell addressed by column index, not by painting a
