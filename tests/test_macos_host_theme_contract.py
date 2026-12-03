@@ -64,5 +64,22 @@ class MacosHostThemeContract(unittest.TestCase):
         self.assertIn("ApplyThemeForSettings(state, scale);", text)
 
 
+class MacosHostFinderDragContract(unittest.TestCase):
+    def test_window_registers_file_urls_and_draws_hover_feedback(self):
+        text = MACOS_HOST.read_text(encoding="utf-8")
+        self.assertIn("registerForDraggedTypes:@[NSPasteboardTypeFileURL]", text)
+        self.assertIn("NSDragOperationCopy", text)
+        self.assertIn("if (self.window.finderDropHover)", text)
+        self.assertIn("ImGuiCol_DragDropTarget", text)
+        self.assertIn("NSEventTrackingRunLoopMode", text)
+
+    def test_leaving_or_releasing_does_not_leave_feedback_or_import(self):
+        text = MACOS_HOST.read_text(encoding="utf-8")
+        for method in ("draggingExited", "draggingEnded", "performDragOperation"):
+            with self.subTest(method=method):
+                self.assertRegex(text, method + r":[^\n]*\n\s+self\.finderDropHover = NO;")
+        self.assertRegex(text, r"performDragOperation:[^\n]*\n\s+self\.finderDropHover = NO;\n\s+return NO;")
+
+
 if __name__ == "__main__":
     unittest.main()
