@@ -1076,6 +1076,17 @@ static const char* kRecordColumnsAf =
     "af.musical_key_camelot, af.key_confidence, af.key_source, af.bpm_confidence, af.bpm_source, "
     "af.mood_valence, af.mood_arousal, af.mood_source";
 
+static const char* SearchRecordColumns(bool hasHarkenMeta) {
+    if (hasHarkenMeta) return kRecordColumnsAf;
+    static const std::string legacyColumns = [] {
+        constexpr std::string_view column = "af.harken_meta";
+        std::string columns = kRecordColumnsAf;
+        columns.replace(columns.find(column), column.size(), "NULL");
+        return columns;
+    }();
+    return legacyColumns.c_str();
+}
+
 // Forward declaration (used by schema helpers below)
 static std::string safeGetText(sqlite3_stmt* stmt, int col);
 static std::string MakeFolderPathUpperBound(const std::string& folderPath);
@@ -1838,6 +1849,15 @@ bool Database::open(const std::string& dbPath, bool isPrimary) {
     if (result != SQLITE_OK) {
         return cleanupOnFail(m_db ? sqlite3_errmsg(m_db) : "Failed to open database");
     }
+
+#ifdef __APPLE__
+    if (isPrimary && isExistingFile && sqlite3_db_readonly(m_db, "main") == 1) {
+        sqlite3_close(m_db);
+        m_db = nullptr;
+        m_isPrimaryConnection = false;
+        return openReadOnly(dbPath);
+    }
+#endif
 
     // Register search-normalization functions on this connection.
     RegisterHarkenSearchSqliteFunctions(m_db);
@@ -2795,6 +2815,7 @@ bool Database::openReadOnly(const std::string& dbPath) {
 
     const auto audioColumns = getTableColumns(m_db, "audio_files");
     m_hasId3TextTags = std::find(audioColumns.begin(), audioColumns.end(), "id3_text_tags") != audioColumns.end();
+    m_hasHarkenMeta = std::find(audioColumns.begin(), audioColumns.end(), "harken_meta") != audioColumns.end();
     ensureSearchSuggestionVocabulary(m_db, nullptr);
 
     // Read-only connections must not create missing sidecars beside the source DB.
@@ -3140,7 +3161,7 @@ bool Database::createTables() {
     // System / User
     ensureColumn(m_db, "audio_files", "track_colour", "TEXT");
     // Harken-owned AI classification JSON; preserved across rescans.
-    ensureColumn(m_db, "audio_files", "harken_meta", "TEXT DEFAULT ''");
+    m_hasHarkenMeta = ensureColumn(m_db, "audio_files", "harken_meta", "TEXT DEFAULT ''");
 
     // Audio similarity features (F-028)
     ensureColumn(m_db, "audio_files", "audio_features", "BLOB");
@@ -6863,7 +6884,8 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
                 "IFNULL(af.artist,'') || ' ' || IFNULL(af.album,'') || ' ' || "
                 "IFNULL(af.category,'') || ' ' || IFNULL(af.description,'') || ' ' || "
                 "IFNULL(af.keywords,'')" + optionalMetaSearch +
-                HarkenMetaSearchSql("af.harken_meta") + ") LIKE ? ESCAPE '\\'";
+                (m_hasHarkenMeta ? HarkenMetaSearchSql("af.harken_meta") : std::string{}) +
+                ") LIKE ? ESCAPE '\\'";
             bq.bindValues.push_back(pattern);
             bq.whereClause += ")";
         }
@@ -7593,7 +7615,7 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         // and sorting a million candidates in a temp B-tree.
         fromClauseForSearch = "FROM audio_files af INDEXED BY idx_files_name_natural";
     }
-    const std::string searchColumns = std::string(kRecordColumnsAf) +
+    const std::string searchColumns = std::string(SearchRecordColumns(m_hasHarkenMeta)) +
         (m_hasId3TextTags ? ", af.id3_text_tags" : "");
     if (bq.canUseFtsSnippet) {
         sql =

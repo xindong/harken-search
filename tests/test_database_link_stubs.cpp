@@ -184,7 +184,7 @@ std::string CanonicalCoverKey(std::string_view rawKey)
     return std::string();
 }
 
-std::uint64_t ComputePerceptualHash(const unsigned char* data, std::uint64_t size)
+std::uint64_t ComputePerceptualHash(const unsigned char* data, std::size_t size)
 {
     if (!data || size == 0) return 0;
     std::uint64_t h = 1469598103934665603ull;

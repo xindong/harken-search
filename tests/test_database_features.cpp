@@ -5144,6 +5144,76 @@ static int testRelinkSearchReportsStatusReasonAndProgress() {
     return passed ? 0 : 1;
 }
 
+#ifdef __APPLE__
+static int testReadOnlyLegacySearchSuggestions() {
+    const auto root = fs::temp_directory_path() /
+        ("harken-readonly-suggestions-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto path = root / "archive" / "legacy.db";
+    fs::create_directories(path.parent_path());
+    const auto pathUtf8 = PathToUtf8(path);
+    Database writer;
+    if (!writer.open(pathUtf8, true)) {
+        std::cerr << "Fixture open: " << writer.getLastError() << '\n';
+        return 1;
+    }
+    const int seeded = sqlite3_exec(writer.db(),
+        "INSERT INTO audio_files(file_path, file_name, title, search_data) "
+        "VALUES('/fixture.wav', 'fixture.wav', 'orchidtitle', 'orchidtitle');"
+        "ALTER TABLE audio_files DROP COLUMN harken_meta;",
+        nullptr, nullptr, nullptr);
+    if (seeded != SQLITE_OK) {
+        std::cerr << "Fixture schema: " << sqlite3_errmsg(writer.db()) << '\n';
+        return 1;
+    }
+    writer.close();
+    sqlite3* legacy = nullptr;
+    const int opened = sqlite3_open(pathUtf8.c_str(), &legacy);
+    const int journal = opened == SQLITE_OK ? sqlite3_exec(legacy,
+        "PRAGMA journal_mode=DELETE;",
+        nullptr, nullptr, nullptr) : opened;
+    if (legacy) sqlite3_close(legacy);
+    if (journal != SQLITE_OK) {
+        std::cerr << "Fixture journal: " << sqlite3_errstr(journal) << '\n';
+        return 1;
+    }
+    const auto copyPath = root / "legacy.db";
+    fs::copy_file(path, copyPath);
+    fs::permissions(copyPath, fs::perms::owner_read);
+    const auto copyPathUtf8 = PathToUtf8(copyPath);
+    Database reader;
+    if (!reader.open(copyPathUtf8, true)) {
+        std::cerr << "Read-only library open: " << reader.getLastError() << '\n';
+        return 1;
+    }
+    const int readOnly = sqlite3_db_readonly(reader.db(), "main");
+    const auto suggestions = reader.getSearchSuggestions("orch", 8, 254);
+    SearchFilter filter;
+    filter.keyword = "orchidtitle ";
+    const auto records = reader.searchFiles(filter, 25);
+    for (const auto& entry : fs::directory_iterator(root)) {
+        if (entry.path() != copyPath && entry.path() != path.parent_path()) {
+            std::cerr << "Read-only open created " << entry.path() << '\n';
+            return 1;
+        }
+    }
+    std::cout << "Read-only=" << readOnly << ", suggestions=" << suggestions.size()
+              << ", selected rows=" << records.size()
+              << ", database message=" << reader.getLastError() << '\n';
+    const auto readBytes = [](const fs::path& file) {
+        std::ifstream stream(file, std::ios::binary);
+        std::ostringstream bytes;
+        bytes << stream.rdbuf();
+        return bytes.str();
+    };
+    const bool bytesMatch = readBytes(copyPath) == readBytes(path);
+    reader.close();
+    fs::remove_all(root);
+    return readOnly == 1 && suggestions == std::vector<std::string>{"orchidtitle"} &&
+        records.size() == 1 && records.front().fileName == "fixture.wav" && bytesMatch ? 0 : 1;
+}
+#endif
+
 int testReadOnlyOpenDoesNotCreateLegacySidecars() {
     const fs::path root = fs::temp_directory_path() /
         ("harken-readonly-sidecars-" +
@@ -6034,6 +6104,10 @@ int testLegacyWaveformMigrationFillsPartialSidecarRow() {
 int testConcurrentFtsTriggerRefresh();
 
 int main(int argc, char* argv[]) {
+#ifdef __APPLE__
+    if (argc == 2 && std::string(argv[1]) == "--readonly-legacy-suggestions")
+        return testReadOnlyLegacySearchSuggestions();
+#endif
     if (argc == 2 && std::string(argv[1]) == "--watcher-search-count")
         return testSearchWorkerRecountsAfterWatcherRevision() == 0 ? 0 : 1;
     if (argc == 2 && std::string(argv[1]) == "--fts-trigger-concurrency")

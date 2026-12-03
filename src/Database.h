@@ -1784,6 +1784,7 @@ public:
     std::string m_lastError;
     std::string m_mainDbPath;  // 主数据库路径（meta.db）
     bool m_hasId3TextTags = false;
+    bool m_hasHarkenMeta = false;
     bool m_isPrimaryConnection = false;  // true only for the single app-owned DB connection
     // True only for databases created fresh under the adaptive mini-waveform regime
     // (app_meta 'mini_waveform_density' == "adaptive"). Legacy DBs stay on the fixed
