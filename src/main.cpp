@@ -14933,6 +14933,11 @@ static void DrawBatchEditPanel(AppState& state) {
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::Text(L(Dlg_SelectedNFiles), static_cast<int>(selectedCount));
+#ifdef __APPLE__
+    if (state.batchEditTarget >= 0 && state.batchEditTarget < IM_ARRAYSIZE(targets)) {
+        ImGui::TextWrapped(L(Batch_EditScopeFmt), targets[state.batchEditTarget]);
+    }
+#endif
     ImGui::Separator();
 
     ValidateBatchEditPreview(state);

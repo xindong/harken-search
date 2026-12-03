@@ -15472,6 +15472,7 @@
     {"id":"Batch_RuleEditSeparator","type":"ui","zh":"分隔符","en":"Separator","ja":"区切り文字"},
     {"id":"Batch_RuleModeSetFixed","type":"ui","zh":"设为固定值","en":"Set fixed value","ja":"固定値に設定"},
     {"id":"Batch_RuleModeAppendBefore","type":"ui","zh":"追加到前面","en":"Append before","ja":"前に追加"},
-    {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"}
+    {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"},
+    {"id":"Batch_EditScopeFmt","type":"ui","zh":"本次只修改「%s」列。","en":"This edit changes only the %s column.","ja":"今回変更するのは「%s」列のみです。"}
   ]
 }

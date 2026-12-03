@@ -2524,6 +2524,13 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     aura_set_test_labels(TestMacosHostThemeContract core)
+    if(APPLE)
+        add_test(
+            NAME TestMacosBatchEditContract
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_batch_metadata_rule_edit_contract.py"
+        )
+        aura_set_test_labels(TestMacosBatchEditContract core)
+    endif()
     add_test(
         NAME TestMacosHostLibraryWatcherContract
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_library_watcher_contract -v
