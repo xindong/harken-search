@@ -1257,6 +1257,50 @@ int g_sidebarPickerInitialFrame = -1;
 
 // SECTION 2 - Keybindings and Shortcuts
 
+static constexpr KeyBinding kOpenDatabaseBinding{ImGuiKey_O, true, false, false};
+static constexpr KeyBinding kNewDatabaseBinding{ImGuiKey_N, true, false, false};
+static constexpr KeyBinding kOpenFolderBinding{ImGuiKey_O, true, true, false};
+static int recordingShortcutIndex = -1;
+static bool s_shortcutsWindowOpen = false;
+
+static constexpr bool ShortcutBindingsMatch(const KeyBinding& left, const KeyBinding& right) {
+    return left.key == right.key && left.ctrl == right.ctrl &&
+           left.shift == right.shift && left.alt == right.alt;
+}
+
+static std::optional<LStr> ReservedOpenShortcutLabel(const KeyBinding& binding) {
+    if (ShortcutBindingsMatch(binding, kOpenFolderBinding)) return LStr::File_OpenFolder;
+#ifdef _WIN32
+    if (ShortcutBindingsMatch(binding, kOpenDatabaseBinding)) return LStr::File_OpenDB;
+#endif
+    return std::nullopt;
+}
+
+struct FixedShortcutEntry {
+    LStr label;
+    KeyBinding binding;
+};
+
+static constexpr FixedShortcutEntry kFixedShortcuts[] = {
+    {LStr::File_OpenDB, kOpenDatabaseBinding},
+    {LStr::File_NewDB, kNewDatabaseBinding},
+    {LStr::File_OpenFolder, kOpenFolderBinding},
+    {LStr::Undo_UndoBtn, {ImGuiKey_Z, true, false, false}},
+    {LStr::Undo_RedoBtn, {ImGuiKey_Y, true, false, false}},
+    {LStr::ScDesc_ReopenTab, {ImGuiKey_T, true, true, false}},
+    {LStr::Ctx_CopyFilePath, {ImGuiKey_C, true, false, true}},
+    {LStr::Ctx_CopyCover, {ImGuiKey_C, true, true, false}},
+    {LStr::Ctx_PasteCover, {ImGuiKey_V, true, true, false}},
+};
+
+static void OpenFolderInBrowser(AppState& state) {
+    const std::string folder = OpenFolderDialog(g_hwnd);
+    if (!folder.empty()) {
+        state.fileBrowser.navigateTo(folder);
+        state.viewMode = ViewMode::Browser;
+    }
+}
+
 static void ProcessKeybindings(AppState& state) {
     // The first-library modal must also block shortcuts handled outside ImGui.
     if (state.startupNeedsDatabaseSetup) return;
@@ -1336,7 +1380,7 @@ static void ProcessKeybindings(AppState& state) {
             const KeyBinding& kb = (g_shortcuts[i].customKey.key != ImGuiKey_None)
                                    ? g_shortcuts[i].customKey
                                    : g_shortcuts[i].defaultKey;
-            if (kb.key == ImGuiKey_None) return false;
+            if (kb.key == ImGuiKey_None || ReservedOpenShortcutLabel(kb)) return false;
             if (!IsKeyJustPressed(ks, kb.key)) return false;
             if (kb.ctrl != ks.keyCtrl) return false;
             if (kb.shift != ks.keyShift) return false;
@@ -1712,20 +1756,24 @@ static void ProcessKeybindings(AppState& state) {
                     RefreshSearchResults(state, true);
                 }
             }
-            // Ctrl+N: New Database
-            if (!io.WantTextInput &&
-                io.KeyCtrl && !io.KeyShift && !io.KeyAlt &&
-                ImGui::IsKeyPressed(ImGuiKey_N, false)) {
+            const auto isFixedShortcutPressed = [&io](const KeyBinding& binding) {
+                if (s_shortcutsWindowOpen && recordingShortcutIndex >= 0 &&
+                    ReservedOpenShortcutLabel(binding)) return false;
+                return !io.WantTextInput &&
+                    io.KeyCtrl == binding.ctrl && io.KeyShift == binding.shift &&
+                    io.KeyAlt == binding.alt && ImGui::IsKeyPressed(binding.key, false);
+            };
+            if (isFixedShortcutPressed(kNewDatabaseBinding)) {
                 state.showNewDbDialog = true;
             }
+            if (isFixedShortcutPressed(kOpenFolderBinding)) {
+                OpenFolderInBrowser(state);
+            }
 #ifdef _WIN32
-            // Ctrl+O: Open Database
-            if (!io.WantTextInput &&
-                io.KeyCtrl && !io.KeyShift && !io.KeyAlt &&
-                ImGui::IsKeyPressed(ImGuiKey_O, false)) {
-                std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8(g_hwnd);
-                if (!p.empty()) {
-                    SwitchDatabase(state, p);
+            if (isFixedShortcutPressed(kOpenDatabaseBinding)) {
+                const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8(g_hwnd);
+                if (!databasePath.empty()) {
+                    SwitchDatabase(state, databasePath);
                 }
             }
 #endif
@@ -11694,15 +11742,24 @@ void PumpDatabaseSwitchIfPending(AppState& state) {
         state.backfillQueue.onDbOpened(pendingPath, ++state.backfillDbGeneration);
         PushRecentDbPath(state, pendingPath);
         ResetDatabaseState(state);
-        state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
-        aura::GlobalBackfillWorkerPool().start(
-            pendingPath, state.backfillDbGeneration, &state.backfillQueue,
-            aura::RecommendedBackfillWorkerThreads());
+#ifdef __APPLE__
+        const bool writable = sqlite3_db_readonly(state.database.db(), "main") == 0;
+#else
+        constexpr bool writable = true;
+#endif
+        if (writable) {
+            state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
+            aura::GlobalBackfillWorkerPool().start(
+                pendingPath, state.backfillDbGeneration, &state.backfillQueue,
+                aura::RecommendedBackfillWorkerThreads());
+        }
         // Restart async workers against the new DB handle. The teardown lambda
         // stopped them so they wouldn't hold stmts during sqlite3_close().
         state.searchWorker.start(&state.database);
-        state.waveformWorker.start(&state.database, aura::RecommendedWaveformWorkerThreads());
-        SyncAdaptiveMiniWaveformFormatUpgradeStateOnOpen(state);
+        if (writable) {
+            state.waveformWorker.start(&state.database, aura::RecommendedWaveformWorkerThreads());
+            SyncAdaptiveMiniWaveformFormatUpgradeStateOnOpen(state);
+        }
         // Defer RefreshSearchResults to next frame — avoids synchronous SQL
         // query (50-200ms on large DBs) stacking onto the same frame as
         // ResetDatabaseState, keeping each frame under 16ms.
@@ -14933,6 +14990,11 @@ static void DrawBatchEditPanel(AppState& state) {
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::Text(L(Dlg_SelectedNFiles), static_cast<int>(selectedCount));
+#ifdef __APPLE__
+    if (state.batchEditTarget >= 0 && state.batchEditTarget < IM_ARRAYSIZE(targets)) {
+        ImGui::TextWrapped(L(Batch_EditScopeFmt), targets[state.batchEditTarget]);
+    }
+#endif
     ImGui::Separator();
 
     ValidateBatchEditPreview(state);
@@ -15956,44 +16018,6 @@ static void RefreshFolderTreeAfterDbRemoval(AppState& state, const std::string& 
     state.folderTreeCollapseAll = true;
 }
 
-static void ScheduleDatabasePackageCompactAfterFolderRemoval(const std::string& dbPathUtf8) {
-    if (dbPathUtf8.empty()) return;
-    std::thread([dbPathUtf8]() {
-        auto isRetryableLockError = [](const std::string& error) {
-            std::string lower = error;
-            std::transform(lower.begin(), lower.end(), lower.begin(),
-                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-            return lower.find("locked") != std::string::npos ||
-                   lower.find("busy") != std::string::npos;
-        };
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        for (int attempt = 0; attempt < 12; ++attempt) {
-            Database compactDb;
-            if (!compactDb.open(dbPathUtf8)) {
-                return;
-            }
-            std::string error;
-            const bool ok = compactDb.compactCachePackage(error);
-            compactDb.close();
-            if (ok) {
-                DIAG_ACTION_FMT("Database",
-                                "AutoCompactCachePackage: reason=remove_folder_subtree_async ok=1 attempt=%d",
-                                attempt + 1);
-                return;
-            }
-            DIAG_ACTION_FMT("Database",
-                            "AutoCompactCachePackage: reason=remove_folder_subtree_async ok=0 attempt=%d error=%s",
-                            attempt + 1,
-                            error.c_str());
-            if (!isRetryableLockError(error) || attempt == 11) {
-                return;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        }
-    }).detach();
-}
-
 void FinalizeFolderSubtreeDbRemoval(AppState& state,
                                     const std::string& targetPath,
                                     const FolderSubtreeRemovalResult& result) {
@@ -16042,9 +16066,6 @@ void FinalizeFolderSubtreeDbRemoval(AppState& state,
     state.bumpFacetsGen();
     ForceCoverWallReload(state);
     RefreshSearchResults(state, true);
-    if (result.removedFiles > 0) {
-        ScheduleDatabasePackageCompactAfterFolderRemoval(state.currentDbPathUtf8);
-    }
 }
 
 static void StartFolderSubtreeRemoval(AppState& state, const std::string& path, int64_t generation) {
@@ -31585,6 +31606,7 @@ static void PublishBatchSimilarityOutcome(AppState& state,
     HarkenSearch::BatchFeatureResultSnapshot snapshot;
     snapshot.available = true; snapshot.running = result == nullptr;
     snapshot.total = progress.total;
+    snapshot.checking = progress.checking.value_or(-1);
     // A semantic failure may still have saved acoustic features. Count the
     // file once, using completed/failed rather than saved + failed.
     snapshot.succeeded = std::max(0, progress.completed - progress.failed);
@@ -31660,6 +31682,12 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual) 
     });
 }
 
+static std::string FormatSimilarityCheckingProgress(const HarkenSearch::BatchFeatureResultSnapshot& progress) {
+    char detail[96];
+    std::snprintf(detail, sizeof(detail), L(Main_SimIndexCheckingFmt), progress.VisibleProgress(), progress.total);
+    return detail;
+}
+
 void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     const bool sharedSimilarStyle = state.settings.theme != AppTheme::Custom &&
         !state.settings.useCustomColors && !ThemeColors::customized();
@@ -31723,14 +31751,19 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     }
     ThemeInspector::RegisterLastItem("similar.index.count");
     if (extracting) {
-        const int progress = state.batchFeatureProgress.load();
-        const int total = std::max(state.batchFeatureTotal.load(), 1);
+        const auto batchProgress = state.batchFeatureResults.Snapshot();
+        const int progress = batchProgress.VisibleProgress();
+        const int total = std::max(batchProgress.total, 1);
         const int reused = state.batchFeatureSkipped.load();
         const int saved = state.batchFeatureSaved.load();
         const float fraction = std::clamp(static_cast<float>(progress) / total, 0.0f, 1.0f);
         char progressLabel[48];
         snprintf(progressLabel, sizeof(progressLabel), "%d / %d", progress, total);
-        ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+        if (batchProgress.IsChecking()) {
+            ImGui::TextUnformatted(FormatSimilarityCheckingProgress(batchProgress).c_str());
+        } else {
+            ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+        }
         DrawUnifiedProgressBar(fraction, ImVec2(-1, 18), progressLabel, true);
         if (state.manualSimilarityTask && ImGui::IsItemVisible())
             state.manualSimilarityProgressVisibleFrame = ImGui::GetFrameCount();
@@ -31972,9 +32005,11 @@ static void DrawScanSimilarityDialogs(AppState& state) {
             ImGui::PopFont();
             if (!state.manualSimilarityTask) ImGui::TextDisabled("%s", L(ScanUi_ImportComplete));
             if (result.total > 0 && !stopping) {
-                const float fraction = std::clamp(float(result.Processed()) / result.total, 0.f, 1.f);
+                const int progress = result.VisibleProgress();
+                const float fraction = std::clamp(static_cast<float>(progress) / result.total, 0.f, 1.f);
                 DrawUnifiedProgressBar(fraction, ImVec2(-1, 8.f));
-                ImGui::Text("%d / %d", result.Processed(), result.total);
+                if (result.IsChecking()) ImGui::TextUnformatted(FormatSimilarityCheckingProgress(result).c_str());
+                else ImGui::Text("%d / %d", progress, result.total);
                 ImGui::SameLine(); ImGui::TextDisabled("%.0f%%", fraction * 100.f);
                 if (!result.currentFile.empty()) ImGui::TextWrapped("%s", ScanDialogLeafName(result.currentFile).c_str());
             } else DrawScanWaitingBar();
@@ -32099,10 +32134,13 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
         std::string detail;
         float fraction = -1.0f;
         if (similar.running) {
-            detail = state.batchFeatureCancelRequested.load() ? L(ScanUi_StoppingAnalysis) : L(ScanUi_Analyzing);
+            const bool stopping = state.batchFeatureCancelRequested.load();
+            detail = stopping ? L(ScanUi_StoppingAnalysis) : L(ScanUi_Analyzing);
             if (similar.total > 0) {
-                detail += "  " + std::to_string(similar.Processed()) + " / " + std::to_string(similar.total);
-                fraction = std::clamp(static_cast<float>(similar.Processed()) / similar.total, 0.0f, 1.0f);
+                const int progress = similar.VisibleProgress();
+                if (similar.IsChecking() && !stopping) detail = FormatSimilarityCheckingProgress(similar);
+                else detail += "  " + std::to_string(progress) + " / " + std::to_string(similar.total);
+                fraction = std::clamp(static_cast<float>(progress) / similar.total, 0.0f, 1.0f);
             }
         } else {
             detail = similarPhase == Phase::Stopped ? L(Task_Stopped) :
@@ -37483,9 +37521,6 @@ void RenderUI(AppState& state) {
     }
 
     // Shortcuts dialog
-    static int recordingShortcutIndex = -1;  // Index of shortcut being recorded, -1 = none
-
-    static bool s_shortcutsWindowOpen = false;
     if (state.showShortcutsDialog) {
         s_shortcutsWindowOpen = true;
         state.showShortcutsDialog = false;
@@ -37550,22 +37585,23 @@ void RenderUI(AppState& state) {
                         newBinding.shift = io.KeyShift;
                         newBinding.alt   = io.KeyAlt;
 
-                        int conflictIdx = -1;
-                        for (int j = 0; j < SHORTCUT_COUNT; j++) {
-                            if (j == recordingShortcutIndex) continue;
-                            const KeyBinding& eff = (g_shortcuts[j].customKey.key != ImGuiKey_None)
-                                                    ? g_shortcuts[j].customKey
-                                                    : g_shortcuts[j].defaultKey;
-                            if (eff.key == newBinding.key && eff.ctrl == newBinding.ctrl &&
-                                eff.shift == newBinding.shift && eff.alt == newBinding.alt) {
-                                conflictIdx = j;
-                                break;
+                        std::optional<LStr> conflictLabel = ReservedOpenShortcutLabel(newBinding);
+                        if (!conflictLabel) {
+                            for (int shortcutIndex = 0; shortcutIndex < SHORTCUT_COUNT; ++shortcutIndex) {
+                                if (shortcutIndex == recordingShortcutIndex) continue;
+                                const ShortcutEntry& entry = g_shortcuts[shortcutIndex];
+                                const KeyBinding& binding = entry.customKey.key != ImGuiKey_None
+                                    ? entry.customKey : entry.defaultKey;
+                                if (ShortcutBindingsMatch(binding, newBinding)) {
+                                    conflictLabel = entry.name;
+                                    break;
+                                }
                             }
                         }
 
-                        if (conflictIdx >= 0) {
+                        if (conflictLabel) {
                             state.loadErrorToast = std::string(L(Main_ConflictHitA)) +
-                                                   GetLocalizedString(g_shortcuts[conflictIdx].name) + L(Main_ConflictHitB);
+                                                   GetLocalizedString(*conflictLabel) + L(Main_ConflictHitB);
                             state.loadErrorToastUntil = ImGui::GetTime() + 4.0;
                             // Stay in recording mode — don't assign
                         } else {
@@ -37721,6 +37757,24 @@ void RenderUI(AppState& state) {
                 if (g_shortcuts[i].action >= ShortcutAction::Refresh) {
                     renderShortcutRow(i);
                 }
+            }
+
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::PushStyleColor(ImGuiCol_Text, ThemeColors::current().interfaceText);
+            ImGui::TextWrapped("%s", L(Set_ShortcutGroupFixed));
+            ImGui::PopStyleColor();
+
+            for (const auto& shortcut : kFixedShortcuts) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextWrapped("%s", GetLocalizedString(shortcut.label));
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(shortcut.binding.toString().c_str());
+                ImGui::TableSetColumnIndex(2);
+                ImGui::TextDisabled("%s", L(Set_ShortcutFixedBadge));
+                ImGui::TableSetColumnIndex(3);
+                ImGui::TextDisabled("-");
             }
 
             ImGui::EndTable();
@@ -37995,12 +38049,8 @@ void RenderUI(AppState& state) {
         if (fileMenuOpen) {
             ThemeMenuPopupStyleScope menuChromeFile(GetUIFontRegular());
             { ChromeTextScope _readingMenuFile; // menu dropdowns share the chrome face.
-            if (ImGui::MenuItem(L(File_OpenFolder), "Ctrl+O")) {
-                std::string folder = OpenFolderDialog(g_hwnd);
-                if (!folder.empty()) {
-                    state.fileBrowser.navigateTo(folder);
-                    state.viewMode = ViewMode::Browser;
-                }
+            if (ImGui::MenuItem(L(File_OpenFolder), kOpenFolderBinding.toString().c_str())) {
+                OpenFolderInBrowser(state);
             }
             if (ImGui::MenuItem(L(File_ScanFolderToDB), "Ctrl+Shift+S")) {
                 state.scanDialogAutoStart = false;
@@ -38066,84 +38116,6 @@ void RenderUI(AppState& state) {
                     DrawUnifiedProgressBar(prog, ImVec2(-1, 0), buf);
                     if (aura::ui::SmallActionButton(L(Main_CancelRebuildBtn), aura::ui::ButtonVariant::Quiet)) state.waveformRebuildCancel = true;
                 }
-            }
-
-            ImGui::Separator();
-
-            // Database management submenu
-            if (ImGui::BeginMenu(L(Menu_Database))) {
-                ThemeMenuPopupStyleScope menuChromeFileDb(GetUIFontRegular());
-                // Current database info
-                if (!state.currentDbPathUtf8.empty()) {
-                    std::string dbName = GetDatabaseDisplayNameUtf8(state.currentDbPathUtf8);
-                    ImGui::TextColored(ImVec4(0.5f, 0.8f, 0.3f, 1.0f), "%s %s", L(DB_CurrentDB), dbName.c_str());
-                    ImGui::Separator();
-                }
-
-                if (ImGui::MenuItem(L(File_NewDB))) {
-                    state.showNewDbDialog = true;
-                }
-
-                if (ImGui::MenuItem(L(File_OpenDB))) {
-                    std::string openPath = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
-                        g_hwnd,
-                        GetDefaultDbDirWide());
-                    if (!openPath.empty()) {
-                        // 新数据库 → 重启程序走 splash 加载
-                        SwitchDatabase(state, openPath);
-                    }
-                }
-
-                // 波形重建已移至外层 Database 菜单
-
-                // Recent databases
-                if (!state.recentDbPathsUtf8.empty()) {
-                    ImGui::Separator();
-                    ImGui::TextDisabled(L(Main_RecentlyUsedLabel));
-
-                    int removeIdx = -1;
-                    for (int i = 0; i < (int)state.recentDbPathsUtf8.size(); ++i) {
-                        const std::string& path = state.recentDbPathsUtf8[i];
-                        std::string displayName = GetDatabaseDisplayNameUtf8(path);
-
-                        // Mark current database
-                        bool isCurrent = (path == state.currentDbPathUtf8);
-                        if (isCurrent) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.8f, 0.3f, 1.0f));
-                            displayName = u8"[OK] " + displayName;
-                        }
-
-                        ImGui::PushID(i);
-                        if (ImGui::MenuItem(displayName.c_str())) {
-                            if (!isCurrent) {
-                                SwitchDatabase(state, path);
-                            }
-                        }
-                        if (HoveredForHelp()) {
-                            HarkenSearch::SetTooltip("%s", path.c_str());
-                        }
-
-                        // Right-click to remove from recent list
-                        if (ImGui::BeginPopupContextItem("##RemoveRecent")) {
-                            if (ImGui::MenuItem(L(File_RemoveFromList))) {
-                                removeIdx = i;
-                            }
-                            ImGui::EndPopup();
-                        }
-                        ImGui::PopID();
-
-                        if (isCurrent) ImGui::PopStyleColor();
-                    }
-
-                    // Remove from recent list if requested
-                    if (removeIdx >= 0 && removeIdx < (int)state.recentDbPathsUtf8.size()) {
-                        state.recentDbPathsUtf8.erase(state.recentDbPathsUtf8.begin() + removeIdx);
-                        MarkSettingsDirty(state);
-                    }
-                }
-
-                menuChromeFileDb.reset();
-                ImGui::EndMenu();
             }
 
             ImGui::Separator();
@@ -38449,7 +38421,7 @@ void RenderUI(AppState& state) {
 
             ImGui::BeginDisabled(state.isScanning.load());
 #ifdef _WIN32
-            if (ImGui::MenuItem(L(File_OpenDB), "Ctrl+O")) {
+            if (ImGui::MenuItem(L(File_OpenDB), kOpenDatabaseBinding.toString().c_str())) {
                 std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
                     g_hwnd,
                     GetDefaultDbDirWide());
@@ -38458,12 +38430,13 @@ void RenderUI(AppState& state) {
                     SwitchDatabase(state, p);
                 }
             }
-            if (ImGui::MenuItem(L(File_NewDB), "Ctrl+N")) {
+            if (ImGui::MenuItem(L(File_NewDB), kNewDatabaseBinding.toString().c_str())) {
                 state.showNewDbDialog = true;
             }
 #endif
             if (!state.recentDbPathsUtf8.empty() && ImGui::BeginMenu(L(Menu_RecentDB))) {
                 ThemeMenuPopupStyleScope menuChromeRecentDb(GetUIFontRegular());
+                std::optional<size_t> removeIndex;
                 for (size_t i = 0; i < state.recentDbPathsUtf8.size(); ++i) {
                     const std::string& p = state.recentDbPathsUtf8[i];
                     bool isCurrent = (!state.currentDbPathUtf8.empty() && p == state.currentDbPathUtf8);
@@ -38471,7 +38444,17 @@ void RenderUI(AppState& state) {
                     if (ImGui::MenuItem(p.c_str(), nullptr, isCurrent)) {
                         SwitchDatabase(state, p);
                     }
+                    if (ImGui::BeginPopupContextItem("##RemoveRecent")) {
+                        if (ImGui::MenuItem(L(File_RemoveFromList))) {
+                            removeIndex = i;
+                        }
+                        ImGui::EndPopup();
+                    }
                     ImGui::PopID();
+                }
+                if (removeIndex) {
+                    state.recentDbPathsUtf8.erase(state.recentDbPathsUtf8.begin() + *removeIndex);
+                    MarkSettingsDirty(state);
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem(L(DB_ClearRecent))) {
@@ -38709,12 +38692,12 @@ void RenderUI(AppState& state) {
                 }
             }
 
+            ImGui::Separator();
+            RenderToolsMenuItems(state);
             }
             menuChromeTools.reset();
             ImGui::EndMenu();
         }
-        // 工具菜单 (UCS/标签/嵌入/命名/传输/工作流/主题)
-        RenderToolsMenu(state);
 
         const bool settingsMenuOpen = ImGui::BeginMenu(L(Menu_Settings));
 #if ARIS_PREVIEW_ISOLATION
@@ -54314,7 +54297,11 @@ void RenderUI(AppState& state) {
             const auto result = state.batchFeatureResults.Snapshot();
             ImGui::TextUnformatted(result.running ? L(ScanUi_SimilarTitle) :
                 result.stopped ? L(ScanUi_AnalysisStopped) : L(ScanUi_AnalysisComplete));
-            if (result.running && result.total > 0) { ImGui::SameLine(0, 12); ImGui::Text("%d / %d", result.Processed(), result.total); }
+            if (result.running && result.total > 0) {
+                ImGui::SameLine(0, 12);
+                if (result.IsChecking()) ImGui::TextUnformatted(FormatSimilarityCheckingProgress(result).c_str());
+                else ImGui::Text("%d / %d", result.VisibleProgress(), result.total);
+            }
             ImGui::SameLine(0, 16);
             if (aura::ui::SmallActionButton(result.running ? L(ScanUi_ViewProgress) : L(ScanUi_ViewResult), aura::ui::ButtonVariant::Quiet)) state.showScanSimilarityDialog = true;
             ThemeInspector::RegisterLastItem("scan.similar.show");

@@ -3380,11 +3380,24 @@ static int testRemoveFolderSubtreeLeavesPackageCompactable() {
     const uint64_t packageBytesBeforeRemove = Database::GetDatabasePackageSize(dbPath.u8string());
     check(packageBytesBeforeRemove > 0,
           "compact-remove fixture package has physical size before subtree removal", failures);
+    const int freeBefore = querySingleInt(db.db(), "PRAGMA waveforms_db.freelist_count;");
 
     const int removed = db.removeFolderSubtreeFromDb("h:\\sound effect\\综合", false);
     check(removed == 1, "compact-remove subtree removal reports target row", failures);
     check(!db.fileExists(target.filePath), "compact-remove removal deletes subtree row", failures);
     check(db.fileExists(sibling.filePath), "compact-remove removal preserves sibling row", failures);
+    const int pagesAfterRemoval = querySingleInt(db.db(), "PRAGMA waveforms_db.page_count;");
+    const int freeAfterRemoval = querySingleInt(db.db(), "PRAGMA waveforms_db.freelist_count;");
+    check(freeAfterRemoval > freeBefore, "folder removal leaves waveform pages available for reuse", failures);
+    check(db.saveWaveformDetailByPath(sibling.filePath, largeDetail, largeMinDetail, 1),
+          "fixture writes replacement waveform cache after folder removal", failures);
+    const int freeAfterReuse = querySingleInt(db.db(), "PRAGMA waveforms_db.freelist_count;");
+    check(freeAfterReuse >= 0 && freeAfterReuse < freeAfterRemoval &&
+              querySingleInt(db.db(), "PRAGMA waveforms_db.page_count;") == pagesAfterRemoval,
+          "new waveform data reuses freed pages without growing the waveform database", failures);
+    check(execSqlite(db.db(), "UPDATE waveforms_db.waveforms "
+                             "SET waveform_detail=NULL, waveform_min_detail=NULL;"),
+          "fixture leaves reusable pages for the explicit maintenance pass", failures);
 
     std::string shrinkError;
     check(db.compactCachePackage(shrinkError),

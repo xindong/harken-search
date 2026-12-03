@@ -8786,6 +8786,27 @@
       "ja": "既定は表示のみ、有効にすると変更可能"
     },
     {
+      "id": "Set_ShortcutGroupFixed",
+      "type": "ui",
+      "zh": "固定键位（不可修改）",
+      "en": "Fixed shortcuts (not editable)",
+      "ja": "固定キー（変更できません）"
+    },
+    {
+      "id": "Set_ShortcutFixedBadge",
+      "type": "ui",
+      "zh": "固定",
+      "en": "Fixed",
+      "ja": "固定"
+    },
+    {
+      "id": "ScDesc_ReopenTab",
+      "type": "ui",
+      "zh": "重开已关闭的标签",
+      "en": "Reopen closed tab",
+      "ja": "閉じたタブを開き直す"
+    },
+    {
       "id": "Main_ShortcutRecordHint",
       "type": "ui",
       "zh": "提示: 点击快捷键列进入录制模式，然后按下新的按键组合。按 Esc 取消录制。",
@@ -8882,13 +8903,6 @@
       "zh": "取消重建",
       "en": "Cancel rebuild",
       "ja": "再構築をキャンセル"
-    },
-    {
-      "id": "Main_RecentlyUsedLabel",
-      "type": "ui",
-      "zh": "最近使用:",
-      "en": "Recently used:",
-      "ja": "最近使用："
     },
     {
       "id": "Main_ContinuousShuffleTip",
@@ -10136,6 +10150,13 @@
       "zh": "已可开始工作；迷你波形将按需或后台渐进补齐。",
       "en": "Ready to work; mini waveforms fill on demand or gradually in background.",
       "ja": "作業開始できます。ミニ波形は都度またはバックグラウンドで順次補完します。"
+    },
+    {
+      "id": "Main_SimIndexCheckingFmt",
+      "type": "ui",
+      "zh": "正在核对相似特征：%d / %d",
+      "en": "Checking similarity features: %d / %d",
+      "ja": "類似特徴を確認中：%d / %d"
     },
     {
       "id": "Main_SimIndexBuildingFmt",
@@ -15472,6 +15493,7 @@
     {"id":"Batch_RuleEditSeparator","type":"ui","zh":"分隔符","en":"Separator","ja":"区切り文字"},
     {"id":"Batch_RuleModeSetFixed","type":"ui","zh":"设为固定值","en":"Set fixed value","ja":"固定値に設定"},
     {"id":"Batch_RuleModeAppendBefore","type":"ui","zh":"追加到前面","en":"Append before","ja":"前に追加"},
-    {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"}
+    {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"},
+    {"id":"Batch_EditScopeFmt","type":"ui","zh":"本次只修改「%s」列。","en":"This edit changes only the %s column.","ja":"今回変更するのは「%s」列のみです。"}
   ]
 }

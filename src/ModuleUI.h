@@ -20,7 +20,7 @@ void InitializeModules();
 
 // 菜单栏 "工具" 菜单绘制 (在菜单栏循环中调用)
 
-void RenderToolsMenu(AppState& state);
+void RenderToolsMenuItems(AppState& state);
 
 // 模块对话框渲染 (在 RenderUI 尾部调用)
 

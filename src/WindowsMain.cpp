@@ -5765,6 +5765,8 @@ static void PollQaCommandFile(AppState& state) {
             }
             batchSummary["progress"] = state.batchFeatureProgress.load();
             batchSummary["progress_total"] = state.batchFeatureTotal.load();
+            const auto batchProgress = state.batchFeatureResults.Snapshot();
+            batchSummary["checking"] = batchProgress.IsChecking() ? batchProgress.checking : -1;
             batchSummary["reused"] = state.batchFeatureSkipped.load();
             batchSummary["analyzed"] = state.batchFeatureSaved.load();
             const bool completionNotice = state.panelSimilarSounds.visible &&
