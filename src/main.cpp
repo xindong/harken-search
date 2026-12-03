@@ -11694,15 +11694,24 @@ void PumpDatabaseSwitchIfPending(AppState& state) {
         state.backfillQueue.onDbOpened(pendingPath, ++state.backfillDbGeneration);
         PushRecentDbPath(state, pendingPath);
         ResetDatabaseState(state);
-        state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
-        aura::GlobalBackfillWorkerPool().start(
-            pendingPath, state.backfillDbGeneration, &state.backfillQueue,
-            aura::RecommendedBackfillWorkerThreads());
+#ifdef __APPLE__
+        const bool writable = sqlite3_db_readonly(state.database.db(), "main") == 0;
+#else
+        constexpr bool writable = true;
+#endif
+        if (writable) {
+            state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
+            aura::GlobalBackfillWorkerPool().start(
+                pendingPath, state.backfillDbGeneration, &state.backfillQueue,
+                aura::RecommendedBackfillWorkerThreads());
+        }
         // Restart async workers against the new DB handle. The teardown lambda
         // stopped them so they wouldn't hold stmts during sqlite3_close().
         state.searchWorker.start(&state.database);
-        state.waveformWorker.start(&state.database, aura::RecommendedWaveformWorkerThreads());
-        SyncAdaptiveMiniWaveformFormatUpgradeStateOnOpen(state);
+        if (writable) {
+            state.waveformWorker.start(&state.database, aura::RecommendedWaveformWorkerThreads());
+            SyncAdaptiveMiniWaveformFormatUpgradeStateOnOpen(state);
+        }
         // Defer RefreshSearchResults to next frame — avoids synchronous SQL
         // query (50-200ms on large DBs) stacking onto the same frame as
         // ResetDatabaseState, keeping each frame under 16ms.
