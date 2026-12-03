@@ -23,6 +23,7 @@
 #include "imgui_impl_osx.h"
 
 #include "AppState.h"
+#include "BackfillWorkerPool.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
 #include "UIRenderer.h"
@@ -287,7 +288,31 @@ static void ProbeTheme(const AppState& state) {
 
     if (std::getenv("HARKEN_UI_INPUT_PROBE")) ProbeInput(ImGui::GetIO());
 
-    if (g_appState) RenderUI(*g_appState);
+    if (_appState) {
+        AppState& state = *_appState;
+        if (state.dbSwitchNeedsRefresh) {
+            state.dbSwitchNeedsRefresh = false;
+            RefreshSearchResults(state, true);
+        }
+        PumpDatabaseSwitchIfPending(state);
+
+        const double watcherNow = ImGui::GetTime();
+        if (!state.dbSwitchInProgress && !state.isScanning.load() &&
+            watcherNow - state.lastWatcherRefreshTime >= 1.0) {
+            state.lastWatcherRefreshTime = watcherNow;
+            state.database.refreshFileSystemWatcher();
+        }
+
+        if (state.audioEngine.pumpLoadFileIfPending()) {
+            state.lastSelectionOrLoadTime = ImGui::GetTime();
+            state.loadErrorToast.clear();
+            state.loadErrorToastUntil = 0.0;
+            OnAudioLoadPumped(state);
+            state.audioEngine.playIfLoadReady();
+        }
+
+        RenderUI(state);
+    }
 
     ImGui::Render();
 
@@ -331,6 +356,11 @@ static void ProbeTheme(const AppState& state) {
     [self.renderTimer invalidate];
     self.renderTimer = nil;
     [[self.glView openGLContext] makeCurrentContext];
+    if (_appState) {
+        WaitForDatabaseSwitchThread();
+        aura::GlobalBackfillWorkerPool().stop();
+        _appState->database.stopFileSystemWatcher();
+    }
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();
     ImGui::DestroyContext();
