@@ -4675,6 +4675,12 @@ elseif(APPLE)
         tests/test_utils_credentials_stub.cpp
         src/platform/harken_user_data_layout_macos.cpp
     )
+else()
+    target_sources(TestBatchMetadataRuleEdit PRIVATE
+        tests/test_get_exe_dir_stub.cpp
+        tests/test_settings_encryption_layout_stub.cpp
+        tests/test_utils_credentials_stub.cpp
+    )
 endif()
 target_include_directories(TestBatchMetadataRuleEdit PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src

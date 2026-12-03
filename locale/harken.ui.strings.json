@@ -15576,6 +15576,8 @@
       "en": "Main area: drag to select | click to seek\nRight-click: set OUT\nMiddle-click to set IN if your mouse has one",
       "ja": "メイン領域: ドラッグで範囲選択 | クリックでシーク\n右クリック: OUT 設定\nマウスに中ボタンがある場合は中クリックで IN 設定"
     },
-    {"id":"Batch_EditScopeFmt","type":"ui","zh":"本次只修改「%s」列。","en":"This edit changes only the %s column.","ja":"今回変更するのは「%s」列のみです。"}
+    {"id":"Batch_EditScopeFmt","type":"ui","zh":"本次只修改「%s」列。","en":"This edit changes only the %s column.","ja":"今回変更するのは「%s」列のみです。"},
+    {"id":"Batch_RuleKeywordTerm","type":"ui","zh":"按词替换","en":"Replace keyword","ja":"キーワードを置換"},
+    {"id":"Batch_RuleKeywordField","type":"ui","zh":"按整串替换","en":"Replace entire field","ja":"フィールド全体を置換"}
   ]
 }
