@@ -47,8 +47,24 @@ def test_incremental_fill_has_no_prompt_and_full_rebuild_asks_first():
     dialog = body[body.index("if (state.showWaveformRebuildConfirm)"):]
     dialog = dialog[: dialog.index("aura::ui::EndAlertDialog();", dialog.index("Main_RebuildWaveCacheConfirm"))]
     assert "Main_RebuildWaveCacheConfirmDetail" in dialog
-    assert "Main_ConfirmBtn" in dialog and "L(Cancel)" in dialog
-    assert "StartFullWaveformRebuild(state)" in dialog
+
+
+def test_full_waveform_rebuild_only_starts_on_confirm():
+    body = read("main.cpp")
+    start = body.index("if (state.showWaveformRebuildConfirm)")
+    end = body.index("aura::ui::EndAlertDialog();", start)
+    dialog = body[start:end]
+
+    before_buttons, buttons = dialog.split("if (aura::ui::ActionButton(L(Main_ConfirmBtn),", 1)
+    confirm, cancel = buttons.split("if (aura::ui::ActionButton(L(Cancel),", 1)
+    confirm_body = confirm.split("{", 1)[1].split("}", 1)[0]
+    cancel_body = cancel.split("{", 1)[1].split("}", 1)[0]
+    assert dialog.count("StartFullWaveformRebuild(state);") == 1
+    assert "StartFullWaveformRebuild(state);" in confirm_body
+    assert dialog.count("state.audioEngine.stop();") == 1
+    assert "state.audioEngine.stop();" in confirm_body
+    assert "ImGui::OpenPopup(L(Main_RebuildWaveCacheConfirm));" in before_buttons
+    assert cancel_body.strip() == "ImGui::CloseCurrentPopup();"
 
 
 def test_library_manager_cleanup_is_confirmed_and_shows_the_count():
