@@ -5495,6 +5495,9 @@ bool Database::fileExists(const std::string& filePath) {
 
 int Database::cleanupMissingFiles(ScanProgressCallback callback, std::atomic<bool>* cancelFlag) {
     if (!m_db) return 0;
+    const auto cancelled = [cancelFlag]() {
+        return cancelFlag && cancelFlag->load(std::memory_order_acquire);
+    };
 
     const int total = (int)getFileCount();
     if (total <= 0) return 0;
@@ -5511,7 +5514,7 @@ int Database::cleanupMissingFiles(ScanProgressCallback callback, std::atomic<boo
     const int reportInterval = 500;
 
     while (sqlite3_step(stmt) == SQLITE_ROW) {
-        if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+        if (cancelled())
             break;
         int64_t id = sqlite3_column_int64(stmt, 0);
         const char* pathText = (const char*)sqlite3_column_text(stmt, 1);
@@ -5532,25 +5535,34 @@ int Database::cleanupMissingFiles(ScanProgressCallback callback, std::atomic<boo
     }
     sqlite3_finalize(stmt);
 
-    if (!idsToDelete.empty()) {
-        beginTransaction();
-        const char* deleteSql = "DELETE FROM audio_files WHERE id = ?";
-        sqlite3_stmt* deleteStmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, deleteSql, -1, &deleteStmt, nullptr) == SQLITE_OK) {
-            for (int64_t id : idsToDelete) {
-                sqlite3_reset(deleteStmt);
-                sqlite3_bind_int64(deleteStmt, 1, id);
-                sqlite3_step(deleteStmt);
-            }
-            sqlite3_finalize(deleteStmt);
+    if (idsToDelete.empty() || cancelled() || !beginTransaction()) return 0;
+
+    const char* deleteSql = "DELETE FROM audio_files WHERE id = ?";
+    sqlite3_stmt* deleteStmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, deleteSql, -1, &deleteStmt, nullptr) != SQLITE_OK) {
+        rollbackTransaction();
+        return 0;
+    }
+    int removed = 0;
+    for (const auto id : idsToDelete) {
+        if (cancelled()) break;
+        sqlite3_reset(deleteStmt);
+        if (sqlite3_bind_int64(deleteStmt, 1, id) != SQLITE_OK ||
+            sqlite3_step(deleteStmt) != SQLITE_DONE) {
+            break;
         }
-        commitTransaction();
-        pruneOrphanCoverCaches();
-        invalidateFacetQueryCache();
-        compactCachePackageBestEffort("cleanup_missing_files");
+        ++removed;
+    }
+    sqlite3_finalize(deleteStmt);
+    if (cancelled() || static_cast<size_t>(removed) != idsToDelete.size() || !commitTransaction()) {
+        rollbackTransaction();
+        return 0;
     }
 
-    return (int)idsToDelete.size();
+    pruneOrphanCoverCaches();
+    invalidateFacetQueryCache();
+    compactCachePackageBestEffort("cleanup_missing_files");
+    return removed;
 }
 
 int Database::removeMissingFilesDatabaseWide(ScanProgressCallback callback, std::atomic<bool>* cancelFlag) {
