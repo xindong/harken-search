@@ -2508,6 +2508,14 @@ if(Python3_Interpreter_FOUND)
     )
     aura_set_test_labels(TestMacosHostThemeContract core)
     add_test(
+        NAME TestMacosHostLibraryWatcherContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_library_watcher_contract -v
+    )
+    set_tests_properties(TestMacosHostLibraryWatcherContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostLibraryWatcherContract core)
+    add_test(
         NAME TestHarkenSearchDeliverableNamesScan
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_harken_search_deliverable_names_scan -v
     )
@@ -3175,6 +3183,19 @@ if(MSVC)
     target_compile_options(TestWavPackDecode PRIVATE /W3 /utf-8)
 endif()
 add_test(NAME WavPackDecode COMMAND TestWavPackDecode)
+
+if(APPLE)
+    target_sources(TestWavPackDecode PRIVATE src/platform/file_watcher.cpp)
+    target_link_libraries(TestWavPackDecode PRIVATE Threads::Threads "-framework CoreServices")
+
+    add_executable(TestMacLibraryWatcher EXCLUDE_FROM_ALL
+        tests/test_mac_library_watcher.cpp
+        src/platform/file_watcher.cpp)
+    target_include_directories(TestMacLibraryWatcher PRIVATE src)
+    target_link_libraries(TestMacLibraryWatcher PRIVATE Threads::Threads "-framework CoreServices")
+    add_test(NAME MacLibraryWatcher COMMAND TestMacLibraryWatcher)
+    set_tests_properties(MacLibraryWatcher PROPERTIES TIMEOUT 25)
+endif()
 
 add_executable(TestMp3Id3Reader EXCLUDE_FROM_ALL
     tests/test_mp3_id3_reader.cpp

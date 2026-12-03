@@ -7,6 +7,8 @@
 #elif defined(__APPLE__)
 #include <CoreServices/CoreServices.h>
 #include <sys/stat.h>
+#include <cerrno>
+#include <filesystem>
 #else
 #include <sys/inotify.h>
 #include <unistd.h>
@@ -38,8 +40,6 @@ FileSystemWatcher::FileSystemWatcher() {
 #ifdef _WIN32
     m_completionPort = std::make_unique<CompletionPortState>();
     m_completionPort->handle = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 0);
-#elif defined(__APPLE__)
-    // No init needed — streams created per-directory in addWatchDirectory
 #endif
 }
 
@@ -82,12 +82,10 @@ bool FileSystemWatcher::addWatchDirectory(const std::string& directoryPath) {
     return true;
 #elif defined(__APPLE__)
     std::lock_guard<std::mutex> lock(m_macWatchesMutex);
-    for (const auto& w : m_macWatches) {
-        if (w.path == directoryPath) return true; // already watched
+    if (std::find(m_macWatchPaths.begin(), m_macWatchPaths.end(), directoryPath) == m_macWatchPaths.end()) {
+        m_macWatchPaths.push_back(directoryPath);
+        m_macWatchesChanged.notify_one();
     }
-    MacWatchInfo info;
-    info.path = directoryPath;
-    m_macWatches.push_back(std::move(info));
     return true;
 #else
     return false;
@@ -122,15 +120,10 @@ bool FileSystemWatcher::removeWatchDirectory(const std::string& directoryPath) {
     return true;
 #elif defined(__APPLE__)
     std::lock_guard<std::mutex> lock(m_macWatchesMutex);
-    auto it = std::find_if(m_macWatches.begin(), m_macWatches.end(),
-                           [&](const MacWatchInfo& w) { return w.path == directoryPath; });
-    if (it == m_macWatches.end()) return false;
-    if (it->streamRef) {
-        FSEventStreamStop((FSEventStreamRef)it->streamRef);
-        FSEventStreamInvalidate((FSEventStreamRef)it->streamRef);
-        FSEventStreamRelease((FSEventStreamRef)it->streamRef);
-    }
-    m_macWatches.erase(it);
+    auto it = std::find(m_macWatchPaths.begin(), m_macWatchPaths.end(), directoryPath);
+    if (it == m_macWatchPaths.end()) return false;
+    m_macWatchPaths.erase(it);
+    m_macWatchesChanged.notify_one();
     return true;
 #else
     return false;
@@ -205,10 +198,8 @@ void FileSystemWatcher::stop() {
         PostQueuedCompletionStatus(m_completionPort->handle, 0, 0, nullptr);
     }
 #elif defined(__APPLE__)
-    // Wake the run loop so watchThreadProc exits
-    if (m_runLoopRef) {
-        CFRunLoopStop((CFRunLoopRef)m_runLoopRef);
-    }
+    std::lock_guard<std::mutex> lock(m_macWatchesMutex);
+    m_macWatchesChanged.notify_one();
 #endif
 
     if (m_watchThread.joinable()) {
@@ -236,19 +227,6 @@ void FileSystemWatcher::stop() {
         CloseHandle(m_completionPort->handle);
         m_completionPort->handle = INVALID_HANDLE_VALUE;
     }
-#elif defined(__APPLE__)
-    {
-        std::lock_guard<std::mutex> lock(m_macWatchesMutex);
-        for (auto& w : m_macWatches) {
-            if (w.streamRef) {
-                FSEventStreamStop((FSEventStreamRef)w.streamRef);
-                FSEventStreamInvalidate((FSEventStreamRef)w.streamRef);
-                FSEventStreamRelease((FSEventStreamRef)w.streamRef);
-                w.streamRef = nullptr;
-            }
-        }
-    }
-    m_runLoopRef = nullptr;
 #endif
 }
 
@@ -656,111 +634,173 @@ void FileSystemWatcher::flushCoalescedEvents() {
 
 #ifdef __APPLE__
 
-// Static C callback for FSEventStream — forwards to the watcher instance
-static void fsEventsCallback(ConstFSEventStreamRef /*streamRef*/,
-                             void* clientCallBackInfo,
-                             size_t numEvents,
-                             void* eventPaths,
-                             const FSEventStreamEventFlags eventFlags[],
-                             const FSEventStreamEventId /*eventIds*/[]) {
-    auto* watcher = static_cast<FileSystemWatcher*>(clientCallBackInfo);
-    const char* const* paths = static_cast<const char* const*>(eventPaths);
-    watcher->processAppleEvents(numEvents, paths, eventFlags, nullptr);
-}
-
-void FileSystemWatcher::processAppleEvents(size_t numEvents,
-                                            const char* const eventPaths[],
-                                            const uint32_t eventFlags[],
-                                            const uint64_t /*eventIds*/[]) {
-    std::lock_guard<std::mutex> lk(m_callbackMutex);
-    if (!m_callback) return;
-
-    for (size_t i = 0; i < numEvents; ++i) {
-        const std::string path(eventPaths[i]);
-        const uint32_t flags = eventFlags[i];
-
-        // MustScanSubDirs → NeedRescan (buffer overflow equivalent)
-        if (flags & kFSEventStreamEventFlagMustScanSubDirs) {
-            FileEvent ev;
-            ev.type = EventType::NeedRescan;
-            ev.path = path;
-            coalesceAndEmit(ev);
-            continue;
-        }
-
-        // Determine event type from flags
-        if (flags & kFSEventStreamEventFlagItemCreated) {
-            FileEvent ev;
-            bool isDir = (flags & kFSEventStreamEventFlagItemIsDir) != 0;
-            ev.type = isDir ? EventType::DirectoryAdded : EventType::FileAdded;
-            ev.path = path;
-            ev.isDirectory = isDir;
-            coalesceAndEmit(ev);
-        }
-        if (flags & kFSEventStreamEventFlagItemRemoved) {
-            FileEvent ev;
-            bool isDir = (flags & kFSEventStreamEventFlagItemIsDir) != 0;
-            ev.type = isDir ? EventType::DirectoryDeleted : EventType::FileDeleted;
-            ev.path = path;
-            ev.isDirectory = isDir;
-            coalesceAndEmit(ev);
-        }
-        if (flags & kFSEventStreamEventFlagItemRenamed) {
-            // FSEvents doesn't provide old+new path pairs like Windows;
-            // emit as rename with only path (downstream must check exists)
-            FileEvent ev;
-            ev.type = EventType::FileRenamed;
-            ev.path = path;
-            coalesceAndEmit(ev);
-        }
-        if (flags & kFSEventStreamEventFlagItemModified) {
-            FileEvent ev;
-            ev.type = EventType::FileModified;
-            ev.path = path;
-            coalesceAndEmit(ev);
+void FileSystemWatcher::processAppleEvents(const std::string& root, const std::string& nativeRoot,
+                                          size_t count, const char* const paths[], const uint32_t flags[]) {
+    constexpr uint32_t structural = kFSEventStreamEventFlagItemCreated |
+                                    kFSEventStreamEventFlagItemRemoved |
+                                    kFSEventStreamEventFlagItemRenamed;
+    constexpr uint32_t dropped = kFSEventStreamEventFlagMustScanSubDirs |
+                                 kFSEventStreamEventFlagUserDropped |
+                                 kFSEventStreamEventFlagKernelDropped |
+                                 kFSEventStreamEventFlagEventIdsWrapped;
+    for (size_t index = 0; index < count; ++index) {
+        if ((flags[index] & dropped) != 0) {
+            coalesceAndEmit({EventType::NeedRescan, root, {}, true});
+            return;
         }
     }
+
+    namespace fs = std::filesystem;
+    bool rescan = false;
+    for (size_t index = 0; index < count; ++index) {
+        if ((flags[index] & (structural | kFSEventStreamEventFlagItemModified)) == 0) continue;
+
+        const fs::path relative = fs::path(paths[index]).lexically_relative(nativeRoot);
+        if (relative.empty() || relative == "." || *relative.begin() == "..") continue;
+        if ((flags[index] & kFSEventStreamEventFlagItemIsDir) != 0) {
+            rescan |= (flags[index] & structural) != 0;
+            continue;
+        }
+        const auto path = (fs::path(root) / relative).string();
+        struct stat info {};
+        if (stat(path.c_str(), &info) == 0) {
+            if (S_ISREG(info.st_mode))
+                coalesceAndEmit({(flags[index] & structural) ? EventType::FileAdded : EventType::FileModified,
+                                 path, {}, false});
+        } else if ((flags[index] & structural) != 0 && (errno == ENOENT || errno == ENOTDIR)) {
+            coalesceAndEmit({EventType::FileDeleted, path, {}, false});
+        }
+    }
+    if (rescan) coalesceAndEmit({EventType::NeedRescan, root, {}, true});
 }
 
 void FileSystemWatcher::watchThreadProc() {
-    // Create a dedicated CFRunLoop for this thread
-    m_runLoopRef = (void*)CFRunLoopGetCurrent();
+    struct Watch {
+        FileSystemWatcher* watcher;
+        std::string root;
+        std::string nativeRoot;
+        FSEventStreamRef stream = nullptr;
+        dev_t device = 0;
+        ino_t inode = 0;
+        bool needsRescan = false;
+        bool invalidated = false;
+    };
 
-    {
-        std::lock_guard<std::mutex> lock(m_macWatchesMutex);
-        for (auto& w : m_macWatches) {
-            CFStringRef cfPath = CFStringCreateWithCString(
-                kCFAllocatorDefault, w.path.c_str(), kCFStringEncodingUTF8);
-            CFArrayRef pathsToWatch = CFArrayCreate(
-                kCFAllocatorDefault, (const void**)&cfPath, 1, &kCFTypeArrayCallBacks);
-
-            FSEventStreamContext ctx = {};
-            ctx.info = this;
-
-            FSEventStreamRef stream = FSEventStreamCreate(
-                kCFAllocatorDefault,
-                &fsEventsCallback,
-                &ctx,
-                pathsToWatch,
-                kFSEventStreamEventIdSinceNow,
-                0.3,  // 300ms latency (batching window)
-                kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer);
-
-            FSEventStreamScheduleWithRunLoop(stream, (CFRunLoopRef)m_runLoopRef,
-                                              kCFRunLoopDefaultMode);
-            FSEventStreamStart(stream);
-            w.streamRef = (void*)stream;
-
-            CFRelease(pathsToWatch);
-            CFRelease(cfPath);
+    const auto callback = +[](ConstFSEventStreamRef, void* context, size_t count, void* paths,
+                              const FSEventStreamEventFlags flags[], const FSEventStreamEventId[]) {
+        auto& watch = *static_cast<Watch*>(context);
+        if (watch.invalidated || !watch.watcher->isRunning()) return;
+        struct stat info {};
+        if (stat(watch.root.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
+            watch.device != info.st_dev || watch.inode != info.st_ino ||
+            std::any_of(flags, flags + count, [](uint32_t flag) {
+                return (flag & (kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagUnmount)) != 0;
+            })) {
+            watch.invalidated = true;
+        } else {
+            watch.watcher->processAppleEvents(watch.root, watch.nativeRoot, count,
+                                              static_cast<const char* const*>(paths), flags);
         }
-    }
+    };
+    const auto closeStream = [](Watch& watch) {
+        if (!watch.stream) return;
+        FSEventStreamStop(watch.stream);
+        FSEventStreamInvalidate(watch.stream);
+        FSEventStreamRelease(watch.stream);
+        watch.stream = nullptr;
+    };
 
-    // Run the loop until stop() calls CFRunLoopStop
+    const auto loop = CFRunLoopGetCurrent();
+    std::unordered_map<std::string, Watch> watches;
+    bool firstPass = true;
     while (m_running.load()) {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
+        std::vector<std::string> roots;
+        {
+            std::lock_guard<std::mutex> lock(m_macWatchesMutex);
+            roots = m_macWatchPaths;
+        }
+        for (auto iter = watches.begin(); iter != watches.end();) {
+            if (std::find(roots.begin(), roots.end(), iter->first) == roots.end()) {
+                closeStream(iter->second);
+                iter = watches.erase(iter);
+            } else {
+                ++iter;
+            }
+        }
+
+        bool hasStream = false;
+        for (const auto& root : roots) {
+            const auto [entry, inserted] = watches.try_emplace(root, Watch{this, root, {}});
+            auto& watch = entry->second;
+            if (inserted && !firstPass) watch.needsRescan = true;
+
+            struct stat info {};
+            const bool available = stat(root.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+            if (watch.invalidated || !available ||
+                (watch.stream && (watch.device != info.st_dev || watch.inode != info.st_ino))) {
+                closeStream(watch);
+                watch.invalidated = false;
+                watch.needsRescan = true;
+            }
+            if (!available) continue;
+
+            if (!watch.stream) {
+                std::error_code error;
+                watch.nativeRoot = std::filesystem::canonical(root, error).string();
+                if (error) {
+                    watch.needsRescan = true;
+                    continue;
+                }
+                const auto cfPath = CFStringCreateWithCString(
+                    kCFAllocatorDefault, watch.nativeRoot.c_str(), kCFStringEncodingUTF8);
+                if (!cfPath) continue;
+                const void* value = cfPath;
+                const auto paths = CFArrayCreate(kCFAllocatorDefault, &value, 1, &kCFTypeArrayCallBacks);
+                FSEventStreamContext context = {};
+                context.info = &watch;
+                const auto stream = paths ? FSEventStreamCreate(
+                    kCFAllocatorDefault, callback, &context, paths,
+                    kFSEventStreamEventIdSinceNow, 0.15,
+                    kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer |
+                    kFSEventStreamCreateFlagWatchRoot) : nullptr;
+                if (paths) CFRelease(paths);
+                CFRelease(cfPath);
+                if (stream) {
+                    FSEventStreamScheduleWithRunLoop(stream, loop, kCFRunLoopDefaultMode);
+                    if (FSEventStreamStart(stream)) {
+                        watch.stream = stream;
+                        watch.device = info.st_dev;
+                        watch.inode = info.st_ino;
+                    } else {
+                        FSEventStreamInvalidate(stream);
+                        FSEventStreamRelease(stream);
+                    }
+                }
+                if (!watch.stream) {
+                    watch.needsRescan = true;
+                    continue;
+                }
+                if (watch.needsRescan && m_running.load()) {
+                    watch.needsRescan = false;
+                    coalesceAndEmit({EventType::NeedRescan, root, {}, true});
+                }
+            }
+            hasStream = true;
+        }
+        firstPass = false;
+        if (hasStream) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
+        } else {
+            std::unique_lock<std::mutex> lock(m_macWatchesMutex);
+            m_macWatchesChanged.wait_for(lock, std::chrono::milliseconds(500), [&] {
+                return !m_running.load() || roots != m_macWatchPaths;
+            });
+        }
         flushCoalescedEvents();
     }
+    for (auto& entry : watches) closeStream(entry.second);
+    std::lock_guard<std::mutex> lock(m_coalesceMutex);
+    m_pendingModified.clear();
 }
 
 #endif // __APPLE__

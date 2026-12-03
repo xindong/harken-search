@@ -15895,6 +15895,11 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         !m_scanRollbackSessionActive &&
         cancelFlag != nullptr &&
         prepareScanRollbackJournal();
+    const bool useFastScanMode = sessionOwnedByThisCall && m_isPrimaryConnection
+#ifdef __APPLE__
+        && cancelFlag != &m_watcherRescanCancel
+#endif
+        ;
 
     struct FastScanModeGuard {
         Database* owner = nullptr;
@@ -15909,7 +15914,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 owner->exitFastScanMode();
             }
         }
-    } fastScanModeGuard(this, sessionOwnedByThisCall && m_isPrimaryConnection);
+    } fastScanModeGuard(this, useFastScanMode);
 
     // Define cancellation check early
     auto isCancelled = [&]() -> bool {
