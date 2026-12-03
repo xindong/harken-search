@@ -37564,6 +37564,9 @@ void RenderUI(AppState& state) {
                         key == ImGuiKey_LeftShift || key == ImGuiKey_RightShift ||
                         key == ImGuiKey_LeftAlt || key == ImGuiKey_RightAlt ||
                         key == ImGuiKey_LeftSuper || key == ImGuiKey_RightSuper) continue;
+#ifdef __APPLE__
+                    if (key >= ImGuiKey_ReservedForModCtrl && key <= ImGuiKey_ReservedForModSuper) continue;
+#endif
 
                     if (ImGui::IsKeyPressed(key)) {
                         // Tab (no modifiers) advances to the next shortcut slot

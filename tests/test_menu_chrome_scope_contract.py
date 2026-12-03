@@ -276,6 +276,16 @@ class MenuChromeScopeContract(unittest.TestCase):
         self.assertIn("conflictLabel = ReservedOpenShortcutLabel(newBinding);", recording)
         self.assertRegex(recording, r"if \(conflictLabel\)[\s\S]*GetLocalizedString\(\*conflictLabel\)[\s\S]*else \{[\s\S]*\.customKey = newBinding;")
 
+    def test_macos_shortcut_recorder_waits_for_a_non_modifier_key(self):
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        recorder = main.split("// Handle key recording", 1)[1].split("KeyBinding newBinding;", 1)[0]
+        self.assertRegex(
+            recorder,
+            r"#ifdef __APPLE__\s+if \(key >= ImGuiKey_ReservedForModCtrl && "
+            r"key <= ImGuiKey_ReservedForModSuper\) continue;\s+#endif\s+"
+            r"if \(ImGui::IsKeyPressed\(key\)\)",
+        )
+
     def test_nine_fixed_shortcuts_use_only_read_only_table_cells(self):
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         table = main.split("kFixedShortcuts[] = {", 1)[1].split("};", 1)[0]
