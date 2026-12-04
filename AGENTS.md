@@ -1,4 +1,4 @@
-# Harken Search · 执行单元规则（Mac 线）
+# Harken Search · 执行单元规则（Mac 线 / Windows 线）
 
 这份文件是给**在本仓库目录里运行的自动化/会话**看的。开工前先读它；它和 Cuevi 服务端的一消一规则同时生效，冲突时以服务端规则为准、以本文件为补充。
 
@@ -70,3 +70,13 @@
   → POST /v1/work-items/{id}/archive
   → 回读到 done + archived 才算完成
 ```
+
+## 七、Windows 线（A 机 / P18）
+
+Windows 线与 Mac 线同样是全自动，但闸口按 Windows 实际分两步；完整要求以 `docs/agent-methods/automated-delivery.md` 为准，本机入口 `AGENTS.md`（不提交）只补充机器路径。
+
+- **送验前（开发中 → 待验收）**：commit 到本卡分支 + push 到 origin，候选 SHA 此刻固定。验收回执要 `candidateSha`，`complete-verified` 要求它等于 `qaMerge.acceptedCandidateSha`，缺一不许送验。
+- **合并前**：必须有已通过必过检查的 PR 开到 `qa/current`；PR 号用 `POST /v1/work-items/{卡号}/pull-request` 上报，候选 SHA 进 `POST /v1/progress` 的 `commitsOrArtifacts`，写完回读。PR 不必在送验时就开。
+- **收尾链路**：传证据附件 → `pre-merge-acceptance` → 合并 → 合并后复测（填 `verificationUri` / `verifiedAt`）→ `complete-verified` → `archive` → 回读 `done + archived`。
+- **Windows 唯一例外**：用户能看见的界面/前端变化走人工 QA（候选包 + SHA-256、自包含 HTML 报告、真机截图或 ≥15fps 录屏，写清只看哪几项）；用户确认后用 `method=human` 记 pre-merge-acceptance，必带 `confirmationRef` 与 `confirmationQuote`（用户原话）。纯后台、数据、性能类改动不需要人验。
+- 旧规矩「不提交、不推送、不自行合并」作废。红线不变：不伪造回执、不 force 推共享分支、不发版。
