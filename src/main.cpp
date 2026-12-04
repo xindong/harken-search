@@ -31454,6 +31454,27 @@ static void RenderDatabaseSetupSeparator() {
     ImGui::PopStyleColor();
 }
 
+static std::string NewDbOverwriteCheckLabel(float availableWidth) {
+    const char* lineStart = L(Main_ConfirmOverwriteCheck);
+    const char* textEnd = lineStart + std::strlen(lineStart);
+    const auto& style = ImGui::GetStyle();
+    const float width = std::max(1.0f, availableWidth - ImGui::GetFrameHeight() - style.ItemInnerSpacing.x);
+    std::string label;
+    while (lineStart < textEnd) {
+        const char* lineEnd = ImGui::GetFont()->CalcWordWrapPosition(
+            ImGui::GetFontSize(), lineStart, textEnd, width);
+        if (lineEnd <= lineStart) lineEnd = NextUtf8Codepoint(lineStart, textEnd);
+        const char* visibleEnd = lineEnd;
+        while (visibleEnd > lineStart && visibleEnd[-1] == ' ') --visibleEnd;
+        label.append(lineStart, visibleEnd);
+        lineStart = lineEnd;
+        while (lineStart < textEnd && *lineStart == ' ') ++lineStart;
+        if (lineStart < textEnd) label += '\n';
+    }
+    label += "###NewDbConfirmOverwrite";
+    return label;
+}
+
 enum class DatabaseSetupAction { Create, Open, Exit };
 
 // Scoped to the three first-run actions: keep native button input/navigation,
@@ -31935,15 +31956,13 @@ static void ResetScanDialogResult(AppState& state) {
 
 }
 
-static void ScanDialogNextAction(const char* label, float minimumWidth = 0.f) {
-    const float width = std::max(minimumWidth,
-        ImGui::CalcTextSize(label, nullptr, true).x + 2.f * ImGui::GetStyle().FramePadding.x);
+static void ScanDialogNextAction(float width) {
     const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
     if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right)
         ImGui::SameLine();
 }
 
-static void PlaceScanDialogInMainViewport(const char* name, float width, float maxHeight) {
+static void PlaceDialogInMainViewport(const char* name, float width, float maxHeight) {
     const auto* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowViewport(viewport->ID);
     const auto* previous = ImGui::FindWindowByName(name);
@@ -31991,7 +32010,7 @@ static void DrawScanSimilarityDialogs(AppState& state) {
         state.showScanSimilarityDialog = false;
     }
     bool openResult = false;
-    PlaceScanDialogInMainViewport(progressId, width, maxHeight);
+    PlaceDialogInMainViewport(progressId, width, maxHeight);
     if (BeginTransientScrollbarPopupModal(progressId, nullptr, flags)) {
         { ReadingTextScope reading;
         if (!result.running) {
@@ -32026,7 +32045,7 @@ static void DrawScanSimilarityDialogs(AppState& state) {
         ImGui::EndPopup();
     }
     if (openResult) ImGui::OpenPopup(resultId);
-    PlaceScanDialogInMainViewport(resultId, width, maxHeight);
+    PlaceDialogInMainViewport(resultId, width, maxHeight);
     if (BeginTransientScrollbarPopupModal(resultId, nullptr, flags)) {
         if (state.manualSimilarityTask) state.manualSimilarityResultVisibleFrame = ImGui::GetFrameCount();
         { ReadingTextScope reading;
@@ -33697,21 +33716,45 @@ void RenderUI(AppState& state) {
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.5f, 0.5f, 0.5f, 0.18f));
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 10.0f));
                 const float tabW = ImGui::CalcTextSize(title).x;
-                if (ImGui::Button(title, ImVec2(tabW, 40.0f))) s_aboutPage = page;
+                const float tabH = (std::max)(40.0f, ImGui::GetFrameHeight());
+                if (ImGui::Button(title, ImVec2(tabW, tabH))) s_aboutPage = page;
                 if (s_aboutPage == page) {
                     const ImVec2 min = ImGui::GetItemRectMin();
-                    draw->AddLine(ImVec2(min.x, min.y + 39.0f),
-                                  ImVec2(min.x + tabW, min.y + 39.0f),
+                    const ImVec2 max = ImGui::GetItemRectMax();
+                    const float underlineY = max.y - 1.0f;
+                    draw->AddLine(ImVec2(min.x, underlineY),
+                                  ImVec2(max.x, underlineY),
                                   ImGui::GetColorU32(aboutAccent), 3.0f);
                 }
                 ImGui::PopStyleVar();
                 ImGui::PopStyleColor(3);
             };
-            pageTab(L(Help_About), 0);
-            ImGui::SameLine(0.0f, 40.0f);
-            pageTab(L(Main_AboutLegalTab), 1);
+            const char* aboutTab = L(Help_About);
+            const char* legalTab = L(Main_AboutLegalTab);
+            constexpr float tabGap = 40.0f;
+            pageTab(aboutTab, 0);
+            if (ImGui::CalcTextSize(aboutTab).x + tabGap + ImGui::CalcTextSize(legalTab).x <= contentW)
+                ImGui::SameLine(0.0f, tabGap);
+            pageTab(legalTab, 1);
             ImGui::Separator();
             ImGui::Dummy(ImVec2(0.0f, 14.0f));
+
+            const char* footerAction = s_aboutPage == 0 ? L(Main_AboutNextLegal) : L(Main_AboutBack);
+            const auto& style = ImGui::GetStyle();
+            char pageLabel[64]{};
+            std::snprintf(pageLabel, sizeof(pageLabel), L(Main_AboutPageFmt), s_aboutPage + 1);
+            const ImVec2 pageLabelSize = ImGui::CalcTextSize(pageLabel);
+            const float actionWidth = (std::min)(contentW, (std::max)(170.0f,
+                ImGui::CalcTextSize(footerAction).x + 2.0f * style.FramePadding.x));
+            const float actionHeight = (std::max)(40.0f, ImGui::GetFrameHeight());
+            const bool footerInline = pageLabelSize.x + style.ItemSpacing.x + actionWidth <= contentW;
+            const float footerRowsHeight = footerInline
+                ? (std::max)(pageLabelSize.y, actionHeight)
+                : pageLabelSize.y + style.ItemSpacing.y + actionHeight;
+            constexpr float footerGap = 12.0f;
+            const float footerHeight = 1.0f + style.ItemSpacing.y + footerRowsHeight;
+            const float footerY = ImGui::GetWindowSize().y -
+                style.WindowPadding.y - (std::max)(58.0f, footerHeight);
 
             if (s_aboutPage == 0) {
                 ImGui::TextUnformatted(L(Main_AboutHeading));
@@ -33733,13 +33776,17 @@ void RenderUI(AppState& state) {
                 ImGui::Separator();
                 ImGui::Dummy(ImVec2(0.0f, 10.0f));
                 const auto urlLine = [](const char* label, const char* url) {
-                    const float startX = ImGui::GetCursorPosX();
+                    const float availableWidth = ImGui::GetContentRegionAvail().x;
+                    const float labelWidth = ImGui::CalcTextSize(label).x;
+                    const float indent = (std::max)(75.0f, labelWidth + ImGui::GetStyle().ItemSpacing.x);
                     ImGui::TextDisabled("%s", label);
-                    ImGui::SameLine();
-                    ImGui::SetCursorPosX(startX + 75.0f);
+                    if (indent + ImGui::CalcTextSize(url).x <= availableWidth)
+                        ImGui::SameLine(0.0f, indent - labelWidth);
                     const ThemeModuleColors modules = ResolveThemeModuleColors(ThemeColors::current());
                     ImGui::PushStyleColor(ImGuiCol_Text, modules.controls.accent);
+                    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
                     ImGui::TextUnformatted(url);
+                    ImGui::PopTextWrapPos();
                     ImGui::PopStyleColor();
                     if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                     if (ImGui::IsItemClicked()) Platform::OpenUrl(url);
@@ -33798,26 +33845,40 @@ void RenderUI(AppState& state) {
                 ImGui::TextWrapped("%s", communityNote);
             } else {
                 ImGui::TextUnformatted(L(Main_AboutLegalTab));
-                ImGui::TextDisabled("%s", L(Main_AboutLegalPrompt));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                ImGui::TextWrapped("%s", L(Main_AboutLegalPrompt));
+                ImGui::PopStyleColor();
                 ImGui::Dummy(ImVec2(0.0f, 8.0f));
                 const char* docLabels[] = {L(Main_AboutEula), L(Main_AboutPrivacy),
                                            L(Main_AboutOpenSource), L(Main_AboutApache)};
-                const float buttonW = (contentW - 24.0f) / 4.0f;
-                for (int i = 0; i < 4; ++i) {
-                    if (i > 0) ImGui::SameLine(0.0f, 8.0f);
+                constexpr float buttonGap = 8.0f;
+                float labelWidth = 0.0f;
+                for (const char* label : docLabels)
+                    labelWidth = (std::max)(labelWidth, ImGui::CalcTextSize(label).x);
+                const float minButtonWidth = labelWidth + 2.0f * ImGui::GetStyle().FramePadding.x;
+                int columnCount = 4;
+                while (columnCount > 1 &&
+                       minButtonWidth * columnCount + buttonGap * (columnCount - 1) > contentW)
+                    columnCount /= 2;
+                const float buttonW = (contentW - buttonGap * (columnCount - 1)) / columnCount;
+                const float buttonH = (std::max)(42.0f, ImGui::GetFrameHeight());
+                for (int index = 0; index < 4; ++index) {
+                    if (index % columnCount != 0) ImGui::SameLine(0.0f, buttonGap);
                     ImGui::PushStyleColor(ImGuiCol_Border, aboutAccent);
                     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,
-                        s_aboutLegalDocument == i ? 1.0f : 0.0f);
-                    if (ImGui::Button(docLabels[i], ImVec2(buttonW, 42.0f))) {
-                        s_aboutLegalDocument = i;
+                        s_aboutLegalDocument == index ? 1.0f : 0.0f);
+                    if (ImGui::Button(docLabels[index], ImVec2(buttonW, buttonH))) {
+                        s_aboutLegalDocument = index;
                         s_aboutResetLegalScroll = true;
                     }
                     ImGui::PopStyleVar();
                     ImGui::PopStyleColor();
                 }
                 ImGui::Dummy(ImVec2(0.0f, 8.0f));
-                const float legalH = (std::max)(140.0f,
-                    ImGui::GetWindowSize().y - ImGui::GetCursorPosY() - 120.0f);
+                const float legalY = ImGui::GetCursorPosY();
+                const float preferredLegalH = ImGui::GetWindowSize().y - legalY - 120.0f;
+                const float legalH = (std::max)(140.0f, (std::min)(preferredLegalH,
+                    footerY - legalY - footerGap - style.ItemSpacing.y));
                 if (BeginTransientScrollbarChild("##AboutLegalText", ImVec2(0.0f, legalH), true)) {
                     ImGui::SetWindowFontScale(1.55f);
                     if (s_aboutResetLegalScroll) {
@@ -33834,15 +33895,12 @@ void RenderUI(AppState& state) {
                 }
                 ImGui::EndChild();
             }
-            const float footerY = ImGui::GetWindowSize().y -
-                ImGui::GetStyle().WindowPadding.y - 58.0f;
-            ImGui::SetCursorPosY((std::max)(ImGui::GetCursorPosY() + 12.0f, footerY));
+            ImGui::SetCursorPosY((std::max)(ImGui::GetCursorPosY() + footerGap, footerY));
             ImGui::Separator();
-            ImGui::TextDisabled(L(Main_AboutPageFmt), s_aboutPage + 1);
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x + contentW - 170.0f);
-            if (aura::ui::ActionButton(s_aboutPage == 0 ? L(Main_AboutNextLegal) : L(Main_AboutBack),
-                              ImVec2(170.0f, 40.0f))) {
+            ImGui::TextDisabled("%s", pageLabel);
+            if (footerInline) ImGui::SameLine();
+            ImGui::SetCursorPosX(style.WindowPadding.x + contentW - actionWidth);
+            if (aura::ui::ActionButton(footerAction, ImVec2(actionWidth, actionHeight))) {
                 s_aboutPage = s_aboutPage == 0 ? 1 : 0;
                 s_aboutResetLegalScroll = true;
             }
@@ -34595,7 +34653,7 @@ void RenderUI(AppState& state) {
     const float scanDialogMaxHeight = std::max(240.f, ImGui::GetMainViewport()->WorkSize.y - 32.f);
     const ImGuiWindowFlags scanDialogFlags = ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings;
-    PlaceScanDialogInMainViewport(L(Dlg_ScanFolder), scanDialogWidth, scanDialogMaxHeight);
+    PlaceDialogInMainViewport(L(Dlg_ScanFolder), scanDialogWidth, scanDialogMaxHeight);
     bool openScanResult = false;
     bool scanOriginalVisible = false;
     if (BeginTransientScrollbarPopupModal(L(Dlg_ScanFolder), nullptr, scanDialogFlags)) {
@@ -34673,7 +34731,7 @@ void RenderUI(AppState& state) {
                 else ImGui::OpenPopup((std::string(L(Scan_StopScan)) + "##ScanStopChoice").c_str());
                 state.scanUiRequestStopChoice = false;
             }
-            PlaceScanDialogInMainViewport((std::string(L(Scan_StopScan)) + "##ScanStopChoice").c_str(), scanDialogWidth, scanDialogMaxHeight);
+            PlaceDialogInMainViewport((std::string(L(Scan_StopScan)) + "##ScanStopChoice").c_str(), scanDialogWidth, scanDialogMaxHeight);
             if (BeginTransientScrollbarPopupModal(
                     (std::string(L(Scan_StopScan)) + "##ScanStopChoice").c_str(), nullptr, scanDialogFlags)) {
                 const bool close = DrawScanDialogHeader(L(Scan_StopScan), true);
@@ -34692,8 +34750,9 @@ void RenderUI(AppState& state) {
                 const char* cancelReminder = keepCommittedOnCancel
                     ? L(ScanUi_CancelKeepCommittedReminder)
                     : L(ScanUi_RevokeReminder);
-                ScanDialogNextAction(cancelActionLabel);
-                if (aura::ui::ActionButton(cancelActionLabel, ImVec2(0, 32.f), aura::ui::ButtonVariant::Danger)) {
+                const ImVec2 cancelActionSize = aura::ui::FittedActionButtonSize(cancelActionLabel, ImVec2(0.0f, 32.0f));
+                ScanDialogNextAction(cancelActionSize.x);
+                if (aura::ui::ActionButton(cancelActionLabel, cancelActionSize, aura::ui::ButtonVariant::Danger)) {
                     DIAG_ACTION("Scan", keepCommittedOnCancel
                         ? "ScanCancelKeepCommittedRequested"
                         : "ScanCancelRollbackRequested");
@@ -35662,11 +35721,16 @@ void RenderUI(AppState& state) {
             }
             if (!quickAutoStarted) {
                 const bool selected = !state.pendingScanFolders.empty();
-                const float primaryWidth = selected ? 160.f : 220.f;
-                const bool stackFooter = ImGui::GetContentRegionAvail().x < primaryWidth + 112.f;
+                const char* primaryLabel = selected ? L(Scan_StartScan) : L(Scan_SelectAndScan);
+                ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(Cancel), ImVec2(100.0f, 32.0f));
+                ImVec2 primarySize = aura::ui::FittedActionButtonSize(primaryLabel, ImVec2(selected ? 160.0f : 220.0f, 32.0f));
+                const float actionSpacing = ImGui::GetStyle().ItemSpacing.x;
+                const float footerWidth = cancelSize.x + actionSpacing + primarySize.x;
+                const bool stackFooter = ImGui::GetContentRegionAvail().x < footerWidth;
                 if (!stackFooter) ImGui::SetCursorPosX(std::max(ImGui::GetStyle().WindowPadding.x,
-                    ImGui::GetWindowContentRegionMax().x - primaryWidth - 112.f));
-                if (aura::ui::ActionButton(L(Cancel), ImVec2(stackFooter ? -1.f : 100.f, 32.f), aura::ui::ButtonVariant::Quiet)) {
+                    ImGui::GetWindowContentRegionMax().x - footerWidth));
+                else cancelSize.x = primarySize.x = -1.0f;
+                if (aura::ui::ActionButton(L(Cancel), cancelSize, aura::ui::ButtonVariant::Quiet)) {
                     state.pendingScanFolders.clear();
                     state.pendingScanIsDirectDriveRootDrop = false;
                     state.scanDialogAutoStart = false;
@@ -35676,9 +35740,8 @@ void RenderUI(AppState& state) {
 #if ARIS_PREVIEW_ISOLATION
                 ThemeInspector::RegisterLastItem("info.qaScanCancel", L(Cancel), "src/main.cpp");
 #endif
-                if (!stackFooter) ImGui::SameLine(0.f, 12.f);
-                if (aura::ui::ActionButton(selected ? L(Scan_StartScan) : L(Scan_SelectAndScan),
-                        ImVec2(stackFooter ? -1.f : primaryWidth, 32.f), aura::ui::ButtonVariant::PrimarySearch)) {
+                if (!stackFooter) ImGui::SameLine(0.0f, actionSpacing);
+                if (aura::ui::ActionButton(primaryLabel, primarySize, aura::ui::ButtonVariant::PrimarySearch)) {
                     state.scanDialogAutoStart = false;
                     if (selected) {
                         startScanForFolders(state.pendingScanFolders, false);
@@ -35695,7 +35758,7 @@ void RenderUI(AppState& state) {
         ImGui::EndPopup();
     }
     if (openScanResult) ImGui::OpenPopup(scanResultPopup);
-    PlaceScanDialogInMainViewport(scanResultPopup, scanDialogWidth, scanDialogMaxHeight);
+    PlaceDialogInMainViewport(scanResultPopup, scanDialogWidth, scanDialogMaxHeight);
     if (BeginTransientScrollbarPopupModal(scanResultPopup, nullptr, scanDialogFlags)) {
         scanOriginalVisible = true;
         { ReadingTextScope readingResult;
@@ -35771,15 +35834,18 @@ void RenderUI(AppState& state) {
             }
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
             if (showFailures) {
-                if (aura::ui::ActionButton(L(ScanUi_ViewFailures), ImVec2(0, 32.f), aura::ui::ButtonVariant::Quiet)) ImGui::OpenPopup("##ScanFailureDetails");
+                const ImVec2 failuresSize = aura::ui::FittedActionButtonSize(L(ScanUi_ViewFailures), ImVec2(0.0f, 32.0f));
+                if (aura::ui::ActionButton(L(ScanUi_ViewFailures), failuresSize, aura::ui::ButtonVariant::Quiet)) ImGui::OpenPopup("##ScanFailureDetails");
                 ThemeInspector::RegisterLastItem("scan.result.failures");
             }
             const bool showRescan = !scanIsCleanup && (scanView.phase == Phase::Paused || scanView.phase == Phase::Empty ||
                 (networkUnreachable && scanWorkflowSnapshot.discovered == 0));
             if (showRescan) {
                 const bool resume = scanView.phase == Phase::Paused;
-                if (showFailures) ScanDialogNextAction(resume ? L(ScanUi_Rescan) : L(ScanUi_ChooseAgain));
-                if (aura::ui::ActionButton(resume ? L(ScanUi_Rescan) : L(ScanUi_ChooseAgain), ImVec2(0, 32.f), aura::ui::ButtonVariant::Quiet)) {
+                const char* rescanLabel = resume ? L(ScanUi_Rescan) : L(ScanUi_ChooseAgain);
+                const ImVec2 rescanSize = aura::ui::FittedActionButtonSize(rescanLabel, ImVec2(0.0f, 32.0f));
+                if (showFailures) ScanDialogNextAction(rescanSize.x);
+                if (aura::ui::ActionButton(rescanLabel, rescanSize, aura::ui::ButtonVariant::Quiet)) {
                     const auto folders = resume ? state.lastScannedFolders : std::vector<std::string>{};
                     ResetScanDialogResult(state);
                     state.pendingScanFolders = folders;
@@ -35789,8 +35855,9 @@ void RenderUI(AppState& state) {
                 }
                 ThemeInspector::RegisterLastItem("scan.result.rescan");
             }
-            if (showFailures || showRescan) ScanDialogNextAction(L(Done), 100.f);
-            if (aura::ui::ActionButton(L(Done), ImVec2(100.f, 32.f), aura::ui::ButtonVariant::PrimarySearch)) {
+            const ImVec2 doneSize = aura::ui::FittedActionButtonSize(L(Done), ImVec2(100.0f, 32.0f));
+            if (showFailures || showRescan) ScanDialogNextAction(doneSize.x);
+            if (aura::ui::ActionButton(L(Done), doneSize, aura::ui::ButtonVariant::PrimarySearch)) {
                 ResetScanDialogResult(state);
                 ImGui::CloseCurrentPopup();
             }
@@ -35798,7 +35865,7 @@ void RenderUI(AppState& state) {
 #if ARIS_PREVIEW_ISOLATION
             ThemeInspector::RegisterLastItem("info.qaScanDone", L(Done), "src/main.cpp");
 #endif
-            PlaceScanDialogInMainViewport("##ScanFailureDetails", scanDialogWidth, scanDialogMaxHeight);
+            PlaceDialogInMainViewport("##ScanFailureDetails", scanDialogWidth, scanDialogMaxHeight);
             if (BeginTransientScrollbarPopupModal("##ScanFailureDetails", nullptr, scanDialogFlags)) {
                 char caption[128]; std::snprintf(caption, sizeof(caption), L(ScanUi_FailuresTitleFmt), scanView.failed);
                 if (DrawScanDialogHeader(caption, true) || (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape))) ImGui::CloseCurrentPopup();
@@ -35852,7 +35919,7 @@ void RenderUI(AppState& state) {
         ImGui::OpenPopup("##ScanDropBusy");
         state.showScanBusyNotice = false;
     }
-    PlaceScanDialogInMainViewport("##ScanDropBusy", scanDialogWidth, scanDialogMaxHeight);
+    PlaceDialogInMainViewport("##ScanDropBusy", scanDialogWidth, scanDialogMaxHeight);
     if (BeginTransientScrollbarPopupModal("##ScanDropBusy", nullptr, scanDialogFlags)) {
         { ReadingTextScope readingBusy;
         if (DrawScanDialogHeader(L(ScanUi_BusyTitle), true) ||
@@ -35897,11 +35964,21 @@ void RenderUI(AppState& state) {
         ImGui::OpenPopup(L(Dlg_NewPlaylist));
         state.showPlaylistDialog = false;
     }
+    if (ImGui::IsPopupOpen(L(Dlg_NewPlaylist))) {
+        ReadingTextScope reading;
+        const auto& style = ImGui::GetStyle();
+        const float workWidth = ImGui::GetMainViewport()->WorkSize.x - 2.0f * style.DisplaySafeAreaPadding.x;
+        const float actionsWidth = aura::ui::FittedActionButtonSize(L(Main_CreateBtn), ImVec2(100, 0)).x +
+            aura::ui::metrics::kGap12 + aura::ui::FittedActionButtonSize(L(Cancel), ImVec2(100, 0)).x;
+        const float dialogWidth = std::clamp(std::max(250.0f, actionsWidth) + 2.0f * aura::ui::metrics::kGap24,
+            style.WindowMinSize.x, std::max(style.WindowMinSize.x, workWidth));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(dialogWidth, 0), ImVec2(FLT_MAX, FLT_MAX));
+    }
     if (aura::ui::BeginAlertDialog(L(Dlg_NewPlaylist), L(Dlg_NewPlaylist))) {
         { ReadingTextScope _readingPopup;  // dialog body is a reading surface
         EscClosePopup();
-        ImGui::Text("%s", L(PL_PlaylistName));
-        ImGui::SetNextItemWidth(250);
+        ImGui::TextWrapped("%s", L(PL_PlaylistName));
+        ImGui::SetNextItemWidth(std::min(250.0f, ImGui::GetContentRegionAvail().x));
 
         // 增加 Enter 键回车提交支持
         bool enterPressed = ImGui::InputText("##PlaylistName", state.playlistNameBuffer, sizeof(state.playlistNameBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -35923,10 +36000,16 @@ void RenderUI(AppState& state) {
             if (isDuplicateName) canCreate = false;
         }
         if (isDuplicateName) {
+            ImGui::PushTextWrapPos(0.0f);
             ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), L(Main_DupNameWarn));
+            ImGui::PopTextWrapPos();
         }
+        const ImVec2 createSize = aura::ui::FittedActionButtonSize(L(Main_CreateBtn), ImVec2(100, 0));
+        const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(Cancel), ImVec2(100, 0));
+        const bool actionsFit = createSize.x + ImGui::GetStyle().ItemSpacing.x + cancelSize.x <=
+            ImGui::GetContentRegionAvail().x;
         ImGui::BeginDisabled(!canCreate);
-        if (aura::ui::ActionButton(L(Main_CreateBtn), ImVec2(100, 0), aura::ui::ButtonVariant::PrimarySearch) || (canCreate && enterPressed)) {
+        if (aura::ui::ActionButton(L(Main_CreateBtn), createSize, aura::ui::ButtonVariant::PrimarySearch) || (canCreate && enterPressed)) {
             int64_t newId = state.database.createPlaylist(state.playlistNameBuffer);
             if (newId > 0) {
                 state.playlists = state.database.getAllPlaylists();
@@ -35947,8 +36030,8 @@ void RenderUI(AppState& state) {
         }
         ImGui::EndDisabled();
 
-        ImGui::SameLine();
-        if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 0), aura::ui::ButtonVariant::Quiet)) {
+        if (actionsFit) ImGui::SameLine();
+        if (aura::ui::ActionButton(L(Cancel), cancelSize, aura::ui::ButtonVariant::Quiet)) {
             ImGui::CloseCurrentPopup();
         }
         }
@@ -36426,21 +36509,33 @@ void RenderUI(AppState& state) {
     setupPalette.panelBg.w = 1.0f;
     std::array<ImVec4, 4> setupSurfaces;
     setupSurfaces.fill(setupPalette.panelBg);
-    ImGuiWindowFlags newDbFlags = ImGuiWindowFlags_AlwaysAutoResize;
+    ImGuiWindowFlags newDbFlags = ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    const auto* newDbViewport = ImGui::GetMainViewport();
+    float newDbWidth = requireDatabaseSetup ? aura::ui::dpi::Px(560.0f) : aura::ui::dpi::Px(420.0f);
+    if (ImGui::IsPopupOpen(L(Dlg_NewDB))) {
+        ReadingTextScope readingNewDb;
+        const auto& style = ImGui::GetStyle();
+        const float actionWidth = std::max({
+            aura::ui::FittedActionButtonSize(L(Main_ChooseStorageLocation)).x + style.ScrollbarSize,
+            aura::ui::FittedActionButtonSize(L(Create)).x,
+            aura::ui::FittedActionButtonSize(L(NewDB_OverwriteCreate)).x,
+            requireDatabaseSetup ? aura::ui::FittedActionButtonSize(L(File_OpenDB)).x : 0.0f,
+            aura::ui::FittedActionButtonSize(requireDatabaseSetup ? L(File_Exit) : L(Cancel)).x});
+        newDbWidth = std::max(newDbWidth, actionWidth + style.WindowPadding.x * 2.0f);
+    }
+    const float horizontalInset = requireDatabaseSetup ? aura::ui::dpi::Px(32.0f) : 32.0f;
+    newDbWidth = std::max(1.0f, std::min(newDbWidth, newDbViewport->WorkSize.x - horizontalInset));
+    float newDbMaxHeight = std::max(1.0f, newDbViewport->WorkSize.y - 32.0f);
     if (requireDatabaseSetup) {
-        const auto* viewport = ImGui::GetMainViewport();
-        // The dialog is a logical layout, so its own box has to follow the same
-        // interface factor as the fonts inside it. Otherwise every text line
-        // wraps into a ~560 px ribbon on a 4K screen at 200%.
         const float topInset =
-            (std::min)(aura::ui::dpi::Px(106.0f), viewport->WorkSize.y * 0.10f);
-        const float width = (std::min)(aura::ui::dpi::Px(560.0f),
-            viewport->WorkSize.x - aura::ui::dpi::Px(32.0f));
-        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
-            viewport->WorkPos.y + topInset), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(width, 0), ImGuiCond_Always);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0),
-            ImVec2(width, viewport->WorkSize.y - topInset - aura::ui::dpi::Px(16.0f)));
+            (std::min)(aura::ui::dpi::Px(106.0f), newDbViewport->WorkSize.y * 0.10f);
+        newDbMaxHeight = std::max(1.0f, newDbViewport->WorkSize.y - topInset - aura::ui::dpi::Px(16.0f));
+        ImGui::SetNextWindowViewport(newDbViewport->ID);
+        ImGui::SetNextWindowPos(ImVec2(newDbViewport->WorkPos.x + newDbViewport->WorkSize.x * 0.5f,
+            newDbViewport->WorkPos.y + topInset), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(newDbWidth, 0),
+            ImVec2(newDbWidth, newDbMaxHeight));
         ImGui::PushStyleColor(ImGuiCol_PopupBg, setupPalette.panelBg);
         ImGui::PushStyleColor(ImGuiCol_Border, setupPalette.panelBorder);
         ImGui::PushStyleColor(ImGuiCol_Separator, setupPalette.separatorColor);
@@ -36448,7 +36543,7 @@ void RenderUI(AppState& state) {
         ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0, 0, 0, 0.64f));
         newDbFlags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
     } else {
-        ImGui::SetNextWindowSize(ImVec2(aura::ui::dpi::Px(420.0f), 0), ImGuiCond_Always);
+        PlaceDialogInMainViewport(L(Dlg_NewDB), newDbWidth, newDbMaxHeight);
     }
     if (BeginTransientScrollbarPopupModal(L(Dlg_NewDB), nullptr, newDbFlags)) {
         { ReadingTextScope _readingPopup;  // dialog body is a reading surface
@@ -36478,6 +36573,44 @@ void RenderUI(AppState& state) {
         }
         if (!newDbPending && !requireDatabaseSetup) EscClosePopup();
         ImGui::BeginDisabled(newDbPending);
+
+        const ImGuiStyle& setupButtonStyle = ImGui::GetStyle();
+        const float contentWidth = ImGui::GetContentRegionAvail().x;
+        const float gap = setupButtonStyle.ItemSpacing.y;
+        const float buttonSpacing = setupButtonStyle.ItemSpacing.x;
+        const float uiScale = aura::ui::dpi::UiScale();
+        const float frameHeight = ImGui::GetFrameHeight();
+        const float setupButtonHeight = aura::ui::setup::ButtonHeight(uiScale, frameHeight);
+        const ImVec2 ordinaryMinimum(aura::ui::dpi::Px(aura::ui::setup::kCancelWidth), setupButtonHeight);
+        const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(Cancel), ordinaryMinimum);
+        const char* openDbLabel = L(File_OpenDB);
+        const char* exitLabel = L(File_Exit);
+        const auto resolveSetupRow = [&](ImVec2 createText) {
+            return aura::ui::setup::ResolveRow(contentWidth, buttonSpacing, createText,
+                ImGui::CalcTextSize(openDbLabel, nullptr, true),
+                ImGui::CalcTextSize(exitLabel, nullptr, true), setupButtonStyle.FramePadding.x, uiScale, frameHeight);
+        };
+        const auto ordinaryActionsFit = [&](float createWidth) {
+            return createWidth + buttonSpacing + cancelSize.x <= contentWidth;
+        };
+        const ImVec2 regularCreateText = ImGui::CalcTextSize(L(Create), nullptr, true);
+        const ImVec2 overwriteCreateText = ImGui::CalcTextSize(L(NewDB_OverwriteCreate), nullptr, true);
+        const ImVec2 widestCreateText = regularCreateText.x > overwriteCreateText.x ? regularCreateText : overwriteCreateText;
+        const float buttonRows = requireDatabaseSetup
+            ? (resolveSetupRow(widestCreateText).stacked ? 3.0f : 1.0f)
+            : (ordinaryActionsFit(std::max(ordinaryMinimum.x,
+                    widestCreateText.x + setupButtonStyle.FramePadding.x * 2.0f)) ? 1.0f : 2.0f);
+        float footerHeight = buttonRows * (setupButtonHeight + gap) + gap * 3.0f + 1.0f;
+        if (newDbPending) footerHeight += ImGui::GetTextLineHeight() + gap;
+        if (requireDatabaseSetup) {
+            footerHeight += ImGui::CalcTextSize(StartupNoDatabaseSetupHint(state), nullptr, false, contentWidth).y + gap;
+        }
+        const float bodyMaxHeight = std::max(1.0f, newDbMaxHeight - ImGui::GetCursorPosY() -
+            ImGui::GetCurrentWindowRead()->WindowPadding.y - footerHeight);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 1.0f), ImVec2(FLT_MAX, bodyMaxHeight));
+        BeginTransientScrollbarChild("##NewDbBody", ImVec2(0.0f, 0.0f),
+            ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize | ImGuiChildFlags_NavFlattened,
+            ImGuiWindowFlags_NoBackground);
         if (requireDatabaseSetup) {
             EmptyStateVisualAudit::Begin(static_cast<int>(state.settings.theme));
             ImFont* emphasisFont = GetUIFontEmphasis();
@@ -36498,7 +36631,9 @@ void RenderUI(AppState& state) {
             ImGui::TextColored(ImVec4(0.6f, 0.8f, 1.0f, 1.0f), "%s", L(NewDB_StoragePath));
             ImGui::TextWrapped("%s", dbDir.c_str());
         }
-        if (aura::ui::ActionButton(L(Main_ChooseStorageLocation), ImVec2(aura::ui::dpi::Px(140.0f), 0))) {
+        const ImVec2 storageSize = aura::ui::FittedActionButtonSize(L(Main_ChooseStorageLocation),
+            ImVec2(aura::ui::dpi::Px(140.0f), 0.0f));
+        if (aura::ui::ActionButton(L(Main_ChooseStorageLocation), storageSize)) {
             std::string folder = OpenFolderDialog(g_hwnd);
             if (!folder.empty()) {
                 if (Platform::FileSystem::IsNetworkPath(folder)) {
@@ -36525,13 +36660,10 @@ void RenderUI(AppState& state) {
             if (ext != ".db") fullName += ".db";
         }
         std::string fullPath = BuildDatabasePackageMainPathUtf8(dbDir + "\\" + fullName);
-        if (requireDatabaseSetup) {
-            ImGui::PushStyleColor(ImGuiCol_Text, setupPalette.hintColor);
-            ImGui::TextWrapped("%s %s", L(Meta_FullPath), fullPath.c_str());
-            ImGui::PopStyleColor();
-        } else {
-            ImGui::TextDisabled("%s %s", L(Meta_FullPath), fullPath.c_str());
-        }
+        ImGui::PushStyleColor(ImGuiCol_Text, requireDatabaseSetup ? setupPalette.hintColor :
+            ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s %s", L(Meta_FullPath), fullPath.c_str());
+        ImGui::PopStyleColor();
 
         // 检查是否已存在
         const std::string packageRoot = GetDatabasePackageRootUtf8(fullPath);
@@ -36540,7 +36672,8 @@ void RenderUI(AppState& state) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.2f, 1.0f));
             ImGui::TextWrapped(L(Main_OverwriteExistingWarn));
             ImGui::PopStyleColor();
-            ImGui::Checkbox(L(Main_ConfirmOverwriteCheck), &confirmOverwrite);
+            const std::string label = NewDbOverwriteCheckLabel(ImGui::GetContentRegionAvail().x);
+            ImGui::Checkbox(label.c_str(), &confirmOverwrite);
         } else {
             confirmOverwrite = false;
         }
@@ -36551,40 +36684,29 @@ void RenderUI(AppState& state) {
             ImGui::PopStyleColor();
         }
 
+        bool nameValid = !nameStr.empty() && nameStr.find_first_of("\\/:*?\"<>|") == std::string::npos;
+        bool canCreate = nameValid && (!exists || confirmOverwrite);
+        if (!nameValid && !nameStr.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.2f, 1));
+            ImGui::TextWrapped("%s", L(Main_IllegalCharsMsg));
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+
         ImGui::Spacing();
         if (requireDatabaseSetup) RenderDatabaseSetupSeparator();
         else ImGui::Separator();
         ImGui::Spacing();
 
-        bool nameValid = !nameStr.empty() && nameStr.find_first_of("\\/:*?\"<>|") == std::string::npos;
-        bool canCreate = nameValid && (!exists || confirmOverwrite);
-
         ImGui::BeginDisabled(!canCreate);
-        const ImGuiStyle& setupButtonStyle = ImGui::GetStyle();
         const char* createLabel = exists ? L(NewDB_OverwriteCreate) : L(Create);
-        const char* openDbLabel = L(File_OpenDB);
-        const char* exitLabel = L(File_Exit);
-        // Height follows the real line box (font + frame padding) with the
-        // design's 32 px as a floor, and the row splits into one button per
-        // line when three measured labels no longer fit side by side.
-        const aura::ui::setup::ButtonRow setupRow = aura::ui::setup::ResolveRow(
-            ImGui::GetContentRegionAvail().x,
-            setupButtonStyle.ItemSpacing.x,
-            ImGui::CalcTextSize(createLabel, nullptr, true),
-            ImGui::CalcTextSize(openDbLabel, nullptr, true),
-            ImGui::CalcTextSize(exitLabel, nullptr, true),
-            setupButtonStyle.FramePadding.x,
-            aura::ui::dpi::UiScale(),
-            ImGui::GetFrameHeight());
-        const float setupButtonHeight = aura::ui::setup::ButtonHeight(
-            aura::ui::dpi::UiScale(), ImGui::GetFrameHeight());
+        const auto setupRow = resolveSetupRow(exists ? overwriteCreateText : regularCreateText);
         const bool stackSetupButtons = requireDatabaseSetup && setupRow.stacked;
-        const float createWidth = requireDatabaseSetup
-            ? setupRow.create.x
-            : aura::ui::dpi::Px(aura::ui::setup::kCancelWidth);
+        const ImVec2 createSize = aura::ui::FittedActionButtonSize(createLabel, ordinaryMinimum);
+        const bool stackNewDbButtons = !ordinaryActionsFit(createSize.x);
         bool createClicked = requireDatabaseSetup
             ? DatabaseSetupButton(createLabel, setupRow.create, setupPalette, DatabaseSetupAction::Create)
-            : aura::ui::ActionButton(createLabel, ImVec2(createWidth, setupButtonHeight), aura::ui::ButtonVariant::PrimarySearch);
+            : aura::ui::ActionButton(createLabel, createSize, aura::ui::ButtonVariant::PrimarySearch);
 #ifdef ARIS_PREVIEW_ISOLATION
         const bool qaCreateClicked = std::exchange(state.qaCreateNewDbNow, false);
         createClicked = createClicked || (qaCreateClicked && canCreate);
@@ -36645,19 +36767,13 @@ void RenderUI(AppState& state) {
                 RequestHarkenSearchExit(g_hwnd, L"first-library-setup-exit");
             }
         } else {
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(Cancel), ImVec2(aura::ui::dpi::Px(120.0f), setupButtonHeight), aura::ui::ButtonVariant::Quiet)) {
+            if (!stackNewDbButtons) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(Cancel), cancelSize, aura::ui::ButtonVariant::Quiet)) {
                 newDbError.clear();
                 ImGui::CloseCurrentPopup();
             }
         }
 
-        if (!nameValid && !nameStr.empty()) {
-            if (!requireDatabaseSetup) ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.2f, 1));
-            ImGui::TextWrapped("%s", L(Main_IllegalCharsMsg));
-            ImGui::PopStyleColor();
-        }
         ImGui::EndDisabled();
         if (newDbPending) ImGui::TextUnformatted(requireDatabaseSetup ? L(NewDB_SetupPending) : L(Db_Creating));
         if (requireDatabaseSetup) {
@@ -48252,6 +48368,13 @@ void RenderUI(AppState& state) {
         const float kBarH = waveTransportH; // 底板总高度；控件尺寸不变，只收紧上下留白
         const float kBarPadX = workspacePx(8.0f);      // 左右内边距
         const float kModGap  = workspacePx(16.0f);     // 模块间统一间距
+        constexpr float kExportMinWidth = 90.0f;
+        const bool showRegionExport = hasRegion && state.audioEngine.isLoaded();
+        const ImVec2 exportSize = showRegionExport
+            ? aura::ui::FittedActionButtonSize(L(Main_ExportRegionBtn), ImVec2(kExportMinWidth, 24.0f))
+            : ImVec2(0.0f, 0.0f);
+        const float exportExtraWidth = std::max(0.0f, exportSize.x - kExportMinWidth);
+        const float exportModuleGap = std::max(workspacePx(4.0f), kModGap - exportExtraWidth * 0.5f - std::min(2.0f, exportExtraWidth));
         const bool kDockTransportModeInWaveFooter = true; // Low-priority playback/mode controls live mini + centered in footer.
         ImDrawList* barDl    = ImGui::GetWindowDrawList();
         ImVec2 barOrigin     = ImGui::GetCursorScreenPos();
@@ -49482,9 +49605,9 @@ void RenderUI(AppState& state) {
         }
 
         // [原则4] 分割线 — volume 组与选区之间
-        curX += kModGap * 0.5f;
+        curX += exportModuleGap * 0.5f;
         DrawTBDivider(curX);
-        curX += kModGap * 0.5f;
+        curX += exportModuleGap * 0.5f;
 
         //  MODULE 3.5: BPM Detection (music mode only, F-033)
 
@@ -49798,14 +49921,13 @@ void RenderUI(AppState& state) {
         //  注：选区时间文字已下移至底部文件名栏居中低调显示
         //      (见 waveFileNameBar 绘制段)
 
-        if (hasRegion && state.audioEngine.isLoaded()) {
-            const float expH = 24.0f;
+        if (showRegionExport) {
             // Export region button
-            ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(expH)));
+            ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(exportSize.y)));
             const ImVec4 exportSurface = TransportContrast::Over(ImGui::GetStyleColorVec4(ImGuiCol_Button), transportBarBg);
             ImGui::PushStyleColor(ImGuiCol_Text, TransportContrast::ForSurface(
                 ImGui::GetStyleColorVec4(ImGuiCol_Text), exportSurface, 4.7));
-            const bool exportRegionClicked = ImGui::Button(L(Main_ExportRegionBtn), ImVec2(90, expH));
+            const bool exportRegionClicked = ImGui::Button(L(Main_ExportRegionBtn), exportSize);
             TransportVisualAudit::Item("selection.export", true, ImGui::GetColorU32(ImGuiCol_Text), ImGui::GetColorU32(exportSurface));
             ImGui::PopStyleColor();
             if (exportRegionClicked) {
@@ -49825,7 +49947,7 @@ void RenderUI(AppState& state) {
                     }
                 }
             }
-            curX = ImGui::GetItemRectMax().x + 8.0f;
+            curX = ImGui::GetItemRectMax().x + (exportExtraWidth > 0.0f ? 4.0f : 8.0f);
         }
 
         const std::string transportItemCountText =
@@ -49839,7 +49961,7 @@ void RenderUI(AppState& state) {
 // 响应式折叠等级计算
         // 可用宽度 = 工具栏右边界 - 左侧已占用位置
         float m5RightEdge = barOrigin.x + barW - kBarPadX;
-        float m5LeftBound = curX + kModGap;
+        float m5LeftBound = curX + exportModuleGap;
         float m5Avail = m5RightEdge - m5LeftBound;
         if (m5Avail < 0) m5Avail = 0;
 
