@@ -12,6 +12,7 @@ namespace aura::ui::ActionButtonStyle {
 struct Observation {
     std::string label, window;
     ImVec2 min, max;
+    ImVec2 textSize, framePadding;
     ImVec4 clip;
     ImU32 text, fill;
     bool disabled;
@@ -32,7 +33,8 @@ inline void Record(const char* label) {
     const ImGuiCol fill = ImGui::IsItemActive() ? ImGuiCol_ButtonActive :
         ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button;
     observations.push_back({std::string(label, ImGui::FindRenderedTextEnd(label)), window->Name,
-        ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), window->ClipRect.ToVec4(),
+        ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::CalcTextSize(label, nullptr, true),
+        ImGui::GetStyle().FramePadding, window->ClipRect.ToVec4(),
         ImGui::GetColorU32(ImGuiCol_Text), ImGui::GetColorU32(fill),
         (GImGui->LastItemData.ItemFlags & ImGuiItemFlags_Disabled) != 0});
 #else

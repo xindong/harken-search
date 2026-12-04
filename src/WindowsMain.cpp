@@ -5070,11 +5070,12 @@ static void PollQaCommandFile(AppState& state) {
                 // capture script can reach controls below the fold. The tool body
                 // is named explicitly; otherwise only the settings page scrolls.
                 const float target=(float)getInt(raw,"y",0);
-                const std::string scrollWindow=getStr(raw,"window");
-                const std::string needle=scrollWindow.empty()?"SettingsBody":scrollWindow;
+                const std::string scrollWindow = getStr(raw,"window");
+                const char* body = getStr(raw, "scope") == "tool" ? "SettingsToolBody" : "SettingsBody";
+                const std::string needle = scrollWindow.empty() ? body : scrollWindow;
                 for(auto* window:ImGui::GetCurrentContext()->Windows)
                     if(window->WasActive && std::string(window->Name).find(needle)!=std::string::npos)
-                        window->Scroll.y=target;
+                        ImGui::SetScrollY(window, target);
             }
             if (action == "resize") {
                 if(auto* window=ImGui::FindWindowByName("###HarkenSettings")) ImGui::SetWindowSize(window,ImVec2((float)std::clamp(getInt(raw,"width",1000),640,1500),(float)std::clamp(getInt(raw,"height",760),480,1100)),ImGuiCond_Always);
@@ -5482,6 +5483,8 @@ static void PollQaCommandFile(AppState& state) {
             for (const auto& item : paint::observations) {
                 checks.push_back({{"label", item.label}, {"window", item.window},
                     {"bounds", {item.min.x, item.min.y, item.max.x, item.max.y}},
+                    {"text_size", {item.textSize.x, item.textSize.y}},
+                    {"frame_padding", {item.framePadding.x, item.framePadding.y}},
                     {"clip", {item.clip.x, item.clip.y, item.clip.z, item.clip.w}},
                     {"fg", rgba(item.text)}, {"fill", rgba(item.fill)}, {"disabled", item.disabled}});
             }

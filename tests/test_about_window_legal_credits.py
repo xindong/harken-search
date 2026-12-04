@@ -66,6 +66,32 @@ def test_about_opens_each_url_through_platform_openurl():
         assert f'urlLine(L(Main_About' in block
 
 
+def test_about_tabs_fit_the_current_font_and_anchor_the_underline_to_the_item():
+    tabs = _about_block().split("const auto pageTab", 1)[1].split("if (s_aboutPage == 0)", 1)[0]
+    assert "ImGui::GetFrameHeight()" in tabs
+    assert "ImGui::GetItemRectMax()" in tabs
+    assert "min.y + 39.0f" not in tabs
+    assert "ImVec2(tabW, 40.0f)" not in tabs
+
+
+def test_about_links_keep_the_original_click_targets_when_wrapped_to_their_cell():
+    links = _about_block().split("const auto urlLine", 1)[1].split('BeginTransientScrollbarTable("##AboutLinks"', 1)[0]
+    assert "ImGui::CalcTextSize(label)" in links
+    assert "ImGui::CalcTextSize(url)" in links
+    assert "ImGui::GetContentRegionAvail().x" in links
+    assert "ImGui::PushTextWrapPos" in links
+    assert "ImGui::IsItemClicked()) Platform::OpenUrl(url)" in links
+
+
+def test_about_legal_controls_fit_the_current_labels_and_available_width():
+    legal = _about_block().split("const char* docLabels[]", 1)[1]
+    assert "ImGui::CalcTextSize(label)" in legal
+    assert "columnCount" in legal
+    assert "ImGui::GetFrameHeight()" in legal
+    assert "ImVec2(buttonW, 42.0f)" not in legal
+    assert "ImVec2(170.0f, 40.0f)" not in legal
+
+
 def test_about_shows_brand_and_cindy_artwork():
     block = _about_block()
     assert "aura::ui::LoadPackagedAsset" in block
