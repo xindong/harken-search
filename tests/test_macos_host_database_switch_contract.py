@@ -35,3 +35,17 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
             r"_appState->database\.stopFileSystemWatcher\(\); "
             r"CoverModule::ShutdownCoverWallPrecache\(\); .*_appState\.reset\(\);",
         )
+
+    def test_scan_completion_requeries_before_rendering_the_database(self):
+        host = HOST.read_text(encoding="utf-8")
+        frame = host.split("- (void)renderFrame {", 1)[1].split("ImGui::Render();", 1)[0]
+        self.assertRegex(
+            re.sub(r"\s+", " ", frame),
+            r"PumpDatabaseSwitchIfPending\(state\); .*"
+            r"if \(state\.needsDatabaseRefresh\.load\(\) && !state\.dbSwitchInProgress && "
+            r"!state\.isScanning\.load\(\) && !ImGui::IsPopupOpen\(L\(Dlg_ScanFolder\)\) && "
+            r"state\.needsDatabaseRefresh\.exchange\(false\)\) \{ "
+            r"state\.invalidateCoverWallAfterDatabaseContentChange\(\); "
+            r"state\.viewMode = ViewMode::Database; "
+            r"RefreshSearchResults\(state, true\); \} .*RenderUI\(state\);",
+        )
