@@ -33645,6 +33645,23 @@ void RenderUI(AppState& state) {
             ImGui::Separator();
             ImGui::Dummy(ImVec2(0.0f, 14.0f));
 
+            const char* footerAction = s_aboutPage == 0 ? L(Main_AboutNextLegal) : L(Main_AboutBack);
+            const auto& style = ImGui::GetStyle();
+            char pageLabel[64]{};
+            std::snprintf(pageLabel, sizeof(pageLabel), L(Main_AboutPageFmt), s_aboutPage + 1);
+            const ImVec2 pageLabelSize = ImGui::CalcTextSize(pageLabel);
+            const float actionWidth = (std::min)(contentW, (std::max)(170.0f,
+                ImGui::CalcTextSize(footerAction).x + 2.0f * style.FramePadding.x));
+            const float actionHeight = (std::max)(40.0f, ImGui::GetFrameHeight());
+            const bool footerInline = pageLabelSize.x + style.ItemSpacing.x + actionWidth <= contentW;
+            const float footerRowsHeight = footerInline
+                ? (std::max)(pageLabelSize.y, actionHeight)
+                : pageLabelSize.y + style.ItemSpacing.y + actionHeight;
+            constexpr float footerGap = 12.0f;
+            const float footerHeight = 1.0f + style.ItemSpacing.y + footerRowsHeight;
+            const float footerY = ImGui::GetWindowSize().y -
+                style.WindowPadding.y - (std::max)(58.0f, footerHeight);
+
             if (s_aboutPage == 0) {
                 ImGui::TextUnformatted(L(Main_AboutHeading));
                 ImGui::Dummy(ImVec2(0.0f, 12.0f));
@@ -33764,8 +33781,10 @@ void RenderUI(AppState& state) {
                     ImGui::PopStyleColor();
                 }
                 ImGui::Dummy(ImVec2(0.0f, 8.0f));
-                const float legalH = (std::max)(140.0f,
-                    ImGui::GetWindowSize().y - ImGui::GetCursorPosY() - 120.0f);
+                const float legalY = ImGui::GetCursorPosY();
+                const float preferredLegalH = (std::max)(140.0f, ImGui::GetWindowSize().y - legalY - 120.0f);
+                const float legalH = (std::max)(1.0f, (std::min)(preferredLegalH,
+                    footerY - legalY - footerGap - style.ItemSpacing.y));
                 if (BeginTransientScrollbarChild("##AboutLegalText", ImVec2(0.0f, legalH), true)) {
                     ImGui::SetWindowFontScale(1.55f);
                     if (s_aboutResetLegalScroll) {
@@ -33782,18 +33801,10 @@ void RenderUI(AppState& state) {
                 }
                 ImGui::EndChild();
             }
-            const float footerY = ImGui::GetWindowSize().y -
-                ImGui::GetStyle().WindowPadding.y - 58.0f;
-            ImGui::SetCursorPosY((std::max)(ImGui::GetCursorPosY() + 12.0f, footerY));
+            ImGui::SetCursorPosY((std::max)(ImGui::GetCursorPosY() + footerGap, footerY));
             ImGui::Separator();
-            const char* footerAction = s_aboutPage == 0 ? L(Main_AboutNextLegal) : L(Main_AboutBack);
-            const auto& style = ImGui::GetStyle();
-            const float actionWidth = (std::min)(contentW, (std::max)(170.0f,
-                ImGui::CalcTextSize(footerAction).x + 2.0f * style.FramePadding.x));
-            const float actionHeight = (std::max)(40.0f, ImGui::GetFrameHeight());
-            ImGui::TextDisabled(L(Main_AboutPageFmt), s_aboutPage + 1);
-            const float pageWidth = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
-            if (pageWidth + style.ItemSpacing.x + actionWidth <= contentW) ImGui::SameLine();
+            ImGui::TextDisabled("%s", pageLabel);
+            if (footerInline) ImGui::SameLine();
             ImGui::SetCursorPosX(style.WindowPadding.x + contentW - actionWidth);
             if (aura::ui::ActionButton(footerAction, ImVec2(actionWidth, actionHeight))) {
                 s_aboutPage = s_aboutPage == 0 ? 1 : 0;

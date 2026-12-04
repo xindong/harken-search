@@ -92,6 +92,19 @@ def test_about_legal_controls_fit_the_current_labels_and_available_width():
     assert "ImVec2(170.0f, 40.0f)" not in legal
 
 
+def test_about_reserves_the_measured_footer_before_sizing_the_legal_scroller():
+    block = _about_block()
+    footer_layout = block.split("const char* footerAction", 1)[1].split(
+        'BeginTransientScrollbarChild("##AboutLegalText"', 1
+    )[0]
+    assert "ImGui::CalcTextSize(pageLabel)" in footer_layout
+    assert "ImGui::GetFrameHeight()" in footer_layout
+    assert "footerInline" in footer_layout
+    assert "footerHeight" in footer_layout
+    assert "footerY - legalY - footerGap - style.ItemSpacing.y" in footer_layout
+    assert "if (footerInline) ImGui::SameLine();" in block
+
+
 def test_about_shows_brand_and_cindy_artwork():
     block = _about_block()
     assert "aura::ui::LoadPackagedAsset" in block
