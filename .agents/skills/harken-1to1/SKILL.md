@@ -2,7 +2,7 @@
 name: harken-1to1
 description: Harken Search 一消一的仓库层补充：本项目参数（Windows/Mac 两条线、看板绑定、构建与测试）、比 QV 规则更严的本地要求、踩过的坑。不复制 QV 规则正文；执行以当轮 Service 规则和各机提示词为准。
 extends: cuevi-one-in-one-out
-base: 13fb21d1
+base: 31624a76
 ---
 
 # Harken Search 一消一（仓库层补充）
@@ -52,7 +52,7 @@ ctest --test-dir build_debug_arm64 --output-on-failure
 - **证据**：本机产出且可回读；先写口径（输入、命令、期望输出、通过条件）再报数字；拿不到写「未验证」。
 - **收尾链路**：传证据附件回读 id → `POST /pre-merge-acceptance`（ai 或 human）→ 合并 → 合并后复测（填 `verificationUri`/`verifiedAt`）→ `POST /complete-verified`（`evidenceUri=cuevi:attachment:<id>`，`candidateSha=acceptedCandidateSha`，`verifiedAt>=confirmedAt`）→ `POST /archive` → 回读 `done + archived`。
 - **回填**：PR 号用 `POST /v1/work-items/<卡号>/pull-request` 上报，候选 SHA 进 `POST /v1/progress` 的 `commitsOrArtifacts`，写完回读。
-- **Windows 唯一例外**：用户能看见的界面/前端变化走人工 QA（同一候选包 + SHA-256、自包含 HTML 报告、真机截图或 ≥15fps 录屏，写清只看哪几项）；用户确认后 `method=human` 必须带 `confirmationRef` 与 `confirmationQuote`。纯后台、数据、性能类改动不需要人验。
+- **谁验收只看蓝图**：分工正文是 Cuevi 项目蓝图里的规则《人类与 AI 分工》，本页不复述。界面呈现要人看一次（`method=human` + `confirmationRef` + `confirmationQuote`）；点击生效、数据变化这类客观行为由 AI 判定。纯后台、数据、性能类改动不需要人验。
 
 - 视觉或听感卡：明暗两套配色都要实际可读；关键检查点另附 3 倍放大截图。
 - 简单检查点默认用 GIF 展示（3–8 秒、约 15 fps、自动循环、≤15 MB）；多步流程、连续拖动滚动、需要判断时长或听感的，用原分辨率、**至少 15 fps** 的 MP4，听感必须保留实机声音。

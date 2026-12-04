@@ -78,5 +78,6 @@ Windows 线与 Mac 线同样是全自动，但闸口按 Windows 实际分两步�
 - **送验前（开发中 → 待验收）**：commit 到本卡分支 + push 到 origin，候选 SHA 此刻固定。验收回执要 `candidateSha`，`complete-verified` 要求它等于 `qaMerge.acceptedCandidateSha`，缺一不许送验。
 - **合并前**：必须有已通过必过检查的 PR 开到 `qa/current`；PR 号用 `POST /v1/work-items/{卡号}/pull-request` 上报，候选 SHA 进 `POST /v1/progress` 的 `commitsOrArtifacts`，写完回读。PR 不必在送验时就开。
 - **收尾链路**：传证据附件 → `pre-merge-acceptance` → 合并 → 合并后复测（填 `verificationUri` / `verifiedAt`）→ `complete-verified` → `archive` → 回读 `done + archived`。
-- **Windows 唯一例外**：用户能看见的界面/前端变化走人工 QA（候选包 + SHA-256、自包含 HTML 报告、真机截图或 ≥15fps 录屏，写清只看哪几项）；用户确认后用 `method=human` 记 pre-merge-acceptance，必带 `confirmationRef` 与 `confirmationQuote`（用户原话）。纯后台、数据、性能类改动不需要人验。
+- **用户能看见的界面**：界面呈现本身要人看一次（观感、层次、明暗可读性、听感、手感、体验取舍）；点击生效、数据变化这类能自动判断的行为由 AI 判定。人工确认用 `method=human` 记 pre-merge-acceptance，必带 `confirmationRef` 与 `confirmationQuote`（用户原话）。纯后台、数据、性能类改动不需要人验。
+- **分工正文只在 Cuevi 蓝图**：以项目蓝图里的规则《人类与 AI 分工》为准，本文件不存第二份。
 - 旧规矩「不提交、不推送、不自行合并」作废。红线不变：不伪造回执、不 force 推共享分支、不发版。
