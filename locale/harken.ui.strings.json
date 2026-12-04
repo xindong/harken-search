@@ -15494,6 +15494,13 @@
     {"id":"Batch_RuleModeSetFixed","type":"ui","zh":"设为固定值","en":"Set fixed value","ja":"固定値に設定"},
     {"id":"Batch_RuleModeAppendBefore","type":"ui","zh":"追加到前面","en":"Append before","ja":"前に追加"},
     {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"},
+    {
+      "id": "Main_MainAreaSelectHintMac",
+      "type": "ui",
+      "zh": "主波形区: 拖拽框选 | 单击跳播\n右键: 设出点\n有中键的鼠标也可用中键设入点",
+      "en": "Main area: drag to select | click to seek\nRight-click: set OUT\nMiddle-click to set IN if your mouse has one",
+      "ja": "メイン領域: ドラッグで範囲選択 | クリックでシーク\n右クリック: OUT 設定\nマウスに中ボタンがある場合は中クリックで IN 設定"
+    },
     {"id":"Batch_EditScopeFmt","type":"ui","zh":"本次只修改「%s」列。","en":"This edit changes only the %s column.","ja":"今回変更するのは「%s」列のみです。"}
   ]
 }
