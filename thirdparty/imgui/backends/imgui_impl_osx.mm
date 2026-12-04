@@ -133,9 +133,17 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view);
     float _posX;
     float _posY;
     NSRect _imeRect;
+    NSAttributedString* _markedText;
+    NSRange _markedSelection;
 }
 
 #pragma mark - Public
+
+- (void)dealloc
+{
+    [_markedText release];
+    [super dealloc];
+}
 
 - (void)setImePosX:(float)posX imePosY:(float)posY
 {
@@ -163,11 +171,13 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view);
 
 - (void)keyDown:(NSEvent*)event
 {
+    const BOOL wasComposing = [self hasMarkedText];
+    [self interpretKeyEvents:@[event]];
+    if (wasComposing || [self hasMarkedText])
+        return;
+
     if (!ImGui_ImplOSX_HandleEvent(event, self))
         [super keyDown:event];
-
-    // Call to the macOS input manager system.
-    [self interpretKeyEvents:@[event]];
 }
 
 - (void)keyUp:(NSEvent*)event
@@ -186,7 +196,9 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view);
     else
         characters = (NSString*)aString;
 
-    io.AddInputCharactersUTF8(characters.UTF8String);
+    [self unmarkText];
+    if (characters.length != 0)
+        io.AddInputCharactersUTF8(characters.UTF8String);
 }
 
 - (BOOL)acceptsFirstResponder
@@ -196,11 +208,18 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view);
 
 - (void)doCommandBySelector:(SEL)myselector
 {
+    if (myselector == @selector(cancelOperation:))
+        [self unmarkText];
 }
 
 - (nullable NSAttributedString*)attributedSubstringForProposedRange:(NSRange)range actualRange:(nullable NSRangePointer)actualRange
 {
-    return nil;
+    if (![self hasMarkedText] || range.location >= _markedText.length || range.length == 0)
+        return nil;
+    const NSRange clipped = NSMakeRange(range.location, MIN(range.length, _markedText.length - range.location));
+    if (actualRange)
+        *actualRange = clipped;
+    return [_markedText attributedSubstringFromRange:clipped];
 }
 
 - (NSUInteger)characterIndexForPoint:(NSPoint)point
@@ -215,25 +234,34 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view);
 
 - (BOOL)hasMarkedText
 {
-    return NO;
+    return _markedText.length != 0;
 }
 
 - (NSRange)markedRange
 {
-    return NSMakeRange(NSNotFound, 0);
+    return [self hasMarkedText] ? NSMakeRange(0, _markedText.length) : NSMakeRange(NSNotFound, 0);
 }
 
 - (NSRange)selectedRange
 {
-    return NSMakeRange(NSNotFound, 0);
+    return [self hasMarkedText] ? _markedSelection : NSMakeRange(NSNotFound, 0);
 }
 
 - (void)setMarkedText:(nonnull id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange
 {
+    NSAttributedString* marked = [string isKindOfClass:[NSAttributedString class]]
+        ? [string copy]
+        : [[NSAttributedString alloc] initWithString:string];
+    [_markedText release];
+    _markedText = marked;
+    const NSUInteger start = MIN(selectedRange.location, _markedText.length);
+    _markedSelection = NSMakeRange(start, MIN(selectedRange.length, _markedText.length - start));
 }
 
 - (void)unmarkText
 {
+    [_markedText release];
+    _markedText = nil;
 }
 
 - (nonnull NSArray<NSAttributedStringKey>*)validAttributesForMarkedText
@@ -478,8 +506,8 @@ bool ImGui_ImplOSX_Init(NSView* view)
     // Add the NSTextInputClient to the view hierarchy,
     // to receive keyboard events and translate them to input text.
     bd->KeyEventResponder = [[KeyEventResponder alloc] initWithFrame:NSZeroRect];
-    bd->InputContext = [[NSTextInputContext alloc] initWithClient:bd->KeyEventResponder];
     [view addSubview:bd->KeyEventResponder];
+    bd->InputContext = [bd->KeyEventResponder.inputContext retain];
     ImGui_ImplOSX_AddTrackingArea(view);
 
     platform_io.Platform_SetImeDataFn = [](ImGuiContext*, ImGuiViewport*, ImGuiPlatformImeData* data) -> void
@@ -828,6 +856,9 @@ static void ImGui_ImplOSX_AddTrackingArea(NSView* _Nonnull view)
     bd->Monitor = [NSEvent addLocalMonitorForEventsMatchingMask:eventMask
                                                         handler:^NSEvent* _Nullable(NSEvent* event)
     {
+        if ((event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp)
+            && event.window.firstResponder == bd->KeyEventResponder)
+            return event;
         ImGui_ImplOSX_HandleEvent(event, view);
         return event;
     }];
