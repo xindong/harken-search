@@ -8,8 +8,16 @@
 namespace harken::results {
 
 inline constexpr float kContentInsetX = aura::ui::workspace::kCoreWorkspaceMetrics.space8;
+inline constexpr ImGuiTableFlags kColumnResizeFlags =
+    ImGuiTableFlags_Resizable | ImGuiTableFlags_ResizeFromHeadersOnly;
 
 inline constexpr const char* TableName(bool browser) noexcept {
+    return browser ? "BrowserFileTableV1" : "FileTableV7";
+}
+
+// Previous results-table id: it had no audition-heat column. The first launch
+// after the column was appended imports its saved layout once.
+inline constexpr const char* LegacyTableName(bool browser) noexcept {
     return browser ? "BrowserFileTableV1" : "FileTableV6";
 }
 

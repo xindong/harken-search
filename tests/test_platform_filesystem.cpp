@@ -67,6 +67,22 @@ int main() {
         return 1;
     }
 
+#ifdef __APPLE__
+    const auto volumeName = "HarkenOfflineProbe-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const fs::path offlineFile = fs::path("/Volumes") / volumeName / "samples" / "missing.wav";
+    if (Platform::FileSystem::ProbePath(offlineFile.u8string()) !=
+        Platform::FileSystem::PathStatus::Unreachable) {
+        std::cerr << "FAIL: a file on a disconnected macOS volume is not locally missing\n";
+        return 1;
+    }
+#endif
+    if (Platform::FileSystem::ProbePath(path.u8string()) !=
+        Platform::FileSystem::PathStatus::Missing) {
+        std::cerr << "FAIL: a missing local file must remain eligible for cleanup\n";
+        return 1;
+    }
+
     if (!Platform::FileSystem::CreateDirectories(nested.u8string()) ||
         !Platform::FileSystem::Exists(nested.u8string())) {
         std::cerr << "FAIL: nested directory should be created\n";

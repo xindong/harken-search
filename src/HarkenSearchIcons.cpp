@@ -87,10 +87,20 @@ const char* BrandWordmarkFilename(BrandWordmark mark) {
 }
 
 std::string ResolveLogoPath(const char* filename) {
+    // Try exe-adjacent assets/ first on every platform. Packaged builds put the
+    // artwork next to the executable (macOS: Contents/MacOS/assets/...), while
+    // the working directory is not reliable there - launching from Finder or
+    // `open -a` leaves cwd at "/", so a cwd-relative lookup misses the file.
+    const std::string exeDir = Platform::GetExeDir();
+    if (!exeDir.empty()) {
 #ifdef _WIN32
-    std::string p1 = Platform::GetExeDir() + "\\assets\\logos\\brand\\" + filename;
-    if (Platform::FileSystem::CanOpenFileForRead(p1)) return p1;
+        const std::string sep = "\\";
+#else
+        const std::string sep = "/";
 #endif
+        std::string p1 = exeDir + sep + "assets" + sep + "logos" + sep + "brand" + sep + filename;
+        if (Platform::FileSystem::CanOpenFileForRead(p1)) return p1;
+    }
     std::string p2 = std::string("assets/logos/brand/") + filename;
     if (Platform::FileSystem::CanOpenFileForRead(p2)) return p2;
     return {};
@@ -120,12 +130,20 @@ PackagedAssetTex LoadPackagedAsset(const char* relativePath) {
     if (cached != g_packagedAssetTex.end())
         return {cached->second.glId, cached->second.w, cached->second.h};
     std::string path;
+    // Exe-adjacent candidate on every platform; same packaging reason as
+    // ResolveLogoPath - macOS bundles live under Contents/MacOS with cwd="/".
+    const std::string exeDir = Platform::GetExeDir();
+    if (!exeDir.empty()) {
 #ifdef _WIN32
-    std::string candidate = Platform::GetExeDir() + "\\";
-    for (const char* c = relativePath; *c; ++c)
-        candidate += (*c == '/') ? '\\' : *c;
-    if (Platform::FileSystem::CanOpenFileForRead(candidate)) path = candidate;
+        std::string candidate = exeDir + "\\";
+        for (const char* c = relativePath; *c; ++c)
+            candidate += (*c == '/') ? '\\' : *c;
+#else
+        std::string candidate = exeDir + "/";
+        candidate += relativePath;
 #endif
+        if (Platform::FileSystem::CanOpenFileForRead(candidate)) path = candidate;
+    }
     if (path.empty() && Platform::FileSystem::CanOpenFileForRead(relativePath))
         path = relativePath;
     BrandTex tex;

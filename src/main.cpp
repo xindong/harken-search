@@ -31,6 +31,7 @@
 #include "imgui_impl_win32.h"
 #elif defined(__APPLE__)
 #include "imgui_impl_osx.h"
+#include "platform/executable_path.h"
 // The shared UI keeps MSVC CRT spellings and Win32 type names; the macOS shim
 // supplies them without a Windows SDK. Windows uses the real headers.
 #include "platform/harken_macos_win32_shim.h"
@@ -71,6 +72,10 @@
 #include "sqlite3.h"
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
+#include "ScanFailureDetailUi.h"
+#include "ScanFailureExport.h"
+#include "ScanFailureHistory.h"
+#include "ScanFailureHistoryCapture.h"
 #include "PathUtils.h"  // Canonical folder filters and scroll targets.
 #include "FolderTreeContextActions.h"
 #include "SearchQuery.h"
@@ -128,6 +133,8 @@
 #include "AudioDragCard.h"
 #include "platform/animation_preferences.h"
 #include "HarkenSearchWidgets.h"        // Aris shared controls for core product flows
+#include "HarkenSearchMetrics.h"
+#include "ui/UiScale.h"
 #include "HarkenSearchIcons.h"          // 官方品牌字标（菜单栏/启动页同源）
 #include "../thirdparty/lucide/IconsLucide.h"
 #include "ThemeMascot.h"        // 主题精灵系统
@@ -144,6 +151,7 @@
 #include "platform/settings_import_dialog.h"
 #include "platform/cover_image_import_dialog.h"
 #include "platform/region_wav_export_dialog.h"
+#include "platform/scan_failure_export_dialog.h"
 #include "platform/thesaurus_json_dialog.h"
 #include "platform/harken_user_data_layout.h"
 #include "Localization.h"
@@ -505,6 +513,7 @@ static std::string TrimLine(const std::string& s) {
     return s.substr(a, b - a);
 }
 
+#ifdef _WIN32
 static bool ParseBool(const std::string& v, bool defVal) {
     std::string s = v;
     std::transform(s.begin(), s.end(), s.begin(), ::tolower);
@@ -520,6 +529,7 @@ static int ParseInt(const std::string& v, int defVal) {
 static float ParseFloat(const std::string& v, float defVal) {
     try { return std::stof(v); } catch (...) { return defVal; }
 }
+#endif
 
 static bool LooksLikeUtf8AsAnsiMojibake(const std::string& value) {
     if (value.empty()) return false;
@@ -615,6 +625,7 @@ static std::string SanitizeTabNameFromSettings(const std::string& rawValue) {
 namespace fs = std::filesystem;
 static fs::path Utf8ToPathMain(const std::string& str);
 
+#ifdef _WIN32
 static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::string& pathUtf8) {
     std::unordered_map<std::string, std::string> kv;
     std::string contents;
@@ -633,6 +644,7 @@ static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::
     }
     return kv;
 }
+#endif
 
 static bool SaveAppSettingsKeyValueFile(const std::string& pathUtf8, const std::vector<std::pair<std::string, std::string>>& items) {
     return harken::settings::SaveKeyValueFile(pathUtf8,items);
@@ -675,10 +687,16 @@ static void LoadReleaseNotesFromExeDir(bool forceReload) {
     g_releaseNotesUiState.message.clear();
     g_releaseNotesUiState.releases.clear();
 
-    const std::string notesDir = GetExeDirUtf8() + "\\";
+#ifdef __APPLE__
+    const auto executable = Platform::GetExecutablePath();
+    if (executable.status != Platform::ExecutablePathStatus::Success) return;
+    const fs::path notesDir = Utf8ToPathMain(executable.pathUtf8).parent_path().parent_path() / "Resources";
+#else
+    const fs::path notesDir = Utf8ToPathMain(GetExeDirUtf8());
+#endif
     std::string jsonText;
     const auto readNotes = [&](const char* filename) {
-        const std::string notesPath = notesDir + filename;
+        const std::string notesPath = PathToUtf8Main(notesDir / filename);
         return Platform::FileSystem::ReadFileText(notesPath, jsonText);
     };
     if ((!readNotes(aris::update::kUpdateReleaseNotesFilename) &&
@@ -1239,6 +1257,50 @@ int g_sidebarPickerInitialFrame = -1;
 
 // SECTION 2 - Keybindings and Shortcuts
 
+static constexpr KeyBinding kOpenDatabaseBinding{ImGuiKey_O, true, false, false};
+static constexpr KeyBinding kNewDatabaseBinding{ImGuiKey_N, true, false, false};
+static constexpr KeyBinding kOpenFolderBinding{ImGuiKey_O, true, true, false};
+static int recordingShortcutIndex = -1;
+static bool s_shortcutsWindowOpen = false;
+
+static constexpr bool ShortcutBindingsMatch(const KeyBinding& left, const KeyBinding& right) {
+    return left.key == right.key && left.ctrl == right.ctrl &&
+           left.shift == right.shift && left.alt == right.alt;
+}
+
+static std::optional<LStr> ReservedOpenShortcutLabel(const KeyBinding& binding) {
+    if (ShortcutBindingsMatch(binding, kOpenFolderBinding)) return LStr::File_OpenFolder;
+#ifdef _WIN32
+    if (ShortcutBindingsMatch(binding, kOpenDatabaseBinding)) return LStr::File_OpenDB;
+#endif
+    return std::nullopt;
+}
+
+struct FixedShortcutEntry {
+    LStr label;
+    KeyBinding binding;
+};
+
+static constexpr FixedShortcutEntry kFixedShortcuts[] = {
+    {LStr::File_OpenDB, kOpenDatabaseBinding},
+    {LStr::File_NewDB, kNewDatabaseBinding},
+    {LStr::File_OpenFolder, kOpenFolderBinding},
+    {LStr::Undo_UndoBtn, {ImGuiKey_Z, true, false, false}},
+    {LStr::Undo_RedoBtn, {ImGuiKey_Y, true, false, false}},
+    {LStr::ScDesc_ReopenTab, {ImGuiKey_T, true, true, false}},
+    {LStr::Ctx_CopyFilePath, {ImGuiKey_C, true, false, true}},
+    {LStr::Ctx_CopyCover, {ImGuiKey_C, true, true, false}},
+    {LStr::Ctx_PasteCover, {ImGuiKey_V, true, true, false}},
+};
+
+static void OpenFolderInBrowser(AppState& state) {
+    const std::string folder = OpenFolderDialog(g_hwnd);
+    if (!folder.empty()) {
+        state.fileBrowser.navigateTo(folder);
+        state.viewMode = ViewMode::Browser;
+    }
+}
+
 static void ProcessKeybindings(AppState& state) {
     // The first-library modal must also block shortcuts handled outside ImGui.
     if (state.startupNeedsDatabaseSetup) return;
@@ -1318,7 +1380,7 @@ static void ProcessKeybindings(AppState& state) {
             const KeyBinding& kb = (g_shortcuts[i].customKey.key != ImGuiKey_None)
                                    ? g_shortcuts[i].customKey
                                    : g_shortcuts[i].defaultKey;
-            if (kb.key == ImGuiKey_None) return false;
+            if (kb.key == ImGuiKey_None || ReservedOpenShortcutLabel(kb)) return false;
             if (!IsKeyJustPressed(ks, kb.key)) return false;
             if (kb.ctrl != ks.keyCtrl) return false;
             if (kb.shift != ks.keyShift) return false;
@@ -1694,20 +1756,24 @@ static void ProcessKeybindings(AppState& state) {
                     RefreshSearchResults(state, true);
                 }
             }
-            // Ctrl+N: New Database
-            if (!io.WantTextInput &&
-                io.KeyCtrl && !io.KeyShift && !io.KeyAlt &&
-                ImGui::IsKeyPressed(ImGuiKey_N, false)) {
+            const auto isFixedShortcutPressed = [&io](const KeyBinding& binding) {
+                if (s_shortcutsWindowOpen && recordingShortcutIndex >= 0 &&
+                    ReservedOpenShortcutLabel(binding)) return false;
+                return !io.WantTextInput &&
+                    io.KeyCtrl == binding.ctrl && io.KeyShift == binding.shift &&
+                    io.KeyAlt == binding.alt && ImGui::IsKeyPressed(binding.key, false);
+            };
+            if (isFixedShortcutPressed(kNewDatabaseBinding)) {
                 state.showNewDbDialog = true;
             }
+            if (isFixedShortcutPressed(kOpenFolderBinding)) {
+                OpenFolderInBrowser(state);
+            }
 #ifdef _WIN32
-            // Ctrl+O: Open Database
-            if (!io.WantTextInput &&
-                io.KeyCtrl && !io.KeyShift && !io.KeyAlt &&
-                ImGui::IsKeyPressed(ImGuiKey_O, false)) {
-                std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8(g_hwnd);
-                if (!p.empty()) {
-                    SwitchDatabase(state, p);
+            if (isFixedShortcutPressed(kOpenDatabaseBinding)) {
+                const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8(g_hwnd);
+                if (!databasePath.empty()) {
+                    SwitchDatabase(state, databasePath);
                 }
             }
 #endif
@@ -1901,12 +1967,14 @@ static std::string SaveDatabaseFileDialogUtf8(HWND owner) {
 
 #endif
 
+#ifdef _WIN32
 static std::string TrimCopy(std::string s) {
     auto isSpace = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
     while (!s.empty() && isSpace((unsigned char)s.front())) s.erase(s.begin());
     while (!s.empty() && isSpace((unsigned char)s.back())) s.pop_back();
     return s;
 }
+#endif
 
 static void AutoRenameTabBySearch(AppState& state, const std::string& searchText) {
     if (!state.settings.autoRenameTabBySearch) return;
@@ -1933,6 +2001,7 @@ static void AutoRenameTabBySearch(AppState& state, const std::string& searchText
     state.listTabs[state.activeTabIndex].name = displayName.empty() ? L(Misc_AllFiles) : displayName;
 }
 
+#ifdef _WIN32
 static std::string SanitizeWindowsName(std::string name) {
     const std::string invalid = "<>:\"/\\|?*";
     for (char& c : name) {
@@ -1943,12 +2012,15 @@ static std::string SanitizeWindowsName(std::string name) {
     if (name.empty()) name = "_";
     return name;
 }
+#endif
 
 // FolderRenameOp → AppState.h
 
 // OpenGL function loading (minimal)
+#ifdef _WIN32
 typedef BOOL(WINAPI* PFNWGLSWAPINTERVALEXTPROC)(int interval);
 PFNWGLSWAPINTERVALEXTPROC wglSwapIntervalEXT = nullptr;
+#endif
 
 // Global window handle for dialogs (defined in WindowsMain.cpp)
 // extern HWND g_hwnd; -- see WindowsMain.h
@@ -2842,6 +2914,7 @@ bool PitchKnob(const char* label, float* value, float minVal, float maxVal, floa
     return valueChanged;
 }
 
+#ifdef _WIN32
 #ifndef WM_COPYGLOBALDATA
 #define WM_COPYGLOBALDATA 0x0049
 #endif
@@ -3075,6 +3148,13 @@ public:
     HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
     HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**) override { return OLE_E_ADVISENOTSUPPORTED; }
 };
+#endif
+
+#ifdef _WIN32
+static constexpr bool kExternalFileDragAvailable = true;
+#else
+static constexpr bool kExternalFileDragAvailable = false;
+#endif
 
 // Drag operation guard to prevent multiple triggers
 static bool g_isDragging = false;
@@ -3135,7 +3215,9 @@ void ResetDragState() {
 }
 
 // Drag card state for visual feedback
+#ifdef _WIN32
 static bool g_mainWindowHiddenForDrag = false;
+#endif
 // g_hideWindowOnDragDelayMs → WindowsMain.h/cpp，由设置中的 hideWindowOnDragDelayMs 同步
 // g_savedPlacementForDragHide, g_savedPlacementForDragHideValid → WindowsMain.cpp
 
@@ -3152,6 +3234,7 @@ struct DragCardOrigin {
     std::wstring displayName;
 };
 
+#ifdef _WIN32
 static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks, int channels, int bars) {
     if (peaks.empty() || bars <= 0) return {};
     const int safeChannels = (std::max)(1, channels);
@@ -3173,6 +3256,7 @@ static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks,
     for (float& value : envelope) value = std::clamp(value, 0.0f, 1.0f);
     return envelope;
 }
+#endif
 
 static std::wstring DisplayNameForDragPath(const std::string& pathUtf8) {
     std::wstring wide = Utf8ToWide(pathUtf8);
@@ -3203,6 +3287,7 @@ static bool TryGetCachedDragPeaks(const std::string& pathUtf8, std::vector<float
     return false;
 }
 
+#ifdef _WIN32
 // 拖出小卡已有完整视觉反馈；用 1×1 全透明拖影屏蔽 Windows 默认的文件名浮标。
 static void SuppressDefaultDragImage(IDataObject* dataObject) {
     if (!dataObject) return;
@@ -3239,7 +3324,10 @@ static void SuppressDefaultDragImage(IDataObject* dataObject) {
 }
 
 // Start drag operation for files
+#endif
+
 void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr) {
+#ifdef _WIN32
     if (files.empty()) return;
     if (g_isDragging) return;  // Prevent re-entry
     if (g_dragInitiated) return;  // Already initiated drag for this click
@@ -3397,6 +3485,10 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         }
         finalizeDragState(false);
     }
+#else
+    (void)files;
+    (void)origin;
+#endif
 }
 
 // Drag temp files (cleaned up FIFO to avoid unbounded growth)
@@ -3446,6 +3538,7 @@ static void TrackTempDragFile(const std::string& pathUtf8) {
     }
 }
 
+#ifdef _WIN32
 // Create a temp "alias" for a file so the DAW sees a different filename (suffix), without altering the original.
 static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, const std::string& desiredFileNameUtf8) {
     std::string dirUtf8 = GetTempDragDirUtf8();
@@ -3463,7 +3556,9 @@ static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, c
     TrackTempDragFile(dstUtf8);
     return dstUtf8;
 }
+#endif
 
+namespace drag_export {
 static void SplitFileNameUtf8(const std::string& pathUtf8, std::string& outStem, std::string& outExtWithDot) {
     try {
         fs::path p(Utf8ToWide(pathUtf8));
@@ -3476,6 +3571,7 @@ static void SplitFileNameUtf8(const std::string& pathUtf8, std::string& outStem,
     }
     outStem = SanitizeWindowsName(outStem);
     if (outExtWithDot.empty()) outExtWithDot = ".wav";
+}
 }
 
 // Forward declaration — defined below after helper functions
@@ -3520,6 +3616,7 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
                      bool keepHarkenSearchProcessingSuffix = true,
                      const DragCardOrigin* origin = nullptr,
                      const std::string& harkenMetaJson = std::string()) {
+    if (!kExternalFileDragAvailable) return;
     if (!engine.isLoaded()) return;
     if (g_isDragging) return;
 
@@ -3728,7 +3825,7 @@ static bool PrepareCurrentAudioForTransfer(AudioEngine& engine,
 
     if (needsProc || hasRegion) {
         std::string stem, ext;
-        SplitFileNameUtf8(engine.getFileInfo().filePath, stem, ext);
+        drag_export::SplitFileNameUtf8(engine.getFileInfo().filePath, stem, ext);
         std::string suffix;
         if (keepHarkenSearchProcessingSuffix) {
             suffix = hasRegion ? "_region" : "";
@@ -3827,7 +3924,7 @@ static bool ExportFileWithCurrentTransferProcessing(AudioEngine& currentEngine,
     }
 
     std::string stem, ext;
-    SplitFileNameUtf8(sourcePath, stem, ext);
+    drag_export::SplitFileNameUtf8(sourcePath, stem, ext);
     std::string tempDir = GetTempDragDirUtf8();
     std::string finalName = MakeUniqueDragName(
         tempDir, stem + BuildTransferSuffix(processingSnapshot, includeRegion, keepHarkenSearchProcessingSuffix), ".wav");
@@ -3955,6 +4052,7 @@ static bool BuildTransferPayloadForPaths(AudioEngine& engine,
 }
 
 void StartAudioFileDrag(AppState& state, const std::string& filePath) {
+    if (!kExternalFileDragAvailable) return;
     if (filePath.empty() || g_isDragging || g_dragInitiated) return;
     std::vector<std::string> files;
     std::string error;
@@ -4886,6 +4984,7 @@ static std::wstring FindInstalledSteinbergExecutable(const DawTarget& target) {
     return L"";
 }
 
+#ifdef _WIN32
 static std::wstring FindReaperUserPluginsDir(const DawTarget& target) {
     if (Platform::HarkenUserData::PreviewIsolationActive()) return L"";
 
@@ -4963,6 +5062,7 @@ static bool EnsureReaperExtensionInstalled(const DawTarget& target, std::string&
         " — restart REAPER to activate";
     return true;
 }
+#endif
 
 static bool IsNonBlockingReaperInstallFailure(const std::string& msg) {
     return msg.find("REAPER is using it") != std::string::npos;
@@ -7518,40 +7618,82 @@ void FlushSettingsDirty(AppState& state) {
 static constexpr int kResultsCoverColumnIndex = 17;
 static constexpr int kResultsLegacyColumnCount = kResultsCoverColumnIndex + 4;
 static constexpr int kResultsNewMetadataColumnCount = 2;
+// Audition heat is a real results-table column. It is registered after every
+// older column so all existing physical column indices keep their meaning.
+static constexpr int kResultsHeatColumnCount = 1;
+static constexpr int kResultsTailColumnCount = kResultsNewMetadataColumnCount + kResultsHeatColumnCount;
+
+// Copy one saved results-table layout into a freshly sized settings block.
+// Trailing columns of the new layout start from their defaults (metadata hidden,
+// audition heat visible) so an appended column can never inherit a stale slot.
+static void CopyResultsColumnSettings(ImGuiTableSettings* saved, ImGuiTableSettings* target,
+                                      int savedCoverCount, int coverColumnCount, int totalColumns) {
+    target->SaveFlags = saved->SaveFlags;
+    target->RefScale = saved->RefScale;
+    auto* columns = target->GetColumnSettings();
+    for (int index = kResultsLegacyColumnCount + coverColumnCount; index < totalColumns; ++index) {
+        columns[index].Index = static_cast<ImGuiTableColumnIdx>(index);
+        columns[index].DisplayOrder = static_cast<ImGuiTableColumnIdx>(index);
+        columns[index].WidthOrWeight = -1.0f;
+        columns[index].IsEnabled = index >= totalColumns - kResultsHeatColumnCount ? 1 : 0;
+    }
+    for (int index = 0; index < saved->ColumnsCount; ++index) {
+        const auto& column = saved->GetColumnSettings()[index];
+        if (column.Index < 0 || (savedCoverCount && !coverColumnCount && index == kResultsCoverColumnIndex)) continue;
+        const int targetIndex = index < kResultsCoverColumnIndex + savedCoverCount
+            ? index : index + coverColumnCount - savedCoverCount;
+        if (targetIndex < 0 || targetIndex >= totalColumns) continue;
+        columns[targetIndex] = column;
+        columns[targetIndex].Index = static_cast<ImGuiTableColumnIdx>(targetIndex);
+    }
+}
 
 static void MigrateResultsColumnSettings(ImGuiID tableId, int totalColumns, int coverColumnCount) {
     ImGuiTableSettings* saved = ImGui::TableSettingsFindByID(tableId);
     if (!saved || saved->ColumnsCount == totalColumns) return;
     const int savedCount = saved->ColumnsCount;
-    const int savedExtraColumns = savedCount - kResultsLegacyColumnCount;
-    if (savedExtraColumns < 0 || savedExtraColumns > kResultsNewMetadataColumnCount + 1) return;
+    // Layouts written by this build always carry cover + metadata + heat; the
+    // older ones carry fewer trailing columns. Each width has exactly one meaning.
+    const int currentBase = kResultsLegacyColumnCount + kResultsTailColumnCount;
+    const int legacyBase = kResultsLegacyColumnCount + kResultsNewMetadataColumnCount;
+    int savedCoverCount = -1;
+    if (savedCount == currentBase || savedCount == currentBase + 1) {
+        savedCoverCount = savedCount - currentBase;
+    } else if (savedCount == legacyBase || savedCount == legacyBase + 1) {
+        savedCoverCount = savedCount - legacyBase;
+    } else if (savedCount == kResultsLegacyColumnCount || savedCount == kResultsLegacyColumnCount + 1) {
+        savedCoverCount = savedCount - kResultsLegacyColumnCount;
+    }
+    if (savedCoverCount < 0) return;
 
-    const int savedCoverCount = savedExtraColumns < kResultsNewMetadataColumnCount
-        ? savedExtraColumns : savedExtraColumns - kResultsNewMetadataColumnCount;
     auto& settings = GImGui->SettingsTables;
     const int savedOffset = settings.offset_from_ptr(saved);
     ImGuiTableSettings* migrated = ImGui::TableSettingsCreate(tableId, totalColumns);
     saved = settings.ptr_from_offset(savedOffset);
-    migrated->SaveFlags = saved->SaveFlags;
-    migrated->RefScale = saved->RefScale;
-    auto* columns = migrated->GetColumnSettings();
-    if (savedExtraColumns < kResultsNewMetadataColumnCount) {
-        for (int index = totalColumns - kResultsNewMetadataColumnCount; index < totalColumns; ++index) {
-            columns[index].Index = static_cast<ImGuiTableColumnIdx>(index);
-            columns[index].DisplayOrder = static_cast<ImGuiTableColumnIdx>(index + savedCoverCount);
-            columns[index].WidthOrWeight = -1.0f;
-            columns[index].IsEnabled = 0;
-        }
-    }
-    for (int index = 0; index < savedCount; ++index) {
-        const auto& column = saved->GetColumnSettings()[index];
-        if (column.Index < 0 || (savedCoverCount && !coverColumnCount && index == kResultsCoverColumnIndex)) continue;
-        const int target = index < kResultsCoverColumnIndex + savedCoverCount
-            ? index : index + coverColumnCount - savedCoverCount;
-        columns[target] = column;
-        columns[target].Index = static_cast<ImGuiTableColumnIdx>(target);
-    }
+    CopyResultsColumnSettings(saved, migrated, savedCoverCount, coverColumnCount, totalColumns);
     saved->ID = 0;
+}
+
+// One-time import of the pre-heat results layout so an existing library keeps
+// every column width, display order and visibility, with only the heat column
+// appended at the far right.
+static void ImportLegacyResultsColumnSettings(ImGuiID tableId, int totalColumns, int coverColumnCount) {
+    if (ImGui::TableSettingsFindByID(tableId)) return;
+    ImGuiTableSettings* legacy = ImGui::TableSettingsFindByID(
+        ImGui::GetID(harken::results::LegacyTableName(false)));
+    if (!legacy) return;
+    const int savedCount = legacy->ColumnsCount;
+    const int savedExtra = savedCount - kResultsLegacyColumnCount;
+    if (savedExtra < 0 || savedExtra > kResultsNewMetadataColumnCount + 1) return;
+    const int savedCoverCount = savedExtra < kResultsNewMetadataColumnCount
+        ? savedExtra : savedExtra - kResultsNewMetadataColumnCount;
+
+    auto& settings = GImGui->SettingsTables;
+    const int savedOffset = settings.offset_from_ptr(legacy);
+    ImGuiTableSettings* migrated = ImGui::TableSettingsCreate(tableId, totalColumns);
+    legacy = settings.ptr_from_offset(savedOffset);
+    CopyResultsColumnSettings(legacy, migrated, savedCoverCount, coverColumnCount, totalColumns);
+    legacy->ID = 0;
 }
 
 static void DrawResultsColumnSelector(ImGuiTable* table, int legacyColumnCount) {
@@ -8649,7 +8791,7 @@ static inline bool IsSuggestSep(char c) {
     }
 }
 
-static std::string NormalizeSuggestText(const std::string& s) {
+std::string NormalizeSuggestText(const std::string& s) {
     std::string out;
     out.reserve(s.size());
     bool prevSpace = true;
@@ -9250,15 +9392,7 @@ static std::string ParentFolderFromUtf8Path(const std::string& pathUtf8) {
 
 static std::string RelatedPathFacetDisplayLabel(const std::string& folderPathUtf8) {
     const std::string leaf = BaseNameFromUtf8Path(folderPathUtf8);
-    if (leaf.empty()) return folderPathUtf8;
-
-    const std::string parentPath = ParentFolderFromUtf8Path(folderPathUtf8);
-    const std::string parent = BaseNameFromUtf8Path(parentPath);
-    if (parent.empty() || parent == leaf || (parent.size() == 2 && parent[1] == ':')) {
-        return leaf;
-    }
-
-    return parent + " / " + leaf;
+    return leaf.empty() ? folderPathUtf8 : leaf;
 }
 
 // 封面墙按文件夹相邻排序：取每条封面对应的文件夹路径（用于排序主键）
@@ -9401,9 +9535,6 @@ static constexpr int64_t kCoverWallFolderDiscoveryMaxFiles = 50000;
 
 // state.coverWall.fallbackItems / ResultsGen / FacetsGen → state.coverWall.fallbackItems / fallbackResultsGen / fallbackFacetsGen
 
-// Helper: Refresh search results with pagination support
-// Forward declarations (used by RefreshSearchResults)
-static void ApplyFiltersAndRefresh(AppState& state);
 // FilterResultsByFileType declared in WindowsMain.h (non-static)
 
 
@@ -10111,6 +10242,7 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     }
     state.pendingSearchRequestId = id;
     state.asyncSearchInProgress = true;
+    state.lastSearchStartedAt = std::chrono::steady_clock::now();
     // The same follow-up channel carries either facets or a deferred count.
     // Navigation can suppress facets while still deferring the total count.
     const bool expectsFollowUp = req.kind == AsyncSearchKind::Refresh &&
@@ -11244,6 +11376,7 @@ void RefreshSearchResults(AppState& state, bool resetPagination) {
     RefreshSearchResultsWithRowLimit(state, resetPagination, AppState::PAGE_SIZE);
 }
 
+
 void PumpScanCoverResultsRefresh(AppState& state, bool coverBackfillUpdated) {
     auto& refresh = state.scanCoverResultsRefresh;
     if (refresh.scanGeneration == 0) return;
@@ -11368,7 +11501,7 @@ static void LoadAllResultsUnderCurrentFilter(AppState& state) {
 }
 
 // Helper: Load more results (for infinite scroll)
-static void LoadMoreResults(AppState& state) {
+void LoadMoreResults(AppState& state) {
     if (state.loadingMore) return;
     if (state.asyncSearchInProgress) return;
 
@@ -11609,15 +11742,24 @@ void PumpDatabaseSwitchIfPending(AppState& state) {
         state.backfillQueue.onDbOpened(pendingPath, ++state.backfillDbGeneration);
         PushRecentDbPath(state, pendingPath);
         ResetDatabaseState(state);
-        state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
-        aura::GlobalBackfillWorkerPool().start(
-            pendingPath, state.backfillDbGeneration, &state.backfillQueue,
-            aura::RecommendedBackfillWorkerThreads());
+#ifdef __APPLE__
+        const bool writable = sqlite3_db_readonly(state.database.db(), "main") == 0;
+#else
+        constexpr bool writable = true;
+#endif
+        if (writable) {
+            state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
+            aura::GlobalBackfillWorkerPool().start(
+                pendingPath, state.backfillDbGeneration, &state.backfillQueue,
+                aura::RecommendedBackfillWorkerThreads());
+        }
         // Restart async workers against the new DB handle. The teardown lambda
         // stopped them so they wouldn't hold stmts during sqlite3_close().
         state.searchWorker.start(&state.database);
-        state.waveformWorker.start(&state.database, aura::RecommendedWaveformWorkerThreads());
-        SyncAdaptiveMiniWaveformFormatUpgradeStateOnOpen(state);
+        if (writable) {
+            state.waveformWorker.start(&state.database, aura::RecommendedWaveformWorkerThreads());
+            SyncAdaptiveMiniWaveformFormatUpgradeStateOnOpen(state);
+        }
         // Defer RefreshSearchResults to next frame — avoids synchronous SQL
         // query (50-200ms on large DBs) stacking onto the same frame as
         // ResetDatabaseState, keeping each frame under 16ms.
@@ -11713,6 +11855,8 @@ void GuardInfoMetadataContext(AppState& state) {
     }
 }
 
+void StopCleanMissingCountProbe(AppState& state);
+
 static bool SwitchDatabase(AppState& state,
                            const std::string& newDbPathUtf8,
                            bool allowCreate,
@@ -11720,6 +11864,7 @@ static bool SwitchDatabase(AppState& state,
                            int initialWaveformCacheMode,
                            bool overwriteExisting,
                            std::function<void(bool, const std::string&)> afterDeferredStart) {
+    StopCleanMissingCountProbe(state);   // 统计线程必须在连接切换前结束
     if (RequestInfoMetadataLeave(state,[&state,newDbPathUtf8,allowCreate,initialWaveformCacheMode,overwriteExisting,afterDeferredStart=std::move(afterDeferredStart)] {
         std::string error;
         const bool started=SwitchDatabase(state,newDbPathUtf8,allowCreate,&error,initialWaveformCacheMode,overwriteExisting);
@@ -11927,6 +12072,29 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
         }
     });
     return true;
+}
+
+// 清理缺失记录的二次确认：确认框打开前异步统计一次可移除条数并缓存（TASK-20261127-DBF8AD）。
+// 只读探测，不修改数据库；统计结果只用于确认框显示影响范围。
+// 线程必须可 join：切库、关闭弹窗和应用退出前都先取消并等待，避免它在数据库连接关闭后继续读。
+void StopCleanMissingCountProbe(AppState& state) {
+    state.cleanMissingCountCancel.store(true, std::memory_order_release);
+    if (state.cleanMissingCountThread.joinable()) state.cleanMissingCountThread.join();
+    state.cleanMissingCountCancel.store(false, std::memory_order_release);
+    state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
+}
+
+static void BeginCleanMissingCountProbe(AppState& state) {
+    StopCleanMissingCountProbe(state);   // 复用前先收掉上一轮
+    state.cleanMissingCandidateCount.store(-1, std::memory_order_relaxed);
+    state.cleanMissingCountActive.store(true, std::memory_order_relaxed);
+    state.cleanMissingCountThread = std::thread([&state]() {
+        const int count = state.database.countMissingFilesOnDisk(
+            nullptr, &state.cleanMissingCountCancel);
+        if (!state.cleanMissingCountCancel.load(std::memory_order_acquire))
+            state.cleanMissingCandidateCount.store(count, std::memory_order_relaxed);
+        state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
+    });
 }
 
 #if ARIS_PREVIEW_ISOLATION
@@ -14334,6 +14502,172 @@ static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rul
     return L(Batch_RuleEditUnsupportedRule);
 }
 
+#ifdef __APPLE__
+static void DrawInkCenteredGlyph(ImDrawList* draw, const char* glyphUtf8,
+                                const ImVec2& rectMin, const ImVec2& rectMax,
+                                ImU32 color, float boxHeight) {
+    const float centerX = (rectMin.x + rectMax.x) * 0.5f;
+    const float centerY = (rectMin.y + rectMax.y) * 0.5f;
+    const float pixelScale = ImMax(1.0f, ImGui::GetIO().DisplayFramebufferScale.y);
+    const float viewportY = ImGui::GetWindowViewport()->Pos.y;
+    const auto snapY = [pixelScale, viewportY](float position) {
+        return viewportY + ImFloor((position - viewportY) * pixelScale + 0.5f) / pixelScale;
+    };
+    const float top = snapY(centerY - boxHeight * 0.5f);
+    const float bottom = snapY(centerY + boxHeight * 0.5f);
+    const float stroke = boxHeight * 0.15f;
+    const float halfStroke = stroke * 0.5f;
+
+    if (std::strcmp(glyphUtf8, ICON_LC_TRASH) == 0) {
+        const float halfWidth = boxHeight * 0.35f;
+        const float lid = top + stroke * 1.5f;
+        draw->AddRectFilled(ImVec2(centerX - stroke, top),
+                            ImVec2(centerX + stroke, lid), color);
+        draw->AddRectFilled(ImVec2(centerX - halfWidth - halfStroke, lid),
+                            ImVec2(centerX + halfWidth + halfStroke, lid + stroke), color);
+        draw->AddRectFilled(ImVec2(centerX - halfWidth, lid + stroke),
+                            ImVec2(centerX - halfWidth + stroke, bottom - stroke), color);
+        draw->AddRectFilled(ImVec2(centerX + halfWidth - stroke, lid + stroke),
+                            ImVec2(centerX + halfWidth, bottom - stroke), color);
+        draw->AddRectFilled(ImVec2(centerX - halfWidth, bottom - stroke),
+                            ImVec2(centerX + halfWidth, bottom), color);
+        return;
+    }
+
+    draw->AddRectFilled(ImVec2(centerX - halfStroke, top),
+                        ImVec2(centerX + halfStroke, bottom), color);
+    const bool down = std::strcmp(glyphUtf8, ICON_LC_ARROW_DOWN) == 0;
+    const float tip = down ? bottom : top;
+    const float direction = down ? -1.0f : 1.0f;
+    const float wing = boxHeight * 0.36f;
+    const float run = boxHeight * 0.33f;
+    const ImDrawListFlags savedFlags = draw->Flags;
+    draw->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+    for (const float side : {-1.0f, 1.0f}) {
+        const float innerX = centerX + side * halfStroke;
+        draw->AddQuadFilled(ImVec2(innerX, tip),
+                            ImVec2(centerX + side * wing, tip + direction * run),
+                            ImVec2(centerX + side * (wing - halfStroke),
+                                   tip + direction * (run + halfStroke)),
+                            ImVec2(innerX, tip + direction * stroke), color);
+    }
+    draw->Flags = savedFlags;
+}
+#else
+// Queue action icons must read as one set: the Lucide glyphs have different ink
+// boxes (the trash is taller than the arrows), so text-line centring leaves them
+// visibly off. Draw each glyph from the font atlas scaled to one ink height and
+// centred on its button, so the three share one size and one line in every state
+// (this is the same helper the batch editor used before it was merged upstream).
+static unsigned int BatchIconCodepoint(const char* utf8) {
+    if (!utf8 || !*utf8) return 0;
+    const unsigned char c0 = static_cast<unsigned char>(utf8[0]);
+    if (c0 < 0x80) return c0;
+    if ((c0 & 0xE0) == 0xC0) return ((c0 & 0x1Fu) << 6) | (utf8[1] & 0x3Fu);
+    if ((c0 & 0xF0) == 0xE0) {
+        return ((c0 & 0x0Fu) << 12) | ((utf8[1] & 0x3Fu) << 6) | (utf8[2] & 0x3Fu);
+    }
+    if ((c0 & 0xF8) == 0xF0) {
+        return ((c0 & 0x07u) << 18) | ((utf8[1] & 0x3Fu) << 12) |
+               ((utf8[2] & 0x3Fu) << 6) | (utf8[3] & 0x3Fu);
+    }
+    return 0;
+}
+
+static void DrawInkCenteredGlyph(ImDrawList* draw, const char* glyphUtf8,
+                                const ImVec2& rectMin, const ImVec2& rectMax,
+                                ImU32 color, float boxHeight) {
+    if (!draw || !glyphUtf8 || !*glyphUtf8) return;
+    ImFontBaked* baked = ImGui::GetFontBaked();
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    if (!baked || !atlas) return;
+    const ImWchar codepoint = static_cast<ImWchar>(BatchIconCodepoint(glyphUtf8));
+    const ImFontGlyph* glyph = baked->FindGlyph(codepoint);
+    if (!glyph || !glyph->Visible) return;
+    const float quadWidth = glyph->X1 - glyph->X0;
+    const float quadHeight = glyph->Y1 - glyph->Y0;
+    if (quadWidth <= 0.0f || quadHeight <= 0.0f) return;
+    // The atlas quad carries padding, and each Lucide icon fills it differently
+    // (arrow-up 0.78, trash-2 1.03 measured on this font). Scaling by that ratio
+    // gives every icon the same ink height on the same centre line.
+    static constexpr float kArrowInkRatio = 0.78f;
+    static constexpr float kTrashInkRatio = 1.03f;
+    const float inkRatio = (codepoint == BatchIconCodepoint(ICON_LC_TRASH))
+        ? kTrashInkRatio : kArrowInkRatio;
+    const float scale = (boxHeight / inkRatio) / quadHeight;
+    const float halfW = quadWidth * scale * 0.5f;
+    const float halfH = quadHeight * scale * 0.5f;
+    // The arrows sit 1px above the quad centre on this font (measured at the
+    // queue's 11.6px ink); the trash is already centred.
+    const float opticalNudge = (codepoint == BatchIconCodepoint(ICON_LC_TRASH))
+        ? 0.0f : (boxHeight / 11.6f);
+    const ImVec2 center((rectMin.x + rectMax.x) * 0.5f,
+                        (rectMin.y + rectMax.y) * 0.5f + opticalNudge);
+    draw->AddImage(atlas->TexRef, ImVec2(center.x - halfW, center.y - halfH),
+                   ImVec2(center.x + halfW, center.y + halfH),
+                   ImVec2(glyph->U0, glyph->V0), ImVec2(glyph->U1, glyph->V1), color);
+}
+#endif
+
+// Icon button for the rule queue: the shared secondary frame, with the glyph
+// drawn ink-centred so the arrows and the trash share one optical centre.
+static bool BatchQueueIconButton(const char* id, const char* glyph, const char* tooltip,
+                                 bool enabled) {
+    using namespace aura::ui;
+    const ActionButtonStyle::Palette palette = ActionButtonStyle::Make(
+        ThemeColors::current(), ActionButtonStyle::CurrentSurface(),
+        ButtonVariant::Secondary);
+    // Scale the design token with the same composed multiplier the rest of the UI
+    // uses, so the button and its glyph grow with DPI / interface scale instead of
+    // staying a 20px target at 150%.
+    const float side = aris::design::kControlHeightSm * aura::ui::dpi::UiScale();
+    ImGuiContext& navigation = *ImGui::GetCurrentContext();
+    ImGuiIO& io = navigation.IO;
+    const ImGuiConfigFlags savedConfig = io.ConfigFlags;
+    const bool nativeKeyboardNavigation = (savedConfig & ImGuiConfigFlags_NavEnableKeyboard) != 0;
+    const bool queueTabbing = !nativeKeyboardNavigation &&
+        navigation.NavMoveScoringItems && (navigation.NavMoveFlags & ImGuiNavMoveFlags_IsTabbing) &&
+        navigation.NavWindow == ImGui::GetCurrentWindow();
+    const ImGuiID buttonId = ImGui::GetID(id);
+    if (queueTabbing && navigation.NavId == buttonId) {
+        if (navigation.NavTabbingDir >= 0) {
+            navigation.NavTabbingDir = 1;
+            if (!enabled) navigation.NavTabbingCounter = 1;
+        } else if (!enabled && navigation.NavMoveResultLocal.ID != 0) {
+            navigation.NavMoveScoringItems = false;
+        }
+    }
+
+    bool clicked = false;
+    if (!enabled) ImGui::BeginDisabled();
+    {
+        ActionButtonStyle::Scope scope(palette);
+        if (queueTabbing) io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        clicked = ImGui::Button(id, ImVec2(side, side));
+        io.ConfigFlags = savedConfig;
+    }
+    if (enabled || nativeKeyboardNavigation) DrawFocusRing();
+    if (enabled && !clicked && !nativeKeyboardNavigation && focus::IsKeyboardInputActive() &&
+        ImGui::IsItemFocused() && ImGui::IsWindowFocused() && !ImGui::IsAnyItemActive() &&
+        navigation.NavJustMovedToId != buttonId && !io.KeyMods) {
+        for (const ImGuiKey key : {ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space}) {
+            if (ImGui::IsKeyPressed(key, ImGuiInputFlags_None, ImGuiKeyOwner_NoOwner)) {
+                ImGui::SetKeyOwner(key, buttonId, ImGuiInputFlags_LockUntilRelease);
+                clicked = true;
+                break;
+            }
+        }
+    }
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    DrawInkCenteredGlyph(ImGui::GetWindowDrawList(), glyph, min, max,
+                         ImGui::GetColorU32(palette.text), side * 0.58f);
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+    if (!enabled) ImGui::EndDisabled();
+    if (hovered && tooltip && *tooltip) ImGui::SetTooltip("%s", tooltip);
+    return clicked;
+}
+
 template <typename Rule, typename DrawLabel>
 static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLabel drawLabel) {
     const int count = static_cast<int>(rules.size());
@@ -14341,8 +14675,12 @@ static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLab
 
     ImGui::Separator();
     ImGui::Text(L(Main_ActionQueueFmt), count);
+    ImGuiChildFlags queueChildFlags = ImGuiChildFlags_Borders;
+#ifdef __APPLE__
+    queueChildFlags |= ImGuiChildFlags_NavFlattened;
+#endif
     BeginTransientScrollbarChild("##BatchEditQueue",
-        ImVec2(0.0f, BatchEditQueueHeight(ImGui::GetFrameHeightWithSpacing())), true);
+        ImVec2(0.0f, BatchEditQueueHeight(ImGui::GetFrameHeightWithSpacing())), queueChildFlags);
     bool changed = false;
     for (int index = 0; index < count; ++index) {
         ImGui::PushID(index);
@@ -14353,37 +14691,38 @@ static bool DrawBatchEditQueue(std::vector<Rule>& rules, int& selection, DrawLab
     }
     ImGui::EndChild();
 
-    const auto action = [](const char* label, bool enabled, bool destructive = false) {
-        ImGui::BeginDisabled(!enabled);
-        const bool pressed = destructive
-            ? aura::ui::ActionButton(label, ImVec2(0, 0), aura::ui::ButtonVariant::Danger)
-            : aura::ui::ActionButton(label);
-        ImGui::EndDisabled();
-        return pressed;
-    };
-    if (action(L(Main_MoveUpBtn), selection > 0)) {
+    // Reorder/remove are icon buttons in a fixed row under the list: their place
+    // never depends on which row is selected. 清空 stays a text action because it
+    // clears the whole queue rather than acting on the selection.
+    if (BatchQueueIconButton("##BatchQueueUp", ICON_LC_ARROW_UP, L(Main_MoveUpBtn),
+                             selection > 0)) {
         std::swap(rules[selection], rules[selection - 1]);
         --selection;
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_MoveDownBtn), selection >= 0 && selection + 1 < count)) {
+    if (BatchQueueIconButton("##BatchQueueDown", ICON_LC_ARROW_DOWN, L(Main_MoveDownBtn),
+                             selection >= 0 && selection + 1 < count)) {
         std::swap(rules[selection], rules[selection + 1]);
         ++selection;
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_RemoveBtn2), selection >= 0, true)) {
+    if (BatchQueueIconButton("##BatchQueueRemove", ICON_LC_TRASH, L(Main_RemoveBtn2),
+                             selection >= 0)) {
         rules.erase(rules.begin() + selection);
         selection = rules.empty() ? -1 : std::min(selection, static_cast<int>(rules.size()) - 1);
         changed = true;
     }
     ImGui::SameLine();
-    if (action(L(Main_ClearQueueBtn), !rules.empty(), true)) {
+    ImGui::BeginDisabled(rules.empty());
+    if (aura::ui::ActionButton(L(Main_ClearQueueBtn), ImVec2(0, 0),
+                               aura::ui::ButtonVariant::Danger)) {
         rules.clear();
         selection = -1;
         changed = true;
     }
+    ImGui::EndDisabled();
     return changed;
 }
 
@@ -14651,6 +14990,11 @@ static void DrawBatchEditPanel(AppState& state) {
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::Text(L(Dlg_SelectedNFiles), static_cast<int>(selectedCount));
+#ifdef __APPLE__
+    if (state.batchEditTarget >= 0 && state.batchEditTarget < IM_ARRAYSIZE(targets)) {
+        ImGui::TextWrapped(L(Batch_EditScopeFmt), targets[state.batchEditTarget]);
+    }
+#endif
     ImGui::Separator();
 
     ValidateBatchEditPreview(state);
@@ -15674,44 +16018,6 @@ static void RefreshFolderTreeAfterDbRemoval(AppState& state, const std::string& 
     state.folderTreeCollapseAll = true;
 }
 
-static void ScheduleDatabasePackageCompactAfterFolderRemoval(const std::string& dbPathUtf8) {
-    if (dbPathUtf8.empty()) return;
-    std::thread([dbPathUtf8]() {
-        auto isRetryableLockError = [](const std::string& error) {
-            std::string lower = error;
-            std::transform(lower.begin(), lower.end(), lower.begin(),
-                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-            return lower.find("locked") != std::string::npos ||
-                   lower.find("busy") != std::string::npos;
-        };
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        for (int attempt = 0; attempt < 12; ++attempt) {
-            Database compactDb;
-            if (!compactDb.open(dbPathUtf8)) {
-                return;
-            }
-            std::string error;
-            const bool ok = compactDb.compactCachePackage(error);
-            compactDb.close();
-            if (ok) {
-                DIAG_ACTION_FMT("Database",
-                                "AutoCompactCachePackage: reason=remove_folder_subtree_async ok=1 attempt=%d",
-                                attempt + 1);
-                return;
-            }
-            DIAG_ACTION_FMT("Database",
-                            "AutoCompactCachePackage: reason=remove_folder_subtree_async ok=0 attempt=%d error=%s",
-                            attempt + 1,
-                            error.c_str());
-            if (!isRetryableLockError(error) || attempt == 11) {
-                return;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        }
-    }).detach();
-}
-
 void FinalizeFolderSubtreeDbRemoval(AppState& state,
                                     const std::string& targetPath,
                                     const FolderSubtreeRemovalResult& result) {
@@ -15760,9 +16066,6 @@ void FinalizeFolderSubtreeDbRemoval(AppState& state,
     state.bumpFacetsGen();
     ForceCoverWallReload(state);
     RefreshSearchResults(state, true);
-    if (result.removedFiles > 0) {
-        ScheduleDatabasePackageCompactAfterFolderRemoval(state.currentDbPathUtf8);
-    }
 }
 
 static void StartFolderSubtreeRemoval(AppState& state, const std::string& path, int64_t generation) {
@@ -16634,7 +16937,7 @@ void ActivatePlaylistView(AppState& state,
     state.syncToTab();
 }
 
-static void ApplyFiltersAndRefresh(AppState& state) {
+void ApplyFiltersAndRefresh(AppState& state) {
     RefreshSearchResults(state, true);
 }
 
@@ -22790,61 +23093,9 @@ static int PushWaveformShellStyle(const ThemeColorScheme& tcs) {
     return 7;
 }
 
-static void DrawUnifiedProgressBar(float fraction, const ImVec2& sizeArg,
-                                   const char* overlayText = nullptr, bool splitTextContrast = false) {
-    auto mixColor = [](const ImVec4& a, const ImVec4& b, float t) -> ImVec4 {
-        return ImVec4(
-            a.x + (b.x - a.x) * t,
-            a.y + (b.y - a.y) * t,
-            a.z + (b.z - a.z) * t,
-            a.w + (b.w - a.w) * t);
-    };
-    auto withAlpha = [](const ImVec4& c, float alpha) -> ImVec4 {
-        return ImVec4(c.x, c.y, c.z, alpha);
-    };
-    fraction = std::clamp(fraction, 0.0f, 1.0f);
-    float barW = sizeArg.x > 0 ? sizeArg.x : ImGui::GetContentRegionAvail().x;
-    float barH = sizeArg.y > 0 ? sizeArg.y : 10.0f;
-    ImVec2 pos = ImGui::GetCursorScreenPos();
-    ImVec2 size(barW, barH);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const auto& tcs = ThemeColors::current();
-    const float rounding = 2.0f;
-    ImU32 colTrack = ImGui::GetColorU32(ImGuiCol_FrameBg);
-    ImU32 colFill = ImGui::GetColorU32(withAlpha(tcs.controlAccent, 1.0f));
-    ImU32 colBorder = ImGui::GetColorU32(ImGuiCol_Border, 0.5f);
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), colTrack, rounding);
-    if (fraction > 0.001f) {
-        float fillW = size.x * fraction;
-        dl->AddRectFilled(pos, ImVec2(pos.x + fillW, pos.y + size.y), colFill, rounding);
-    }
-    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), colBorder, rounding);
-    if (overlayText && overlayText[0]) {
-        ImVec2 textSize = ImGui::CalcTextSize(overlayText);
-        ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
-        if (splitTextContrast) {
-            const float fillEnd = pos.x + size.x * fraction;
-            const ImVec4 fillInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.controlAccent, 4.5);
-            const ImVec4 trackInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.frameBgBase, 4.5);
-            dl->PushClipRect(pos, ImVec2(fillEnd, pos.y + size.y), true);
-            dl->AddText(textPos, ImGui::GetColorU32(fillInk), overlayText);
-            dl->PopClipRect();
-            dl->PushClipRect(ImVec2(fillEnd, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), true);
-            dl->AddText(textPos, ImGui::GetColorU32(trackInk), overlayText);
-            dl->PopClipRect();
-        } else {
-        const ImVec4 textCol = fraction >= 0.55f
-            ? withAlpha(mixColor(tcs.mainWindowBG, tcs.interfaceText, 0.24f), 1.0f)
-            : withAlpha(tcs.interfaceText, 1.0f);
-        const ImVec4 shadowCol = fraction >= 0.55f
-            ? withAlpha(mixColor(tcs.mainWindowBG, tcs.chromeBorder, 0.56f), 0.26f)
-            : withAlpha(mixColor(tcs.mainWindowBG, tcs.chromeBorder, 0.60f), 0.74f);
-        dl->AddText(ImVec2(textPos.x + 1, textPos.y + 1), ImGui::GetColorU32(shadowCol), overlayText);
-        dl->AddText(textPos, ImGui::GetColorU32(textCol), overlayText);
-        }
-    }
-    ImGui::Dummy(size);
-}
+// The unified progress bar lives in the shared widget layer so tool windows
+// outside this translation unit can use the same component.
+using aura::ui::DrawUnifiedProgressBar;
 
 // Sync legacy globals FROM ThemeColorScheme (read-only mirror).
 // Legacy vars are kept for backward compat; ThemeColorScheme is the sole source of truth.
@@ -23430,6 +23681,71 @@ void ApplyCustomColors(const AppSettings& settings) {
         settings.customWaveformColor,
         settings.customVolumeColor);
     SyncLegacyColorsFromTheme();
+}
+
+// The one visual-theme entry every host calls.
+//
+// Windows WinMain and the macOS host must never choose colors themselves: they
+// hand the already-loaded settings to this function, which resolves the theme
+// the settings ask for (stock preset / user theme file / custom colors over a
+// stock preset) through ThemeColors, then applies the interface scale on top.
+// Every color a surface paints comes from that resolved scheme, so this stays
+// the only place that writes ImGui's style colors or the waveform globals.
+void ApplyThemeForSettings(const AppState& state, float scale) {
+    const bool customThemeSelected =
+        state.settings.theme == AppTheme::Custom && !state.settings.customThemeName.empty();
+    const std::string settingsFileUtf8 =
+        g_appSettingsPathUtf8.empty()
+            ? Platform::HarkenUserData::JoinExeFileUtf8(GetExeDirUtf8(), "settings.ini")
+            : g_appSettingsPathUtf8;
+    bool appliedVisualTheme = false;
+
+    if (harken::theme_schedule::Ready() && state.settings.theme == AppTheme::Custom &&
+        ThemeColors::customized()) {
+        ThemeColors::applyToImGui();
+        appliedVisualTheme = true;
+    } else if (state.settings.theme == AppTheme::Custom && !state.settings.customThemeName.empty()) {
+        if (!ThemeColors::customized()) {
+            try {
+                const std::filesystem::path settingsFile = std::filesystem::u8path(settingsFileUtf8);
+                const std::filesystem::path customPath =
+                    harken::theme_library::CustomThemePath(settingsFile);
+                const std::filesystem::path legacyPath = std::filesystem::u8path(
+                    Platform::HarkenUserData::JoinExeFileUtf8(GetExeDirUtf8(), "theme_custom.json"));
+                std::string adoptError;
+                harken::theme_library::AdoptLegacyCustomTheme(legacyPath, customPath, adoptError);
+                appliedVisualTheme = ThemeColors::loadAndApplyThemeFile(customPath.u8string());
+            } catch (...) {}
+        }
+        if (!appliedVisualTheme && ThemeColors::customized()) {
+            ThemeColors::applyToImGui();
+            appliedVisualTheme = true;
+        }
+        if (!appliedVisualTheme) {
+            ApplyTheme(AppTheme::Dark);
+            appliedVisualTheme = true;
+        }
+    } else {
+        if (!state.showThemeEditor) {
+            ThemeColors::deactivateCustomTheme();
+        }
+        ApplyTheme(state.settings.theme);
+        appliedVisualTheme = true;
+        if (state.settings.useCustomColors) {
+            ApplyCustomColors(state.settings);
+        }
+        if (!state.settings.useCustomColors &&
+            ThemeColors::shouldApplyCurrentScheme(state.showThemeEditor, customThemeSelected)) {
+            ThemeColors::applyToImGui();
+        }
+    }
+    if (!appliedVisualTheme &&
+        ThemeColors::shouldApplyCurrentScheme(state.showThemeEditor, customThemeSelected)) {
+        ThemeColors::applyToImGui();
+    }
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.ScaleAllSizes(scale);
+    ThemeColors::discardPendingUiChromeResync();
 }
 
 // FFT and spectrogram generation
@@ -28448,6 +28764,7 @@ std::string SetupDockGestureFixtureForQa(AppState& state, std::string_view resiz
             {"mod-workflow", &state.panelWorkflow, &state.showWorkflowDialog},
             {"mod-transfer", &state.panelTransfer, &state.showTransferDialog},
             {"mod-batch-edit", &state.panelBatchEdit, nullptr},
+            {"mod-relink", &state.panelRelink, &state.showRelinkDialog},
         };
         const FixturePanel* target = nullptr;
         for (const auto& entry : modules) {
@@ -28636,7 +28953,8 @@ static void MirrorDockRootExtent(AppState& state, aura::ui::dock::DockSide root,
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries)
             if (aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(root), entry.id))
                 entry.panel->dockedHeight = rect.height;
@@ -30310,10 +30628,15 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
             // Cache wheel deltas BEFORE consuming them (otherwise zoom/pan will never see input)
             const float wheel = io.MouseWheel;
             const float wheelH = io.MouseWheelH;
+#ifdef _WIN32
             // When the user clicks WebUI controls (WebView2), keyboard focus may move away from the ImGui host.
             // In that case ImGui's modifier flags may not update, but we still want Ctrl/Shift wheel zoom to work.
             const bool ctrlDown = io.KeyCtrl || ((::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
             const bool shiftDown = io.KeyShift || ((::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
+#else
+            const bool ctrlDown = io.KeyCtrl;
+            const bool shiftDown = io.KeyShift;
+#endif
 
             bool plainTab = ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !ctrlDown && !io.KeyAlt;
             if (plainTab && waveformValid && state.audioEngine.isLoaded()) {
@@ -30437,8 +30760,8 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                 exportZoneH = std::max(1.0f, waveformPos.y + waveformHeight - exportZoneY0);
             }
             const float exportTopH = std::max(12.0f, exportZoneH * 0.15f);
-            dawTopZone = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
-            isTop15 = dawTopZone;
+            isTop15 = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
+            dawTopZone = kExternalFileDragAvailable && isTop15;
 
             bool rawFadeIn = hitFadeInHandle(
                 mousePos.x, mousePos.y, inPt, outPt, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
@@ -31283,6 +31606,7 @@ static void PublishBatchSimilarityOutcome(AppState& state,
     HarkenSearch::BatchFeatureResultSnapshot snapshot;
     snapshot.available = true; snapshot.running = result == nullptr;
     snapshot.total = progress.total;
+    snapshot.checking = progress.checking.value_or(-1);
     // A semantic failure may still have saved acoustic features. Count the
     // file once, using completed/failed rather than saved + failed.
     snapshot.succeeded = std::max(0, progress.completed - progress.failed);
@@ -31358,6 +31682,12 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual) 
     });
 }
 
+static std::string FormatSimilarityCheckingProgress(const HarkenSearch::BatchFeatureResultSnapshot& progress) {
+    char detail[96];
+    std::snprintf(detail, sizeof(detail), L(Main_SimIndexCheckingFmt), progress.VisibleProgress(), progress.total);
+    return detail;
+}
+
 void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     const bool sharedSimilarStyle = state.settings.theme != AppTheme::Custom &&
         !state.settings.useCustomColors && !ThemeColors::customized();
@@ -31421,14 +31751,19 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     }
     ThemeInspector::RegisterLastItem("similar.index.count");
     if (extracting) {
-        const int progress = state.batchFeatureProgress.load();
-        const int total = std::max(state.batchFeatureTotal.load(), 1);
+        const auto batchProgress = state.batchFeatureResults.Snapshot();
+        const int progress = batchProgress.VisibleProgress();
+        const int total = std::max(batchProgress.total, 1);
         const int reused = state.batchFeatureSkipped.load();
         const int saved = state.batchFeatureSaved.load();
         const float fraction = std::clamp(static_cast<float>(progress) / total, 0.0f, 1.0f);
         char progressLabel[48];
         snprintf(progressLabel, sizeof(progressLabel), "%d / %d", progress, total);
-        ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+        if (batchProgress.IsChecking()) {
+            ImGui::TextUnformatted(FormatSimilarityCheckingProgress(batchProgress).c_str());
+        } else {
+            ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+        }
         DrawUnifiedProgressBar(fraction, ImVec2(-1, 18), progressLabel, true);
         if (state.manualSimilarityTask && ImGui::IsItemVisible())
             state.manualSimilarityProgressVisibleFrame = ImGui::GetFrameCount();
@@ -31453,27 +31788,40 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
         }
         ThemeInspector::RegisterLastItem("similar.index.cancel");
     } else {
+        const auto drawIndexStatusAction = [](const char* label) {
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float availableWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+            const float buttonWidth = std::min(availableWidth, std::max(160.0f,
+                ImGui::CalcTextSize(label).x + 2.0f * style.FramePadding.x));
+            const float buttonX = ImGui::GetCursorPosX() + availableWidth - buttonWidth;
+            if (ImGui::GetItemRectSize().x + style.ItemSpacing.x + buttonWidth <= availableWidth) {
+                ImGui::SameLine();
+            }
+            ImGui::SetCursorPosX(buttonX);
+            return aura::ui::ActionButton(label,
+                ImVec2(buttonWidth, std::max(28.0f, ImGui::GetFrameHeight())),
+                aura::ui::ButtonVariant::Secondary);
+        };
         const int pending = count.pending();
         if (count.CanStart(state.dbSwitchInProgress, state.database.isOpen())) {
             ImGui::Spacing();
+            ImGui::AlignTextToFramePadding();
             ImGui::Text(L(Similar_PendingCountFmt), pending);
-            if (aura::ui::ActionButton(L(Similar_Recheck), ImVec2(-1, 35), aura::ui::ButtonVariant::PrimarySearch)) {
+            if (drawIndexStatusAction(L(Similar_Recheck))) {
                 StartBatchFeatureExtraction(state, true);
                 wasExtracting = true;
             }
             ThemeInspector::RegisterLastItem("similar.index.start");
         } else if (count.phase() == SimilarityIndexCountState::Phase::Failed &&
                    !state.dbSwitchInProgress && state.database.isOpen()) {
-            if (aura::ui::ActionButton(L(Similar_StatsRetry), ImVec2(-1, 35),
-                                       aura::ui::ButtonVariant::PrimarySearch)) {
+            if (drawIndexStatusAction(L(Similar_StatsRetry))) {
                 count.Retry();
                 lastCountTime = -999.0;
             }
         } else if (count.phase() == SimilarityIndexCountState::Phase::Loading ||
                    state.dbSwitchInProgress) {
             ImGui::BeginDisabled();
-            aura::ui::ActionButton(L(Similar_StatsWaitingAction), ImVec2(-1, 35),
-                                   aura::ui::ButtonVariant::PrimarySearch);
+            drawIndexStatusAction(L(Similar_StatsWaitingAction));
             ImGui::EndDisabled();
         } else if (count.phase() == SimilarityIndexCountState::Phase::Ready &&
                    count.total() == 0) {
@@ -31657,9 +32005,11 @@ static void DrawScanSimilarityDialogs(AppState& state) {
             ImGui::PopFont();
             if (!state.manualSimilarityTask) ImGui::TextDisabled("%s", L(ScanUi_ImportComplete));
             if (result.total > 0 && !stopping) {
-                const float fraction = std::clamp(float(result.Processed()) / result.total, 0.f, 1.f);
+                const int progress = result.VisibleProgress();
+                const float fraction = std::clamp(static_cast<float>(progress) / result.total, 0.f, 1.f);
                 DrawUnifiedProgressBar(fraction, ImVec2(-1, 8.f));
-                ImGui::Text("%d / %d", result.Processed(), result.total);
+                if (result.IsChecking()) ImGui::TextUnformatted(FormatSimilarityCheckingProgress(result).c_str());
+                else ImGui::Text("%d / %d", progress, result.total);
                 ImGui::SameLine(); ImGui::TextDisabled("%.0f%%", fraction * 100.f);
                 if (!result.currentFile.empty()) ImGui::TextWrapped("%s", ScanDialogLeafName(result.currentFile).c_str());
             } else DrawScanWaitingBar();
@@ -31784,10 +32134,13 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
         std::string detail;
         float fraction = -1.0f;
         if (similar.running) {
-            detail = state.batchFeatureCancelRequested.load() ? L(ScanUi_StoppingAnalysis) : L(ScanUi_Analyzing);
+            const bool stopping = state.batchFeatureCancelRequested.load();
+            detail = stopping ? L(ScanUi_StoppingAnalysis) : L(ScanUi_Analyzing);
             if (similar.total > 0) {
-                detail += "  " + std::to_string(similar.Processed()) + " / " + std::to_string(similar.total);
-                fraction = std::clamp(static_cast<float>(similar.Processed()) / similar.total, 0.0f, 1.0f);
+                const int progress = similar.VisibleProgress();
+                if (similar.IsChecking() && !stopping) detail = FormatSimilarityCheckingProgress(similar);
+                else detail += "  " + std::to_string(progress) + " / " + std::to_string(similar.total);
+                fraction = std::clamp(static_cast<float>(progress) / similar.total, 0.0f, 1.0f);
             }
         } else {
             detail = similarPhase == Phase::Stopped ? L(Task_Stopped) :
@@ -32609,6 +32962,13 @@ void RenderUI(AppState& state) {
     const ImVec4 kThemeWarningText = uiMix(ImVec4(0.95f, 0.76f, 0.38f, 1.0f), uiColors[ImGuiCol_Text], 0.22f);
     // "已播放"文件文字色 — 直接读 resultsPlayedText token
     const ImVec4 kThemePlayedText = kCurrentModules.results.playedText;
+    const bool kUseIndustrialGrayPlayedFilename =
+        state.settings.theme == AppTheme::Custom &&
+        ThemeColors::customized() &&
+        state.settings.customThemeName == "HarkenSearch-industrial-gray" &&
+        ImGui::ColorConvertFloat4ToU32(kThemePlayedText) == IM_COL32(212, 212, 212, 255) &&
+        ImGui::ColorConvertFloat4ToU32(kCurrentModules.results.background) == IM_COL32(37, 40, 43, 255);
+    static const ImVec4 kIdlePlayedFilenameText = MakeBuiltinScheme(AppTheme::Dark).resultsPlayedText;
     const bool kUsePreWorkspaceSemanticColors =
         state.settings.theme == AppTheme::Ocean ||
         state.settings.theme == AppTheme::LapisBlue ||
@@ -34362,7 +34722,6 @@ void RenderUI(AppState& state) {
             ImGui::TextWrapped("%s", modeSummary.c_str());
             const bool pendingHasNetwork = std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
                 [](const std::string& path) { return Platform::FileSystem::IsNetworkPath(path); });
-            if (pendingHasNetwork) state.scanRemoveMissing = false;
             if (state.scanRemoveMissing) ImGui::TextWrapped("%s", L(ScanUi_RemoveReminder));
             if (state.scanBuildSimilarityIndexAfterScan) ImGui::TextDisabled("%s", L(ScanUi_SimilarEnabled));
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
@@ -34386,10 +34745,15 @@ void RenderUI(AppState& state) {
                         state.scanWorkerThreads = std::clamp(state.scanWorkerThreads, 1, 64);
                 }
                 ImGui::Spacing();
-                ImGui::BeginDisabled(pendingHasNetwork);
+                // Read-only (network) libraries may clear their own Harken index: the scan
+                // layer keeps every record whose source cannot be probed, so nothing on the
+                // share is touched and an unreachable or denied root cleans nothing.
                 ImGui::Checkbox(L(ScanUi_RemoveInvalid), &state.scanRemoveMissing);
-                ImGui::EndDisabled();
-                if (pendingHasNetwork && HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
+                ThemeInspector::RegisterLastItem("scan.option.removeMissing");
+                if (pendingHasNetwork) {
+                    if (HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
+                    ImGui::TextWrapped("%s", L(ScanUi_ReadonlyCleanMissingHint));
+                }
                 ImGui::Checkbox(L(Main_BuildSimilarIndexCheck), &state.scanBuildSimilarityIndexAfterScan);
                 if (ScanFoldersHaveNetworkAndMappedDrive(state.pendingScanFolders)) ImGui::TextWrapped("%s", L(Scan_NetworkDualPathWarn));
                 ImGui::TreePop();
@@ -34433,14 +34797,11 @@ void RenderUI(AppState& state) {
                 std::shared_ptr<std::atomic<bool>> scanCancelToken = state.getActiveScanCancelToken();
                 bool recursive = state.scanRecursive;
                 bool updateExisting = lightweightInsert ? false : state.scanUpdateExisting;
+                // removeMissing keeps the user's choice for read-only libraries too. The
+                // safety gate lives in Database::scanDirectoryEx: an unreachable or denied
+                // root never reaches cleanup, and only per-file Missing is removed.
                 bool removeMissing = lightweightInsert ? false : state.scanRemoveMissing;
                 int workerThreads = state.scanWorkerThreads;
-                for (const auto& folder : foldersToScan) {
-                    if (Platform::FileSystem::IsNetworkPath(folder)) {
-                        removeMissing = false;
-                        break;
-                    }
-                }
                 DIAG_SYSTEM_FMT("Scan", "ScanStart: %zu folders", foldersToScan.size());
                 // The scan strategy controls waveform precompute. Fast mode defers it
                 // while visible-row and current-file lanes continue loading on demand.
@@ -34754,6 +35115,13 @@ void RenderUI(AppState& state) {
                         state.scanIngestedCount = combined.ingested;
                         state.scanIngestDurationMs = combined.ingestDurationMs;
                         state.addScanErrors(combined.errorMessages, combined.errorMessageCounts, combined.errorCategoryCounts, combined.unreachable);
+                        // The result popup was the only place showing these failures.
+                        // Keep them on this computer so the same list is still readable
+                        // from settings after a restart or another library switch.
+                        HarkenSearch::RecordScanFailureHistory(state, combined.total, combined.ingested,
+                            combined.skipped, combined.failedFiles, combined.unreachable,
+                            combined.fatalFailure, combined.errorMessages, combined.errorMessageCounts,
+                            combined.errorCategoryCounts);
                         DIAG_SYSTEM_FMT("Scan",
                                         "ScanIndexComplete: total=%d added=%d updated=%d skipped=%d removed=%d errors=%d ingested=%d ingestMs=%lld cancelled=%d",
                                         combined.total,
@@ -35453,7 +35821,17 @@ void RenderUI(AppState& state) {
                             ImGui::TextWrapped("%s", L(Scan_NetworkLibraryUnreachable));
                             const auto context = error.substr(networkKey + std::strlen("Scan_NetworkLibraryUnreachable"));
                             if (!context.empty()) ImGui::TextWrapped("%s", context.c_str());
-                        } else ImGui::TextWrapped("%s", error.c_str());
+                        } else {
+                            const auto detail = HarkenSearch::DescribeScanFailure(error);
+                            if (HarkenSearch::ScanFailureHasExplanation(detail)) {
+                                ImGui::TextWrapped("%s", detail.reason.c_str());
+                                if (!detail.advice.empty()) ImGui::TextWrapped("%s", detail.advice.c_str());
+                                if (!detail.path.empty())
+                                    ImGui::TextWrapped("%s%s", L(Main_PathLabelSpace), detail.path.c_str());
+                            } else {
+                                ImGui::TextWrapped("%s", detail.raw.c_str());
+                            }
+                        }
                         ImGui::TreePop();
                     }
                     ImGui::PopID();
@@ -35744,6 +36122,28 @@ void RenderUI(AppState& state) {
         aura::ui::EndAlertDialog();
     }
 
+    // 完全重建波形缓存：二次确认（入口留在文件菜单原位）
+    if (state.showWaveformRebuildConfirm) {
+        ImGui::OpenPopup(L(Main_RebuildWaveCacheConfirm));
+        state.showWaveformRebuildConfirm = false;
+    }
+    if (aura::ui::BeginAlertDialog(L(Main_RebuildWaveCacheConfirm), L(Main_RebuildWaveCacheConfirm))) {
+        { ReadingTextScope _readingPopup;  // dialog body is a reading surface
+        ImGui::TextWrapped(L(Main_RebuildWaveCacheConfirmDetail));
+        ImGui::Spacing();
+        if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
+            ImGui::CloseCurrentPopup();
+            state.audioEngine.stop();
+            StartFullWaveformRebuild(state);
+        }
+        ImGui::SameLine();
+        if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
+            ImGui::CloseCurrentPopup();
+        }
+        }
+        aura::ui::EndAlertDialog();
+    }
+
     // ⚙️ 资产库管理中心
 
     if (state.showDbManagerDialog) {
@@ -35871,7 +36271,13 @@ void RenderUI(AppState& state) {
                 state.database.isOpen() && !state.isScanning.load() && state.database.getFileCount() > 0;
             ImGui::BeginDisabled(!canPurgeMissingSelection);
             if (aura::ui::ActionButton(L(Main_CleanMissingRecords), ImVec2(-1, 35), aura::ui::ButtonVariant::Danger)) {
-                StartGlobalMissingRecordsCleanup(state);
+                // 不可撤销的全库清理不再点即执行：先统计影响条数，再弹二次确认。
+                if (state.settings.suppressConfirmDialogs) {
+                    StartGlobalMissingRecordsCleanup(state);
+                } else {
+                    state.showCleanMissingConfirmDialog = true;
+                    BeginCleanMissingCountProbe(state);
+                }
             }
             ImGui::EndDisabled();
             if (!canPurgeMissingSelection && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -35944,6 +36350,36 @@ void RenderUI(AppState& state) {
             }
             ImGui::SameLine();
             if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) { state.dbDestroyErrorMsg.clear(); ImGui::CloseCurrentPopup(); }
+            }
+            aura::ui::EndAlertDialog();
+        }
+
+        // 清理全库缺失记录：二次确认（与删除库确认同一嵌套位置与 alert 样式）
+        if (state.showCleanMissingConfirmDialog) {
+            ImGui::OpenPopup(L(Misc_CleanGlobalMissingConfirmTitle));
+            state.showCleanMissingConfirmDialog = false;
+        }
+        if (aura::ui::BeginAlertDialog(L(Misc_CleanGlobalMissingConfirmTitle), L(Misc_CleanGlobalMissingConfirmTitle))) {
+            { ReadingTextScope _readingPopup;  // dialog body is a reading surface
+            const int candidateCount = state.cleanMissingCandidateCount.load(std::memory_order_relaxed);
+            if (candidateCount >= 0) {
+                ImGui::TextWrapped(L(Misc_CleanGlobalMissingConfirmFmt), candidateCount);
+            } else {
+                ImGui::TextUnformatted(L(Misc_CleanGlobalMissingCounting));
+            }
+            ImGui::Spacing();
+            ImGui::BeginDisabled(candidateCount < 0);
+            if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+                StartGlobalMissingRecordsCleanup(state);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+            }
             }
             aura::ui::EndAlertDialog();
         }
@@ -37085,9 +37521,6 @@ void RenderUI(AppState& state) {
     }
 
     // Shortcuts dialog
-    static int recordingShortcutIndex = -1;  // Index of shortcut being recorded, -1 = none
-
-    static bool s_shortcutsWindowOpen = false;
     if (state.showShortcutsDialog) {
         s_shortcutsWindowOpen = true;
         state.showShortcutsDialog = false;
@@ -37152,22 +37585,23 @@ void RenderUI(AppState& state) {
                         newBinding.shift = io.KeyShift;
                         newBinding.alt   = io.KeyAlt;
 
-                        int conflictIdx = -1;
-                        for (int j = 0; j < SHORTCUT_COUNT; j++) {
-                            if (j == recordingShortcutIndex) continue;
-                            const KeyBinding& eff = (g_shortcuts[j].customKey.key != ImGuiKey_None)
-                                                    ? g_shortcuts[j].customKey
-                                                    : g_shortcuts[j].defaultKey;
-                            if (eff.key == newBinding.key && eff.ctrl == newBinding.ctrl &&
-                                eff.shift == newBinding.shift && eff.alt == newBinding.alt) {
-                                conflictIdx = j;
-                                break;
+                        std::optional<LStr> conflictLabel = ReservedOpenShortcutLabel(newBinding);
+                        if (!conflictLabel) {
+                            for (int shortcutIndex = 0; shortcutIndex < SHORTCUT_COUNT; ++shortcutIndex) {
+                                if (shortcutIndex == recordingShortcutIndex) continue;
+                                const ShortcutEntry& entry = g_shortcuts[shortcutIndex];
+                                const KeyBinding& binding = entry.customKey.key != ImGuiKey_None
+                                    ? entry.customKey : entry.defaultKey;
+                                if (ShortcutBindingsMatch(binding, newBinding)) {
+                                    conflictLabel = entry.name;
+                                    break;
+                                }
                             }
                         }
 
-                        if (conflictIdx >= 0) {
+                        if (conflictLabel) {
                             state.loadErrorToast = std::string(L(Main_ConflictHitA)) +
-                                                   GetLocalizedString(g_shortcuts[conflictIdx].name) + L(Main_ConflictHitB);
+                                                   GetLocalizedString(*conflictLabel) + L(Main_ConflictHitB);
                             state.loadErrorToastUntil = ImGui::GetTime() + 4.0;
                             // Stay in recording mode — don't assign
                         } else {
@@ -37323,6 +37757,24 @@ void RenderUI(AppState& state) {
                 if (g_shortcuts[i].action >= ShortcutAction::Refresh) {
                     renderShortcutRow(i);
                 }
+            }
+
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::PushStyleColor(ImGuiCol_Text, ThemeColors::current().interfaceText);
+            ImGui::TextWrapped("%s", L(Set_ShortcutGroupFixed));
+            ImGui::PopStyleColor();
+
+            for (const auto& shortcut : kFixedShortcuts) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextWrapped("%s", GetLocalizedString(shortcut.label));
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(shortcut.binding.toString().c_str());
+                ImGui::TableSetColumnIndex(2);
+                ImGui::TextDisabled("%s", L(Set_ShortcutFixedBadge));
+                ImGui::TableSetColumnIndex(3);
+                ImGui::TextDisabled("-");
             }
 
             ImGui::EndTable();
@@ -37597,26 +38049,15 @@ void RenderUI(AppState& state) {
         if (fileMenuOpen) {
             ThemeMenuPopupStyleScope menuChromeFile(GetUIFontRegular());
             { ChromeTextScope _readingMenuFile; // menu dropdowns share the chrome face.
-            if (ImGui::MenuItem(L(File_OpenFolder), "Ctrl+O")) {
-                std::string folder = OpenFolderDialog(g_hwnd);
-                if (!folder.empty()) {
-                    state.fileBrowser.navigateTo(folder);
-                    state.viewMode = ViewMode::Browser;
-                }
+            if (ImGui::MenuItem(L(File_OpenFolder), kOpenFolderBinding.toString().c_str())) {
+                OpenFolderInBrowser(state);
             }
             if (ImGui::MenuItem(L(File_ScanFolderToDB), "Ctrl+Shift+S")) {
                 state.scanDialogAutoStart = false;
                 state.showScanDialog = true;
             }
-            const bool canCleanMissingDb = state.database.isOpen() && !state.isScanning.load() && state.database.getFileCount() > 0;
-            ImGui::BeginDisabled(!canCleanMissingDb);
-            if (ImGui::MenuItem(L(Misc_CleanGlobalMissing))) {
-                StartGlobalMissingRecordsCleanup(state);
-            }
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !canCleanMissingDb) {
-                HarkenSearch::SetTooltip(L(Main_NonEmptyDbRequiredTip));
-            }
+            // 清理全库缺失记录已归位到素材库管理器维护区（同一动作只保留一个入口）。
+            // 波形重建两个入口按用户 2026-11-28 口径留在本菜单。见 TASK-20261127-DBF8AD。
 
             ImGui::Separator();
 
@@ -37626,7 +38067,6 @@ void RenderUI(AppState& state) {
                 const bool canRebuildCurrent = canRebuild &&
                     state.audioEngine.isLoaded() &&
                     !state.audioEngine.getLoadedFilePath().empty();
-
                 ImGui::BeginDisabled(!canRebuildCurrent);
                 if (ImGui::MenuItem(L(Misc_RebuildCurrentWave))) {
                     RebuildCurrentFileMainWaveform(state);
@@ -37642,13 +38082,19 @@ void RenderUI(AppState& state) {
                 }
 
                 ImGui::BeginDisabled(!canRebuild || state.waveformRebuildActive);
+                // 补齐缺失：增量补齐、已有条目不变，保持一键执行。
                 if (ImGui::MenuItem(L(Main_MenuFillMissingWave))) {
                     state.audioEngine.stop();
                     StartIncrementalWaveformRebuild(state);
                 }
+                // 完全重建会覆盖已有波形，先问一句（入口仍留在文件菜单原位）。
                 if (ImGui::MenuItem(L(Main_MenuRebuildAllWave))) {
-                    state.audioEngine.stop();
-                    StartFullWaveformRebuild(state);
+                    if (state.settings.suppressConfirmDialogs) {
+                        state.audioEngine.stop();
+                        StartFullWaveformRebuild(state);
+                    } else {
+                        state.showWaveformRebuildConfirm = true;
+                    }
                 }
                 ImGui::EndDisabled();
                 if (state.waveformRebuildActive) {
@@ -37670,84 +38116,6 @@ void RenderUI(AppState& state) {
                     DrawUnifiedProgressBar(prog, ImVec2(-1, 0), buf);
                     if (aura::ui::SmallActionButton(L(Main_CancelRebuildBtn), aura::ui::ButtonVariant::Quiet)) state.waveformRebuildCancel = true;
                 }
-            }
-
-            ImGui::Separator();
-
-            // Database management submenu
-            if (ImGui::BeginMenu(L(Menu_Database))) {
-                ThemeMenuPopupStyleScope menuChromeFileDb(GetUIFontRegular());
-                // Current database info
-                if (!state.currentDbPathUtf8.empty()) {
-                    std::string dbName = GetDatabaseDisplayNameUtf8(state.currentDbPathUtf8);
-                    ImGui::TextColored(ImVec4(0.5f, 0.8f, 0.3f, 1.0f), "%s %s", L(DB_CurrentDB), dbName.c_str());
-                    ImGui::Separator();
-                }
-
-                if (ImGui::MenuItem(L(File_NewDB))) {
-                    state.showNewDbDialog = true;
-                }
-
-                if (ImGui::MenuItem(L(File_OpenDB))) {
-                    std::string openPath = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
-                        g_hwnd,
-                        GetDefaultDbDirWide());
-                    if (!openPath.empty()) {
-                        // 新数据库 → 重启程序走 splash 加载
-                        SwitchDatabase(state, openPath);
-                    }
-                }
-
-                // 波形重建已移至外层 Database 菜单
-
-                // Recent databases
-                if (!state.recentDbPathsUtf8.empty()) {
-                    ImGui::Separator();
-                    ImGui::TextDisabled(L(Main_RecentlyUsedLabel));
-
-                    int removeIdx = -1;
-                    for (int i = 0; i < (int)state.recentDbPathsUtf8.size(); ++i) {
-                        const std::string& path = state.recentDbPathsUtf8[i];
-                        std::string displayName = GetDatabaseDisplayNameUtf8(path);
-
-                        // Mark current database
-                        bool isCurrent = (path == state.currentDbPathUtf8);
-                        if (isCurrent) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.8f, 0.3f, 1.0f));
-                            displayName = u8"[OK] " + displayName;
-                        }
-
-                        ImGui::PushID(i);
-                        if (ImGui::MenuItem(displayName.c_str())) {
-                            if (!isCurrent) {
-                                SwitchDatabase(state, path);
-                            }
-                        }
-                        if (HoveredForHelp()) {
-                            HarkenSearch::SetTooltip("%s", path.c_str());
-                        }
-
-                        // Right-click to remove from recent list
-                        if (ImGui::BeginPopupContextItem("##RemoveRecent")) {
-                            if (ImGui::MenuItem(L(File_RemoveFromList))) {
-                                removeIdx = i;
-                            }
-                            ImGui::EndPopup();
-                        }
-                        ImGui::PopID();
-
-                        if (isCurrent) ImGui::PopStyleColor();
-                    }
-
-                    // Remove from recent list if requested
-                    if (removeIdx >= 0 && removeIdx < (int)state.recentDbPathsUtf8.size()) {
-                        state.recentDbPathsUtf8.erase(state.recentDbPathsUtf8.begin() + removeIdx);
-                        MarkSettingsDirty(state);
-                    }
-                }
-
-                menuChromeFileDb.reset();
-                ImGui::EndMenu();
             }
 
             ImGui::Separator();
@@ -38053,7 +38421,7 @@ void RenderUI(AppState& state) {
 
             ImGui::BeginDisabled(state.isScanning.load());
 #ifdef _WIN32
-            if (ImGui::MenuItem(L(File_OpenDB), "Ctrl+O")) {
+            if (ImGui::MenuItem(L(File_OpenDB), kOpenDatabaseBinding.toString().c_str())) {
                 std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
                     g_hwnd,
                     GetDefaultDbDirWide());
@@ -38062,12 +38430,13 @@ void RenderUI(AppState& state) {
                     SwitchDatabase(state, p);
                 }
             }
-            if (ImGui::MenuItem(L(File_NewDB), "Ctrl+N")) {
+            if (ImGui::MenuItem(L(File_NewDB), kNewDatabaseBinding.toString().c_str())) {
                 state.showNewDbDialog = true;
             }
 #endif
             if (!state.recentDbPathsUtf8.empty() && ImGui::BeginMenu(L(Menu_RecentDB))) {
                 ThemeMenuPopupStyleScope menuChromeRecentDb(GetUIFontRegular());
+                std::optional<size_t> removeIndex;
                 for (size_t i = 0; i < state.recentDbPathsUtf8.size(); ++i) {
                     const std::string& p = state.recentDbPathsUtf8[i];
                     bool isCurrent = (!state.currentDbPathUtf8.empty() && p == state.currentDbPathUtf8);
@@ -38075,7 +38444,17 @@ void RenderUI(AppState& state) {
                     if (ImGui::MenuItem(p.c_str(), nullptr, isCurrent)) {
                         SwitchDatabase(state, p);
                     }
+                    if (ImGui::BeginPopupContextItem("##RemoveRecent")) {
+                        if (ImGui::MenuItem(L(File_RemoveFromList))) {
+                            removeIndex = i;
+                        }
+                        ImGui::EndPopup();
+                    }
                     ImGui::PopID();
+                }
+                if (removeIndex) {
+                    state.recentDbPathsUtf8.erase(state.recentDbPathsUtf8.begin() + *removeIndex);
+                    MarkSettingsDirty(state);
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem(L(DB_ClearRecent))) {
@@ -38313,12 +38692,12 @@ void RenderUI(AppState& state) {
                 }
             }
 
+            ImGui::Separator();
+            RenderToolsMenuItems(state);
             }
             menuChromeTools.reset();
             ImGui::EndMenu();
         }
-        // 工具菜单 (UCS/标签/嵌入/命名/传输/工作流/主题)
-        RenderToolsMenu(state);
 
         const bool settingsMenuOpen = ImGui::BeginMenu(L(Menu_Settings));
 #if ARIS_PREVIEW_ISOLATION
@@ -38546,6 +38925,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-workflow") return &state.panelWorkflow;
         if (id == "mod-transfer") return &state.panelTransfer;
         if (id == "mod-batch-edit") return &state.panelBatchEdit;
+        if (id == "mod-relink") return &state.panelRelink;
         return nullptr;
     };
     const auto tabAvailable = [&](std::string_view id) {
@@ -38657,6 +39037,7 @@ void RenderUI(AppState& state) {
     state.showTagBrowser = state.panelTagBrowser.visible;
     state.showWorkflowDialog = state.panelWorkflow.visible;
     state.showTransferDialog = state.panelTransfer.visible;
+    state.showRelinkDialog = state.panelRelink.visible;
     syncDockModuleVisibility("mod-ucs-browser", state.panelUCSBrowser.visible,
         state.panelUCSBrowser.floating, PanelSideToDockSide(state.panelUCSBrowser.dockSide), 0.24f);
     syncDockModuleVisibility("mod-tag-browser", state.panelTagBrowser.visible,
@@ -38667,6 +39048,8 @@ void RenderUI(AppState& state) {
         state.panelTransfer.floating, PanelSideToDockSide(state.panelTransfer.dockSide), 0.28f);
     syncDockModuleVisibility("mod-batch-edit", state.panelBatchEdit.visible,
         state.panelBatchEdit.floating, PanelSideToDockSide(state.panelBatchEdit.dockSide), 0.40f);
+    syncDockModuleVisibility("mod-relink", state.panelRelink.visible,
+        state.panelRelink.floating, PanelSideToDockSide(state.panelRelink.dockSide), 0.28f);
 
     const auto moduleDockedInRegion = [&](const char* moduleId, aura::ui::dock::DockSide region) {
         return aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(region), moduleId);
@@ -38695,7 +39078,8 @@ void RenderUI(AppState& state) {
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries)
             if (moduleDockedInRegion(entry.id, side)) return &entry.panel->dockedHeight;
         return nullptr;
@@ -40264,7 +40648,8 @@ void RenderUI(AppState& state) {
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
-            {"mod-batch-edit", &state.panelBatchEdit}};
+            {"mod-batch-edit", &state.panelBatchEdit},
+            {"mod-relink", &state.panelRelink}};
         for (const auto& entry : entries) {
             if (!moduleDockedInRegion(entry.id, side)) continue;
             auto& panel = *entry.panel;
@@ -40363,7 +40748,8 @@ void RenderUI(AppState& state) {
     const auto usesDockToolPalette = [](std::string_view module) {
         return module == "info" || module == "similar-sounds" || module == "mod-ucs-browser" ||
                module == "mod-tag-browser" || module == "mod-workflow" ||
-               module == "mod-transfer" || module == "mod-batch-edit";
+               module == "mod-transfer" || module == "mod-batch-edit" ||
+               module == "mod-relink";
     };
     struct DockToolPalette {
         ImVec4 body;
@@ -40928,6 +41314,10 @@ void RenderUI(AppState& state) {
             renderGroupedUtility(state.panelTransfer, state.showTransferDialog, RenderTransferDialogContent);
         } else if (module == "mod-batch-edit") {
             DrawBatchEditPanel(state);
+        } else if (module == "mod-relink") {
+            if (aura::ui::RenderRelinkContent(state)) {
+                RefreshSearchResults(state, true);
+            }
         }
     };
     const auto drawSimilarBodyPerimeter = [&](ImVec2 pos, ImVec2 size) {
@@ -41140,6 +41530,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-tag-browser") return L(ModuleUI_TagSystemTitle);
         if (id == "mod-workflow") return L(ModuleUI_WorkflowTitle);
         if (id == "mod-batch-edit") return L(Dlg_BatchOp);
+        if (id == "mod-relink") return L(Relink_Title);
         return L(ModuleUI_TransferTitle);
     };
     auto detachDockTab = [&](std::string_view id, bool dragging) {
@@ -41444,6 +41835,11 @@ void RenderUI(AppState& state) {
         const auto& resultsTheme = ThemeColors::current();
         const ThemeModuleColors resultsModules = ResolveThemeModuleColors(resultsTheme);
         const auto& results = resultsModules.results;
+#if ARIS_PREVIEW_ISOLATION
+        state.qaRegions.resultsFeedbackFrame = -1;
+        state.qaRegions.resultsFeedbackEmptyVisible = false;
+        state.qaRegions.resultsFeedbackSearchingVisible = false;
+#endif
         ImGui::PushStyleColor(ImGuiCol_Tab, results.tabBackground);
         ImGui::PushStyleColor(ImGuiCol_TabHovered, results.tabHover);
         ImGui::PushStyleColor(ImGuiCol_TabActive, results.tabActive);
@@ -42923,6 +43319,7 @@ void RenderUI(AppState& state) {
             state.viewMode == ViewMode::Playlist ||
             state.viewMode == ViewMode::PlaylistLibrary;
         const bool showDatabaseOnlyFilterChips = state.viewMode == ViewMode::Database;
+        int activeResultFilterCount = 0;
         if (showSearchQueryChips) {
             enum class FilterChipType {
                 Keyword,
@@ -43119,6 +43516,23 @@ void RenderUI(AppState& state) {
             // Check key filter
             if (state.keyFilterBuffer[0] != '\0') {
                 activeFilters.push_back({FilterChipType::Key, std::string(u8"调性: ") + state.keyFilterBuffer});
+            }
+
+            // Count structural filters for the zero-result explanation. The
+            // search keywords are already named in the main empty-state line,
+            // so they are not repeated as "filters".
+            activeResultFilterCount = 0;
+            for (const auto& filter : activeFilters) {
+                switch (filter.type) {
+                    case FilterChipType::Keyword:
+                    case FilterChipType::ExcludeKeyword:
+                    case FilterChipType::FieldKeyword:
+                    case FilterChipType::ExcludeField:
+                        break;
+                    default:
+                        ++activeResultFilterCount;
+                        break;
+                }
             }
 
             }
@@ -43424,28 +43838,212 @@ void RenderUI(AppState& state) {
             }
         }
 
+        // TASK-20261127-009E81: the result pane now explains two silent states
+        // without adding a reserved panel or touching the transport strip.
+        // Both surfaces are transparent overlays inside the existing table
+        // body, so they cannot change row height, scroll extent or layout.
+        auto DrawResultsFeedbackOverlay = [&](const ImRect& bodyRect) {
+#if ARIS_PREVIEW_ISOLATION
+            state.qaRegions.resultsFeedbackFrame = -1;
+            state.qaRegions.resultsFeedbackEmptyVisible = false;
+            state.qaRegions.resultsFeedbackSearchingVisible = false;
+#endif
+            if (state.viewMode == ViewMode::Browser || !state.database.isOpen() ||
+                state.startupNeedsDatabaseSetup || state.dbSwitchAwaitingResults ||
+                bodyRect.GetWidth() < 80.0f || bodyRect.GetHeight() < 60.0f) {
+                return;
+            }
+
+            // This surface lives inside the reading-sized results list, so it
+            // follows the list font instead of the smaller chrome face.
+            struct ResultsFeedbackFontScope {
+                ImFont* font = GetUIListFont();
+                ResultsFeedbackFontScope() { if (font) ImGui::PushFont(font); }
+                ~ResultsFeedbackFontScope() { if (font) ImGui::PopFont(); }
+            } feedbackFontScope;
+
+            const auto searchElapsed = std::max(0.0, std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - state.lastSearchStartedAt).count());
+            // Do not query the database count every frame. During a scan the
+            // two-second getFileCount cache is invalidated by every batch; a
+            // short UI-side throttle keeps the count out of the frame path.
+            static std::string s_feedbackCountDbPath;
+            static int64_t s_feedbackLibraryCount = -1;
+            static double s_feedbackLibraryCountCheckedAt = -1.0;
+            const double now = ImGui::GetTime();
+            if (s_feedbackCountDbPath != state.currentDbPathUtf8 ||
+                s_feedbackLibraryCountCheckedAt < 0.0 ||
+                now - s_feedbackLibraryCountCheckedAt >= 2.0) {
+                s_feedbackCountDbPath = state.currentDbPathUtf8;
+                s_feedbackLibraryCount = state.database.getFileCount();
+                s_feedbackLibraryCountCheckedAt = now;
+            }
+            const bool emptyLibrary = s_feedbackLibraryCount <= 0;
+            constexpr double kSearchFeedbackDelaySeconds = 0.4;
+            const bool searching =
+                !emptyLibrary && state.asyncSearchInProgress &&
+                searchElapsed >= kSearchFeedbackDelaySeconds;
+            const bool noResults =
+                state.viewMode == ViewMode::Database &&
+                !emptyLibrary &&
+                !state.asyncSearchInProgress &&
+                !state.loadingMore &&
+                state.searchResults.empty() &&
+                state.searchBuffer[0] != '\0' &&
+                state.filterQueryState != FilterQueryState::Debouncing &&
+                state.filterQueryState != FilterQueryState::Error;
+
+            const ImVec2 bodyPos = bodyRect.Min;
+            const ImVec2 bodySize(bodyRect.GetWidth(), bodyRect.GetHeight());
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+#if ARIS_PREVIEW_ISOLATION
+            const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+#endif
+
+            if (searching) {
+                char status[256] = {};
+                snprintf(status, sizeof(status), L(Results_SearchingFmt), searchElapsed);
+                const ImVec2 textSize = ImGui::CalcTextSize(status);
+                const ImVec2 overlaySize((std::max)(120.0f, textSize.x + 24.0f),
+                                         textSize.y + 12.0f);
+                const ImVec2 overlayPos(
+                    bodyPos.x + (bodySize.x - overlaySize.x) * 0.5f,
+                    bodyPos.y + workspacePx(26.0f));
+                drawList->AddRectFilled(
+                    overlayPos,
+                    ImVec2(overlayPos.x + overlaySize.x, overlayPos.y + overlaySize.y),
+                    ImGui::GetColorU32(uiWithAlpha(results.background, 0.94f)), 6.0f);
+                drawList->AddRect(
+                    overlayPos,
+                    ImVec2(overlayPos.x + overlaySize.x, overlayPos.y + overlaySize.y),
+                    ImGui::GetColorU32(uiWithAlpha(results.outline, 0.72f)), 6.0f);
+                const ImVec2 textPos(overlayPos.x + 12.0f, overlayPos.y + 6.0f);
+                drawList->AddText(textPos, ImGui::GetColorU32(results.text), status);
+#if ARIS_PREVIEW_ISOLATION
+                state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
+                state.qaRegions.resultsFeedbackSearchingVisible = true;
+                state.qaRegions.resultsFeedbackSearchingText = ImVec4(
+                    textPos.x - origin.x, textPos.y - origin.y,
+                    textPos.x + textSize.x - origin.x,
+                    textPos.y + textSize.y - origin.y);
+#endif
+                return;
+            }
+
+            if (!noResults) return;
+
+            const std::string query = state.lastAppliedSearchText.empty()
+                ? std::string(state.searchBuffer) : state.lastAppliedSearchText;
+            char noMatch[512] = {};
+            snprintf(noMatch, sizeof(noMatch), L(Results_EmptyNoMatchFmt), query.c_str());
+            char filterLine[160] = {};
+            if (activeResultFilterCount > 0) {
+                snprintf(filterLine, sizeof(filterLine), L(Results_EmptyFiltersActiveFmt),
+                         activeResultFilterCount);
+            }
+
+            const float leftInset = workspacePx(18.0f);
+            const float rightInset = workspacePx(18.0f);
+            const float topInset = workspacePx(26.0f);
+            const float wrapWidth = (std::max)(
+                workspacePx(40.0f), bodySize.x - leftInset - rightInset);
+            const float lineHeight = ImGui::GetTextLineHeight();
+            const std::string separator = u8" · ";
+
+            std::string message = noMatch;
+            if (filterLine[0]) {
+                message += separator;
+                message += filterLine;
+            }
+
+            // Lay out the sentence ourselves so the narrow-window wrap never
+            // clips the trailing filter sentence.
+            std::vector<std::string> lines;
+            std::string currentLine;
+            auto trimRight = [](std::string value) {
+                while (!value.empty() && value.back() == ' ') {
+                    value.pop_back();
+                }
+                return value;
+            };
+            auto pushLine = [&]() {
+                std::string line = trimRight(currentLine);
+                if (!line.empty()) lines.push_back(std::move(line));
+                currentLine.clear();
+            };
+            auto isAsciiWord = [](unsigned char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                       (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+            };
+            for (size_t i = 0; i < message.size();) {
+                const unsigned char lead = static_cast<unsigned char>(message[i]);
+                size_t unitLength = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+                if (lead < 0x80 && isAsciiWord(lead)) {
+                    size_t end = i + unitLength;
+                    while (end < message.size() &&
+                           static_cast<unsigned char>(message[end]) < 0x80 &&
+                           isAsciiWord(static_cast<unsigned char>(message[end]))) {
+                        ++end;
+                    }
+                    unitLength = end - i;
+                }
+                unitLength = (std::min)(unitLength, message.size() - i);
+                const std::string unit = message.substr(i, unitLength);
+                const std::string candidate = currentLine + unit;
+                if (!currentLine.empty() &&
+                    ImGui::CalcTextSize(candidate.c_str()).x > wrapWidth) {
+                    pushLine();
+                    if (unit == " ") {
+                        i += unitLength;
+                        continue;
+                    }
+                }
+                if (currentLine.empty() && unit == " ") {
+                    i += unitLength;
+                    continue;
+                }
+                currentLine += unit;
+                i += unitLength;
+            }
+            pushLine();
+            if (lines.empty()) lines.push_back(std::string{});
+
+            const ImVec2 lineOrigin(bodyPos.x + leftInset, bodyPos.y + topInset);
+            const ImU32 lineColor = ImGui::GetColorU32(results.secondaryText);
+            for (size_t i = 0; i < lines.size(); ++i) {
+                drawList->AddText(
+                    ImVec2(lineOrigin.x, lineOrigin.y + lineHeight * static_cast<float>(i)),
+                    lineColor, lines[i].c_str());
+            }
+
+#if ARIS_PREVIEW_ISOLATION
+            state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
+            state.qaRegions.resultsFeedbackEmptyVisible = true;
+#endif
+        };
+
 // File table with sortable columns
         const bool browserFileTable = state.viewMode == ViewMode::Browser;
         const bool needsDbSetup =
             state.viewMode != ViewMode::Browser &&
             state.startupNeedsDatabaseSetup && !state.database.isOpen();
-        ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable |
+        ImGuiTableFlags tableFlags = harken::results::kColumnResizeFlags | ImGuiTableFlags_Reorderable |
                                       ImGuiTableFlags_Hideable |
                                       harken::results::TableOuterFlags(emptyLibraryFileTable) |
                                       ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
                                       ImGuiTableFlags_SizingStretchProp |
                                       ImGuiTableFlags_Sortable | ImGuiTableFlags_SortMulti;
-
         const int coverColumnCount = state.settings.showCoverColumn ? 1 : 0;
         const int legacyColumnCount = kResultsLegacyColumnCount + coverColumnCount;
-        const int totalColumns = legacyColumnCount + (browserFileTable ? 0 : kResultsNewMetadataColumnCount);
         const bool showAuditionHeat = !browserFileTable;
+        const int totalColumns = legacyColumnCount + (browserFileTable ? 0 : kResultsTailColumnCount);
+        const int auditionHeatColumnIndex = totalColumns - 1;
         const char* auditionHeatLabel = showAuditionHeat ? L(Col_AuditionHeat) : nullptr;
         float auditionHeatWidth = 0.0f;
         if (showAuditionHeat) {
             ImGui::PushFont(GetUIListEmphasis());
-            auditionHeatWidth = (std::max)(workspacePx(72.0f),
-                ImGui::CalcTextSize(auditionHeatLabel).x + workspacePx(16.0f));
+            auditionHeatWidth = harken::results::AuditionHeatColumnWidth(
+                workspacePx(72.0f), ImGui::CalcTextSize(auditionHeatLabel).x + workspacePx(16.0f));
             ImGui::PopFont();
         }
 
@@ -43456,12 +44054,14 @@ void RenderUI(AppState& state) {
         if (state.settings.showLoudnessMeter) fixedColsWidth += 55.0f;
         if (state.settings.showRMSMeter) fixedColsWidth += 55.0f;
         if (state.settings.showTruePeakMeter) fixedColsWidth += 70.0f;
+        if (showAuditionHeat) fixedColsWidth += auditionHeatWidth;
         float minInnerWidth = fixedColsWidth + 600.0f;  // 至少600px给文件名+波形
         float availWidth = ImGui::GetContentRegionAvail().x;
-        const auto auditionHeatRail = harken::results::LayoutAuditionHeatRail(
-            ImGui::GetCursorScreenPos().x, availWidth, auditionHeatWidth);
-        const float resultsTableOuterWidth = showAuditionHeat ? auditionHeatRail.tableWidth : 0.0f;
-        float innerWidth = (std::max)(minInnerWidth, auditionHeatRail.tableWidth);
+        // A transient vertical scrollbar animates the available width. Folding that
+        // back into the table's explicit content width re-lays out (and repaints)
+        // the whole list every frame, so only ask for the fixed minimum when the
+        // fixed columns genuinely do not fit; otherwise let the table size itself.
+        float innerWidth = minInnerWidth > availWidth ? minInnerWidth : 0.0f;
         float flexibleColsWidth = (std::max)(600.0f, availWidth - fixedColsWidth);
         float fileNameColW = flexibleColsWidth * (5.2f / (5.2f + 3.2f));
         float waveformColW = flexibleColsWidth - fileNameColW;
@@ -43524,6 +44124,9 @@ void RenderUI(AppState& state) {
             }
         }
         const ImGuiTable* previousResultsTable = ImGui::TableFindByID(resultsTableId);
+        if (!browserFileTable && !needsDbSetup) {
+            ImportLegacyResultsColumnSettings(resultsTableId, totalColumns, coverColumnCount);
+        }
         if (!browserFileTable && !needsDbSetup &&
             (!previousResultsTable || previousResultsTable->ColumnsCount != totalColumns ||
              previousResultsTable->IsSettingsRequestLoad)) {
@@ -43622,13 +44225,28 @@ void RenderUI(AppState& state) {
         // UX #109 follow-up (TASK-20261028-NO-EMPTY-SURFACE): the standalone
         // empty-results surface was removed at the user's request, so the
         // results table keeps its full height even with zero rows.
-        ImDrawList* const auditionHeatDrawList = showAuditionHeat ? ImGui::GetWindowDrawList() : nullptr;
-        if (BeginTransientScrollbarTable(resultsTableName, totalColumns, tableFlags, ImVec2(resultsTableOuterWidth, 0.0f), resultsTableInnerWidth)) {
+        ImRect resultsFeedbackBounds{};
+        if (BeginTransientScrollbarTable(resultsTableName, totalColumns, tableFlags, ImVec2(0.0f, 0.0f), resultsTableInnerWidth)) {
             const ImGuiTable* const resultsTable = ImGui::GetCurrentTable();
-            const float heatLeftX = resultsTable->OuterRect.Max.x;
-            const float heatRightX = auditionHeatRail.rightX;
-            const float heatBottomY = resultsTable->InnerClipRect.Max.y;
-            float heatHeaderBottomY = resultsTable->OuterRect.Min.y;
+            const bool heatColumnVisible = showAuditionHeat &&
+                (ImGui::TableGetColumnFlags(auditionHeatColumnIndex) & ImGuiTableColumnFlags_IsEnabled) != 0;
+#if ARIS_PREVIEW_ISOLATION
+            // QA-only: table geometry plus the one-shot horizontal scroll request
+            // driven by tools/qa_audition_heat_column.py. Never used by the product.
+            if (state.qaRegions.listPendingScrollX >= 0.0f) {
+                ImGui::SetScrollX(state.qaRegions.listPendingScrollX);
+                state.qaRegions.listPendingScrollX = -1.0f;
+            }
+            state.qaRegions.listTableOuterX0 = resultsTable->OuterRect.Min.x;
+            state.qaRegions.listTableOuterX1 = resultsTable->OuterRect.Max.x;
+            state.qaRegions.listTableOuterWidth = resultsTable->OuterRect.GetWidth();
+            state.qaRegions.listTableInnerWidth = resultsTable->InnerRect.GetWidth();
+            state.qaRegions.listTableScrollX = ImGui::GetScrollX();
+            state.qaRegions.listTableScrollMaxX = ImGui::GetScrollMaxX();
+            // Cleared once per frame; only the heat cell under the QA pointer
+            // writes its hint, so the readback cannot report a neighbour row.
+            state.qaRegions.listHeatTooltip.clear();
+#endif
             // The scrollable table owns a later regular draw list than the
             // surrounding CenterFileList child. Anchor the frame there so it
             // sits above headers/scrollbars but remains below popup windows.
@@ -43646,7 +44264,7 @@ void RenderUI(AppState& state) {
                 state.isSmoothScrolling = false;
             }
 
-            auto drawRowChrome = [&](const ImVec2& rowTopLeft, float rowHeight, bool isSelected, bool isHovered, int playCount = 0) {
+            auto drawRowChrome = [&](const ImVec2& rowTopLeft, float rowHeight, bool isSelected, bool isHovered) {
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 ImVec2 rowMin = rowTopLeft;
                 rowMin.x = ImGui::GetWindowPos().x + 1.0f;
@@ -43681,35 +44299,6 @@ void RenderUI(AppState& state) {
                 }
                 dl->AddLine(ImVec2(rowMin.x, rowMax.y - 0.5f), ImVec2(rowMax.x, rowMax.y - 0.5f),
                             rowSep, 1.0f);
-                if (!auditionHeatDrawList || heatRightX <= heatLeftX ||
-                    heatBottomY <= heatHeaderBottomY ||
-                    rowMax.y <= heatHeaderBottomY || rowMin.y >= heatBottomY) {
-                    return;
-                }
-                auditionHeatDrawList->PushClipRect(
-                    ImVec2(heatLeftX, heatHeaderBottomY), ImVec2(heatRightX, heatBottomY), true);
-                const ImVec2 heatRowMin(heatLeftX, rowMin.y);
-                const ImVec2 heatRowMax(heatRightX, rowMax.y);
-                if (isSelected) {
-                    auditionHeatDrawList->AddRectFilled(heatRowMin, heatRowMax, rowSelFill);
-                    auditionHeatDrawList->AddRect(
-                        ImVec2(heatRowMin.x - 1.0f, heatRowMin.y + 0.5f),
-                        ImVec2(heatRowMax.x - 0.5f, heatRowMax.y - 0.5f), rowSelOutline);
-                } else if (isHovered) {
-                    auditionHeatDrawList->AddRectFilled(heatRowMin, heatRowMax, rowHoverFill);
-                }
-                auditionHeatDrawList->AddLine(ImVec2(heatLeftX, rowMax.y - 0.5f),
-                                              ImVec2(heatRightX, rowMax.y - 0.5f), rowSep);
-                const auto rgb = harken::results::AuditionHeatRgb(playCount, kUseLightResultsChrome);
-                if (rgb != 0) {
-                    const float radius = (std::min)(listFontPx * 0.25f, (heatRightX - heatLeftX) * 0.5f);
-                    if (radius > 0.0f) {
-                        auditionHeatDrawList->AddCircleFilled(
-                            ImVec2((heatLeftX + heatRightX) * 0.5f, rowTopLeft.y + rowHeight * 0.5f),
-                            radius, IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255));
-                    }
-                }
-                auditionHeatDrawList->PopClipRect();
             };
 
             // 1. 设置表头
@@ -43768,6 +44357,13 @@ void RenderUI(AppState& state) {
                     ImGuiTableColumnFlags_DefaultHide | ImGuiTableColumnFlags_NoSort;
                 ImGui::TableSetupColumn(L(Col_Composer), metadataColumnFlags, workspacePx(120.0f));
                 ImGui::TableSetupColumn(L(Col_Year), metadataColumnFlags, numericDefaultWidth(64.0f, "2000"));
+                // Audition heat is appended last so every older physical column
+                // keeps its index in saved layouts. It sorts like the waveform
+                // column (no sort id) and behaves like any other column.
+                if (showAuditionHeat) {
+                    ImGui::TableSetupColumn(L(Col_AuditionHeat), ImGuiTableColumnFlags_WidthFixed,
+                                            auditionHeatWidth, 0);
+                }
                 ImGui::GetCurrentTable()->DisableDefaultContextMenu = true;
             }
 
@@ -43861,22 +44457,6 @@ void RenderUI(AppState& state) {
             const ImVec4 kListHeaderText = uiWithAlpha(uiMix(results.text, results.secondaryText, 0.66f), 0.95f);
             ImGui::PushFont(GetUIListEmphasis());
             ImGui::PushStyleColor(ImGuiCol_Text, kListHeaderText);
-            if (auditionHeatDrawList && heatRightX > heatLeftX) {
-                const float headerTopY = resultsTable->RowPosY1;
-                const float headerTextY = headerTopY + resultsTable->RowCellPaddingY;
-                heatHeaderBottomY = (std::min)(
-                    heatBottomY, headerTextY + ImGui::CalcTextSize(auditionHeatLabel).y + resultsTable->RowCellPaddingY);
-                if (heatHeaderBottomY > headerTopY) {
-                    const ImVec2 headerMin(heatLeftX, headerTopY);
-                    const ImVec2 headerMax(heatRightX, heatHeaderBottomY);
-                    auditionHeatDrawList->PushClipRect(headerMin, headerMax, true);
-                    auditionHeatDrawList->AddRectFilled(headerMin, headerMax, ImGui::GetColorU32(ImGuiCol_TableHeaderBg));
-                    auditionHeatDrawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
-                        ImVec2(heatLeftX + fileTableStyle.CellPadding.x, headerTextY),
-                        ImGui::GetColorU32(ImGuiCol_Text), auditionHeatLabel);
-                    auditionHeatDrawList->PopClipRect();
-                }
-            }
             for (int col = 0; col < totalColumns; col++) {
                 ImGui::TableSetColumnIndex(col);
                 const char* colName = ImGui::TableGetColumnName(col);
@@ -43884,6 +44464,8 @@ void RenderUI(AppState& state) {
                 if (col == 0) {
                     state.qaRegions.listHeaderFontPixels = ImGui::GetFontSize();
                     state.qaRegions.listHeaderSample = colName ? colName : "";
+                    state.qaRegions.listColumns.clear();
+                    state.qaRegions.listColumnsFrame = ImGui::GetFrameCount();
                 }
 #endif
                 bool needsPop = false;
@@ -43891,6 +44473,28 @@ void RenderUI(AppState& state) {
                 else if (strcmp(colName, u8"RMS") == 0) { ImGui::PushStyleColor(ImGuiCol_Text, kThemeInfoText); needsPop = true; }
                 else if (strcmp(colName, u8"TruePeak") == 0) { ImGui::PushStyleColor(ImGuiCol_Text, kThemeWarningText); needsPop = true; }
                 ImGui::TableHeader(colName);
+#if ARIS_PREVIEW_ISOLATION
+                {
+                    const ImGuiTableColumnFlags qaFlags = ImGui::TableGetColumnFlags(col);
+                    AppState::QaUiRegions::ListColumnProbe probe;
+                    probe.name = colName ? colName : "";
+                    probe.index = col;
+                    probe.displayOrder = resultsTable->Columns[col].DisplayOrder;
+                    probe.enabled = (qaFlags & ImGuiTableColumnFlags_IsEnabled) != 0;
+                    probe.resizable = (qaFlags & ImGuiTableColumnFlags_NoResize) == 0;
+                    probe.hideable = (qaFlags & ImGuiTableColumnFlags_NoHide) == 0;
+                    probe.width = resultsTable->Columns[col].WidthGiven;
+                    if (probe.enabled) {
+                        const ImVec2 qaMin = ImGui::GetItemRectMin();
+                        const ImVec2 qaMax = ImGui::GetItemRectMax();
+                        probe.x0 = qaMin.x;
+                        probe.y0 = qaMin.y;
+                        probe.x1 = qaMax.x;
+                        probe.y1 = qaMax.y;
+                    }
+                    state.qaRegions.listColumns.push_back(std::move(probe));
+                }
+#endif
                 // Only hide on an actual Alt+click release, never on plain header clicks
                 // or drag-reorder gestures.
                 const bool altHideRequested =
@@ -44278,7 +44882,7 @@ void RenderUI(AppState& state) {
 
 // Drag support - use Windows OLE DoDragDrop for external apps (DAWs).
                     // Track drag start on mouse down
-                    if (!entry.isDirectory && ImGui::IsItemActive()) {
+                    if (kExternalFileDragAvailable && !entry.isDirectory && ImGui::IsItemActive()) {
                         if (ImGui::IsMouseClicked(0)) {
                             g_dragStartMousePos = ImGui::GetMousePos();
                             g_dragItemId = entryIndex;
@@ -45032,6 +45636,9 @@ void RenderUI(AppState& state) {
                 // 行高本身不因换行额外增加。
                 const float fixedRowHeight = floorf(targetRowHeight) - listCellPadY * 2.0f;
                 const float actualRowHeight = fixedRowHeight + listCellPadY * 2.0f; // Row height including cell padding.
+                const std::string activePlaybackPath =
+                    kUseIndustrialGrayPlayedFilename && state.audioEngine.isPlaying()
+                        ? state.audioEngine.getLoadedFilePath() : std::string{};
 
                 {
                     auto& qr = state.qaRegions;
@@ -45140,8 +45747,20 @@ void RenderUI(AppState& state) {
                     bool rowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
                                       m.x >= rowMinX && m.x <= rowMaxX &&
                                       m.y >= rowVisualTopLeft.y && m.y <= (rowVisualTopLeft.y + rowVisualHeight);
-                    drawRowChrome(rowVisualTopLeft, rowVisualHeight, isSelected, rowHovered, record.playCount);
-
+                    drawRowChrome(rowVisualTopLeft, rowVisualHeight, isSelected, rowHovered);
+#if ARIS_PREVIEW_ISOLATION
+                    {
+                        auto& qaRows = state.qaRegions.listRows;
+                        if (state.qaRegions.listRowsFrame != ImGui::GetFrameCount()) {
+                            qaRows.clear();
+                            state.qaRegions.listRowsFrame = ImGui::GetFrameCount();
+                        }
+                        // RowPosY1/Y2 are the table's own row bounds, so the QA
+                        // driver can address a cell without re-deriving the layout.
+                        qaRows.push_back({record.fileName, record.playCount,
+                                          resultsTable->RowPosY1, resultsTable->RowPosY2});
+                    }
+#endif
                     // F-007: track_colour left-edge strip — drawn via foreground DL so it renders above cover art
                     {
                         const std::string& _cm = record.getMeta("track_colour");
@@ -45232,6 +45851,12 @@ void RenderUI(AppState& state) {
                         databaseRowAnnotationKey.c_str(), dynamicDisplayName.c_str(), "src/main.cpp:47542");
                     {
                         const std::vector<std::pair<size_t, size_t>> emptySpans;
+                        const bool useIdlePlayedColor = kUseIndustrialGrayPlayedFilename && wasPlayed &&
+                            !isSelected && !rowHovered && !ImGui::IsItemHovered() &&
+                            activePlaybackPath != record.filePath;
+                        if (useIdlePlayedColor) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, kIdlePlayedFilenameText);
+                        }
                         DrawResultRowFilename(
                             dynamicDisplayName,
                             emptySpans,
@@ -45239,6 +45864,9 @@ void RenderUI(AppState& state) {
                             nameColAvailW,
                             wrapFileName ? actualRowHeight : fixedRowHeight,
                             wrapFileName);
+                        if (useIdlePlayedColor) {
+                            ImGui::PopStyleColor();
+                        }
 #if ARIS_PREVIEW_ISOLATION
                         // Observe the font bound at the actual filename draw site.
                         if (state.qaRegions.listTextFrame != ImGui::GetFrameCount()) {
@@ -46091,7 +46719,7 @@ void RenderUI(AppState& state) {
                     }
 
                     // Track drag start on mouse down
-                    if (ImGui::IsItemActive()) {
+                    if (kExternalFileDragAvailable && ImGui::IsItemActive()) {
                         int dbItemId = i + 10000;  // Offset to avoid collision with browser items
                         if (ImGui::IsMouseClicked(0)) {
                             g_dragStartMousePos = ImGui::GetMousePos();
@@ -46756,6 +47384,60 @@ void RenderUI(AppState& state) {
                         ImGui::PopFont();
                     }
 
+                    // Audition heat column: the same dot and thresholds as before, now
+                    // inside a normal column so it can be moved, resized, hidden and
+                    // scrolled with the rest of the table.
+                    if (heatColumnVisible) {
+                        // Address the column by index: the row already emitted one cell per
+                        // registered column, so advancing again could wrap into a new row
+                        // whenever a cell was skipped.
+                        if (ImGui::TableGetColumnIndex() != auditionHeatColumnIndex) {
+                            ImGui::TableSetColumnIndex(auditionHeatColumnIndex);
+                        }
+                        // Never let the cell claim more than its own column: an oversized
+                        // dummy would push the row content width around every frame.
+                        const float heatColumnWidth = resultsTable->Columns[auditionHeatColumnIndex].WidthGiven;
+                        const float heatCellWidth = (std::max)((std::min)(ImGui::GetContentRegionAvail().x,
+                                                                         heatColumnWidth), 0.0f);
+                        // Cover the whole row so hovering anywhere in the cell shows the
+                        // hint, not just the text line.
+                        const float heatCellHeight = (std::max)(
+                            resultsTable->RowPosY2 - resultsTable->RowPosY1, ImGui::GetTextLineHeight());
+                        const ImVec2 heatCellMin = ImGui::GetCursorScreenPos();
+                        ImGui::Dummy(ImVec2(heatCellWidth, heatCellHeight));
+                        char heatTooltip[96];
+                        snprintf(heatTooltip, sizeof(heatTooltip), L(Main_AuditionHeatTooltipFmt), record.playCount);
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_NoSharedDelay)) {
+                            // Data, not guidance: the count stays readable even when the
+                            // guided-tooltip mode is off.
+                            ImGui::SetTooltip("%s", heatTooltip);
+                        }
+#if ARIS_PREVIEW_ISOLATION
+                        // A resting QA pointer resolves by cell rectangle: prompt
+                        // plumbing (hover/viewport) is not available on the isolated
+                        // desktop, but the text this cell would show is what matters.
+                        const ImVec2 qaMouse = ImGui::GetMousePos();
+                        const bool qaPointerInCell = qaMouse.x >= heatCellMin.x &&
+                            qaMouse.x <= heatCellMin.x + heatCellWidth &&
+                            qaMouse.y >= heatCellMin.y && qaMouse.y <= heatCellMin.y + heatCellHeight;
+                        if (qaPointerInCell) state.qaRegions.listHeatTooltip = heatTooltip;
+                        state.qaRegions.listHeatCellX0 = heatCellMin.x;
+                        state.qaRegions.listHeatCellY0 = heatCellMin.y;
+                        state.qaRegions.listHeatCellX1 = heatCellMin.x + heatCellWidth;
+                        state.qaRegions.listHeatCellY1 = heatCellMin.y + heatCellHeight;
+#endif
+                        const auto heatRgb = harken::results::AuditionHeatRgb(record.playCount, kUseLightResultsChrome);
+                        const float heatRadius = harken::results::AuditionHeatDotRadius(heatCellWidth, listFontPx);
+                        if (heatRgb != 0 && heatRadius > 0.0f) {
+                            const float heatCenterY = resultsTable->RowPosY1 +
+                                (resultsTable->RowPosY2 - resultsTable->RowPosY1) * 0.5f;
+                            ImGui::GetWindowDrawList()->AddCircleFilled(
+                                ImVec2(heatCellMin.x + heatCellWidth * 0.5f, heatCenterY),
+                                heatRadius,
+                                IM_COL32((heatRgb >> 16) & 0xFF, (heatRgb >> 8) & 0xFF, heatRgb & 0xFF, 255));
+                        }
+                    }
+
                     // Pop text colors if pushed
                     if (wasPlayed) {
                         ImGui::PopStyleColor();
@@ -46810,6 +47492,8 @@ void RenderUI(AppState& state) {
             // inner item's rect.
             ImRect librarySwitchBounds = ImGui::GetCurrentTable()->InnerClipRect;
             librarySwitchBounds.Min.y = std::max(librarySwitchBounds.Min.y, librarySwitchBodyTop);
+            resultsFeedbackBounds = ImGui::GetCurrentTable()->InnerClipRect;
+            DrawResultsFeedbackOverlay(resultsFeedbackBounds);
             ImDrawList* librarySwitchDrawList = ImGui::GetWindowDrawList();
             ImGui::EndTable();
             if (state.dbSwitchAwaitingResults) {
@@ -51516,8 +52200,8 @@ void RenderUI(AppState& state) {
                 exportZoneH = std::max(1.0f, waveformPos.y + waveformHeight - exportZoneY0);
             }
             const float exportTopH = std::max(12.0f, exportZoneH * 0.15f);
-            dawTopZone = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
-            isTop15 = dawTopZone;
+            isTop15 = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
+            dawTopZone = kExternalFileDragAvailable && isTop15;
 
             bool rawFadeIn = hitFadeInHandle(
                 mousePos.x, mousePos.y, inPt, outPt, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
@@ -51574,9 +52258,12 @@ void RenderUI(AppState& state) {
                 }
             }
 
-            // Tooltip by region
-            if (waveformHelpHovered && !ImGui::IsAnyMouseDown() && !io.KeyCtrl && !io.KeyShift) {
-                if (HarkenSearch::BeginTooltip()) {
+            // Tooltip by region. 波形本体只提交 overlay 做命中，BeginTooltip() 会重新检查“最后提交的控件”
+            //（此时已变成底栏按钮），这里沿用波形区域自己的驻留判定再开提示，延迟与其它纯文字提示一致。
+            static const int s_mainWaveformHelpRegionKey = 0;
+            if (waveformHelpHovered && !ImGui::IsAnyMouseDown() && !io.KeyCtrl && !io.KeyShift &&
+                HarkenSearch::TooltipRegionHoverDwelled(&s_mainWaveformHelpRegionKey)) {
+                if (HarkenSearch::BeginTooltipImmediate()) {
                 ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
                 if (dawTopZone) {
                     ImGui::TextUnformatted(L(Main_DragTopDawHint));
@@ -52191,6 +52878,8 @@ void RenderUI(AppState& state) {
             return PanelSideToDockSide(state.panelTransfer.dockSide);
         if (std::strcmp(moduleId, "mod-batch-edit") == 0)
             return PanelSideToDockSide(state.panelBatchEdit.dockSide);
+        if (std::strcmp(moduleId, "mod-relink") == 0)
+            return PanelSideToDockSide(state.panelRelink.dockSide);
         return DockSide::Left;
     };
 
@@ -52209,6 +52898,7 @@ void RenderUI(AppState& state) {
         if (std::strcmp(moduleId, "mod-workflow") == 0) return extent(state.panelWorkflow);
         if (std::strcmp(moduleId, "mod-transfer") == 0) return extent(state.panelTransfer);
         if (std::strcmp(moduleId, "mod-batch-edit") == 0) return extent(state.panelBatchEdit);
+        if (std::strcmp(moduleId, "mod-relink") == 0) return extent(state.panelRelink);
         return 0.0f;
     };
 
@@ -52647,6 +53337,9 @@ void RenderUI(AppState& state) {
     renderFunctionFloatingWindow("mod-workflow", state.panelWorkflow,
         &state.showWorkflowDialog, L(ModuleUI_WorkflowTitle),
         "##FloatWorkflowMenu", 560.0f, 360.0f);
+    renderFunctionFloatingWindow("mod-relink", state.panelRelink,
+        &state.showRelinkDialog, L(Relink_Title),
+        "##FloatRelinkMenu", 560.0f, 420.0f);
     renderFunctionFloatingWindow("mod-transfer", state.panelTransfer,
         &state.showTransferDialog, L(ModuleUI_TransferTitle),
         "##FloatTransferMenu", 480.0f, 360.0f);
@@ -53100,6 +53793,9 @@ void RenderUI(AppState& state) {
         renderFunctionDockedModule(leaf, "mod-batch-edit", state.panelBatchEdit,
             &state.panelBatchEdit.visible, L(Dlg_BatchOp),
             "##DockedBatchEdit", "##DockedBatchEditMenu");
+        renderFunctionDockedModule(leaf, "mod-relink", state.panelRelink,
+            &state.showRelinkDialog, L(Relink_Title),
+            "##DockedRelink", "##DockedRelinkMenu");
     }
 
     {
@@ -53601,7 +54297,11 @@ void RenderUI(AppState& state) {
             const auto result = state.batchFeatureResults.Snapshot();
             ImGui::TextUnformatted(result.running ? L(ScanUi_SimilarTitle) :
                 result.stopped ? L(ScanUi_AnalysisStopped) : L(ScanUi_AnalysisComplete));
-            if (result.running && result.total > 0) { ImGui::SameLine(0, 12); ImGui::Text("%d / %d", result.Processed(), result.total); }
+            if (result.running && result.total > 0) {
+                ImGui::SameLine(0, 12);
+                if (result.IsChecking()) ImGui::TextUnformatted(FormatSimilarityCheckingProgress(result).c_str());
+                else ImGui::Text("%d / %d", result.VisibleProgress(), result.total);
+            }
             ImGui::SameLine(0, 16);
             if (aura::ui::SmallActionButton(result.running ? L(ScanUi_ViewProgress) : L(ScanUi_ViewResult), aura::ui::ButtonVariant::Quiet)) state.showScanSimilarityDialog = true;
             ThemeInspector::RegisterLastItem("scan.similar.show");

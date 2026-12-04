@@ -22,7 +22,7 @@
 // handle and message types for the declarations below.
 //
 // The shell-service contract is shared by the Windows front end and the macOS
-// front end (app_entry_macos.mm + windowsmain_macos.mm), so the handle types are
+// front end (macos_app_host.mm + windowsmain_macos.mm), so the handle types are
 // aliased for non-Windows builds instead of hiding the declarations.
 #ifdef _WIN32
 #ifndef _WINDOWS_

@@ -179,7 +179,9 @@ def test_network_details_translate_identifier_with_added_context():
 
 
 def test_similarity_reports_actual_saved_and_failed_results():
-    batch = MAIN.split("void StartBatchFeatureExtraction(AppState& state, bool recheckAll)", 1)[1].split("void DrawSimilarityIndexPanel", 1)[0]
+    # StartBatchFeatureExtraction grew a `manual` argument; anchor on the current
+    # signature so the batch/publish contract keeps checking the real function.
+    batch = MAIN.split("void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual)", 1)[1].split("void DrawSimilarityIndexPanel", 1)[0]
     publish = MAIN.split("static void PublishBatchSimilarityOutcome", 1)[1].split("void StartBatchFeatureExtraction", 1)[0]
     assert "BuildSimilarityIndex" in batch
     assert "SimilarityIndexScope::PendingOnly" in batch
@@ -193,6 +195,18 @@ def test_similarity_reports_actual_saved_and_failed_results():
         assert "Failure::" + reason in publish
     assert "##ScanSimilarityProgress" in MAIN
     assert "##ScanSimilarityResult" in MAIN
+
+
+def test_similarity_checking_progress_reaches_each_existing_surface():
+    publish = MAIN.split("static void PublishBatchSimilarityOutcome", 1)[1].split("void StartBatchFeatureExtraction", 1)[0]
+    panel = MAIN.split("void DrawSimilarityIndexPanel(AppState& state, bool independentLayout)", 1)[1].split("static void DrawScanSimilarityDialogs", 1)[0]
+    dialog = MAIN.split("static void DrawScanSimilarityDialogs", 1)[1].split("static std::vector<LibraryTaskRow> BuildLibraryTaskRows", 1)[0]
+    background = MAIN.split("if (state.manualSimilarityNotice.Update", 1)[1].split("const auto pushDerivedRow", 1)[0]
+    scan_footer = MAIN.rsplit("else if (state.scanSimilarityOwned)", 1)[1]
+    assert "snapshot.checking = progress.checking.value_or(-1)" in publish
+    for surface in (panel, dialog, background, scan_footer):
+        assert ".VisibleProgress()" in surface
+        assert "FormatSimilarityCheckingProgress(" in surface
 
 
 def test_busy_folder_drop_keeps_current_file_and_reports_ignored_count():

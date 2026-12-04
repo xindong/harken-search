@@ -282,7 +282,7 @@ def _collect_widened_hits():
         for line, brand, fragment in _webui_copy_hits(path.read_text(encoding="utf-8")):
             found.append((rel, line, brand, fragment))
     # macOS window title was invisible before .mm entered SRC_SUFFIXES.
-    macos = SRC / "platform" / "app_entry_macos.mm"
+    macos = SRC / "platform" / "macos_app_host.mm"
     if macos.is_file():
         for line_no, raw in enumerate(macos.read_text(encoding="utf-8").splitlines(), 1):
             for match in re.finditer(r'setTitle:\s*@"([^"]*)"', raw):
@@ -290,7 +290,7 @@ def _collect_widened_hits():
                 if not title or FONT_NAME_RE.search(title):
                     continue
                 for brand in ANY_CASE_BRAND_RE.finditer(title):
-                    found.append(("src/platform/app_entry_macos.mm", line_no, brand.group(0), title[:160]))
+                    found.append(("src/platform/macos_app_host.mm", line_no, brand.group(0), title[:160]))
     return found
 
 
@@ -721,13 +721,13 @@ class HarkenSearchVisibleCopyScanTests(unittest.TestCase):
         """.mm was missing from SRC_SUFFIXES, so the whole macOS layer was exempt."""
         self.assertIn(".mm", SRC_SUFFIXES)
         scanned = {rel for _, rel in _iter_src_files()}
-        self.assertIn("src/platform/app_entry_macos.mm", scanned)
-        text = (SRC / "platform" / "app_entry_macos.mm").read_text(encoding="utf-8")
+        self.assertIn("src/platform/macos_app_host.mm", scanned)
+        text = (SRC / "platform" / "macos_app_host.mm").read_text(encoding="utf-8")
         window_titles = re.findall(r'setTitle:\s*@"([^"]*)"', text)
         self.assertTrue(window_titles, "expected to find the macOS window title assignment")
         found = _collect_widened_hits()
         regressions, _ = _partition_by_baseline(found, _baseline_entries())
-        self.assertEqual([], [r for r in regressions if "app_entry_macos.mm" in r])
+        self.assertEqual([], [r for r in regressions if "macos_app_host.mm" in r])
 
 
 if __name__ == "__main__":

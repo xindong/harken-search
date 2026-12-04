@@ -1034,7 +1034,7 @@ std::wstring ExpandShortcutEnvironment(const std::wstring& value) {
 
 } // namespace
 
-std::uint32_t RefreshPinnedTaskbarIcons() {
+std::uint32_t RefreshPinnedTaskbarIcons(bool refreshShellIconsAfterUpgrade) {
     const std::wstring exePath = CurrentExecutablePath();
     if (exePath.empty()) return 0;
 
@@ -1087,6 +1087,16 @@ std::uint32_t RefreshPinnedTaskbarIcons() {
     }
     if (executableNotified) {
         SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, exePath.c_str(), nullptr);
+        if (refreshShellIconsAfterUpgrade) {
+            // Measured on Windows 11 (2026-11-30, isolated sandbox, covering
+            // upgrade with a changed EXE icon): the targeted SHCNE_UPDATEITEM
+            // below does not make the taskbar re-read a pinned button, and
+            // neither SHCNE_UPDATEDIR on the pin folder nor SHCNE_UPDATEIMAGE
+            // changes that. Only a full icon/association refresh does. It is
+            // sent only for the upgrade entry, so a covering upgrade costs one
+            // shell icon reload instead of one on every start.
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        }
     }
     if (ownsComInitialization) CoUninitialize();
     return refreshed;

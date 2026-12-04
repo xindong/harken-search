@@ -46,14 +46,16 @@ class AuditionHeatContract(unittest.TestCase):
             "Col_Description", "Col_Keywords", "Col_Channels", "Col_Category", "Col_Artist",
             "Col_Album", "Col_BPM", "Col_MusicalKey", "Col_Mood", "Col_DateAdded",
             "Col_FilePath", "Col_Cover", "LUFS", "RMS", "TruePeak", "Col_Rating", "Col_Composer", "Col_Year",
+            "Col_AuditionHeat",
         ])
         self.assertIn("kResultsCoverColumnIndex = 17;", main)
         self.assertIn("kResultsLegacyColumnCount = kResultsCoverColumnIndex + 4;", main)
         self.assertIn("kResultsNewMetadataColumnCount = 2;", main)
+        self.assertIn("kResultsHeatColumnCount = 1;", main)
         self.assertIn("const int coverColumnCount = state.settings.showCoverColumn ? 1 : 0;", setup)
         self.assertIn("const int legacyColumnCount = kResultsLegacyColumnCount + coverColumnCount;", setup)
         self.assertEqual(re.findall(r"const int totalColumns = ([^;]+);", setup), [
-            "legacyColumnCount + (browserFileTable ? 0 : kResultsNewMetadataColumnCount)",
+            "legacyColumnCount + (browserFileTable ? 0 : kResultsTailColumnCount)",
         ])
         self.assertRegex(
             setup,
@@ -75,18 +77,37 @@ class AuditionHeatContract(unittest.TestCase):
             "FilePath",
         ])
 
-    def test_audition_heat_reserves_space_at_the_visible_right_edge(self):
+    def test_audition_heat_is_a_normal_appended_column(self):
         main = read("src/main.cpp")
-        self.assertIn("const bool showAuditionHeat = !browserFileTable;", main)
-        self.assertIn(
-            "const float resultsTableOuterWidth = showAuditionHeat ? auditionHeatRail.tableWidth : 0.0f;",
+        # The heat column is registered last so older physical indices stay valid.
+        self.assertRegex(
             main,
+            r"// Audition heat is appended last so every older physical column\n"
+            r"\s+// keeps its index in saved layouts\.[\s\S]{0,400}"
+            r"ImGui::TableSetupColumn\(L\(Col_AuditionHeat\), ImGuiTableColumnFlags_WidthFixed,\s*\n"
+            r"\s+auditionHeatWidth, 0\);",
         )
-        self.assertIn("ImVec2(resultsTableOuterWidth, 0.0f), resultsTableInnerWidth", main)
-        self.assertIn("const float heatLeftX = resultsTable->OuterRect.Max.x;", main)
-        self.assertIn("const float heatRightX = auditionHeatRail.rightX;", main)
-        self.assertIn("auditionHeatDrawList->AddCircleFilled(", main)
-        self.assertIn("drawRowChrome(rowVisualTopLeft, rowVisualHeight, isSelected, rowHovered, record.playCount);", main)
+        # It is drawn as a normal cell addressed by column index, not by painting a
+        # rail outside the table.
+        self.assertIn("if (heatColumnVisible) {", main)
+        self.assertIn("ImGui::TableSetColumnIndex(auditionHeatColumnIndex);", main)
+        self.assertIn("AuditionHeatRgb(record.playCount, kUseLightResultsChrome)", main)
+        self.assertIn("AuditionHeatDotRadius(heatCellWidth, listFontPx)", main)
+        for removed in ("LayoutAuditionHeatRail", "auditionHeatDrawList", "heatLeftX",
+                        "resultsTableOuterWidth", "auditionHeatRail"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, main)
+
+    def test_saved_results_layout_is_imported_once_from_the_legacy_table(self):
+        layout = read("src/ui/ResultsPanelLayout.h")
+        self.assertIn('return browser ? "BrowserFileTableV1" : "FileTableV7";', layout)
+        self.assertIn('return browser ? "BrowserFileTableV1" : "FileTableV6";', layout)
+        main = read("src/main.cpp")
+        self.assertIn("ImportLegacyResultsColumnSettings(resultsTableId, totalColumns, coverColumnCount);", main)
+        self.assertIn("ImGui::GetID(harken::results::LegacyTableName(false))", main)
+        self.assertIn("const int targetIndex = index < kResultsCoverColumnIndex + savedCoverCount", main)
+        # New trailing columns take their own defaults, never a stale saved slot.
+        self.assertIn("columns[index].IsEnabled = index >= totalColumns - kResultsHeatColumnCount ? 1 : 0;", main)
 
 
 if __name__ == "__main__":
