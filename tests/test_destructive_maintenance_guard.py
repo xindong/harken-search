@@ -9,9 +9,14 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 CLEANUP_ENTRY = re.compile(
-    r"\b(?:Misc_CleanGlobalMissing|Main_CleanMissingRecords|"
+    r"\b(?:Misc_CleanGlobalMissing|Main_CleanMissingRecords|Set_CleanInvalid2|"
+    r"cleanupMissingFiles|"
     r"StartGlobalMissingRecordsCleanup|BeginCleanMissingCountProbe|"
     r"showCleanMissingConfirmDialog)\b"
+)
+WINDOWS_ONLY_BLOCK = re.compile(
+    r"^#ifdef _WIN32\s*\n(?:(?!^[ \t]*#).+\n|\n)*?^#endif\b",
+    re.MULTILINE,
 )
 
 
@@ -95,9 +100,12 @@ def test_settings_maintenance_does_not_duplicate_the_rebuilds():
     assert "Main_MenuRebuildAllWave" not in page
 
 
-def test_settings_maintenance_does_not_duplicate_library_cleanup():
+def test_macos_settings_maintenance_does_not_duplicate_library_cleanup():
     page = read("SettingsMaintenanceTools.inl")
-    assert not CLEANUP_ENTRY.search(page), "cleanup belongs in the library manager"
+    macos_page = WINDOWS_ONLY_BLOCK.sub("", page)
+    assert not CLEANUP_ENTRY.search(macos_page), (
+        "on macOS, settings must not expose or start missing-record cleanup"
+    )
 
 
 def test_new_copy_exists_in_every_language():

@@ -164,6 +164,7 @@
                         ImGui::TextWrapped("%s", L(Set_ClearSimilarChanged));
                     ImGui::Dummy(ImVec2(0, 6));
 
+#ifdef _WIN32
                     heading(L(Set_GroupInvalidRecords));
                     su::Observe("maint-group-invalid");
                     ImGui::BeginDisabled(state.cleanupInvalidRecordsActive);
@@ -202,6 +203,7 @@
                                       "maint-clean-cancel");
                     }
                     ImGui::Dummy(ImVec2(0, 6));
+#endif
 
                     heading(L(Set_GroupCoverIndex));
                     su::Observe("maint-group-cover");
