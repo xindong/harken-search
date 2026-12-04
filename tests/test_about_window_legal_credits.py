@@ -102,6 +102,7 @@ def test_about_reserves_the_measured_footer_before_sizing_the_legal_scroller():
     assert "footerInline" in footer_layout
     assert "footerHeight" in footer_layout
     assert "footerY - legalY - footerGap - style.ItemSpacing.y" in footer_layout
+    assert "legalH = (std::max)(140.0f," in footer_layout
     assert "if (footerInline) ImGui::SameLine();" in block
 
 

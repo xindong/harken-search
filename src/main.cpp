@@ -33782,8 +33782,8 @@ void RenderUI(AppState& state) {
                 }
                 ImGui::Dummy(ImVec2(0.0f, 8.0f));
                 const float legalY = ImGui::GetCursorPosY();
-                const float preferredLegalH = (std::max)(140.0f, ImGui::GetWindowSize().y - legalY - 120.0f);
-                const float legalH = (std::max)(1.0f, (std::min)(preferredLegalH,
+                const float preferredLegalH = ImGui::GetWindowSize().y - legalY - 120.0f;
+                const float legalH = (std::max)(140.0f, (std::min)(preferredLegalH,
                     footerY - legalY - footerGap - style.ItemSpacing.y));
                 if (BeginTransientScrollbarChild("##AboutLegalText", ImVec2(0.0f, legalH), true)) {
                     ImGui::SetWindowFontScale(1.55f);
