@@ -18,7 +18,9 @@ if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar
     ImGui::PushFont(GetUIFontEmphasis(),settingsTitlePx);ImGui::TextUnformatted(title);ImGui::PopFont();
     ImGui::TextWrapped("%s",L(SetUX_ActionsHereSaveSeparately));
     ImGui::Separator();
-    ImGui::BeginChild("SettingsToolBody",ImVec2(0,-54),false);
+    const ImVec2 toolCloseSize = aura::ui::FittedActionButtonSize(L(Main_CloseBtn), ImVec2(100, 38));
+    const float toolFooterHeight = toolCloseSize.y + ImGui::GetStyle().ItemSpacing.y * 2.0f + 1.0f;
+    ImGui::BeginChild("SettingsToolBody",ImVec2(0,-toolFooterHeight),false);
     if(editor.action=="avatar") {
 #include "SettingsAvatarTools.inl"
     } else if(editor.action=="dictionary") {
@@ -89,7 +91,7 @@ if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar
     if(!editor.error.empty())ImGui::TextWrapped("%s",editor.error.c_str());
     ImGui::EndChild();
     ImGui::Separator();
-    if(aura::ui::ActionButton(L(Main_CloseBtn),ImVec2(100,38),aura::ui::ButtonVariant::Quiet)) {
+    if(aura::ui::ActionButton(L(Main_CloseBtn),toolCloseSize,aura::ui::ButtonVariant::Quiet)) {
         editor.action.clear();editor.error.clear();
         editor.clearSimilarTarget.clear();editor.clearSimilarConfirm=false;editor.clearSimilarResult=-2;
         if(!editor.resetAll)editor.Reset(state);

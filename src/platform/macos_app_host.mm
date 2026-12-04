@@ -24,6 +24,7 @@
 
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
+#include "CoverModule.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
 #include "UIRenderer.h"
@@ -144,7 +145,7 @@ static void ProbeTheme(const AppState& state) {
 }
 
 - (BOOL)acceptsFirstResponder {
-    return YES;
+    return NO;
 }
 
 - (BOOL)isOpaque {
@@ -251,8 +252,8 @@ static void ProbeTheme(const AppState& state) {
     // only input; the palette, ImGui style colors and waveform colors all come
     // from ThemeColors through the shared ApplyThemeForSettings entry.
     harken::theme_schedule::Initialize(g_appSettingsPathUtf8);
-    ApplyThemeForSettings(*_appState, 1.0f);
     harken::theme_schedule::Tick(*_appState, true);
+    UpdateThemeForFrame(*_appState);
     // Same startup step the Windows host performs: reopen the library that was
     // last used, through the product's own database switch path.
     if (!_appState->currentDbPathUtf8.empty() &&
@@ -301,6 +302,9 @@ static void ProbeTheme(const AppState& state) {
             RefreshSearchResults(state, true);
         }
         PumpDatabaseSwitchIfPending(state);
+        if (state.dbSwitchSettleFramesRemaining > 0) {
+            --state.dbSwitchSettleFramesRemaining;
+        }
 
         const double watcherNow = ImGui::GetTime();
         if (!state.dbSwitchInProgress && !state.isScanning.load() &&
@@ -318,6 +322,7 @@ static void ProbeTheme(const AppState& state) {
         }
 
         RenderUI(state);
+        FlushSettingsDirty(state);
     }
 
     ImGui::Render();
@@ -361,11 +366,15 @@ static void ProbeTheme(const AppState& state) {
     Platform::Shim::RegisterMainWindow(nullptr);
     [self.renderTimer invalidate];
     self.renderTimer = nil;
+    if (_appState && _appState->settingsDirty) {
+        SaveAppSettings(*_appState);
+    }
     [[self.glView openGLContext] makeCurrentContext];
     if (_appState) {
         WaitForDatabaseSwitchThread();
         aura::GlobalBackfillWorkerPool().stop();
         _appState->database.stopFileSystemWatcher();
+        CoverModule::ShutdownCoverWallPrecache();
     }
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();

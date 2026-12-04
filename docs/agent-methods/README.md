@@ -9,10 +9,12 @@
 3. 要说“已修复”“已通过”或准备提交：按完成前验证重新取证。
 4. 有用户能看到的页面、弹窗、状态或交互：按界面验收运行实际包并等待用户确认。
 5. 要建卡、开独立目录、写进度、留证据或收尾：按 Cuevi 工作流。
+6. 要交付候选、合入、结卡并归档：按全自动交付。
 
 ## 文档入口
 
 - [项目协作规则](project-rules.md)
+- [全自动交付](automated-delivery.md)
 - [系统排查](systematic-debugging.md)
 - [TDD](tdd.md)
 - [完成前验证](verification-before-completion.md)

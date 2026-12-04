@@ -1,4 +1,4 @@
-# Harken Search · 执行单元规则（Mac 线）
+# Harken Search · 执行单元规则（Mac 线 / Windows 线）
 
 这份文件是给**在本仓库目录里运行的自动化/会话**看的。开工前先读它；它和 Cuevi 服务端的一消一规则同时生效，冲突时以服务端规则为准、以本文件为补充。
 
@@ -40,3 +40,43 @@
 
 - 共享看板 `http://172.27.82.141:4319`；本目录 `.cuevi` 绑定的是 Windows 项目，**这是预期的**：Mac 线一律用显式 ID 写入 Mac 项目 `project-5f21fc53-1ef4-48f5-9a09-ed34f72d9fbf`，不要改绑定。
 - 构建口径：arm64 Debug、Ninja、`-DCMAKE_OSX_ARCHITECTURES=arm64`；先增量，不要每轮全量重编。
+
+## 六、权威来源与全自动（钟子裕 2026-12-03 指令）
+
+**所有 Mac 流程以 Cuevi 的 Mac 工作区蓝图为准**，本文件只补充执行细节：
+
+- 项目 `project-5f21fc53-1ef4-48f5-9a09-ed34f72d9fbf`（Harken Search macOS）
+- 看板 `board-702be56d-e9fb-4628-a755-27c582134568`
+- 里程碑 `milestone-e6f23801-9400-4405-b154-8544bdb3c1a1`
+
+**Mac 侧全自动，不需要人插手**：Windows 已验证过的功能才流转到 Mac，Mac 不需要人重新判断。
+
+- 遇到卡点自己解：改调度提示词、拆卡、补接口参数、修脚本，都是执行单元的活。
+- 只有物理类才找人：开机、解锁屏幕、拔插设备、重新登录账号。
+- 验收、合并、归档都在授权范围内，发版需单独授权。
+
+### 收尾的完整链路（少一步都会卡住）
+
+```
+验收实测 → 传证据附件（role=evidence）
+  → POST /v1/work-items/{id}/pre-merge-acceptance（method=ai, result=passed,
+      candidateSha, packagePath, packageSha256, evidenceAttachmentId,
+      confirmedAt, actorKind=ai, actorLabel, sessionId, expectedRevision, idempotencyKey）
+  → 合并 PR（gh pr merge <PR> --merge；macOS 没有 flock，不要用它）
+  → POST /v1/work-items/{id}/complete-verified
+      acceptance.evidenceUri 必须是 cuevi:attachment:<同一 attachmentId>
+      acceptance.candidateSha 必须等于 qaMerge.acceptedCandidateSha
+      verifiedAt >= confirmedAt
+  → POST /v1/work-items/{id}/archive
+  → 回读到 done + archived 才算完成
+```
+
+## 七、Windows 线（A 机 / P18）
+
+Windows 线与 Mac 线同样是全自动，但闸口按 Windows 实际分两步；完整要求以 `docs/agent-methods/automated-delivery.md` 为准，本机入口 `AGENTS.md`（不提交）只补充机器路径。
+
+- **送验前（开发中 → 待验收）**：commit 到本卡分支 + push 到 origin，候选 SHA 此刻固定。验收回执要 `candidateSha`，`complete-verified` 要求它等于 `qaMerge.acceptedCandidateSha`，缺一不许送验。
+- **合并前**：必须有已通过必过检查的 PR 开到 `qa/current`；PR 号用 `POST /v1/work-items/{卡号}/pull-request` 上报，候选 SHA 进 `POST /v1/progress` 的 `commitsOrArtifacts`，写完回读。PR 不必在送验时就开。
+- **收尾链路**：传证据附件 → `pre-merge-acceptance` → 合并 → 合并后复测（填 `verificationUri` / `verifiedAt`）→ `complete-verified` → `archive` → 回读 `done + archived`。
+- **Windows 唯一例外**：用户能看见的界面/前端变化走人工 QA（候选包 + SHA-256、自包含 HTML 报告、真机截图或 ≥15fps 录屏，写清只看哪几项）；用户确认后用 `method=human` 记 pre-merge-acceptance，必带 `confirmationRef` 与 `confirmationQuote`（用户原话）。纯后台、数据、性能类改动不需要人验。
+- 旧规矩「不提交、不推送、不自行合并」作废。红线不变：不伪造回执、不 force 推共享分支、不发版。
