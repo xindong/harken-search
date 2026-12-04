@@ -343,9 +343,6 @@
             su::Page::Diagnostics, su::Page::ExternalAi,
         };
         for (const auto page : navigationPages) {
-#if !AURA_BUILD_DIAGNOSTICS
-            if (page==su::Page::Diagnostics) continue;
-#endif
             const auto i=static_cast<int>(page);
             ImGui::PushID(i);
             const char* label=su::PageLabel(page);
@@ -475,6 +472,7 @@
                 dl->AddRect(ImVec2(p.x-2,p.y-2),ImVec2(end.x+2,end.y+2),ImGui::GetColorU32(preview.controlAccent),14.f,0,2.f);
         };
 #include "SettingsDawFields.inl"
+#include "SettingsDiagnosticExport.inl"
         auto drawEntry=[&](const su::Entry& entry,bool trailingSeparator=true,float rightInset=0.f){
             const auto& id=entry.id;
             if (!su::Available(entry,AURA_BUILD_DIAGNOSTICS!=0,draft.themeScheduleMode!=schedule::Mode::Off,kEnableLufsUiAndDetection)) return;
@@ -523,6 +521,7 @@
             su::Observe(id.c_str());
             const float bottom=std::max(labelBottom,ImGui::GetCursorPosY());
             ImGui::SetCursorPos(ImVec2(rowX,std::max(rowY+42.f,bottom)));
+            if(id=="diagnosticExport") drawDiagnosticExportStatus(rowX+rowW-2);
             if(trailingSeparator){
                 // An inset row keeps its separator inside the same column as the text,
                 // otherwise the line would run under the card's right padding.

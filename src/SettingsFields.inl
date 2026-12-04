@@ -204,6 +204,7 @@ else if(id=="export")actionButton(L(Set_ExportSettings),"export");
 else if(id=="import")actionButton(L(Set_ImportSettings),"import");
 else if(id=="resetTheme") {if(aura::ui::ActionButton(L(Set_RestoreDefaultTheme))){draft.theme=AppTheme::Dark;draft.useCustomColors=false;draft.themeScheduleMode=schedule::Mode::Off;}}
 else if(id=="resetAll")actionButton(L(Set_ResetAllDefaults),"reset-all");
+else if(id=="diagnosticExport")drawDiagnosticExportButton();
 else if(id=="logging")ImGui::Checkbox("##value",&draft.diagnosticMode);
 else if(id=="overlay") {ImGui::BeginDisabled(!draft.diagnosticMode);ImGui::Checkbox("##value",&draft.showDiagnosticOverlay);ImGui::EndDisabled();}
 else if(id=="diagnosticTools")actionButton(L(SetUX_LogTools),"diagnostics");

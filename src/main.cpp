@@ -335,6 +335,8 @@ static std::string FeedbackErrorText(const CueviFeedback::Result& result) {
 #include "UIRenderer.h"
 #include "ModuleUI.h"
 #include "DiagnosticsLogger.h"
+#include "DiagnosticLogBundle.h"
+#include "platform/update_persistence_port.h"
 #if AURA_BUILD_DIAGNOSTICS
 #include "ui/DiagnosticOverlay.h"
 #endif
