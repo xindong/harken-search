@@ -19,6 +19,7 @@
 
 #ifdef __APPLE__
 #include <OpenGL/gl.h>
+#include "sqlite3.h"
 #else
 #ifdef _WIN32
 #ifndef WINGDIAPI
@@ -416,14 +417,22 @@ static bool FindFolderCoverImagePathFast(const std::string& folderPathUtf8, std:
     return false;
 }
 
+static bool OpenCoverWorkerDatabase(Database& localDb) {
+    if (!s_database || s_database->getMainDbPath().empty()) return false;
+#ifdef __APPLE__
+    if (!s_database->isOpen()) return false;
+    if (sqlite3_db_readonly(s_database->db(), "main") != 0) {
+        return localDb.openReadOnly(s_database->getMainDbPath());
+    }
+#endif
+    return localDb.open(s_database->getMainDbPath());
+}
+
 static void AsyncLoaderThread() {
     Platform::InitThreadCom();
     Platform::SetThreadBackgroundPriority();
     Database localDb;
-    bool dbOpened = false;
-    if (s_database && !s_database->getMainDbPath().empty()) {
-        dbOpened = localDb.open(s_database->getMainDbPath());
-    }
+    const bool dbOpened = OpenCoverWorkerDatabase(localDb);
     Database* dbPtr = dbOpened ? &localDb : nullptr;
 
     while (g_asyncThreadRunning) {
@@ -1296,10 +1305,7 @@ static void SetWallSnapshotLocked(std::vector<CoverItem>&& items, const CoverWal
 static void JobThreadMain() {
     Platform::InitThreadCom();
     Database localDb;
-    bool dbOpened = false;
-    if (s_database && !s_database->getMainDbPath().empty()) {
-        dbOpened = localDb.open(s_database->getMainDbPath());
-    }
+    const bool dbOpened = OpenCoverWorkerDatabase(localDb);
     Database* dbPtr = dbOpened ? &localDb : nullptr;
 
     while (!g_jobExit.load()) {

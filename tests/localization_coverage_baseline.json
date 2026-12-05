@@ -1205,12 +1205,6 @@
     ],
     [
       "src/main.cpp",
-      "displayName",
-      "[OK]",
-      1
-    ],
-    [
-      "src/main.cpp",
       "return:DisplayNameForDragPath",
       "(unnamed)",
       1

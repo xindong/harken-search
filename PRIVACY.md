@@ -14,10 +14,16 @@ This document describes the current privacy posture for Harken Search public-rel
 - Whisper model downloads currently use Hugging Face URLs from `src/AIEngine.cpp`
 - Cover generation is currently offline and does not send prompts to a third-party image API
 
-## Shareable diagnostics in developer builds
+## Shareable diagnostics
 
-The F10 log panel can save a local ZIP of the previous minute's retained diagnostics.
-It contains build information and the observed time range, plus reviewed event labels,
+Settings → Diagnostics & logs can save a local ZIP on request. When available,
+the ZIP includes the previous minute's retained diagnostics and a read-only,
+redacted summary of the persisted update state. The manifest identifies missing
+inputs. Update phase, version numbers and counters may be included; download
+URLs, paths, raw error messages and credentials are not included.
+
+In developer builds, the F10 panel can still save its log-only ZIP. The
+diagnostics include build information and the observed time range, plus reviewed event labels,
 timings and metrics. Free-form messages, paths, search terms, credentials, and other
 local files are not included. Nothing is uploaded or sent automatically.
 

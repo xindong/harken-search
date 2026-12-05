@@ -8,6 +8,8 @@
 namespace harken::results {
 
 inline constexpr float kContentInsetX = aura::ui::workspace::kCoreWorkspaceMetrics.space8;
+inline constexpr ImGuiTableFlags kColumnResizeFlags =
+    ImGuiTableFlags_Resizable | ImGuiTableFlags_ResizeFromHeadersOnly;
 
 inline constexpr const char* TableName(bool browser) noexcept {
     return browser ? "BrowserFileTableV1" : "FileTableV7";

@@ -9,12 +9,14 @@ namespace HarkenSearch {
 enum class BatchFeatureFailure { Unsupported, Unreadable, Empty, Save, Changed, Model };
 struct BatchFeatureResultSnapshot {
     bool available = false, running = false, stopped = false;
-    int total = 0, succeeded = 0;
+    int total = 0, succeeded = 0, checking = -1;
     std::array<int, 6> failures{};
     std::string currentFile;
     std::string error, modelError;
     int Failed() const { return std::accumulate(failures.begin(), failures.end(), 0); }
     int Processed() const { return succeeded + Failed(); }
+    bool IsChecking() const { return running && checking >= 0; }
+    int VisibleProgress() const { return IsChecking() ? checking : Processed(); }
     int Remaining() const { return std::max(0, total - Processed()); }
 };
 // Reports the outcomes of the existing workers; never owns audio or DB work.
