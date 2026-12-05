@@ -1427,6 +1427,9 @@ static std::atomic<bool> g_explicitExitRequested{ false };
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
 static std::atomic<bool> s_qaUpdateExitRequested{ false };
 #endif
+#if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
+static std::atomic<int> s_qaStallProbeMs{ 0 };  // QA-only: pending stall-trace probe duration
+#endif
 static NOTIFYICONDATAW g_trayNid = {};
 static bool g_trayIconAdded = false;
 static const UINT TRAY_CMD_TOGGLE_SHOW = 0x1101;
@@ -6674,6 +6677,12 @@ static void PollQaCommandFile(AppState& state) {
         result = "{\"ok\":true,\"cmd\":\"focus_window\"}";
 
     } else if (cmd == "search") {
+        if (getBool(raw, "shuffle", false)) {
+            // QA seam: run the real dice path (async random refresh + play first).
+            extern void ShuffleRandomForQa(AppState&);
+            ShuffleRandomForQa(state);
+            result = "{\"ok\":true,\"cmd\":\"search\",\"shuffle\":true}";
+        } else {
         std::string query = getStr(raw, "query");
         if (query.size() < sizeof(state.searchBuffer) - 1) {
             strncpy_s(state.searchBuffer, sizeof(state.searchBuffer), query.c_str(), _TRUNCATE);
@@ -6703,6 +6712,7 @@ static void PollQaCommandFile(AppState& state) {
                     (state.filterQueryState == FilterQueryState::Idle || state.filterQueryState == FilterQueryState::Ready)
                     ? "true" : "false")
                + "}";
+        }
 
     } else if (cmd == "select_row") {
         int row = getInt(raw, "row", -1);
@@ -7765,6 +7775,28 @@ static void PollQaCommandFile(AppState& state) {
             result = "{\"ok\":true,\"cmd\":\"set_theme\",\"theme\":" + std::to_string(theme) + "}";
         }
 
+    } else if (cmd == "diagnostic_mode") {
+#if AURA_BUILD_DIAGNOSTICS
+        // QA-only: turn the real diagnostic mode on so the stall trace and the
+        // bundle export can be exercised without the F10 overlay.
+        const bool enabled = getBool(raw, "enabled", true);
+        state.settings.diagnosticMode = enabled;
+        SetDiagnosticFileEnabled(enabled);
+        result = std::string("{\"ok\":true,\"cmd\":\"diagnostic_mode\",\"enabled\":") +
+                 (enabled ? "true" : "false") + "}";
+#else
+        result = "{\"ok\":false,\"cmd\":\"diagnostic_mode\",\"error\":\"diagnostics_disabled\"}";
+#endif
+    } else if (cmd == "stall_trace_probe") {
+#if AURA_BUILD_DIAGNOSTICS
+        // QA-only: proves the stall trace names the phase that held the UI thread.
+        const int requested = getInt(raw, "ms", 250);
+        const int probeMs = (std::max)(100, (std::min)(2000, requested));
+        s_qaStallProbeMs.store(probeMs, std::memory_order_release);
+        result = "{\"ok\":true,\"cmd\":\"stall_trace_probe\",\"ms\":" + std::to_string(probeMs) + "}";
+#else
+        result = "{\"ok\":false,\"cmd\":\"stall_trace_probe\",\"error\":\"diagnostics_disabled\"}";
+#endif
     } else if (cmd == "diagnostic_export") {
 #if AURA_BUILD_DIAGNOSTICS
         const bool started = harken::diagnostic_overlay::StartExportForQa();
@@ -15246,6 +15278,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         //   3. 前台空闲    → ~15fps (Sleep 66)    无输入无播放时自动降速
         //   4. 前台活跃    → fpsLimit (默认 60)   正常交互
         bool intentionalFrameThrottleSleep = false;
+        float intentionalThrottleSleepMs = 0.0f;
+        auto intentionalSleep = [&](int ms) {
+            intentionalFrameThrottleSleep = true;
+            intentionalThrottleSleepMs += (float)ms;
+            Platform::SleepMilliseconds(ms);
+        };
         if (!ShouldDisableHarnessBgThrottle()) {
             // Any foreground window owned by this process counts as active.
             // This includes WebView2 child windows and auxiliary application windows.
@@ -15289,37 +15327,30 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 // settings or child windows move focus between process-owned HWNDs.
                 if (interactIdleSec < 0.5) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_interact_wake sleep=16 interactIdle=%.2f", interactIdleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(16);
+                    intentionalSleep(16);
                 } else if (visibleNotMinimized && idleSec < 2.0) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_visible_recent_input sleep=16 idle=%.2f", idleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(16);
+                    intentionalSleep(16);
                 } else if (scanForegroundPending) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_scan_completion_pending sleep=16 scanForegroundPending=%d", (int)scanForegroundPending);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(16);
+                    intentionalSleep(16);
                 } else if (hasPendingWork) {
                     // 后台有活（封面去重/预加载/扫描）时跑 ~30fps 让准备工作尽快完成
                     DIAG_ACTION_FMT("FrameThrottle", "BG_pending sleep=33 playing=%d scanForegroundPending=%d", (int)audioPlaying, (int)scanForegroundPending);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(33);
+                    intentionalSleep(33);
                 } else if (visibleNotMinimized) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_visible_idle sleep=66 idle=%.1f", idleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(66);
+                    intentionalSleep(66);
                 } else {
                     // 真正空闲：~4fps 省电
                     int ms = audioPlaying ? 66 : 250;
                     DIAG_ACTION_FMT("FrameThrottle", "BG sleep=%d playing=%d idle=%.1f", ms, (int)audioPlaying, idleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(ms);
+                    intentionalSleep(ms);
                 }
             } else if (foregroundIdle) {
                 // 前台但完全空闲：降到 ~15fps，肉眼无感但 CPU/GPU 降 75%
                 DIAG_ACTION_FMT("FrameThrottle", "FG_idle sleep=66 idle=%.1f pending=%d scanForegroundPending=%d", idleSec, (int)hasPendingWork, (int)scanForegroundPending);
-                intentionalFrameThrottleSleep = true;
-                Platform::SleepMilliseconds(66);
+                intentionalSleep(66);
             }
             // else: 前台活跃，不额外 Sleep，由 fpsLimit 控制
         }
@@ -15377,8 +15408,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // ── DevTools：诊断心跳（上线构建 AURA_BUILD_DIAGNOSTICS=0 时为空）
         {
             DevTools_TickFrame(state.settings.diagnosticMode);
-            DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalFrameThrottleSleep);
+            DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalThrottleSleepMs);
             DevTools_ResetFramePhases();
+#if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
+            const int stallProbeMs = s_qaStallProbeMs.exchange(0, std::memory_order_acq_rel);
+            if (stallProbeMs > 0) DevTools_RunStallTraceProbe(stallProbeMs);
+#endif
             static int s_diagFrameCounterMain = 0;
             if (state.settings.diagnosticMode && (++s_diagFrameCounterMain % 300 == 0)) {
                 DevTools_LogFrameFps(DiagnosticsLogger::instance().currentFps());

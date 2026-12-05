@@ -16758,6 +16758,9 @@ static void ShuffleCurrentResultsAndPlayFirst(AppState& state) {
     DIAG_ACTION("Search", "Async Random Shuffle Triggered");
 }
 
+// QA seam: lets the harness trigger the real dice path without synthetic input.
+void ShuffleRandomForQa(AppState& state) { ShuffleCurrentResultsAndPlayFirst(state); }
+
 // Load next random batch - one page (50 items) [kept for scrolling]
 static void LoadRandomSampleBatch(AppState& state) {
     state.searchResults.clear();

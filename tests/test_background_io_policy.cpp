@@ -3015,7 +3015,7 @@ void TestFrameSpikeDiagnosticsPreservePreviousFramePhaseContract() {
     std::ostringstream buffer;
     buffer << input.rdbuf();
     const std::string source = buffer.str();
-    const size_t logSpike = source.find("DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalFrameThrottleSleep)");
+    const size_t logSpike = source.find("DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalThrottleSleepMs)");
     const size_t resetPhases = source.find("DevTools_ResetFramePhases()", logSpike == std::string::npos ? 0 : logSpike);
     Check(logSpike != std::string::npos && resetPhases != std::string::npos && logSpike < resetPhases,
           "BDD: Frame-spike diagnostics log the previous frame before resetting phase timing, preserving SlowestPhase evidence");

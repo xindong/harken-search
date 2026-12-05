@@ -3,8 +3,10 @@
 #if AURA_BUILD_DIAGNOSTICS
 
 #include "DiagnosticsLogger.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <thread>
 
 // ---- Frame-phase profiling state ----
 //
@@ -21,6 +23,7 @@ struct PhaseFrame {
 struct PhaseRecord {
     const char* name;
     float ms;
+    int depth = 0;  // 0 = top-level phase of the frame
 };
 static PhaseFrame s_phaseStack[kPhaseStackMax];
 static int s_phaseStackDepth = 0;
@@ -50,6 +53,7 @@ void DevTools_EndFramePhase() {
     if (s_phaseRecordCount < kPhaseRecordMax) {
         s_phaseRecords[s_phaseRecordCount].name = f.name;
         s_phaseRecords[s_phaseRecordCount].ms = ms;
+        s_phaseRecords[s_phaseRecordCount].depth = s_phaseStackDepth;
         ++s_phaseRecordCount;
     }
 }
@@ -99,7 +103,49 @@ void DevTools_TickFrame(bool diagnosticModeEnabled) {
     diag.tickFrame();
 }
 
-void DevTools_LogFrameSpike(float deltaTimeSec, bool intentionalThrottleSleep) {
+// A frame that loses this much wall time is a real stall. Deliberate frame
+// pacing is subtracted before the comparison, so a 250 ms idle sleep is not a
+// stall while a 600 ms freeze that happened to share the interval still is.
+static constexpr float kUiStallThresholdMs = 100.0f;
+static constexpr int kUiStallPhaseReports = 4;
+static constexpr float kUiStallPhaseMinReportMs = 10.0f;
+
+// Records one stall with the phases that consumed it. Phase rows use a stable
+// "StallPhase <name>" detail so the diagnostic bundle can export a bounded
+// phase token plus its duration; the summary action is for the local log only.
+static void ReportUiStall(float stallMs) {
+    auto& diag = DiagnosticsLogger::instance();
+    diag.logMetric("Pointer", "UiStallMs", (double)stallMs);
+
+    float accountedMs = 0.0f;
+    for (int i = 0; i < s_phaseRecordCount; ++i) {
+        if (s_phaseRecords[i].depth == 0) accountedMs += s_phaseRecords[i].ms;
+    }
+    // Time spent in the message pump, present, or an OS call has no phase of its
+    // own. Keeping it explicit stops a phase-free freeze from looking cheap.
+    diag.logMetric("Pointer", "UiStallOutsideFrameMs", (double)(std::max)(0.0f, stallMs - accountedMs));
+
+    PhaseRecord top[kUiStallPhaseReports];
+    const int count = DevTools_SnapshotTopPhases(top, kUiStallPhaseReports);
+    char detail[128];
+    char summary[256];
+    int summaryLength = std::snprintf(summary, sizeof(summary), "UiStall %.1fms", (double)stallMs);
+    for (int i = 0; i < count; ++i) {
+        if (top[i].ms < kUiStallPhaseMinReportMs) continue;
+        const char* name = top[i].name ? top[i].name : "Unknown";
+        std::snprintf(detail, sizeof(detail), "StallPhase %s", name);
+        diag.logPerformance("Pointer", detail, (double)top[i].ms);
+        if (summaryLength > 0 && summaryLength < (int)sizeof(summary)) {
+            const int remaining = (int)sizeof(summary) - summaryLength;
+            const int added = std::snprintf(summary + summaryLength, (size_t)remaining,
+                                            " %s=%.1f", name, (double)top[i].ms);
+            if (added > 0) summaryLength += (std::min)(added, remaining - 1);
+        }
+    }
+    diag.logAction("Pointer", summary);
+}
+
+void DevTools_LogFrameSpike(float deltaTimeSec, float intentionalSleepMs) {
     if (!DiagnosticsLogger::instance().isEnabled()) return;
     // 聚合：按 1 秒窗口上报该窗口内最大帧时间，避免每帧写一条导致在线日志「指针」来回跳动
     using namespace std::chrono;
@@ -113,14 +159,16 @@ void DevTools_LogFrameSpike(float deltaTimeSec, bool intentionalThrottleSleep) {
         s_windowStart = now;
         s_windowInitialized = true;
     }
-    if (!intentionalThrottleSleep && deltaTimeSec > 0.033f) {
-        float ms = (float)(deltaTimeSec * 1000.0);
-        if (ms > s_spikeMaxMs) {
-            s_spikeMaxMs = ms;
+    const float totalMs = (std::max)(0.0f, deltaTimeSec * 1000.0f);
+    const float stallMs = (std::max)(0.0f, totalMs - (std::max)(0.0f, intentionalSleepMs));
+    if (stallMs > 0.033f * 1000.0f) {
+        if (stallMs > s_spikeMaxMs) {
+            s_spikeMaxMs = stallMs;
             // Capture the top-3 slowest phases from the previous frame.
             s_spikeTopCount = DevTools_SnapshotTopPhases(s_spikeTop, 3);
         }
     }
+    if (stallMs >= kUiStallThresholdMs) ReportUiStall(stallMs);
     if (duration_cast<milliseconds>(now - s_windowStart).count() >= 1000) {
         if (s_spikeMaxMs > 0.0f) {
             DiagnosticsLogger::instance().logMetric("Pointer", "FrameSpikeMs", (double)s_spikeMaxMs);
@@ -151,6 +199,15 @@ void DevTools_LogCoverPrimingMs(double elapsedMs) {
     if (!DiagnosticsLogger::instance().isEnabled()) return;
     if (elapsedMs >= 2.0)
         DiagnosticsLogger::instance().logPerformance("Cover", "PumpDeferredCoverPriming", elapsedMs);
+}
+
+bool DevTools_RunStallTraceProbe(int ms) {
+    if (ms <= 0 || !DiagnosticsLogger::instance().isEnabled()) return false;
+    DevTools_BeginFramePhase("QaStallProbe");
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    DevTools_EndFramePhase();
+    DiagnosticsLogger::instance().logAction("QA", "StallTraceProbe");
+    return true;
 }
 
 void DevTools_SetEnabled(bool on) {
