@@ -15367,6 +15367,227 @@ static void QueueBrowserSystemFolderTreeLocate(const std::string& folderPath) {
     LocateBrowserSystemFolderPath(folderPath);
 }
 
+// --- macOS-style folder-tree rows (REQ-20261118-FOLDER-TREE-SPEC) -----------
+// ImGui keeps owning the tree node itself (open/close state, hit testing,
+// keyboard navigation). Its label is pushed transparent and the visible row is
+// drawn here, so the disclosure chevron, the folder glyph and the label share
+// one baseline grid across leaves and branches.
+struct FolderTreeRowMetrics {
+    float fontSize    = 14.0f;
+    float rowHeight   = 26.0f;
+    int rowIndex = 0;
+    float NextHeight() {
+        const float top = roundf(rowIndex * rowHeight);
+        return roundf(++rowIndex * rowHeight) - top;
+    }
+    float chevronZone = 9.0f;
+    float iconWidth   = 14.0f;
+    float textGap     = 5.0f;
+    float sideInset   = 5.0f;
+};
+
+static FolderTreeRowMetrics MakeFolderTreeRowMetrics(float fontSize) {
+    FolderTreeRowMetrics m;
+    m.fontSize    = fontSize;
+    m.iconWidth   = 17.0f * fontSize / kDefaultReadingFontPx;
+    m.rowHeight   = m.iconWidth * (29.5f / 17.0f);
+    m.chevronZone = roundf(fontSize * 0.62f);
+    m.textGap     = roundf(fontSize * 0.34f);
+    m.sideInset   = roundf(fontSize * 0.34f);
+    return m;
+}
+
+static void DrawFolderTreeChevron(ImDrawList* dl, const ImVec2& center, float halfSize,
+                                  float thickness, bool open, ImU32 col) {
+    ImVec2 pts[3];
+    if (open) {
+        pts[0] = ImVec2(center.x - halfSize, center.y - halfSize * 0.55f);
+        pts[1] = ImVec2(center.x, center.y + halfSize * 0.62f);
+        pts[2] = ImVec2(center.x + halfSize, center.y - halfSize * 0.55f);
+    } else {
+        pts[0] = ImVec2(center.x - halfSize * 0.55f, center.y - halfSize);
+        pts[1] = ImVec2(center.x + halfSize * 0.62f, center.y);
+        pts[2] = ImVec2(center.x - halfSize * 0.55f, center.y + halfSize);
+    }
+    dl->AddPolyline(pts, 3, col, ImDrawFlags_None, thickness);
+}
+
+// Shared by every row inside the database folder-tree panel: folder nodes
+// (showIcon = true) and text-only rows such as "All files (N)".
+static void DrawFolderTreeRowModern(ImDrawList* dl,
+                                    const FolderTreeRowMetrics& m,
+                                    const ImVec2& rowMin, const ImVec2& rowMax,
+                                    bool hasChildren, bool nodeOpen, bool showIcon, bool databaseRow,
+                                    bool searchFill, ImU32 searchFillCol,
+                                    bool stateFill, ImU32 stateFillCol,
+                                    ImU32 chevronCol, ImU32 iconCol, ImU32 textCol,
+                                    const char* labelBegin, const char* labelEnd,
+                                    ImU32 locateFillCol = 0) {
+    const float x0 = rowMin.x + m.sideInset;
+    const float x1 = rowMax.x - m.sideInset;
+    if (x1 <= x0 || !ImGui::IsRectVisible(rowMin, rowMax)) return;
+
+    const float cy = rowMin.y + (rowMax.y - rowMin.y) * 0.5f;
+    const float radius = ImClamp(m.fontSize * 0.34f, 4.0f, 8.0f);
+    if (searchFill) {
+        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), searchFillCol, radius);
+    }
+    if (stateFill) {
+        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), stateFillCol, radius);
+    }
+    if (locateFillCol != 0) {
+        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), locateFillCol, radius);
+    }
+
+    const float chevronLeft = x0 + roundf(m.chevronZone * 0.30f);
+    if (hasChildren) {
+        DrawFolderTreeChevron(dl, ImVec2(chevronLeft + m.chevronZone * 0.36f, cy),
+                              m.chevronZone * 0.30f,
+                              ImMax(1.0f, roundf(m.fontSize * 0.085f)),
+                              nodeOpen, chevronCol);
+    }
+
+    float x = chevronLeft + m.chevronZone;
+    if (showIcon && databaseRow) {
+        HugeFolderIcons::Draw(dl, ImVec2(x + m.iconWidth * 0.5f, cy),
+                              18.0f * m.fontSize / kDefaultReadingFontPx, nodeOpen && hasChildren, iconCol);
+    } else if (showIcon) {
+        constexpr float stroke = 1.7f;
+        const float center = x + m.iconWidth * 0.5f;
+        const float left = center - (18.0f - stroke) * 0.5f;
+        const float right = 2.0f * center - left;
+        const bool open = nodeOpen && hasChildren;
+        const float hinge = open ? 2.5f : 0.0f;
+        const ImVec2 front[] = {
+            {left + hinge, cy - 1.0f}, {right, cy - (open ? 2.0f : 1.0f)},
+            {right - hinge, cy + 6.0f}, {left, cy + 6.0f}
+        };
+        const ImVec2 back[] = {
+            {left, open ? front[3].y : front[0].y}, {left, cy - 6.0f},
+            {left + 5.0f, cy - 6.0f}, {left + 7.0f, cy - 4.0f},
+            {right - hinge, cy - 4.0f}, {right - hinge, front[1].y +
+                (front[0].y - front[1].y) * hinge / (right - front[0].x)}
+        };
+        ImVec4 tint = ImGui::ColorConvertU32ToFloat4(iconCol);
+        tint.w *= 0.14f;
+        dl->AddConvexPolyFilled(front, IM_ARRAYSIZE(front), ImGui::ColorConvertFloat4ToU32(tint));
+        dl->AddPolyline(back, IM_ARRAYSIZE(back), iconCol, ImDrawFlags_None, stroke);
+        dl->AddPolyline(front, IM_ARRAYSIZE(front), iconCol, ImDrawFlags_Closed, stroke);
+    }
+    x += m.iconWidth + m.textGap;
+
+    if (labelEnd > labelBegin && x < x1) {
+        const ImVec4 clipRect(x, rowMin.y, x1, rowMax.y);
+        ImFontBaked* baked = ImGui::GetFontBaked();
+        float top = FLT_MAX, bottom = -FLT_MAX;
+        for (const char* cursor = labelBegin; cursor < labelEnd;) {
+            unsigned int codepoint;
+            cursor += ImTextCharFromUtf8(&codepoint, cursor, labelEnd);
+            const ImFontGlyph* ink = baked->FindGlyph((ImWchar)codepoint);
+            if (ink && ink->Visible) {
+                top = ImMin(top, ink->Y0);
+                bottom = ImMax(bottom, ink->Y1);
+            }
+        }
+        if (bottom < top) return;
+        dl->AddText(ImGui::GetFont(), m.fontSize,
+                    ImVec2(x, roundf(cy - (top + bottom) * 0.5f * m.fontSize / baked->Size)), textCol,
+                    labelBegin, labelEnd, 0.0f, &clipRect);
+    }
+}
+
+// Thin shared row layer: the database folder tree and the Browser disk/folder
+// tree both open their nodes and paint state fills through these helpers, so the
+// row height, indent, chevron, hover / selection fill and folder glyph come from
+// one implementation. Navigation and data logic stay with each tree.
+struct FolderTreeRowColors {
+    ImVec4 search;
+    ImVec4 selected;
+    ImVec4 pending;
+    ImVec4 hover;
+    ImVec4 state;
+    ImU32 chevron;
+    ImU32 icon;
+};
+
+static FolderTreeRowColors MakeFolderTreeRowColors(bool isSelected, bool isPending, bool rowHovered,
+                                                   bool roseDatabaseRow) {
+    const auto& tcs = ThemeColors::current();
+    const auto mixColor = [](const ImVec4& a, const ImVec4& b, float t) {
+        return ImVec4(
+            a.x + (b.x - a.x) * t,
+            a.y + (b.y - a.y) * t,
+            a.z + (b.z - a.z) * t,
+            a.w + (b.w - a.w) * t);
+    };
+    const auto withAlpha = [](const ImVec4& c, float alpha) {
+        return ImVec4(c.x, c.y, c.z, alpha);
+    };
+    const bool isLightTreeTheme = (tcs.filterBrowserBG.x + tcs.filterBrowserBG.y + tcs.filterBrowserBG.z) > 2.15f;
+    FolderTreeRowColors c;
+    c.search = withAlpha(
+        mixColor(tcs.filterBrowserSearchHitText, tcs.filterBrowserBG, isLightTreeTheme ? 0.64f : 0.78f),
+        isLightTreeTheme ? 0.34f : 0.26f);
+    c.selected = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.60f), 0.28f);
+    c.pending = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.52f), 0.22f);
+    c.hover = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.78f), 0.14f);
+    c.state = roseDatabaseRow && isSelected ? ImColor(223, 160, 183).Value
+              : roseDatabaseRow && rowHovered && !isPending ? ImColor(244, 220, 230).Value
+              : isSelected ? c.selected
+              : isPending  ? c.pending
+              : c.hover;
+    c.chevron = ImGui::GetColorU32(
+        withAlpha(mixColor(tcs.filterBrowserTreeText, tcs.filterBrowserBG, 0.42f), 0.78f));
+    c.icon = ImGui::GetColorU32(
+        withAlpha(mixColor(tcs.filterBrowserTreeText, tcs.filterBrowserBG, 0.26f), 0.92f));
+    return c;
+}
+
+// Opens one tree node on the shared row grid. databaseInput keeps the chevron
+// zone as the only toggle zone (name clicks select), as in the database tree.
+static bool TreeNodeFolderRow(const char* label, ImGuiTreeNodeFlags flags,
+                              FolderTreeRowMetrics& m, bool databaseInput) {
+    const float arrowWidth = m.sideInset + m.chevronZone;
+    const float padding = (m.NextHeight() - m.fontSize) * 0.5f;
+    if (databaseInput) {
+        return DatabaseFolderRowInput::TreeNode(label, flags, arrowWidth, padding);
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, padding));
+    const bool open = ImGui::TreeNodeEx(label, flags);
+    ImGui::PopStyleVar();
+    return open;
+}
+
+// Browser tree rows: same opener and painter as the database tree, driven by Browser state.
+static bool BeginBrowserFolderRow(const char* label, ImGuiTreeNodeFlags flags, FolderTreeRowMetrics& m) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+    const bool open = TreeNodeFolderRow(label, flags | ImGuiTreeNodeFlags_FramePadding, m, true);
+    ImGui::PopStyleColor(4);
+    return open;
+}
+
+static void PaintBrowserFolderRow(const FolderTreeRowMetrics& m, bool hasChildren, bool nodeOpen,
+                                  bool selected, bool searchHit, float locateStrength,
+                                  bool roseDatabaseStyle, const char* label) {
+    const auto& tcs = ThemeColors::current();
+    const bool hovered = ImGui::IsItemHovered();
+    const FolderTreeRowColors colors = MakeFolderTreeRowColors(selected, false, hovered, roseDatabaseStyle);
+    const ImU32 locateFill = locateStrength > 0.0f
+        ? ImGui::GetColorU32(ImVec4(tcs.filterBrowserLocateTint.x, tcs.filterBrowserLocateTint.y,
+                                    tcs.filterBrowserLocateTint.z, 0.44f * locateStrength))
+        : 0;
+    DrawFolderTreeRowModern(ImGui::GetWindowDrawList(), m, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                            hasChildren, nodeOpen, true, true,
+                            searchHit, ImGui::GetColorU32(colors.search),
+                            selected || hovered, ImGui::GetColorU32(colors.state),
+                            colors.chevron, colors.icon,
+                            ImGui::GetColorU32(searchHit ? tcs.filterBrowserSearchHitText : tcs.filterBrowserTreeText),
+                            label, label + strlen(label), locateFill);
+}
+
 static void RenderBrowserSystemFolderContextMenu(AppState& state, const std::string& folderPath) {
     if (ImGui::MenuItem(L(Edit_RevealInExplorer))) {
         Platform::OpenInFileManager(folderPath);
@@ -15417,21 +15638,14 @@ static void RenderBrowserSystemFolderNode(AppState& state,
 
     const double now = ImGui::GetTime();
     const float flash = exactCurrentPath ? locate.Strength(canonicalFolder, now) : 0.0f;
-    if (flash > 0.0f) {
-        const ThemeModuleColors modules = ResolveThemeModuleColors(ThemeColors::current());
-        const ImVec4 tint = modules.filterBrowser.locate;
-        for (ImGuiCol color : {ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive}) {
-            ImGui::PushStyleColor(color, ImLerp(ImGui::GetStyleColorVec4(color), tint, 0.44f * flash));
-        }
-    }
+    FolderTreeRowMetrics rowMetrics = MakeFolderTreeRowMetrics(ImGui::GetFontSize());
     ImGui::PushID(folderPath.c_str());
     if (hasChildren) {
         ImGui::SetNextItemStorageID(ImHashStr(canonicalFolder.c_str(), 0, ImHashStr("SidebarBrowserFolders")));
     }
-    const bool opened = ImGui::TreeNodeEx(displayName.c_str(), flags);
-    if (flash > 0.0f) {
-        ImGui::PopStyleColor(3);
-    }
+    const bool opened = BeginBrowserFolderRow(displayName.c_str(), flags, rowMetrics);
+    PaintBrowserFolderRow(rowMetrics, hasChildren, opened, exactCurrentPath, false, flash,
+                          state.settings.theme == AppTheme::RoseCedar, displayName.c_str());
     if (ImGui::IsItemToggledOpen() && opened && !folderPath.empty()) {
         g_browserSystemFolderRelatedPath = folderPath;
     }
@@ -15494,29 +15708,14 @@ static void RenderBrowserSystemFolderSearchNode(AppState& state,
         ImGui::SetNextItemOpen(true);
     }
 
-    const ThemeColorScheme& theme = ThemeColors::current();
-    const ThemeModuleColors modules = ResolveThemeModuleColors(theme);
-    if (node.directHit) {
-        ImGui::PushStyleColor(ImGuiCol_Text, modules.filterBrowser.searchHitText);
-    }
+    FolderTreeRowMetrics rowMetrics = MakeFolderTreeRowMetrics(ImGui::GetFontSize());
     ImGui::PushID(node.path.c_str());
     if (!node.children.empty()) {
         ImGui::SetNextItemStorageID(ImHashStr(canonicalFolder.c_str(), 0, ImHashStr("SidebarBrowserSearchResults")));
     }
-    const bool opened = ImGui::TreeNodeEx(node.displayName.c_str(), flags);
-    if (node.directHit && ImGui::IsItemVisible()) {
-        ImVec2 rMin = ImGui::GetItemRectMin();
-        ImVec2 rMax = ImGui::GetItemRectMax();
-        rMin.x += ImGui::GetTreeNodeToLabelSpacing();
-        const ImVec4 hitBg(modules.filterBrowser.searchHitText.x,
-                           modules.filterBrowser.searchHitText.y,
-                           modules.filterBrowser.searchHitText.z,
-                           0.16f);
-        ImGui::GetWindowDrawList()->AddRectFilled(rMin, rMax, ImGui::GetColorU32(hitBg), 3.0f);
-    }
-    if (node.directHit) {
-        ImGui::PopStyleColor();
-    }
+    const bool opened = BeginBrowserFolderRow(node.displayName.c_str(), flags, rowMetrics);
+    PaintBrowserFolderRow(rowMetrics, !node.children.empty(), opened, exactCurrentPath, node.directHit, 0.0f,
+                          state.settings.theme == AppTheme::RoseCedar, node.displayName.c_str());
 
     if (!g_browserSystemFolderTreeScrollTarget.empty() &&
         g_browserSystemFolderTreeScrollTarget == canonicalFolder) {
@@ -15914,15 +16113,9 @@ static void RenderBrowserFolderTreeSidebarPanel(
                                     BrowserSystemFolderSearchVisitedCount());
             }
             ReadingTextScope _readingTree;
-            const ImVec2 previousFramePadding = ImGui::GetStyle().FramePadding;
-            const ImVec2 previousItemSpacing = ImGui::GetStyle().ItemSpacing;
-            const float previousIndentSpacing = ImGui::GetStyle().IndentSpacing;
-            const float compactTreePadY = ImClamp(previousFramePadding.y * 0.45f, 1.0f, 2.0f);
-            const float compactTreeSpacingY = ImClamp(previousItemSpacing.y * 0.35f, 1.0f, 3.0f);
-            const float compactTreeIndentSpacing = ImClamp(previousIndentSpacing, 12.0f, 16.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(previousFramePadding.x, compactTreePadY));
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(previousItemSpacing.x, compactTreeSpacingY));
-            ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, compactTreeIndentSpacing);
+            const FolderTreeRowMetrics browserRowMetrics = MakeFolderTreeRowMetrics(ImGui::GetFontSize());
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, browserRowMetrics.iconWidth * (11.25f / 17.0f));
             static ImGuiStorage browserExpansion;
             RenderFolderTreeExplorerList(
                 browserSource.treeListChildId,
@@ -15937,7 +16130,7 @@ static void RenderBrowserFolderTreeSidebarPanel(
                         RenderBrowserSystemFolderTree(state, controls.locate);
                     }
                 });
-            ImGui::PopStyleVar(3);
+            ImGui::PopStyleVar(2);
             g_browserSystemFolderTreeCollapseAll = false;
             if (g_browserSystemFolderTreeScrollTarget == controls.locate.PendingPath()) {
                 g_browserSystemFolderTreeScrollTarget.clear();
@@ -16155,135 +16348,6 @@ enum class FolderTreeSelectionMode {
     PlaylistFilter,
 };
 
-// --- macOS-style folder-tree rows (REQ-20261118-FOLDER-TREE-SPEC) -----------
-// ImGui keeps owning the tree node itself (open/close state, hit testing,
-// keyboard navigation). Its label is pushed transparent and the visible row is
-// drawn here, so the disclosure chevron, the folder glyph and the label share
-// one baseline grid across leaves and branches.
-struct FolderTreeRowMetrics {
-    float fontSize    = 14.0f;
-    float rowHeight   = 26.0f;
-    int rowIndex = 0;
-    float NextHeight() {
-        const float top = roundf(rowIndex * rowHeight);
-        return roundf(++rowIndex * rowHeight) - top;
-    }
-    float chevronZone = 9.0f;
-    float iconWidth   = 14.0f;
-    float textGap     = 5.0f;
-    float sideInset   = 5.0f;
-};
-
-static FolderTreeRowMetrics MakeFolderTreeRowMetrics(float fontSize) {
-    FolderTreeRowMetrics m;
-    m.fontSize    = fontSize;
-    m.iconWidth   = 17.0f * fontSize / kDefaultReadingFontPx;
-    m.rowHeight   = m.iconWidth * (29.5f / 17.0f);
-    m.chevronZone = roundf(fontSize * 0.62f);
-    m.textGap     = roundf(fontSize * 0.34f);
-    m.sideInset   = roundf(fontSize * 0.34f);
-    return m;
-}
-
-static void DrawFolderTreeChevron(ImDrawList* dl, const ImVec2& center, float halfSize,
-                                  float thickness, bool open, ImU32 col) {
-    ImVec2 pts[3];
-    if (open) {
-        pts[0] = ImVec2(center.x - halfSize, center.y - halfSize * 0.55f);
-        pts[1] = ImVec2(center.x, center.y + halfSize * 0.62f);
-        pts[2] = ImVec2(center.x + halfSize, center.y - halfSize * 0.55f);
-    } else {
-        pts[0] = ImVec2(center.x - halfSize * 0.55f, center.y - halfSize);
-        pts[1] = ImVec2(center.x + halfSize * 0.62f, center.y);
-        pts[2] = ImVec2(center.x - halfSize * 0.55f, center.y + halfSize);
-    }
-    dl->AddPolyline(pts, 3, col, ImDrawFlags_None, thickness);
-}
-
-// Shared by every row inside the database folder-tree panel: folder nodes
-// (showIcon = true) and text-only rows such as "All files (N)".
-static void DrawFolderTreeRowModern(ImDrawList* dl,
-                                    const FolderTreeRowMetrics& m,
-                                    const ImVec2& rowMin, const ImVec2& rowMax,
-                                    bool hasChildren, bool nodeOpen, bool showIcon, bool databaseRow,
-                                    bool searchFill, ImU32 searchFillCol,
-                                    bool stateFill, ImU32 stateFillCol,
-                                    ImU32 chevronCol, ImU32 iconCol, ImU32 textCol,
-                                    const char* labelBegin, const char* labelEnd,
-                                    ImU32 locateFillCol = 0) {
-    const float x0 = rowMin.x + m.sideInset;
-    const float x1 = rowMax.x - m.sideInset;
-    if (x1 <= x0 || !ImGui::IsRectVisible(rowMin, rowMax)) return;
-
-    const float cy = rowMin.y + (rowMax.y - rowMin.y) * 0.5f;
-    const float radius = ImClamp(m.fontSize * 0.34f, 4.0f, 8.0f);
-    if (searchFill) {
-        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), searchFillCol, radius);
-    }
-    if (stateFill) {
-        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), stateFillCol, radius);
-    }
-    if (locateFillCol != 0) {
-        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), locateFillCol, radius);
-    }
-
-    const float chevronLeft = x0 + roundf(m.chevronZone * 0.30f);
-    if (hasChildren) {
-        DrawFolderTreeChevron(dl, ImVec2(chevronLeft + m.chevronZone * 0.36f, cy),
-                              m.chevronZone * 0.30f,
-                              ImMax(1.0f, roundf(m.fontSize * 0.085f)),
-                              nodeOpen, chevronCol);
-    }
-
-    float x = chevronLeft + m.chevronZone;
-    if (showIcon && databaseRow) {
-        HugeFolderIcons::Draw(dl, ImVec2(x + m.iconWidth * 0.5f, cy),
-                              18.0f * m.fontSize / kDefaultReadingFontPx, nodeOpen && hasChildren, iconCol);
-    } else if (showIcon) {
-        constexpr float stroke = 1.7f;
-        const float center = x + m.iconWidth * 0.5f;
-        const float left = center - (18.0f - stroke) * 0.5f;
-        const float right = 2.0f * center - left;
-        const bool open = nodeOpen && hasChildren;
-        const float hinge = open ? 2.5f : 0.0f;
-        const ImVec2 front[] = {
-            {left + hinge, cy - 1.0f}, {right, cy - (open ? 2.0f : 1.0f)},
-            {right - hinge, cy + 6.0f}, {left, cy + 6.0f}
-        };
-        const ImVec2 back[] = {
-            {left, open ? front[3].y : front[0].y}, {left, cy - 6.0f},
-            {left + 5.0f, cy - 6.0f}, {left + 7.0f, cy - 4.0f},
-            {right - hinge, cy - 4.0f}, {right - hinge, front[1].y +
-                (front[0].y - front[1].y) * hinge / (right - front[0].x)}
-        };
-        ImVec4 tint = ImGui::ColorConvertU32ToFloat4(iconCol);
-        tint.w *= 0.14f;
-        dl->AddConvexPolyFilled(front, IM_ARRAYSIZE(front), ImGui::ColorConvertFloat4ToU32(tint));
-        dl->AddPolyline(back, IM_ARRAYSIZE(back), iconCol, ImDrawFlags_None, stroke);
-        dl->AddPolyline(front, IM_ARRAYSIZE(front), iconCol, ImDrawFlags_Closed, stroke);
-    }
-    x += m.iconWidth + m.textGap;
-
-    if (labelEnd > labelBegin && x < x1) {
-        const ImVec4 clipRect(x, rowMin.y, x1, rowMax.y);
-        ImFontBaked* baked = ImGui::GetFontBaked();
-        float top = FLT_MAX, bottom = -FLT_MAX;
-        for (const char* cursor = labelBegin; cursor < labelEnd;) {
-            unsigned int codepoint;
-            cursor += ImTextCharFromUtf8(&codepoint, cursor, labelEnd);
-            const ImFontGlyph* ink = baked->FindGlyph((ImWchar)codepoint);
-            if (ink && ink->Visible) {
-                top = ImMin(top, ink->Y0);
-                bottom = ImMax(bottom, ink->Y1);
-            }
-        }
-        if (bottom < top) return;
-        dl->AddText(ImGui::GetFont(), m.fontSize,
-                    ImVec2(x, roundf(cy - (top + bottom) * 0.5f * m.fontSize / baked->Size)), textCol,
-                    labelBegin, labelEnd, 0.0f, &clipRect);
-    }
-}
-
 static const FolderInfo* FindFolderTreeLocateTarget(
     const FolderInfo& parent, std::string_view target,
     const std::unordered_set<std::string>* searchHits,
@@ -16387,16 +16451,6 @@ static void RenderFolderTreeNode(AppState& state,
     }
 
     const auto& tcs = ThemeColors::current();
-    const auto mixColor = [](const ImVec4& a, const ImVec4& b, float t) {
-        return ImVec4(
-            a.x + (b.x - a.x) * t,
-            a.y + (b.y - a.y) * t,
-            a.z + (b.z - a.z) * t,
-            a.w + (b.w - a.w) * t);
-    };
-    const auto withAlpha = [](const ImVec4& c, float alpha) {
-        return ImVec4(c.x, c.y, c.z, alpha);
-    };
     ImVec4 treeTextColor = tcs.filterBrowserTreeText;
     if (matchesSearch) {
         treeTextColor = tcs.filterBrowserSearchHitText;
@@ -16416,14 +16470,8 @@ static void RenderFolderTreeNode(AppState& state,
     const bool databaseRow = modernRow && mode == FolderTreeSelectionMode::DatabaseFilter;
     const float arrowWidth = modernRow ? modernRow->sideInset + modernRow->chevronZone : ImGui::GetTreeNodeToLabelSpacing();
     bool nodeOpen;
-    if (databaseRow) {
-        const float padding = (modernRow->NextHeight() - modernRow->fontSize) * 0.5f;
-        nodeOpen = DatabaseFolderRowInput::TreeNode(labelBuf, flags, arrowWidth, padding);
-    } else if (modernRow) {
-        const float padding = (modernRow->NextHeight() - modernRow->fontSize) * 0.5f;
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, padding));
-        nodeOpen = ImGui::TreeNodeEx(labelBuf, flags);
-        ImGui::PopStyleVar();
+    if (modernRow) {
+        nodeOpen = TreeNodeFolderRow(labelBuf, flags, *modernRow, databaseRow);
     } else {
         nodeOpen = ImGui::TreeNodeEx(labelBuf, flags);
     }
@@ -16446,34 +16494,22 @@ static void RenderFolderTreeNode(AppState& state,
 #endif
     const bool rowHovered = ImGui::IsItemHovered();
     const bool hasStateFill = isSelected || isPending || rowHovered;
-    const bool isLightTreeTheme = (tcs.filterBrowserBG.x + tcs.filterBrowserBG.y + tcs.filterBrowserBG.z) > 2.15f;
-    const ImVec4 searchCol = withAlpha(
-        mixColor(tcs.filterBrowserSearchHitText, tcs.filterBrowserBG, isLightTreeTheme ? 0.64f : 0.78f),
-        isLightTreeTheme ? 0.34f : 0.26f);
-    const ImVec4 selectedCol = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.60f), 0.28f);
-    const ImVec4 pendingCol = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.52f), 0.22f);
-    const ImVec4 hoverCol = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.78f), 0.14f);
     const bool roseDatabaseRow = modernRow && mode == FolderTreeSelectionMode::DatabaseFilter &&
                                  state.settings.theme == AppTheme::RoseCedar;
-    const ImVec4 stateCol = roseDatabaseRow && isSelected ? ImColor(223, 160, 183).Value
-                           : roseDatabaseRow && rowHovered && !isPending ? ImColor(244, 220, 230).Value
-                          : isSelected ? selectedCol
-                          : isPending  ? pendingCol
-                          : hoverCol;
+    const FolderTreeRowColors rowColors = MakeFolderTreeRowColors(isSelected, isPending, rowHovered, roseDatabaseRow);
+    const ImVec4& searchCol = rowColors.search;
+    const ImVec4& stateCol = rowColors.state;
 
     if (modernRow) {
         const ImU32 locateFillCol = locateStrength > 0.0f
-            ? ImGui::GetColorU32(withAlpha(tcs.filterBrowserLocateTint, 0.44f * locateStrength))
+            ? ImGui::GetColorU32(ImVec4(tcs.filterBrowserLocateTint.x, tcs.filterBrowserLocateTint.y,
+                                        tcs.filterBrowserLocateTint.z, 0.44f * locateStrength))
             : 0;
-        const ImU32 chevronCol = ImGui::GetColorU32(
-            withAlpha(mixColor(tcs.filterBrowserTreeText, tcs.filterBrowserBG, 0.42f), 0.78f));
-        const ImU32 iconCol = ImGui::GetColorU32(
-            withAlpha(mixColor(tcs.filterBrowserTreeText, tcs.filterBrowserBG, 0.26f), 0.92f));
         DrawFolderTreeRowModern(treeDrawList, *modernRow, rowMin, rowMax,
                                 hasChildren, nodeOpen, true, mode == FolderTreeSelectionMode::DatabaseFilter,
                                 matchesSearch, ImGui::GetColorU32(searchCol),
                                 hasStateFill, ImGui::GetColorU32(stateCol),
-                                chevronCol, iconCol, ImGui::GetColorU32(treeTextColor),
+                                rowColors.chevron, rowColors.icon, ImGui::GetColorU32(treeTextColor),
                                 labelTextBegin, labelTextEnd, locateFillCol);
     } else if (matchesSearch || hasStateFill) {
         const float arrowWidth = ImGui::GetTreeNodeToLabelSpacing();
