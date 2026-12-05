@@ -551,6 +551,7 @@ void AudioEngine::resetState(bool clearVisualWaveform) {
     // No sound survives a reset, so a pending stop must not leak into the next
     // file and force it back to 0 when its first position query runs.
     m_stopResetPending.store(false, std::memory_order_release);
+    m_stopResetSeekFrame.store(AudioStopReset::kNoPendingSeekFrame, std::memory_order_release);
     m_reverseBuffer.clear();
     m_reverseBufferValid = false;
     m_reverse = false;
@@ -3811,13 +3812,11 @@ void AudioEngine::pause() {
     if (!m_sound || !m_isLoaded) return;
     m_playIntent = false;
     // Pause keeps the cursor; a pending stop reset belongs to stop(), not here.
-    // A seek the user made inside the stop window still has to land, though.
-    if (m_stopResetPending.exchange(false, std::memory_order_acq_rel)) {
-        const std::uint64_t seekFrame = m_stopResetSeekFrame.exchange(
-            AudioStopReset::kNoPendingSeekFrame, std::memory_order_acq_rel);
-        if (seekFrame != AudioStopReset::kNoPendingSeekFrame) {
-            (void)Platform::AudioPlayback::SeekToFrame(m_sound->Borrow(), seekFrame);
-        }
+    // A seek the user made inside the stop window must still land, and only after
+    // the backend has really stopped: keep the pending reset (its completion
+    // applies the recorded frame). Without a recorded seek pause just drops it.
+    if (m_stopResetSeekFrame.load(std::memory_order_acquire) == AudioStopReset::kNoPendingSeekFrame) {
+        m_stopResetPending.store(false, std::memory_order_release);
     }
 
     const bool fadeEnabled = m_fadeEnabled.load();
@@ -5495,9 +5494,15 @@ void AudioEngine::seekWorkerLoop() {
 void AudioEngine::seekToPosition(float normalizedPos) {
     normalizedPos = std::clamp(normalizedPos, 0.0f, 1.0f);
 
-    // stop() 安排淡出停机后，归零必须等后端真正停止；此刻的 seek(0) 不能
-    // 清除停止时间，否则淡出会被取消并从 0 秒继续播放。用户主动跳到其它
-    // 位置时视为取消这次停止归零。
+    // 只要当前有"新文件正在加载"，seek 就一律预约给新文件，
+    // 不要错误地先去跳旧文件。
+    if (isLoadFilePending()) {
+        m_pendingNormalizedSeek.store(normalizedPos, std::memory_order_relaxed);
+        return;
+    }
+
+    // stop() 安排淡出停机后，归零必须等后端真正停止；此刻的任何 seek 都不能
+    // 清除停止时间（新文件加载中的 seek 已在上面预约给新文件）。
     if (m_stopResetPending.load(std::memory_order_acquire)) {
         // 淡出窗口内的任何 seek 都不能清掉停止时间（否则停止被取消、重新出声）：
         // 只记下目标，等后端真正停下后再落到该位置。
@@ -5514,12 +5519,6 @@ void AudioEngine::seekToPosition(float normalizedPos) {
         }
     }
 
-    // 只要当前有"新文件正在加载"，seek 就一律预约给新文件，
-    // 不要错误地先去跳旧文件。
-    if (isLoadFilePending()) {
-        m_pendingNormalizedSeek.store(normalizedPos, std::memory_order_relaxed);
-        return;
-    }
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
