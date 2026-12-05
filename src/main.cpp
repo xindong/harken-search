@@ -11555,11 +11555,20 @@ void LoadMoreResults(AppState& state) {
         // ── 统一路径：所有筛选条件（关键词、路径、封面、文件类型等）
         //    全部通过 BuildCurrentDbFilter → SQL 分页，确保 OFFSET 准确 ──
         filter = BuildCurrentDbFilter(state);
+        // Pagination must continue in the order the rows are shown: the refresh
+        // path copies the settings sort, and LoadMore used to skip that, so a
+        // list sorted by anything else paged by name. Mirror it here; a cursor
+        // is only offered for the natural-name order.
+        if (state.activeSmartCollection == SmartCollection::None) {
+            filter.sortColumn = (int)state.settings.sortColumn;
+            filter.sortAscending = state.settings.sortAscending;
+        }
         // Sequential scrolling continues after the last row on screen: the
         // LIMIT/OFFSET page walk re-reads every skipped row, which is what made
         // deep scrolling in large libraries stall. Offset is still passed for
         // the hasMore bookkeeping; searchFiles ignores it when the cursor is set.
-        if (!state.searchResults.empty()) {
+        if (!state.searchResults.empty() && filter.folderPath.empty() &&
+            filter.sortColumn == (int)SortColumn::FileName) {
             const AudioRecord& lastRow = state.searchResults.back();
             if (!lastRow.fileName.empty()) {
                 filter.useAfterCursor = true;

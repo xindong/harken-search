@@ -7565,7 +7565,21 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     const bool cursorApplies =
         filter.useAfterCursor && !filter.afterFileName.empty() &&
         (SortColumn)filter.sortColumn == SortColumn::FileName && !bq.hasFtsJoin &&
-        bq.coverKeySubquery.empty();
+        bq.coverKeySubquery.empty() && filter.folderPath.empty();
+    // Boundary count and page fetch must see the same snapshot; a delete between
+    // them would shift the skip count and drop a row that was never shown.
+    struct ReadSnapshot {
+        sqlite3* db = nullptr;
+        bool active = false;
+        ~ReadSnapshot() {
+            if (active) sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr);
+        }
+    } readSnapshot;
+    if (cursorApplies && sqlite3_get_autocommit(m_db) != 0) {
+        readSnapshot.db = m_db;
+        readSnapshot.active =
+            sqlite3_exec(m_db, "BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK;
+    }
     int skippedRows = 0;
     if (cursorApplies) {
         // `>=` keeps the index range usable (a row-value or OR form falls back

@@ -10,6 +10,7 @@
 #include "Database.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -121,6 +122,7 @@ static void compareBothDirections(Database& db, int pageSize, const char* label,
 }
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string path = "test_search_keyset_pagination_temp.db";
     Database db;
     if (!setupDb(db, path)) {
@@ -133,6 +135,25 @@ int main() {
     compareBothDirections(db, 7, "page 7", expectedRows);
     compareBothDirections(db, 100, "page 100", expectedRows);
     compareBothDirections(db, 500, "page 500", expectedRows);
+
+    // A folder-scoped list keeps the offset path: its page order comes from the
+    // folder/name index, so a name cursor could skip rows across subfolders.
+    {
+        SearchFilter probe;
+        const auto any = db.searchFiles(probe, 1, 0);
+        if (!any.empty()) {
+            SearchFilter filter;
+            filter.folderPath = any.front().folderPath;
+            const auto a = db.searchFiles(filter, 40, 0);
+            SearchFilter withCursor = filter;
+            withCursor.useAfterCursor = true;
+            withCursor.afterFileName = a.empty() ? "" : a.back().fileName;
+            withCursor.afterId = a.empty() ? 0 : a.back().id;
+            const auto b = db.searchFiles(withCursor, 40, 0);
+            CHECK(!a.empty() && !b.empty() && a.front().id == b.front().id,
+                  "folder scope keeps the offset path");
+        }
+    }
 
     // The cursor must be ignored (offset path preserved) for other sorts and
     // for keyword/FTS queries, so a partially set cursor can never change rows.
