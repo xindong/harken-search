@@ -11555,6 +11555,18 @@ void LoadMoreResults(AppState& state) {
         // ── 统一路径：所有筛选条件（关键词、路径、封面、文件类型等）
         //    全部通过 BuildCurrentDbFilter → SQL 分页，确保 OFFSET 准确 ──
         filter = BuildCurrentDbFilter(state);
+        // Sequential scrolling continues after the last row on screen: the
+        // LIMIT/OFFSET page walk re-reads every skipped row, which is what made
+        // deep scrolling in large libraries stall. Offset is still passed for
+        // the hasMore bookkeeping; searchFiles ignores it when the cursor is set.
+        if (!state.searchResults.empty()) {
+            const AudioRecord& lastRow = state.searchResults.back();
+            if (!lastRow.fileName.empty()) {
+                filter.useAfterCursor = true;
+                filter.afterFileName = lastRow.fileName;
+                filter.afterId = lastRow.id;
+            }
+        }
         SubmitAsyncSearch(state, filter, AsyncSearchKind::LoadMore, AppState::PAGE_SIZE, state.loadedCount, false, false);
     } else if (state.viewMode == ViewMode::Playlist ||
                state.viewMode == ViewMode::PlaylistLibrary) {

@@ -6061,6 +6061,75 @@ endif()
 add_test(NAME TestPerfOptimizations COMMAND TestPerfOptimizations)
 aura_set_test_labels(TestPerfOptimizations perf)
 
+add_executable(TestSearchKeysetPagination EXCLUDE_FROM_ALL
+    tests/test_search_keyset_pagination.cpp
+    tests/test_database_link_stubs.cpp
+    tests/test_appstate_link_stubs.cpp
+    tests/test_get_exe_dir_stub.cpp
+    src/AppState.cpp
+    src/FileTypeVisibilityPolicy.cpp
+    src/CoverReplacementFoundation.cpp
+    src/Database.cpp
+    src/BackfillQueue.cpp
+    src/BackfillWorkerPool.cpp
+    src/PathUtils.cpp
+    src/platform/file_watcher.cpp
+    src/Utils.cpp
+    src/MetadataReader.cpp
+    src/SearchQuery.cpp
+    src/SimilaritySearch.cpp
+    src/AudioEngine.cpp
+    src/platform/audio_playback_miniaudio.cpp
+    src/TagVocabularyMapper.cpp
+    src/DiagnosticsLogger.cpp
+    src/CenterSenseDataSource.cpp
+    src/CenterSenseDsp.cpp
+    src/TimeStretch.cpp
+    src/WaveformExtractor.cpp
+    src/NativeFloatReader.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    src/platform/audio_file_miniaudio.cpp
+    src/platform/filesystem_std.cpp
+    ${AURO_MEDIA_FOUNDATION_AUDIO_SOURCE}
+    ${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}
+    ${AURO_SEARCH_TEXT_GB2312_SOURCE}
+    ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
+    ${AURO_THREAD_ID_SOURCE}
+    ${AURO_AUDIO_TEXT_SOURCE}
+    ${SQLITE_SOURCES}
+)
+if(WIN32)
+    target_sources(TestSearchKeysetPagination PRIVATE src/platform/filesystem_win32.cpp)
+endif()
+target_include_directories(TestSearchKeysetPagination PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
+    ${SQLITE_DIR}
+    ${IMGUI_DIR}
+)
+harken_link_database_behavior_test(TestSearchKeysetPagination)
+if(WIN32)
+    target_link_libraries(TestSearchKeysetPagination PRIVATE mfplat mfreadwrite mfuuid)
+endif()
+target_compile_definitions(TestSearchKeysetPagination PRIVATE
+    UNICODE
+    _UNICODE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    SQLITE_ENABLE_FTS5
+    AURO_TEST_EXTERNAL_EXE_DIR=1
+    AURO_TEST_EXTERNAL_PATH_ATTRIBUTES=1
+)
+if(MSVC)
+    target_compile_options(TestSearchKeysetPagination PRIVATE /W3 /MP /utf-8)
+    set_target_properties(TestSearchKeysetPagination PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestSearchKeysetPagination COMMAND TestSearchKeysetPagination)
+aura_set_test_labels(TestSearchKeysetPagination perf)
+
 foreach(_auro_db_behavior_target
     TestSearchSemanticMatrix
     TestDbSearchFacets
