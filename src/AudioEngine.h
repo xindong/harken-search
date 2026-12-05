@@ -643,6 +643,9 @@ private:
     // wait until the backend has really stopped. Cleared by the lazy reset in
     // getPlaybackPosition(), by an explicit user seek or by play().
     mutable std::atomic<bool> m_stopResetPending{false};
+    // Frame a user seek asked for while the stop was pending (kNoPendingSeekFrame
+    // = none, reset goes to 0). Only meaningful while m_stopResetPending is set.
+    mutable std::atomic<unsigned long long> m_stopResetSeekFrame{~0ULL};
     uint64_t m_decodedPlaybackTotalFrames = 0;
     float m_regionFadeInNorm = 0.0f;
     float m_regionFadeOutNorm = 0.0f;
