@@ -9,6 +9,9 @@
 #include <memory>
 #include <unordered_map>
 #include <chrono>
+#ifdef __APPLE__
+#include <condition_variable>
+#endif
 
 // 文件系统监听器（Windows ReadDirectoryChangesW / Mac FSEvents）
 // 用于百万级文件的增量更新，避免全量扫描
@@ -99,21 +102,12 @@ private:
     std::mutex m_watchesMutex;
     std::unique_ptr<CompletionPortState> m_completionPort;
 #elif defined(__APPLE__)
-    // macOS FSEvents implementation (F-031)
-public:
-    // Called from static C callback (fsEventsCallback) — must be accessible
-    void processAppleEvents(size_t numEvents, const char* const eventPaths[],
-                            const uint32_t eventFlags[], const uint64_t eventIds[]);
-private:
     void watchThreadProc();
-
-    struct MacWatchInfo {
-        std::string path;
-        void* streamRef = nullptr;  // FSEventStreamRef (opaque to avoid CoreServices include)
-    };
-    std::vector<MacWatchInfo> m_macWatches;
+    void processAppleEvents(const std::string& root, const std::string& nativeRoot,
+                            size_t count, const char* const paths[], const uint32_t flags[]);
+    std::vector<std::string> m_macWatchPaths;
     std::mutex m_macWatchesMutex;
-    void* m_runLoopRef = nullptr;   // CFRunLoopRef
+    std::condition_variable m_macWatchesChanged;
 #else
     // Linux inotify (future)
     void watchThreadProc();

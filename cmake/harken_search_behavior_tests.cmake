@@ -6857,6 +6857,12 @@ if(Python3_Interpreter_FOUND)
     aura_set_test_labels(TestWaveformFooterLoudnessLabelContract core)
 
     add_test(
+        NAME TestMacWaveformGestureHint
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_macos_waveform_gesture_hint.py"
+    )
+    aura_set_test_labels(TestMacWaveformGestureHint core)
+
+    add_test(
         NAME TestEmptyResultsPresetOverlapContract
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_empty_results_preset_overlap_contract.py"
     )

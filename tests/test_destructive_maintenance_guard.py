@@ -16,7 +16,8 @@ def read(name):
 def file_menu_block():
     text = read("main.cpp")
     start = text.index("const bool fileMenuOpen = ImGui::BeginMenu(L(Menu_File));")
-    return text[start:text.index("// Database management submenu", start)]
+    end = text.index("menuChromeFile.reset();", start)
+    return text[start:end]
 
 
 def test_file_menu_keeps_both_rebuilds_but_drops_the_destructive_cleanup():

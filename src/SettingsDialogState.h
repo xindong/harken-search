@@ -185,9 +185,11 @@ struct Observation {
 };
 inline Observation observation;
 inline bool failSaveOnce=false;
-inline void ObserveText(const char* id,const char* text,ImVec2 pos,ImVec4 clip,ImFont* font,float size) {
-    const auto extent=font->CalcTextSizeA(size,FLT_MAX,0.f,text);
+inline void ObserveText(const char* id,const char* text,ImVec2 pos,ImVec4 clip,ImVec2 extent) {
     observation.texts.push_back({id,text,{pos.x,pos.y,pos.x+extent.x,pos.y+extent.y},clip});
+}
+inline void ObserveText(const char* id,const char* text,ImVec2 pos,ImVec4 clip,ImFont* font,float size) {
+    ObserveText(id,text,pos,clip,font->CalcTextSizeA(size,FLT_MAX,0.f,text));
 }
 inline void Observe(const char* id) {
     const auto a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
@@ -196,6 +198,7 @@ inline void Observe(const char* id) {
 }
 #else
 inline void Observe(const char*) {}
+inline void ObserveText(const char*,const char*,ImVec2,ImVec4,ImVec2) {}
 inline void ObserveText(const char*,const char*,ImVec2,ImVec4,ImFont*,float) {}
 #endif
 }

@@ -56,14 +56,13 @@ settings_open = SETTINGS_DIALOG.split("if (state.showSettingsDialog)", 1)[1].spl
 relink_destination = settings_open.split("if (state.openRelinkMaintenanceSettings)", 1)[1].split("}", 1)[0]
 assert "editor.page=su::Page::Library;" in relink_destination
 assert 'requestAction("maintenance");' in relink_destination
-relink_anchor_parts = SETTINGS_MAINTENANCE.split("if (state.openRelinkMaintenanceSettings)", 1)
-assert len(relink_anchor_parts) == 2, "settings maintenance must consume the relink jump flag"
-_after_anchor = relink_anchor_parts[1]
-heading_index = _after_anchor.find('ImGui::TextDisabled("%s", L(Relink_Title));')
-assert heading_index > 0, "relink section heading must follow the jump anchor"
-relink_heading = _after_anchor[:heading_index]
-assert "ImGui::SetScrollHereY(0.0f);" in relink_heading
-assert "state.openRelinkMaintenanceSettings = false;" in relink_heading
+relink_heading = 'ImGui::TextDisabled("%s", L(Relink_Title));'
+relink_section = SETTINGS_MAINTENANCE.split(relink_heading, 1)[1]
+relink_anchor, relink_button = relink_section.split("if (aura::ui::ActionButton(L(Relink_OpenWindowBtn)", 1)
+assert "if (state.openRelinkMaintenanceSettings)" in relink_anchor, "anchor to the rendered heading"
+assert "ImGui::SetScrollHereY(0.0f);" in relink_anchor
+assert "state.openRelinkMaintenanceSettings = false;" in relink_anchor
+assert relink_button.startswith("))"), "use the localized label's natural width"
 
 for forbidden in (
     "static void PumpRelinkBannerResults",

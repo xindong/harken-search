@@ -46,8 +46,14 @@ class MenuBarWordmarkContract(unittest.TestCase):
         self.assertIn("harken-search-menu-wordmark-black.png", ICONS)
         self.assertIn("harken-search-menu-wordmark-orange.png", ICONS)
         self.assertIn("MenuOrange", ICONS_H)
-        self.assertIn("assets\\\\logos\\\\brand", ICONS)  # EXE 同级安装布局
-        self.assertIn("assets/logos/brand", ICONS)        # 仓库相对布局
+        self.assertIn("assets/logos/brand/", ICONS)        # 仓库相对布局
+        resolver = ICONS.split("std::string ResolveLogoPath(", 1)[1].split("std::unordered_map<int, BrandTex> g_wordmarkTex", 1)[0]
+        self.assertIn("Platform::GetExeDir()", resolver)   # 可执行文件同级布局（Mac 包内与 Windows 安装目录）
+        self.assertIn('sep = "\\\\"', resolver)          # Windows 分隔符
+        self.assertIn('sep = "/"', resolver)               # POSIX 分隔符
+        packaged = ICONS.split("PackagedAssetTex LoadPackagedAsset(", 1)[1].split("float DrawMenuBarBrandWordmark(", 1)[0]
+        self.assertIn("Platform::GetExeDir()", packaged)   # About 弹窗同一套解析
+        self.assertIn('exeDir + "/"', packaged)
         self.assertIn("menuBarFillBG", ICONS)
         self.assertIn("float DrawMenuBarBrandWordmark(float x0, float y0, float x1, float y1,", ICONS_H)
 

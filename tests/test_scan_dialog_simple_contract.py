@@ -50,8 +50,8 @@ def test_scan_shell_uses_content_title_without_native_title_strip():
     assert "DrawScanDialogHeader" in SCAN
     assert "L(Main_ScannerTitle)" not in SCAN
     assert "ImGui::SameLine(425.0f)" not in SCAN
-    assert "PlaceScanDialogInMainViewport" in SCAN
-    placement = MAIN.split("static void PlaceScanDialogInMainViewport",1)[1].split("static void DrawScanSimilarityDialogs",1)[0]
+    assert "PlaceDialogInMainViewport(L(Dlg_ScanFolder)," in SCAN
+    placement = MAIN.split("static void PlaceDialogInMainViewport", 1)[1].split("static void DrawScanSimilarityDialogs", 1)[0]
     assert "SetNextWindowViewport" in placement and "ImGui::GetMainViewport" in placement
     assert "ImGuiCond_Appearing" in placement and "std::clamp" in placement
 
@@ -77,16 +77,15 @@ def test_new_folder_request_discards_only_finished_result_and_preserves_autostar
 
 
 def test_stop_and_result_actions_measure_text_before_deciding_same_line():
-    helper = MAIN.split('static void ScanDialogNextAction', 1)[-1].split('static void PlaceScanDialogInMainViewport', 1)[0]
-    assert 'ImGui::CalcTextSize(label, nullptr, true).x' in helper
-    assert 'ImGui::GetStyle().FramePadding.x' in helper
+    helper = MAIN.split('static void ScanDialogNextAction(float width)', 1)[1].split('static void PlaceDialogInMainViewport', 1)[0]
     assert 'ImGui::GetWindowContentRegionMax().x' in helper
-    assert 'ImGui::GetItemRectMax().x' in helper
+    assert 'ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right' in helper
     assert 'const char* cancelActionLabel = keepCommittedOnCancel' in SCAN
-    assert 'ScanDialogNextAction(cancelActionLabel);' in SCAN
     assert 'const char* cancelReminder = keepCommittedOnCancel' in SCAN
-    assert 'ScanDialogNextAction(resume ? L(ScanUi_Rescan) : L(ScanUi_ChooseAgain));' in SCAN
-    assert 'ScanDialogNextAction(L(Done), 100.f);' in SCAN
+    for size, label in (('cancelActionSize', 'cancelActionLabel'), ('rescanSize', 'rescanLabel'), ('doneSize', 'L(Done)')):
+        assert f'{size} = aura::ui::FittedActionButtonSize({label},' in SCAN
+        assert f'ScanDialogNextAction({size}.x);' in SCAN
+        assert f'ActionButton({label}, {size},' in SCAN
 
 
 def test_advanced_disclosure_contains_original_scan_options():
@@ -195,6 +194,18 @@ def test_similarity_reports_actual_saved_and_failed_results():
         assert "Failure::" + reason in publish
     assert "##ScanSimilarityProgress" in MAIN
     assert "##ScanSimilarityResult" in MAIN
+
+
+def test_similarity_checking_progress_reaches_each_existing_surface():
+    publish = MAIN.split("static void PublishBatchSimilarityOutcome", 1)[1].split("void StartBatchFeatureExtraction", 1)[0]
+    panel = MAIN.split("void DrawSimilarityIndexPanel(AppState& state, bool independentLayout)", 1)[1].split("static void DrawScanSimilarityDialogs", 1)[0]
+    dialog = MAIN.split("static void DrawScanSimilarityDialogs", 1)[1].split("static std::vector<LibraryTaskRow> BuildLibraryTaskRows", 1)[0]
+    background = MAIN.split("if (state.manualSimilarityNotice.Update", 1)[1].split("const auto pushDerivedRow", 1)[0]
+    scan_footer = MAIN.rsplit("else if (state.scanSimilarityOwned)", 1)[1]
+    assert "snapshot.checking = progress.checking.value_or(-1)" in publish
+    for surface in (panel, dialog, background, scan_footer):
+        assert ".VisibleProgress()" in surface
+        assert "FormatSimilarityCheckingProgress(" in surface
 
 
 def test_busy_folder_drop_keeps_current_file_and_reports_ignored_count():

@@ -6,28 +6,27 @@
 
 struct TestCase {
     int count;
-    std::uint32_t expectedRgb;
+    std::uint32_t expectedDarkRgb;
+    std::uint32_t expectedLightRgb;
 };
 
 int main() {
     constexpr TestCase cases[] = {
-        {-1, 0}, {0, 0}, {9, 0},
-        {10, 0x8395AA}, {11, 0x8395AA}, {49, 0x8395AA},
-        {50, 0x679AEB}, {51, 0x679AEB}, {99, 0x679AEB},
-        {100, 0x52C2C5}, {101, 0x52C2C5}, {199, 0x52C2C5},
-        {200, 0xAA93E8}, {201, 0xAA93E8}, {999, 0xAA93E8},
-        {1000, 0xEBA56B}, {1001, 0xEBA56B},
-        {std::numeric_limits<int>::max(), 0xEBA56B},
+        {-1, 0, 0}, {0, 0, 0}, {9, 0, 0},
+        {10, 0x8395AA, 0x536981}, {11, 0x8395AA, 0x536981}, {49, 0x8395AA, 0x536981},
+        {50, 0x679AEB, 0x245EAE}, {51, 0x679AEB, 0x245EAE}, {99, 0x679AEB, 0x245EAE},
+        {100, 0x52C2C5, 0x176D72}, {101, 0x52C2C5, 0x176D72}, {199, 0x52C2C5, 0x176D72},
+        {200, 0xAA93E8, 0x6743A9}, {201, 0xAA93E8, 0x6743A9}, {999, 0xAA93E8, 0x6743A9},
+        {1000, 0xEBA56B, 0x9A4E12}, {1001, 0xEBA56B, 0x9A4E12},
+        {std::numeric_limits<int>::max(), 0xEBA56B, 0x9A4E12},
     };
     for (const auto& test : cases) {
-        if (harken::results::AuditionHeatRgb(test.count) != test.expectedRgb) {
-            std::cerr << "Unexpected audition heat color for " << test.count << " plays\n";
+        if (harken::results::AuditionHeatRgb(test.count) != test.expectedDarkRgb) {
+            std::cerr << "Unexpected dark-background audition heat color for " << test.count << " plays\n";
             return 1;
         }
-        const std::uint32_t light = harken::results::AuditionHeatRgb(test.count, true);
-        if (test.expectedRgb == 0 ? light != 0 : light == test.expectedRgb) {
-            std::cerr << "Light-background heat color must differ without changing thresholds for "
-                      << test.count << " plays\n";
+        if (harken::results::AuditionHeatRgb(test.count, true) != test.expectedLightRgb) {
+            std::cerr << "Unexpected light-background audition heat color for " << test.count << " plays\n";
             return 1;
         }
     }
@@ -48,6 +47,6 @@ int main() {
         return 1;
     }
 
-    std::cout << "Audition heat: 18 threshold cases, 4 light-theme samples, "
+    std::cout << "Audition heat: 18 threshold cases in each theme, "
                  "2 column widths and 4 dot radii passed\n";
 }

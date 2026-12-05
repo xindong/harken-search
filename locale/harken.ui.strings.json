@@ -144,12 +144,25 @@
     {"id":"SetUX_TransportPan","type":"ui","zh":"Pan","en":"Pan","ja":"パン"},
     {"id":"SetUX_TransportSoundstage","type":"ui","zh":"声场（含低频单声道）","en":"Soundstage (with BM)","ja":"音場（BM を含む）"},
     {"id":"SetUX_TransportEQ","type":"ui","zh":"EQ","en":"EQ","ja":"EQ"},
-    {"id":"SetUX_SearchThesaurus","type":"ui","zh":"搜索与词库","en":"Search & thesaurus","ja":"検索と辞書"},
+    {"id":"SetUX_SearchThesaurus","type":"ui","zh":"搜索与同义词库","en":"Search & thesaurus","ja":"検索と同義語辞書"},
     {"id":"SetUX_LibraryScanning","type":"ui","zh":"素材库与扫描","en":"Library & scanning","ja":"ライブラリとスキャン"},
     {"id":"SetUX_ControlsShortcuts","type":"ui","zh":"操作与快捷键","en":"Controls & shortcuts","ja":"操作とショートカット"},
     {"id":"SetUX_ProfileExport","type":"ui","zh":"个人与导出","en":"Profile & export","ja":"プロフィールと出力"},
     {"id":"SetUX_BackupRestore","type":"ui","zh":"备份与恢复","en":"Backup & restore","ja":"バックアップと復元"},
     {"id":"SetUX_DiagnosticsLogs","type":"ui","zh":"诊断与日志","en":"Diagnostics & logs","ja":"診断とログ"},
+    {"id":"SetUX_DiagnosticExport","type":"ui","zh":"导出诊断信息","en":"Export Diagnostics","ja":"診断情報を出力"},
+    {"id":"SetUX_DiagnosticExportButton","type":"ui","zh":"导出","en":"Export","ja":"出力"},
+    {"id":"SetUX_DiagnosticExportBusy","type":"ui","zh":"正在导出…","en":"Exporting…","ja":"出力中…"},
+    {"id":"SetUX_DiagnosticExportSaved","type":"ui","zh":"已导出","en":"Exported","ja":"出力しました"},
+    {"id":"SetUX_DiagnosticExportSeparator","type":"ui","zh":"，","en":". ","ja":"。"},
+    {"id":"SetUX_DiagnosticExportLogOff","type":"ui","zh":"缺少诊断日志（未开启）","en":"Missing: diagnostic log (off)","ja":"診断ログなし（オフ）"},
+    {"id":"SetUX_DiagnosticExportLogMissing","type":"ui","zh":"缺少诊断日志（无近期记录）","en":"Missing: diagnostic log (no recent entries)","ja":"診断ログなし（最近の記録なし）"},
+    {"id":"SetUX_DiagnosticExportLogUnreadable","type":"ui","zh":"未能读取诊断日志","en":"Could not read diagnostic log","ja":"診断ログを読み込めません"},
+    {"id":"SetUX_DiagnosticExportStateMissing","type":"ui","zh":"缺少更新状态（未找到）","en":"Missing: update state (not found)","ja":"更新状態なし（未検出）"},
+    {"id":"SetUX_DiagnosticExportStateUnreadable","type":"ui","zh":"未能读取更新状态","en":"Could not read update state","ja":"更新状態を読み込めません"},
+    {"id":"SetUX_DiagnosticExportNoPermission","type":"ui","zh":"无法保存：没有写入权限","en":"Can't save: no write permission","ja":"保存できません：書き込み権限がありません"},
+    {"id":"SetUX_DiagnosticExportFailed","type":"ui","zh":"无法保存压缩包","en":"Could not save the ZIP","ja":"ZIP を保存できません"},
+    {"id":"SetUX_DiagnosticExportReveal","type":"ui","zh":"在文件夹中显示","en":"Show in Folder","ja":"フォルダーで表示"},
     {"id":"SetUX_OutputDevicesChangedChooseADeviceAgain","type":"ui","zh":"输出设备已变化，请重新选择。","en":"Output devices changed. Choose a device again.","ja":"出力デバイスが変更されました。選択し直してください。"},
     {"id":"SetUX_CouldNotSwitchOutputDeviceYourChangesAreKept","type":"ui","zh":"无法切换输出设备，修改已保留。","en":"Could not switch output device. Your changes are kept.","ja":"出力デバイスを切り替えられません。変更は保持されています。"},
     {"id":"SetUX_SaveFailedChangesAreKeptCheckTheSettingsFolderAndRetry","type":"ui","zh":"保存失败，修改仍保留；请检查设置目录是否可写后重试。","en":"Save failed. Changes are kept; check the settings folder and retry.","ja":"保存できません。変更は保持されています。設定フォルダーを確認して再試行してください。"},
@@ -185,7 +198,7 @@
     {"id":"SetUX_ThemeImportWriteFailed","type":"ui","zh":"导入失败：无法保存主题","en":"Import failed: could not save theme","ja":"インポート失敗：テーマを保存できませんでした"},
     {"id":"SetUX_ThemeImportRollbackFailed","type":"ui","zh":"导入失败：部分主题文件未能恢复，请检查设置目录。","en":"Import failed: some theme files could not be restored. Check the settings folder.","ja":"インポート失敗：一部のテーマファイルを復元できませんでした。設定フォルダーを確認してください。"},
     {"id":"SetUX_AfterRestart","type":"ui","zh":"重启后生效","en":"After restart","ja":"再起動後に適用"},
-    {"id":"SetUX_EditThesaurus","type":"ui","zh":"编辑词库…","en":"Edit thesaurus…","ja":"辞書を編集…"},
+    {"id":"SetUX_EditThesaurus","type":"ui","zh":"编辑同义词库…","en":"Edit thesaurus…","ja":"同義語辞書を編集…"},
     {"id":"SetUX_D0Auto","type":"ui","zh":"%d（0 = 自动）","en":"%d (0 = auto)","ja":"%d（0 = 自動）"},
     {"id":"SetUX_DMin","type":"ui","zh":"%d 分钟","en":"%d min","ja":"%d 分"},
     {"id":"SetUX_MaintenanceTools","type":"ui","zh":"打开维护工具…","en":"Maintenance tools…","ja":"メンテナンスツール…"},
@@ -312,15 +325,15 @@
     {
       "id": "NewDB_SetupPending",
       "type": "ui",
-      "zh": "正在准备音效库…",
-      "en": "Preparing your sound library…",
+      "zh": "正在准备素材库…",
+      "en": "Preparing your library…",
       "ja": "音源ライブラリを準備しています…"
     },
     {
       "id": "NewDB_SetupFailed",
       "type": "ui",
-      "zh": "无法准备音效库，请检查位置后重试。",
-      "en": "Could not prepare the sound library. Check the location and try again.",
+      "zh": "无法准备素材库，请检查位置后重试。",
+      "en": "Could not prepare the library. Check the location and try again.",
       "ja": "音源ライブラリを準備できませんでした。保存先を確認して再試行してください。"
     },
     {
@@ -473,9 +486,9 @@
     {
       "id": "Menu_RecentDB",
       "type": "ui",
-      "zh": "最近数据库",
-      "en": "Recent Databases",
-      "ja": "最近使用したデータベース"
+      "zh": "最近素材库",
+      "en": "Recent Libraries",
+      "ja": "最近使用したライブラリ"
     },
     {
       "id": "Menu_DockTo",
@@ -501,16 +514,16 @@
     {
       "id": "File_NewDB",
       "type": "ui",
-      "zh": "新建数据库...",
-      "en": "New Database...",
-      "ja": "データベースを新規作成..."
+      "zh": "新建素材库...",
+      "en": "New Library...",
+      "ja": "ライブラリを新規作成..."
     },
     {
       "id": "File_OpenDB",
       "type": "ui",
-      "zh": "打开数据库...",
-      "en": "Open Database...",
-      "ja": "データベースを開く..."
+      "zh": "打开素材库...",
+      "en": "Open Library...",
+      "ja": "ライブラリを開く..."
     },
     {
       "id": "File_RemoveFromList",
@@ -683,9 +696,9 @@
     {
       "id": "DB_CurrentDB",
       "type": "ui",
-      "zh": "当前数据库:",
-      "en": "Current Database:",
-      "ja": "現在のデータベース:"
+      "zh": "当前素材库:",
+      "en": "Current Library:",
+      "ja": "現在のライブラリ:"
     },
     {
       "id": "DB_ClearRecent",
@@ -907,9 +920,9 @@
     {
       "id": "Dlg_NewDB",
       "type": "ui",
-      "zh": "新建数据库",
-      "en": "New Database",
-      "ja": "データベースを新規作成"
+      "zh": "新建素材库",
+      "en": "New Library",
+      "ja": "ライブラリを新規作成"
     },
     {
       "id": "Dlg_Settings",
@@ -1355,16 +1368,16 @@
     {
       "id": "Set_DBMaintenance",
       "type": "ui",
-      "zh": "数据库维护",
-      "en": "Database Maintenance",
-      "ja": "データベースメンテナンス"
+      "zh": "素材库维护",
+      "en": "Library Maintenance",
+      "ja": "ライブラリメンテナンス"
     },
     {
       "id": "Set_DBLocation",
       "type": "ui",
-      "zh": "数据库位置",
-      "en": "Database Location",
-      "ja": "データベースの場所"
+      "zh": "素材库位置",
+      "en": "Library Location",
+      "ja": "ライブラリの場所"
     },
     {
       "id": "Set_OpenDBFolder",
@@ -1593,9 +1606,9 @@
     {
       "id": "NewDB_Name",
       "type": "ui",
-      "zh": "数据库名称：",
-      "en": "Database Name:",
-      "ja": "データベース名："
+      "zh": "素材库名称：",
+      "en": "Library Name:",
+      "ja": "ライブラリ名："
     },
     {
       "id": "CloseDlg_Minimize",
@@ -2804,16 +2817,16 @@
     {
       "id": "Set_ThesaurusTitle",
       "type": "ui",
-      "zh": "智能联想词库 (JSON 模式)",
+      "zh": "智能联想同义词库 (JSON 模式)",
       "en": "Smart Thesaurus (JSON mode)",
-      "ja": "スマート類義語辞書 (JSON モード)"
+      "ja": "スマート同義語辞書 (JSON モード)"
     },
     {
       "id": "Set_ThesaurusNotReady",
       "type": "ui",
-      "zh": "词库文件尚未创建或无法写入。当前使用内置默认规则。",
+      "zh": "同义词库文件尚未创建或无法写入。当前使用内置默认规则。",
       "en": "Thesaurus file not created or not writable. Using built-in defaults.",
-      "ja": "辞書ファイルが未作成または書き込み不可です。組み込みのデフォルトルールを使用します。"
+      "ja": "同義語辞書ファイルが未作成または書き込み不可です。組み込みのデフォルトルールを使用します。"
     },
     {
       "id": "Set_DiagnosticsEnabled",
@@ -4959,9 +4972,9 @@
     {
       "id": "Set_OpenExeDirHint",
       "type": "beta-hidden",
-      "zh": "打开 exe 所在文件夹，便于放置 dev_mode.txt 或查看词库文件",
+      "zh": "打开 exe 所在文件夹，便于放置 dev_mode.txt 或查看同义词库文件",
       "en": "Open the exe folder to place dev_mode.txt or view thesaurus files",
-      "ja": "exe のあるフォルダーを開き、dev_mode.txt の配置や辞書ファイルの確認に使用します"
+      "ja": "exe のあるフォルダーを開き、dev_mode.txt の配置や同義語辞書ファイルの確認に使用します"
     },
     {
       "id": "Set_SystemDefault",
@@ -5302,9 +5315,9 @@
     {
       "id": "Set_DBMaint2",
       "type": "ui",
-      "zh": "数据库维护",
-      "en": "Database Maintenance",
-      "ja": "データベースメンテナンス"
+      "zh": "素材库维护",
+      "en": "Library Maintenance",
+      "ja": "ライブラリメンテナンス"
     },
     {
       "id": "Set_CleanInvalid2",
@@ -5519,9 +5532,9 @@
     {
       "id": "Set_ThesPath",
       "type": "ui",
-      "zh": "当前词库保存在: %s\\harken_thesaurus.json",
+      "zh": "当前同义词库保存在: %s\\harken_thesaurus.json",
       "en": "Thesaurus saved at: %s\\harken_thesaurus.json",
-      "ja": "現在の辞書の保存先: %s\\harken_thesaurus.json"
+      "ja": "現在の同義語辞書の保存先: %s\\harken_thesaurus.json"
     },
     {
       "id": "Set_ThesNotWritable",
@@ -6219,8 +6232,8 @@
     {
       "id": "Similar_DatabaseError",
       "type": "ui",
-      "zh": "无法访问音效库",
-      "en": "Unable to access the sound library",
+      "zh": "无法访问素材库",
+      "en": "Unable to access the library",
       "ja": "サウンドライブラリにアクセスできません"
     },
     {
@@ -6611,7 +6624,7 @@
     {
       "id": "Browser_AddFolderToLibrary",
       "type": "ui",
-      "zh": "添加文件夹到音效库",
+      "zh": "添加文件夹到素材库",
       "en": "Add Folder to Library",
       "ja": "フォルダーをライブラリに追加"
     },
@@ -7920,16 +7933,16 @@
     {
       "id": "Main_LoadAssetLibrary",
       "type": "ui",
-      "zh": "载入资产库",
-      "en": "Load asset library",
-      "ja": "アセットライブラリを読み込む"
+      "zh": "载入素材库",
+      "en": "Load library",
+      "ja": "ライブラリを読み込む"
     },
     {
       "id": "Main_MissingLibraryReconnectTip",
       "type": "ui",
-      "zh": "Missing/Disconnected 的资产库需要先重新连接。",
-      "en": "A Missing/Disconnected asset library must be reconnected first.",
-      "ja": "Missing/Disconnected のアセットライブラリは先に再接続が必要です。"
+      "zh": "Missing/Disconnected 的素材库需要先重新连接。",
+      "en": "A Missing/Disconnected library must be reconnected first.",
+      "ja": "Missing/Disconnected のライブラリは先に再接続が必要です。"
     },
     {
       "id": "Main_OpenFileLocation",
@@ -7955,9 +7968,9 @@
     {
       "id": "Main_CleanMissingGuard",
       "type": "ui",
-      "zh": "只能对当前已打开且非空的资产库执行，且当前不能有扫描任务。",
-      "en": "Can only run on the current open, non-empty asset library, and no scan may be running.",
-      "ja": "現在の開いている空でないアセットライブラリに対してのみ実行でき、スキャン実行中は対象外です。"
+      "zh": "只能对当前已打开且非空的素材库执行，且当前不能有扫描任务。",
+      "en": "Can only run on the current open, non-empty library, and while no scan is running.",
+      "ja": "現在開いている空でないライブラリに対してのみ実行でき、スキャン実行中は対象外です。"
     },
     {
       "id": "Main_RemoveFromList",
@@ -8786,6 +8799,27 @@
       "ja": "既定は表示のみ、有効にすると変更可能"
     },
     {
+      "id": "Set_ShortcutGroupFixed",
+      "type": "ui",
+      "zh": "固定键位（不可修改）",
+      "en": "Fixed shortcuts (not editable)",
+      "ja": "固定キー（変更できません）"
+    },
+    {
+      "id": "Set_ShortcutFixedBadge",
+      "type": "ui",
+      "zh": "固定",
+      "en": "Fixed",
+      "ja": "固定"
+    },
+    {
+      "id": "ScDesc_ReopenTab",
+      "type": "ui",
+      "zh": "重开已关闭的标签",
+      "en": "Reopen closed tab",
+      "ja": "閉じたタブを開き直す"
+    },
+    {
       "id": "Main_ShortcutRecordHint",
       "type": "ui",
       "zh": "提示: 点击快捷键列进入录制模式，然后按下新的按键组合。按 Esc 取消录制。",
@@ -8882,13 +8916,6 @@
       "zh": "取消重建",
       "en": "Cancel rebuild",
       "ja": "再構築をキャンセル"
-    },
-    {
-      "id": "Main_RecentlyUsedLabel",
-      "type": "ui",
-      "zh": "最近使用:",
-      "en": "Recently used:",
-      "ja": "最近使用："
     },
     {
       "id": "Main_ContinuousShuffleTip",
@@ -9236,9 +9263,9 @@
     {
       "id": "Main_SwitchDbTooltipFmt",
       "type": "ui",
-      "zh": "切换数据库\n当前: %s",
-      "en": "Switch database\nCurrent: %s",
-      "ja": "データベースを切替\n現在: %s"
+      "zh": "切换素材库\n当前: %s",
+      "en": "Switch library\nCurrent: %s",
+      "ja": "ライブラリを切替\n現在: %s"
     },
     {
       "id": "Main_M5OverflowBtn",
@@ -10138,6 +10165,13 @@
       "ja": "作業開始できます。ミニ波形は都度またはバックグラウンドで順次補完します。"
     },
     {
+      "id": "Main_SimIndexCheckingFmt",
+      "type": "ui",
+      "zh": "正在核对相似特征：%d / %d",
+      "en": "Checking similarity features: %d / %d",
+      "ja": "類似特徴を確認中：%d / %d"
+    },
+    {
       "id": "Main_SimIndexBuildingFmt",
       "type": "ui",
       "zh": "正在核对并解析相似特征：%d / %d（已复用 %d，已解析 %d）",
@@ -10168,9 +10202,9 @@
     {
       "id": "Main_DelLibAsk",
       "type": "ui",
-      "zh": "永久删除此资产库？",
-      "en": "Permanently delete this asset library?",
-      "ja": "このアセットライブラリを完全に削除しますか？"
+      "zh": "永久删除此素材库？",
+      "en": "Permanently delete this library?",
+      "ja": "このライブラリを完全に削除しますか？"
     },
     {
       "id": "Main_TargetLabel",
@@ -11309,9 +11343,9 @@
     {
       "id": "Dlg_TitleNewDatabase",
       "type": "ui",
-      "zh": "新建数据库",
-      "en": "New Database",
-      "ja": "新規データベース"
+      "zh": "新建素材库",
+      "en": "New Library",
+      "ja": "新規ライブラリ"
     },
     {
       "id": "Dlg_TitleChooseCover",
@@ -11323,9 +11357,9 @@
     {
       "id": "Dlg_TitleOpenDatabase",
       "type": "ui",
-      "zh": "打开数据库",
-      "en": "Open Database",
-      "ja": "データベースを開く"
+      "zh": "打开素材库",
+      "en": "Open Library",
+      "ja": "ライブラリを開く"
     },
     {
       "id": "Dlg_TitleImportReaperList",
@@ -11925,9 +11959,9 @@
     {
       "id": "Splash_StagePrepLib",
       "type": "ui",
-      "zh": "正在准备交互音库…",
-      "en": "Preparing Interactive Library...",
-      "ja": "インタラクティブライブラリを準備中…"
+      "zh": "正在准备素材库…",
+      "en": "Preparing your library…",
+      "ja": "ライブラリを準備しています…"
     },
     {
       "id": "Splash_StageOpenAudio",
@@ -12121,21 +12155,21 @@
     {
       "id": "Splash_HintEntering",
       "type": "ui",
-      "zh": "即将进入音库",
+      "zh": "即将进入素材库",
       "en": "Entering the library in a moment",
       "ja": "まもなくライブラリに入ります"
     },
     {
       "id": "Splash_BtnEnter",
       "type": "ui",
-      "zh": "进入音库",
+      "zh": "进入素材库",
       "en": "Enter Library",
       "ja": "ライブラリに入る"
     },
     {
       "id": "Splash_TransitionTitle",
       "type": "ui",
-      "zh": "正在进入音库…",
+      "zh": "正在进入素材库…",
       "en": "Entering Library...",
       "ja": "ライブラリに入る…"
     },
@@ -12478,9 +12512,9 @@
     {
       "id": "AssetLib_DeleteConfirm",
       "type": "ui",
-      "zh": "删除资产库确认",
-      "en": "Delete Asset Library?",
-      "ja": "アセットライブラリ削除の確認"
+      "zh": "删除素材库确认",
+      "en": "Delete Library?",
+      "ja": "ライブラリ削除の確認"
     },
     {
       "id": "CoverClip_CopyNoView",
@@ -15333,8 +15367,8 @@
     {"id":"Similar_StatsFailed","type":"ui","zh":"音效数量统计未完成，请重试。","en":"Could not count audio files. Try again.","ja":"音声数を集計できませんでした。再試行してください。"},
     {"id":"Similar_StatsRetry","type":"ui","zh":"重新统计","en":"Retry count","ja":"再集計"},
     {"id":"Similar_StatsWaitingAction","type":"ui","zh":"统计后开始分析","en":"Analyze after count","ja":"集計後に分析"},
-    {"id":"Similar_StatsSwitching","type":"ui","zh":"正在切换音效库…","en":"Switching libraries…","ja":"ライブラリを切り替え中…"},
-    {"id":"Similar_StatsNoDatabase","type":"ui","zh":"请先打开音效库。","en":"Open a library first.","ja":"先にライブラリを開いてください。"},
+    {"id":"Similar_StatsSwitching","type":"ui","zh":"正在切换素材库…","en":"Switching libraries…","ja":"ライブラリを切り替え中…"},
+    {"id":"Similar_StatsNoDatabase","type":"ui","zh":"请先打开素材库。","en":"Open a library first.","ja":"先にライブラリを開いてください。"},
     {"id":"Similar_StatsEmpty","type":"ui","zh":"当前库还没有可分析的音效。","en":"No audio files to analyze in this library.","ja":"このライブラリに分析できる音声はありません。"},
     {"id":"Similar_AnalysisReport","type":"ui","zh":"分析结果","en":"Analysis results","ja":"分析結果"},
     {"id":"Similar_AnalysisSummaryFmt","type":"ui","zh":"完成 %d，沿用 %d，未完成 %d","en":"Analyzed %d, reused %d, incomplete %d","ja":"分析 %d、再利用 %d、未完了 %d"},
@@ -15373,7 +15407,7 @@
     {"id":"ExtAi_AccessNone","type":"ui","zh":"不允许","en":"Not allowed","ja":"不許可"},
     {"id":"ExtAi_AccessRead","type":"ui","zh":"只读","en":"Read-only","ja":"読み取りのみ"},
     {"id":"ExtAi_AccessEdit","type":"ui","zh":"可编辑","en":"Editable","ja":"編集可"},
-    {"id":"ExtAi_CurrentLibrary","type":"ui","zh":"当前数据库","en":"Current library","ja":"現在のデータベース"},
+    {"id":"ExtAi_CurrentLibrary","type":"ui","zh":"当前素材库","en":"Current library","ja":"現在のライブラリ"},
     {"id":"ExtAi_StateOn","type":"ui","zh":"已开启","en":"On","ja":"有効"},
     {"id":"ExtAi_StateOff","type":"ui","zh":"已关闭","en":"Off","ja":"無効"},
     {"id":"ExtAi_ManualConnect","type":"ui","zh":"手动连接","en":"Manual connection","ja":"手動接続"},
@@ -15472,6 +15506,14 @@
     {"id":"Batch_RuleEditSeparator","type":"ui","zh":"分隔符","en":"Separator","ja":"区切り文字"},
     {"id":"Batch_RuleModeSetFixed","type":"ui","zh":"设为固定值","en":"Set fixed value","ja":"固定値に設定"},
     {"id":"Batch_RuleModeAppendBefore","type":"ui","zh":"追加到前面","en":"Append before","ja":"前に追加"},
-    {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"}
+    {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"},
+    {
+      "id": "Main_MainAreaSelectHintMac",
+      "type": "ui",
+      "zh": "主波形区: 拖拽框选 | 单击跳播\n右键: 设出点\n有中键的鼠标也可用中键设入点",
+      "en": "Main area: drag to select | click to seek\nRight-click: set OUT\nMiddle-click to set IN if your mouse has one",
+      "ja": "メイン領域: ドラッグで範囲選択 | クリックでシーク\n右クリック: OUT 設定\nマウスに中ボタンがある場合は中クリックで IN 設定"
+    },
+    {"id":"Batch_EditScopeFmt","type":"ui","zh":"本次只修改「%s」列。","en":"This edit changes only the %s column.","ja":"今回変更するのは「%s」列のみです。"}
   ]
 }

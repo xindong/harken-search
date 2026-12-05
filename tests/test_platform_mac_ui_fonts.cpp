@@ -42,6 +42,20 @@ int main() {
                     "reading and list keep independent sizes");
     passed &= Check(HasGlyph(chrome, 'A') && HasGlyph(reading, 0x98CE) &&
                     HasGlyph(list, 0x58F0), "Latin and simplified Chinese glyphs exist");
+    constexpr unsigned japaneseSurnameGlyph = 0x20BB7;
+    constexpr auto filenameGlyph = static_cast<ImWchar>(japaneseSurnameGlyph);
+    passed &= Check(filenameGlyph == japaneseSurnameGlyph &&
+                    HasGlyph(chrome, filenameGlyph) && HasGlyph(reading, filenameGlyph) &&
+                    HasGlyph(list, filenameGlyph) && HasGlyph(GetUIListEmphasis(), filenameGlyph),
+                    "supplementary CJK filename glyph does not fall back to a replacement");
+    passed &= Check(HasGlyph(list, 0x3042) && HasGlyph(list, 0x30AB) &&
+                    HasGlyph(list, 'A') && HasGlyph(list, '9'),
+                    "the list retains hiragana, katakana, Latin and digit glyphs");
+    constexpr unsigned japaneseVerbGlyph = 0x20B9F;
+    constexpr auto supplementaryVerb = static_cast<ImWchar>(japaneseVerbGlyph);
+    passed &= Check(supplementaryVerb == japaneseVerbGlyph &&
+                    HasGlyph(list, supplementaryVerb) && HasGlyph(GetUIListEmphasis(), supplementaryVerb),
+                    "U+20B9F is available in regular and selected rows");
     passed &= Check(GetUIFontEmphasis() != chrome && GetUIFontMono() != chrome &&
                     HasGlyph(GetUIListEmphasis(), 0x58F0) && HasGlyph(GetUIListMono(), '9') &&
                     GetUIWaveformTimecodeFont() && GetUIWaveformTimecodeFont() != GetUIFontMono() &&
@@ -79,6 +93,12 @@ int main() {
     passed &= Check(GetUIFontRegular() == io.FontDefault && GetMenuFontSizePx() == 16.0f &&
                     GetUIListFont() && GetUIListFont()->LegacySize == kDefaultListFontPx,
                     "atlas rebuild restores default size and role bindings");
+    ImGui::NewFrame();
+    passed &= Check(HasGlyph(GetUIFontRegular(), 0x98CE) && HasGlyph(GetMenuUIFont(), 0x3042) &&
+                    HasGlyph(GetUIListFont(), filenameGlyph) && HasGlyph(GetUIListEmphasis(), supplementaryVerb) &&
+                    HasGlyph(GetUIListFont(), 'A') && HasGlyph(GetUIListFont(), '9'),
+                    "atlas rebuild preserves Chinese, Japanese, Latin and digit glyphs");
+    ImGui::EndFrame();
     ImGui::DestroyContext();
     return passed ? 0 : 1;
 }
