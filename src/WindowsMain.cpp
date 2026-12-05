@@ -7877,6 +7877,12 @@ static void PollQaCommandFile(AppState& state) {
         s_magicEqQaCollectUntilMs.store(Platform::MonotonicMilliseconds() + 10000, std::memory_order_release);
         if (!isolated || state.dbSwitchInProgress || !s_mainUiReady.load()) {
             result = R"({"ok":false,"error":"isolated_ready_library_required"})";
+        } else if (action == "drop_failure_details") {
+            // Simulates an unreadable per-file record list; failure counters stay intact.
+            std::lock_guard<std::mutex> lk(state.scanErrorMutex);
+            state.scanErrorMessages_.clear();
+            state.scanErrorMessageCounts_.clear();
+            result = R"({"ok":true})";
         } else if (action == "cleanup") {
             extern bool StartGlobalMissingRecordsCleanupForQa(AppState&);
             const bool idle = !state.isScanning.load() && !state.scanCompletionPending.load() &&

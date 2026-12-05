@@ -153,6 +153,13 @@ def test_failure_details_have_a_separate_window():
     assert "state.getScanErrorSnapshot()" in SCAN
 
 
+def test_failure_details_explain_when_no_records_can_be_read():
+    details = SCAN.split('BeginTransientScrollbarPopupModal("##ScanFailureDetails"', 1)[1]
+    assert "scanErrorSnapshot.empty()" in details
+    assert "L(ScanUi_FailureDetailsUnavailable)" in details
+    assert "L(ScanUi_ReturnResult)" in details
+
+
 def test_paused_rescan_keeps_every_selected_folder():
     assert "state.lastScannedFolders = foldersToScan" in SCAN
     assert "resume ? state.lastScannedFolders" in SCAN

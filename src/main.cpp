@@ -35874,6 +35874,7 @@ void RenderUI(AppState& state) {
                 const char* reasons[] = {L(ScanUi_FailedPath), L(ScanUi_FailedRead), L(ScanUi_FailedEmpty), L(ScanUi_FailedSave), L(ScanUi_FailedOther)};
                 const float detailsHeight = std::min(300.f, scanDialogMaxHeight - 160.f);
                 BeginTransientScrollbarChild("ScanErrorDetails", ImVec2(0, detailsHeight), false);
+                if (scanErrorSnapshot.empty()) ImGui::TextWrapped("%s", L(ScanUi_FailureDetailsUnavailable));
                 for (size_t i = 0; i < scanErrorSnapshot.size(); ++i) {
                     ImGui::PushID(int(i));
                     const auto& error = scanErrorSnapshot[i];
