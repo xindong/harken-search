@@ -3,15 +3,18 @@
 #include "AppState.h"
 #include "DiagnosticsLogger.h"
 #include "PlaylistDisplayedFileCountPolicy.h"
+#include "imgui_internal.h"
 #include "PlaylistQuickBarMotion.h"
 #include "SidebarActivityBar.h"
 #include "TransientScrollbarHost.h"
 #include "Theme.h"
 
 #include "imgui.h"
+#include "HarkenSearchMetrics.h"
 #include "HarkenSearchWidgets.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cstdio>
 #include <unordered_set>
 
@@ -117,6 +120,51 @@ void PrunePlaylistQuickBarAnimItems(const std::vector<Playlist>& playlists) {
     for (size_t i = 0; i < state.items.size(); ++i) {
         state.indexById[state.items[i].playlistId] = i;
     }
+}
+
+static float PlacePlaylistActionDialog(const char* dialogId, const char* confirmLabel, float baselineWidth) {
+    ReadingTextScope reading;
+    const auto& style = ImGui::GetStyle();
+    const auto* viewport = ImGui::GetMainViewport();
+    const float margin = std::max(aura::ui::metrics::kGap12, std::max(style.DisplaySafeAreaPadding.x, style.DisplaySafeAreaPadding.y));
+    const float workWidth = viewport->WorkSize.x - margin * 2.0f;
+    const float maxDialogHeight = std::max(style.WindowMinSize.y, viewport->WorkSize.y - margin * 2.0f);
+    if (!ImGui::IsPopupOpen(dialogId)) return maxDialogHeight;
+    const float required = aura::ui::FittedActionButtonSize(confirmLabel).x +
+        aura::ui::metrics::kGap24 * 2.0f + style.ScrollbarSize;
+    const float width = std::min(std::max(baselineWidth, required), std::max(style.WindowMinSize.x, workWidth));
+    ImGui::SetNextWindowViewport(viewport->ID);
+    const ImGuiWindow* previous = ImGui::FindWindowByName(dialogId);
+    if (previous && previous->WasActive) {
+        const ImVec2 minPos(viewport->WorkPos.x + margin, viewport->WorkPos.y + margin);
+        const float right = std::max(minPos.x, minPos.x + workWidth - width);
+        const float bottom = std::max(minPos.y, viewport->WorkPos.y + viewport->WorkSize.y - margin -
+            std::min(previous->Size.y, maxDialogHeight));
+        const ImVec2 position(std::clamp(previous->Pos.x, minPos.x, right),
+                              std::clamp(previous->Pos.y, minPos.y, bottom));
+        if (position.x != previous->Pos.x || position.y != previous->Pos.y)
+            ImGui::SetNextWindowPos(position, ImGuiCond_Always);
+    } else {
+        const ImVec2 center(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                            viewport->WorkPos.y + viewport->WorkSize.y * 0.5f);
+        ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    }
+    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, maxDialogHeight));
+    return maxDialogHeight;
+}
+
+static bool BeginPlaylistActionDetails(float maxDialogHeight, float footerHeight) {
+    const auto& style = ImGui::GetStyle();
+    const float headerHeight = ImGui::GetCursorScreenPos().y - ImGui::GetWindowPos().y;
+    const float detailsHeight = std::max(ImGui::GetTextLineHeight(), maxDialogHeight - headerHeight - footerHeight -
+        style.ItemSpacing.y - style.WindowPadding.y);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, detailsHeight));
+    return ImGui::BeginChild("##PlaylistDeleteDetails", ImVec2(-FLT_MIN, 0.0f),
+        ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize | ImGuiChildFlags_NavFlattened);
+}
+
+static float PlaylistActionFooterHeight(const ImVec2& first, const ImVec2& second, bool actionsFit) {
+    return actionsFit ? std::max(first.y, second.y) : first.y + ImGui::GetStyle().ItemSpacing.y + second.y;
 }
 
 void RenderPlaylistQuickBar(AppState& state, float height) {
@@ -810,11 +858,14 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
 // F-017 v2: Playlist folder action modals
 
     // Dialog A: New playlist in folder
+    const std::string newSubDialogId = std::string(L(Dlg_NewPlaylist)) + "##plnewsub";
     if (state.pendingNewSubDialog) {
-        ImGui::OpenPopup((std::string(L(Dlg_NewPlaylist)) + "##plnewsub").c_str());
+        ImGui::OpenPopup(newSubDialogId.c_str());
         state.pendingNewSubDialog = false;
     }
-    if (aura::ui::BeginAlertDialog((std::string(L(Dlg_NewPlaylist)) + "##plnewsub").c_str(), L(Dlg_NewPlaylist), ImGuiWindowFlags_AlwaysAutoResize)) {
+    const float maxNewSubHeight = PlacePlaylistActionDialog(newSubDialogId.c_str(), L(PLQ_NewSubConfirmBtn), 500.0f);
+    if (aura::ui::BeginAlertDialog(newSubDialogId.c_str(), L(Dlg_NewPlaylist),
+            ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         { ReadingTextScope _readingPopup;  // dialog body is a reading surface
         int64_t pid = state.pendingNewSubParentId;
         const Playlist* parent = nullptr;
@@ -842,12 +893,18 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
                     if (idx > 999) { state.pendingNewSubName[0] = ' '; break; }
                 }
             }
-            ImGui::Text(L(PLQ_NewPlaylistUnderFmt), parent->name.c_str());
-            ImGui::InputText(L(PLQ_NewSubNameField), state.pendingNewSubName, sizeof(state.pendingNewSubName));
-
+            const ImVec2 confirmSize = aura::ui::FittedActionButtonSize(L(PLQ_NewSubConfirmBtn));
+            const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(PLQ_NewSubCancelBtn));
+            const bool actionsFit = confirmSize.x + ImGui::GetStyle().ItemSpacing.x + cancelSize.x <=
+                ImGui::GetContentRegionAvail().x;
+            if (BeginPlaylistActionDetails(maxNewSubHeight, PlaylistActionFooterHeight(confirmSize, cancelSize, actionsFit))) {
+                ImGui::TextWrapped(L(PLQ_NewPlaylistUnderFmt), parent->name.c_str());
+                ImGui::InputText(L(PLQ_NewSubNameField), state.pendingNewSubName, sizeof(state.pendingNewSubName));
+            }
+            ImGui::EndChild();
             bool canSubmit = (state.pendingNewSubName[0] != '\0');
             if (!canSubmit) ImGui::BeginDisabled();
-            if (aura::ui::ActionButton(L(PLQ_NewSubConfirmBtn), ImVec2(0, 0), aura::ui::ButtonVariant::PrimarySearch)) {
+            if (aura::ui::ActionButton(L(PLQ_NewSubConfirmBtn), confirmSize, aura::ui::ButtonVariant::PrimarySearch)) {
                 if (parent->is_folder) {
                     state.database.createSubPlaylist(pid, state.pendingNewSubName, "");
                 } else {
@@ -871,27 +928,35 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
                 ImGui::CloseCurrentPopup();
             }
             if (!canSubmit) ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(PLQ_NewSubCancelBtn), ImVec2(0, 0), aura::ui::ButtonVariant::Quiet)) ImGui::CloseCurrentPopup();
+            if (actionsFit) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(PLQ_NewSubCancelBtn), cancelSize, aura::ui::ButtonVariant::Quiet)) ImGui::CloseCurrentPopup();
         }
         }
         aura::ui::EndAlertDialog();
     }
 
     // Dialog B: Promote orphan with files (two-stage from Dialog A)
+    const std::string promoteDialogId = std::string(L(PLQ_PromoteTitle)) + "##plpromote";
     if (state.pendingPromoteOrphanDialog) {
-        ImGui::OpenPopup((std::string(L(PLQ_PromoteTitle)) + "##plpromote").c_str());
+        ImGui::OpenPopup(promoteDialogId.c_str());
         state.pendingPromoteOrphanDialog = false;
     }
-    if (aura::ui::BeginAlertDialog((std::string(L(PLQ_PromoteTitle)) + "##plpromote").c_str(), L(PLQ_PromoteTitle), ImGuiWindowFlags_AlwaysAutoResize)) {
+    const float maxPromoteHeight = PlacePlaylistActionDialog(promoteDialogId.c_str(), L(PLQ_PromoteConfirmBtn), 500.0f);
+    if (aura::ui::BeginAlertDialog(promoteDialogId.c_str(), L(PLQ_PromoteTitle),
+            ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         { ReadingTextScope _readingPopup;  // dialog body is a reading surface
-        int64_t fileCount = state.database.getPlaylistFileCount(state.pendingPromoteOrphanId);
-        ImGui::TextWrapped(L(PLQ_PromoteHint),
-                          (long long)fileCount);
-        ImGui::InputText(L(PLQ_PromoteOrigNameField),
-                         state.pendingPromoteDefaultChildName,
-                         sizeof(state.pendingPromoteDefaultChildName));
-        if (aura::ui::ActionButton(L(PLQ_PromoteConfirmBtn), ImVec2(0, 0), aura::ui::ButtonVariant::PrimarySearch)) {
+        const ImVec2 confirmSize = aura::ui::FittedActionButtonSize(L(PLQ_PromoteConfirmBtn));
+        const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(PLQ_PromoteCancelBtn));
+        const bool actionsFit = confirmSize.x + ImGui::GetStyle().ItemSpacing.x + cancelSize.x <=
+            ImGui::GetContentRegionAvail().x;
+        if (BeginPlaylistActionDetails(maxPromoteHeight, PlaylistActionFooterHeight(confirmSize, cancelSize, actionsFit))) {
+            const int64_t fileCount = state.database.getPlaylistFileCount(state.pendingPromoteOrphanId);
+            ImGui::TextWrapped(L(PLQ_PromoteHint), (long long)fileCount);
+            ImGui::InputText(L(PLQ_PromoteOrigNameField),
+                             state.pendingPromoteDefaultChildName, sizeof(state.pendingPromoteDefaultChildName));
+        }
+        ImGui::EndChild();
+        if (aura::ui::ActionButton(L(PLQ_PromoteConfirmBtn), confirmSize, aura::ui::ButtonVariant::PrimarySearch)) {
             int64_t defaultChild = state.database.promoteOrphanToFolderWithDefaultChild(
                 state.pendingPromoteOrphanId, state.pendingPromoteDefaultChildName);
             if (defaultChild > 0) {
@@ -901,8 +966,8 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
             state.playlists = state.database.getAllPlaylists();
             ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-        if (aura::ui::ActionButton(L(PLQ_PromoteCancelBtn), ImVec2(0, 0), aura::ui::ButtonVariant::Quiet)) ImGui::CloseCurrentPopup();
+        if (actionsFit) ImGui::SameLine();
+        if (aura::ui::ActionButton(L(PLQ_PromoteCancelBtn), cancelSize, aura::ui::ButtonVariant::Quiet)) ImGui::CloseCurrentPopup();
         }
         aura::ui::EndAlertDialog();
     }
@@ -946,17 +1011,16 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
     // Triggered from:
     //   - Bottom quick-bar folder chip context menu (folder cascade case)
     //   - Left sidebar playlist row context menu "删除列表" (any kind)
+    const std::string deleteDialogId = std::string(L(PLQ_DeleteTitle)) + "##pldelfolder";
     if (state.pendingDeleteFolderConfirm) {
-        ImGui::OpenPopup((std::string(L(PLQ_DeleteTitle)) + "##pldelfolder").c_str());
+        ImGui::OpenPopup(deleteDialogId.c_str());
         state.pendingDeleteFolderConfirm = false;
     }
     {
-        // Fixed comfortable width; height auto-fits content. Centred over viewport.
-        const ImVec2 viewportCenter = ImGui::GetMainViewport()->GetCenter();
-        ImGui::SetNextWindowPos(viewportCenter, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(440.0f, 0.0f), ImGuiCond_Appearing);
-        if (aura::ui::BeginAlertDialog((std::string(L(PLQ_DeleteTitle)) + "##pldelfolder").c_str(), L(PLQ_DeleteTitle),
-                                    ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        const float maxHeight = PlacePlaylistActionDialog(deleteDialogId.c_str(), L(PLQ_DelFolderConfirmBtn), 440.0f);
+        if (aura::ui::BeginAlertDialog(deleteDialogId.c_str(), L(PLQ_DeleteTitle),
+                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
+                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
             { ReadingTextScope _readingPopup;  // dialog body is a reading surface
             EscClosePopup();
             int64_t fid = state.pendingDeleteFolderId;
@@ -967,10 +1031,17 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
             if (!target) {
                 ImGui::CloseCurrentPopup();
             } else {
+                const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(PLQ_DelFolderCancelBtn), ImVec2(110, 0));
+                const ImVec2 confirmSize = aura::ui::FittedActionButtonSize(L(PLQ_DelFolderConfirmBtn), ImVec2(110, 0));
+                const float gap = 8.0f;
+                const float rowW = cancelSize.x + gap + confirmSize.x;
+                const float availableW = ImGui::GetContentRegionAvail().x;
+                const bool actionsFit = rowW <= availableW;
+                if (BeginPlaylistActionDetails(maxHeight, PlaylistActionFooterHeight(cancelSize, confirmSize, actionsFit))) {
                 // Warning header — accent-orange exclamation + headline.
                 const ImVec4 warnCol(0.96f, 0.62f, 0.22f, 1.0f);
                 ImGui::PushStyleColor(ImGuiCol_Text, warnCol);
-                ImGui::TextUnformatted(L(PLQ_CannotUndoWarn));
+                ImGui::TextWrapped("%s", L(PLQ_CannotUndoWarn));
                 ImGui::PopStyleColor();
                 ImGui::Spacing();
                 ImGui::Spacing();
@@ -985,36 +1056,39 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
                     ImGui::Indent(12.0f);
                     for (const auto& k : kids) {
                         const std::string label = k.name.empty() ? std::string(L(PLQ_Unnamed)) : k.name;
-                        ImGui::BulletText(L(PLQ_DelFolderListItemFmt),
-                                          label.c_str(), (long long)k.fileCount);
+                        ImGui::Bullet();
+                        ImGui::TextWrapped(L(PLQ_DelFolderListItemFmt), label.c_str(), (long long)k.fileCount);
                     }
                     ImGui::Unindent(12.0f);
                 } else {
                     ImGui::TextWrapped(L(PLQ_DelPlaylistConfirmFmt),
                                        target->name.c_str());
                     ImGui::Spacing();
+                    ImGui::PushTextWrapPos(0.0f);
                     ImGui::TextDisabled(L(PLQ_ContainsFilesFmt), (long long)target->fileCount);
+                    ImGui::PopTextWrapPos();
                 }
 
                 ImGui::Spacing();
-                ImGui::TextDisabled(L(PLQ_DeleteScopeNote));
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextDisabled("%s", L(PLQ_DeleteScopeNote));
+                ImGui::PopTextWrapPos();
                 ImGui::Spacing();
                 ImGui::Spacing();
                 ImGui::Spacing();
-
-                // Right-aligned button row: [取消] [确认删除] (destructive on right, red).
-                const float btnW = 110.0f;
-                const float gap = 8.0f;
-                const float rowW = btnW * 2 + gap;
-                ImGui::SetCursorPosX(ImGui::GetWindowWidth() - rowW - 16.0f);
-                if (aura::ui::ActionButton(L(PLQ_DelFolderCancelBtn), ImVec2(btnW, 0), aura::ui::ButtonVariant::Quiet)) {
+                }
+                ImGui::EndChild();
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
+                    std::max(0.0f, availableW - (actionsFit ? rowW : cancelSize.x)));
+                if (aura::ui::ActionButton(L(PLQ_DelFolderCancelBtn), cancelSize, aura::ui::ButtonVariant::Quiet)) {
                     ImGui::CloseCurrentPopup();
                 }
-                ImGui::SameLine(0.0f, gap);
+                if (actionsFit) ImGui::SameLine(0.0f, gap);
+                else ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, availableW - confirmSize.x));
                 ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.62f, 0.18f, 0.14f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.78f, 0.24f, 0.18f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.50f, 0.13f, 0.11f, 1.0f));
-                if (aura::ui::ActionButton(L(PLQ_DelFolderConfirmBtn), ImVec2(btnW, 0), aura::ui::ButtonVariant::Danger)) {
+                if (aura::ui::ActionButton(L(PLQ_DelFolderConfirmBtn), confirmSize, aura::ui::ButtonVariant::Danger)) {
                     state.pendingDeleteFolderSecondConfirm = true;
                     ImGui::CloseCurrentPopup();
                 }
@@ -1025,13 +1099,16 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
         }
     }
 
-    // Dialog E: Bulk add confirmation (封面拖拽文件数 > 500 时弹出)
+    const std::string deleteAgainId = std::string(L(PLQ_DeleteAgain)) + "##pldelete_second";
     if (state.pendingDeleteFolderSecondConfirm) {
-        ImGui::OpenPopup((std::string(L(PLQ_DeleteAgain)) + "##pldelete_second").c_str());
+        ImGui::OpenPopup(deleteAgainId.c_str());
         state.pendingDeleteFolderSecondConfirm = false;
     }
-    if (aura::ui::BeginAlertDialog((std::string(L(PLQ_DeleteAgain)) + "##pldelete_second").c_str(), L(PLQ_DeleteAgain),
-                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+    const float maxSecondHeight = PlacePlaylistActionDialog(deleteAgainId.c_str(), L(PLQ_Del2ndConfirmBtn),
+        110.0f + 150.0f + aura::ui::metrics::kGap12 + aura::ui::metrics::kGap24 * 2.0f);
+    if (aura::ui::BeginAlertDialog(deleteAgainId.c_str(), L(PLQ_DeleteAgain),
+                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         { ReadingTextScope _readingPopup;  // dialog body is a reading surface
         EscClosePopup();
         int64_t fid = state.pendingDeleteFolderId;
@@ -1042,20 +1119,27 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
         if (!target) {
             ImGui::CloseCurrentPopup();
         } else {
-            ImGui::TextWrapped(target->is_folder
-                ? L(PLQ_DeleteFolderWarn)
-                : L(PLQ_DeleteListWarn));
-            ImGui::Spacing();
-            ImGui::Text("%s", target->name.c_str());
-            ImGui::Spacing();
-            if (aura::ui::ActionButton(L(PLQ_Del2ndCancelBtn), ImVec2(110, 0), aura::ui::ButtonVariant::Quiet)) {
+            const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(PLQ_Del2ndCancelBtn), ImVec2(110, 0));
+            const ImVec2 confirmSize = aura::ui::FittedActionButtonSize(L(PLQ_Del2ndConfirmBtn), ImVec2(150, 0));
+            const bool actionsFit = cancelSize.x + ImGui::GetStyle().ItemSpacing.x + confirmSize.x <=
+                ImGui::GetContentRegionAvail().x;
+            if (BeginPlaylistActionDetails(maxSecondHeight, PlaylistActionFooterHeight(cancelSize, confirmSize, actionsFit))) {
+                ImGui::TextWrapped(target->is_folder
+                    ? L(PLQ_DeleteFolderWarn)
+                    : L(PLQ_DeleteListWarn));
+                ImGui::Spacing();
+                ImGui::TextWrapped("%s", target->name.c_str());
+                ImGui::Spacing();
+            }
+            ImGui::EndChild();
+            if (aura::ui::ActionButton(L(PLQ_Del2ndCancelBtn), cancelSize, aura::ui::ButtonVariant::Quiet)) {
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
+            if (actionsFit) ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.62f, 0.18f, 0.14f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.78f, 0.24f, 0.18f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.50f, 0.13f, 0.11f, 1.0f));
-            if (aura::ui::ActionButton(L(PLQ_Del2ndConfirmBtn), ImVec2(150, 0), aura::ui::ButtonVariant::Danger)) {
+            if (aura::ui::ActionButton(L(PLQ_Del2ndConfirmBtn), confirmSize, aura::ui::ButtonVariant::Danger)) {
                 state.database.deletePlaylist(fid);
                 state.playlists = state.database.getAllPlaylists();
                 if (state.selectedPlaylistId == fid) {

@@ -1342,11 +1342,25 @@ if(WIN32)
         ${RESOURCE_FILES}
     )
 elseif(APPLE)
+    set(HARKEN_MAC_RELEASE_NOTES "${CMAKE_CURRENT_BINARY_DIR}/aris_release_notes.json")
+    configure_file(installer/harken_release_history.json "${HARKEN_MAC_RELEASE_NOTES}" COPYONLY)
+    set_source_files_properties("${HARKEN_MAC_RELEASE_NOTES}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     add_executable(HarkenSearch MACOSX_BUNDLE
         ${APP_SOURCES}
         ${IMGUI_SOURCES}
         ${SQLITE_SOURCES}
+        "${HARKEN_MAC_RELEASE_NOTES}"
     )
+    set_target_properties(HarkenSearch PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.harken.search")
+    add_test(NAME MacBundledUpdateNoticeContent COMMAND TestUpdateNoticeContent
+        "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Resources/aris_release_notes.json"
+        "${PROJECT_VERSION}")
+    add_test(NAME MacBundleIdentifier
+        COMMAND /usr/bin/plutil -extract CFBundleIdentifier raw -expect string -o -
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
+    set_tests_properties(MacBundleIdentifier PROPERTIES
+        PASS_REGULAR_EXPRESSION "^com[.]harken[.]search[ \r\n]*$")
 else()
     add_executable(HarkenSearch
         ${APP_SOURCES}
@@ -1780,6 +1794,17 @@ if(WIN32)
     )
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
+    target_compile_definitions(HarkenSearch PRIVATE IMGUI_USE_WCHAR32)
+    add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
+        tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
+        src/platform/system_macos.mm
+        src/platform/text_encoding_std.cpp
+    )
+    target_include_directories(TestPlatformMacPinnedTaskbarIconRefresh PRIVATE src)
+    target_compile_features(TestPlatformMacPinnedTaskbarIconRefresh PRIVATE cxx_std_17)
+    target_link_libraries(TestPlatformMacPinnedTaskbarIconRefresh PRIVATE "-framework Cocoa" "-framework IOKit")
+    add_test(NAME TestPlatformMacPinnedTaskbarIconRefresh COMMAND TestPlatformMacPinnedTaskbarIconRefresh)
+    aura_set_test_labels(TestPlatformMacPinnedTaskbarIconRefresh core)
     add_executable(TestPlatformMacWindowCoordinates EXCLUDE_FROM_ALL
         tests/test_platform_mac_window_coordinates.mm
         src/platform/shim_window_macos.mm
@@ -1798,6 +1823,7 @@ elseif(APPLE)
     )
     target_include_directories(TestPlatformMacUiFonts PRIVATE src ${IMGUI_DIR})
     target_compile_features(TestPlatformMacUiFonts PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacUiFonts PRIVATE IMGUI_USE_WCHAR32)
     target_link_libraries(TestPlatformMacUiFonts PRIVATE "-framework Foundation")
     add_test(NAME TestPlatformMacUiFonts COMMAND TestPlatformMacUiFonts)
     set_tests_properties(TestPlatformMacUiFonts PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -2500,6 +2526,29 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     aura_set_test_labels(TestMacosHostThemeContract core)
+    if(APPLE)
+        add_test(
+            NAME TestMacosBatchEditContract
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_batch_metadata_rule_edit_contract.py"
+        )
+        aura_set_test_labels(TestMacosBatchEditContract core)
+    endif()
+    add_test(
+        NAME TestMacosHostLibraryWatcherContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_library_watcher_contract -v
+    )
+    set_tests_properties(TestMacosHostLibraryWatcherContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostLibraryWatcherContract core)
+    add_test(
+        NAME TestMacosHostDatabaseSwitchContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_database_switch_contract -v
+    )
+    set_tests_properties(TestMacosHostDatabaseSwitchContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostDatabaseSwitchContract core)
     add_test(
         NAME TestHarkenSearchDeliverableNamesScan
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_harken_search_deliverable_names_scan -v
@@ -3168,6 +3217,19 @@ if(MSVC)
     target_compile_options(TestWavPackDecode PRIVATE /W3 /utf-8)
 endif()
 add_test(NAME WavPackDecode COMMAND TestWavPackDecode)
+
+if(APPLE)
+    target_sources(TestWavPackDecode PRIVATE src/platform/file_watcher.cpp)
+    target_link_libraries(TestWavPackDecode PRIVATE Threads::Threads "-framework CoreServices")
+
+    add_executable(TestMacLibraryWatcher EXCLUDE_FROM_ALL
+        tests/test_mac_library_watcher.cpp
+        src/platform/file_watcher.cpp)
+    target_include_directories(TestMacLibraryWatcher PRIVATE src)
+    target_link_libraries(TestMacLibraryWatcher PRIVATE Threads::Threads "-framework CoreServices")
+    add_test(NAME MacLibraryWatcher COMMAND TestMacLibraryWatcher)
+    set_tests_properties(MacLibraryWatcher PROPERTIES TIMEOUT 25)
+endif()
 
 add_executable(TestMp3Id3Reader EXCLUDE_FROM_ALL
     tests/test_mp3_id3_reader.cpp

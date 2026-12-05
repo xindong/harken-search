@@ -15895,6 +15895,11 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         !m_scanRollbackSessionActive &&
         cancelFlag != nullptr &&
         prepareScanRollbackJournal();
+    const bool useFastScanMode = sessionOwnedByThisCall && m_isPrimaryConnection
+#ifdef __APPLE__
+        && cancelFlag != &m_watcherRescanCancel
+#endif
+        ;
 
     struct FastScanModeGuard {
         Database* owner = nullptr;
@@ -15909,7 +15914,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 owner->exitFastScanMode();
             }
         }
-    } fastScanModeGuard(this, sessionOwnedByThisCall && m_isPrimaryConnection);
+    } fastScanModeGuard(this, useFastScanMode);
 
     // Define cancellation check early
     auto isCancelled = [&]() -> bool {
@@ -19203,7 +19208,13 @@ FolderSubtreeRemovalResult Database::removeFolderSubtreeFromDbImpl(const std::st
         m_lastError = "removeFolderSubtreeFromDb: prepare candidate table failed: " + m_lastError;
         return failure();
     }
-    if (!executeSQL("BEGIN IMMEDIATE TRANSACTION")) return failure();
+    DIAG_ACTION("Database", "FolderRemovalWrite begin");
+    if (!executeSQL("BEGIN IMMEDIATE TRANSACTION")) {
+        DIAG_ACTION_FMT("Database", "FolderRemovalWrite rejected rc=%d error=%s",
+                        sqlite3_extended_errcode(m_db), m_lastError.c_str());
+        return failure();
+    }
+    DIAG_ACTION("Database", "FolderRemovalWrite acquired");
     auto rollbackWithError = [this, &failure](const char* message = nullptr) {
         auto result = failure(message);
         if (!sqlite3_get_autocommit(m_db) && !rollbackTransaction()) {

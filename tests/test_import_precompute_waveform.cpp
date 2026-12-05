@@ -1057,6 +1057,9 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
           "BDD: Folder removal refreshes cover/facet caches after deleted rows");
     check(finalizerBody.find("RefreshSearchResults(state, true)") != std::string::npos,
           "BDD: Folder removal refreshes the visible result list after deleted rows");
+    check(finalizerBody.find("ScheduleDatabasePackageCompactAfterFolderRemoval") == std::string::npos &&
+          finalizerBody.find("compactCachePackage") == std::string::npos,
+          "BDD: Finishing folder removal does not start full database compaction");
 
     const std::string databaseSource = readFirstExistingTextFile({
         "src/Database.cpp",

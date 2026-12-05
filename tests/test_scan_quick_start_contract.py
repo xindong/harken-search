@@ -57,7 +57,8 @@ class ScanQuickStartContract(unittest.TestCase):
         self.assertNotIn("state.scanDialogAutoStart = false;", MAIN[start:end])
 
     def test_manual_and_drag_flows_remain_confirmed(self):
-        self.assertIn("aura::ui::ActionButton(selected ? L(Scan_StartScan) : L(Scan_SelectAndScan)", SCAN)
+        self.assertIn("const char* primaryLabel = selected ? L(Scan_StartScan) : L(Scan_SelectAndScan);", SCAN)
+        self.assertIn("aura::ui::ActionButton(primaryLabel,", SCAN)
         self.assertIn("startScanForFolders(state.pendingScanFolders, false)", MAIN)
         self.assertIn("aura::ui::ActionButton(L(Cancel)", MAIN)
         self.assertIn("state.pendingScanFolders.clear();", MAIN)

@@ -9,6 +9,7 @@
 #include "AppState.h"
 #include "Database.h"
 #include "imgui.h"
+#include "HarkenSearchMetrics.h"
 #include "HarkenSearchWidgets.h"
 
 #include "UCSCategory.h"
@@ -35,6 +36,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
+#include <cfloat>
 #include <cstring>
 #include <cstdio>
 #include <ctime>
@@ -195,78 +197,71 @@ void InitializeModules() {
 
 // 工具菜单
 
-void RenderToolsMenu(AppState& state) {
-    if (ImGui::BeginMenu(L(Menu_Tools))) {
-        // 工具菜单和其他下拉菜单共用菜单栏外壳；这里只接管菜单项颜色、行距和弹层阴影。
-        ThemeMenuPopupStyleScope menuChromeTools;
-        ImGui::TextDisabled("%s", L(Module_CategoryTags));
-        if (ImGui::MenuItem(L(Module_UCSBrowser))) {
-            state.showUCSBrowser = true;
-            state.panelUCSBrowser.visible = true;
-        }
-        if (ImGui::MenuItem(L(Module_TagSystem))) {
-            state.showTagBrowser = true;
-            state.panelTagBrowser.visible = true;
-        }
-        if (ImGui::MenuItem(L(Module_FieldManager))) {
-            state.showFieldManager = true;
-        }
+void RenderToolsMenuItems(AppState& state) {
+    ImGui::TextDisabled("%s", L(Module_CategoryTags));
+    if (ImGui::MenuItem(L(Module_UCSBrowser))) {
+        state.showUCSBrowser = true;
+        state.panelUCSBrowser.visible = true;
+    }
+    if (ImGui::MenuItem(L(Module_TagSystem))) {
+        state.showTagBrowser = true;
+        state.panelTagBrowser.visible = true;
+    }
+    if (ImGui::MenuItem(L(Module_FieldManager))) {
+        state.showFieldManager = true;
+    }
 
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", L(Module_MetadataProcess));
+    if (ImGui::MenuItem(L(Module_EmbedMetadata))) {
+        state.showEmbedDialog = true;
+    }
+    if (ImGui::MenuItem(L(Module_NamingScript))) {
+        state.showNamingDialog = true;
+    }
+    if (ImGui::MenuItem(L(Module_WorkflowEngine))) {
+        state.showWorkflowDialog = true;
+        state.panelWorkflow.visible = true;
+    }
+
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", L(Module_FileOps));
+    if (ImGui::MenuItem(L(Module_FileTransfer))) {
+        state.showTransferDialog = true;
+        state.panelTransfer.visible = true;
+    }
+    if (ImGui::MenuItem(L(Relink_Title))) {
+        state.showRelinkDialog = true;
+        state.panelRelink.visible = true;
+    }
+
+    if (ProductEdition::hasFeature("theme_editor")) {
         ImGui::Separator();
-        ImGui::TextDisabled("%s", L(Module_MetadataProcess));
-        if (ImGui::MenuItem(L(Module_EmbedMetadata))) {
-            state.showEmbedDialog = true;
+        ImGui::TextDisabled("%s", L(Module_Appearance));
+        if (ImGui::MenuItem(L(Module_ThemeEditor))) {
+            state.showThemeEditor = true;
         }
-        if (ImGui::MenuItem(L(Module_NamingScript))) {
-            state.showNamingDialog = true;
-        }
-        if (ImGui::MenuItem(L(Module_WorkflowEngine))) {
-            state.showWorkflowDialog = true;
-            state.panelWorkflow.visible = true;
-        }
+    }
 
-        ImGui::Separator();
-        ImGui::TextDisabled("%s", L(Module_FileOps));
-        if (ImGui::MenuItem(L(Module_FileTransfer))) {
-            state.showTransferDialog = true;
-            state.panelTransfer.visible = true;
-        }
-        if (ImGui::MenuItem(L(Relink_Title))) {
-            state.showRelinkDialog = true;
-            state.panelRelink.visible = true;
-        }
-
-        if (ProductEdition::hasFeature("theme_editor")) {
-            ImGui::Separator();
-            ImGui::TextDisabled("%s", L(Module_Appearance));
-            if (ImGui::MenuItem(L(Module_ThemeEditor))) {
-                state.showThemeEditor = true;
+    ImGui::Separator();
+    ImGui::TextDisabled(L(ModuleUI_MaintenanceMenu));
+    {
+        bool rebuilding = state.ftsRebuildProgress.load() >= 0.0f;
+        if (ImGui::MenuItem(L(ModuleUI_RebuildFTS), nullptr, false, !rebuilding)) {
+            if (state.database.isOpen()) {
+                state.ftsRebuildProgress.store(0.0f);
+                state.ftsRebuildCancel.store(false);
+                std::thread([&state]() {
+                    const bool rebuilt = state.database.rebuildFtsIndexBatched(
+                        2000, &state.ftsRebuildProgress, &state.ftsRebuildCancel);
+                    state.ftsRebuildProgress.store(-1.0f); // done
+                    state.loadErrorToast = rebuilt
+                        ? L(Module_IdxRebuilt)
+                        : std::string(L(ModuleUI_RebuildFTS)) + ": " + L(Export_Failed);
+                    state.loadErrorToastUntil = ImGui::GetTime() + 3.0;
+                }).detach();
             }
         }
-
-        ImGui::Separator();
-        ImGui::TextDisabled(L(ModuleUI_MaintenanceMenu));
-        {
-            bool rebuilding = state.ftsRebuildProgress.load() >= 0.0f;
-            if (ImGui::MenuItem(L(ModuleUI_RebuildFTS), nullptr, false, !rebuilding)) {
-                if (state.database.isOpen()) {
-                    state.ftsRebuildProgress.store(0.0f);
-                    state.ftsRebuildCancel.store(false);
-                    std::thread([&state]() {
-                        const bool rebuilt = state.database.rebuildFtsIndexBatched(
-                            2000, &state.ftsRebuildProgress, &state.ftsRebuildCancel);
-                        state.ftsRebuildProgress.store(-1.0f); // done
-                        state.loadErrorToast = rebuilt
-                            ? L(Module_IdxRebuilt)
-                            : std::string(L(ModuleUI_RebuildFTS)) + ": " + L(Export_Failed);
-                        state.loadErrorToastUntil = ImGui::GetTime() + 3.0;
-                    }).detach();
-                }
-            }
-        }
-
-        menuChromeTools.reset();
-        ImGui::EndMenu();
     }
 }
 
@@ -407,9 +402,19 @@ void RenderUCSBrowserContent(AppState& state) {
             ImGui::OpenPopup(u8"##UCSOverwriteConfirm");
             s_ucsConfirmOverwrite = false;
         }
+        if (ImGui::IsPopupOpen(u8"##UCSOverwriteConfirm")) {
+            const auto& style = ImGui::GetStyle();
+            const float workWidth = ImGui::GetMainViewport()->WorkSize.x - style.DisplaySafeAreaPadding.x * 2.0f;
+            const float normalWidth = 120.0f + 120.0f + 100.0f + 80.0f +
+                aura::ui::metrics::kGap12 * 3.0f + aura::ui::metrics::kGap24 * 2.0f;
+            ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(normalWidth, workWidth), 0.0f),
+                ImVec2(FLT_MAX, FLT_MAX));
+        }
         if (aura::ui::BeginAlertDialog(u8"##UCSOverwriteConfirm", L(ModuleUI_UcsWriteTitle))) {
+            ImGui::PushTextWrapPos(0.0f);
             ImGui::Text(L(ModuleUI_UcsPendingCatCount), s_ucsPendingTotal, s_ucsPendingWithCat);
             ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), L(ModuleUI_UcsNewCategoryFmt), s_ucsPendingCatValue.c_str());
+            ImGui::PopTextWrapPos();
             ImGui::Spacing();
 
             // mode: 0=overwrite all, 1=fill empty only, 2=append suffix
@@ -456,24 +461,30 @@ void RenderUCSBrowserContent(AppState& state) {
                 RefreshSearchResults(state, false);
             };
 
-            if (aura::ui::ActionButton(L(ModuleUI_OverwriteAll), ImVec2(120, 0))) {
+            const ImVec2 overwriteSize = aura::ui::FittedActionButtonSize(L(ModuleUI_OverwriteAll), ImVec2(120, 0));
+            const ImVec2 fillSize = aura::ui::FittedActionButtonSize(L(ModuleUI_FillBlankOnly), ImVec2(120, 0));
+            const ImVec2 appendSize = aura::ui::FittedActionButtonSize(L(ModuleUI_AppendSuffix), ImVec2(100, 0));
+            const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(ModuleUI_Cancel), ImVec2(80, 0));
+            const float actionsRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            if (aura::ui::ActionButton(L(ModuleUI_OverwriteAll), overwriteSize)) {
                 applyUcs(0);
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(ModuleUI_FillBlankOnly), ImVec2(120, 0))) {
+            if (ImGui::GetItemRectMax().x + gap + fillSize.x <= actionsRight) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(ModuleUI_FillBlankOnly), fillSize)) {
                 applyUcs(1);
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(ModuleUI_AppendSuffix), ImVec2(100, 0))) {
+            if (ImGui::GetItemRectMax().x + gap + appendSize.x <= actionsRight) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(ModuleUI_AppendSuffix), appendSize)) {
                 applyUcs(2);
                 ImGui::CloseCurrentPopup();
             }
             if (HoveredForHelp())
                 HarkenSearch::SetTooltip(L(ModuleUI_CategoryAppendTip));
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(ModuleUI_Cancel), ImVec2(80, 0), aura::ui::ButtonVariant::Quiet)) {
+            if (ImGui::GetItemRectMax().x + gap + cancelSize.x <= actionsRight) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(ModuleUI_Cancel), cancelSize, aura::ui::ButtonVariant::Quiet)) {
                 s_ucsApplyMsg.clear();
                 ImGui::CloseCurrentPopup();
             }

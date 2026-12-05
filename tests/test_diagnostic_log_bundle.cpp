@@ -13,6 +13,10 @@
 #include <memory>
 #include <stdexcept>
 
+#ifdef __APPLE__
+#include <unistd.h>
+#endif
+
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable: 4334)
@@ -158,7 +162,7 @@ void checkWindowAndPrivacy(DiagnosticsLogger& logger, const fs::path& root) {
         entry(-60001, DiagLogType::Performance, "Audio", "play"),
         entry(-1, DiagLogType::Performance, "Audio", "loadFile", 44),
         entry(0, DiagLogType::Metric, "Frame", "FPS"),
-        entry(-22, DiagLogType::Action, "Search", "ExplainTooltip source=private-detail"),
+        entry(-22, DiagLogType::Action, "Search", u8"ExplainTooltip source=\u4e2d\u6587\u65e5\u5fd7"),
         entry(-60, DiagLogType::Action, "Search", "ExplainTooltip source: private-near-prefix"),
         entry(-20, DiagLogType::System, "private-category", "C:\\Users\\private-user\\music"),
         entry(-21, DiagLogType::Metric, "Waveform", "MainDetailCacheHit"),
@@ -213,6 +217,8 @@ void checkWindowAndPrivacy(DiagnosticsLogger& logger, const fs::path& root) {
     for (const auto* forbidden : {"private-", "123456789", "7654321", "AsyncRandomShuffleTriggered"})
         check(archive.logs.find(forbidden) == std::string::npos &&
               archive.manifest.find(forbidden) == std::string::npos, "sensitive or pending data is absent");
+    check(archive.logs.find(u8"\u4e2d\u6587\u65e5\u5fd7") == std::string::npos,
+          "Chinese private details are not serialized");
     const auto at = [&](int offset) -> const Json& {
         const auto found = std::find_if(logs.begin(), logs.end(), [&](const Json& row) {
             return row.at("offset_ms") == offset;
@@ -249,6 +255,29 @@ void checkWindowAndPrivacy(DiagnosticsLogger& logger, const fs::path& root) {
     for (const auto& file : fs::directory_iterator(root))
         check(file.path() == badRoot || file.path().extension() == ".zip", "no temporary files remain");
 }
+
+#ifdef __APPLE__
+void checkReadOnlyOutput(const fs::path& root) {
+    if (geteuid() == 0) {
+        std::cout << "SKIP: read-only directory check requires an unprivileged process\n";
+        return;
+    }
+    const auto readOnly = root / "read-only";
+    fs::create_directory(readOnly);
+    fs::permissions(readOnly, fs::perms::owner_read | fs::perms::owner_exec);
+    DiagLogSnapshot snapshot;
+    snapshot.clickMs = kClick;
+    const auto failed = WriteDiagnosticLogBundle(snapshot, readOnly);
+    fs::permissions(readOnly, fs::perms::owner_all);
+    check(failed.status == DiagnosticLogBundleStatus::WriteFailed && failed.path.empty() &&
+          fs::is_empty(readOnly), "read-only destination reports a failed write and no archive");
+    const auto recovered = WriteDiagnosticLogBundle(snapshot, readOnly);
+    check(recovered.status == DiagnosticLogBundleStatus::Written && fs::is_regular_file(recovered.path),
+          "retry publishes after the destination becomes writable");
+    if (recovered.status == DiagnosticLogBundleStatus::Written) fs::remove(recovered.path);
+    fs::remove(readOnly);
+}
+#endif
 
 void checkDiagnosticsCoverage(DiagnosticsLogger& logger, const fs::path& root) {
     std::vector<DiagLogEntry> entries{
@@ -374,6 +403,9 @@ int main() {
         auto& logger = DiagnosticsLogger::instance();
         checkEmpty(logger, root.path);
         checkWindowAndPrivacy(logger, root.path);
+#ifdef __APPLE__
+        checkReadOnlyOutput(root.path);
+#endif
         checkDiagnosticsCoverage(logger, root.path);
         checkConcurrentPublication(root.path);
     } catch (const std::exception& error) {

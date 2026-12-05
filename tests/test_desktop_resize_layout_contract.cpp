@@ -457,7 +457,7 @@ int main() {
 
     ok &= requireContains(mainCpp, "RelatedPathFacetDisplayLabel(p.folderPath)",
 
-                          "related-path suggestions show two-level folder context instead of basename-only labels");
+                          "related-path suggestions show the folder basename without a parent path prefix");
 
     ok &= requireContains(mainCpp, "ImGui::Selectable(label.c_str(), false)",
 
@@ -483,9 +483,13 @@ int main() {
 
                           "related-path/folder-tree facet ownership is documented at the interaction site");
 
+    ok &= requireNotContains(mainCpp, "return parent + \" / \" + leaf;",
+
+                             "related-path suggestions must not prepend the parent folder name");
+
     ok &= requireNotContains(mainCpp, "BaseNameFromUtf8Path(p.folderPath) + \"  [\"",
 
-                             "related-path suggestions must not render ambiguous basename-only facet labels");
+                             "related-path suggestions must render labels through the shared helper instead of an inline basename");
 
     ok &= requireNotContains(mainCpp, "kRelatedPathsVisibleRows = 5",
 
