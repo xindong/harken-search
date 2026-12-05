@@ -515,9 +515,9 @@
     {
       "id": "File_RemoveFromList",
       "type": "ui",
-      "zh": "从播放列表移除",
-      "en": "Remove from Playlist",
-      "ja": "プレイリストから削除"
+      "zh": "从列表移除",
+      "en": "Remove from List",
+      "ja": "リストから削除"
     },
     {
       "id": "File_Exit",
@@ -9216,7 +9216,7 @@
       "id": "Main_RemoveFromPlaylistMenu",
       "type": "ui",
       "zh": "从播放列表移除",
-      "en": "Remove from playlist",
+      "en": "Remove from Playlist",
       "ja": "プレイリストから削除"
     },
     {
