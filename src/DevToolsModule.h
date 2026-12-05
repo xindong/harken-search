@@ -48,7 +48,7 @@ void DevTools_BeginFramePhase(const char* phaseName);
 void DevTools_EndFramePhase();
 // QA-only probe: blocks the UI thread inside a named phase so the stall trace
 // (UiStallMs / UiStallPhase rows) can be exercised end to end. It only runs when
-// diagnostics are enabled and is only reachable through the harness command file.
+// diagnostics are enabled and is only reachable through the QA command file.
 bool DevTools_RunStallTraceProbe(int ms);
 void DevTools_ResetFramePhases();  // call once at start of each frame
 

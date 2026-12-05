@@ -2,7 +2,7 @@
 
 The trace is diagnostics-only: it names the frame phase that held the UI thread
 for 100 ms or more, and the support bundle now exports that phase name instead of
-dropping it as free text. This harness proves both ends against one real EXE:
+dropping it as free text. This QA script proves both ends against one real EXE:
 
 1. With diagnostics on and the app idle, an export contains no stall rows, so
    deliberate frame pacing is not reported as a freeze.
@@ -106,8 +106,8 @@ def main() -> int:
         assert Path(identity["isolation_root"]).resolve() == root, identity
         report["identity"] = identity
         state = wait_state(driver, lambda s: s["main_ui_ready"], "main UI", timeout=90)
-        assert state["db_path"], "the harness needs a prepared isolated library"
-        assert not state["new_db_dialog_open"], "the harness must not create a library"
+        assert state["db_path"], "the script needs a prepared isolated library"
+        assert not state["new_db_dialog_open"], "the script must not create a library"
 
         enabled = driver.command({"cmd": "diagnostic_mode", "enabled": True}, timeout=30)
         assert enabled.get("ok"), enabled
