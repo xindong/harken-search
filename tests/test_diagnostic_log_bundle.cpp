@@ -381,6 +381,12 @@ void checkDiagnosticsCoverage(DiagnosticsLogger& logger, const fs::path& root) {
         entry(-15, DiagLogType::Metric, "AutoUpdate", "UpdateDownloadProgressMB"),
         entry(-16, DiagLogType::Performance, "Playlist", "OpenLibraryApply"),
         entry(-17, DiagLogType::System, "AutoUpdate", "UpdateCheckReason reason=token=secret"),
+        entry(-18, DiagLogType::Performance, "Pointer", "StallPhase RenderUI"),
+        entry(-19, DiagLogType::Metric, "Pointer", "UiStallMs"),
+        entry(-20, DiagLogType::Metric, "Pointer", "UiStallOutsideFrameMs"),
+        entry(-21, DiagLogType::Performance, "Pointer", "StallPhase RenderUI.Artwork.Grid"),
+        entry(-22, DiagLogType::Performance, "Pointer", "StallPhase RenderUI path=private-library"),
+        entry(-23, DiagLogType::Performance, "Pointer", "StallPhase "),
     };
     entries[0].value = 812.5;
     entries[1].durationMs = 1.25;
@@ -393,6 +399,12 @@ void checkDiagnosticsCoverage(DiagnosticsLogger& logger, const fs::path& root) {
     entries[12].durationMs = 1830.5;
     entries[14].value = 12.5;
     entries[15].durationMs = 42.75;
+    entries[17].durationMs = 607.5;
+    entries[18].value = 640;
+    entries[19].value = 12;
+    entries[20].durationMs = 430.25;
+    entries[21].durationMs = 300;
+    entries[22].durationMs = 200;
     DiagnosticsRetentionTestAccess::seed(logger, entries);
     DiagLogSnapshot snapshot;
     check(logger.trySnapshotForExport(kClick, snapshot) && snapshot.entries.size() == entries.size(),
@@ -444,7 +456,20 @@ void checkDiagnosticsCoverage(DiagnosticsLogger& logger, const fs::path& root) {
           "playlist open keeps each stage duration");
     check(at(-17).at("reason_code") == "redacted",
           "sensitive reason tokens are replaced instead of exported");
-    for (const auto* forbidden : {"hit=7", "x=10", "reason=", "private-memory", "secret"})
+    check(at(-18).at("event") == "UiStallPhase" && at(-18).at("phase") == "RenderUI" &&
+          at(-18).at("duration_ms") == 607.5,
+          "a stall names the frame phase that held the UI thread");
+    check(at(-19).at("event") == "UiStallMs" && at(-19).at("value") == 640 &&
+          at(-20).at("event") == "UiStallOutsideFrameMs" && at(-20).at("value") == 12,
+          "stall length and unphased time keep their values");
+    check(at(-21).at("phase") == "RenderUI.Artwork.Grid",
+          "a nested phase keeps its dotted name");
+    check(at(-22).at("phase") == "RenderUI" &&
+          archive.logs.find("private-library") == std::string::npos,
+          "a phase token stops before trailing free text");
+    check(at(-23).at("event") == "UiStallPhase" && !at(-23).contains("phase"),
+          "a nameless phase keeps the event without inventing a token");
+    for (const auto* forbidden : {"hit=7", "x=10", "reason=", "private-memory", "secret", "private-library"})
         check(archive.logs.find(forbidden) == std::string::npos,
               "expanded coverage keeps raw details out of the ZIP");
 }
