@@ -7644,6 +7644,7 @@ aura_set_test_labels(TestAcousticSimilarityFile core)
 set(HARKEN_ONNXRUNTIME_ROOT "" CACHE PATH "Pinned ONNX Runtime C++ SDK, optional for audio similarity")
 add_executable(TestSimilarityAnalysisStore EXCLUDE_FROM_ALL
     tests/test_similarity_analysis_store.cpp src/SimilarityAnalysisStore.cpp
+    src/AcousticStorageCodec.cpp tools/StandaloneMiniz.cpp
     src/LibraryStatisticsWorker.cpp ${AURO_THREAD_ID_SOURCE}
     src/AcousticSimilarity.cpp src/AudioEmbeddingService.cpp ${_acoustic_file_sources} ${SQLITE_SOURCES})
 target_include_directories(TestSimilarityAnalysisStore PRIVATE src ${SQLITE_DIR})
@@ -7659,6 +7660,10 @@ if(MSVC)
 endif()
 add_test(NAME TestSimilarityAnalysisStore COMMAND TestSimilarityAnalysisStore)
 aura_set_test_labels(TestSimilarityAnalysisStore core)
+add_executable(TestDatabaseWalPolicy EXCLUDE_FROM_ALL tests/test_database_wal_policy.cpp ${SQLITE_SOURCES})
+target_include_directories(TestDatabaseWalPolicy PRIVATE src ${SQLITE_DIR})
+add_test(NAME TestDatabaseWalPolicy COMMAND TestDatabaseWalPolicy)
+aura_set_test_labels(TestDatabaseWalPolicy core)
 get_target_property(_similarity_store_sources TestSimilarityAnalysisStore SOURCES)
 list(REMOVE_ITEM _similarity_store_sources tests/test_similarity_analysis_store.cpp)
 set(_statistics_worker_store_sources ${_similarity_store_sources})
@@ -7670,6 +7675,21 @@ if(WIN32)
     target_link_libraries(TestLibraryStatisticsWorker PRIVATE bcrypt)
 endif()
 list(REMOVE_ITEM _similarity_store_sources src/LibraryStatisticsWorker.cpp ${AURO_THREAD_ID_SOURCE})
+add_executable(HarkenSimilarityMaintenance EXCLUDE_FROM_ALL tools/similarity_storage_maintenance.cpp
+    ${_similarity_store_sources})
+target_include_directories(HarkenSimilarityMaintenance PRIVATE src ${SQLITE_DIR})
+if(WIN32)
+    target_link_libraries(HarkenSimilarityMaintenance PRIVATE bcrypt)
+endif()
+if(MSVC)
+    target_compile_options(HarkenSimilarityMaintenance PRIVATE /W3 /utf-8)
+endif()
+if(Python3_Interpreter_FOUND)
+    add_test(NAME TestSimilarityStorageMaintenance
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_similarity_storage_maintenance.py"
+            "$<TARGET_FILE:HarkenSimilarityMaintenance>")
+    aura_set_test_labels(TestSimilarityStorageMaintenance core)
+endif()
 add_executable(TestSimilarityIndexer EXCLUDE_FROM_ALL tests/test_similarity_indexer.cpp
     src/SimilarityIndexer.cpp src/AcousticSimilarityFile.cpp ${_similarity_store_sources})
 target_include_directories(TestSimilarityIndexer PRIVATE src ${SQLITE_DIR})
