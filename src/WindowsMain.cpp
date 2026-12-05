@@ -15129,6 +15129,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Main loop
     bool running = true;
+    // A hidden/minimized window stops presenting while its wall clock keeps
+    // running; the restore frame must not be judged as a UI stall.
+    bool windowHiddenLastFrame = false;
     MSG msg = {};
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
     struct DockTraceSample {
@@ -15258,6 +15261,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // 窗口最小化或隐藏时不进行主窗口 OpenGL 呈现，避免 NVIDIA 驱动在 DrvPresentBuffers 内空指针崩溃 (ACCESS_VIOLATION 0x4)
         // 已拖出的平台视口仍要继续刷新，否则副屏面板会跟着主窗口一起冻住。
         const bool mainWindowHidden = IsIconic(hwnd) || !Platform::WindowIsVisible(hwnd);
+        const bool intervalSpannedHiddenWindow = mainWindowHidden || windowHiddenLastFrame;
+        windowHiddenLastFrame = mainWindowHidden;
 #if AURA_BUILD_DIAGNOSTICS
         if (mainWindowHidden && state.diagnosticOverlayMonitor.IsOpen()) state.diagnosticOverlayMonitor.Pause();
 #endif
@@ -15408,7 +15413,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // ── DevTools：诊断心跳（上线构建 AURA_BUILD_DIAGNOSTICS=0 时为空）
         {
             DevTools_TickFrame(state.settings.diagnosticMode);
-            DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalThrottleSleepMs);
+            DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalThrottleSleepMs,
+                                   intervalSpannedHiddenWindow);
             DevTools_ResetFramePhases();
 #if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
             const int stallProbeMs = s_qaStallProbeMs.exchange(0, std::memory_order_acq_rel);

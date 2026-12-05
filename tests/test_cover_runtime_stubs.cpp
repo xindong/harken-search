@@ -186,7 +186,7 @@ bool tryGetCoverForFolder(const std::string&, std::string&) {
 } // namespace ExternalLibraryCover
 
 void DevTools_TickFrame(bool) {}
-void DevTools_LogFrameSpike(float, float) {}
+void DevTools_LogFrameSpike(float, float, bool) {}
 void DevTools_LogCoverUploadMs(double) {}
 void DevTools_LogCoverPrimingMs(double) {}
 void DevTools_SetEnabled(bool) {}

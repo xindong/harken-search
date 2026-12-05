@@ -25,7 +25,11 @@ void DevTools_TickFrame(bool diagnosticModeEnabled);
 // reported. It is subtracted before judging a spike or a UI stall, so idle
 // throttling never shows up as a freeze while a real stall that happened in
 // the same interval still does.
-void DevTools_LogFrameSpike(float deltaTimeSec, float intentionalSleepMs = 0.0f);
+// intervalSpannedHiddenWindow marks an interval that included a minimized or
+// hidden main window. The frame delta then contains unseen wall time, which is
+// not a stall and must not be reported as one.
+void DevTools_LogFrameSpike(float deltaTimeSec, float intentionalSleepMs = 0.0f,
+                            bool intervalSpannedHiddenWindow = false);
 void DevTools_LogCoverUploadMs(double elapsedMs);
 void DevTools_LogCoverPrimingMs(double elapsedMs);
 
@@ -56,7 +60,7 @@ void DevTools_ResetFramePhases();  // call once at start of each frame
 // 导出、崩溃快照等仍直接使用 DiagnosticsLogger，由调用方 #if AURA_BUILD_DIAGNOSTICS 包裹
 #else
 inline void DevTools_TickFrame(bool) {}
-inline void DevTools_LogFrameSpike(float, float) {}
+inline void DevTools_LogFrameSpike(float, float, bool) {}
 inline void DevTools_LogCoverUploadMs(double) {}
 inline void DevTools_LogCoverPrimingMs(double) {}
 inline void DevTools_SetEnabled(bool) {}

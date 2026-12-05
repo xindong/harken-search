@@ -145,7 +145,8 @@ static void ReportUiStall(float stallMs) {
     diag.logAction("Pointer", summary);
 }
 
-void DevTools_LogFrameSpike(float deltaTimeSec, float intentionalSleepMs) {
+void DevTools_LogFrameSpike(float deltaTimeSec, float intentionalSleepMs,
+                            bool intervalSpannedHiddenWindow) {
     if (!DiagnosticsLogger::instance().isEnabled()) return;
     // 聚合：按 1 秒窗口上报该窗口内最大帧时间，避免每帧写一条导致在线日志「指针」来回跳动
     using namespace std::chrono;
@@ -160,7 +161,11 @@ void DevTools_LogFrameSpike(float deltaTimeSec, float intentionalSleepMs) {
         s_windowInitialized = true;
     }
     const float totalMs = (std::max)(0.0f, deltaTimeSec * 1000.0f);
-    const float stallMs = (std::max)(0.0f, totalMs - (std::max)(0.0f, intentionalSleepMs));
+    // A minimized or hidden window stops presenting but keeps its wall clock;
+    // the restore frame would otherwise look like one huge freeze.
+    const float stallMs = intervalSpannedHiddenWindow
+        ? 0.0f
+        : (std::max)(0.0f, totalMs - (std::max)(0.0f, intentionalSleepMs));
     if (stallMs > 0.033f * 1000.0f) {
         if (stallMs > s_spikeMaxMs) {
             s_spikeMaxMs = stallMs;
