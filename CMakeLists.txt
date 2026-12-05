@@ -1295,6 +1295,7 @@ add_executable(TestDiagnosticLogBundle EXCLUDE_FROM_ALL
     tests/test_diagnostic_log_bundle.cpp
     src/DiagnosticLogBundle.cpp
     src/DiagnosticsLogger.cpp
+    src/update/UpdateStateStore.cpp
     src/platform/diagnostic_log_bundle_file.cpp
     src/platform/filesystem_std.cpp
     ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
@@ -1314,14 +1315,14 @@ endif()
 add_test(NAME DiagnosticLogBundle COMMAND TestDiagnosticLogBundle)
 aura_set_test_labels(DiagnosticLogBundle core)
 
-list(APPEND APP_SOURCES src/DiagnosticFileLifecycle.cpp)
+list(APPEND APP_SOURCES src/DiagnosticFileLifecycle.cpp
+    src/DiagnosticLogBundle.cpp src/platform/diagnostic_log_bundle_file.cpp)
 # External AI authorization document: the settings page reads and writes it.
 list(APPEND APP_SOURCES src/ExternalAiAuthorization.cpp src/ExternalAiAuthorizationStore.cpp src/ExternalAiClientLink.cpp src/ExternalAiPlaylistBridge.cpp src/ExternalAiPlaylistService.cpp src/ExternalAiBridgeServer.cpp)
 if(NOT WIN32)
     list(APPEND APP_SOURCES src/platform/protected_config_file_posix.cpp)
 endif()
 if(AURA_BUILD_DIAGNOSTICS)
-    list(APPEND APP_SOURCES src/DiagnosticLogBundle.cpp src/platform/diagnostic_log_bundle_file.cpp)
     list(APPEND APP_SOURCES src/ui/DiagnosticOverlay.cpp)
     list(APPEND APP_SOURCES src/ScanDatabaseOpenDiagnostics.cpp src/DiagnosticsLogger.cpp src/DevToolsModule.cpp src/GMPanel.cpp src/UserActionLog.cpp src/DevToolsHarkenSearchSmoke.cpp src/FrameBudgetDiagnostics.cpp)
 else()

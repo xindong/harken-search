@@ -48,8 +48,21 @@ int main() {
     assert(std::string(GetLocalizedString(static_cast<LStr>(-1), AppLanguage::Chinese)) == "???");
     assert(!Search(u8"静音 阈值", false).empty());
     assert(Search("this-does-not-exist", true).empty());
-    assert(Search(u8"诊断", false).empty());
-    assert(!Search(u8"诊断", true).empty());
+    const auto releaseDiagnostics = Search(u8"诊断", false);
+    if (releaseDiagnostics.size() != 1 || releaseDiagnostics.front()->id != "diagnosticExport" ||
+        Search(u8"导出诊断信息", false) != releaseDiagnostics) {
+        std::fputs("FAIL release diagnostic search must return only the export entry\n", stderr);
+        return 1;
+    }
+    const auto developerDiagnostics = Search(u8"诊断", true);
+    for (const auto* developerId : {"logging", "overlay", "diagnosticTools"}) {
+        const auto entry = std::find_if(developerDiagnostics.begin(), developerDiagnostics.end(),
+                                        [developerId](const auto* hit) { return hit->id == developerId; });
+        if (entry == developerDiagnostics.end() || Available(**entry, false, true, true)) {
+            std::fprintf(stderr, "FAIL %s must be searchable only in diagnostic builds\n", developerId);
+            return 1;
+        }
+    }
     const auto available = Search("theme", true, false, false);
     assert(!available.empty());
     const auto& entries = Catalog();
