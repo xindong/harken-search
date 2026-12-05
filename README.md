@@ -38,7 +38,7 @@ Windows quick build / packaging guide:
 
 - [BUILD_WINDOWS.md](BUILD_WINDOWS.md)
 - [Optional local MCP connector](docs/manual/external-ai-mcp.md)
-- [Offline acoustic-storage maintenance](docs/maintenance-acoustic-storage.md)
+- [Offline acoustic-storage maintenance](docs/behavior/maintenance-acoustic-storage.md)
 
 ## Release compliance
 
