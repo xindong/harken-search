@@ -433,9 +433,9 @@ bool processCoverJob(Database& db,
         transientFailure = true;
         return false;
     }
-    if (hasCoverBytes && !saveCoverThumb(db, key, bytes, mimeFromPath(coverPath))) {
+    if (!hasCoverBytes || !saveCoverThumb(db, key, bytes, mimeFromPath(coverPath))) {
         return markForegroundCoverFailureOrTransient(
-            db, job, transientFailure, "cover_resolve_failed");
+            db, job, transientFailure, hasCoverBytes ? "cover_resolve_failed" : "cover_source_unreadable");
     }
 
     CoverKeyCacheUpdate update;
