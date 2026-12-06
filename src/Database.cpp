@@ -7559,6 +7559,61 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     }
     std::string direction = filter.sortAscending ? " ASC" : " DESC";
 
+    // Keyset paging: a sequential "load more" continues after the last row on
+    // screen instead of walking every skipped row for LIMIT ... OFFSET N. The
+    // offset path stays for random jumps, keyword/FTS ordering and other sorts.
+    const bool cursorApplies =
+        filter.useAfterCursor && !filter.afterFileName.empty() &&
+        (SortColumn)filter.sortColumn == SortColumn::FileName && !bq.hasFtsJoin &&
+        bq.coverKeySubquery.empty() && filter.folderPath.empty();
+    // Boundary count and page fetch must see the same snapshot; a delete between
+    // them would shift the skip count and drop a row that was never shown.
+    struct ReadSnapshot {
+        sqlite3* db = nullptr;
+        bool active = false;
+        ~ReadSnapshot() {
+            if (active) sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr);
+        }
+    } readSnapshot;
+    if (cursorApplies && sqlite3_get_autocommit(m_db) != 0) {
+        readSnapshot.db = m_db;
+        readSnapshot.active =
+            sqlite3_exec(m_db, "BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK;
+    }
+    int skippedRows = 0;
+    if (cursorApplies) {
+        // `>=` keeps the index range usable (a row-value or OR form falls back
+        // to a scan). The rows it re-reads are exactly the already-shown rows
+        // whose name equals the boundary, so count them once and drop them
+        // before converting any record.
+        const std::string countSql =
+            "SELECT COUNT(*) FROM audio_files af " + bq.whereClause +
+            " AND af.file_name COLLATE AURA_NATURAL = ? AND af.id " +
+            (filter.sortAscending ? "<= ?" : ">= ?");
+        sqlite3_stmt* countStmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, countSql.c_str(), -1, &countStmt, nullptr) == SQLITE_OK) {
+            int bindIndex = 1;
+            for (const auto& value : bq.bindValues) {
+                sqlite3_bind_text(countStmt, bindIndex++, value.c_str(), -1, SQLITE_TRANSIENT);
+            }
+            sqlite3_bind_text(countStmt, bindIndex++, filter.afterFileName.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int64(countStmt, bindIndex++, filter.afterId);
+            if (sqlite3_step(countStmt) == SQLITE_ROW) {
+                skippedRows = sqlite3_column_int(countStmt, 0);
+            }
+            sqlite3_finalize(countStmt);
+        }
+        bq.whereClause += std::string(" AND af.file_name COLLATE AURA_NATURAL ") +
+                          (filter.sortAscending ? ">= ?" : "<= ?");
+        bq.bindValues.push_back(filter.afterFileName);
+    }
+    // The direction must apply to both the sort key and the id tie-breaker, so
+    // the whole ORDER BY stays deterministic inside duplicate-name groups.
+    const std::string orderExpr = cursorApplies
+        ? orderClause + direction + ", af.id"
+        : orderClause;
+    const int sqlLimit = cursorApplies ? limit + skippedRows : limit;
+    const int sqlOffset = cursorApplies ? 0 : offset;
     std::string sql;
     // Limit FTS5 row reads to IDs returned by the cover-key index.
     const std::string coverInClause = bq.coverKeySubquery.empty() ? std::string()
@@ -7573,6 +7628,7 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         // broad candidate set before returning visible rows.
         fromClauseForSearch = "FROM audio_files af INDEXED BY idx_files_folder_name_natural";
     } else if (!bq.hasFtsJoin &&
+        !cursorApplies &&
         filter.folderPath.empty() &&
         IsFileTypeOnlyFilter(filter) &&
         (SortColumn)filter.sortColumn == SortColumn::FileName &&
@@ -7608,10 +7664,10 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         sql = "SELECT " + searchColumns + " FROM audio_files af "
               "JOIN ("
               "  SELECT af.id AS id " + fromClauseForSearch + " " + bq.whereClause + coverInClause +
-              "  ORDER BY " + orderClause + direction +
-              "  LIMIT " + std::to_string(limit) + " OFFSET " + std::to_string(offset) +
+              "  ORDER BY " + orderExpr + direction +
+              "  LIMIT " + std::to_string(sqlLimit) + " OFFSET " + std::to_string(sqlOffset) +
               ") temp ON af.id = temp.id "
-              "ORDER BY " + orderClause + direction;
+              "ORDER BY " + orderExpr + direction;
     }
 
     sqlite3_stmt* stmt;
@@ -7658,9 +7714,15 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     int rc = SQLITE_ROW;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         if (results.empty()) firstRowMs = MsSince(tStep);
+        if (cursorApplies && skippedRows > 0) {
+            // Already on the previous page; ordered first by design.
+            --skippedRows;
+            continue;
+        }
         AudioRecord record = recordFromStatement(stmt);
         record.matchSource = DeriveSearchMatchSource(record, filter, explainPowerFields.keyword, explainQuery, explainHasPowerFieldMetadata);
         results.push_back(std::move(record));
+        if (cursorApplies && (int)results.size() >= limit) break;
     }
     const double stepMs = MsSince(tStep);
 
