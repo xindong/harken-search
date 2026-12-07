@@ -32230,7 +32230,7 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
         rows.push_back({LibraryTaskKind::Similarity, similarPhase, L(ScanUi_SimilarTitle), std::move(detail), fraction});
     }
 
-    // 波形重建 / 封面重建 / 补波形封面：没有独立提示生成器，用状态边沿做 3 秒成功短报。
+    // 波形重建 / 封面重建：没有独立提示生成器，用状态边沿做 3 秒成功短报。
     const auto pushDerivedRow = [&](LibraryTaskKind kind, bool active, int64_t done, int64_t total,
                                     const char* title, bool* wasActive, double* doneAt,
                                     HarkenSearch::LibraryTaskPhase* lastPhase,
@@ -32271,24 +32271,25 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
                    L(Set_RebuildCoverIndex), &state.coverTaskWasActive, &state.coverTaskDoneAt,
                    &state.coverTaskLastPhase, state.coverRebuildCancel && !state.coverRebuildActive);
 
-    int pendingAssets = 0;
+    int queuedAssets = 0;
     int inFlightAssets = 0;
     int queuedCovers = 0;
     int queuedWaveforms = 0;
     int queuedMetadata = 0;
     try {
         const auto backfill = state.backfillQueue.snapshot();
-        for (int i = 0; i < aura::kBackfillJobKindCount; ++i) pendingAssets += std::max(0, backfill.byKind[i]);
+        for (int kind = 0; kind < aura::kBackfillJobKindCount; ++kind) {
+            queuedAssets += std::max(0, backfill.byKind[kind]);
+        }
         queuedCovers = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::CoverResolveAndThumb)]);
         queuedWaveforms = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::WaveformL1Overview)]);
         queuedMetadata = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::MetadataRefresh)]);
         inFlightAssets = std::max(0, backfill.inFlight);
-        pendingAssets += inFlightAssets;
     } catch (...) {
-        pendingAssets = 0;
+        queuedAssets = 0;
         inFlightAssets = 0;
     }
-    const bool backfillActive = pendingAssets > 0 && !state.isScanning.load();
+    const bool backfillActive = (queuedAssets > 0 || inFlightAssets > 0) && !state.isScanning.load();
     // 标题按队列里真实存在的活来写，避免只补封面时也写「波形与封面」。
     const char* backfillTitle = L(Task_BackfillAssets);
     if (queuedWaveforms <= 0 && queuedCovers > 0 && queuedMetadata <= 0) backfillTitle = L(Task_BackfillCovers);
@@ -32298,18 +32299,12 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
         // 只有真的有任务在跑才叫「处理中」；队列里躺着没动就是排队。
         char detail[96];
         if (inFlightAssets > 0) {
-            std::snprintf(detail, sizeof(detail), L(Task_BackfillRunningFmt), pendingAssets);
+            std::snprintf(detail, sizeof(detail), L(Task_BackfillRunningFmt), inFlightAssets);
         } else {
-            std::snprintf(detail, sizeof(detail), L(Task_BackfillQueuedFmt), pendingAssets);
+            std::snprintf(detail, sizeof(detail), L(Task_BackfillQueuedFmt), queuedAssets);
         }
-        state.backfillTaskWasActive = true;
-        state.backfillTaskDoneAt = 0.0;
         rows.push_back({LibraryTaskKind::Backfill, Phase::Running, backfillTitle,
                         detail, -1.0f});
-    } else {
-        pushDerivedRow(LibraryTaskKind::Backfill, false, 0, 0,
-                       backfillTitle, &state.backfillTaskWasActive, &state.backfillTaskDoneAt,
-                       &state.backfillTaskLastPhase);
     }
 
     // Wwise 传输：后台线程执行，这里只读进度快照。
