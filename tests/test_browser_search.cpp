@@ -316,9 +316,12 @@ int main() {
         }
         CHECK(mainCpp.find("ImGui::TextDisabled(\"%s\", browserSystemTreeLabel.c_str());") == std::string::npos,
               "browser folder tree does not draw an extra System Folder Tree title above the shared list");
-        CHECK(mainCpp.find("compactTreePadY") != std::string::npos &&
-              mainCpp.find("RenderBrowserSystemFolderTree(state, controls.locate)") != std::string::npos,
-              "browser folder tree uses the same compact row and indent spacing as the database tree");
+        CHECK(mainCpp.find("browserRowMetrics.iconWidth * (11.25f / 17.0f)") != std::string::npos &&
+              mainCpp.find("RenderBrowserSystemFolderTree(state, controls.locate)") != std::string::npos &&
+              mainCpp.find("BeginBrowserFolderRow(displayName.c_str(), flags, rowMetrics)") != std::string::npos &&
+              mainCpp.find("BeginBrowserFolderRow(node.displayName.c_str(), flags, rowMetrics)") != std::string::npos &&
+              mainCpp.find("nodeOpen = TreeNodeFolderRow(labelBuf, flags, *modernRow, databaseRow);") != std::string::npos,
+              "browser folder tree and search tree share the database tree row opener, row height and indent spacing");
         CHECK(mainCpp.find("BeginTransientScrollbarChild(\"##SidebarContent\"") != std::string::npos &&
               mainCpp.find("ImGuiWindowFlags_NoScrollbar") != std::string::npos,
               "sidebar content does not keep an extra outer scrollbar over the folder Filter");
