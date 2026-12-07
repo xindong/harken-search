@@ -265,10 +265,10 @@
     {"id":"Set_SimilarityConcurrency","type":"ui","zh":"相似分析并发数","en":"Similarity analysis concurrency","ja":"類似解析の同時実行数"},
     {"id":"SetUX_SimilarityConcurrencyHint","type":"ui","zh":"1–16，下次分析生效","en":"1–16, applied on the next run","ja":"1〜16、次回の解析から適用"},
     {"id":"ScanUi_Counting","type":"ui","zh":"正在统计文件","en":"Counting files","ja":"ファイルを集計中"},
-    {"id":"ScanUi_FoundAudioFmt","type":"ui","zh":"已找到 %d 个音频","en":"Found %d audio files","ja":"音声ファイル %d 件を検出"},
+    {"id":"ScanUi_FoundAudioFmt","type":"ui","zh":"已找到 %d 个素材","en":"Found %d audio files","ja":"音声ファイル %d 件を検出"},
     {"id":"ScanUi_Ingesting","type":"ui","zh":"正在入库","en":"Importing","ja":"取り込み中"},
     {"id":"ScanUi_Waveforms","type":"ui","zh":"正在生成波形","en":"Preparing waveforms","ja":"波形を生成中"},
-    {"id":"ScanUi_Finalizing","type":"ui","zh":"正在整理封面与列表","en":"Finalizing covers and results","ja":"カバーと一覧を整理中"},
+    {"id":"ScanUi_Finalizing","type":"ui","zh":"正在整理封面与播放列表","en":"Finalizing covers and playlists","ja":"カバーとプレイリストを整理中"},
     {"id":"ScanUi_Saving","type":"ui","zh":"正在保存…","en":"Saving…","ja":"保存中…"},
     {"id":"ScanUi_Revoking","type":"ui","zh":"正在撤销…","en":"Reverting…","ja":"取り消し中…"},
     {"id":"ScanUi_CancelKeepingCommitted","type":"ui","zh":"正在停止扫描，已入库内容会保留…","en":"Stopping scan; imported items will be kept…","ja":"スキャン停止中。取り込み済みデータは保持されます…"},
@@ -291,7 +291,7 @@
     {"id":"ScanUi_UpdatedFmt","type":"ui","zh":"更新  %d","en":"Updated  %d","ja":"更新  %d"},
     {"id":"ScanUi_RemovedFmt","type":"ui","zh":"移除  %d","en":"Removed  %d","ja":"削除  %d"},
     {"id":"ScanUi_Revoked","type":"ui","zh":"本次入库已撤销","en":"This import was reverted","ja":"今回の取り込みを取り消しました"},
-    {"id":"ScanUi_Empty","type":"ui","zh":"未找到可入库音频","en":"No audio files found","ja":"取り込める音声がありません"},
+    {"id":"ScanUi_Empty","type":"ui","zh":"未找到可入库的素材","en":"No audio files found","ja":"取り込める音声がありません"},
     {"id":"ScanUi_NetworkTitle","type":"ui","zh":"目录无法访问","en":"Folder unavailable","ja":"フォルダーにアクセスできません"},
     {"id":"ScanUi_NetworkAction","type":"ui","zh":"请检查网络与权限。","en":"Check your connection and permissions.","ja":"ネットワークとアクセス権を確認してください。"},
     {"id":"ScanUi_ChooseAgain","type":"ui","zh":"重新选择文件夹","en":"Choose another folder","ja":"フォルダーを選び直す"},
@@ -1234,7 +1234,7 @@
     {
       "id": "DawSend_NoDeliveryConfirmation",
       "type": "ui",
-      "zh": "DAW 接收了请求，但没有确认音频已送达。请先检查 DAW，再重试。",
+      "zh": "DAW 接收了请求，但没有确认素材已送达。请先检查 DAW，再重试。",
       "en": "The DAW accepted the request but did not confirm delivery. Check the DAW before retrying.",
       "ja": "DAW は要求を受け付けましたが、音声の受信を確認できませんでした。再試行する前に DAW を確認してください。"
     },
@@ -2599,7 +2599,7 @@
     {
       "id": "Search_Hint",
       "type": "ui",
-      "zh": "搜索 (多词用空格分隔)...",
+      "zh": "搜索素材",
       "en": "Search (separate words with spaces)...",
       "ja": "検索 (スペースで複数語)..."
     },
@@ -3956,7 +3956,7 @@
     {
       "id": "Meta_CategorizeN",
       "type": "ui",
-      "zh": "归类 %d 个音频文件",
+      "zh": "归类 %d 个素材",
       "en": "Categorize %d audio files",
       "ja": "%d 個のオーディオファイルを分類"
     },
@@ -4579,9 +4579,9 @@
     {
       "id": "Nav_UnnamedList",
       "type": "ui",
-      "zh": "<未命名列表>",
-      "en": "<Unnamed list>",
-      "ja": "<無題リスト>"
+      "zh": "<未命名播放列表>",
+      "en": "<Unnamed playlist>",
+      "ja": "<無題のプレイリスト>"
     },
     {
       "id": "Nav_ItemsShown",
@@ -6749,9 +6749,9 @@
     {
       "id": "PLQ_PromoteHint",
       "type": "ui",
-      "zh": "当前列表有 %lld 个文件,将升级为文件夹。原文件需要移到一个播放列表。",
-      "en": "The current list has %lld files; it will be promoted to a folder. The files must be moved into a playlist.",
-      "ja": "現在のリストには %lld 個のファイルがあり、フォルダーに昇格します。元のファイルはプレイリストへ移動する必要があります。"
+      "zh": "当前播放列表有 %lld 个文件,将升级为文件夹。原文件需要移到一个播放列表。",
+      "en": "The current playlist has %lld files; it will be promoted to a folder. The files must be moved into a playlist.",
+      "ja": "現在のプレイリストには %lld 個のファイルがあり、フォルダーに昇格します。元のファイルはプレイリストへ移動する必要があります。"
     },
     {
       "id": "PLQ_PromoteOrigNameField",
@@ -9242,7 +9242,7 @@
       "id": "Main_RemoveFromPlaylistMenu",
       "type": "ui",
       "zh": "从播放列表移除",
-      "en": "Remove from playlist",
+      "en": "Remove from Playlist",
       "ja": "プレイリストから削除"
     },
     {
@@ -12007,14 +12007,14 @@
     {
       "id": "Splash_StagePlaylists",
       "type": "ui",
-      "zh": "正在准备歌单与文件夹…",
+      "zh": "正在准备播放列表与文件夹…",
       "en": "Preparing playlists & folders...",
       "ja": "プレイリストとフォルダーを準備中…"
     },
     {
       "id": "Splash_StageWarmAll",
       "type": "ui",
-      "zh": "正在预热封面、波形与歌单…",
+      "zh": "正在预热封面、波形与播放列表…",
       "en": "Warming up covers, waveforms & playlists...",
       "ja": "カバー・波形・プレイリストをウォームアップ中…"
     },
@@ -12154,7 +12154,7 @@
     {
       "id": "Splash_Subtitle",
       "type": "ui",
-      "zh": "正在准备您的声音工作空间…",
+      "zh": "正在准备您的素材工作空间…",
       "en": "Preparing your sound workspace...",
       "ja": "音声ワークスペースを準備中…"
     },
@@ -12245,7 +12245,7 @@
     {
       "id": "Main_LocateInTreeTip",
       "type": "ui",
-      "zh": "定位当前选中/播放的音频在文件夹树中的位置",
+      "zh": "定位当前选中/播放的素材在文件夹树中的位置",
       "en": "Locate the selected/playing audio in the folder tree",
       "ja": "選択中/再生中の音声をフォルダーツリーで表示"
     },
@@ -15374,8 +15374,8 @@
     {"id":"Similar_Cancelled","type":"ui","zh":"查找已取消。","en":"Search cancelled.","ja":"検索をキャンセルしました。"},
     {"id":"Similar_CoverageFmt","type":"ui","zh":"已分析 %d / %d","en":"Analyzed %d / %d","ja":"分析済み %d / %d"},
     {"id":"Similar_SemanticCoverageFmt","type":"ui","zh":"同类分析 %d / %d","en":"Category analysis %d / %d","ja":"同種分析 %d / %d"},
-    {"id":"Similar_PendingCountFmt","type":"ui","zh":"待分析 %d 个音频","en":"%d audio files pending analysis","ja":"未分析の音声 %d 件"},
-    {"id":"Similar_Recheck","type":"ui","zh":"核对并分析全部音频","en":"Check and analyze all audio","ja":"すべての音声を確認・分析"},
+    {"id":"Similar_PendingCountFmt","type":"ui","zh":"待分析 %d 个素材","en":"%d audio files pending analysis","ja":"未分析の音声 %d 件"},
+    {"id":"Similar_Recheck","type":"ui","zh":"核对并分析全部素材","en":"Check and analyze all audio","ja":"すべての音声を確認・分析"},
     {"id":"Similar_StatsLoading","type":"ui","zh":"正在统计当前库的音效…","en":"Counting audio files in this library…","ja":"このライブラリの音声を集計中…"},
     {"id":"Similar_StatsFailed","type":"ui","zh":"音效数量统计未完成，请重试。","en":"Could not count audio files. Try again.","ja":"音声数を集計できませんでした。再試行してください。"},
     {"id":"Similar_StatsRetry","type":"ui","zh":"重新统计","en":"Retry count","ja":"再集計"},
@@ -15389,14 +15389,14 @@
     {"id":"Similar_AnalysisModelMissing","type":"ui","zh":"声音模型未就绪；已完成的基础特征已保留，同类分析仍未完成。","en":"Audio model not ready. Saved acoustic features are retained; category analysis is incomplete.","ja":"音声モデルが未準備です。基礎特徴は保持されていますが、同種分析は未完了です。"},
     {"id":"Similar_AnalysisFailed","type":"ui","zh":"分析未完成，请检查素材和保存位置后重试。","en":"Analysis did not complete. Check source files and the save location, then retry.","ja":"分析を完了できませんでした。素材と保存先を確認して再試行してください。"},
     {"id":"Similar_FailureUnreadable","type":"ui","zh":"无法读取或解码","en":"Cannot read or decode","ja":"読込・デコード不可"},
-    {"id":"Similar_FailureSilent","type":"ui","zh":"没有有效声音","en":"No active sound","ja":"有効な音なし"},
+    {"id":"Similar_FailureSilent","type":"ui","zh":"没有可分析的素材","en":"No asset to analyze","ja":"分析できる素材がありません"},
     {"id":"Similar_FailureChanged","type":"ui","zh":"分析期间文件已改变","en":"File changed during analysis","ja":"分析中にファイルが変更"},
     {"id":"Similar_FailureModel","type":"ui","zh":"同类分析失败","en":"Category analysis failed","ja":"同種分析に失敗"},
     {"id":"Similar_FailureSave","type":"ui","zh":"结果未保存","en":"Result not saved","ja":"結果を保存できません"},
     {"id":"Set_SimilarAnalysisMaintenance","type":"ui","zh":"相似音效分析","en":"Similar sound analysis","ja":"類似音声の分析"},
     {"id":"Set_ClearSimilarAnalysis","type":"ui","zh":"清空相似音效分析结果","en":"Clear similar sound analysis","ja":"類似音声の分析結果を消去"},
-    {"id":"Set_ClearSimilarAnalysisHint","type":"ui","zh":"仅清空当前库的分析结果；音频和入库记录保留。","en":"Clear analysis in the current library only. Audio and library records are kept.","ja":"現在のライブラリの分析結果のみ消去します。音声と登録情報は保持されます。"},
-    {"id":"Set_ClearSimilarConfirmFmt","type":"ui","zh":"清空「%s」的相似音效分析结果？音频和入库记录保留。","en":"Clear similar sound analysis in “%s”? Audio and library records are kept.","ja":"「%s」の類似音声の分析結果を消去しますか？音声と登録情報は保持されます。"},
+    {"id":"Set_ClearSimilarAnalysisHint","type":"ui","zh":"仅清空当前库的分析结果；素材和入库记录保留。","en":"Clear analysis in the current library only. Audio and library records are kept.","ja":"現在のライブラリの分析結果のみ消去します。音声と登録情報は保持されます。"},
+    {"id":"Set_ClearSimilarConfirmFmt","type":"ui","zh":"清空「%s」的相似音效分析结果？素材和入库记录保留。","en":"Clear similar sound analysis in “%s”? Audio and library records are kept.","ja":"「%s」の類似音声の分析結果を消去しますか？音声と登録情報は保持されます。"},
     {"id":"Set_ConfirmClearSimilar","type":"ui","zh":"确认清空","en":"Clear analysis","ja":"分析結果を消去"},
     {"id":"Set_CancelClearSimilar","type":"ui","zh":"取消","en":"Cancel","ja":"キャンセル"},
     {"id":"Set_ClearSimilarDoneFmt","type":"ui","zh":"已清空 %lld 条分析结果","en":"Cleared %lld analysis results","ja":"%lld 件の分析結果を消去しました"},

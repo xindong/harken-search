@@ -47,6 +47,8 @@ public:
     int64_t SegmentCount();
     bool VisitSegments(const std::function<bool(int64_t, const AudioEmbeddingSegment&)>& visitor);
     bool Invalidate(int64_t id);
+    static int64_t MigrateAcousticStorage(sqlite3* offlineCopy, std::string& error,
+                                         const FeatureExtractionCancelCheck& cancel = {});
     // Removes only this database's V2 analysis and segment rows. Returns -1
     // on failure; a failed transaction leaves both tables unchanged.
     int64_t ClearAll();

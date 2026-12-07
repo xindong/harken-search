@@ -14,8 +14,11 @@ if(Python3_Interpreter_FOUND)
 endif()
 target_sources(HarkenSearch PRIVATE
     src/AcousticSimilarity.cpp src/AcousticSimilarityFile.cpp
+    src/AcousticStorageCodec.cpp
     src/AudioEmbeddingService.cpp src/SimilarityAnalysisStore.cpp
     src/SimilarityIndexer.cpp src/SimilarityQueryV2.cpp)
+set_property(SOURCE src/AcousticStorageCodec.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+    "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(HARKEN_ONNXRUNTIME_ROOT)
     target_compile_definitions(HarkenSearch PRIVATE HARKEN_WITH_ONNX=1)
     target_include_directories(HarkenSearch SYSTEM PRIVATE ${HARKEN_ONNXRUNTIME_ROOT}/include)
