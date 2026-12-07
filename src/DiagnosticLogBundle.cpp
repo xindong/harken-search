@@ -31,6 +31,9 @@ struct EventRule {
     bool prefix = false;
     const char* exportCategory = nullptr;
     bool exportReason = false;
+    // Exports the bounded [A-Za-z0-9_.-] token that follows the prefix instead
+    // of dropping the detail. Used for fixed identifiers such as frame phases.
+    bool exportToken = false;
 };
 
 constexpr EventRule kEvents[]{
@@ -123,6 +126,9 @@ constexpr EventRule kEvents[]{
     {Type::Action, "UI", "Physical All-Select Executed", "PhysicalAllSelect"},
     {Type::Metric, "Frame", "FPS", "FPS"},
     {Type::Metric, "Pointer", "FrameSpikeMs", "FrameSpikeMs"},
+    {Type::Metric, "Pointer", "UiStallMs", "UiStallMs"},
+    {Type::Metric, "Pointer", "UiStallOutsideFrameMs", "UiStallOutsideFrameMs"},
+    {Type::Performance, "Pointer", "StallPhase ", "UiStallPhase", true, nullptr, false, true},
     {Type::Performance, "WebView", "FrameOverhead", "FrameOverhead"},
 };
 
@@ -213,6 +219,16 @@ Json publicRow(const DiagLogEntry& entry, int64_t clickMs, size_t threadGroup) {
                                        lower.find("key") != std::string::npos;
                 if (!code.empty()) result["reason_code"] = sensitive ? "redacted" : code;
             }
+        }
+        if (match->exportToken && detail.size() > match->detail.size()) {
+            std::string token;
+            for (const char ch : detail.substr(match->detail.size())) {
+                const bool keep = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                                  (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.';
+                if (!keep || token.size() >= 48) break;
+                token.push_back(ch);
+            }
+            if (!token.empty()) result["phase"] = token;
         }
         if (entry.type == Type::Performance && std::isfinite(entry.durationMs) && entry.durationMs >= 0)
             result["duration_ms"] = entry.durationMs;
