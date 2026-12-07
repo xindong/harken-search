@@ -134,3 +134,6 @@ MEMORY.local.md
 /qa-build/
 /.vs/
 
+
+# Local Claude Code skill copies; the tracked copies live in .agents/skills.
+.claude/
