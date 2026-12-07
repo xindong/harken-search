@@ -166,6 +166,16 @@ def test_failure_details_state_the_condition_and_keep_the_path():
     assert "Main_PathLabelSpace" in details
 
 
+def test_failure_detail_copy_is_observable_for_the_isolation_qa():
+    details = SCAN.split('BeginTransientScrollbarPopupModal("##ScanFailureDetails"', 1)[1]
+    # The isolation run asserts the rendered text, not just a screenshot.
+    assert "scan.failures.unavailable" in details
+    assert 'std::string("scan.failures.") + name + ".0"' in details
+    for name in ('observeRow("reason"', 'observeRow("advice"', 'observeRow("condition"', 'observeRow("path"'):
+        assert name in details, name
+    assert "BeginScanDialogQaTexts" in details
+
+
 def test_paused_rescan_keeps_every_selected_folder():
     assert "state.lastScannedFolders = foldersToScan" in SCAN
     assert "resume ? state.lastScannedFolders" in SCAN

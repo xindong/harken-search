@@ -8,6 +8,7 @@
 #include "PathUtils.h"  // Canonical folder filtering.
 #include "ScanFailureHistoryCapture.h"
 #include "ScanFailureExport.h"
+#include "ScanDialogQaText.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
 #endif
@@ -8027,7 +8028,12 @@ static void PollQaCommandFile(AppState& state) {
                 {"removal", {{"active", state.folderRemoval.Active()}, {"phase", static_cast<int>(state.folderRemovalPhase)},
                     {"count", state.folderRemovalCount}, {"details", state.folderRemovalDetails},
                     {"error", state.folderRemovalError}}},
-                {"manual_similarity", state.manualSimilarityTask}}).dump();
+                {"manual_similarity", state.manualSimilarityTask},
+                {"scan_dialog_texts", [&] { auto rows = nlohmann::json::array();
+                    for (const auto& text : HarkenSearch::g_scanDialogQaTexts)
+                        rows.push_back({{"id", text.id}, {"text", text.text}});
+                    return rows; }()},
+                {"scan_dialog_texts_frame", HarkenSearch::g_scanDialogQaFrame}}).dump();
         } else result = R"({"ok":false,"error":"unknown_scan_ui_action"})";
 #else
         result = R"({"ok":false,"error":"preview_isolation_disabled"})";

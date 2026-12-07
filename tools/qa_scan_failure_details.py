@@ -110,13 +110,23 @@ def run(args):
             require(state['succeeded'] == good and state['failed'] == bad, '失败计数不符 ' + str(state))
             return state
 
-        def open_and_return(label, expect_failed, expand=False):
+        def dialog_texts(state):
+            return {item['id']: item['text'] for item in state.get('scan_dialog_texts') or []}
+
+        def open_and_return(label, expect_failed, expand=False, expect_unavailable=False):
             # The result page states the failure count and the plain-language
             # reason per category before the details are opened.
             ui.shot(label + '-result', 'scan.result.failures', '##ScanResult')
             ui.click('scan.result.failures', '##ScanResult')
             state = ui.wait(lambda s: ui.target(s, 'scan.failures.back', '##ScanFailureDetails') is not None, '失败明细已打开')
             require(state['imgui_errors'] == 0, '界面报错 ' + str(state['imgui_debug_log']))
+            if expect_unavailable:
+                # The message must be the rendered text of this frame, not just
+                # a screenshot of any non-empty dialog.
+                time.sleep(.2)
+                state = ui.state()
+                unavailable = dialog_texts(state).get('scan.failures.unavailable', '')
+                require('没有可读取的失败文件记录' in unavailable, '无明细提示没有实际显示：' + repr(unavailable))
             if expand:
                 # The row label names the plain-language reason; expanding it
                 # shows the recorded condition (size, system detail, path).
@@ -124,6 +134,11 @@ def run(args):
                 time.sleep(.4)
                 state = ui.state()
                 require(state['imgui_errors'] == 0, '展开失败明细后界面报错 ' + str(state['imgui_debug_log']))
+                rendered = dialog_texts(state)
+                reason = rendered.get('scan.failures.reason.0', '')
+                require('0 字节' in reason and '128' in reason, '展开行没有写出具体条件：' + repr(rendered))
+                require(rendered.get('scan.failures.path.0', '').startswith(('路径', 'Path', 'パス')),
+                        '展开行没有可读的文件路径：' + repr(rendered))
             shot = ui.shot(label + '-details', 'scan.failures.back', '##ScanFailureDetails')
             if expand:
                 ui.click('scan.failures.error.0', '##ScanFailureDetails')
@@ -145,7 +160,7 @@ def run(args):
         remember('221-failures-open-and-return', opened, shot)
         # Same finished scan: unreadable per-file records. Counts must survive.
         require(driver.command({'cmd': 'scan_dialog_ui', 'action': 'drop_failure_details'})['ok'], '无法注入无明细')
-        opened, shot = open_and_return('no-details', 221)
+        opened, shot = open_and_return('no-details', 221, expect_unavailable=True)
         remember('no-readable-details-shows-message-and-returns', opened, shot)
         done()
 
