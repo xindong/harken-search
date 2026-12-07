@@ -563,6 +563,7 @@ set(APP_SOURCES
     src/CenterSenseDsp.cpp
     src/CenterSenseDataSource.cpp
     src/WaveformExtractor.cpp
+    src/WaveformSpectralAnalysis.cpp
     src/NativeFloatReader.cpp
     src/FileBrowser.cpp
     src/Database.cpp

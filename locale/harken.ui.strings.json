@@ -625,16 +625,16 @@
     {
       "id": "View_ClassicGreen",
       "type": "ui",
-      "zh": "经典绿色",
-      "en": "Classic Green",
-      "ja": "クラシックグリーン"
+      "zh": "原色波形",
+      "en": "Original waveform",
+      "ja": "元の波形色"
     },
     {
       "id": "View_FreqColor",
       "type": "ui",
-      "zh": "频率着色 (Reaper风格)",
-      "en": "Frequency Colored (Reaper Style)",
-      "ja": "周波数で色分け (Reaper風)"
+      "zh": "彩色波形",
+      "en": "Colored waveform",
+      "ja": "カラー波形"
     },
     {
       "id": "View_LoudnessMeter",
@@ -9731,16 +9731,58 @@
     {
       "id": "Main_LightSpectrumCheck",
       "type": "ui",
-      "zh": "光谱",
-      "en": "Spectrum",
-      "ja": "スペクトル"
+      "zh": "彩色波形",
+      "en": "Colored waveform",
+      "ja": "カラー波形"
     },
     {
       "id": "Main_FreqColorModeTip",
       "type": "ui",
-      "zh": "频率着色模式：低频红/中频橙黄/高频白",
-      "en": "Frequency coloring mode: low=red / mid=orange-yellow / high=white",
-      "ja": "周波数着色モード：低域=赤 / 中域=オレンジ黄 / 高域=白"
+      "zh": "右键调色",
+      "en": "Right-click to adjust colors",
+      "ja": "右クリックで色を調整"
+    },
+    {
+      "id": "Waveform_PaletteToggleTip",
+      "type": "ui",
+      "zh": "%s · 右键调色",
+      "en": "%s · Right-click to adjust colors",
+      "ja": "%s・右クリックで色を調整"
+    },
+    {
+      "id": "Waveform_Palette",
+      "type": "ui",
+      "zh": "色带",
+      "en": "Palette",
+      "ja": "色帯"
+    },
+    {
+      "id": "Waveform_PaletteSteps",
+      "type": "ui",
+      "zh": "取色",
+      "en": "Colors",
+      "ja": "色数"
+    },
+    {
+      "id": "Waveform_PaletteCountFmt",
+      "type": "ui",
+      "zh": "%d 色",
+      "en": "%d colors",
+      "ja": "%d 色"
+    },
+    {
+      "id": "Waveform_PaletteSmooth",
+      "type": "ui",
+      "zh": "平滑",
+      "en": "Smooth",
+      "ja": "滑らか"
+    },
+    {
+      "id": "Waveform_PaletteReset",
+      "type": "ui",
+      "zh": "重置",
+      "en": "Reset",
+      "ja": "リセット"
     },
     {
       "id": "Main_SpectrumCheck",

@@ -314,6 +314,12 @@ public:
     /// 主循环每帧调用；若有就绪结果则应用并返回 true（调用方可据此 play/更新 UI）
     bool pumpLoadFileIfPending();
     bool isLoadFilePending() const { return m_loadAsyncPending.load(); }
+    uint64_t fileLoadGeneration() const { return m_loadAsyncCurrentToken.load(std::memory_order_relaxed); }
+    std::string requestedLoadPath() const
+    {
+        std::lock_guard<std::mutex> lock(m_loadAsyncRequestMutex);
+        return m_loadAsyncRequestPath;
+    }
     /// Call after pumpLoadFileIfPending()==true and any silence-skip seek;
     /// starts playback if loadFileAsync was called with playWhenReady=true.
     void playIfLoadReady();
@@ -566,7 +572,7 @@ private:
         std::chrono::steady_clock::time_point decodeCompletedAt{};
     };
     bool applyDecodedPcmLoadFileResult(LoadFileAsyncResult& result);
-    std::mutex m_loadAsyncRequestMutex;
+    mutable std::mutex m_loadAsyncRequestMutex;
     std::condition_variable m_loadAsyncRequestCv;
     std::string m_loadAsyncRequestPath;
     uint64_t m_loadAsyncRequestToken = 0;

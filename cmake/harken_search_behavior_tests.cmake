@@ -1148,6 +1148,13 @@ endif()
 add_test(NAME TestWaveformPresentationPolicy COMMAND TestWaveformPresentationPolicy)
 aura_set_test_labels(TestWaveformPresentationPolicy core)
 
+add_executable(TestWaveformSpectralColor EXCLUDE_FROM_ALL
+    tests/test_waveform_spectral_color.cpp
+)
+target_include_directories(TestWaveformSpectralColor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME TestWaveformSpectralColor COMMAND TestWaveformSpectralColor)
+aura_set_test_labels(TestWaveformSpectralColor core)
+
 add_executable(TestImportPrecomputeWaveform EXCLUDE_FROM_ALL
     tests/test_import_precompute_waveform.cpp
     tests/test_database_link_stubs.cpp
@@ -6918,7 +6925,7 @@ if(Python3_Interpreter_FOUND)
 
     add_test(
         NAME TestWaveformFooterLoudnessLabelContract
-        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_waveform_footer_loudness_label_contract.py"
+        COMMAND ${Python3_EXECUTABLE} -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_waveform_footer_loudness_label_contract.py"
     )
     set_tests_properties(TestWaveformFooterLoudnessLabelContract PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}

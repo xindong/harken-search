@@ -88,6 +88,8 @@
 #include "MetadataReader.h"
 #include "MiniWaveformRender.h"
 #include "SpectrogramMath.h"
+#include "SpectrumFft.h"
+#include "WaveformSpectralAnalysis.h"
 #include "FloatingPanelLayout.h"
 #include "DockDragSession.h"
 #include "DockHitTest.h"
@@ -6225,7 +6227,17 @@ void LoadAppSettings(AppState& state) {
     }
 
     // Waveform visualization options
-    state.waveformColorMode = (AppState::WaveformColorMode)ParseInt(kv["waveformColorMode"], (int)state.waveformColorMode);
+    // Older builds stored this switch as waveformColorMode (0 classic / 1 colored); honor it until
+    // the new key has been written once.
+    const bool legacySpectralColor =
+        ParseInt(kv["waveformColorMode"], static_cast<int>(state.waveformColorMode)) ==
+        static_cast<int>(WaveformColorMode::FrequencyColored);
+    state.waveformColorMode = ParseBool(kv["waveformSpectralColorEnabled"], legacySpectralColor)
+        ? WaveformColorMode::FrequencyColored : WaveformColorMode::Classic;
+    state.waveformPalette = WaveformSpectralColor::NormalizePalette({
+        ParseInt(kv["waveformPaletteStart"], state.waveformPalette.start),
+        ParseInt(kv["waveformPaletteEnd"], state.waveformPalette.end),
+        ParseInt(kv["waveformPaletteSteps"], state.waveformPalette.steps)});
     state.showLoudnessMeter = kEnableLufsUiAndDetection
         ? ParseBool(kv["showLoudnessMeter"], state.showLoudnessMeter)
         : false;
@@ -6933,7 +6945,11 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     items.push_back({"fadeInOutMs", std::to_string(state.settings.fadeInOutMs)});
 
     // Waveform visualization options
-    items.push_back({"waveformColorMode", std::to_string((int)state.waveformColorMode)});
+    items.push_back({"waveformSpectralColorEnabled",
+        state.waveformColorMode == WaveformColorMode::FrequencyColored ? "1" : "0"});
+    items.push_back({"waveformPaletteStart", std::to_string(state.waveformPalette.start)});
+    items.push_back({"waveformPaletteEnd", std::to_string(state.waveformPalette.end)});
+    items.push_back({"waveformPaletteSteps", std::to_string(state.waveformPalette.steps)});
     items.push_back({"showLoudnessMeter", state.showLoudnessMeter ? "1" : "0"});
     items.push_back({"showSpectrogram", state.showSpectrogram ? "1" : "0"});
     items.push_back({"showLoudnessOverlay", state.showLoudnessOverlay ? "1" : "0"});
@@ -23813,36 +23829,6 @@ void ApplyThemeForSettings(const AppState& state, float scale) {
 
 // FFT and spectrogram generation
 
-// Simple radix-2 FFT (Cooley-Tukey algorithm)
-static void FFT(std::vector<std::complex<float>>& x) {
-    size_t N = x.size();
-    if (N <= 1) return;
-
-    // Bit-reversal permutation
-    for (size_t i = 1, j = 0; i < N; i++) {
-        size_t bit = N >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(x[i], x[j]);
-    }
-
-    // Cooley-Tukey iterative FFT
-    for (size_t len = 2; len <= N; len <<= 1) {
-        float angle = -2.0f * 3.14159265358979f / (float)len;
-        std::complex<float> wlen(cosf(angle), sinf(angle));
-        for (size_t i = 0; i < N; i += len) {
-            std::complex<float> w(1.0f, 0.0f);
-            for (size_t j = 0; j < len / 2; j++) {
-                std::complex<float> u = x[i + j];
-                std::complex<float> t = w * x[i + j + len / 2];
-                x[i + j] = u + t;
-                x[i + j + len / 2] = u - t;
-                w *= wlen;
-            }
-        }
-    }
-}
-
 // Readable spectrogram heat color mapping.
 static ImU32 SpectrogramColor(float magnitude, float freqRatio) {
     (void)freqRatio;
@@ -24744,7 +24730,7 @@ static bool GenerateSpectrogramPixels(const std::string& filePath, std::vector<u
                 const float sample = (idx >= 0 && idx < (int)framesRead) ? samples[(size_t)idx] : 0.0f;
                 runtime.fftData[(size_t)i] = std::complex<float>(sample * runtime.window[(size_t)i], 0.0f);
             }
-            FFT(runtime.fftData);
+            ForwardSpectrumFft(runtime.fftData);
         }
 
         // Extract magnitude and map to texture using log-frequency placement.
@@ -25153,27 +25139,202 @@ static void PumpSpectrogramAsync(AppState& state, const AudioFileInfo& fileInfo,
     }
 }
 
-// Frequency-to-color mapping (Reaper style: low freq warm, high freq cool)
-static ImU32 FrequencyToColor(float freqRatio, float intensity) {
-    // freqRatio: 0.0 = low freq (warm: red/orange), 1.0 = high freq (cool: cyan/blue)
-    // Use HSV-like mapping: low=30° (orange), high=200° (cyan)
-    float hue = 30.0f + freqRatio * 170.0f;  // 30-200 degrees
-    float sat = 0.7f + intensity * 0.3f;
-    float val = 0.5f + intensity * 0.5f;
+static WaveformSpectralColor::Paint CurrentWaveformSpectralPaint(AppState& state,
+                                                               const AudioFileInfo& file,
+                                                               bool waveformReady)
+{
+    static WaveformSpectralColor::AnalysisCache cache;
+    const bool enabled = state.waveformColorMode == WaveformColorMode::FrequencyColored;
+    // Start as soon as the load request names the file, so analysis overlaps decoding and
+    // waveform generation instead of running after the waveform is already showable.
+    const bool loadPending = state.audioEngine.isLoadFilePending();
+    const std::string path = loadPending ? state.audioEngine.requestedLoadPath() : file.filePath;
+    const bool analyze = (loadPending || waveformReady) && !path.empty();
+    const auto* timeline = cache.Update(analyze ? path : std::string{},
+        state.audioEngine.fileLoadGeneration(), state.audioEngine.isMono(),
+        state.audioEngine.getChannelSolo());
+    const bool hold = enabled && analyze && !timeline && cache.IsPending();
+    if (!enabled || !timeline) return {nullptr, nullptr, hold};
 
-    // Simple HSV to RGB
-    float c = val * sat;
-    float x = c * (1.0f - fabsf(fmodf(hue / 60.0f, 2.0f) - 1.0f));
-    float m = val - c;
-    float r, g, b;
-    if (hue < 60) { r = c; g = x; b = 0; }
-    else if (hue < 120) { r = x; g = c; b = 0; }
-    else if (hue < 180) { r = 0; g = c; b = x; }
-    else if (hue < 240) { r = 0; g = x; b = c; }
-    else if (hue < 300) { r = x; g = 0; b = c; }
-    else { r = c; g = 0; b = x; }
+    const bool lightSurface = ThemeColors::isLightChromeTheme(ThemeColors::current());
+    return {timeline, &cache.Colors(state.waveformPalette, g_waveformColor & ~IM_COL32_A_MASK, lightSurface), false};
+}
 
-    return IM_COL32((int)((r + m) * 255), (int)((g + m) * 255), (int)((b + m) * 255), 255);
+static void SetWaveformSpectralColorMode(AppState& state, bool colored)
+{
+    const auto mode = colored ? WaveformColorMode::FrequencyColored : WaveformColorMode::Classic;
+    if (state.waveformColorMode == mode) return;
+    state.waveformColorMode = mode;
+    MarkSettingsDirty(state);
+}
+
+static void DrawWaveformPalettePopup(AppState& state)
+{
+    using namespace WaveformSpectralColor;
+    constexpr const char* popupId = "##WaveformPalette";
+    const ImVec2 anchorMin = ImGui::GetItemRectMin();
+    const ImVec2 anchorMax = ImGui::GetItemRectMax();
+    const ImGuiID anchorId = ImGui::GetItemID();
+    const bool focused = ImGui::IsItemFocused() && ImGui::IsWindowFocused();
+    const bool touchHold = ImGui::GetIO().MouseSource != ImGuiMouseSource_Mouse &&
+        ImGui::IsItemActive() && ImGui::GetIO().MouseDownDuration[ImGuiMouseButton_Left] >= 0.45f &&
+        !ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+    if ((ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) ||
+        (focused && (ImGui::IsKeyPressed(ImGuiKey_DownArrow, ImGuiInputFlags_None, anchorId) ||
+                     ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_F10))) || touchHold) {
+        if (touchHold) ImGui::ClearActiveID();
+        ImGui::OpenPopup(popupId);
+    }
+    if (!ImGui::IsPopupOpen(popupId)) return;
+
+    const float scale = aura::ui::dpi::UiScale();
+    const ImGuiViewport* viewport = ImGui::GetWindowViewport();
+    const float gap = 6.0f * scale;
+    const float width = std::min(288.0f * scale, viewport->WorkSize.x - 2.0f * gap);
+    if (width < 32.0f) return;
+    const float left = std::clamp((anchorMin.x + anchorMax.x - width) * 0.5f,
+        viewport->WorkPos.x + gap, viewport->WorkPos.x + viewport->WorkSize.x - width - gap);
+    const float roomAbove = anchorMin.y - viewport->WorkPos.y;
+    const float roomBelow = viewport->WorkPos.y + viewport->WorkSize.y - anchorMax.y;
+    const bool above = roomAbove >= 130.0f * scale || roomAbove >= roomBelow;
+    ImGui::SetNextWindowPos({left, above ? anchorMin.y - gap : anchorMax.y + gap},
+        ImGuiCond_Always, {0.0f, above ? 1.0f : 0.0f});
+    ImGui::SetNextWindowSize({width, 0.0f});
+    const auto& scheme = ThemeColors::current();
+    const bool light = ThemeColors::isLightChromeTheme(scheme);
+    ImGui::PushStyleColor(ImGuiCol_Border, ThemeColors::popupBorder(scheme));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {9.0f * scale, 11.0f * scale});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.0f * scale, 4.0f * scale});
+    if (BeginTransientScrollbarPopup(popupId, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+        auto& palette = state.waveformPalette;
+        const auto prior = palette;
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const float textRight = origin.x + ImGui::GetContentRegionAvail().x;
+        ImGui::TextUnformatted(L(Waveform_Palette));
+        char rangeText[24];
+        std::snprintf(rangeText, sizeof(rangeText), "%d%% - %d%%", palette.start, palette.end);
+        ImGui::SameLine();
+        ImGui::SetCursorScreenPos({textRight - ImGui::CalcTextSize(rangeText).x, origin.y});
+        ImGui::TextDisabled("%s", rangeText);
+
+        const ImVec2 row = ImGui::GetCursorScreenPos();
+        const float rowWidth = ImGui::GetContentRegionAvail().x;
+        const float rowHeight = 40.0f * scale;
+        const float inset = 6.0f * scale;
+        const float trackLeft = row.x + inset;
+        const float trackWidth = std::max(1.0f, rowWidth - 2.0f * inset);
+        const auto pos = [&](float percent) { return trackLeft + trackWidth * percent / 100.0f; };
+        const float start = pos(static_cast<float>(palette.start));
+        const float end = pos(static_cast<float>(palette.end));
+        const float grip = std::min(inset, (end - start) * 0.30f);
+        const auto dragPart = [&](const char* id, const char* zone, DragPart part, float from, float to) {
+            ImGui::SetCursorScreenPos({from, row.y});
+            ImGui::InvisibleButton(id, {to - from, rowHeight}, ImGuiButtonFlags_EnableNav);
+            ThemeInspector::RegisterLastItem(zone, L(Waveform_Palette), "src/main.cpp");
+            const ImGuiID itemId = ImGui::GetItemID();
+            ImGuiStorage* storage = ImGui::GetStateStorage();
+            const ImGuiID startKey = itemId ^ 0x5899u;
+            const ImGuiID endKey = itemId ^ 0x5A23u;
+            if (ImGui::IsItemActivated()) {
+                storage->SetInt(startKey, palette.start);
+                storage->SetInt(endKey, palette.end);
+            }
+            if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                const int delta = static_cast<int>(std::lround(
+                    100.0f * ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f).x / trackWidth));
+                palette = MovePalette({storage->GetInt(startKey), storage->GetInt(endKey), palette.steps}, part, delta);
+            }
+            if (ImGui::IsItemFocused() && ImGui::IsWindowFocused() && !ImGui::IsItemActive()) {
+                const int step = ImGui::GetIO().KeyShift ? 5 : 1;
+                for (ImGuiKey key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow}) {
+                    ImGui::SetKeyOwner(key, itemId);
+                    if (ImGui::IsKeyPressed(key, ImGuiInputFlags_Repeat, itemId))
+                        palette = MovePalette(palette, part, key == ImGuiKey_LeftArrow ? -step : step);
+                }
+            }
+            if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+                ImGui::SetMouseCursor(part == DragPart::Selection ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeEW);
+            aura::ui::DrawFocusRing();
+        };
+        dragPart("##PaletteStart", "waveform.palette.start", DragPart::Start, start - inset, start + grip);
+        dragPart("##PaletteSelection", "waveform.palette.selection", DragPart::Selection, start + grip, end - grip);
+        dragPart("##PaletteEnd", "waveform.palette.end", DragPart::End, end - grip, end + inset);
+
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float center = row.y + rowHeight * 0.5f;
+        const float top = center - 7.0f * scale;
+        const float bottom = center + 7.0f * scale;
+        const auto colorAt = [&](float value) {
+            return PaletteDataColor(value, light) | IM_COL32_A_MASK;
+        };
+        for (int stop = 0; stop < 5; ++stop) {
+            const float startPercent = stop * 20.0f;
+            const float endPercent = startPercent + 20.0f;
+            const auto cold = colorAt(startPercent);
+            const auto warm = colorAt(endPercent);
+            draw->AddRectFilledMultiColor({pos(startPercent), top}, {pos(endPercent), bottom}, cold, warm, warm, cold);
+        }
+        const float from = pos(static_cast<float>(palette.start));
+        const float to = pos(static_cast<float>(palette.end));
+        const auto dim = ImGui::GetColorU32(ImGuiCol_PopupBg, 0.64f);
+        draw->AddRectFilled({trackLeft, top}, {from, bottom}, dim);
+        draw->AddRectFilled({to, top}, {pos(100.0f), bottom}, dim);
+        for (int step = 0; step < palette.steps; ++step) {
+            const float begin = static_cast<float>(step) / palette.steps;
+            const float finish = static_cast<float>(step + 1) / palette.steps;
+            const float sample = PaletteSamplePosition(palette, (begin + finish) * 0.5f);
+            draw->AddRectFilled({from + (to - from) * begin, top}, {from + (to - from) * finish, bottom}, colorAt(sample));
+        }
+        const ImU32 outline = ImGui::GetColorU32(ImGuiCol_Text);
+        draw->AddRect({from, top}, {to, bottom}, outline, 0.0f, 0, scale);
+        for (const float handle : {from, to}) {
+            draw->AddRectFilled({handle - 2.0f * scale, top - 3.0f * scale},
+                {handle + 2.0f * scale, bottom + 3.0f * scale}, outline, 2.0f * scale);
+        }
+
+        ImGui::SetCursorScreenPos({row.x, row.y + rowHeight + ImGui::GetStyle().ItemSpacing.y});
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(L(Waveform_PaletteSteps));
+        ImGui::SameLine();
+        const float resetWidth = ImGui::CalcTextSize(L(Waveform_PaletteReset)).x
+            + 2.0f * ImGui::GetStyle().FramePadding.x;
+        ImGui::SetNextItemWidth(std::max(45.0f * scale,
+            ImGui::GetContentRegionAvail().x - resetWidth - ImGui::GetStyle().ItemSpacing.x));
+        char stepText[32];
+        const auto stepLabel = [&](int steps) {
+            if (steps == 0) return L(Waveform_PaletteSmooth);
+            std::snprintf(stepText, sizeof(stepText), L(Waveform_PaletteCountFmt), steps);
+            return static_cast<const char*>(stepText);
+        };
+        if (BeginTransientScrollbarCombo("##PaletteSteps", stepLabel(palette.steps), ImGuiComboFlags_HeightRegular)) {
+            const ImGuiWindow* menu = ImGui::GetCurrentWindow();
+            ThemeInspector::RegisterZone(menu->Pos,
+                {menu->Pos.x + menu->Size.x, menu->Pos.y + menu->Size.y},
+                "waveform.palette.stepsMenu", L(Waveform_PaletteSteps), "src/main.cpp");
+            for (int steps = 0; steps <= kMaxPaletteSteps; steps += steps == 0 ? 2 : 1) {
+                ImGui::PushID(steps);
+                if (ImGui::Selectable(stepLabel(steps), steps == palette.steps)) palette.steps = steps;
+                if (ThemeInspector::IsCollecting()) {
+                    char zone[48];
+                    std::snprintf(zone, sizeof(zone), "waveform.palette.steps.%d", steps);
+                    ThemeInspector::RegisterLastItem(zone, L(Waveform_PaletteSteps), "src/main.cpp");
+                }
+                if (steps == palette.steps) ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ThemeInspector::RegisterLastItem("waveform.palette.steps", L(Waveform_PaletteSteps), "src/main.cpp");
+        ImGui::SameLine();
+        if (ImGui::Button(L(Waveform_PaletteReset))) palette = {};
+        ThemeInspector::RegisterLastItem("waveform.palette.reset", L(Waveform_PaletteReset), "src/main.cpp");
+        if (!(palette == prior)) MarkSettingsDirty(state);
+        if (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
 }
 
 struct WaveOnsetCacheEntry {
@@ -25865,7 +26026,8 @@ static void DrawWaveformLoadingPlaceholder(ImVec2 pos, float width, float height
 void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float width, float height,
                              float inPoint = 0.0f, float outPoint = 1.0f,
                              float zoom = 1.0f, double viewCenter = 0.5,  // Double precision for long, highly zoomed timelines.
-                             float durationSeconds = 0.0f, int colorMode = 0, bool transparentBg = false,
+                             float durationSeconds = 0.0f,
+                             WaveformSpectralColor::Paint spectralPaint = {}, bool transparentBg = false,
                              float waveformAlpha = 1.0f, float volumeScale = 1.0f, bool isReversed = false,
                              int waveformStyle = 0, float regionFadeInNorm = 0.0f,
                              float regionFadeOutNorm = 0.0f, float amplitudeFocusBoost = 1.0f) {
@@ -25899,11 +26061,6 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
     float zoomClamped = std::clamp(zoom, 1.0f, 20.0f);
     bool zoomCleanMode = (zoomClamped >= 2.0f);
-    if (zoomCleanMode && colorMode == 1) {
-        // At high zoom, disable rainbow freq coloring to reduce visual clutter.
-        colorMode = 0;
-    }
-
     // Keep viewport mapping in double precision through the full calculation.
     double windowSize = 1.0 / (double)zoomClamped;
     double startNorm = 0.0;
@@ -26001,7 +26158,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
     float centerY = waveTop + waveHeight / 2;
 
-    if (waveform.isReady && !waveform.peaks.empty()) {
+    if (waveform.isReady && !waveform.peaks.empty() && !spectralPaint.pending) {
         const int numPeaks = (int)waveform.peaks.size();
         int nCh = waveform.numChannels;
         if (nCh < 1) nCh = waveform.isStereo ? 2 : 1; // backward compat
@@ -26059,24 +26216,19 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
         const float focusBoost = std::clamp(amplitudeFocusBoost, 1.0f, 3.0f);
         float volScale = std::clamp(volumeScale * focusBoost, 0.0f, 14.0f);
 
-        // Helper to estimate frequency content by comparing adjacent frames
-        // 所有索引必须严格校验 [0, numPeaks)，防止越界读取音频 buffer
-        auto estimateFreqRatio = [&](int frameIdx, int channel = 0) -> float {
-            if (frameIdx <= 0 || frameIdx >= frameCount - 1) return 0.5f;
-            int step = nCh;
-            int idx = frameIdx * step + channel;
-            int prevIdx = (frameIdx - 1) * step + channel;
-            int nextIdx = (frameIdx + 1) * step + channel;
-            // 严格边界校验：三个索引都必须在合法范围内
-            if (idx < 0 || idx >= numPeaks ||
-                prevIdx < 0 || prevIdx >= numPeaks ||
-                nextIdx < 0 || nextIdx >= numPeaks) return 0.5f;
-
-            // Use derivative of peak values as frequency estimate
-            float diff = fabsf(waveform.peaks[nextIdx] - waveform.peaks[prevIdx]);
-            float avgLevel = (waveform.peaks[idx] + 0.01f);  // +0.01 防除零
-            float ratio = diff / avgLevel;
-            return std::clamp(ratio * 2.0f, 0.0f, 1.0f);  // Normalize
+        const bool useSpectral = spectralPaint.timeline && spectralPaint.colors && spectralPaint.timeline->channels == nCh;
+#if ARIS_PREVIEW_ISOLATION
+        if (g_appState && g_appState->waveformColorMode == WaveformColorMode::FrequencyColored && !useSpectral)
+            ++g_appState->qaRegions.waveOriginalWhileColorFrames;
+        if (g_appState && useSpectral) g_appState->qaRegions.waveColoredDrawFrame = ImGui::GetFrameCount();
+#endif
+        const double normPerPixel = windowSize / width;
+        auto spectralColorAt = [&](float screenX, int channel, ImU32 original) -> ImU32 {
+            if (!useSpectral) return original;
+            const double time = startNorm + (screenX - pos.x) * normPerPixel;
+            const auto code = spectralPaint.timeline->CodeAt(time, channel, nCh, isReversed);
+            if (code == 0) return original;
+            return (*spectralPaint.colors)[code] | (original & IM_COL32_A_MASK);
         };
 
         // Smooth waveform drawing using filled polygons for continuous appearance
@@ -26088,21 +26240,16 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
             // Build upper and lower envelope points (reuse thread-local buffers to avoid per-frame churn)
             thread_local std::vector<ImVec2> upperPeak, lowerPeak, upperRms, lowerRms;
-            thread_local std::vector<ImU32> peakColors, rmsColors;
             upperPeak.clear();
             lowerPeak.clear();
             upperRms.clear();
             lowerRms.clear();
-            peakColors.clear();
-            rmsColors.clear();
 
             int estimatedPoints = std::max(2, (visibleFrames + sampleStep - 1) / sampleStep);
             upperPeak.reserve(estimatedPoints);
             lowerPeak.reserve(estimatedPoints);
             upperRms.reserve(estimatedPoints);
             lowerRms.reserve(estimatedPoints);
-            peakColors.reserve(estimatedPoints);
-            rmsColors.reserve(estimatedPoints);
 
             for (int f = 0; f < visibleFrames; f += sampleStep) {
                 int srcFrame = startFrame + f;
@@ -26177,30 +26324,13 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                     lowerRms.push_back(ImVec2(x, std::clamp(baseY + rms * 0.5f, yTop, yBot)));
                 }
 
-                // Get color for this frame (with alpha blending)
-                ImU32 col, peakC;
-                if (colorMode == 1) {
-                    float freqRatio = estimateFreqRatio(srcFrame, channel);
-                    ImU32 baseCol = FrequencyToColor(freqRatio, waveform.peaks[idx] * 0.7f);
-                    ImU32 basePeak = FrequencyToColor(freqRatio, waveform.peaks[idx]);
-                    // Apply alpha
-                    col = (baseCol & 0x00FFFFFF) | ((alpha) << 24);
-                    peakC = (basePeak & 0x00FFFFFF) | ((alpha) << 24);
-                } else {
-                    // Distinguish left and right channels with separate lane colors.
-                    col = isRight
-                        ? IM_COL32((uint8_t)(wR * 0.82f), (uint8_t)(wG * 0.82f), (uint8_t)(wB * 0.82f), alpha)
-                        : classicWaveColor;
-                    peakC = isRight
-                        ? IM_COL32((uint8_t)(wR * 0.68f), (uint8_t)(wG * 0.68f), (uint8_t)(wB * 0.68f), alpha)
-                        : classicPeakColor;
-                }
-                rmsColors.push_back(col);
-                peakColors.push_back(peakC);
             }
 
             int n = (int)upperPeak.size();
             if (n < 2) return;
+            const ImU32 laneColor = isRight
+                ? IM_COL32((uint8_t)(wR * 0.82f), (uint8_t)(wG * 0.82f), (uint8_t)(wB * 0.82f), alpha)
+                : classicWaveColor;
 
             // Draw RMS silhouette.
             // Style 2 (Wwise-like): aggregate samples into 1-pixel columns and draw
@@ -26209,9 +26339,6 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
             // continuous filled band.
             if (waveformStyle == 2 && n >= 1) {
                 // RMS 实体填充色跟随当前主题实体波形色 (g_waveformColor)，与 style 0/1 语义一致
-                const ImU32 rmsFillCol = isRight
-                    ? IM_COL32((uint8_t)(wR * 0.82f), (uint8_t)(wG * 0.82f), (uint8_t)(wB * 0.82f), alpha)
-                    : classicWaveColor;
                 const float laneBottomY = std::clamp(baseY + hRange * 0.5f, waveClipMin.y, waveClipMax.y);
                 int i = 0;
                 while (i < n) {
@@ -26226,7 +26353,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                         drawList->AddRectFilled(
                             ImVec2(colX, colMinY),
                             ImVec2(colX + 1.0f, laneBottomY),
-                            rmsFillCol);
+                            spectralColorAt(colX + 0.5f, channel, laneColor));
                     }
                     i = j;
                 }
@@ -26234,7 +26361,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                 int quadCount = n - 1;
                 drawList->PrimReserve(quadCount * 6, quadCount * 4);
                 for (int k = 0; k < quadCount; k++) {
-                    ImU32 c1 = rmsColors[k];
+                    const ImU32 c1 = spectralColorAt(upperRms[k].x, channel, laneColor);
                     ImVec2 a = upperRms[k], b = upperRms[k + 1];
                     ImVec2 c = lowerRms[k + 1], d = lowerRms[k];
                     drawList->PrimQuadUV(a, b, c, d, ImVec2(0,0), ImVec2(1,0), ImVec2(1,1), ImVec2(0,1), c1);
@@ -26243,7 +26370,9 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
             // Draw peak envelope as polylines (Wwise-style RMS mode suppresses peak outline)
             if (n >= 2 && waveformStyle != 2) {
-                ImU32 peakCol = peakColors.empty() ? classicPeakColor : peakColors[0];
+                const ImU32 peakCol = isRight
+                    ? IM_COL32((uint8_t)(wR * 0.68f), (uint8_t)(wG * 0.68f), (uint8_t)(wB * 0.68f), alpha)
+                    : classicPeakColor;
                 ImU32 glowCol = (peakCol & 0x00FFFFFF) | ((std::max)(26, alpha / 3) << 24);
                 float glowW = 2.4f;
                 float coreW = 1.25f;
@@ -26261,9 +26390,6 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
             ImU32 lineCol = isRight
                 ? IM_COL32((uint8_t)(wR * 0.82f), (uint8_t)(wG * 0.82f), (uint8_t)(wB * 0.82f), alpha)
                 : IM_COL32(wR, wG, wB, alpha);
-            if (colorMode == 1) {
-                lineCol = IM_COL32(156, 186, 218, alpha);
-            }
 
             // Build upper and lower envelope point arrays first (reuse thread-local buffers)
             thread_local std::vector<ImVec2> upperPoints;
@@ -26298,8 +26424,15 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
             // Submit as two polylines (2 draw calls instead of N*2 AddLine calls)
             if (upperPoints.size() >= 2) {
+                const int firstVertex = drawList->VtxBuffer.Size;
                 drawList->AddPolyline(upperPoints.data(), (int)upperPoints.size(), lineCol, ImDrawFlags_None, 1.0f);
                 drawList->AddPolyline(lowerPoints.data(), (int)lowerPoints.size(), lineCol, ImDrawFlags_None, 1.0f);
+                if (useSpectral) {
+                    for (int index = firstVertex; index < drawList->VtxBuffer.Size; ++index) {
+                        auto& vertex = drawList->VtxBuffer[index];
+                        vertex.col = spectralColorAt(vertex.pos.x, channel, vertex.col);
+                    }
+                }
             }
         };
 
@@ -26310,9 +26443,6 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
             ImU32 blockCol = isRight
                 ? IM_COL32((uint8_t)(wR * 0.82f), (uint8_t)(wG * 0.82f), (uint8_t)(wB * 0.82f), alpha)
                 : IM_COL32(wR, wG, wB, alpha);
-            if (colorMode == 1) {
-                blockCol = IM_COL32(128, 154, 184, alpha);
-            }
 
             float barWidth = std::max(1.0f, pixelsPerFrame * (float)sampleStep - 1.0f);
 
@@ -26381,7 +26511,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                 drawList->PrimRect(
                     ImVec2(x - halfBarW, yMin),
                     ImVec2(x + halfBarW, yMax),
-                    blockCol
+                    spectralColorAt(x, channel, blockCol)
                 );
             }
         };
@@ -26480,18 +26610,20 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                 yBot = std::clamp(yBot, waveClipMin.y, waveClipMax.y);
                 if (yTop >= yBot) continue;
 
+                const ImU32 fillColor = spectralColorAt(x + 0.5f, channel, solidFillCol);
+                const ImU32 edgeColor = (fillColor & ~IM_COL32_A_MASK) | (solidEdgeCol & IM_COL32_A_MASK);
                 drawList->AddRectFilled(
                     ImVec2(x, yTop),
                     ImVec2(x + 1.0f, yBot),
-                    solidFillCol);
+                    fillColor);
                 drawList->AddLine(
                     ImVec2(x, yTop),
                     ImVec2(x + 1.0f, yTop),
-                    solidEdgeCol, 1.0f);
+                    fillColor != solidFillCol ? edgeColor : solidEdgeCol, 1.0f);
                 drawList->AddLine(
                     ImVec2(x, yBot),
                     ImVec2(x + 1.0f, yBot),
-                    solidEdgeCol, 1.0f);
+                    fillColor != solidFillCol ? edgeColor : solidEdgeCol, 1.0f);
             }
         };
 
@@ -26562,7 +26694,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                 : IM_COL32(210, 220, 230, 160);
             drawList->AddLine(ImVec2(playheadX, pos.y), ImVec2(playheadX, pos.y + height), subtleCol, 1.2f);
         }
-    } else {
+    } else if (!spectralPaint.pending) {
         const char* text = L(Wave_NoAudioLoaded);
         ImVec2 textSize = ImGui::CalcTextSize(text);
         drawList->AddText(ImVec2(pos.x + (width - textSize.x) / 2, centerY - textSize.y / 2),
@@ -30112,13 +30244,12 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
         {
             bool isFreqColored = (state.waveformColorMode == WaveformColorMode::FrequencyColored);
             if (ImGui::Checkbox(L(Main_LightSpectrumCheck), &isFreqColored)) {
-                state.waveformColorMode = isFreqColored
-                    ? WaveformColorMode::FrequencyColored
-                    : WaveformColorMode::Classic;
+                SetWaveformSpectralColorMode(state, isFreqColored);
             }
             if (HoveredForHelp()) {
                 HarkenSearch::SetTooltip(L(Main_FreqColorModeTip));
             }
+            DrawWaveformPalettePopup(state);
         }
         ImGui::SameLine();
         bool toggledSpec = ImGui::Checkbox(L(Main_SpectrumCheck), &state.showSpectrogram);
@@ -30217,6 +30348,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
         // Sticky gate: 首次等 detail 精度，一旦显示 live 就保留（避免 zoom 闪回 placeholder）。
         bool hasLiveWaveform = HasShowableMainWaveform(state, fileInfo, wfPtr);
         bool waveformValid = hasLiveWaveform; // 诊断与兼容
+        const auto spectralPaint = CurrentWaveformSpectralPaint(state, fileInfo, isAudioLoaded && hasLiveWaveform);
         {
             static bool s_hybridMainWaveContextUsable = false;
             const bool hybridContextUsable = isAudioLoaded && waveformValid;
@@ -30383,7 +30515,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                     if (hasLiveWaveform) {
                         DrawMainWaveform(*wfPtr, playPos, waveformWidth, waveHeight,
                             inPt, outPt, state.waveformDisplayZoom, state.waveformDisplayViewCenter,
-                            fileInfo.durationSeconds, (int)state.waveformColorMode,
+                            fileInfo.durationSeconds, spectralPaint,
                             false, 1.0f, volScale, isReversed, drawStyle,
                             state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                             state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -30448,7 +30580,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                     if (hasLiveWaveform) {
                         DrawMainWaveform(*wfPtr, playPos, waveformWidth, waveformHeight,
                             inPt, outPt, state.waveformDisplayZoom, state.waveformDisplayViewCenter,
-                            fileInfo.durationSeconds, (int)state.waveformColorMode,
+                            fileInfo.durationSeconds, spectralPaint,
                             useTransparentBg, waveAlpha, volScale, isReversed, drawStyle,
                             state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                             state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -30487,7 +30619,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                     DrawMainWaveform(*wfPtr, livePlayPos, waveformWidth, waveformHeight,
                         state.audioEngine.getInPoint(), state.audioEngine.getOutPoint(),
                         state.waveformDisplayZoom, (double)state.waveformDisplayViewCenter,
-                        fileInfo.durationSeconds, (int)state.waveformColorMode,
+                        fileInfo.durationSeconds, spectralPaint,
                         false, 1.0f, currentVolume * state.waveformAmplitudeScale, isReversed, drawStyle,
                         state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                         state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -38513,10 +38645,10 @@ void RenderUI(AppState& state) {
                 bool classicMode = (state.waveformColorMode == AppState::WaveformColorMode::Classic);
                 bool freqMode = (state.waveformColorMode == AppState::WaveformColorMode::FrequencyColored);
                 if (ImGui::MenuItem(L(View_ClassicGreen), nullptr, classicMode)) {
-                    state.waveformColorMode = AppState::WaveformColorMode::Classic;
+                    SetWaveformSpectralColorMode(state, false);
                 }
                 if (ImGui::MenuItem(L(View_FreqColor), nullptr, freqMode)) {
-                    state.waveformColorMode = AppState::WaveformColorMode::FrequencyColored;
+                    SetWaveformSpectralColorMode(state, true);
                 }
                 menuChromeWaveform.reset();
                 ImGui::EndMenu();
@@ -50877,6 +51009,7 @@ void RenderUI(AppState& state) {
         // Sticky gate: 首次等 detail 精度，避免 mini→detail 水平位移；同文件内保留 live。
         bool hasLiveWaveform = HasShowableMainWaveform(state, fileInfo, wfPtr);
         bool waveformValid = hasLiveWaveform;
+        const auto spectralPaint = CurrentWaveformSpectralPaint(state, fileInfo, isAudioLoaded && hasLiveWaveform);
         {
             static bool s_mainPanelMainWaveContextUsable = false;
             const bool mainPanelContextUsable = isAudioLoaded && waveformValid;
@@ -50998,7 +51131,7 @@ void RenderUI(AppState& state) {
                     if (hasLiveWaveform) {
                         DrawMainWaveform(*wfPtr, playPos, waveformWidth, waveHeight,
                             inPt, outPt, state.waveformDisplayZoom, state.waveformDisplayViewCenter,
-                            fileInfo.durationSeconds, (int)state.waveformColorMode,
+                            fileInfo.durationSeconds, spectralPaint,
                             false, 1.0f, volScale, isReversed, drawStyle,
                             state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                             state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -51065,7 +51198,7 @@ void RenderUI(AppState& state) {
                     if (hasLiveWaveform) {
                         DrawMainWaveform(*wfPtr, playPos, waveformWidth, waveformHeight,
                             inPt, outPt, state.waveformDisplayZoom, state.waveformDisplayViewCenter,
-                            fileInfo.durationSeconds, (int)state.waveformColorMode,
+                            fileInfo.durationSeconds, spectralPaint,
                             useTransparentBg, waveAlpha, volScale, isReversed, drawStyle,
                             state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                             state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -51133,7 +51266,7 @@ void RenderUI(AppState& state) {
                 if (hasLiveWaveform) {
                     DrawMainWaveform(*wfPtr, playPos, waveformWidth, waveformHeight,
                         inPt, outPt, state.waveformDisplayZoom, state.waveformDisplayViewCenter,
-                        fileInfo.durationSeconds, (int)state.waveformColorMode,
+                        fileInfo.durationSeconds, spectralPaint,
                         false, 1.0f, volScale, isReversed, drawStyle,
                         state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                         state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -51155,6 +51288,7 @@ void RenderUI(AppState& state) {
         // Allow overlap so zoom and scrollbar controls can remain above the overlay.
         const ImGuiHoveredFlags wfHoverBase = ImGuiHoveredFlags_AllowWhenOverlappedByItem;
         const bool waveformHovered = ImGui::IsItemHovered(wfHoverBase);
+        ThemeInspector::RegisterLastItem("waveform.mainArea", "Main waveform", "src/main.cpp");
         const bool waveformHelpHovered = ImGui::IsItemHovered(
             wfHoverBase | ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_NoSharedDelay);
         bool waveformSoloCapsuleHovered = false;
@@ -51441,9 +51575,10 @@ void RenderUI(AppState& state) {
             const char* footerLoudnessLabel = "Loudness";
             const ImVec2 footerLoudnessTextSize = ImGui::CalcTextSize(footerLoudnessLabel);
             const float footerLoudnessBtnW = std::ceil(footerLoudnessTextSize.x + 10.0f);
+            const float footerPairW = footerMiniModeW + footerMiniModeGap + footerLoudnessBtnW;
             const float footerMiniTotalW =
                 footerMiniPrevW + footerMiniStepGap + footerMiniPlayW + footerMiniStepGap + footerMiniPrevW +
-                footerMiniClusterGap + footerMiniModeW * 3.0f + footerLoudnessBtnW + footerMiniModeGap * 3.0f;
+                footerMiniClusterGap + 3.0f * (footerMiniModeW + footerMiniModeGap) + footerPairW;
             const bool hasDawWidget = !state.settings.dawTargets.empty();
             const float dawW = hasDawWidget ? 250.0f : 0.0f;
             const float dawH = 24.0f;
@@ -51480,12 +51615,20 @@ void RenderUI(AppState& state) {
             float inP = state.audioEngine.getInPoint();
             float outP = state.audioEngine.getOutPoint();
             const bool footerHasRegionSelection = isAudioLoaded && (inP > 0.0f || outP < 1.0f);
+            const float leftEdge = p0.x + footerPadX;
+            const float rightEdge = p1.x - dawReservedW - footerPadX;
+            const bool footerShowControls = kDockTransportModeInWaveFooter && rightEdge - leftEdge >= footerPairW;
+            const bool fullTransportFits = rightEdge - leftEdge >= footerMiniTotalW;
+            const bool footerShowFullTransport = footerShowControls && fullTransportFits && !footerHasRegionSelection;
+            const float layoutWidth = fullTransportFits ? footerMiniTotalW : footerPairW;
+            const float layoutStart = std::clamp(p0.x + (waveformWidth - layoutWidth) * 0.5f, leftEdge,
+                std::max(leftEdge, rightEdge - layoutWidth));
+            const float footerControlStart = footerShowFullTransport ? layoutStart :
+                layoutStart + layoutWidth - footerPairW;
             char regionBuf[128] = {};
             ImVec2 regionTextSize(0.0f, 0.0f);
             ImVec2 regionCapsuleMin(0.0f, 0.0f);
             ImVec2 regionCapsuleMax(0.0f, 0.0f);
-            float footerCenterReserveW =
-                footerHasRegionSelection ? 0.0f : (kDockTransportModeInWaveFooter ? footerMiniTotalW + 18.0f : 0.0f);
             if (footerHasRegionSelection) {
                 if (outP < inP) std::swap(inP, outP);
                 float inSec = inP * fileInfo.durationSeconds;
@@ -51497,18 +51640,14 @@ void RenderUI(AppState& state) {
                 const float capPadX = 12.0f;
                 const float capPadY = 4.0f;
                 const float capH = std::min(waveFileNameBarHeight - 4.0f, regionTextSize.y + capPadY * 2.0f);
-                const float capW = std::min(
-                    std::max(regionTextSize.x + capPadX * 2.0f, 160.0f),
-                    std::max(180.0f, waveformWidth - dawReservedW - 140.0f));
-                float capX = p0.x + waveformWidth * 0.5f - capW * 0.5f;
-                capX = std::clamp(
-                    capX,
-                    p0.x + 120.0f,
-                    std::max(p0.x + 120.0f, p0.x + waveformWidth - dawReservedW - capW - 10.0f));
+                const float capRight = footerShowControls ? footerControlStart - 10.0f : rightEdge;
+                const float capW = std::min(std::max(regionTextSize.x + capPadX * 2.0f, 160.0f),
+                    std::max(0.0f, capRight - leftEdge));
+                const float capX = std::clamp(p0.x + (waveformWidth - capW) * 0.5f,
+                    leftEdge, std::max(leftEdge, capRight - capW));
                 const float capY = p0.y + std::floor((waveFileNameBarHeight - capH) * 0.5f);
                 regionCapsuleMin = ImVec2(std::floor(capX), capY);
                 regionCapsuleMax = ImVec2(std::floor(capX + capW), capY + capH);
-                footerCenterReserveW = capW + 20.0f;
             }
 
             // 4. Left filename lane ? clipped so it never collides with center / DAW lanes.
@@ -51518,14 +51657,9 @@ void RenderUI(AppState& state) {
             ImU32 textCol = ImGui::GetColorU32(uiWithAlpha(
                 uiMix(footerModules.transport.text, footerBase, footerIsLight ? 0.22f : 0.28f),
                 footerIsLight ? 0.84f : 0.92f));
-            float nameClipRight = p0.x + waveformWidth - footerPadX - dawReservedW;
-            if (footerCenterReserveW > 0.0f) {
-                nameClipRight = std::min(
-                    nameClipRight,
-                    p0.x + waveformWidth * 0.5f - footerCenterReserveW * 0.5f - 10.0f);
-            }
-            nameClipRight = std::max(nameClipRight, p0.x + footerPadX + 24.0f);
-            if (!footerLeadingText.empty()) {
+            float nameClipRight = footerShowControls ? footerControlStart - 10.0f : rightEdge;
+            if (footerHasRegionSelection) nameClipRight = std::min(nameClipRight, regionCapsuleMin.x - 8.0f);
+            if (!footerLeadingText.empty() && nameClipRight > leftEdge) {
                 footerDl->PushClipRect(
                     ImVec2(p0.x + footerPadX, p0.y),
                     ImVec2(nameClipRight, p1.y),
@@ -51535,7 +51669,7 @@ void RenderUI(AppState& state) {
             }
 
             // 5. Region readout: convert center text into a restrained status capsule.
-            if (footerHasRegionSelection) {
+            if (footerHasRegionSelection && regionCapsuleMax.x > regionCapsuleMin.x) {
                 const float regionR = 6.0f;
                 const ImVec4 regionFill = uiWithAlpha(
                     uiMix(footerModules.controls.accent, footerBase, footerIsLight ? 0.84f : 0.88f),
@@ -51592,9 +51726,7 @@ void RenderUI(AppState& state) {
             ImGui::SetCursorScreenPos(p0);
             ImGui::Dummy(ImVec2(waveformWidth, waveFileNameBarHeight));
 
-            // Low-priority transport/mode cluster: mini + centered in footer.
-            // If a waveform region exists, selection text owns the center lane, so hide this cluster.
-            if (kDockTransportModeInWaveFooter && !footerHasRegionSelection) {
+            if (footerShowControls) {
                 ImDrawList* miniDl = ImGui::GetWindowDrawList();
                 const bool footerPlaying = auditionSnapshot.playing;
                 const float btnH = footerMiniBtnH;
@@ -51604,10 +51736,8 @@ void RenderUI(AppState& state) {
                 const float clusterGap = footerMiniClusterGap;
                 const float mW = footerMiniModeW;
                 const float mGap = footerMiniModeGap;
-                const float totalW = footerMiniTotalW;
-                const float maxX = p0.x + waveformWidth - dawReservedW - totalW - 8.0f;
-                float bx = p0.x + waveformWidth * 0.5f - totalW * 0.5f;
-                bx = std::clamp(bx, p0.x + 8.0f, std::max(p0.x + 8.0f, maxX));
+                const float totalW = footerShowFullTransport ? footerMiniTotalW : footerPairW;
+                float bx = footerControlStart;
                 const float by = p0.y + std::floor((waveFileNameBarHeight - btnH) * 0.5f);
                 const ThemeColorScheme& miniSch = ThemeColors::current();
                 const ThemeModuleColors miniModules = ResolveThemeModuleColors(miniSch);
@@ -51654,6 +51784,7 @@ void RenderUI(AppState& state) {
                     0,
                     1.0f);
 
+                if (footerShowFullTransport) {
                 {
                     ImGui::SetCursorScreenPos(ImVec2(bx, by));
                     ImGui::InvisibleButton("##TPrev", ImVec2(ibW, btnH));
@@ -51712,9 +51843,11 @@ void RenderUI(AppState& state) {
                     if (hov) HarkenSearch::SetTooltip("%s", L(Player_TooltipNextHistory));
                 }
                 bx += ibW + clusterGap;
+                }
 
                 const ImVec2 modeRailMin(bx - 2.0f, by + 2.0f);
-                const ImVec2 modeRailMax(bx + mW * 3.0f + footerLoudnessBtnW + mGap * 3.0f + 2.0f, by + btnH - 2.0f);
+                const ImVec2 modeRailMax(bx + footerPairW +
+                    (footerShowFullTransport ? 3.0f * (mW + mGap) : 0.0f) + 2.0f, by + btnH - 2.0f);
                 miniDl->AddRectFilled(modeRailMin, modeRailMax, cModeRail, flatR);
                 miniDl->AddRect(modeRailMin, modeRailMax, cModeRailBorder, flatR, 0, 1.0f);
 
@@ -51739,6 +51872,7 @@ void RenderUI(AppState& state) {
                     return clk;
                 };
 
+                if (footerShowFullTransport) {
                 {
                     static float s_footerShuffleT = state.settings.shufflePlayback ? 1.0f : 0.0f;
                     float speed = ImGui::GetIO().DeltaTime * 5.0f;
@@ -51840,6 +51974,41 @@ void RenderUI(AppState& state) {
                     if (HoveredForHelp()) {
                         HarkenSearch::SetTooltip("%s", loopOn ? L(Loop_On) : L(Loop_Off));
                     }
+                }
+                }
+
+                {
+                    ImGui::SetCursorScreenPos({bx, by});
+                    const bool click = ImGui::InvisibleButton("##MSpectralColor", {mW, btnH}, ImGuiButtonFlags_EnableNav);
+                    ThemeInspector::RegisterLastItem(
+                        "waveform.footer.spectralColor", "Spectral color", "src/main.cpp");
+                    const bool hover = ImGui::IsItemHovered();
+                    const bool active = ImGui::IsItemActive();
+                    const bool keyActivate = ImGui::IsItemFocused() && ImGui::IsWindowFocused() &&
+                        !(ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) &&
+                        ImGui::Shortcut(ImGuiKey_Enter, ImGuiInputFlags_RouteFocused);
+                    bool colored = state.waveformColorMode == WaveformColorMode::FrequencyColored;
+                    if (click || keyActivate) {
+                        colored = !colored;
+                        SetWaveformSpectralColorMode(state, colored);
+                    }
+                    miniDl->AddRectFilled({bx, by}, {bx + mW, by + btnH},
+                        active ? cFlatAct : (hover ? cFlatHov : (colored ? cModeActiveGlow : cModeDefaultBg)), flatR);
+                    const ImVec2 center(bx + mW * 0.5f, by + btnH * 0.5f);
+                    constexpr float halfHeights[] = {1.5f, 3.0f, 5.0f, 3.5f, 1.5f};
+                    for (int bar = 0; bar < 5; ++bar) {
+                        const float barX = center.x + (bar - 2) * 2.5f;
+                        const ImU32 ink = colored
+                            ? WaveformSpectralColor::PaletteDataColor(15.0f + bar * 17.5f, miniIsLight) | IM_COL32_A_MASK
+                            : (hover ? cIconHov : cIcon);
+                        miniDl->AddRectFilled({barX - 0.75f, center.y - halfHeights[bar]},
+                            {barX + 0.75f, center.y + halfHeights[bar]}, ink, 0.65f);
+                    }
+                    aura::ui::DrawFocusRing();
+                    if (HoveredForLabel()) HarkenSearch::SetTooltip(L(Waveform_PaletteToggleTip),
+                        colored ? L(View_FreqColor) : L(View_ClassicGreen));
+                    DrawWaveformPalettePopup(state);
+                    bx += mW + mGap;
                 }
 
                 {
