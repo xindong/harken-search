@@ -85,11 +85,15 @@ def _run(args, exe, root, out, runtime, lock, state):
             elif 'scan' in step:
                 driver.command({'cmd': 'qa_rightclick_scan', 'path': step['scan'], 'cache_waveforms': False})
                 end = time.monotonic() + 90
+                finished = False
                 while time.monotonic() < end:
                     st = driver.command({'cmd': 'scan_status'})
                     if not st['scanning'] and not st['scan_completion_pending'] and st.get('scan_started_at_ms', 0) > 0:
+                        finished = True
                         break
                     time.sleep(.5)
+                if not finished:
+                    raise TimeoutError('Scan did not finish within 90 seconds; refusing to capture an unprepared tree')
                 time.sleep(1.5)
             elif 'type' in step:
                 driver.command({'cmd': 'info_edit_input', 'action': 'text', 'text': step['type']})
