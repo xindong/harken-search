@@ -4038,6 +4038,69 @@ extern std::string ControlAboutWindowForQa(AppState&, const std::string&);
 extern std::string ControlDawSendFeedbackPreview(const nlohmann::json&);
 #endif
 
+#if ARIS_PREVIEW_ISOLATION
+static std::string GetWaveformPaletteQaState(const AppState& state) {
+    s_magicEqQaCollectUntilMs.store(Platform::MonotonicMilliseconds() + 5000, std::memory_order_release);
+    const auto snapshot = ThemeInspector::CopyLatestSnapshot();
+    auto zones = nlohmann::json::object();
+    for (const auto& zone : snapshot.zones) {
+        if (zone.key.rfind("waveform.", 0) != 0) continue;
+        zones[zone.key] = {zone.minX, zone.minY, zone.maxX, zone.maxY};
+    }
+    const auto& palette = state.waveformPalette;
+    const auto& audio = state.audioEngine;
+    const ImVec2 viewportPos = ImGui::GetMainViewport()->Pos;
+    const ImGuiContext& context = *ImGui::GetCurrentContext();
+    return nlohmann::json({
+        {"ok", true}, {"frame", snapshot.frameNumber}, {"zones", zones},
+        {"viewport", {viewportPos.x, viewportPos.y}}, {"region", {audio.getInPoint(), audio.getOutPoint()}},
+        {"mouse", {context.IO.MousePos.x, context.IO.MousePos.y}},
+        {"left_down", context.IO.MouseDown[0]}, {"active_id", context.ActiveId},
+        {"hovered_id", context.HoveredId}, {"hovered_window", context.HoveredWindow ? context.HoveredWindow->Name : ""},
+        {"playing", audio.isPlaying()}, {"position", audio.getPlaybackPosition()},
+        {"frame_intervals", std::vector<float>(s_magicEqQaFrameIntervalsMs,
+            s_magicEqQaFrameIntervalsMs + s_magicEqQaFrameCount)},
+        {"color", state.waveformColorMode == WaveformColorMode::FrequencyColored},
+        {"palette", {palette.start, palette.end, palette.steps}},
+        {"language", static_cast<int>(state.settings.language)}, {"scale", state.settings.uiScalePercent}
+    }).dump();
+}
+
+static std::string HandleQaUiPointerPhase(const AppState& state, const std::string& phase,
+                                          ImGuiMouseButton button, float x, float y) {
+    if (!MagicEqQaIsolationReady()) return R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+    if (phase == "waveform_state") return GetWaveformPaletteQaState(state);
+    if (!std::isfinite(x) || !std::isfinite(y) || x < 0.0f || y < 0.0f)
+        return R"({"ok":false,"error":"invalid_pointer_position"})";
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    if (const ImGuiWindow* modal = ImGui::GetTopMostPopupModal()) viewport = modal->Viewport;
+    const unsigned int viewportId = viewport ? viewport->ID : 0;
+    if (phase == "reset") {
+        s_magicEqQaPointer = {};
+        s_magicEqQaFrameCount = 0;
+        return R"({"ok":true,"phase":"reset"})";
+    }
+    if (phase == "hover" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer = {true, false, false, x, y, viewportId, ImGuiMouseButton_Left};
+        return R"({"ok":true,"phase":"hover"})";
+    }
+    if (phase == "down" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer = {true, true, true, x, y, viewportId, button};
+        return R"({"ok":true,"phase":"down"})";
+    }
+    if (phase == "move" && s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer.x = x;
+        s_magicEqQaPointer.y = y;
+        return R"({"ok":true,"phase":"move"})";
+    }
+    if (phase == "up" && s_magicEqQaPointer.active && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer = {true, true, false, x, y, viewportId, s_magicEqQaPointer.button};
+        return R"({"ok":true,"phase":"up"})";
+    }
+    return R"({"ok":false,"error":"invalid_pointer_transition"})";
+}
+#endif
+
 static void PollQaCommandFile(AppState& state) {
     static int s_pollSkip = 0;
     const int pollSkipTarget = IsHarkenSearchHarnessMultiInstanceEnabled() ? 1 : 10;
@@ -9226,30 +9289,8 @@ static void PollQaCommandFile(AppState& state) {
         const std::string phase = getStr(raw, "phase");
         const float x = static_cast<float>(getDouble(raw, "x", -1.0));
         const float y = static_cast<float>(getDouble(raw, "y", -1.0));
-        if (!MagicEqQaIsolationReady() || x < 0.0f || y < 0.0f) {
-            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
-        } else {
-            // A modal lives in its own ImGui viewport, so the pointer must carry that
-            // viewport ID or the click never reaches the dialog.
-            const ImGuiViewport* viewport = ImGui::GetMainViewport();
-            if (const ImGuiWindow* modal = ImGui::GetTopMostPopupModal()) viewport = modal->Viewport;
-            const unsigned int viewportId = viewport ? viewport->ID : 0;
-        if (phase == "reset") {
-            s_magicEqQaPointer = {};
-            result = R"({"ok":true,"phase":"reset"})";
-        } else if (phase == "hover" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
-            s_magicEqQaPointer = {true, false, false, x, y, viewportId, ImGuiMouseButton_Left};
-            result = R"({"ok":true,"phase":"hover"})";
-        } else if (phase == "down" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
-            s_magicEqQaPointer = {true, true, true, x, y, viewportId, ImGuiMouseButton_Left};
-            result = R"({"ok":true,"phase":"down"})";
-        } else if (phase == "up" && s_magicEqQaPointer.active && !s_magicEqQaPointer.pending) {
-            s_magicEqQaPointer = {true, false, true, x, y, viewportId, ImGuiMouseButton_Left};
-            result = R"({"ok":true,"phase":"up"})";
-        } else {
-            result = R"({"ok":false,"error":"invalid_pointer_transition"})";
-        }
-        }
+        const ImGuiMouseButton button = getStr(raw, "button") == "right" ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+        result = HandleQaUiPointerPhase(state, phase, button, x, y);
 #else
         result = R"({"ok":false,"error":"preview_isolation_disabled"})";
 #endif

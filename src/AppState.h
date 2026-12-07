@@ -49,6 +49,7 @@ typedef unsigned int GLuint;
 #include "AudioEngine.h"
 #include "BackfillQueue.h"
 #include "SpectrogramMath.h"
+#include "WaveformSpectralColor.h"
 #include "WaveformPresentationPolicy.h"
 #include "FolderTreePathModePolicy.h"
 #include "AIEngine.h"
@@ -2969,7 +2970,8 @@ struct AppState {
     std::unordered_set<std::string> meterFollowupPending;
 
     // Waveform visualization options
-    WaveformColorMode waveformColorMode = WaveformColorMode::FrequencyColored;
+    WaveformColorMode waveformColorMode = WaveformColorMode::Classic;
+    WaveformSpectralColor::PaletteRange waveformPalette;
     bool showLoudnessMeter = true;
     bool showSpectrogram = true;
     bool showLoudnessOverlay = false;
