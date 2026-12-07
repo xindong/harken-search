@@ -25205,7 +25205,7 @@ static void DrawWaveformPalettePopup(AppState& state)
     ImGui::PushStyleColor(ImGuiCol_Border, ThemeColors::popupBorder(scheme));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {9.0f * scale, 11.0f * scale});
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.0f * scale, 4.0f * scale});
-    if (ImGui::BeginPopup(popupId, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+    if (BeginTransientScrollbarPopup(popupId, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
         auto& palette = state.waveformPalette;
         const auto prior = palette;
         const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -25306,7 +25306,7 @@ static void DrawWaveformPalettePopup(AppState& state)
             std::snprintf(stepText, sizeof(stepText), L(Waveform_PaletteCountFmt), steps);
             return static_cast<const char*>(stepText);
         };
-        if (ImGui::BeginCombo("##PaletteSteps", stepLabel(palette.steps), ImGuiComboFlags_HeightRegular)) {
+        if (BeginTransientScrollbarCombo("##PaletteSteps", stepLabel(palette.steps), ImGuiComboFlags_HeightRegular)) {
             const ImGuiWindow* menu = ImGui::GetCurrentWindow();
             ThemeInspector::RegisterZone(menu->Pos,
                 {menu->Pos.x + menu->Size.x, menu->Pos.y + menu->Size.y},
