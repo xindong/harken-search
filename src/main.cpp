@@ -6227,8 +6227,12 @@ void LoadAppSettings(AppState& state) {
     }
 
     // Waveform visualization options
-    state.waveformColorMode = ParseBool(kv["waveformSpectralColorEnabled"],
-        state.waveformColorMode == WaveformColorMode::FrequencyColored)
+    // Older builds stored this switch as waveformColorMode (0 classic / 1 colored); honor it until
+    // the new key has been written once.
+    const bool legacySpectralColor =
+        ParseInt(kv["waveformColorMode"], static_cast<int>(state.waveformColorMode)) ==
+        static_cast<int>(WaveformColorMode::FrequencyColored);
+    state.waveformColorMode = ParseBool(kv["waveformSpectralColorEnabled"], legacySpectralColor)
         ? WaveformColorMode::FrequencyColored : WaveformColorMode::Classic;
     state.waveformPalette = WaveformSpectralColor::NormalizePalette({
         ParseInt(kv["waveformPaletteStart"], state.waveformPalette.start),
