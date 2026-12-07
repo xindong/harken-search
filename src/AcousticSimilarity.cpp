@@ -142,6 +142,10 @@ std::vector<uint8_t> AcousticAnalysis::Serialize(bool includeFrames) const {
     if (includeFrames) for (const auto& frame : frames) { put(frame.mfcc); put(frame.spectral); put(frame.energy); put(frame.pitch); put(frame.voiced); }
     return data;
 }
+size_t AcousticAnalysis::SerializedSizeLimit() {
+    return 4 * sizeof(uint32_t) + (3 + 13 * 3 + 5 + 32 + 5 + kMaxFrames * (1 + 21)) * sizeof(float);
+}
+
 bool AcousticAnalysis::Deserialize(const void* raw, size_t size, AcousticAnalysis& out, bool requireFrames) {
     if (!raw || size < 8) return false;
     const auto* data = static_cast<const uint8_t*>(raw); size_t at = 0;

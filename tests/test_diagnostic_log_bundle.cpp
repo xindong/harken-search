@@ -1,4 +1,5 @@
 #include "DiagnosticLogBundle.h"
+#include "update/UpdateStateStore.h"
 #include "DiagnosticsLogger.h"
 #include "nlohmann_json.hpp"
 
@@ -93,6 +94,7 @@ struct TestDirectory {
 struct Archive {
     std::string manifest;
     std::string logs;
+    std::string updateState;
 };
 
 std::string fileBytes(const fs::path& path) {
@@ -100,14 +102,16 @@ std::string fileBytes(const fs::path& path) {
     return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
 
-Archive unzip(const fs::path& path) {
+Archive unzip(const fs::path& path, bool support = false,
+              bool hasLogs = true, bool hasUpdateState = false) {
     const auto bytes = fileBytes(path);
     mz_zip_archive zip{};
     if (!mz_zip_reader_init_mem(&zip, bytes.data(), bytes.size(), 0)) {
         check(false, "bundle is a readable ZIP");
         return {};
     }
-    check(mz_zip_reader_get_num_files(&zip) == 2, "ZIP contains only two files");
+    check(mz_zip_reader_get_num_files(&zip) == 1u + hasLogs + hasUpdateState,
+          "ZIP contains only the manifest and available inputs");
     auto read = [&](const char* name) -> std::string {
         size_t size = 0;
         std::unique_ptr<void, decltype(&mz_free)> data(
@@ -115,9 +119,88 @@ Archive unzip(const fs::path& path) {
         check(data != nullptr, name);
         return data ? std::string(static_cast<const char*>(data.get()), size) : std::string{};
     };
-    Archive result{read("manifest.json"), read("logs.json")};
+    Archive result{read("manifest.json"), {}, {}};
+    if (hasLogs) result.logs = read(support ? "diagnostics.json" : "logs.json");
+    if (hasUpdateState) result.updateState = read("update-state.json");
     mz_zip_reader_end(&zip);
     return result;
+}
+
+void checkSupportExport(const fs::path& root) {
+    using aris::update::PersistedUpdateState;
+    using aris::update::PersistedUpdateStateStatus;
+    using HarkenSearch::DiagnosticBundleInputStatus;
+    using HarkenSearch::WriteDiagnosticSupportBundle;
+
+    aris::update::UpdateStoreRecord record;
+    record.snapshot.phase = aris::update::UpdatePhase::Error;
+    record.snapshot.lastError = "private-account C:/private-library";
+    record.failureCount = 3;
+    record.applyAttempts = 1;
+    record.diagnosticRelativePath = "logs/private-file.txt";
+    const auto serialized = aris::update::UpdateStateStore::Serialize(record);
+    check(serialized.ok(), "fixture is an actual updater record");
+    const PersistedUpdateState saved{PersistedUpdateStateStatus::Present, serialized.bytes};
+    const PersistedUpdateState missing{PersistedUpdateStateStatus::Missing, {}};
+    DiagLogSnapshot snapshot;
+    snapshot.clickMs = kClick;
+    snapshot.enabled = true;
+    snapshot.entries.push_back(entry(-4, DiagLogType::System, "Scan",
+                                     "ScanDatabaseOpenFailed: error=private-path"));
+
+    const auto first = WriteDiagnosticSupportBundle(kClick, &snapshot, saved, root);
+    check(first.archive.status == DiagnosticLogBundleStatus::Written &&
+          first.diagnostics == DiagnosticBundleInputStatus::Included &&
+          first.updateState == DiagnosticBundleInputStatus::Included, "usable inputs both export");
+    if (first.archive.status != DiagnosticLogBundleStatus::Written) return;
+    const auto archive = unzip(first.archive.path, true, true, true);
+    const auto manifest = Json::parse(archive.manifest);
+    const auto update = Json::parse(archive.updateState);
+    check(manifest.at("schema") == "harken.diagnostic-support-bundle.v1" &&
+          manifest.at("inputs").at("diagnostics") == "included" &&
+          manifest.at("inputs").at("update_state") == "included",
+          "manifest identifies both included inputs");
+    check(update.at("snapshot").at("phase") == "error" &&
+          update.at("snapshot").at("last_error_present") == true &&
+          update.at("failure_count") == 3 &&
+          archive.updateState.find("private-") == std::string::npos &&
+          archive.logs.find("private-") == std::string::npos,
+          "update phase and counts remain available without private data");
+
+    snapshot.enabled = false;
+    const auto disabled = WriteDiagnosticSupportBundle(kClick, &snapshot, saved, root);
+    check(disabled.archive.status == DiagnosticLogBundleStatus::Written &&
+          disabled.diagnostics == DiagnosticBundleInputStatus::Disabled &&
+          disabled.archive.path != first.archive.path,
+          "disabled logger leaves update state and does not overwrite the first ZIP");
+    if (disabled.archive.status == DiagnosticLogBundleStatus::Written) {
+        const auto partial = unzip(disabled.archive.path, true, false, true);
+        check(Json::parse(partial.manifest).at("inputs").at("diagnostics") == "disabled",
+              "manifest reports disabled logging");
+    }
+
+    snapshot.enabled = true;
+    const auto noState = WriteDiagnosticSupportBundle(kClick, &snapshot, missing, root);
+    check(noState.archive.status == DiagnosticLogBundleStatus::Written &&
+          noState.updateState == DiagnosticBundleInputStatus::Missing, "missing state keeps the logs");
+    if (noState.archive.status == DiagnosticLogBundleStatus::Written) {
+        const auto partial = unzip(noState.archive.path, true, true, false);
+        check(Json::parse(partial.manifest).at("inputs").at("update_state") == "missing",
+              "manifest reports missing update state");
+    }
+
+    snapshot.entries.clear();
+    const PersistedUpdateState invalid{PersistedUpdateStateStatus::Present, R"({"token":"private-token"})"};
+    const auto neither = WriteDiagnosticSupportBundle(kClick, &snapshot, invalid, root);
+    check(neither.archive.status == DiagnosticLogBundleStatus::Written &&
+          neither.diagnostics == DiagnosticBundleInputStatus::Missing &&
+          neither.updateState == DiagnosticBundleInputStatus::Unavailable,
+          "empty logs and invalid state produce a manifest only");
+    if (neither.archive.status == DiagnosticLogBundleStatus::Written) {
+        const auto partial = unzip(neither.archive.path, true, false, false);
+        check(Json::parse(partial.manifest).at("inputs").at("update_state") == "unavailable",
+              "a corrupt file is not reported as missing or copied");
+    }
 }
 
 void checkEmpty(DiagnosticsLogger& logger, const fs::path& root) {
@@ -269,7 +352,7 @@ void checkReadOnlyOutput(const fs::path& root) {
     snapshot.clickMs = kClick;
     const auto failed = WriteDiagnosticLogBundle(snapshot, readOnly);
     fs::permissions(readOnly, fs::perms::owner_all);
-    check(failed.status == DiagnosticLogBundleStatus::WriteFailed && failed.path.empty() &&
+    check(failed.status == DiagnosticLogBundleStatus::PermissionDenied && failed.path.empty() &&
           fs::is_empty(readOnly), "read-only destination reports a failed write and no archive");
     const auto recovered = WriteDiagnosticLogBundle(snapshot, readOnly);
     check(recovered.status == DiagnosticLogBundleStatus::Written && fs::is_regular_file(recovered.path),
@@ -298,6 +381,12 @@ void checkDiagnosticsCoverage(DiagnosticsLogger& logger, const fs::path& root) {
         entry(-15, DiagLogType::Metric, "AutoUpdate", "UpdateDownloadProgressMB"),
         entry(-16, DiagLogType::Performance, "Playlist", "OpenLibraryApply"),
         entry(-17, DiagLogType::System, "AutoUpdate", "UpdateCheckReason reason=token=secret"),
+        entry(-18, DiagLogType::Performance, "Pointer", "StallPhase RenderUI"),
+        entry(-19, DiagLogType::Metric, "Pointer", "UiStallMs"),
+        entry(-20, DiagLogType::Metric, "Pointer", "UiStallOutsideFrameMs"),
+        entry(-21, DiagLogType::Performance, "Pointer", "StallPhase RenderUI.Artwork.Grid"),
+        entry(-22, DiagLogType::Performance, "Pointer", "StallPhase RenderUI path=private-library"),
+        entry(-23, DiagLogType::Performance, "Pointer", "StallPhase "),
     };
     entries[0].value = 812.5;
     entries[1].durationMs = 1.25;
@@ -310,6 +399,12 @@ void checkDiagnosticsCoverage(DiagnosticsLogger& logger, const fs::path& root) {
     entries[12].durationMs = 1830.5;
     entries[14].value = 12.5;
     entries[15].durationMs = 42.75;
+    entries[17].durationMs = 607.5;
+    entries[18].value = 640;
+    entries[19].value = 12;
+    entries[20].durationMs = 430.25;
+    entries[21].durationMs = 300;
+    entries[22].durationMs = 200;
     DiagnosticsRetentionTestAccess::seed(logger, entries);
     DiagLogSnapshot snapshot;
     check(logger.trySnapshotForExport(kClick, snapshot) && snapshot.entries.size() == entries.size(),
@@ -361,7 +456,20 @@ void checkDiagnosticsCoverage(DiagnosticsLogger& logger, const fs::path& root) {
           "playlist open keeps each stage duration");
     check(at(-17).at("reason_code") == "redacted",
           "sensitive reason tokens are replaced instead of exported");
-    for (const auto* forbidden : {"hit=7", "x=10", "reason=", "private-memory", "secret"})
+    check(at(-18).at("event") == "UiStallPhase" && at(-18).at("phase") == "RenderUI" &&
+          at(-18).at("duration_ms") == 607.5,
+          "a stall names the frame phase that held the UI thread");
+    check(at(-19).at("event") == "UiStallMs" && at(-19).at("value") == 640 &&
+          at(-20).at("event") == "UiStallOutsideFrameMs" && at(-20).at("value") == 12,
+          "stall length and unphased time keep their values");
+    check(at(-21).at("phase") == "RenderUI.Artwork.Grid",
+          "a nested phase keeps its dotted name");
+    check(at(-22).at("phase") == "RenderUI" &&
+          archive.logs.find("private-library") == std::string::npos,
+          "a phase token stops before trailing free text");
+    check(at(-23).at("event") == "UiStallPhase" && !at(-23).contains("phase"),
+          "a nameless phase keeps the event without inventing a token");
+    for (const auto* forbidden : {"hit=7", "x=10", "reason=", "private-memory", "secret", "private-library"})
         check(archive.logs.find(forbidden) == std::string::npos,
               "expanded coverage keeps raw details out of the ZIP");
 }
@@ -408,6 +516,7 @@ int main() {
 #endif
         checkDiagnosticsCoverage(logger, root.path);
         checkConcurrentPublication(root.path);
+        checkSupportExport(root.path);
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;

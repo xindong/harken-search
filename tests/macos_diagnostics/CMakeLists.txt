@@ -45,6 +45,7 @@ add_test(NAME MacProcessDiagnostics COMMAND TestMacProcessDiagnostics)
 add_executable(TestDiagnosticLogBundle
     "${HARKEN_ROOT}/tests/test_diagnostic_log_bundle.cpp"
     "${HARKEN_SRC}/DiagnosticLogBundle.cpp"
+    "${HARKEN_SRC}/update/UpdateStateStore.cpp"
     "${HARKEN_SRC}/DiagnosticsLogger.cpp"
     "${HARKEN_SRC}/platform/diagnostic_log_bundle_file.cpp"
     "${HARKEN_SRC}/platform/filesystem_std.cpp"

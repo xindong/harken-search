@@ -335,6 +335,8 @@ static std::string FeedbackErrorText(const CueviFeedback::Result& result) {
 #include "UIRenderer.h"
 #include "ModuleUI.h"
 #include "DiagnosticsLogger.h"
+#include "DiagnosticLogBundle.h"
+#include "platform/update_persistence_port.h"
 #if AURA_BUILD_DIAGNOSTICS
 #include "ui/DiagnosticOverlay.h"
 #endif
@@ -11553,6 +11555,27 @@ void LoadMoreResults(AppState& state) {
         // ── 统一路径：所有筛选条件（关键词、路径、封面、文件类型等）
         //    全部通过 BuildCurrentDbFilter → SQL 分页，确保 OFFSET 准确 ──
         filter = BuildCurrentDbFilter(state);
+        // Pagination must continue in the order the rows are shown: the refresh
+        // path copies the settings sort, and LoadMore used to skip that, so a
+        // list sorted by anything else paged by name. Mirror it here; a cursor
+        // is only offered for the natural-name order.
+        if (state.activeSmartCollection == SmartCollection::None) {
+            filter.sortColumn = (int)state.settings.sortColumn;
+            filter.sortAscending = state.settings.sortAscending;
+        }
+        // Sequential scrolling continues after the last row on screen: the
+        // LIMIT/OFFSET page walk re-reads every skipped row, which is what made
+        // deep scrolling in large libraries stall. Offset is still passed for
+        // the hasMore bookkeeping; searchFiles ignores it when the cursor is set.
+        if (!state.searchResults.empty() && filter.folderPath.empty() &&
+            filter.sortColumn == (int)SortColumn::FileName) {
+            const AudioRecord& lastRow = state.searchResults.back();
+            if (!lastRow.fileName.empty()) {
+                filter.useAfterCursor = true;
+                filter.afterFileName = lastRow.fileName;
+                filter.afterId = lastRow.id;
+            }
+        }
         SubmitAsyncSearch(state, filter, AsyncSearchKind::LoadMore, AppState::PAGE_SIZE, state.loadedCount, false, false);
     } else if (state.viewMode == ViewMode::Playlist ||
                state.viewMode == ViewMode::PlaylistLibrary) {
@@ -16755,6 +16778,9 @@ static void ShuffleCurrentResultsAndPlayFirst(AppState& state) {
     state.syncToTab();
     DIAG_ACTION("Search", "Async Random Shuffle Triggered");
 }
+
+// QA seam: lets the harness trigger the real dice path without synthetic input.
+void ShuffleRandomForQa(AppState& state) { ShuffleCurrentResultsAndPlayFirst(state); }
 
 // Load next random batch - one page (50 items) [kept for scrolling]
 static void LoadRandomSampleBatch(AppState& state) {
@@ -52392,7 +52418,11 @@ void RenderUI(AppState& state) {
                     ImGui::Separator();
                     ImGui::TextUnformatted(L(Main_ClickAnySeekHint));
                 } else {
+#if defined(__APPLE__)
+                    ImGui::TextUnformatted(L(Main_MainAreaSelectHintMac));
+#else
                     ImGui::TextUnformatted(L(Main_MainAreaSelectHint));
+#endif
                     ImGui::Separator();
                     ImGui::TextUnformatted(L(Main_FadeHandlesHint));
                 }
