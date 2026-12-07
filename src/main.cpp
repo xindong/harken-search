@@ -209,6 +209,9 @@
 #include "CoverBatchOperationWorkflow.h"
 #include "EmbedMetadataBatchRuntime.h"
 #include "OriginalAudioWriteConfirmGate.h"
+#include "clippackage/PackCommand.h"
+#include "clippackage/TrackView.h"
+#include "clippackage/ReaperDropPlan.h"
 #include "CoverRebuildRecordProcessor.h"
 #include "CoverRebuildLifecycleWorkflow.h"
 #include "CoverRebuildBatchCommitWorkflow.h"
@@ -1307,6 +1310,7 @@ static void OpenFolderInBrowser(AppState& state) {
 static void ProcessKeybindings(AppState& state) {
     // The first-library modal must also block shortcuts handled outside ImGui.
     if (state.startupNeedsDatabaseSetup) return;
+    if (state.panelClipTracks.visible && harken::clippackage::DraftOwnsShortcuts()) return;
     // AUDITION_NATIVE_EXCEPTION: keyboard-transport
     // Keyboard play/stop intentionally retains its origin-specific region and
     // rewind policy during the overnight control-plane proof.
@@ -2968,12 +2972,14 @@ class FileDataObject : public IDataObject {
         STGMEDIUM medium;
     };
     std::vector<StoredFormat> m_storedFormats;
+    CLIPFORMAT m_fileFormat = CF_HDROP;
 
 public:
     LONG m_refCount = 1;
     std::vector<std::wstring> m_files;
 
-    FileDataObject(const std::vector<std::string>& files) {
+    FileDataObject(const std::vector<std::string>& files, CLIPFORMAT format = CF_HDROP)
+        : m_fileFormat(format) {
         for (const auto& f : files) {
             // Pro Tools expects Windows-style backslashes in CF_HDROP paths.
             std::string fixedPath = f;
@@ -3015,7 +3021,7 @@ public:
     // IDataObject
     HRESULT STDMETHODCALLTYPE GetData(FORMATETC* pformatetcIn, STGMEDIUM* pmedium) override {
         if (!pformatetcIn || !pmedium) return E_INVALIDARG;
-        if (pformatetcIn->cfFormat == CF_HDROP && (pformatetcIn->tymed & TYMED_HGLOBAL)) {
+        if (pformatetcIn->cfFormat == m_fileFormat && (pformatetcIn->tymed & TYMED_HGLOBAL)) {
             // Calculate size needed
             size_t totalSize = sizeof(DROPFILES);
             for (const auto& f : m_files) {
@@ -3027,6 +3033,10 @@ public:
             if (!hGlobal) return E_OUTOFMEMORY;
 
             DROPFILES* pDropFiles = (DROPFILES*)GlobalLock(hGlobal);
+            if (!pDropFiles) {
+                GlobalFree(hGlobal);
+                return E_OUTOFMEMORY;
+            }
             pDropFiles->pFiles = sizeof(DROPFILES);
             pDropFiles->fWide = TRUE;
 
@@ -3074,7 +3084,7 @@ public:
         if (pformatetc == nullptr) return E_INVALIDARG;
 
         // Pro Tools 有时会探测多种格式，必须严格返回支持的标志
-        if (pformatetc->cfFormat == CF_HDROP) {
+        if (pformatetc->cfFormat == m_fileFormat) {
             if (pformatetc->tymed & TYMED_HGLOBAL) return S_OK;
             return DV_E_TYMED;
         }
@@ -3094,7 +3104,7 @@ public:
     HRESULT STDMETHODCALLTYPE SetData(FORMATETC* format, STGMEDIUM* medium, BOOL release) override {
         if (!format || !medium) return E_INVALIDARG;
         if (format->ptd) return DV_E_DVTARGETDEVICE;
-        if (format->cfFormat == CF_HDROP) return DV_E_FORMATETC;
+        if (format->cfFormat == CF_HDROP || format->cfFormat == m_fileFormat) return DV_E_FORMATETC;
         if ((medium->tymed != TYMED_HGLOBAL && medium->tymed != TYMED_ISTREAM) ||
             !(format->tymed & medium->tymed)) return DV_E_TYMED;
         if ((medium->tymed == TYMED_HGLOBAL && !medium->hGlobal) ||
@@ -3136,7 +3146,7 @@ public:
         if (dwDirection != DATADIR_GET) return E_NOTIMPL;
 
         FORMATETC fileFormat = {
-            CF_HDROP,
+            m_fileFormat,
             nullptr,
             DVASPECT_CONTENT,
             -1,
@@ -3329,7 +3339,8 @@ static void SuppressDefaultDragImage(IDataObject* dataObject) {
 // Start drag operation for files
 #endif
 
-void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr) {
+void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,
+                   unsigned short fileFormat = 0) {
 #ifdef _WIN32
     if (files.empty()) return;
     if (g_isDragging) return;  // Prevent re-entry
@@ -3402,7 +3413,7 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
                 g_mainWindowHiddenForDrag = true;
             }
         };
-        FileDataObject* pDataObject = new FileDataObject(files);
+        FileDataObject* pDataObject = new FileDataObject(files, fileFormat ? fileFormat : CF_HDROP);
         DropSource* pDropSource = new DropSource();
         SuppressDefaultDragImage(pDataObject);
 
@@ -3495,7 +3506,11 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
 }
 
 // Drag temp files (cleaned up FIFO to avoid unbounded growth)
-static std::vector<std::string> g_tempDragFiles;
+struct TempDragEntry {
+    std::string path;
+    std::shared_ptr<const std::string> owner;
+};
+static std::vector<TempDragEntry> g_tempDragFiles;
 static std::string g_lastDragBaseName; // without extension
 static int g_lastDragDupCount = 0;
 
@@ -3532,11 +3547,12 @@ static std::string MakeUniqueDragName(const std::string& dirUtf8, const std::str
     return candidateName;
 }
 
-static void TrackTempDragFile(const std::string& pathUtf8) {
-    g_tempDragFiles.push_back(pathUtf8);
+static void TrackTempDragFile(const std::string& pathUtf8, std::shared_ptr<const std::string> owner = {}) {
+    g_tempDragFiles.push_back({pathUtf8, std::move(owner)});
     const size_t kMaxKeep = 30;
     while (g_tempDragFiles.size() > kMaxKeep) {
-        Platform::FileSystem::RemoveFile(g_tempDragFiles.front());
+        if (!g_tempDragFiles.front().owner)
+            Platform::FileSystem::RemoveFile(g_tempDragFiles.front().path);
         g_tempDragFiles.erase(g_tempDragFiles.begin());
     }
 }
@@ -4078,6 +4094,27 @@ void StartAudioFileDrag(AppState& state, const std::string& filePath) {
         state.loadErrorToast = error.empty() ? L(Misc_DragFailed) : error;
         state.loadErrorToastUntil = ImGui::GetTime() + 6.0;
     }
+}
+
+void StartOriginalWaveDrag(std::shared_ptr<const std::string> wavePath) {
+    if (!wavePath || g_isDragging || g_dragInitiated) return;
+    ImGui::ClearActiveID();
+    TrackTempDragFile(*wavePath, wavePath);
+    StartFileDrag({*wavePath}, nullptr);
+}
+
+void StartClipPackageDrag(const std::string& path, bool reaperTransfer) {
+    if (path.empty() || g_isDragging || !kExternalFileDragAvailable) return;
+    ImGui::ClearActiveID();
+    if (!reaperTransfer) {
+        StartFileDrag({path}, nullptr);
+        return;
+    }
+#ifdef _WIN32
+    const auto format = RegisterClipboardFormatW(harken::clippackage::ReaperDropClipboardFormat);
+    if (format)
+        StartFileDrag({path}, nullptr, static_cast<CLIPFORMAT>(format));
+#endif
 }
 
 static std::vector<std::string> BuildBrowserTransferSourcePaths(const AppState& state,
@@ -5700,6 +5737,7 @@ void LoadAppSettings(AppState& state) {
     loadPanel("panelWorkflow", state.panelWorkflow);
     loadPanel("panelTransfer", state.panelTransfer);
     loadPanel("panelBatchEdit", state.panelBatchEdit);
+    loadPanel("panelClipTracks", state.panelClipTracks);
     state.dockTabGroups.Load(kv["dockTabGroups"]);
     if (state.dockTabGroups.Find("similar-sounds"))
         loadPanel("panelDockSimilar", state.panelSimilarSounds);
@@ -6702,6 +6740,7 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     savePanel("panelWorkflow", state.panelWorkflow);
     savePanel("panelTransfer", state.panelTransfer);
     savePanel("panelBatchEdit", state.panelBatchEdit);
+    savePanel("panelClipTracks", state.panelClipTracks);
     items.push_back({"dockTabGroups", state.dockTabGroups.Save()});
     if (state.dockTabGroups.Find("similar-sounds"))
         savePanel("panelDockSimilar", state.panelSimilarSounds);
@@ -28828,6 +28867,7 @@ std::string SetupDockGestureFixtureForQa(AppState& state, std::string_view resiz
             {"mod-transfer", &state.panelTransfer, &state.showTransferDialog},
             {"mod-batch-edit", &state.panelBatchEdit, nullptr},
             {"mod-relink", &state.panelRelink, &state.showRelinkDialog},
+            {"mod-clip-tracks", &state.panelClipTracks, nullptr},
         };
         const FixturePanel* target = nullptr;
         for (const auto& entry : modules) {
@@ -29017,7 +29057,8 @@ static void MirrorDockRootExtent(AppState& state, aura::ui::dock::DockSide root,
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
             {"mod-batch-edit", &state.panelBatchEdit},
-            {"mod-relink", &state.panelRelink}};
+            {"mod-relink", &state.panelRelink},
+            {"mod-clip-tracks", &state.panelClipTracks}};
         for (const auto& entry : entries)
             if (aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(root), entry.id))
                 entry.panel->dockedHeight = rect.height;
@@ -38528,6 +38569,14 @@ void RenderUI(AppState& state) {
             }
             ImGui::MenuItem(L(View_Spectrogram), nullptr, &state.showSpectrogram);
             ImGui::MenuItem(L(View_LoudnessOverlay), nullptr, &state.showLoudnessOverlay);
+            if (ImGui::MenuItem(L(View_ClipPackageTracks), nullptr, state.panelClipTracks.visible)) {
+                if (state.panelClipTracks.visible) {
+                    state.panelClipTracks.visible = false;
+                    MarkSettingsDirty(state);
+                } else {
+                    harken::clippackage::OpenTrackWindow(state);
+                }
+            }
 
             ImGui::Separator();
             if (ImGui::MenuItem(L(Tools_PlayHistory), nullptr, state.showHistoryPanel)) {
@@ -38749,6 +38798,7 @@ void RenderUI(AppState& state) {
                 // Default root: current file browser path
                 snprintf(state.folderRenameRoot, sizeof(state.folderRenameRoot), "%s", state.fileBrowser.getCurrentPath().c_str());
             }
+            harken::clippackage::DrawPackMenuItem(state);
 
             if (ProductEdition::hasFeature("ai_engine")) {
                 ImGui::Separator();
@@ -39095,6 +39145,8 @@ void RenderUI(AppState& state) {
         }
     }
 
+    harken::clippackage::PumpPack(state);
+
     // TOP TOOLBAR - Search and Buttons
 
     const float mainWorkW = frameWorkSize.x > 0.0f ? frameWorkSize.x : ImGui::GetIO().DisplaySize.x;
@@ -39122,6 +39174,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-transfer") return &state.panelTransfer;
         if (id == "mod-batch-edit") return &state.panelBatchEdit;
         if (id == "mod-relink") return &state.panelRelink;
+        if (id == "mod-clip-tracks") return &state.panelClipTracks;
         return nullptr;
     };
     const auto tabAvailable = [&](std::string_view id) {
@@ -39246,6 +39299,8 @@ void RenderUI(AppState& state) {
         state.panelBatchEdit.floating, PanelSideToDockSide(state.panelBatchEdit.dockSide), 0.40f);
     syncDockModuleVisibility("mod-relink", state.panelRelink.visible,
         state.panelRelink.floating, PanelSideToDockSide(state.panelRelink.dockSide), 0.28f);
+    syncDockModuleVisibility("mod-clip-tracks", state.panelClipTracks.visible,
+        state.panelClipTracks.floating, PanelSideToDockSide(state.panelClipTracks.dockSide), 0.24f);
 
     const auto moduleDockedInRegion = [&](const char* moduleId, aura::ui::dock::DockSide region) {
         return aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(region), moduleId);
@@ -39275,7 +39330,8 @@ void RenderUI(AppState& state) {
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
             {"mod-batch-edit", &state.panelBatchEdit},
-            {"mod-relink", &state.panelRelink}};
+            {"mod-relink", &state.panelRelink},
+            {"mod-clip-tracks", &state.panelClipTracks}};
         for (const auto& entry : entries)
             if (moduleDockedInRegion(entry.id, side)) return &entry.panel->dockedHeight;
         return nullptr;
@@ -39290,6 +39346,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-workflow") return state.panelWorkflow.dockedHeight;
         if (id == "mod-transfer") return state.panelTransfer.dockedHeight;
         if (id == "mod-batch-edit") return state.panelBatchEdit.dockedHeight;
+        if (id == "mod-clip-tracks") return state.panelClipTracks.dockedHeight;
         return 0.0f;
     };
     const float dockBandSplitter = aura::ui::dock::kDockBandSplitterHeight;
@@ -40845,7 +40902,8 @@ void RenderUI(AppState& state) {
             {"mod-ucs-browser", &state.panelUCSBrowser}, {"mod-tag-browser", &state.panelTagBrowser},
             {"mod-workflow", &state.panelWorkflow}, {"mod-transfer", &state.panelTransfer},
             {"mod-batch-edit", &state.panelBatchEdit},
-            {"mod-relink", &state.panelRelink}};
+            {"mod-relink", &state.panelRelink},
+            {"mod-clip-tracks", &state.panelClipTracks}};
         for (const auto& entry : entries) {
             if (!moduleDockedInRegion(entry.id, side)) continue;
             auto& panel = *entry.panel;
@@ -40945,7 +41003,7 @@ void RenderUI(AppState& state) {
         return module == "info" || module == "similar-sounds" || module == "mod-ucs-browser" ||
                module == "mod-tag-browser" || module == "mod-workflow" ||
                module == "mod-transfer" || module == "mod-batch-edit" ||
-               module == "mod-relink";
+               module == "mod-relink" || module == "mod-clip-tracks";
     };
     struct DockToolPalette {
         ImVec4 body;
@@ -41278,7 +41336,8 @@ void RenderUI(AppState& state) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.0f, 0.5f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
             independentSimilar ? ImVec2(0.0f, 0.0f) :
-            (infoFamily ? ImVec2(8.0f, 8.0f) : ImVec2(shell.insetL + shell.innerPad, shell.innerPad)));
+            (std::strcmp(moduleId, "mod-clip-tracks") == 0 ? ImVec2(1.0f, 1.0f) :
+            (infoFamily ? ImVec2(8.0f, 8.0f) : ImVec2(shell.insetL + shell.innerPad, shell.innerPad))));
         // Draw the one rounded perimeter below. Native viewport decorations
         // otherwise force their perimeter to square even with WindowRounding.
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -41508,6 +41567,8 @@ void RenderUI(AppState& state) {
             renderGroupedUtility(state.panelWorkflow, state.showWorkflowDialog, RenderWorkflowDialogContent);
         } else if (module == "mod-transfer") {
             renderGroupedUtility(state.panelTransfer, state.showTransferDialog, RenderTransferDialogContent);
+        } else if (module == "mod-clip-tracks") {
+            harken::clippackage::RenderTrackWindowContent(state);
         } else if (module == "mod-batch-edit") {
             DrawBatchEditPanel(state);
         } else if (module == "mod-relink") {
@@ -41545,13 +41606,15 @@ void RenderUI(AppState& state) {
                                           float shellHeight, bool similarPerimeter, const char* sidebarScope) {
         const bool isFilter = module == "filter";
         const bool isInfo = module == "info";
+        const bool clipTracks = module == "mod-clip-tracks";
         const float inset = similarPerimeter ? 4.0f : 0.0f;
-        const float top = (isInfo ? 8.0f : 4.0f) + inset;
-        const float bottom = (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
+        const float pad = clipTracks ? 0.0f : shell.innerPad + inset;
+        const float top = clipTracks ? 0.0f : (isInfo ? 8.0f : 4.0f) + inset;
+        const float bottom = clipTracks ? 0.0f : (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
         const ImVec2 bodySize(
-            std::max(1.0f, shell.shellWidth - 2.0f * (shell.innerPad + inset)),
+            std::max(1.0f, shell.shellWidth - 2.0f * pad),
             std::max(1.0f, shellHeight - shell.titleHeight - shell.insetT - shell.insetB - top - bottom));
-        ImGui::SetCursorPos(ImVec2(shell.insetL + shell.innerPad + inset,
+        ImGui::SetCursorPos(ImVec2(shell.insetL + pad,
                                   shell.insetT + shell.titleHeight + top));
         const ImVec2 outerSize(shell.shellWidth + shell.insetL + shell.insetR, shellHeight);
         renderDockToolBody(module, outerSize, bodySize, similarPerimeter, sidebarScope);
@@ -41727,6 +41790,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-workflow") return L(ModuleUI_WorkflowTitle);
         if (id == "mod-batch-edit") return L(Dlg_BatchOp);
         if (id == "mod-relink") return L(Relink_Title);
+        if (id == "mod-clip-tracks") return L(View_ClipPackageTracks);
         return L(ModuleUI_TransferTitle);
     };
     auto detachDockTab = [&](std::string_view id, bool dragging) {
@@ -46338,6 +46402,7 @@ void RenderUI(AppState& state) {
                         const int selCount = s_rowContextSelCount;
                         const bool isMulti = s_rowContextIsMulti;
 
+                        harken::clippackage::DrawDraftContextItems(state, selectedRecords);
                         if (ImGui::MenuItem(L(Edit_RevealInExplorer), GetShortcutString(ShortcutAction::RevealInExplorer).c_str())) {
                             RevealFileInExplorer(record.filePath);
                         }
@@ -46929,7 +46994,20 @@ void RenderUI(AppState& state) {
                             float dragDist = sqrtf((currentPos.x - g_dragStartMousePos.x) * (currentPos.x - g_dragStartMousePos.x) +
                                                    (currentPos.y - g_dragStartMousePos.y) * (currentPos.y - g_dragStartMousePos.y));
 
-                            if (dragDist > 10.0f) {
+                            bool internalClipDrag = false;
+#ifdef _WIN32
+                            if (state.panelClipTracks.visible) {
+                                POINT cursor{};
+                                if (GetCursorPos(&cursor)) {
+                                    const auto root = GetAncestor(WindowFromPoint(cursor), GA_ROOT);
+                                    DWORD process = 0;
+                                    if (root)
+                                        GetWindowThreadProcessId(root, &process);
+                                    internalClipDrag = process == GetCurrentProcessId();
+                                }
+                            }
+#endif
+                            if (dragDist > 10.0f && !internalClipDrag) {
                                 // Check physical export support only for this action.
                                 bool isCurrentFile = (record.id == state.currentFileId);
                                 // 检查用户是否调整过任何影响听感的参数
@@ -53086,6 +53164,8 @@ void RenderUI(AppState& state) {
             return PanelSideToDockSide(state.panelBatchEdit.dockSide);
         if (std::strcmp(moduleId, "mod-relink") == 0)
             return PanelSideToDockSide(state.panelRelink.dockSide);
+        if (std::strcmp(moduleId, "mod-clip-tracks") == 0)
+            return PanelSideToDockSide(state.panelClipTracks.dockSide);
         return DockSide::Left;
     };
 
@@ -53105,6 +53185,7 @@ void RenderUI(AppState& state) {
         if (std::strcmp(moduleId, "mod-transfer") == 0) return extent(state.panelTransfer);
         if (std::strcmp(moduleId, "mod-batch-edit") == 0) return extent(state.panelBatchEdit);
         if (std::strcmp(moduleId, "mod-relink") == 0) return extent(state.panelRelink);
+        if (std::strcmp(moduleId, "mod-clip-tracks") == 0) return extent(state.panelClipTracks);
         return 0.0f;
     };
 
@@ -53554,6 +53635,10 @@ void RenderUI(AppState& state) {
         &state.panelBatchEdit.visible, L(Dlg_BatchOp),
         "##FloatBatchEditMenu", batchEditMinimum.width, batchEditMinimum.height);
     state.batchEditFocusRequested = false;
+    const auto clipTracksMinimum = aura::ui::dock::DockModuleMinimum("mod-clip-tracks");
+    renderFunctionFloatingWindow("mod-clip-tracks", state.panelClipTracks,
+        &state.panelClipTracks.visible, L(View_ClipPackageTracks),
+        "##FloatClipTracksMenu", clipTracksMinimum.width, clipTracksMinimum.height);
 
     if (g_searchResultsDockPanel.visible && g_searchResultsDockPanel.floating &&
         !state.dockTabGroups.Find("search-results")) {
@@ -54002,6 +54087,9 @@ void RenderUI(AppState& state) {
         renderFunctionDockedModule(leaf, "mod-relink", state.panelRelink,
             &state.showRelinkDialog, L(Relink_Title),
             "##DockedRelink", "##DockedRelinkMenu");
+        renderFunctionDockedModule(leaf, "mod-clip-tracks", state.panelClipTracks,
+            &state.panelClipTracks.visible, L(View_ClipPackageTracks),
+            "##DockedClipTracks", "##DockedClipTracksMenu");
     }
 
     {
