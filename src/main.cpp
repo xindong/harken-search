@@ -35896,6 +35896,8 @@ void RenderUI(AppState& state) {
                             if (HarkenSearch::ScanFailureHasExplanation(detail)) {
                                 ImGui::TextWrapped("%s", detail.reason.c_str());
                                 if (!detail.advice.empty()) ImGui::TextWrapped("%s", detail.advice.c_str());
+                                if (!detail.condition.empty())
+                                    ImGui::TextWrapped("%s", HarkenSearch::ScanFailureConditionLine(detail).c_str());
                                 if (!detail.path.empty())
                                     ImGui::TextWrapped("%s%s", L(Main_PathLabelSpace), detail.path.c_str());
                             } else {

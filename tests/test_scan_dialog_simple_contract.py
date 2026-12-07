@@ -160,6 +160,12 @@ def test_failure_details_explain_when_no_records_can_be_read():
     assert "L(ScanUi_ReturnResult)" in details
 
 
+def test_failure_details_state_the_condition_and_keep_the_path():
+    details = SCAN.split('BeginTransientScrollbarPopupModal("##ScanFailureDetails"', 1)[1]
+    assert "HarkenSearch::ScanFailureConditionLine(detail)" in details
+    assert "Main_PathLabelSpace" in details
+
+
 def test_paused_rescan_keeps_every_selected_folder():
     assert "state.lastScannedFolders = foldersToScan" in SCAN
     assert "resume ? state.lastScannedFolders" in SCAN

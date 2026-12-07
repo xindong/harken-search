@@ -110,11 +110,24 @@ def run(args):
             require(state['succeeded'] == good and state['failed'] == bad, '失败计数不符 ' + str(state))
             return state
 
-        def open_and_return(label, expect_failed):
+        def open_and_return(label, expect_failed, expand=False):
+            # The result page states the failure count and the plain-language
+            # reason per category before the details are opened.
+            ui.shot(label + '-result', 'scan.result.failures', '##ScanResult')
             ui.click('scan.result.failures', '##ScanResult')
             state = ui.wait(lambda s: ui.target(s, 'scan.failures.back', '##ScanFailureDetails') is not None, '失败明细已打开')
             require(state['imgui_errors'] == 0, '界面报错 ' + str(state['imgui_debug_log']))
+            if expand:
+                # The row label names the plain-language reason; expanding it
+                # shows the recorded condition (size, system detail, path).
+                ui.click('scan.failures.error.0', '##ScanFailureDetails')
+                time.sleep(.4)
+                state = ui.state()
+                require(state['imgui_errors'] == 0, '展开失败明细后界面报错 ' + str(state['imgui_debug_log']))
             shot = ui.shot(label + '-details', 'scan.failures.back', '##ScanFailureDetails')
+            if expand:
+                ui.click('scan.failures.error.0', '##ScanFailureDetails')
+                time.sleep(.2)
             ui.click('scan.failures.back', '##ScanFailureDetails')
             back = ui.wait(lambda s: s['surface'] == 'result' and ui.target(s, 'scan.result.done', '##ScanResult') is not None
                            and ui.target(s, 'scan.failures.back', '##ScanFailureDetails') is None, '已返回结果页')
@@ -122,12 +135,13 @@ def run(args):
             return state, shot
 
         state = failing_scan('one', 3, 1)
-        opened, shot = open_and_return('one', 1)
-        remember('one-failure-opens-and-returns', opened, shot)
+        opened, shot = open_and_return('one', 1, expand=True)
+        remember('one-failure-opens-and-returns-with-condition', opened, shot)
         done()
 
+
         state = failing_scan('many', 5, 221)
-        opened, shot = open_and_return('many', 221)
+        opened, shot = open_and_return('many', 221, expand=True)
         remember('221-failures-open-and-return', opened, shot)
         # Same finished scan: unreadable per-file records. Counts must survive.
         require(driver.command({'cmd': 'scan_dialog_ui', 'action': 'drop_failure_details'})['ok'], '无法注入无明细')
