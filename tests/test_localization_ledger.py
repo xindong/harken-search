@@ -36,10 +36,13 @@ class LocalizationLedgerContractTests(unittest.TestCase):
         self.assertEqual(hint.get("ja"), "既存のライブラリを開いて素材を検索")
         self.assertEqual(entries["Search_Hint"]["zh"], "搜索素材")
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        overlay = source.split("auto DrawResultsFeedbackOverlay =", 1)[1].split(
+            "// File table with sortable columns", 1
+        )[0]
         self.assertRegex(
-            source,
-            r"StartupNoDatabaseSetupHint\([^\n]+\) \{\s*"
-            r"#if defined\(__APPLE__\)\s*return L\(MacStartup_OpenLibraryHint\);",
+            overlay,
+            r"#if defined\(__APPLE__\)\s*if \(!state\.database\.isOpen\(\)\) \{"
+            r"[^{}]+L\(MacStartup_OpenLibraryHint\)",
         )
         self.assertIn('DrawSearchField("##SearchBar", L(Search_Hint)', source)
 
