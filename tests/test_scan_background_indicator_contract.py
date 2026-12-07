@@ -61,17 +61,22 @@ class ScanBackgroundIndicatorContract(unittest.TestCase):
         self.assertIn("HarkenSearch::ScanStopDisposition::None", APP_STATE)
 
     def test_cancel_rollback_clears_background_mini_waveform_indicator(self):
-        start = MAIN.index("} else if (rollbackCancelled) {")
+        start = MAIN.index("const HarkenSearch::ScanStopDisposition finalStopDisposition =")
         end = MAIN.index(
             "if (state.scanDataCommitted.load(std::memory_order_acquire) || interrupted)",
             start,
         )
-        rollback = MAIN[start:end]
-        self.assertIn("state.scanMiniWaveformsContinueInBackground.store(", rollback)
-        self.assertIn("false, std::memory_order_release", rollback)
+        cancelled = MAIN[start:end].split("} else if (cancelled) {", 1)[1]
+        self.assertRegex(
+            cancelled,
+            r"if \(rollbackCancelled\) \{\s*state\.scanDataCommitted = false;\s*"
+            r"state\.scanMiniWaveformsContinueInBackground\.store\(\s*"
+            r"false, std::memory_order_release\);\s*\}",
+        )
+        self.assertEqual(cancelled.count("state.scanMiniWaveformsContinueInBackground.store("), 1)
         self.assertLess(
-            rollback.index("scanMiniWaveformsContinueInBackground.store"),
-            rollback.index("state.resetScanReadyToWorkState()"),
+            cancelled.index("scanMiniWaveformsContinueInBackground.store"),
+            cancelled.index("state.resetScanReadyToWorkState()"),
         )
 
     def test_indicator_is_render_only_and_uses_frame_time(self):

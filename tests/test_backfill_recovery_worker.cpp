@@ -390,14 +390,18 @@ int testScanEnqueueKeepsBoundedRuntimeWindow() {
     return failures;
 }
 
-int testWorkerPoolMarksForegroundCoverNoSourceTerminal() {
+int testWorkerPoolMarksForegroundCoverNoSourceTerminal(bool unreadableCover = false) {
     int failures = 0;
-    const fs::path root = makeTempRoot("foreground_cover_no_source_worker");
+    const fs::path root = makeTempRoot(unreadableCover ? "cover_indexing_unreadable_worker" :
+                                                       "foreground_cover_no_source_worker");
     const fs::path audioPath = root / "Pack" / "Sub" / "no_cover.wav";
     const fs::path dbPath = root / "worker.db";
     constexpr int64_t generation = 43;
     constexpr int64_t scanSessionId = 9101;
     writeSilentMonoWav(audioPath);
+    if (unreadableCover) {
+        std::ofstream emptyCover(audioPath.parent_path().parent_path() / "cover.jpg", std::ios::binary);
+    }
 
     Database db;
     if (!db.open(dbPath.u8string())) {
@@ -438,6 +442,13 @@ int testWorkerPoolMarksForegroundCoverNoSourceTerminal() {
     check(counts.pendingFiles == 0, "cover no-source foreground ledger leaves no pending files", failures);
     check(counts.coverUnresolved == 0, "cover no-source worker marks cover terminal", failures);
     check(counts.miniUnresolved == 0, "cover-only foreground row does not leave mini unresolved", failures);
+    if (unreadableCover) {
+        check(db.getFileByPath(audioPath.u8string()).folderCoverKey.empty(),
+              "unreadable folder cover does not publish a cover key", failures);
+        check(queue.itemState(rec.id, aura::BackfillJobKind::CoverResolveAndThumb) ==
+                  aura::BackfillItemState::FailedPermanent,
+              "unreadable folder cover does not report success", failures);
+    }
 
     queue.shutdown();
     db.close();
@@ -1557,9 +1568,25 @@ int testScanTakeoverPreservesInFlightOwnership() {
     return failures;
 }
 
+int testAssetBackfillNoticeUsesExecutingCount() {
+    int failures = 0;
+    const std::string source = readSourceFile("src/main.cpp");
+    check(!source.empty() &&
+              source.find("L(Task_BackfillRunningFmt), inFlightAssets)") != std::string::npos,
+          "backfill notice reports only executing jobs as processing", failures);
+    check(!source.empty() &&
+              source.find("pushDerivedRow(LibraryTaskKind::Backfill,") == std::string::npos,
+          "draining the backfill queue does not show unverified success", failures);
+    return failures;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--asset-progress") {
+        const int coverFailures = testWorkerPoolMarksForegroundCoverNoSourceTerminal(true);
+        return coverFailures + testAssetBackfillNoticeUsesExecutingCount() == 0 ? 0 : 1;
+    }
     if (argc == 2 && std::string(argv[1]) == "--kind-index") {
         return testPendingKindLookupUsesIndex() == 0 ? 0 : 1;
     }
@@ -1585,6 +1612,8 @@ int main(int argc, char** argv) {
     failures += testScanEnqueueKeepsBoundedRuntimeWindow();
     std::cout << "-- testWorkerPoolMarksForegroundCoverNoSourceTerminal\n";
     failures += testWorkerPoolMarksForegroundCoverNoSourceTerminal();
+    failures += testWorkerPoolMarksForegroundCoverNoSourceTerminal(true);
+    failures += testAssetBackfillNoticeUsesExecutingCount();
     std::cout << "-- testWorkerPoolMarksForegroundWaveformCachedTerminal\n";
     failures += testWorkerPoolMarksForegroundWaveformCachedTerminal();
     std::cout << "-- testWorkerPoolDoesNotMarkDifferentForegroundSession\n";

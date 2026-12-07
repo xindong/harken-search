@@ -99,8 +99,30 @@
                         editor.clearSimilarTarget.clear();
                         editor.clearSimilarResult = -3;
                     }
+                    const auto fitClearAction = [](const char* label, const ImVec2& minimum,
+                                                   float available, std::string& wrapped) {
+                        const ImVec2 size = aura::ui::FittedActionButtonSize(label, minimum);
+                        if (size.x <= available) return size;
+                        const float wrapWidth = std::max(1.0f,
+                            std::floor(available - ImGui::GetStyle().FramePadding.x * 2.0f));
+                        const char* end = ImGui::FindRenderedTextEnd(label);
+                        for (const char* lineStart = label; lineStart < end;) {
+                            const char* lineEnd = ImGui::GetFont()->CalcWordWrapPosition(
+                                ImGui::GetFontSize(), lineStart, end, wrapWidth);
+                            wrapped.append(lineStart, lineEnd);
+                            lineStart = ImTextCalcWordWrapNextLineStart(lineEnd, end);
+                            if (lineStart < end) wrapped.push_back('\n');
+                        }
+                        wrapped += "###";
+                        wrapped += label;
+                        return aura::ui::FittedActionButtonSize(wrapped.c_str(),
+                            ImVec2(std::min(minimum.x, available), minimum.y));
+                    };
+                    std::string clearWrapped;
+                    const ImVec2 clearSize = fitClearAction(L(Set_ClearSimilarAnalysis), ImVec2(actionW, actionH),
+                        ImGui::GetContentRegionAvail().x, clearWrapped);
                     ImGui::BeginDisabled(!similarClearReady || editor.clearSimilarConfirm);
-                    if (aura::ui::ActionButton(L(Set_ClearSimilarAnalysis), ImVec2(actionW, actionH),
+                    if (aura::ui::ActionButton(clearWrapped.empty() ? L(Set_ClearSimilarAnalysis) : clearWrapped.c_str(), clearSize,
                                                aura::ui::ButtonVariant::Danger)) {
                         editor.clearSimilarTarget = state.currentDbPathUtf8;
                         editor.clearSimilarConfirm = true;
@@ -113,9 +135,13 @@
                         const auto libraryName = GetDatabaseDisplayNameUtf8(editor.clearSimilarTarget);
                         ImGui::TextWrapped(L(Set_ClearSimilarConfirmFmt), libraryName.c_str());
                         if (HoveredForHelp()) aura::ui::Tooltip(editor.clearSimilarTarget.c_str());
+                        const float actionsWidth = ImGui::GetContentRegionAvail().x;
+                        std::string confirmWrapped;
+                        const ImVec2 confirmSize = fitClearAction(L(Set_ConfirmClearSimilar), ImVec2(actionW, actionH),
+                            actionsWidth, confirmWrapped);
                         ImGui::BeginDisabled(!similarClearReady ||
                                              editor.clearSimilarTarget != state.currentDbPathUtf8);
-                        if (aura::ui::ActionButton(L(Set_ConfirmClearSimilar), ImVec2(actionW, actionH),
+                        if (aura::ui::ActionButton(confirmWrapped.empty() ? L(Set_ConfirmClearSimilar) : confirmWrapped.c_str(), confirmSize,
                                                    aura::ui::ButtonVariant::Danger)) {
                             HarkenSearch::SimilarityAnalysisStore store;
                             editor.clearSimilarResult = store.Open(editor.clearSimilarTarget)
@@ -147,8 +173,12 @@
                         }
                         su::Observe("similar-clear-confirm");
                         ImGui::EndDisabled();
-                        ImGui::SameLine();
-                        if (aura::ui::ActionButton(L(Set_CancelClearSimilar), ImVec2(cancelW, actionH),
+                        std::string cancelWrapped;
+                        const ImVec2 cancelSize = fitClearAction(L(Set_CancelClearSimilar), ImVec2(cancelW, actionH),
+                            actionsWidth, cancelWrapped);
+                        const bool actionsFit = confirmSize.x + ImGui::GetStyle().ItemSpacing.x + cancelSize.x <= actionsWidth;
+                        if (actionsFit) ImGui::SameLine();
+                        if (aura::ui::ActionButton(cancelWrapped.empty() ? L(Set_CancelClearSimilar) : cancelWrapped.c_str(), cancelSize,
                                                    aura::ui::ButtonVariant::Quiet)) {
                             editor.clearSimilarConfirm = false;
                             editor.clearSimilarTarget.clear();
@@ -273,7 +303,7 @@
                     // themselves from this width instead of feeding a resizing loop.
                     ImGui::SetNextWindowSizeConstraints(ImVec2(historyWidth, 0.f),
                         ImVec2(historyWidth, FLT_MAX));
-                    PlaceScanDialogInMainViewport("###ScanFailureHistory", historyWidth,
+                    PlaceDialogInMainViewport("###ScanFailureHistory", historyWidth,
                         std::max(280.f, ImGui::GetMainViewport()->WorkSize.y - 96.f));
                     if (BeginTransientScrollbarPopupModal("###ScanFailureHistory", nullptr,
                             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
@@ -384,6 +414,9 @@
                                                 drawDetailLine("scan-failures-detail-reason", detail.reason);
                                                 if (!detail.advice.empty())
                                                     drawDetailLine("scan-failures-detail-advice", detail.advice);
+                                                if (!detail.condition.empty())
+                                                    drawDetailLine("scan-failures-detail-condition",
+                                                        HarkenSearch::ScanFailureConditionLine(detail));
                                                 if (!detail.path.empty())
                                                     drawDetailLine("scan-failures-detail-path",
                                                         std::string(L(Main_PathLabelSpace)) + detail.path);
@@ -488,12 +521,12 @@
 
 ImGui::Spacing();
 ImGui::Separator();
+ImGui::TextDisabled("%s", L(Relink_Title));
 if (state.openRelinkMaintenanceSettings) {
     ImGui::SetScrollHereY(0.0f);
     state.openRelinkMaintenanceSettings = false;
 }
-ImGui::TextDisabled("%s", L(Relink_Title));
-if (aura::ui::ActionButton(L(Relink_OpenWindowBtn), ImVec2(180, 28))) {
+if (aura::ui::ActionButton(L(Relink_OpenWindowBtn))) {
     state.showRelinkDialog = true;
     state.panelRelink.visible = true;
 }

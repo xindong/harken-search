@@ -104,6 +104,38 @@ def test_explanation_copy_exists_in_every_language():
             assert entries[key][language].strip(), (key, language)
 
 
+def test_failure_rows_speak_plain_language_and_state_the_recorded_condition():
+    entries = {item["id"]: item for item in LEDGER["entries"]}
+    # Category labels are what the result summary, the detail rows and the CSV
+    # export all print, so they must be readable without decoder knowledge.
+    assert entries["ScanUi_FailedPath"]["zh"] == "找不到或无法访问"
+    assert entries["ScanUi_FailedRead"]["zh"] == "音频损坏或格式不支持"
+    assert entries["ScanUi_FailedEmpty"]["zh"] == "没有可播放的声音"
+    assert entries["ScanUi_FailedSave"]["zh"] == "没能写入素材库"
+    assert entries["ScanUi_FailedOther"]["zh"] == "其他问题"
+    for key in ("ScanUi_SystemSaysFmt", "ScanUi_ReadFailureReason", "ScanUi_ReadFailureAdvice",
+                "ScanUi_PathFolderReason", "ScanUi_PathMissingReason", "ScanUi_PathAdvice",
+                "ScanUi_SaveFailureReason", "ScanUi_SaveCoverReason", "ScanUi_SaveRollbackReason",
+                "ScanUi_SaveFailureAdvice", "ScanUi_OtherFailureReason", "ScanUi_OtherFailureAdvice"):
+        assert key in entries, key
+        for language in ("zh", "en", "ja"):
+            assert entries[key][language].strip(), (key, language)
+        assert "?" not in entries[key]["zh"], (key, "untranslated copy")
+    detail_ui = (ROOT / "src/ScanFailureDetailUi.h").read_text(encoding="utf-8")
+    # Every category explains itself, and the recorded system detail is kept
+    # separately so the row can show the concrete condition.
+    for key in ("ScanUi_ReadFailureReason", "ScanUi_PathFolderReason", "ScanUi_PathMissingReason",
+                "ScanUi_SaveFailureReason", "ScanUi_SaveCoverReason", "ScanUi_SaveRollbackReason",
+                "ScanUi_OtherFailureReason"):
+        assert key in detail_ui, key
+    assert "ScanFailureDiagnosticText(error)" in detail_ui
+    assert "ScanFailureConditionLine" in detail_ui
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    assert "ScanFailureConditionLine(detail)" in main
+    maintenance = (ROOT / "src/SettingsMaintenanceTools.inl").read_text(encoding="utf-8")
+    assert "ScanFailureConditionLine(detail)" in maintenance
+
+
 def test_expanded_row_text_is_observable_by_the_isolation_qa():
     maintenance = (ROOT / "src/SettingsMaintenanceTools.inl").read_text(encoding="utf-8")
     tool = (ROOT / "tools/qa_scan_failure_history.py").read_text(encoding="utf-8")

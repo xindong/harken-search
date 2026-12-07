@@ -19,7 +19,11 @@ int main() {
     SimilarityAnalysisEntry entry; entry.file = {1,"a.wav","a","wav",2};
     entry.identity = {100,123,"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"};
     entry.acoustic.sourceSeconds = entry.acoustic.activeSeconds = 2;
-    entry.acoustic.frames.resize(2);
+    entry.acoustic.frames.resize(256);
+    for (size_t index = 0; index < entry.acoustic.frames.size(); ++index) {
+        entry.acoustic.frames[index].mfcc[3] = static_cast<float>(index % 7) * 0.1234567f;
+        entry.acoustic.frames[index].energy = static_cast<float>(index % 5) * 0.1f;
+    }
     entry.embedding[0] = 1; entry.hasSemantic = true;
     entry.segments.push_back({0,2,entry.embedding});
     const auto before = store.Revision();
@@ -29,12 +33,66 @@ int main() {
     SimilarityAnalysisEntry loaded;
     check(store.Load(1, loaded) && loaded.identity == entry.identity && loaded.hasSemantic && loaded.segments.size() == 1,
         "roundtrip preserves content identity and real segment bounds");
+    const auto rawAcoustic = entry.acoustic.Serialize();
+    auto storedAcoustic = [&]() -> std::vector<uint8_t> {
+        sqlite3_stmt* query = nullptr;
+        std::vector<uint8_t> stored;
+        if (sqlite3_prepare_v2(db, "SELECT acoustic FROM harken_similarity_v2 WHERE file_id=1",
+                               -1, &query, nullptr) == SQLITE_OK && sqlite3_step(query) == SQLITE_ROW) {
+            const auto* bytes = static_cast<const uint8_t*>(sqlite3_column_blob(query, 0));
+            if (bytes) stored.assign(bytes, bytes + sqlite3_column_bytes(query, 0));
+        }
+        sqlite3_finalize(query);
+        return stored;
+    };
+    auto replaceAcoustic = [&](const std::vector<uint8_t>& bytes) {
+        sqlite3_stmt* update = nullptr;
+        bool ok = sqlite3_prepare_v2(db, "UPDATE harken_similarity_v2 SET acoustic=? WHERE file_id=1",
+                                     -1, &update, nullptr) == SQLITE_OK &&
+            sqlite3_bind_blob(update, 1, bytes.data(), static_cast<int>(bytes.size()), SQLITE_TRANSIENT) == SQLITE_OK &&
+            sqlite3_step(update) == SQLITE_DONE;
+        sqlite3_finalize(update);
+        return ok;
+    };
+    const auto compressedAcoustic = storedAcoustic();
+    check(!compressedAcoustic.empty() && compressedAcoustic.size() < rawAcoustic.size() &&
+          loaded.acoustic.Serialize() == rawAcoustic,
+          "detailed acoustic BLOB is smaller and decodes byte for byte");
     std::vector<SimilarityAnalysisEntry> summaries;
     check(store.LoadSummaries(summaries) && summaries.size() == 1 && summaries[0].acoustic.frames.empty(),
         "warm retrieval does not load all temporal frames into memory");
     auto broken = entry; broken.segments[0].endSeconds = 3;
     check(!store.Publish(broken) && store.Revision() == published && store.Load(1,loaded),
         "incomplete or out-of-bounds semantic analysis cannot replace a complete record");
+    check(replaceAcoustic(rawAcoustic) && store.Load(1, loaded) &&
+          loaded.acoustic.Serialize() == rawAcoustic,
+          "uncompressed V2 analysis remains readable");
+    std::string migrationError;
+    check(SimilarityAnalysisStore::MigrateAcousticStorage(db, migrationError, [] { return true; }) < 0 &&
+          migrationError == "cancelled" && storedAcoustic() == rawAcoustic,
+          "cancelling maintenance preserves the legacy BLOB");
+    sqlite3_exec(db, "CREATE TRIGGER reject_acoustic_migration BEFORE UPDATE OF acoustic ON harken_similarity_v2 "
+        "BEGIN SELECT RAISE(ABORT,'blocked'); END;", nullptr, nullptr, nullptr);
+    check(SimilarityAnalysisStore::MigrateAcousticStorage(db, migrationError) < 0 &&
+          storedAcoustic() == rawAcoustic,
+          "failed migration rolls its changes back");
+    sqlite3_exec(db, "DROP TRIGGER reject_acoustic_migration;", nullptr, nullptr, nullptr);
+    check(SimilarityAnalysisStore::MigrateAcousticStorage(db, migrationError) == 1 &&
+          storedAcoustic() == compressedAcoustic && store.Load(1, loaded) &&
+          loaded.acoustic.Serialize() == rawAcoustic && loaded.identity == entry.identity &&
+          loaded.hasSemantic && loaded.embedding == entry.embedding && loaded.segments.size() == 1 &&
+          loaded.segments[0].embedding == entry.embedding,
+          "migration changes only storage and preserves the complete analysis");
+    check(SimilarityAnalysisStore::MigrateAcousticStorage(db, migrationError) == 0,
+          "repeating migration does not rewrite compressed records");
+    auto damagedAcoustic = compressedAcoustic;
+    if (!damagedAcoustic.empty()) damagedAcoustic.pop_back();
+    check(replaceAcoustic(damagedAcoustic) && !store.Load(1, loaded) &&
+          store.Load(1, loaded, false) && loaded.acoustic.frames.empty(),
+          "truncated detail does not affect the uncompressed summary reader");
+    check(SimilarityAnalysisStore::MigrateAcousticStorage(db, migrationError) < 0 &&
+          storedAcoustic() == damagedAcoustic && migrationError.find("file_id=1") != std::string::npos,
+          "migration refuses corrupt detail without replacing it");
     entry.identity.sha256[0] = 'f'; entry.acoustic.mean[0] = 3;
     check(store.Publish(entry) && store.Revision() > published && store.Load(1,loaded) && loaded.acoustic.mean[0] == 3,
         "same-count content replacement invalidates caches");

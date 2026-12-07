@@ -5,6 +5,11 @@
 #include "platform/audio_decoding_backends.h"
 #include "MetadataReader.h"
 
+#ifdef __APPLE__
+#include "platform/file_watcher.h"
+#include <condition_variable>
+#endif
+
 #include "../thirdparty/wavpack/include/wavpack.h"
 
 #include <algorithm>
@@ -208,6 +213,84 @@ fs::path CreateUniqueFixtureDirectory() {
     return {};
 }
 
+#ifdef __APPLE__
+void VerifyLiveCorrection(const fs::path& temp, const std::vector<int32_t>& samples,
+                          const std::vector<float>& expectedPcm) {
+    using namespace std::chrono_literals;
+    using Type = FileSystemWatcher::EventType;
+    const auto library = temp / "live-library";
+    const auto mainPath = library / "live.wv";
+    const auto correction = library / "live.wvc";
+    const auto backup = temp / "live.wvc";
+    fs::create_directory(library);
+    const bool encoded = EncodeWavPack(mainPath, samples, kChannels, 0x3, 0, true, true);
+    check(encoded, "encode a hybrid fixture for the macOS live watcher");
+    if (!encoded) return;
+    fs::rename(correction, backup);
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::optional<bool> latestLossless;
+    unsigned updates = 0;
+    FileSystemWatcher watcher;
+    watcher.setCoalesceWindowMs(100);
+    watcher.setEventCallback([&](const FileSystemWatcher::FileEvent& event) {
+        if (event.path != correction.u8string() ||
+            (event.type != Type::FileAdded && event.type != Type::FileDeleted && event.type != Type::FileModified))
+            return;
+        const auto lossless = ReadWavPackLosslessness(mainPath);
+        std::lock_guard<std::mutex> lock(mutex);
+        latestLossless = lossless;
+        ++updates;
+        changed.notify_all();
+    });
+    const auto observe = [&](bool lossless, auto mutate) {
+        std::unique_lock<std::mutex> lock(mutex);
+        const auto before = updates;
+        mutate();
+        return changed.wait_for(lock, 4s, [&] { return updates > before && latestLossless == lossless; });
+    };
+    const auto decode = [&] {
+        std::vector<float> pcm;
+        std::uint32_t channels = 0, rate = 0;
+        Platform::AudioDataSource::FrameCount length = 0;
+        check(DecodeAll(mainPath.u8string(), pcm, channels, rate, length), "reopen live WV decoder");
+        return pcm;
+    };
+    if (!watcher.addWatchDirectory(library.u8string()) || !watcher.start()) {
+        check(false, "start native WVC observer");
+        return;
+    }
+    std::this_thread::sleep_for(500ms);
+    const auto lossyPcm = decode();
+    check(lossyPcm.size() == expectedPcm.size() && lossyPcm != expectedPcm,
+          "initial hybrid fixture decodes as lossy");
+    check(observe(true, [&] { fs::copy_file(backup, correction); }),
+          "native WVC creation event yields lossless metadata");
+    check(decode() == expectedPcm, "reopen after creation restores original PCM");
+    const auto incompatible = temp / "wrong.wv";
+    auto wrongSamples = samples;
+    std::reverse(wrongSamples.begin(), wrongSamples.end());
+    if (!EncodeWavPack(incompatible, wrongSamples, kChannels, 0x3, 0, true, true)) {
+        check(false, "encode incompatible WVC for native replacement");
+        return;
+    }
+    check(observe(false, [&] { fs::rename(temp / "wrong.wvc", correction); }),
+          "native atomic wrong-WVC replacement event returns lossy metadata");
+    check(decode() == lossyPcm, "reopen after wrong replacement falls back to original lossy PCM");
+    const auto restore = temp / "restore.tmp";
+    fs::copy_file(backup, restore);
+    check(observe(true, [&] { fs::rename(restore, correction); }),
+          "native matching-WVC replacement event restores lossless metadata");
+    check(decode() == expectedPcm, "reopen after valid replacement restores original PCM");
+    check(observe(false, [&] { fs::remove(correction); }),
+          "native WVC removal event returns lossy metadata");
+    check(decode() == lossyPcm, "reopen after removal returns original lossy PCM");
+    watcher.stop();
+    std::cout << "native WVC create/replace/restore/remove checked against decoded PCM" << std::endl;
+}
+#endif
+
 }  // namespace
 
 int main() {
@@ -238,6 +321,10 @@ int main() {
     check(sampleRate == kSampleRate, "decoded sample rate matches");
     check(length == static_cast<Platform::AudioDataSource::FrameCount>(kFrames),
           "decoded frame count matches");
+
+#ifdef __APPLE__
+    VerifyLiveCorrection(temp, std::vector<int32_t>(pcm.begin(), pcm.end()), decoded);
+#endif
 
     {
         const auto correctedPath = temp / fs::u8path("校正试听.WV");

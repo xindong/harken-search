@@ -15,6 +15,36 @@ class TestDatabaseSetupButtonScaleContract(unittest.TestCase):
         cls.action = (ROOT / "src" / "ui" / "ActionButtonStyle.h").read_text(encoding="utf-8")
         cls.widgets = (ROOT / "src" / "HarkenSearchWidgets.cpp").read_text(encoding="utf-8")
         cls.app_state = (ROOT / "src" / "AppState.h").read_text(encoding="utf-8")
+        start = cls.main.index("const bool requireDatabaseSetup =")
+        cls.new_db = cls.main[start:cls.main.index("// DAW Target Configuration Dialog", start)]
+        start = cls.main.index("bool quickAutoStarted = false;")
+        cls.scan = cls.main[start:cls.main.index('BeginTransientScrollbarPopupModal("##ScanDropBusy"', start)]
+        start = cls.main.index("constexpr float kExportMinWidth =")
+        cls.wave = cls.main[start:cls.main.index("const std::string topBarStatusText", start)]
+
+    def test_new_database_actions_fit_visible_labels_and_stack_in_order(self) -> None:
+        self.assertIn("FittedActionButtonSize(L(Main_ChooseStorageLocation)", self.new_db)
+        self.assertIn("FittedActionButtonSize(createLabel", self.new_db)
+        self.assertIn("FittedActionButtonSize(L(Cancel)", self.new_db)
+        self.assertIn("if (!stackNewDbButtons) ImGui::SameLine();", self.new_db)
+        self.assertIn("nameValid && (!exists || confirmOverwrite)", self.new_db)
+
+    def test_new_database_footer_is_outside_the_bounded_scrolling_body(self) -> None:
+        self.assertIn("PlaceDialogInMainViewport(L(Dlg_NewDB)", self.new_db)
+        self.assertIn('BeginTransientScrollbarChild("##NewDbBody"', self.new_db)
+        body_end = self.new_db.index("ImGui::EndChild();")
+        self.assertLess(self.new_db.index('ImGui::InputText("##NewDbName"'), body_end)
+        self.assertLess(self.new_db.index('TextWrapped("%s %s", L(Meta_FullPath)'), body_end)
+        self.assertGreater(self.new_db.index("bool createClicked ="), body_end)
+        self.assertNotIn('TextDisabled("%s %s", L(Meta_FullPath)', self.new_db)
+
+    def test_scan_and_waveform_actions_keep_their_labels_and_fit_both_axes(self) -> None:
+        self.assertIn("FittedActionButtonSize(L(Cancel)", self.scan)
+        self.assertIn("FittedActionButtonSize(L(Done)", self.scan)
+        self.assertIn("FittedActionButtonSize(L(Main_ExportRegionBtn)", self.wave)
+        self.assertIn("ImGui::Button(L(Main_ExportRegionBtn), exportSize)", self.wave)
+        self.assertIn("curX += exportModuleGap * 0.5f", self.wave)
+        self.assertIn("m5LeftBound = curX + exportModuleGap", self.wave)
 
     def test_buttons_never_hardcode_a_physical_height(self) -> None:
         # 32 物理像素在应用内 125% 时比字还矮，字底会被裁。

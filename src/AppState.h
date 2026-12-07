@@ -2787,14 +2787,11 @@ struct AppState {
     double waveformTaskDoneAt = 0.0;
     bool coverTaskWasActive = false;
     double coverTaskDoneAt = 0.0;
-    bool backfillTaskWasActive = false;
-    double backfillTaskDoneAt = 0.0;
     bool updateTaskWasActive = false;
     double updateTaskDoneAt = 0.0;
     bool updateTaskDismissed = false;
     HarkenSearch::LibraryTaskPhase waveformTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
     HarkenSearch::LibraryTaskPhase coverTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
-    HarkenSearch::LibraryTaskPhase backfillTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
     bool exportTaskWasActive = false;
     double exportTaskDoneAt = 0.0;
     bool pauseBackfillResumeDone = false;
