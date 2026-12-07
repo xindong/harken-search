@@ -17791,7 +17791,7 @@ static void RenderActivePlaylistFolderTree(AppState& state, const Playlist& play
     }
 
     if (state.playlistFolderHierarchy.subfolders.empty() && state.asyncSearchInProgress) {
-        ImGui::TextDisabled(L(Main_LoadingText));
+        ImGui::TextDisabled(L(Main_LoadingZhText));
     } else {
         for (const FolderInfo& child : state.playlistFolderHierarchy.subfolders) {
             RenderFolderTreeNode(state, child, std::string(), FolderTreeSelectionMode::PlaylistFilter);
@@ -30277,7 +30277,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                 }
             }
 #if AURA_BUILD_DIAGNOSTICS
-            if (ImGui::IsKeyDown(ImGuiKey_LeftShift) && ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyAlt) {
+            if (IsDeveloperModeActive() && ImGui::IsKeyDown(ImGuiKey_LeftShift) && ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyAlt) {
                 const int wfCh = wfPtr ? (wfPtr->numChannels > 0 ? wfPtr->numChannels : 1) : 1;
                 const int wfFrames = wfPtr ? (int)wfPtr->peaks.size() / wfCh : 0;
                 const int wfSpp = wfPtr ? wfPtr->samplesPerPeak : 0;
@@ -50883,7 +50883,7 @@ void RenderUI(AppState& state) {
                 }
             }
 #if AURA_BUILD_DIAGNOSTICS
-            if (ImGui::IsKeyDown(ImGuiKey_LeftShift) && ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyAlt) {
+            if (IsDeveloperModeActive() && ImGui::IsKeyDown(ImGuiKey_LeftShift) && ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyAlt) {
                 HarkenSearch::SetTooltip(L(Main_WaveDebugTooltip),
                                   mainMaxDbg, miniMaxDbg, wfPeaksDbg, wfPtr ? wfPtr->numChannels : 0);
             }
