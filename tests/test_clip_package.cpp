@@ -3,6 +3,7 @@
 #include "clippackage/Timeline.h"
 #include "platform/audio_decoding_backends.h"
 #include <cmath>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
@@ -50,6 +51,32 @@ void ComparePreview(const std::filesystem::path &path) {
     ma_decoder_uninit(&actual);
     ma_decoder_uninit(&expected);
     std::cout << "Preview " << count << " frames\n";
+}
+void WriteSilentWave(const std::filesystem::path &path, uint32_t rate, uint64_t frames) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    Check(out.good(), "Could not create the test wave");
+    const uint32_t dataBytes = static_cast<uint32_t>(frames * 2 * 2);
+    const uint16_t channels = 2, bits = 16, blockAlign = channels * bits / 8;
+    out.write("RIFF", 4);
+    const uint32_t riffSize = 36 + dataBytes;
+    out.write(reinterpret_cast<const char *>(&riffSize), 4);
+    out.write("WAVEfmt ", 8);
+    const uint32_t fmtSize = 16;
+    const uint16_t format = 1;
+    out.write(reinterpret_cast<const char *>(&fmtSize), 4);
+    out.write(reinterpret_cast<const char *>(&format), 2);
+    out.write(reinterpret_cast<const char *>(&channels), 2);
+    out.write(reinterpret_cast<const char *>(&rate), 4);
+    const uint32_t byteRate = rate * blockAlign;
+    out.write(reinterpret_cast<const char *>(&byteRate), 4);
+    out.write(reinterpret_cast<const char *>(&blockAlign), 2);
+    out.write(reinterpret_cast<const char *>(&bits), 2);
+    out.write("data", 4);
+    out.write(reinterpret_cast<const char *>(&dataBytes), 4);
+    std::vector<char> silence(static_cast<size_t>(dataBytes), 0);
+    out.write(silence.data(), static_cast<std::streamsize>(silence.size()));
+    out.close();
+    Check(!out.fail(), "Could not write the test wave");
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -155,6 +182,30 @@ int main(int argc, char **argv) {
                   flattened.tracks[2].name == "Tail", "Folder export lost or added tracks");
             Check(std::abs(flattened.duration - 1.10) < 1.0 / 48000, "Folder export moved clips");
             ComparePreview(path);
+            return 0;
+        }
+        if (mode == "adjacent-split") {
+            // Two halves of one clip must round to touching boundaries, not to
+            // overlapping ones (481 frames followed by a start at frame 480).
+            std::filesystem::remove(path);
+            auto source = path;
+            source += ".source.wav";
+            WriteSilentWave(source, 48000, 48000);
+            DraftContent draft{u8"相邻片段", {{u8"分割", {
+                {1, source.u8string(), "A", 0, 10010, 10010, 48000, 0, 0, 0},
+                {2, source.u8string(), "B", 10010, 10010, 10010, 48000, 0, 0, 0}
+            }}}};
+            const auto outcome = PackDraft(path, draft);
+            Check(outcome.result == PackResult::Ok, "Adjacent clips failed to export");
+            const auto packed = ReadTimeline(path);
+            Check(!packed.incomplete && packed.tracks.size() == 1 &&
+                      packed.tracks[0].events.size() == 2, "Adjacent split lost a clip");
+            const auto &first = packed.tracks[0].events[0];
+            const auto &second = packed.tracks[0].events[1];
+            Check(std::abs((first.start + first.duration) - second.start) <= 1.0 / 48000,
+                  "Split halves are not adjacent");
+            std::filesystem::remove(source);
+            std::cout << "Adjacent split " << first.duration << " + " << second.duration << "\n";
             return 0;
         }
         if (mode == "pack" || mode == "pack-layers") {

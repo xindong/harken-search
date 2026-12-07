@@ -3662,6 +3662,11 @@ bool AudioEngine::pumpLoadFileIfPending() {
     return ok;
 }
 
+void AudioEngine::cancelPendingAutoplay() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_loadAsyncPlayWhenReady = false;
+}
+
 void AudioEngine::playIfLoadReady() {
     if (!m_loadAsyncPlayWhenReady) return;
     m_loadAsyncPlayWhenReady = false;

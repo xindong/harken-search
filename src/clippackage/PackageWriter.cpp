@@ -406,10 +406,24 @@ PackOutcome WriteTracks(const fs::path &destination, const std::string &title, u
         fs::remove(partial, error);
         return {PackResult::Cancelled, {}};
     }
-    if (arrangement)
+    if (arrangement) {
+        // Prefer a hard link so the destination appears only once the package is
+        // complete. exFAT/FAT32 volumes do not support them, so fall back to a
+        // plain rename in the same directory (the partial file always lives next
+        // to the destination), which still never overwrites an existing file on
+        // Windows. Only report a conflict when the destination really exists.
         fs::create_hard_link(partial, destination, error);
-    else
+        if (error) {
+            error.clear();
+            const bool occupied = fs::exists(destination, error);
+            error.clear();
+            if (occupied)
+                return {PackResult::DestinationExists, destination.filename().u8string()};
+            fs::rename(partial, destination, error);
+        }
+    } else {
         fs::rename(partial, destination, error);
+    }
     if (error) {
         std::error_code ignored;
         fs::remove(partial, ignored);
@@ -437,9 +451,13 @@ PackOutcome RenderDraft(const DraftContent& content, uint32_t rate, std::vector<
         for (const auto& clip : track.clips) {
             if (Cancelled(cancelled))
                 return {PackResult::Cancelled, {}};
-            const auto length = ToFrames(clip.sourceIn + clip.length, rate) - ToFrames(clip.sourceIn, rate);
-            const auto offset = ToFrames(clip.sourceIn, rate);
+            // Round the timeline boundaries, not the source length: otherwise a
+            // split can round the two halves differently (481 frames + start at
+            // frame 480) and the writer rejects clips that merely touch.
             const auto start = ToFrames(clip.start, rate);
+            const auto end = ToFrames(clip.start + clip.length, rate);
+            const auto length = end > start ? end - start : 0;
+            const auto offset = ToFrames(clip.sourceIn, rate);
             if (clip.start < 0 || !length || length > kMaxLayerFrames ||
                 start > kMaxLayerFrames - length || length > kMaxPackageFrames - heldFrames)
                 return {PackResult::TooLong, clip.name};

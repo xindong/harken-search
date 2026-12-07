@@ -729,15 +729,16 @@ bool AddRecordsToDraft(AppState& state, const std::vector<AudioRecord>& records,
     std::vector<DraftSource> sources;
     for (const auto& record : records) {
         const auto path = Utf8ToPath(record.filePath);
-        const auto duration = record.totalFrames && record.sampleRate ?
-            SecondsToDraft(double(record.totalFrames) / record.sampleRate) : SecondsToDraft(record.durationSeconds);
         std::error_code error;
         if (record.filePath.empty() || IsPackagePath(std::string_view(record.filePath)) ||
             !std::filesystem::is_regular_file(path, error)) {
             ReportDraft(state, workbench, L(ClipDraft_InvalidSource), record.fileName);
             return false;
         }
-        const auto length = duration ? duration : ProbeDraftSource(path);
+        // The package writer decodes the source itself, so a file that only plays
+        // through the Media Foundation fallback would fail later at export time.
+        // Probe with the same decoder and refuse the drop instead.
+        const auto length = ProbeDraftSource(path);
         if (!length) {
             ReportDraft(state, workbench, L(ClipDraft_InvalidSource), record.fileName);
             return false;
@@ -2105,11 +2106,14 @@ void RunDraftAction(AppState& state, DraftWorkbench& workbench, DraftAction acti
     case DraftAction::Rewind:
     case DraftAction::Stop:
         workbench.playhead = 0;
-        if (audio.getLoadedFilePath() == workbench.auditionId) {
-            if (action == DraftAction::Stop)
+        if (action == DraftAction::Stop) {
+            // A draft audition may still be decoding in the background; dropping
+            // the pending auto-play keeps Stop silent once it finishes.
+            audio.cancelPendingAutoplay();
+            if (audio.getLoadedFilePath() == workbench.auditionId)
                 audio.stop();
-            else
-                audio.seekToPosition(0);
+        } else if (audio.getLoadedFilePath() == workbench.auditionId) {
+            audio.seekToPosition(0);
         }
         return;
     case DraftAction::Play: ToggleDraftPlayback(state, workbench); return;

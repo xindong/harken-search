@@ -329,6 +329,9 @@ public:
     /// Call after pumpLoadFileIfPending()==true and any silence-skip seek;
     /// starts playback if loadFileAsync was called with playWhenReady=true.
     void playIfLoadReady();
+    /// Drops a pending auto-play request without touching the loaded file, so a
+    /// background decode that is still running cannot start playing after Stop.
+    void cancelPendingAutoplay();
     /// 解码失败时返回并清除错误信息，供状态栏/提示用；未失败则返回空
     std::string getLastLoadError();
     /// 只读，不清除——给 GM Debug panel 用

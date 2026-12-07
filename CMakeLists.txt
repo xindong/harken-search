@@ -3334,6 +3334,9 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_clip_package_fixtures.py" "$<TARGET_FILE:TestClipPackage>")
 endif()
 
+add_test(NAME ClipPackageAdjacentSplit COMMAND TestClipPackage adjacent-split
+    "${CMAKE_CURRENT_BINARY_DIR}/clip-package-adjacent.clippackage")
+
 # Sources that already compile the bundled miniz amalgamation for their
 # target, so miniz_impl.cpp must not be added a second time.
 set(HARKEN_MINIZ_DEFINING_SOURCES
