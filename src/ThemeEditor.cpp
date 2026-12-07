@@ -1231,84 +1231,82 @@ void RenderThemeEditor(AppState& state) {
 
 // DEV only: C++ preset code generation
 #if AURA_BUILD_DIAGNOSTICS
-    if (IsDeveloperModeActive()) {
-        ImGui::Separator();
-        ImGui::TextDisabled(L(ThemeEditor_DevSavePreset));
+    ImGui::Separator();
+    ImGui::TextDisabled(L(ThemeEditor_DevSavePreset));
 
-        auto deriveFuncName = [](const char* name) -> std::string {
-            std::string raw = TrimCopy(name);
-            if (raw.empty()) return "getMyPreset";
-            std::string result = "get";
-            bool nextUpper = true;
-            for (char ch : raw) {
-                if (ch == ' ' || ch == '_' || ch == '-') { nextUpper = true; continue; }
-                if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')))
-                    continue;
-                result += nextUpper ? (char)toupper((unsigned char)ch) : ch;
-                nextUpper = false;
-            }
-            return result.size() <= 3 ? "getMyPreset" : result;
+    auto deriveFuncName = [](const char* name) -> std::string {
+        std::string raw = TrimCopy(name);
+        if (raw.empty()) return "getMyPreset";
+        std::string result = "get";
+        bool nextUpper = true;
+        for (char ch : raw) {
+            if (ch == ' ' || ch == '_' || ch == '-') { nextUpper = true; continue; }
+            if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')))
+                continue;
+            result += nextUpper ? (char)toupper((unsigned char)ch) : ch;
+            nextUpper = false;
+        }
+        return result.size() <= 3 ? "getMyPreset" : result;
+    };
+
+    static char s_presetFuncName[64] = "";
+    static bool s_funcNameSyncedFromThemeName = true;
+    if (s_funcNameSyncedFromThemeName || s_presetFuncName[0] == '\0') {
+        std::string derived = deriveFuncName(g_ed.themeName);
+        std::snprintf(s_presetFuncName, sizeof(s_presetFuncName), "%s", derived.c_str());
+    }
+    ImGui::SetNextItemWidth(200);
+    if (ImGui::InputText("##PresetFuncName", s_presetFuncName, sizeof(s_presetFuncName)))
+        s_funcNameSyncedFromThemeName = false;
+    ImGui::SameLine();
+    static std::string s_presetSaveMsg;
+    if (aura::ui::ActionButton(L(ThemeEditor_GenerateCpp))) {
+        size_t fieldCount = 0;
+        const ThemeEditorItem* fields = GetThemeEditorItems(fieldCount);
+
+        auto fmtColor = [](const ImVec4& c) -> std::string {
+            char buf[128];
+            std::snprintf(buf, sizeof(buf), "ImVec4(%.3ff, %.3ff, %.3ff, %.3ff)", c.x, c.y, c.z, c.w);
+            return buf;
         };
 
-        static char s_presetFuncName[64] = "";
-        static bool s_funcNameSyncedFromThemeName = true;
-        if (s_funcNameSyncedFromThemeName || s_presetFuncName[0] == '\0') {
-            std::string derived = deriveFuncName(g_ed.themeName);
-            std::snprintf(s_presetFuncName, sizeof(s_presetFuncName), "%s", derived.c_str());
+        std::string funcName = TrimCopy(s_presetFuncName);
+        if (funcName.empty()) funcName = deriveFuncName(g_ed.themeName);
+
+        std::ostringstream out;
+        out << "// Theme: " << g_ed.themeName << "\n";
+        out << "ThemeColorScheme ThemeColors::" << funcName << "() {\n";
+        out << "    ThemeColorScheme s;\n";
+        for (size_t i = 0; i < fieldCount; ++i) {
+            const auto& f = fields[i];
+            if (f.colorOverride && !(g_ed.draft.*(f.colorOverride->member))) continue;
+            const ImVec4 val = f.Color(g_ed.draft);
+            // Pad field name for alignment
+            std::string padded = std::string("s.") + f.key;
+            while (padded.size() < 28) padded += ' ';
+            out << "    " << padded << " = " << fmtColor(val) << ";\n";
         }
-        ImGui::SetNextItemWidth(200);
-        if (ImGui::InputText("##PresetFuncName", s_presetFuncName, sizeof(s_presetFuncName)))
-            s_funcNameSyncedFromThemeName = false;
-        ImGui::SameLine();
-        static std::string s_presetSaveMsg;
-        if (aura::ui::ActionButton(L(ThemeEditor_GenerateCpp))) {
-            size_t fieldCount = 0;
-            const ThemeEditorItem* fields = GetThemeEditorItems(fieldCount);
+        out << "    return s;\n";
+        out << "}\n";
 
-            auto fmtColor = [](const ImVec4& c) -> std::string {
-                char buf[128];
-                std::snprintf(buf, sizeof(buf), "ImVec4(%.3ff, %.3ff, %.3ff, %.3ff)", c.x, c.y, c.z, c.w);
-                return buf;
-            };
+        std::string code = out.str();
+        ImGui::SetClipboardText(code.c_str());
 
-            std::string funcName = TrimCopy(s_presetFuncName);
-            if (funcName.empty()) funcName = deriveFuncName(g_ed.themeName);
-
-            std::ostringstream out;
-            out << "// Theme: " << g_ed.themeName << "\n";
-            out << "ThemeColorScheme ThemeColors::" << funcName << "() {\n";
-            out << "    ThemeColorScheme s;\n";
-            for (size_t i = 0; i < fieldCount; ++i) {
-                const auto& f = fields[i];
-                if (f.colorOverride && !(g_ed.draft.*(f.colorOverride->member))) continue;
-                const ImVec4 val = f.Color(g_ed.draft);
-                // Pad field name for alignment
-                std::string padded = std::string("s.") + f.key;
-                while (padded.size() < 28) padded += ' ';
-                out << "    " << padded << " = " << fmtColor(val) << ";\n";
-            }
-            out << "    return s;\n";
-            out << "}\n";
-
-            std::string code = out.str();
-            ImGui::SetClipboardText(code.c_str());
-
-            try {
-                std::string exeDir = GetExeDirUtf8();
-                std::string filePath = exeDir + "\\theme_preset_code.cpp";
-                if (Platform::FileSystem::WriteFileText(filePath, code)) {
-                    s_presetSaveMsg = "Copied to clipboard + " + filePath;
-                } else {
-                    s_presetSaveMsg = "Copied to clipboard (file write failed)";
-                }
-            } catch (...) {
+        try {
+            std::string exeDir = GetExeDirUtf8();
+            std::string filePath = exeDir + "\\theme_preset_code.cpp";
+            if (Platform::FileSystem::WriteFileText(filePath, code)) {
+                s_presetSaveMsg = "Copied to clipboard + " + filePath;
+            } else {
                 s_presetSaveMsg = "Copied to clipboard (file write failed)";
             }
+        } catch (...) {
+            s_presetSaveMsg = "Copied to clipboard (file write failed)";
         }
-        if (!s_presetSaveMsg.empty()) {
-            ImGui::SameLine();
-            ImGui::TextColored(editorStatusOk, "%s", s_presetSaveMsg.c_str());
-        }
+    }
+    if (!s_presetSaveMsg.empty()) {
+        ImGui::SameLine();
+        ImGui::TextColored(editorStatusOk, "%s", s_presetSaveMsg.c_str());
     }
 #endif
     }

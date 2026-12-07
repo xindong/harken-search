@@ -11,7 +11,6 @@
 // 从 main.cpp 提取的 Windows 平台相关代码
 
 #include "imgui.h"
-#include "BuildConfig.h"
 
 #include <cstdint>
 #include <optional>
@@ -284,16 +283,6 @@ std::string WideToUtf8(const std::wstring& wstr);
 bool PathExistsUtf8(const std::string& pathUtf8);
 std::string GetDefaultDbPathUtf8();
 std::string OpenFolderDialog(HWND hwnd);
-
-// True only for local developer runs marked by dev_mode.txt beside the executable.
-// Internal beta builds ignore the marker so developer-only UI cannot be revived.
-inline bool IsDeveloperModeActive() {
-#if defined(_WIN32) && !AURA_INTERNAL_BETA
-    return PathExistsUtf8(GetExeDirUtf8() + "\\dev_mode.txt");
-#else
-    return false;
-#endif
-}
 
 // Shell integration — registry helpers (defined in DefaultAudioPlayerAssociation.cpp)
 void RegisterOpenWith();

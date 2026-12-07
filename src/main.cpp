@@ -30277,7 +30277,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                 }
             }
 #if AURA_BUILD_DIAGNOSTICS
-            if (IsDeveloperModeActive() && ImGui::IsKeyDown(ImGuiKey_LeftShift) && ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyAlt) {
+            if (ImGui::IsKeyDown(ImGuiKey_LeftShift) && ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyAlt) {
                 const int wfCh = wfPtr ? (wfPtr->numChannels > 0 ? wfPtr->numChannels : 1) : 1;
                 const int wfFrames = wfPtr ? (int)wfPtr->peaks.size() / wfCh : 0;
                 const int wfSpp = wfPtr ? wfPtr->samplesPerPeak : 0;
@@ -50883,7 +50883,7 @@ void RenderUI(AppState& state) {
                 }
             }
 #if AURA_BUILD_DIAGNOSTICS
-            if (IsDeveloperModeActive() && ImGui::IsKeyDown(ImGuiKey_LeftShift) && ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyAlt) {
+            if (ImGui::IsKeyDown(ImGuiKey_LeftShift) && ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyAlt) {
                 HarkenSearch::SetTooltip(L(Main_WaveDebugTooltip),
                                   mainMaxDbg, miniMaxDbg, wfPeaksDbg, wfPtr ? wfPtr->numChannels : 0);
             }
