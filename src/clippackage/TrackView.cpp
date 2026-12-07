@@ -1756,12 +1756,12 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench, const DraftStyl
     ImGui::TextUnformatted(L(ClipDraft_ExportTarget));
     ImGui::SameLine(labelWidth);
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##draft-target", workbench.reaperTarget ? "REAPER" : "Nuendo")) {
+    if (ImGui::BeginCombo("##draft-target", workbench.reaperTarget ? L(ClipDraft_TargetReaper) : L(ClipDraft_TargetNuendo))) {
 #ifdef _WIN32
-        if (ImGui::Selectable("REAPER", workbench.reaperTarget))
+        if (ImGui::Selectable(L(ClipDraft_TargetReaper), workbench.reaperTarget))
             workbench.reaperTarget = true;
 #endif
-        if (ImGui::Selectable("Nuendo", !workbench.reaperTarget))
+        if (ImGui::Selectable(L(ClipDraft_TargetNuendo), !workbench.reaperTarget))
             workbench.reaperTarget = false;
         ImGui::EndCombo();
     }
@@ -1773,8 +1773,8 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench, const DraftStyl
         ImGui::TextUnformatted(L(ClipDraft_SampleRate));
         ImGui::SameLine(labelWidth);
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##draft-sample-rate", workbench.useSourceRate ? L(ClipDraft_SourceRate) : "48 kHz")) {
-            if (ImGui::Selectable("48 kHz", !workbench.useSourceRate))
+        if (ImGui::BeginCombo("##draft-sample-rate", workbench.useSourceRate ? L(ClipDraft_SourceRate) : L(ClipDraft_Rate48k))) {
+            if (ImGui::Selectable(L(ClipDraft_Rate48k), !workbench.useSourceRate))
                 workbench.useSourceRate = false;
             if (ImGui::Selectable(L(ClipDraft_SourceRate), workbench.useSourceRate))
                 workbench.useSourceRate = true;
@@ -2651,7 +2651,7 @@ float DrawDraftToolbar(AppState& state, DraftWorkbench& workbench, const DraftSt
         aura::ui::DrawFocusRing();
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            aura::ui::Tooltip((std::string(play ? L(ClipDraft_Pause) : L(ClipDraft_Play)) + " (Space)").c_str());
+            aura::ui::Tooltip((std::string(play ? L(ClipDraft_Pause) : L(ClipDraft_Play)) + " " + L(ClipDraft_ShortcutSpace)).c_str());
         ImGui::PopStyleVar(2);
         advance(gap);
     }
