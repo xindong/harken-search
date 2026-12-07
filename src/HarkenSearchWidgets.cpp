@@ -250,46 +250,6 @@ ButtonPalette ResolveGraphicPalette(ButtonVariant variant) {
 
 // Button (Task 7)
 
-namespace {
-
-ImVec2 TextInkCenter(ImFont* font, float size, const char* begin, const char* end,
-                     bool visiblePixels = false) {
-    ImRect ink(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
-    float advance = 0.0f;
-    auto* baked = font->GetFontBaked(size);
-    const float scale = size / baked->Size;
-    for (const char* cursor = begin; cursor < end;) {
-        unsigned int codepoint = 0;
-        const int length = ImTextCharFromUtf8(&codepoint, cursor, end);
-        if (length <= 0) break;
-        cursor += length;
-        if (const auto* glyph = baked->FindGlyph(static_cast<ImWchar>(codepoint))) {
-            if (glyph->Visible) {
-                const ImRect bounds = visiblePixels
-                    ? CloseIconButton::VisibleGlyphBounds(*glyph, font->OwnerAtlas->TexData)
-                    : ImRect(glyph->X0, glyph->Y0, glyph->X1, glyph->Y1);
-                ink.Add(ImVec2(advance + bounds.Min.x, bounds.Min.y));
-                ink.Add(ImVec2(advance + bounds.Max.x, bounds.Max.y));
-            }
-            advance += glyph->AdvanceX;
-        }
-    }
-    const ImVec2 center = ink.GetCenter();
-    return ink.Min.y < ink.Max.y ? ImVec2(center.x * scale, center.y * scale)
-                                : ImVec2(advance * scale * .5f, size * .5f);
-}
-
-} // anonymous namespace
-
-float CenteredInkY(ImFont* font, float size, const char* begin, const char* end, float center) {
-    return std::round(center - TextInkCenter(font, size, begin, end).y);
-}
-
-ImVec2 CenteredInkPosition(ImFont* font, float size, const char* begin, const char* end, ImVec2 center) {
-    const ImVec2 inkCenter = TextInkCenter(font, size, begin, end);
-    return ImVec2(std::round(center.x - inkCenter.x), std::round(center.y - inkCenter.y));
-}
-
 bool Button(const char* label, const ButtonOptions& opts) {
     using namespace aura::ui::metrics;
     const float h = ButtonHeight(opts.size);
@@ -299,44 +259,6 @@ bool Button(const char* label, const ButtonOptions& opts) {
     char buf[512];
     if (opts.icon && label) std::snprintf(buf, sizeof(buf), "%s  %s", opts.icon, label);
     else std::snprintf(buf, sizeof(buf), "%s", opts.icon ? opts.icon : label ? label : "");
-    const auto drawButton = [&](bool actionStyle) {
-        if (!opts.centerInk || opts.loading)
-            return actionStyle || opts.loading ? ActionButtonStyle::Draw(buf, ImVec2(0, h), opts.loading)
-                                               : ImGui::Button(buf, ImVec2(0, h));
-        const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
-        const bool clicked = actionStyle ? ActionButtonStyle::Draw(buf, ImVec2(0, h))
-                                         : ImGui::Button(buf, ImVec2(0, h));
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemVisible()) {
-            const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
-            auto* font = ImGui::GetFont();
-            auto* draw = ImGui::GetWindowDrawList();
-            const float size = ImGui::GetFontSize();
-            const float center = (low.y + high.y) * .5f;
-            const char* end = ImGui::FindRenderedTextEnd(buf);
-            const float left = low.x + ButtonPadX(opts.size);
-            const ImVec4 clip(low.x, low.y, high.x, high.y);
-            const auto paint = [&](float x, const char* begin, const char* finish) {
-                draw->AddText(font, size, ImVec2(x, CenteredInkY(font, size, begin, finish, center)),
-                              ink, begin, finish, 0, &clip);
-            };
-            const std::size_t prefix = opts.icon && label ? std::strlen(opts.icon) : 0;
-            if (prefix > 0 && prefix + 2 < static_cast<std::size_t>(end - buf)) {
-                const char* text = buf + prefix + 2;
-                paint(left, buf, buf + prefix);
-                const float advance = font->CalcTextSizeA(size, FLT_MAX, 0, buf, text).x;
-                paint(left + advance, text, end);
-            } else if (opts.centerIconPixels) {
-                const float glyphCenter = TextInkCenter(font, size, buf, end, true).y;
-                draw->AddText(font, size, ImVec2(left, std::round(center - glyphCenter)),
-                              ink, buf, end, 0, &clip);
-            } else {
-                paint(left, buf, end);
-            }
-        }
-        return clicked;
-    };
     bool clicked;
     if (opts.variant == ButtonVariant::Icon || opts.variant == ButtonVariant::Ghost) {
         // Compact glyph tools keep their transparent appearance and old geometry.
@@ -353,7 +275,8 @@ bool Button(const char* label, const ButtonOptions& opts) {
             clicked = CloseIconButton::Draw(buf, ImVec2(0, h), theme.sidebarIconInactive,
                 TransportContrast::Over(ActionButtonStyle::CurrentSurface(), theme.mainWindowBG));
         } else {
-            clicked = drawButton(false);
+            clicked = opts.loading ? ActionButtonStyle::Draw(buf, ImVec2(0, h), true)
+                                   : ImGui::Button(buf, ImVec2(0, h));
         }
         if (!closeIcon) DrawFocusRing();
         ImGui::PopStyleVar();
@@ -361,7 +284,7 @@ bool Button(const char* label, const ButtonOptions& opts) {
     } else {
         const ActionButtonStyle::Scope style(ActionButtonStyle::Make(
             ThemeColors::current(), ActionButtonStyle::CurrentSurface(), opts.variant));
-        clicked = drawButton(true);
+        clicked = ActionButtonStyle::Draw(buf, ImVec2(0, h), opts.loading);
         DrawFocusRing();
     }
     if (opts.disabled) ImGui::EndDisabled();
@@ -470,9 +393,11 @@ bool TextInput(const char* label, std::string* value,
     ImGui::PushID(label ? label : "##txt");
     ImGui::BeginGroup();
 
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    if (opts.leadingIcon)
-        ImGui::SetCursorScreenPos(ImVec2(origin.x + leadingW, origin.y));
+    if (opts.leadingIcon) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(opts.leadingIcon);
+        ImGui::SameLine(0, kGap4);
+    }
 
     ImGuiInputTextFlags flags = 0;
     if (opts.readonly)                                    flags |= ImGuiInputTextFlags_ReadOnly;
@@ -511,16 +436,6 @@ bool TextInput(const char* label, std::string* value,
             buf, capacity, flags,
             longBuffer.empty() ? nullptr : ResizeLongInput,
             longBuffer.empty() ? nullptr : &longBuffer);
-    }
-    if (opts.leadingIcon && ImGui::IsItemVisible()) {
-        const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
-        const ImVec2 center(std::floor((origin.x + low.x - kGap4) * .5f), (low.y + high.y) * .5f);
-        auto* font = ImGui::GetFont();
-        const float size = ImGui::GetFontSize();
-        const char* end = opts.leadingIcon + std::strlen(opts.leadingIcon);
-        ImGui::GetWindowDrawList()->AddText(font, size,
-            CenteredInkPosition(font, size, opts.leadingIcon, end, center),
-            ImGui::GetColorU32(ImGuiCol_Text), opts.leadingIcon, end);
     }
     DrawFocusRing();
 

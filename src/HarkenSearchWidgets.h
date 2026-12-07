@@ -50,12 +50,7 @@ struct ButtonOptions {
     bool          loading  = false;
     bool          disabled = false;
     const char*   tooltip  = nullptr;
-    bool          centerInk = false;
-    bool          centerIconPixels = false;
 };
-
-float CenteredInkY(ImFont* font, float size, const char* begin, const char* end, float center);
-ImVec2 CenteredInkPosition(ImFont* font, float size, const char* begin, const char* end, ImVec2 center);
 
 // Returns true on click. Renders focus ring automatically.
 bool Button(const char* label, const ButtonOptions& opts = {});

@@ -52,13 +52,6 @@ struct OutputDeviceInfo {
     std::vector<uint8_t> deviceIdBlob;  // serialized ma_device_id (opaque, backend-specific)
 };
 
-// Path of a stand-in file the engine decodes in place of the listed file, for
-// example the rendered solo of one track. The handle owns the stand-in and
-// stays alive until the last decoder reading it has closed.
-using AuditionFile = std::shared_ptr<const std::string>;
-// Produces the stand-in on the load worker. An empty handle fails the load.
-using PrepareAuditionFile = std::function<AuditionFile()>;
-
 // Audio file information
 struct AudioFileInfo {
     std::string filePath;
@@ -68,7 +61,6 @@ struct AudioFileInfo {
     uint64_t totalFrames = 0;
     float durationSeconds = 0.0f;
     std::string format;
-    AuditionFile auditionFile;
 };
 
 // Waveform data for visualization
@@ -319,19 +311,12 @@ public:
     /// 异步加载：后台解码，主线程仅做 sound 绑定（规范 §11 避免主线程 200–450ms 卡顿）
     /// playWhenReady：加载完成后在主线程自动 play()（默认 true，与原有 load+play 行为一致）
     void loadFileAsync(const std::string& filePath, bool playWhenReady = true);
-    /// Like loadFileAsync, but decodes the stand-in that `prepare` returns while
-    /// the engine keeps reporting `filePath` as the loaded file. An empty
-    /// `prepare` loads `filePath` itself.
-    void loadFileWithAuditionAsync(const std::string& filePath, PrepareAuditionFile prepare, bool playWhenReady);
     /// 主循环每帧调用；若有就绪结果则应用并返回 true（调用方可据此 play/更新 UI）
     bool pumpLoadFileIfPending();
     bool isLoadFilePending() const { return m_loadAsyncPending.load(); }
     /// Call after pumpLoadFileIfPending()==true and any silence-skip seek;
     /// starts playback if loadFileAsync was called with playWhenReady=true.
     void playIfLoadReady();
-    /// Drops a pending auto-play request without touching the loaded file, so a
-    /// background decode that is still running cannot start playing after Stop.
-    void cancelPendingAutoplay();
     /// 解码失败时返回并清除错误信息，供状态栏/提示用；未失败则返回空
     std::string getLastLoadError();
     /// 只读，不清除——给 GM Debug panel 用
@@ -560,17 +545,15 @@ private:
     void ensureLoadFileWorkerStarted();
     void stopLoadFileWorker();
     void loadFileWorkerLoop();
-    bool loadFileWithAudition(const std::string& filePath, AuditionFile auditionFile);
     bool applyLoadFileResult(std::unique_ptr<Platform::AudioDataSource::Decoder> decoder,
                              const std::string& filePath,
                              const AudioFileInfo& fileInfo);
     bool installDecodedPcmSourceLocked(const AudioFileInfo& fileInfo, std::vector<float>&& pcm);
 
     struct LoadFileAsyncResult {
-        // Declared before the decoder so its audition file outlives the decoder.
-        AudioFileInfo fileInfo;
         std::unique_ptr<Platform::AudioDataSource::Decoder> decoder;
         std::string filePath;
+        AudioFileInfo fileInfo;
         std::vector<float> decodedPcm;
         uint32_t decodedPcmSampleRate = 0;
         uint32_t decodedPcmChannels = 0;
@@ -586,7 +569,6 @@ private:
     std::mutex m_loadAsyncRequestMutex;
     std::condition_variable m_loadAsyncRequestCv;
     std::string m_loadAsyncRequestPath;
-    PrepareAuditionFile m_loadAsyncPrepareAudition;
     uint64_t m_loadAsyncRequestToken = 0;
     uint32_t m_loadAsyncRequestSampleRate = 48000;
     bool m_loadAsyncRequestForceMono = false;
@@ -697,8 +679,6 @@ private:
     // Old sounds are scheduled for cleanup after their fade-out completes,
     // then drained on the main thread to avoid UAF in the audio callback.
     struct DeferredCleanup {
-        // Declared first so it is released after the sound and decoder reading it.
-        AuditionFile auditionFile;
         std::unique_ptr<Platform::AudioPlayback::Sound> sound;
         std::unique_ptr<Platform::AudioDataSource::Decoder> decoder;
         PcmAudioBufferState* pcm = nullptr;
