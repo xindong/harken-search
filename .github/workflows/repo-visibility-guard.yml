@@ -38,7 +38,7 @@ jobs:
             exit 1
           fi
           visibility=$(jq -r '.visibility // "unknown"' <<<"$json")
-          private=$(jq -r '.private // "unknown"' <<<"$json")
+          private=$(jq -r '.private | if . == null then "unknown" else tostring end' <<<"$json")
           echo "visibility=$visibility" >> "$GITHUB_OUTPUT"
           echo "private=$private" >> "$GITHUB_OUTPUT"
           {
