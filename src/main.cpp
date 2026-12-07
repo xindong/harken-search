@@ -73,6 +73,7 @@
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
 #include "ScanFailureDetailUi.h"
+#include "ScanDialogQaText.h"
 #include "ScanFailureExport.h"
 #include "ScanFailureHistory.h"
 #include "ScanFailureHistoryCapture.h"
@@ -35924,11 +35925,16 @@ void RenderUI(AppState& state) {
 #endif
             PlaceDialogInMainViewport("##ScanFailureDetails", scanDialogWidth, scanDialogMaxHeight);
             if (BeginTransientScrollbarPopupModal("##ScanFailureDetails", nullptr, scanDialogFlags)) {
+                HarkenSearch::BeginScanDialogQaTexts(ImGui::GetFrameCount());
                 char caption[128]; std::snprintf(caption, sizeof(caption), L(ScanUi_FailuresTitleFmt), scanView.failed);
                 if (DrawScanDialogHeader(caption, true) || (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape))) ImGui::CloseCurrentPopup();
                 const char* reasons[] = {L(ScanUi_FailedPath), L(ScanUi_FailedRead), L(ScanUi_FailedEmpty), L(ScanUi_FailedSave), L(ScanUi_FailedOther)};
                 const float detailsHeight = std::min(300.f, scanDialogMaxHeight - 160.f);
                 BeginTransientScrollbarChild("ScanErrorDetails", ImVec2(0, detailsHeight), false);
+                if (scanErrorSnapshot.empty()) {
+                    ImGui::TextWrapped("%s", L(ScanUi_FailureDetailsUnavailable));
+                    HarkenSearch::ObserveScanDialogQaText("scan.failures.unavailable", L(ScanUi_FailureDetailsUnavailable));
+                }
                 for (size_t i = 0; i < scanErrorSnapshot.size(); ++i) {
                     ImGui::PushID(int(i));
                     const auto& error = scanErrorSnapshot[i];
@@ -35938,6 +35944,10 @@ void RenderUI(AppState& state) {
                     const bool rowExpanded = ImGui::TreeNodeEx("##error", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", row.c_str());
                     if (i == 0) ThemeInspector::RegisterLastItem("scan.failures.error.0");
                     if (rowExpanded) {
+                        const auto observeRow = [i](const char* name, const std::string& text) {
+                            if (i == 0)
+                                HarkenSearch::ObserveScanDialogQaText(std::string("scan.failures.") + name + ".0", text);
+                        };
                         if (represented > 1)
                             ImGui::TextWrapped(L(ScanUi_GroupedFailureCountFmt), represented);
                         const auto networkKey = error.find("Scan_NetworkLibraryUnreachable");
@@ -35949,11 +35959,24 @@ void RenderUI(AppState& state) {
                             const auto detail = HarkenSearch::DescribeScanFailure(error);
                             if (HarkenSearch::ScanFailureHasExplanation(detail)) {
                                 ImGui::TextWrapped("%s", detail.reason.c_str());
-                                if (!detail.advice.empty()) ImGui::TextWrapped("%s", detail.advice.c_str());
-                                if (!detail.path.empty())
-                                    ImGui::TextWrapped("%s%s", L(Main_PathLabelSpace), detail.path.c_str());
+                                observeRow("reason", detail.reason);
+                                if (!detail.advice.empty()) {
+                                    ImGui::TextWrapped("%s", detail.advice.c_str());
+                                    observeRow("advice", detail.advice);
+                                }
+                                if (!detail.condition.empty()) {
+                                    const auto condition = HarkenSearch::ScanFailureConditionLine(detail);
+                                    ImGui::TextWrapped("%s", condition.c_str());
+                                    observeRow("condition", condition);
+                                }
+                                if (!detail.path.empty()) {
+                                    const std::string path = std::string(L(Main_PathLabelSpace)) + detail.path;
+                                    ImGui::TextWrapped("%s", path.c_str());
+                                    observeRow("path", path);
+                                }
                             } else {
                                 ImGui::TextWrapped("%s", detail.raw.c_str());
+                                observeRow("raw", detail.raw);
                             }
                         }
                         ImGui::TreePop();
@@ -35961,7 +35984,7 @@ void RenderUI(AppState& state) {
                     ImGui::PopID();
                 }
                 const int omittedDetails = HarkenSearch::ScanFailureDetailsOmitted(scanErrorSnapshot, scanView.failed, scanErrorCounts);
-                if (omittedDetails > 0) ImGui::TextWrapped(L(Main_MoreErrorsOmittedFmt), omittedDetails);
+                if (omittedDetails > 0 && !scanErrorSnapshot.empty()) ImGui::TextWrapped(L(Main_MoreErrorsOmittedFmt), omittedDetails);
                 ImGui::EndChild();
                 ImGui::Separator();
                 if (aura::ui::ActionButton(L(ScanUi_ReturnResult), ImVec2(-1, 32.f), aura::ui::ButtonVariant::Quiet)) ImGui::CloseCurrentPopup();

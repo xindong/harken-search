@@ -8,6 +8,7 @@
 #include "PathUtils.h"  // Canonical folder filtering.
 #include "ScanFailureHistoryCapture.h"
 #include "ScanFailureExport.h"
+#include "ScanDialogQaText.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
 #endif
@@ -7909,6 +7910,12 @@ static void PollQaCommandFile(AppState& state) {
         s_magicEqQaCollectUntilMs.store(Platform::MonotonicMilliseconds() + 10000, std::memory_order_release);
         if (!isolated || state.dbSwitchInProgress || !s_mainUiReady.load()) {
             result = R"({"ok":false,"error":"isolated_ready_library_required"})";
+        } else if (action == "drop_failure_details") {
+            // Simulates an unreadable per-file record list; failure counters stay intact.
+            std::lock_guard<std::mutex> lk(state.scanErrorMutex);
+            state.scanErrorMessages_.clear();
+            state.scanErrorMessageCounts_.clear();
+            result = R"({"ok":true})";
         } else if (action == "cleanup") {
             extern bool StartGlobalMissingRecordsCleanupForQa(AppState&);
             const bool idle = !state.isScanning.load() && !state.scanCompletionPending.load() &&
@@ -8021,7 +8028,12 @@ static void PollQaCommandFile(AppState& state) {
                 {"removal", {{"active", state.folderRemoval.Active()}, {"phase", static_cast<int>(state.folderRemovalPhase)},
                     {"count", state.folderRemovalCount}, {"details", state.folderRemovalDetails},
                     {"error", state.folderRemovalError}}},
-                {"manual_similarity", state.manualSimilarityTask}}).dump();
+                {"manual_similarity", state.manualSimilarityTask},
+                {"scan_dialog_texts", [&] { auto rows = nlohmann::json::array();
+                    for (const auto& text : HarkenSearch::g_scanDialogQaTexts)
+                        rows.push_back({{"id", text.id}, {"text", text.text}});
+                    return rows; }()},
+                {"scan_dialog_texts_frame", HarkenSearch::g_scanDialogQaFrame}}).dump();
         } else result = R"({"ok":false,"error":"unknown_scan_ui_action"})";
 #else
         result = R"({"ok":false,"error":"preview_isolation_disabled"})";

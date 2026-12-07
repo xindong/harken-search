@@ -414,6 +414,9 @@
                                                 drawDetailLine("scan-failures-detail-reason", detail.reason);
                                                 if (!detail.advice.empty())
                                                     drawDetailLine("scan-failures-detail-advice", detail.advice);
+                                                if (!detail.condition.empty())
+                                                    drawDetailLine("scan-failures-detail-condition",
+                                                        HarkenSearch::ScanFailureConditionLine(detail));
                                                 if (!detail.path.empty())
                                                     drawDetailLine("scan-failures-detail-path",
                                                         std::string(L(Main_PathLabelSpace)) + detail.path);
