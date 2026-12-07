@@ -523,10 +523,13 @@ const ma_decoding_backend_vtable g_backendVtable = {
     BackendOnUninit,
 };
 
+const ma_decoding_backend_vtable* const g_backends[] = {&g_backendVtable};
+
 }  // namespace
 
-const ma_decoding_backend_vtable& Backend() {
-    return g_backendVtable;
+void ApplyDecodingBackend(ma_decoder_config& config) {
+    config.ppCustomBackendVTables = const_cast<ma_decoding_backend_vtable**>(g_backends);
+    config.customBackendCount = 1;
 }
 
 std::optional<bool> IsLossless(const ma_decoder& decoder) {

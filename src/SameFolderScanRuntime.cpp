@@ -1,6 +1,5 @@
 #include "SameFolderScanRuntime.h"
 
-#include "clippackage/ClipPackageFormat.h"
 #include "platform/filesystem.h"
 
 #include <algorithm>
@@ -84,7 +83,7 @@ struct SameFolderScanRuntime::Impl {
                         return static_cast<char>(std::tolower(value));
                     });
                 static const std::unordered_set<std::string> kAudioExtensions = {
-                    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension};
+                    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv"};
                 if (kAudioExtensions.find(extension) == kAudioExtensions.end()) {
                     continue;
                 }
