@@ -4061,6 +4061,8 @@ static std::string GetWaveformPaletteQaState(const AppState& state) {
         {"frame_intervals", std::vector<float>(s_magicEqQaFrameIntervalsMs,
             s_magicEqQaFrameIntervalsMs + s_magicEqQaFrameCount)},
         {"color", state.waveformColorMode == WaveformColorMode::FrequencyColored},
+        {"original_while_color_frames", state.qaRegions.waveOriginalWhileColorFrames},
+        {"colored_draw_frame", state.qaRegions.waveColoredDrawFrame},
         {"palette", {palette.start, palette.end, palette.steps}},
         {"language", static_cast<int>(state.settings.language)}, {"scale", state.settings.uiScalePercent}
     }).dump();

@@ -33,6 +33,13 @@ static uint8_t AnalyzeTone(float frequency, float amplitude, uint32_t sampleRate
 
 int main()
 {
+    Check(!CanPresentMainWaveform(false, false, false), "no geometry means no waveform");
+    Check(CanPresentMainWaveform(true, false, true), "prewarming never delays the original mode");
+    Check(!CanPresentMainWaveform(true, true, true),
+          "a color request with no ready analysis must not flash original peaks");
+    Check(CanPresentMainWaveform(true, true, false),
+          "a completed or unsupported analysis does not keep the waveform hidden");
+
     Check(NormalizePalette({99, 0, 17}) == PaletteRange{95, 100, 16}, "clamp invalid stored palette");
     Check(NormalizePalette({-5, -1, 1}) == PaletteRange{0, 5, 0}, "retain a draggable minimum range");
     const PaletteRange middle{25, 47, 3};

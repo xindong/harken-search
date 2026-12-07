@@ -25141,15 +25141,16 @@ static WaveformSpectralColor::Paint CurrentWaveformSpectralPaint(AppState& state
 {
     static WaveformSpectralColor::AnalysisCache cache;
     const bool enabled = state.waveformColorMode == WaveformColorMode::FrequencyColored;
-    const bool pending = state.audioEngine.isLoadFilePending();
-    const auto* timeline = cache.Update(
-        !pending && !file.filePath.empty() ? &file : nullptr,
+    const bool loadPending = state.audioEngine.isLoadFilePending();
+    const bool analyze = waveformReady && !loadPending && !file.filePath.empty();
+    const auto* timeline = cache.Update(analyze ? file.filePath : std::string{},
         state.audioEngine.fileLoadGeneration(), state.audioEngine.isMono(),
-        state.audioEngine.getChannelSolo(), enabled, waveformReady);
-    if (!timeline) return {};
+        state.audioEngine.getChannelSolo());
+    const bool hold = enabled && analyze && !timeline && cache.IsPending();
+    if (!enabled || !timeline) return {nullptr, nullptr, hold};
 
     const bool lightSurface = ThemeColors::isLightChromeTheme(ThemeColors::current());
-    return {timeline, &cache.Colors(state.waveformPalette, g_waveformColor & ~IM_COL32_A_MASK, lightSurface)};
+    return {timeline, &cache.Colors(state.waveformPalette, g_waveformColor & ~IM_COL32_A_MASK, lightSurface), false};
 }
 
 static void SetWaveformSpectralColorMode(AppState& state, bool colored)
@@ -26150,7 +26151,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
     float centerY = waveTop + waveHeight / 2;
 
-    if (waveform.isReady && !waveform.peaks.empty()) {
+    if (waveform.isReady && !waveform.peaks.empty() && !spectralPaint.pending) {
         const int numPeaks = (int)waveform.peaks.size();
         int nCh = waveform.numChannels;
         if (nCh < 1) nCh = waveform.isStereo ? 2 : 1; // backward compat
@@ -26209,6 +26210,11 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
         float volScale = std::clamp(volumeScale * focusBoost, 0.0f, 14.0f);
 
         const bool useSpectral = spectralPaint.timeline && spectralPaint.colors && spectralPaint.timeline->channels == nCh;
+#if ARIS_PREVIEW_ISOLATION
+        if (g_appState && g_appState->waveformColorMode == WaveformColorMode::FrequencyColored && !useSpectral)
+            ++g_appState->qaRegions.waveOriginalWhileColorFrames;
+        if (g_appState && useSpectral) g_appState->qaRegions.waveColoredDrawFrame = ImGui::GetFrameCount();
+#endif
         const double normPerPixel = windowSize / width;
         auto spectralColorAt = [&](float screenX, int channel, ImU32 original) -> ImU32 {
             if (!useSpectral) return original;
@@ -26681,7 +26687,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                 : IM_COL32(210, 220, 230, 160);
             drawList->AddLine(ImVec2(playheadX, pos.y), ImVec2(playheadX, pos.y + height), subtleCol, 1.2f);
         }
-    } else {
+    } else if (!spectralPaint.pending) {
         const char* text = L(Wave_NoAudioLoaded);
         ImVec2 textSize = ImGui::CalcTextSize(text);
         drawList->AddText(ImVec2(pos.x + (width - textSize.x) / 2, centerY - textSize.y / 2),

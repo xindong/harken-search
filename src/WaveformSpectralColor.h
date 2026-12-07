@@ -16,6 +16,11 @@ constexpr int kConfidenceLevels = 5;
 constexpr int kPaletteCodeCount = kFrequencyBands * kConfidenceLevels;
 constexpr int kMaxAnalysisColumns = 1400;
 
+inline bool CanPresentMainWaveform(bool geometryReady, bool colorEnabled, bool analysisPending) noexcept
+{
+    return geometryReady && (!colorEnabled || !analysisPending);
+}
+
 struct PaletteRange {
     int start = 0;
     int end = 100;
@@ -173,6 +178,7 @@ struct Timeline {
 struct Paint {
     const Timeline* timeline = nullptr;
     const PaletteTable* colors = nullptr;
+    bool pending = false;
 };
 
 }

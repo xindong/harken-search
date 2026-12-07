@@ -1,6 +1,5 @@
 #include "WaveformSpectralAnalysis.h"
 
-#include "AudioEngine.h"
 #include "DiagnosticsLogger.h"
 #include "SpectrumFft.h"
 #include "platform/audio_data_source.h"
@@ -12,12 +11,20 @@
 namespace WaveformSpectralColor {
 namespace {
 
-Timeline Analyze(const std::string& path, uint64_t totalFrames, uint32_t sampleRate,
-                 bool mono, int channelSolo, const std::atomic_bool& canceled)
+#ifdef _WIN32
+struct ScopedAnalysisBackgroundMode {
+    ScopedAnalysisBackgroundMode() { Platform::SetThreadBackgroundMode(true); }
+    ~ScopedAnalysisBackgroundMode() { Platform::SetThreadBackgroundMode(false); }
+};
+#endif
+
+Timeline Analyze(const std::string& path, bool mono, int channelSolo, const std::atomic_bool& canceled)
 {
 #ifdef _WIN32
-    Platform::SetThreadBackgroundMode(true);
+    const ScopedAnalysisBackgroundMode backgroundMode;
 #endif
+    if (canceled.load(std::memory_order_relaxed)) return {};
+    constexpr uint32_t sampleRate = 24000;
     namespace Reader = Platform::AudioDataSource;
     Reader::Decoder decoder;
     const uint32_t requestedChannels = (mono || channelSolo != 0) ? 1u : 0u;
@@ -27,6 +34,9 @@ Timeline Analyze(const std::string& path, uint64_t totalFrames, uint32_t sampleR
     const auto format = Reader::QueryDataFormat(source);
     if (!format.Succeeded() || format.channels < 1 || format.channels > 64 ||
         format.sampleRate != sampleRate) return {};
+    const auto length = Reader::QueryLength(source);
+    if (!length.Succeeded() || length.frames == 0) return {};
+    const uint64_t totalFrames = length.frames;
 
     const int channels = static_cast<int>(format.channels);
     const int fftSize = FftSize(sampleRate);
@@ -86,21 +96,16 @@ Timeline Analyze(const std::string& path, uint64_t totalFrames, uint32_t sampleR
 
 }
 
-const Timeline* AnalysisCache::Update(const AudioFileInfo* file, uint64_t loadGeneration,
-                                    bool mono, int channelSolo, bool enabled, bool waveformReady)
+const Timeline* AnalysisCache::Update(const std::string& path, uint64_t loadGeneration, bool mono, int channelSolo)
 {
-    const bool changed = file
-        ? path_ != file->filePath || loadGeneration_ != loadGeneration || totalFrames_ != file->totalFrames ||
-          sampleRate_ != file->sampleRate || mono_ != mono || channelSolo_ != channelSolo
-        : !path_.empty();
+    const bool changed = path_ != path || loadGeneration_ != loadGeneration ||
+                         mono_ != mono || channelSolo_ != channelSolo;
     if (changed) {
         cancel_.store(true, std::memory_order_relaxed);
         timeline_ = {};
         attempted_ = false;
-        path_ = file ? file->filePath : std::string{};
+        path_ = path;
         loadGeneration_ = loadGeneration;
-        totalFrames_ = file ? file->totalFrames : 0;
-        sampleRate_ = file ? file->sampleRate : 0;
         mono_ = mono;
         channelSolo_ = channelSolo;
     }
@@ -112,22 +117,21 @@ const Timeline* AnalysisCache::Update(const AudioFileInfo* file, uint64_t loadGe
             timeline_ = {};
         }
     }
-    if (enabled && waveformReady && !attempted_ && !future_.valid() &&
-        !path_.empty() && totalFrames_ > 0 && sampleRate_ > 0) {
+    if (!attempted_ && !future_.valid() && !path_.empty()) {
         attempted_ = true;
         cancel_.store(false, std::memory_order_relaxed);
-        DIAG_ACTION_FMT("WaveformSpectralColor", "Request generation=%llu frames=%llu rate=%u",
-            static_cast<unsigned long long>(loadGeneration_), static_cast<unsigned long long>(totalFrames_), sampleRate_);
+        DIAG_ACTION_FMT("WaveformSpectralColor", "Request generation=%llu",
+            static_cast<unsigned long long>(loadGeneration_));
         try {
             future_ = std::async(std::launch::async,
-                [path = path_, frames = totalFrames_, rate = sampleRate_, mono, channelSolo, cancel = &cancel_] {
-                    return Analyze(path, frames, rate, mono, channelSolo, *cancel);
+                [path = path_, mono, channelSolo, cancel = &cancel_] {
+                    return Analyze(path, mono, channelSolo, *cancel);
                 });
         } catch (...) {
             timeline_ = {};
         }
     }
-    return enabled && !timeline_.codes.empty() ? &timeline_ : nullptr;
+    return timeline_.codes.empty() ? nullptr : &timeline_;
 }
 
 const PaletteTable& AnalysisCache::Colors(PaletteRange range, uint32_t baseColor, bool lightSurface) noexcept
