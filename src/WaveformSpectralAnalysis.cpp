@@ -11,18 +11,8 @@
 namespace WaveformSpectralColor {
 namespace {
 
-#ifdef _WIN32
-struct ScopedAnalysisBackgroundMode {
-    ScopedAnalysisBackgroundMode() { Platform::SetThreadBackgroundMode(true); }
-    ~ScopedAnalysisBackgroundMode() { Platform::SetThreadBackgroundMode(false); }
-};
-#endif
-
 Timeline Analyze(const std::string& path, bool mono, int channelSolo, const std::atomic_bool& canceled)
 {
-#ifdef _WIN32
-    const ScopedAnalysisBackgroundMode backgroundMode;
-#endif
     if (canceled.load(std::memory_order_relaxed)) return {};
     constexpr uint32_t sampleRate = 24000;
     namespace Reader = Platform::AudioDataSource;

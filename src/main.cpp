@@ -25141,9 +25141,12 @@ static WaveformSpectralColor::Paint CurrentWaveformSpectralPaint(AppState& state
 {
     static WaveformSpectralColor::AnalysisCache cache;
     const bool enabled = state.waveformColorMode == WaveformColorMode::FrequencyColored;
+    // Start as soon as the load request names the file, so analysis overlaps decoding and
+    // waveform generation instead of running after the waveform is already showable.
     const bool loadPending = state.audioEngine.isLoadFilePending();
-    const bool analyze = waveformReady && !loadPending && !file.filePath.empty();
-    const auto* timeline = cache.Update(analyze ? file.filePath : std::string{},
+    const std::string path = loadPending ? state.audioEngine.requestedLoadPath() : file.filePath;
+    const bool analyze = (loadPending || waveformReady) && !path.empty();
+    const auto* timeline = cache.Update(analyze ? path : std::string{},
         state.audioEngine.fileLoadGeneration(), state.audioEngine.isMono(),
         state.audioEngine.getChannelSolo());
     const bool hold = enabled && analyze && !timeline && cache.IsPending();
