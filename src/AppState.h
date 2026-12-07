@@ -2944,6 +2944,17 @@ struct AppState {
         return panel;
     }();
     bool showRelinkDialog = false;
+    // Docked like the other function windows; the timeline is wide and short,
+    // so its home is the band below the result list.
+    PanelState panelClipTracks = [] {
+        PanelState panel;
+        panel.visible = false;
+        panel.dockSide = DockSide::Bottom;
+        panel.dockedHeight = 220.0f;
+        panel.floatW = 720.0f;
+        panel.floatH = 320.0f;
+        return panel;
+    }();
     std::vector<ModulePanelInstanceState> modulePanels;
     ModulePanelLayoutState modulePanelLayout;
     

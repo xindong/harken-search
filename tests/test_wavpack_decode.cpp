@@ -2,7 +2,7 @@
 // WavPack encoder, decode it through the same platform decoder the product
 // uses, and compare PCM plus seek behaviour.
 #include "platform/audio_data_source.h"
-#include "platform/wavpack_decoding_backend.h"
+#include "platform/audio_decoding_backends.h"
 #include "MetadataReader.h"
 
 #include "../thirdparty/wavpack/include/wavpack.h"
@@ -102,7 +102,7 @@ bool EncodeWavPack(const fs::path& path, std::vector<int32_t> samples, int chann
 std::optional<bool> ReadWavPackLosslessness(const fs::path& path) {
     ma_decoder decoder;
     auto config = ma_decoder_config_init_default();
-    Platform::WavPack::ApplyDecodingBackend(config);
+    Platform::Audio::ApplyDecodingBackends(config);
 #ifdef _WIN32
     const auto opened = ma_decoder_init_file_w(path.c_str(), &config, &decoder);
 #else
