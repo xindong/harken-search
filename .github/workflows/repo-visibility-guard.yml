@@ -1,0 +1,82 @@
+name: Repository Visibility Guard
+
+# This is a tripwire, not a hard control: it runs on the default branch and
+# alerts when the repository is no longer public. If Actions are disabled or
+# this file is removed, an external monitor is still required.
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repo-visibility-guard
+  cancel-in-progress: true
+
+jobs:
+  assert-public:
+    name: Assert repository is public
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read repository visibility
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! json=$(gh api "repos/${GITHUB_REPOSITORY}" 2>/dev/null); then
+            echo "::error::Cannot read repository metadata for ${GITHUB_REPOSITORY}; it may be private, deleted, or renamed."
+            echo "visibility=unknown" >> "$GITHUB_OUTPUT"
+            echo "private=unknown" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          visibility=$(jq -r '.visibility // "unknown"' <<<"$json")
+          private=$(jq -r '.private // "unknown"' <<<"$json")
+          echo "visibility=$visibility" >> "$GITHUB_OUTPUT"
+          echo "private=$private" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Repository visibility"
+            echo ""
+            echo "- repository: \`${GITHUB_REPOSITORY}\`"
+            echo "- visibility: \`${visibility}\`"
+            echo "- private: \`${private}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Repository: ${GITHUB_REPOSITORY} visibility=${visibility} private=${private}"
+          if [[ "$visibility" != "public" || "$private" != "false" ]]; then
+            echo "::error::Repository ${GITHUB_REPOSITORY} is not public (visibility=${visibility}, private=${private}). Restore public visibility."
+            exit 1
+          fi
+
+      - name: Alert Slack
+        if: failure()
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_CHANNEL: ${{ vars.SLACK_CHANNEL }}
+          VISIBILITY: ${{ steps.check.outputs.visibility }}
+          PRIVATE: ${{ steps.check.outputs.private }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SLACK_BOT_TOKEN:-}" || -z "${SLACK_CHANNEL:-}" ]]; then
+            echo "Slack is not configured; skipping alert."
+            exit 0
+          fi
+          text=$(printf '%s\n' \
+            ":rotating_light: *Harken Search repository is no longer public*" \
+            "repo: https://github.com/${GITHUB_REPOSITORY}" \
+            "visibility: ${VISIBILITY:-unknown} / private: ${PRIVATE:-unknown}" \
+            "Please restore public visibility and check the org audit log for repo.change_visibility.")
+          payload=$(jq -n --arg channel "$SLACK_CHANNEL" --arg text "$text" \
+            '{channel:$channel,text:$text,unfurl_links:false,unfurl_media:false}')
+          response=$(curl -sS -X POST https://slack.com/api/chat.postMessage \
+            -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" \
+            -H "Content-Type: application/json; charset=utf-8" \
+            --data "$payload")
+          echo "$response"
+          jq -e '.ok == true' >/dev/null <<<"$response"
