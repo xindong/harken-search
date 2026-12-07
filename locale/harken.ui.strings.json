@@ -336,6 +336,13 @@
     {"id":"ScanUi_Unsupported","type":"ui","zh":"格式不支持","en":"Unsupported format","ja":"未対応の形式"},
     {"id":"ScanUi_MappedDriveHelp","type":"ui","zh":"映射盘不可见？","en":"Mapped drive missing?","ja":"ネットワークドライブが見えませんか？"},
     {
+      "id": "MacStartup_OpenLibraryHint",
+      "type": "ui",
+      "zh": "打开现有素材库以搜索素材",
+      "en": "Open an existing library to search for assets",
+      "ja": "既存のライブラリを開いて素材を検索"
+    },
+    {
       "id": "NewDB_SetupPending",
       "type": "ui",
       "zh": "正在准备素材库…",

@@ -31497,10 +31497,14 @@ static const char* StartupNoDatabaseSetupTitle(const AppState& state) {
         : "No database yet";
 }
 
-static const char* StartupNoDatabaseSetupHint(const AppState& state) {
+static const char* StartupNoDatabaseSetupHint([[maybe_unused]] const AppState& state) {
+#if defined(__APPLE__)
+    return L(MacStartup_OpenLibraryHint);
+#else
     return state.settings.language == AppLanguage::Chinese
         ? u8"建立数据库后，Harken Search 才会启动库级搜索、重扫和相关后台准备。"
         : "Library search, reconcile, and background warmup start only after a database is created or opened.";
+#endif
 }
 
 static void RenderDatabaseSetupSeparator() {

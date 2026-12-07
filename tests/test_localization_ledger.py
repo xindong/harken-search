@@ -25,6 +25,24 @@ FROZEN_ZH = {
 
 
 class LocalizationLedgerContractTests(unittest.TestCase):
+    def test_macos_library_setup_and_search_use_asset_terminology(self) -> None:
+        entries = {
+            entry["id"]: entry
+            for entry in json.loads(LEDGER_PATH.read_text(encoding="utf-8"))["entries"]
+        }
+        hint = entries.get("MacStartup_OpenLibraryHint", {})
+        self.assertEqual(hint.get("zh"), "打开现有素材库以搜索素材")
+        self.assertEqual(hint.get("en"), "Open an existing library to search for assets")
+        self.assertEqual(hint.get("ja"), "既存のライブラリを開いて素材を検索")
+        self.assertEqual(entries["Search_Hint"]["zh"], "搜索素材")
+        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        self.assertRegex(
+            source,
+            r"StartupNoDatabaseSetupHint\([^\n]+\) \{\s*"
+            r"#if defined\(__APPLE__\)\s*return L\(MacStartup_OpenLibraryHint\);",
+        )
+        self.assertIn('DrawSearchField("##SearchBar", L(Search_Hint)', source)
+
     def test_library_and_thesaurus_labels_keep_their_distinct_meanings(self) -> None:
         entries = {
             entry["id"]: entry
