@@ -3334,9 +3334,11 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_clip_package_fixtures.py" "$<TARGET_FILE:TestClipPackage>")
 endif()
 
-# Sources whose includes already define the bundled miniz for their target.
+# Sources that already compile the bundled miniz amalgamation for their
+# target, so miniz_impl.cpp must not be added a second time.
 set(HARKEN_MINIZ_DEFINING_SOURCES
-    Database.cpp test_diagnostic_log_bundle.cpp test_update_ready_release_notes.cpp)
+    Database.cpp test_diagnostic_log_bundle.cpp test_update_ready_release_notes.cpp
+    StandaloneMiniz.cpp miniz_impl.cpp)
 
 # Custom decoding backends (WavPack, clip package mix preview)
 function(_harken_attach_decoding_backends target)
@@ -3350,7 +3352,8 @@ function(_harken_attach_decoding_backends target)
     set(_harken_defines_miniz FALSE)
     foreach(_harken_source IN LISTS _harken_sources)
         get_filename_component(_harken_source_name "${_harken_source}" NAME)
-        if(_harken_source_name IN_LIST HARKEN_MINIZ_DEFINING_SOURCES)
+        if(_harken_source_name IN_LIST HARKEN_MINIZ_DEFINING_SOURCES
+           OR _harken_source_name MATCHES "[Mm]iniz")
             set(_harken_defines_miniz TRUE)
         endif()
         if(_harken_source_name STREQUAL "audio_file_miniaudio.cpp"
