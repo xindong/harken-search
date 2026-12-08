@@ -4127,7 +4127,8 @@ aura_set_test_labels(TestResultsRowStability core)
 
 add_test(
     NAME TestResultsRowStabilityBoundary
-    COMMAND ${Python3_EXECUTABLE} -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_results_row_stability_boundary.py"
+    COMMAND ${Python3_EXECUTABLE} -m pytest -q
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_results_row_stability_boundary.py"
 )
 set_tests_properties(TestResultsRowStabilityBoundary PROPERTIES
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
