@@ -1813,6 +1813,17 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
     target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
     add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestPlatformMacOpenShortcutInput EXCLUDE_FROM_ALL
+        tests/test_platform_mac_open_shortcut_input.mm
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacOpenShortcutInput PRIVATE ${IMGUI_DIR})
+    target_compile_features(TestPlatformMacOpenShortcutInput PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacOpenShortcutInput PRIVATE IMGUI_USE_WCHAR32)
+    target_link_libraries(TestPlatformMacOpenShortcutInput PRIVATE "-framework Cocoa" "-framework GameController")
+    add_test(NAME TestPlatformMacOpenShortcutInput COMMAND TestPlatformMacOpenShortcutInput)
+    aura_set_test_labels(TestPlatformMacOpenShortcutInput core)
     add_executable(TestPlatformMacUiFonts EXCLUDE_FROM_ALL
         tests/test_platform_mac_ui_fonts.cpp
         src/platform/ui_fonts_macos.cpp
