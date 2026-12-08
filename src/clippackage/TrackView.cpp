@@ -290,6 +290,7 @@ void DrawHeading(const PackageKey& package, const Timeline* timeline, const Pale
 
 // Time ruler above the lanes, labelled like the main waveform's time axis.
 void DrawRuler(double length, const Palette& palette) {
+    ImGui::PushFont(GetUIFontMono());
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
     const float height = ImGui::GetTextLineHeight();
@@ -306,6 +307,7 @@ void DrawRuler(double length, const Palette& palette) {
                       FormatTime(static_cast<float>(seconds), true).c_str());
     }
     draw->PopClipRect();
+    ImGui::PopFont();
 }
 
 void DrawTrackName(const std::string& name, float rowHeight) {
@@ -849,9 +851,14 @@ DraftMetrics ResolveDraftMetrics(float width)
 {
     DraftMetrics m;
     const float line = ImGui::GetTextLineHeight();
-    m.control = metrics::kHeightMd;
+    float rulerLine;
+    {
+        ReadingTextScope reading;
+        rulerLine = ImGui::GetTextLineHeight();
+    }
+    m.control = std::max(metrics::kHeightMd, line + 2.0f);
     m.toolbar = m.control + 2 * metrics::kGap8 + metrics::kGap4;
-    m.header = std::round(std::max(m.control + metrics::kGap8, line + 2 * metrics::kGap12));
+    m.header = std::round(std::max(m.control + metrics::kGap8, rulerLine + 2 * metrics::kGap12));
     m.row = std::round(std::max(3 * m.control + 2 * metrics::kGap8, line * 2 + m.control + 30));
     m.status = std::round(m.control + metrics::kGap8);
     m.rail = std::round(std::clamp(width * .15f, 156.0f, 192.0f));
@@ -915,7 +922,8 @@ bool DraftButton(const char* label, const char* icon = nullptr, bool active = fa
                  aura::ui::ButtonSize size = aura::ui::ButtonSize::Md, bool centerInk = true)
 {
     using namespace aura::ui;
-    return Button(label, {active ? ButtonVariant::Selected : variant, size, icon, false, !enabled, tooltip, centerInk});
+    return Button(label, {active ? ButtonVariant::Selected : variant, size, icon, false, !enabled, tooltip,
+                          centerInk, icon && label});
 }
 
 float DraftButtonWidth(const char* label, const char* icon = nullptr,
@@ -1433,17 +1441,30 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     draw->AddRectFilled(viewport, ImVec2(viewRight, frozenY + ruler), style.panel);
     draw->PushClipRect(ImVec2(clipLeft, frozenY), ImVec2(viewRight, frozenY + ruler), true);
     const float headerCenter = frozenY + ruler * .5f;
-    for (DraftTime time = 0; time <= span; time += tick / 5) {
-        const auto x = std::floor(toX(time)) + .5f;
-        if (x < clipLeft - 1)
-            continue;
-        const bool major = time % tick == 0;
-        draw->AddLine(ImVec2(x, frozenY + ruler - (major ? 9 : 4)), ImVec2(x, frozenY + ruler), style.edge);
-        if (!major)
-            continue;
-        char mark[48];
-        std::snprintf(mark, sizeof(mark), "%.3f s", double(time) / DraftSecond);
-        DrawDraftLabel(draw, GetUIFontMono(), x + 5, headerCenter, style.muted, mark);
+    {
+        ReadingTextScope reading;
+        ImGui::PushFont(GetUIFontMono());
+        float nextLabel = clipLeft;
+        for (DraftTime time = 0; time <= span; time += tick / 5) {
+            const auto x = std::floor(toX(time)) + .5f;
+            if (x < clipLeft - 1)
+                continue;
+            if (x >= viewRight)
+                break;
+            const bool major = time % tick == 0;
+            draw->AddLine(ImVec2(x, frozenY + ruler - (major ? 9 : 4)), ImVec2(x, frozenY + ruler), style.edge);
+            if (!major)
+                continue;
+            char mark[48];
+            std::snprintf(mark, sizeof(mark), "%.3f s", double(time) / DraftSecond);
+            const float left = x + metrics::kGap4;
+            const float right = left + ImGui::CalcTextSize(mark).x;
+            if (left >= nextLabel && right <= viewRight - metrics::kGap4) {
+                DrawDraftLabel(draw, ImGui::GetFont(), left, headerCenter, style.muted, mark);
+                nextLabel = right + metrics::kGap12;
+            }
+        }
+        ImGui::PopFont();
     }
     draw->PopClipRect();
     draw->AddLine(ImVec2(clipLeft, frozenY + ruler - .5f), ImVec2(viewRight, frozenY + ruler - .5f), style.edge);
@@ -1721,13 +1742,16 @@ void ExportRow(const char* label, const char* value, float labelWidth, ImU32 mut
 
 void DrawDraftExport(AppState& state, DraftWorkbench& workbench, const DraftStyle& style)
 {
+    ReadingTextScope reading;
     const char* title = L(ClipDraft_ExportTitle);
     if (workbench.requestExport) {
         workbench.requestExport = false;
         workbench.exportName = workbench.editor.Content().title;
         ImGui::OpenPopup(title);
     }
-    ImGui::SetNextWindowSize(ImVec2(460, 0), ImGuiCond_Always);
+    const float width = std::clamp(25.0f * ImGui::GetTextLineHeight(), 460.0f, 840.0f);
+    ImGui::SetNextWindowSize(ImVec2(std::min(width, ImGui::GetWindowViewport()->WorkSize.x - 2 * metrics::kGap8), 0),
+                             ImGuiCond_Always);
     if (!aura::ui::BeginAlertDialog(title, title))
         return;
     const auto& content = workbench.editor.Content();
@@ -1822,10 +1846,8 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench, const DraftStyl
                     ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
             }
         }
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
         ImGui::PushStyleColor(ImGuiCol_Text, style.muted);
-        ImGui::TextUnformatted(L(ClipDraft_ReaperDropHint));
+        ImGui::TextWrapped("%s", L(ClipDraft_ReaperDropHint));
         ImGui::PopStyleColor();
 #endif
     } else {
@@ -2177,6 +2199,7 @@ void DrawDraftActionMenu(AppState& state, DraftWorkbench& workbench, DraftAction
 
 void DrawDraftClipMenu(AppState& state, DraftWorkbench& workbench)
 {
+    MenuTextScope menuFont;
     if (!ImGui::BeginPopup("##draft-clip-actions"))
         return;
     if (const auto* clip = workbench.editor.Find(workbench.menuClip)) {
@@ -2205,6 +2228,7 @@ void DrawDraftClipMenu(AppState& state, DraftWorkbench& workbench)
 
 void DrawDraftFadeMenu(DraftWorkbench& workbench)
 {
+    MenuTextScope menuFont;
     if (!ImGui::BeginPopup("##draft-fade-shape"))
         return;
     if (const auto* clip = workbench.editor.Find(workbench.menuClip)) {
@@ -2227,7 +2251,8 @@ int BranchClips(const DraftContent& content, std::size_t track)
 
 void DrawDraftTrackMenu(AppState& state, DraftWorkbench& workbench)
 {
-    ImGui::SetNextWindowSizeConstraints(ImVec2(232, 0), ImVec2(320, FLT_MAX));
+    MenuTextScope menuFont;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(232, 0), ImVec2(FLT_MAX, FLT_MAX));
     if (!ImGui::BeginPopup("##draft-track-actions"))
         return;
     const auto index = workbench.menuTrack;
@@ -2341,10 +2366,17 @@ void DrawDraftTrackDelete(DraftWorkbench& workbench)
 
 void DrawDraftMenuBar(AppState& state, DraftWorkbench& workbench)
 {
-    const auto menu = [](const char* label, const char* id) {
+    MenuTextScope menuFont;
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    float buttonRight = right;
+    const auto menu = [&](const char* label, const char* id) {
+        constexpr auto size = aura::ui::ButtonSize::Sm;
+        if (buttonRight + metrics::kGap4 + DraftButtonWidth(label, nullptr, size) <= right)
+            ImGui::SameLine(0, metrics::kGap4);
         if (DraftButton(label, nullptr, false, true, nullptr, aura::ui::ButtonVariant::Ghost,
-                        aura::ui::ButtonSize::Sm))
+                        size))
             ImGui::OpenPopup(id);
+        buttonRight = ImGui::GetItemRectMax().x;
         return ImGui::BeginPopup(id);
     };
     if (menu(L(Menu_File), "##draft-file")) {
@@ -2353,7 +2385,6 @@ void DrawDraftMenuBar(AppState& state, DraftWorkbench& workbench)
     }
     if (!workbench.editing)
         return;
-    ImGui::SameLine(0, 2);
     if (menu(L(ClipDraft_EditMenu), "##draft-edit")) {
         for (const auto action : {DraftAction::Undo, DraftAction::Redo, DraftAction::Cut, DraftAction::Copy,
             DraftAction::Paste, DraftAction::Delete, DraftAction::Split, DraftAction::TrimLeft,
@@ -2361,7 +2392,6 @@ void DrawDraftMenuBar(AppState& state, DraftWorkbench& workbench)
             DrawDraftActionMenu(state, workbench, action);
         ImGui::EndPopup();
     }
-    ImGui::SameLine(0, 2);
     if (menu(L(ClipTracks_ColumnTrack), "##draft-track")) {
         const auto& tracks = workbench.editor.Content().tracks;
         const bool room = tracks.size() < DraftTrackLimit;
@@ -2386,13 +2416,11 @@ void DrawDraftMenuBar(AppState& state, DraftWorkbench& workbench)
         }
         ImGui::EndPopup();
     }
-    ImGui::SameLine(0, 2);
     if (menu(L(ClipDraft_Play), "##draft-transport")) {
         for (const auto action : {DraftAction::Rewind, DraftAction::Play, DraftAction::Stop})
             DrawDraftActionMenu(state, workbench, action);
         ImGui::EndPopup();
     }
-    ImGui::SameLine(0, 2);
     if (menu(L(Menu_View), "##draft-view")) {
         ImGui::MenuItem(L(ClipDraft_Library), u8"—", &workbench.libraryOpen);
         ImGui::MenuItem(L(ClipDraft_Parameters), u8"—", &workbench.inspectorOpen);
@@ -2402,11 +2430,10 @@ void DrawDraftMenuBar(AppState& state, DraftWorkbench& workbench)
         DrawDraftActionMenu(state, workbench, DraftAction::ZoomIn);
         ImGui::EndPopup();
     }
-    ImGui::SameLine(0, 2);
     if (menu(L(ClipDraft_Shortcuts), "##draft-shortcuts")) {
         if (ImGui::BeginTable("##key-list", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn(L(ClipDraft_Action), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn(L(ClipDraft_Shortcuts), ImGuiTableColumnFlags_WidthFixed, 165);
+            ImGui::TableSetupColumn(L(ClipDraft_Shortcuts), ImGuiTableColumnFlags_WidthFixed);
             ImGui::TableHeadersRow();
             for (const auto& binding : kDraftBindings) {
                 const auto shortcut = BindingText(binding);
@@ -2732,6 +2759,7 @@ float DrawDraftToolbar(AppState& state, DraftWorkbench& workbench, const DraftSt
     at(m.control);
     if (DraftIcon("draft-more", kMoreIcon, L(ClipDraft_Menu)))
         ImGui::OpenPopup("##draft-quick-file");
+    MenuTextScope menuFont;
     if (ImGui::BeginPopup("##draft-quick-file")) {
         DrawDraftFileItems(state, workbench);
         ImGui::EndPopup();
@@ -2768,6 +2796,7 @@ void DrawDraftStatus(DraftWorkbench& workbench, const DraftStyle& style, const D
 
 void DrawWorkbench(AppState& state, DraftWorkbench& workbench, std::uint64_t previous)
 {
+    ChromeTextScope chrome;
     PollDraftWaveform(workbench);
     if (ImGui::GetTime() >= workbench.nextMissingCheck) {
         workbench.nextMissingCheck = ImGui::GetTime() + 3;
@@ -2873,6 +2902,7 @@ void RenderTrackWindowContent(AppState& state) {
         DrawWorkbench(state, workbench, previous);
         return;
     }
+    ReadingTextScope reading;
     ArrangementLoader& loader = Loader();
     loader.Poll(SelectedPackage(state));
     const PackageKey& package = loader.Wanted();

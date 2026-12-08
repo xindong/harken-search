@@ -77,3 +77,30 @@ def test_clip_track_window_uses_the_function_window_shell():
     assert 'renderFunctionFloatingWindow("mod-clip-tracks"' in main
     assert 'id == "mod-clip-tracks"' in tab_groups
     assert 'module == "clip-tracks"' in windows_main
+
+
+def test_clip_track_body_stays_inside_the_shared_shell():
+    main = read("src/main.cpp")
+    floating = main.split("auto beginFilterStyleFloatingWindow", 1)[1].split(
+        "const auto beginDockContentViewport", 1
+    )[0]
+    docked = main.split("const auto renderDockedToolBody", 1)[1].split(
+        "const auto renderFloatingToolBody", 1
+    )[0]
+    assert '"mod-clip-tracks"' not in floating
+    assert '"mod-clip-tracks"' not in docked
+    assert "beginSharedDockWindowHost(" in floating
+    assert "shell.innerPad" in docked
+
+
+def test_clip_track_typography_uses_shared_roles_and_wraps_the_export_hint():
+    source = read("src/clippackage/TrackView.cpp")
+    menu = source.split("void DrawDraftMenuBar(", 1)[1].split("void DrawCheckMark(", 1)[0]
+    ruler = source.split("// Ruler, frozen at the top.", 1)[1].split("// Track headers", 1)[0]
+    export = source.split("void DrawDraftExport(", 1)[1].split("void DraftFollowEdit(", 1)[0]
+    assert "MenuTextScope" in menu
+    assert "ReadingTextScope" in ruler
+    assert "GetUIFontMono()" in ruler
+    assert "CalcTextSize(mark)" in ruler
+    assert "ReadingTextScope" in export
+    assert 'ImGui::TextWrapped("%s", L(ClipDraft_ReaperDropHint))' in export

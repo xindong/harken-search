@@ -41336,8 +41336,7 @@ void RenderUI(AppState& state) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.0f, 0.5f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
             independentSimilar ? ImVec2(0.0f, 0.0f) :
-            (std::strcmp(moduleId, "mod-clip-tracks") == 0 ? ImVec2(1.0f, 1.0f) :
-            (infoFamily ? ImVec2(8.0f, 8.0f) : ImVec2(shell.insetL + shell.innerPad, shell.innerPad))));
+            (infoFamily ? ImVec2(8.0f, 8.0f) : ImVec2(shell.insetL + shell.innerPad, shell.innerPad)));
         // Draw the one rounded perimeter below. Native viewport decorations
         // otherwise force their perimeter to square even with WindowRounding.
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -41606,11 +41605,10 @@ void RenderUI(AppState& state) {
                                           float shellHeight, bool similarPerimeter, const char* sidebarScope) {
         const bool isFilter = module == "filter";
         const bool isInfo = module == "info";
-        const bool clipTracks = module == "mod-clip-tracks";
         const float inset = similarPerimeter ? 4.0f : 0.0f;
-        const float pad = clipTracks ? 0.0f : shell.innerPad + inset;
-        const float top = clipTracks ? 0.0f : (isInfo ? 8.0f : 4.0f) + inset;
-        const float bottom = clipTracks ? 0.0f : (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
+        const float pad = shell.innerPad + inset;
+        const float top = (isInfo ? 8.0f : 4.0f) + inset;
+        const float bottom = (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
         const ImVec2 bodySize(
             std::max(1.0f, shell.shellWidth - 2.0f * pad),
             std::max(1.0f, shellHeight - shell.titleHeight - shell.insetT - shell.insetB - top - bottom));

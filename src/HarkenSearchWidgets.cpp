@@ -292,7 +292,8 @@ ImVec2 CenteredInkPosition(ImFont* font, float size, const char* begin, const ch
 
 bool Button(const char* label, const ButtonOptions& opts) {
     using namespace aura::ui::metrics;
-    const float h = ButtonHeight(opts.size);
+    const float h = opts.centerInk ? ImMax(ButtonHeight(opts.size), ImGui::GetFontSize() + 2.0f)
+                                   : ButtonHeight(opts.size);
     const float vertPad = ImMax(0.0f, (h - ImGui::GetFontSize()) * .5f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ButtonPadX(opts.size), vertPad));
     if (opts.disabled) ImGui::BeginDisabled();
@@ -318,8 +319,8 @@ bool Button(const char* label, const ButtonOptions& opts) {
             const float left = low.x + ButtonPadX(opts.size);
             const ImVec4 clip(low.x, low.y, high.x, high.y);
             const auto paint = [&](float x, const char* begin, const char* finish) {
-                draw->AddText(font, size, ImVec2(x, CenteredInkY(font, size, begin, finish, center)),
-                              ink, begin, finish, 0, &clip);
+                const float y = std::round(center - TextInkCenter(font, size, begin, finish, opts.centerIconPixels).y);
+                draw->AddText(font, size, ImVec2(x, y), ink, begin, finish, 0, &clip);
             };
             const std::size_t prefix = opts.icon && label ? std::strlen(opts.icon) : 0;
             if (prefix > 0 && prefix + 2 < static_cast<std::size_t>(end - buf)) {
@@ -327,10 +328,6 @@ bool Button(const char* label, const ButtonOptions& opts) {
                 paint(left, buf, buf + prefix);
                 const float advance = font->CalcTextSizeA(size, FLT_MAX, 0, buf, text).x;
                 paint(left + advance, text, end);
-            } else if (opts.centerIconPixels) {
-                const float glyphCenter = TextInkCenter(font, size, buf, end, true).y;
-                draw->AddText(font, size, ImVec2(left, std::round(center - glyphCenter)),
-                              ink, buf, end, 0, &clip);
             } else {
                 paint(left, buf, end);
             }
