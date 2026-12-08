@@ -719,7 +719,8 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
               "L(Main_FailedFmt)",
               "L(ScanUi_Statistics)",
               "L(ScanUi_SkippedFmt)",
-              "if (aura::ui::ActionButton(L(Done), ImVec2(100.f, 32.f)",
+              "const ImVec2 doneSize = aura::ui::FittedActionButtonSize(L(Done), ImVec2(100.0f, 32.0f));",
+              "if (aura::ui::ActionButton(L(Done), doneSize",
               "ResetScanDialogResult(state);",
           }) && containsAll(scanPresentationSource, {
               "view.succeeded = counts.succeeded;",
@@ -859,7 +860,7 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
         const std::string cacheStateBody = sliceBetween(
             dbSource,
             "bool Database::upsertWaveformCacheStateByPath(const std::string& filePath",
-            "bool Database::getWaveformCacheStateByPath");
+            "Database::WaveformFailureWritePaths Database::waveformFailureWritePaths");
         check(!cacheStateBody.empty() &&
                   cacheStateBody.find("checkoutStmt(sql)") != std::string::npos &&
                   cacheStateBody.find("returnStmt(sql, stmt)") != std::string::npos &&
@@ -1568,12 +1569,55 @@ int testScanTakeoverPreservesInFlightOwnership() {
     return failures;
 }
 
+int testInFlightByKindAndRelease() {
+    int failures = 0;
+    using namespace aura;
+    BackfillQueue queue;
+    queue.onDbOpened("inflight-kind.db", 21);
+    queue.enqueue(701, BackfillJobKind::CoverResolveAndThumb, BackfillPriority::VisibleRow);
+    queue.enqueue(702, BackfillJobKind::WaveformL1Overview, BackfillPriority::RecentScan);
+    BackfillJob cover{};
+    check(queue.tryDequeueKind(BackfillJobKind::CoverResolveAndThumb, cover),
+          "cover job dequeues for per-kind in-flight check", failures);
+    BackfillJob waveform{};
+    check(queue.tryDequeueKind(BackfillJobKind::WaveformL1Overview, waveform),
+          "waveform job dequeues for per-kind in-flight check", failures);
+    auto running = queue.snapshot();
+    check(running.inFlight == 2 &&
+              running.inFlightByKind[static_cast<int>(BackfillJobKind::CoverResolveAndThumb)] == 1 &&
+              running.inFlightByKind[static_cast<int>(BackfillJobKind::WaveformL1Overview)] == 1,
+          "snapshot tracks in-flight jobs per kind", failures);
+    queue.releaseInFlight(waveform);
+    auto released = queue.snapshot();
+    check(released.inFlight == 1 &&
+              released.inFlightByKind[static_cast<int>(BackfillJobKind::WaveformL1Overview)] == 0 &&
+              released.byKind[static_cast<int>(BackfillJobKind::WaveformL1Overview)] == 1,
+          "releaseInFlight returns a scan-drain job to the pending set", failures);
+    check(queue.itemState(702, BackfillJobKind::WaveformL1Overview) == BackfillItemState::Pending,
+          "released scan-drain job is claimable again", failures);
+    BackfillJob retry{};
+    check(queue.tryDequeueKind(BackfillJobKind::WaveformL1Overview, retry) && retry.fileId == 702,
+          "released job keeps its identity", failures);
+    queue.reportOutcome(retry, BackfillCompletionOutcome::Success);
+    queue.reportOutcome(cover, BackfillCompletionOutcome::Success);
+    auto done = queue.snapshot();
+    check(done.inFlight == 0 &&
+              done.inFlightByKind[static_cast<int>(BackfillJobKind::CoverResolveAndThumb)] == 0 &&
+              done.inFlightByKind[static_cast<int>(BackfillJobKind::WaveformL1Overview)] == 0,
+          "per-kind in-flight counters clear after completion", failures);
+    queue.shutdown();
+    return failures;
+}
+
 int testAssetBackfillNoticeUsesExecutingCount() {
     int failures = 0;
     const std::string source = readSourceFile("src/main.cpp");
     check(!source.empty() &&
-              source.find("L(Task_BackfillRunningFmt), inFlightAssets)") != std::string::npos,
-          "backfill notice reports only executing jobs as processing", failures);
+              source.find("BuildBackfillNotice(state.backfillQueue.snapshot())") != std::string::npos,
+          "backfill notice derives its title from queued and in-flight kinds", failures);
+    check(!source.empty() &&
+              source.find("L(Task_BackfillRemainingFmt), backfillNotice.remaining") != std::string::npos,
+          "backfill notice reports remaining work instead of an instantaneous in-flight count", failures);
     check(!source.empty() &&
               source.find("pushDerivedRow(LibraryTaskKind::Backfill,") == std::string::npos,
           "draining the backfill queue does not show unverified success", failures);
@@ -1595,6 +1639,7 @@ int main(int argc, char** argv) {
     failures += testPendingJobsFollowNewScanSession();
     failures += testDurableRefillKeepsExplicitScanTakeover();
     failures += testScanTakeoverPreservesInFlightOwnership();
+    failures += testInFlightByKindAndRelease();
     if (argc == 2 && std::string(argv[1]) == "--pending-scan-session") {
         return failures == 0 ? 0 : 1;
     }

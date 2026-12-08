@@ -69,6 +69,7 @@
 #include "FileBrowser.h"
 #include "CoverReplacementFoundation.h"
 #include "Database.h"
+#include "LibraryBackfillNotice.h"
 #include "sqlite3.h"
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
@@ -13661,11 +13662,57 @@ private:
     AppState& state_;
 };
 
+// Scan drain ownership is split in two places:
+// - The scan drain dequeues BackfillQueue jobs and submits them to the
+//   waveform worker. Jobs waiting in the worker request queue are still
+//   counted as in-flight by BackfillQueue.
+// - The waveform worker is stopped at every scan start / DB switch. Before
+//   this card it silently dropped those queued backfill requests, so their
+//   in-flight entries survived forever and the next scans preserved them.
+// These helpers return such jobs to the durable pending set. Only a stopped
+// scan reclaims ordinary queued requests; active background scanning keeps
+// its queue.
+static void ReleaseReclaimedBackfillJobs(AppState& state,
+                                         std::vector<aura::BackfillJob>& jobs,
+                                         const char* reason) {
+    if (jobs.empty()) return;
+    for (const auto& job : jobs) {
+        state.backfillQueue.releaseInFlight(job);
+    }
+    DIAG_SYSTEM_FMT("Backfill",
+                    "BackfillOwnershipReturned: reason=%s count=%zu",
+                    reason, jobs.size());
+}
+
+static void ReclaimStoppedBackfillRequests(AppState& state) {
+    std::vector<aura::BackfillJob> reclaimed;
+    if (state.waveformWorker.takeStoppedBackfillJobs(reclaimed) <= 0) return;
+    ReleaseReclaimedBackfillJobs(state, reclaimed, "worker_stopped");
+}
+
+static void ReclaimIdleScanDrainBackfillRequests(AppState& state) {
+    std::vector<aura::BackfillJob> reclaimed;
+    if (state.waveformWorker.reclaimQueuedBackfillJobs(reclaimed) <= 0) return;
+    ReleaseReclaimedBackfillJobs(state, reclaimed, "scan_stopped");
+}
+
 static void PumpScanWaveformBackfillQueue(AppState& state) {
+    // The worker may have been stopped while this frame was queued; take its
+    // dropped backfill jobs before any early return so nothing remains in the
+    // ledger without an owner.
+    ReclaimStoppedBackfillRequests(state);
     if (!state.database.isOpen()) return;
     if (state.waveformRebuildActive) return;
     const bool foregroundCompletionActive =
         state.scanCompletionPending.load(std::memory_order_acquire);
+    // 暂停/取消后不再从扫描排空里取新任务；先把已取出、尚未开始的任务交回队列，
+    // 让「在途」只反映真正在执行的任务。
+    const bool scanStopped = state.scanStopDisposition.load(
+        std::memory_order_acquire) != HarkenSearch::ScanStopDisposition::None;
+    if (scanStopped) {
+        ReclaimIdleScanDrainBackfillRequests(state);
+        return;
+    }
     // Automatic L1 waveform backfill is disabled by default. Product
     // semantics: only current-file playback, explicit rebuild, or scan-time
     // cache actions may decode uncached source audio.
@@ -32404,38 +32451,24 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
                    L(Set_RebuildCoverIndex), &state.coverTaskWasActive, &state.coverTaskDoneAt,
                    &state.coverTaskLastPhase, state.coverRebuildCancel && !state.coverRebuildActive);
 
-    int queuedAssets = 0;
-    int inFlightAssets = 0;
-    int queuedCovers = 0;
-    int queuedWaveforms = 0;
-    int queuedMetadata = 0;
+    aura::ui::BackfillNotice backfillNotice;
     try {
-        const auto backfill = state.backfillQueue.snapshot();
-        for (int kind = 0; kind < aura::kBackfillJobKindCount; ++kind) {
-            queuedAssets += std::max(0, backfill.byKind[kind]);
-        }
-        queuedCovers = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::CoverResolveAndThumb)]);
-        queuedWaveforms = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::WaveformL1Overview)]);
-        queuedMetadata = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::MetadataRefresh)]);
-        inFlightAssets = std::max(0, backfill.inFlight);
+        backfillNotice = aura::ui::BuildBackfillNotice(state.backfillQueue.snapshot());
     } catch (...) {
-        queuedAssets = 0;
-        inFlightAssets = 0;
+        backfillNotice = {};
     }
-    const bool backfillActive = (queuedAssets > 0 || inFlightAssets > 0) && !state.isScanning.load();
-    // 标题按队列里真实存在的活来写，避免只补封面时也写「波形与封面」。
-    const char* backfillTitle = L(Task_BackfillAssets);
-    if (queuedWaveforms <= 0 && queuedCovers > 0 && queuedMetadata <= 0) backfillTitle = L(Task_BackfillCovers);
-    else if (queuedCovers <= 0 && queuedWaveforms > 0 && queuedMetadata <= 0) backfillTitle = L(Task_BackfillWaveforms);
-    else if (queuedCovers <= 0 && queuedWaveforms <= 0 && queuedMetadata > 0) backfillTitle = L(Task_BackfillMetadata);
-    if (backfillActive) {
-        // 只有真的有任务在跑才叫「处理中」；队列里躺着没动就是排队。
-        char detail[96];
-        if (inFlightAssets > 0) {
-            std::snprintf(detail, sizeof(detail), L(Task_BackfillRunningFmt), inFlightAssets);
-        } else {
-            std::snprintf(detail, sizeof(detail), L(Task_BackfillQueuedFmt), queuedAssets);
+    // 标题按真实排队/在途的 kind 写，数字写剩余（排队 + 在途）：
+    // 暂停保留后不再用瞬时在途数冒充某一类任务的数量。
+    if (backfillNotice.visible && !state.isScanning.load()) {
+        const char* backfillTitle = L(Task_BackfillAssets);
+        switch (backfillNotice.title) {
+            case aura::ui::BackfillNoticeTitle::Covers: backfillTitle = L(Task_BackfillCovers); break;
+            case aura::ui::BackfillNoticeTitle::Waveforms: backfillTitle = L(Task_BackfillWaveforms); break;
+            case aura::ui::BackfillNoticeTitle::Metadata: backfillTitle = L(Task_BackfillMetadata); break;
+            default: break;
         }
+        char detail[96];
+        std::snprintf(detail, sizeof(detail), L(Task_BackfillRemainingFmt), backfillNotice.remaining);
         rows.push_back({LibraryTaskKind::Backfill, Phase::Running, backfillTitle,
                         detail, -1.0f});
     }
