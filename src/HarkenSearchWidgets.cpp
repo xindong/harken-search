@@ -327,7 +327,8 @@ bool Button(const char* label, const ButtonOptions& opts) {
                 const char* text = buf + prefix + 2;
                 paint(left, buf, buf + prefix);
                 const float advance = font->CalcTextSizeA(size, FLT_MAX, 0, buf, text).x;
-                paint(left + advance, text, end);
+                const float labelY = std::round(center - size * .5f);
+                draw->AddText(font, size, ImVec2(left + advance, labelY), ink, text, end, 0, &clip);
             } else {
                 paint(left, buf, end);
             }
