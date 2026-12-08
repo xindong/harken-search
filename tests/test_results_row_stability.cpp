@@ -217,6 +217,38 @@ void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell) {
           "no frame draws a row taller than the clipper pitch while scrolling");
     Check(Near(worstResidual, 0.0f, 0.01f),
           "a tracked row keeps the same distance to the scrollbar: content never jumps");
+
+    // Async refresh: a new result set arrives while the list is scrolled. The
+    // drawn rows must keep the same pitch and stay one-to-one with the (possibly
+    // clamped) scroll offset instead of re-anchoring themselves.
+    probe.rowCount = 120;
+    float refreshWorstPitch = 0.0f;
+    float refreshWorstResidual = 0.0f;
+    float expectedYPlusScroll = -1.0f;
+    int refreshIndex = -1;
+    int refreshSamples = 0;
+    for (int frame = 0; frame < 40; ++frame) {
+        requestedScroll += 11.0f;
+        RenderFrame(tableName, probe, requestedScroll);
+        refreshWorstPitch = (std::max)(refreshWorstPitch, WorstPitchError(probe));
+        const int wantIndex = (int)(probe.scrollY / metrics.rowHeight) + 2;
+        for (const DrawnRow& row : probe.drawn) {
+            if (row.index != wantIndex) continue;
+            const float value = row.y1 + probe.scrollY;
+            if (row.index != refreshIndex) {
+                refreshIndex = row.index;
+                expectedYPlusScroll = value;
+                continue;
+            }
+            refreshWorstResidual = (std::max)(refreshWorstResidual, std::fabs(value - expectedYPlusScroll));
+            ++refreshSamples;
+        }
+    }
+    Check(Near(refreshWorstPitch, 0.0f, 0.01f),
+          "a refreshed result set keeps drawing exactly one row pitch per row");
+    Check(refreshSamples > 5, "the refreshed list kept a row on screen long enough to track it");
+    Check(Near(refreshWorstResidual, 0.0f, 0.01f),
+          "the refreshed list keeps its rows anchored to the scroll offset");
     ImGui::DestroyContext();
 }
 
