@@ -172,6 +172,7 @@
 #include "ui/CoreWorkspaceStyle.h"
 #include "ui/DatabaseBreadcrumbScroll.h"
 #include "ui/ResultsPanelLayout.h"
+#include "ui/ResultsRowMetrics.h"
 #include "ui/AuditionHeat.h"
 #include "ui/ResultRowFilenameLayout.h"
 #include "ui/ToolbarSearchControls.h"
@@ -44511,10 +44512,12 @@ void RenderUI(AppState& state) {
         ImFont* numericFont = GetUIListMono();
         const float numericFontPx = numericFont ? workspacePx(numericFont->LegacySize) : listFontPx;
         const float minimumTextHeight = (std::max)(listFontPx, numericFontPx);
-        const float targetRowHeight = (std::max)(workspacePx(static_cast<float>(state.settings.rowHeight)),
-                                                minimumTextHeight + workspacePx(4.0f));
-        const float idealListCellPadY = (std::max)(0.0f, floorf((targetRowHeight - listFontPx) * 0.5f));
-        const float listCellPadY = (std::min)(idealListCellPadY, workspacePx(2.0f));
+        // One source for the row pitch the clipper assumes, the height TableNextRow
+        // enforces and the height every cell must fit inside.
+        const harken::results::RowMetrics rowMetrics = harken::results::ComputeRowMetrics(
+            static_cast<float>(state.settings.rowHeight), listFontPx, minimumTextHeight, workspaceScale);
+        const float targetRowHeight = rowMetrics.targetRowHeight;
+        const float listCellPadY = rowMetrics.cellPaddingY;
         ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, listCellPadY));
         if (listFont) ImGui::PushFont(listFont);
         auto DrawListFontText = [&](const char* text) {
@@ -45962,8 +45965,8 @@ void RenderUI(AppState& state) {
                 // 行高 = 设定行高 + CellPadding.y*2，像素取整避免滚动抖动。
                 // 名称换行时文字用满整行高度（含上下留白），三行文字在设定行高内完整显示，
                 // 行高本身不因换行额外增加。
-                const float fixedRowHeight = floorf(targetRowHeight) - listCellPadY * 2.0f;
-                const float actualRowHeight = fixedRowHeight + listCellPadY * 2.0f; // Row height including cell padding.
+                const float fixedRowHeight = rowMetrics.rowContentHeight;
+                const float actualRowHeight = rowMetrics.rowHeight; // Row height including cell padding.
                 const std::string activePlaybackPath =
                     kUseIndustrialGrayPlayedFilename && state.audioEngine.isPlaying()
                         ? state.audioEngine.getLoadedFilePath() : std::string{};
@@ -47727,10 +47730,12 @@ void RenderUI(AppState& state) {
                         const float heatColumnWidth = resultsTable->Columns[auditionHeatColumnIndex].WidthGiven;
                         const float heatCellWidth = (std::max)((std::min)(ImGui::GetContentRegionAvail().x,
                                                                          heatColumnWidth), 0.0f);
-                        // Cover the whole row so hovering anywhere in the cell shows the
-                        // hint, not just the text line.
-                        const float heatCellHeight = (std::max)(
-                            resultsTable->RowPosY2 - resultsTable->RowPosY1, ImGui::GetTextLineHeight());
+                        // Fill exactly the row's content box. The table adds CellPadding.y
+                        // above and below every cell on its own, so a cell as tall as the
+                        // whole row would grow the row past the RowMinHeight the list
+                        // clipper was given and the list would jump on every scroll step.
+                        const float heatCellHeight = harken::results::AuditionHeatCellHeight(
+                            actualRowHeight, listCellPadY);
                         const ImVec2 heatCellMin = ImGui::GetCursorScreenPos();
                         ImGui::Dummy(ImVec2(heatCellWidth, heatCellHeight));
                         char heatTooltip[96];

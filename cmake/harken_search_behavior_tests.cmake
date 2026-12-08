@@ -4103,6 +4103,38 @@ target_compile_features(TestAuditionHeat PRIVATE cxx_std_17)
 add_test(NAME TestAuditionHeat COMMAND TestAuditionHeat)
 aura_set_test_labels(TestAuditionHeat core audio)
 
+add_executable(TestResultsRowStability EXCLUDE_FROM_ALL
+    tests/test_results_row_stability.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+)
+target_include_directories(TestResultsRowStability PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${IMGUI_DIR}
+)
+target_compile_features(TestResultsRowStability PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestResultsRowStability PRIVATE /W3 /utf-8)
+    set_target_properties(TestResultsRowStability PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestResultsRowStability COMMAND TestResultsRowStability)
+aura_set_test_labels(TestResultsRowStability core)
+
+add_test(
+    NAME TestResultsRowStabilityBoundary
+    COMMAND ${Python3_EXECUTABLE} -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_results_row_stability_boundary.py"
+)
+set_tests_properties(TestResultsRowStabilityBoundary PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    TIMEOUT 60
+)
+aura_set_test_labels(TestResultsRowStabilityBoundary core)
+
 add_test(
     NAME TestAuditionHeatContract
     COMMAND ${Python3_EXECUTABLE} -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_audition_heat_contract.py"
