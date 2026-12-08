@@ -1415,8 +1415,13 @@ static void ProcessKeybindings(AppState& state) {
         return false;
     };
 
-    bool playPauseHandled = false;
-    if (!io.WantTextInput && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
+    auto ToggleShortcutPlayback = [&]() -> bool {
+#ifdef __APPLE__
+        if (state.audioEngine.hasPendingStopReset()) {
+            state.audioEngine.play();
+            return false;
+        }
+#endif
         const bool wasPlaying = state.audioEngine.isPlaying();
         if (wasPlaying) {
             state.audioEngine.pause();
@@ -1431,6 +1436,12 @@ static void ProcessKeybindings(AppState& state) {
                 state.audioEngine.play();
             }
         }
+        return wasPlaying;
+    };
+
+    bool playPauseHandled = false;
+    if (!io.WantTextInput && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
+        const bool wasPlaying = ToggleShortcutPlayback();
         UA_LOG(UACategory::Play, wasPlaying ? "Pause (Space)" : "Play (Space)");
         playPauseHandled = true;
     }
@@ -1552,19 +1563,7 @@ static void ProcessKeybindings(AppState& state) {
     if (allowUiShortcuts) {
         // Transport
         if (!playPauseHandled && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
-            if (state.audioEngine.isPlaying()) {
-                state.audioEngine.pause();
-            } else {
-                const float inPt = state.audioEngine.getInPoint();
-                const float outPt = state.audioEngine.getOutPoint();
-                const bool hasRegion = (inPt < outPt) && (inPt > 0.0f || outPt < 1.0f);
-                if (hasRegion) {
-                    state.audioEngine.playRegion(state.uiState.regionLoopEnabled,
-                        state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm);
-                } else {
-                    state.audioEngine.play();
-                }
-            }
+            ToggleShortcutPlayback();
         }
         if (IsShortcutPressedSnapshot(ShortcutAction::Stop, ks)) {
             state.audioEngine.stop();
