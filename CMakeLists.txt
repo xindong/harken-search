@@ -1820,6 +1820,11 @@ if(WIN32)
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
     target_compile_definitions(HarkenSearch PRIVATE IMGUI_USE_WCHAR32)
+    add_executable(TestPlatformMacSettingsShim EXCLUDE_FROM_ALL tests/test_platform_mac_settings_shim.cpp)
+    target_include_directories(TestPlatformMacSettingsShim PRIVATE src)
+    target_compile_features(TestPlatformMacSettingsShim PRIVATE cxx_std_17)
+    add_test(NAME TestPlatformMacSettingsShim COMMAND TestPlatformMacSettingsShim)
+    aura_set_test_labels(TestPlatformMacSettingsShim core)
     add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
         tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
         src/platform/system_macos.mm
