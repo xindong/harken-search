@@ -35,6 +35,9 @@ struct ReleaseNoteEntry {
     std::string group;
     std::string titleEn;
     std::string descriptionEn;
+    std::string groupTitleEn;
+    bool objectItem = false;
+    bool opensObjectGroup = false;
 };
 
 struct ReleaseRecord {

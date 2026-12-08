@@ -14,6 +14,7 @@ struct ReleaseNotesItem {
     std::string author;
     std::string titleEn;
     std::string textEn;
+    bool groupHeading = false;
 };
 
 struct ReleaseNotesEntry {

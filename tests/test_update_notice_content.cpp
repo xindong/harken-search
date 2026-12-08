@@ -61,14 +61,77 @@ void checkLegacyNotices() {
           displaysInEnglish(chineseRelease->items[1], u8"历史平铺", u8"旧播放记录可读取"),
           "English mode shows untranslated Chinese headlines, grouped items and flat items");
 }
+void checkObjectEntryGroupHeadings() {
+    const std::string document = R"({"schema_version":2,"releases":[
+        {"version":"1.0.46","release_date":"2026-11-23","headline":"任务进度看得见","headline_en":"Visible task progress","contributors":["Cindy"],"sections":[
+            {"title":"界面 / 字体 / 主题","title_en":"Interface, fonts and themes","items":[
+                {"name":"Cindy","list":[
+                    {"title":"应用内界面缩放 80%–200%","description":"第一段原文","title_en":"Interface scaling from 80% to 200%","description_en":"First English body"},
+                    {"title":"设置页底栏按钮不再裁字","description":"第二段原文","title_en":"Settings footer buttons","description_en":"Second English body"}
+                ]}
+            ]},
+            {"title":"任务进度","title_en":"Task progress","items":[
+                {"name":"Cindy","list":[
+                    {"title":"任务进度浮到右下角","description":"第三段原文","title_en":"Task progress floats","description_en":"Third English body"}
+                ]}
+            ]}
+        ]}
+    ]})";
+    std::vector<ReleaseNotesEntry> releases;
+    check(ParseHarkenSearchReleaseNotes(document, releases), "object entries with sections parse");
+    const auto* release = FindHarkenSearchReleaseNotes(releases, "1.0.46");
+    check(release && release->items.size() == 5,
+          "object groups emit a heading before their own entries");
+    if (!release || release->items.size() != 5) return;
+
+    const auto& firstHeading = release->items[0];
+    check(firstHeading.groupHeading && firstHeading.title == u8"界面 / 字体 / 主题" &&
+              firstHeading.titleEn == "Interface, fonts and themes" &&
+              firstHeading.text.empty() && firstHeading.textEn.empty() &&
+              firstHeading.author.empty(),
+          "the first object section emits its translated group heading");
+
+    const auto& firstEntry = release->items[1];
+    check(!firstEntry.groupHeading && firstEntry.title == u8"应用内界面缩放 80%–200%" &&
+              firstEntry.titleEn == "Interface scaling from 80% to 200%" &&
+              firstEntry.text == u8"第一段原文" &&
+              firstEntry.textEn == "First English body" && firstEntry.author == "Cindy",
+          "the first object keeps its own title, original text and contributor");
+
+    const auto& secondEntry = release->items[2];
+    check(!secondEntry.groupHeading && secondEntry.title == u8"设置页底栏按钮不再裁字" &&
+              secondEntry.text == u8"第二段原文" && secondEntry.author == "Cindy",
+          "object entries keep their source order inside the section");
+
+    const auto& secondHeading = release->items[3];
+    check(secondHeading.groupHeading && secondHeading.title == u8"任务进度" &&
+              secondHeading.titleEn == "Task progress",
+          "each object section opens with its own group heading");
+
+    const auto& thirdEntry = release->items[4];
+    check(!thirdEntry.groupHeading && thirdEntry.title == u8"任务进度浮到右下角" &&
+              thirdEntry.textEn == "Third English body" && thirdEntry.author == "Cindy",
+          "the last object entry is not merged into a bullet list");
+
+    check(HarkenSearchReleaseNoteText(firstHeading.title, firstHeading.titleEn, true) ==
+              "Interface, fonts and themes" &&
+              HarkenSearchReleaseNoteText(firstEntry.title, firstEntry.titleEn, true) ==
+                  "Interface scaling from 80% to 200%",
+          "English mode selects the translated group heading and entry title");
+}
 }
 int main(int argc, char** argv) {
     checkLegacyNotices();
+    checkObjectEntryGroupHeadings();
     const std::string document = R"({"schema_version":2,"releases":[{"version":"1.0.37","release_date":"2026-10-22","headline":"New update","contributors":["Dev"],"sections":[{"title":"Changes","items":[{"name":"Dev","list":[{"title":"A title","description":"Complete details"}]}]}]}]})";
     ReleaseNotesUiState notes;
     check(ParseHarkenSearchReleaseNotes(document, notes.releases), "existing structured schema parses");
     auto* entry = FindHarkenSearchReleaseNotes(notes.releases, "v1.0.37");
-    check(entry && entry->items[0].title == "A title" && entry->items[0].text == "Complete details" && entry->items[0].author == "Dev", "title, full text and author survive normalization");
+    check(entry && entry->items.size() == 2 && entry->items[0].groupHeading &&
+              entry->items[0].title == "Changes" && entry->items[0].text.empty() &&
+              entry->items[1].title == "A title" && entry->items[1].text == "Complete details" &&
+              entry->items[1].author == "Dev",
+          "title, full text and author survive normalization under their section heading");
     {
         const std::string v2Identity = "{\"product\":\"harken-search\"," + document.substr(1);
         std::vector<ReleaseNotesEntry> releases;
@@ -103,14 +166,15 @@ int main(int argc, char** argv) {
                   HarkenSearchReleaseNoteText(release->headline, release->headlineEn, true) == "Release title" &&
                   HarkenSearchReleaseNoteText("legacy", "", true) == "legacy",
               "render the current locale and keep legacy history readable");
-        check(release && release->items.size() == 3 && release->items[0].title == u8"外观" &&
+        check(release && release->items.size() == 4 && release->items[0].title == u8"外观" &&
                   release->items[0].titleEn == "Appearance" &&
                   release->items[0].text == u8"• 新插入\n• 第一条\n• 第二条" &&
                   release->items[0].textEn == u8"• 新插入\n• First note\n• Second note",
               "keep existing grouping and bind each translation to its source text after insertion");
-        check(release && release->items.size() == 3 && release->items[1].titleEn == "Locate" &&
-                  release->items[1].textEn == "Translated description" && release->items[1].author == "Dev" &&
-                  release->items[2].titleEn == "Fix" && release->items[2].textEn == "Fixed behaviour",
+        check(release && release->items.size() == 4 && release->items[1].groupHeading &&
+                  release->items[1].title == u8"搜索" && release->items[2].titleEn == "Locate" &&
+                  release->items[2].textEn == "Translated description" && release->items[2].author == "Dev" &&
+                  release->items[3].titleEn == "Fix" && release->items[3].textEn == "Fixed behaviour",
               "inline English fields keep the existing structured and flat note formats");
     }
     SyncHarkenSearchCandidateReleaseNotes(notes, "1.0.37", document, false);
