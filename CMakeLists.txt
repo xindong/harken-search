@@ -513,6 +513,9 @@ else()
     set(AURO_THESAURUS_JSON_DIALOG_SOURCE src/platform/thesaurus_json_dialog_std.cpp)
     set(AURO_SETTINGS_IMPORT_DIALOG_SOURCE src/platform/settings_import_dialog_std.cpp)
     set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_std.cpp)
+    if(APPLE)
+        set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_macos.mm)
+    endif()
     set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
     set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_std.cpp)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_std.cpp)
@@ -2240,6 +2243,9 @@ if(WIN32)
    aura_set_test_labels(Mp3MetadataSearch db)
    add_test(NAME FlacMetadataSearch COMMAND TestPreviewPinyinDatabase --flac-search)
    aura_set_test_labels(FlacMetadataSearch db)
+endif()
+
+if(WIN32 OR APPLE)
     add_executable(TestCoverWallOrderIndex EXCLUDE_FROM_ALL
         tests/test_cover_wall_order_index.cpp
         tests/test_database_link_stubs.cpp
@@ -2265,9 +2271,6 @@ if(WIN32)
         src/WaveformExtractor.cpp
         src/NativeFloatReader.cpp
         src/platform/audio_data_source_miniaudio.cpp
-        src/platform/harken_user_data_layout.cpp
-        src/platform/harken_legacy_data_migrator.cpp
-        src/platform/filesystem_win32.cpp
         src/platform/filesystem_std.cpp
         src/platform/audio_file_miniaudio.cpp
         ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
@@ -2284,20 +2287,33 @@ if(WIN32)
         ${SQLITE_DIR}
         ${IMGUI_DIR}
     )
-    target_link_libraries(TestCoverWallOrderIndex PRIVATE
-        opengl32 gdi32 ole32 windowscodecs uuid shell32 comdlg32 winmm mfplat mfreadwrite mfuuid
-    )
+    if(WIN32)
+        target_sources(TestCoverWallOrderIndex PRIVATE
+            src/platform/harken_user_data_layout.cpp
+            src/platform/harken_legacy_data_migrator.cpp
+            src/platform/filesystem_win32.cpp
+        )
+        target_link_libraries(TestCoverWallOrderIndex PRIVATE
+            opengl32 gdi32 ole32 windowscodecs uuid shell32 comdlg32 winmm mfplat mfreadwrite mfuuid
+        )
+        target_compile_options(TestCoverWallOrderIndex PRIVATE /W3 /MP /utf-8)
+        set_target_properties(TestCoverWallOrderIndex PROPERTIES
+            LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+            LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+        )
+    elseif(APPLE)
+        target_sources(TestCoverWallOrderIndex PRIVATE src/FileTypeVisibilityPolicy.cpp)
+        harken_link_database_behavior_test(TestCoverWallOrderIndex)
+    endif()
     target_compile_definitions(TestCoverWallOrderIndex PRIVATE
         UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
         AURO_TEST_EXTERNAL_PATH_ATTRIBUTES
     )
-    target_compile_options(TestCoverWallOrderIndex PRIVATE /W3 /MP /utf-8)
-    set_target_properties(TestCoverWallOrderIndex PROPERTIES
-        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
-        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
-    )
     add_test(NAME CoverWallOrderIndex COMMAND TestCoverWallOrderIndex)
     aura_set_test_labels(CoverWallOrderIndex db)
+endif()
+
+if(WIN32)
     add_executable(TestPreviewNasProbe EXCLUDE_FROM_ALL
         tests/test_preview_nas_probe.cpp
         src/platform/filesystem_std.cpp

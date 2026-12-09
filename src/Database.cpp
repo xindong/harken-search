@@ -20644,10 +20644,10 @@ Database::CoverWallPage Database::getGlobalCoverWallEntriesPage(const std::strin
         int64_t cursorId = 0;
         std::string cursorName;
         std::string cursorPath;
-        if (!afterCursor.empty()) {
-            if (afterCursor.rfind("fl2:", 0) != 0) return page;
+        if (!fallbackCursor.empty()) {
+            if (fallbackCursor.rfind("fl2:", 0) != 0) return page;
             char* end = nullptr;
-            cursorId = std::strtoll(afterCursor.c_str() + 4, &end, 10);
+            cursorId = std::strtoll(fallbackCursor.c_str() + 4, &end, 10);
             if (cursorId <= 0 || !end || *end != '\0') return page;
             sqlite3_stmt* cursorStmt = nullptr;
             if (sqlite3_prepare_v2(m_db,
