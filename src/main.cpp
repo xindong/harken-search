@@ -44751,7 +44751,7 @@ void RenderUI(AppState& state) {
                 // keeps its index in saved layouts. It sorts like the waveform
                 // column (no sort id) and behaves like any other column.
                 if (showAuditionHeat) {
-                    ImGui::TableSetupColumn(L(Col_AuditionHeat), ImGuiTableColumnFlags_WidthFixed,
+                    ImGui::TableSetupColumn(L(Col_AuditionHeat), harken::results::kAuditionHeatColumnFlags,
                                             auditionHeatWidth, 0);
                 }
                 ImGui::GetCurrentTable()->DisableDefaultContextMenu = true;

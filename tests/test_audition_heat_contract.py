@@ -84,7 +84,7 @@ class AuditionHeatContract(unittest.TestCase):
             main,
             r"// Audition heat is appended last so every older physical column\n"
             r"\s+// keeps its index in saved layouts\.[\s\S]{0,400}"
-            r"ImGui::TableSetupColumn\(L\(Col_AuditionHeat\), ImGuiTableColumnFlags_WidthFixed,\s*\n"
+            r"ImGui::TableSetupColumn\(L\(Col_AuditionHeat\), harken::results::kAuditionHeatColumnFlags,\s*\n"
             r"\s+auditionHeatWidth, 0\);",
         )
         # It is drawn as a normal cell addressed by column index, not by painting a
@@ -108,6 +108,28 @@ class AuditionHeatContract(unittest.TestCase):
         self.assertIn("const int targetIndex = index < kResultsCoverColumnIndex + savedCoverCount", main)
         # New trailing columns take their own defaults, never a stale saved slot.
         self.assertIn("columns[index].IsEnabled = index >= totalColumns - kResultsHeatColumnCount ? 1 : 0;", main)
+
+    def test_explicit_table_width_does_not_track_scrollbar_animation(self):
+        main = read("src/main.cpp")
+        self.assertRegex(main, r"\binnerWidth\s*=\s*minInnerWidth > availWidth \? minInnerWidth : 0\.0f;")
+        self.assertIn("resultsTableInnerWidth = filePathVisible ? innerWidth : 0.0f;", main)
+        self.assertRegex(main, r"BeginTransientScrollbarTable\(resultsTableName,[^\n]+, resultsTableInnerWidth\)")
+
+    def test_heat_hover_formats_the_play_count_even_at_zero(self):
+        entries = json.loads(read("locale/harken.ui.strings.json"))["entries"]
+        tooltip = next((entry for entry in entries if entry["id"] == "Main_AuditionHeatTooltipFmt"), None)
+        self.assertIsNotNone(tooltip)
+        for language, expected in (("zh", "试听 0 次"), ("en", "Played 0 times"), ("ja", "試聴 0 回")):
+            with self.subTest(language=language):
+                self.assertEqual(tooltip[language] % 0, expected)
+
+        heat_cell = read("src/main.cpp").rsplit("if (heatColumnVisible) {", 1)[1]
+        hover = heat_cell.split("#if ARIS_PREVIEW_ISOLATION", 1)[0]
+        self.assertIn("ImGui::Dummy(ImVec2(heatCellWidth, heatCellHeight));", hover)
+        self.assertRegex(hover, r"\bheatCellWidth\s*=\s*\(std::max\)\(\(std::min\)\(")
+        self.assertIn("resultsTable->RowPosY2 - resultsTable->RowPosY1", hover)
+        self.assertIn("L(Main_AuditionHeatTooltipFmt), record.playCount);", hover)
+        self.assertIn('ImGui::SetTooltip("%s", heatTooltip);', hover)
 
 
 if __name__ == "__main__":
