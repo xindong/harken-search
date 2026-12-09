@@ -37,6 +37,21 @@ def test_both_completion_owners_record_the_same_report():
     assert WINDOWS.count("RecordScanFailureHistory(") == 1
 
 
+def test_macos_joins_current_and_retired_scans_before_destroying_state():
+    host = (ROOT / "src/platform/macos_app_host.mm").read_text(encoding="utf-8")
+    shutdown = host.split("- (void)applicationWillTerminate:", 1)[1]
+    before_reset = shutdown.split("_appState.reset();", 1)[0]
+    assert re.search(
+        r"\[self\.renderTimer invalidate\];.*"
+        r"_appState->requestCancelScanTask\(\);.*"
+        r"if \(_appState->scanThread\.joinable\(\)\)\s*\{\s*"
+        r"_appState->scanThread\.join\(\);\s*\}.*"
+        r"_appState->joinRetiredScanThreads\(\);",
+        before_reset,
+        re.DOTALL,
+    )
+
+
 def test_recorder_builds_the_report_from_the_same_rows_the_popup_shows():
     assert "input.messages = messages" in CAPTURE
     assert "input.counts = messageCounts" in CAPTURE
@@ -59,6 +74,17 @@ def test_maintenance_page_lists_and_prunes_reports():
     assert re.search(r"scanFailureStore\.Load\(summary\.id, s_scanFailureReport\)", MAINTENANCE)
     # The stored identity is the only thing the page asks for; the path is display only.
     assert "Set_ScanFailureHistoryRetention" in MAINTENANCE
+
+
+def test_history_children_end_even_when_clipped():
+    for child_name in ("##ScanFailureReportList", "##ScanFailureReportDetail"):
+        visibility_block = re.search(
+            rf'^(?P<indent> +)if \(BeginTransientScrollbarChild\("{child_name}",[^\n]*\)\) \{{\n'
+            r'.*?^(?P=indent)\}\n(?P=indent)ImGui::EndChild\(\);',
+            MAINTENANCE,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        assert visibility_block, child_name
 
 
 def test_report_labels_exist_in_every_language():
@@ -102,6 +128,38 @@ def test_explanation_copy_exists_in_every_language():
         assert key in entries, key
         for language in ("zh", "en", "ja"):
             assert entries[key][language].strip(), (key, language)
+
+
+def test_failure_rows_speak_plain_language_and_state_the_recorded_condition():
+    entries = {item["id"]: item for item in LEDGER["entries"]}
+    # Category labels are what the result summary, the detail rows and the CSV
+    # export all print, so they must be readable without decoder knowledge.
+    assert entries["ScanUi_FailedPath"]["zh"] == "找不到或无法访问"
+    assert entries["ScanUi_FailedRead"]["zh"] == "音频损坏或格式不支持"
+    assert entries["ScanUi_FailedEmpty"]["zh"] == "没有可播放的声音"
+    assert entries["ScanUi_FailedSave"]["zh"] == "没能写入素材库"
+    assert entries["ScanUi_FailedOther"]["zh"] == "其他问题"
+    for key in ("ScanUi_SystemSaysFmt", "ScanUi_ReadFailureReason", "ScanUi_ReadFailureAdvice",
+                "ScanUi_PathFolderReason", "ScanUi_PathMissingReason", "ScanUi_PathAdvice",
+                "ScanUi_SaveFailureReason", "ScanUi_SaveCoverReason", "ScanUi_SaveRollbackReason",
+                "ScanUi_SaveFailureAdvice", "ScanUi_OtherFailureReason", "ScanUi_OtherFailureAdvice"):
+        assert key in entries, key
+        for language in ("zh", "en", "ja"):
+            assert entries[key][language].strip(), (key, language)
+        assert "?" not in entries[key]["zh"], (key, "untranslated copy")
+    detail_ui = (ROOT / "src/ScanFailureDetailUi.h").read_text(encoding="utf-8")
+    # Every category explains itself, and the recorded system detail is kept
+    # separately so the row can show the concrete condition.
+    for key in ("ScanUi_ReadFailureReason", "ScanUi_PathFolderReason", "ScanUi_PathMissingReason",
+                "ScanUi_SaveFailureReason", "ScanUi_SaveCoverReason", "ScanUi_SaveRollbackReason",
+                "ScanUi_OtherFailureReason"):
+        assert key in detail_ui, key
+    assert "ScanFailureDiagnosticText(error)" in detail_ui
+    assert "ScanFailureConditionLine" in detail_ui
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    assert "ScanFailureConditionLine(detail)" in main
+    maintenance = (ROOT / "src/SettingsMaintenanceTools.inl").read_text(encoding="utf-8")
+    assert "ScanFailureConditionLine(detail)" in maintenance
 
 
 def test_expanded_row_text_is_observable_by_the_isolation_qa():

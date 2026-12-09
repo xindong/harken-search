@@ -3015,10 +3015,35 @@ void TestFrameSpikeDiagnosticsPreservePreviousFramePhaseContract() {
     std::ostringstream buffer;
     buffer << input.rdbuf();
     const std::string source = buffer.str();
-    const size_t logSpike = source.find("DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalFrameThrottleSleep)");
+    const size_t logSpike = source.find(
+        "DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalThrottleSleepMs,");
     const size_t resetPhases = source.find("DevTools_ResetFramePhases()", logSpike == std::string::npos ? 0 : logSpike);
     Check(logSpike != std::string::npos && resetPhases != std::string::npos && logSpike < resetPhases,
           "BDD: Frame-spike diagnostics log the previous frame before resetting phase timing, preserving SlowestPhase evidence");
+
+    const size_t hiddenFlag = source.find(
+        "const bool intervalSpannedHiddenWindow = mainWindowHidden || windowHiddenLastFrame;");
+    const size_t hiddenFlagUpdate = source.find("windowHiddenLastFrame = mainWindowHidden;");
+    const size_t hiddenEarlyContinue = source.find(
+        "if (mainWindowHidden && !HarkenSearchHasHostedPlatformViewports())");
+    Check(hiddenFlag != std::string::npos && hiddenFlagUpdate != std::string::npos &&
+          hiddenEarlyContinue != std::string::npos && hiddenFlagUpdate < hiddenEarlyContinue,
+          "BDD: A minimized or hidden window records its hidden state before the early continue, so the restore interval is marked");
+    Check(logSpike != std::string::npos && source.find("intervalSpannedHiddenWindow)", logSpike) != std::string::npos,
+          "BDD: Frame-spike diagnostics receive the hidden-interval flag instead of judging the restore frame as a stall");
+
+    const auto devToolsPath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "DevToolsModule.cpp";
+    std::ifstream devToolsInput(devToolsPath);
+    Check(devToolsInput.good(),
+          "BDD: Given the frame-spike hidden-interval contract runs, DevToolsModule.cpp can be opened");
+    if (devToolsInput.good()) {
+        std::ostringstream devToolsBuffer;
+        devToolsBuffer << devToolsInput.rdbuf();
+        const std::string devToolsSource = devToolsBuffer.str();
+        Check(devToolsSource.find("const float stallMs = intervalSpannedHiddenWindow") != std::string::npos &&
+              devToolsSource.find("? 0.0f") != std::string::npos,
+              "BDD: A hidden interval contributes zero stall time, so min/restore cannot fabricate UiStallMs");
+    }
 }
 
 void TestPlaybackThrottlesMainThreadMiniAndCoverUploadsContract() {

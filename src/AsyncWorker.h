@@ -99,6 +99,17 @@ public:
     // 获取待处理数量
     int pendingCount() const;
 
+    // Scan waveform drain ownership (card BUG-20261208-BACKFILL-OVERLAY-COUNT):
+    // backfill requests that the scan drain queued but the worker has not
+    // started yet. They are still counted as in-flight in BackfillQueue, so the
+    // drain owner must be able to hand them back when it stops.
+    int queuedBackfillCount() const;
+    int reclaimQueuedBackfillJobs(std::vector<aura::BackfillJob>& outJobs);
+    // Jobs dropped from the request queue by stop(). The owner returns them to
+    // BackfillQueue; otherwise their durable ledger entries would stay
+    // InFlight forever and inflate the next scan's overlay.
+    int takeStoppedBackfillJobs(std::vector<aura::BackfillJob>& outJobs);
+
     // 主/detail busy 时由帧循环置位；限流解除时 notify_all，让等在 CV 上的 worker 立刻重评谓词（无须等超时）。
     void setThrottleMode(bool throttled) {
         const bool wasThrottled = m_throttled.exchange(throttled, std::memory_order_release);
@@ -156,6 +167,7 @@ private:
     // 请求队列
     std::deque<WaveformRequest> m_requestQueue;
     std::unordered_set<std::string> m_requestSet; // 去重
+    std::vector<aura::BackfillJob> m_stoppedBackfillJobs;
     mutable std::mutex m_requestMutex;
     std::condition_variable m_requestCv;
     

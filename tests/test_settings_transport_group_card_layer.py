@@ -57,6 +57,15 @@ class SettingsTransportGroupCardLayerTests(unittest.TestCase):
         self.assertIn("groupMin.x-cardBleed", group)
         self.assertIn("groupRight+cardRightBleed", group)
 
+    def test_inset_separator_keeps_the_scrolling_body_clip(self) -> None:
+        entry = _draw_entry()
+        separator = _between(entry, "if(trailingSeparator){", "ImGui::PopID();")
+        self.assertIn(
+            "ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),"
+            "ImVec2(line.x+rowW,line.y+3.f),true);",
+            separator,
+        )
+
     def test_card_keeps_the_body_vertical_clipping(self) -> None:
         group = _transport_group()
         self.assertIn("bodyClipMin.y", group)

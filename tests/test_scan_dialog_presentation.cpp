@@ -282,7 +282,20 @@ int main(int argc, char** argv) {
         "broken.wav", "recorded skip sizes do not hide the filename");
     Check(ScanFailurePathText("Audio file too small to decode (56 bytes, minimum 128): X:/a/broken.wav") ==
         "X:/a/broken.wav", "recorded skip sizes still expose the full path");
+    const std::string macEmptyPath = R"(/素材库/环境\风.wav)";
+    const std::string macEmptyFailure = "Audio file too small to decode (0 bytes, minimum 128): " + macEmptyPath;
+    Check(ScanFailureRowLabel(macEmptyFailure, "没有可播放的声音", 1) ==
+        R"(环境\风.wav · 没有可播放的声音)", "POSIX failure row preserves a literal backslash in the file name");
+    Check(ScanFailurePathText(macEmptyFailure) == macEmptyPath, "POSIX failure retains the full path");
+    Check(ScanFailureSubject(R"(Audio file too small to decode (0 bytes, minimum 128): C:\素材库\风.wav)") ==
+        "风.wav", "Windows failure treats backslashes as separators");
+    Check(ScanFailurePathText(R"(Path not found: /素材库/目录\)") == R"(/素材库/目录\)",
+        "POSIX path preserves a final literal backslash");
     std::uint64_t tooSmallBytes = 0, tooSmallMinimum = 0;
+    Check(ParseScanFailureTooSmallSizes(macEmptyFailure, tooSmallBytes, tooSmallMinimum) &&
+        tooSmallBytes == 0 && tooSmallMinimum == 128, "POSIX empty file records zero bytes and the actual minimum");
+    Check(ScanFailureDetailsOmitted(std::vector<std::string>(32, macEmptyFailure), 221) == 189,
+        "221 failures with 32 retained details report 189 omitted");
     Check(ParseScanFailureTooSmallSizes("Audio file too small to decode (56 bytes, minimum 128): X:/a/broken.wav",
         tooSmallBytes, tooSmallMinimum) && tooSmallBytes == 56 && tooSmallMinimum == 128,
         "skip sizes are read back verbatim");

@@ -25,6 +25,47 @@ FROZEN_ZH = {
 
 
 class LocalizationLedgerContractTests(unittest.TestCase):
+    def test_macos_library_setup_and_search_use_asset_terminology(self) -> None:
+        entries = {
+            entry["id"]: entry
+            for entry in json.loads(LEDGER_PATH.read_text(encoding="utf-8"))["entries"]
+        }
+        hint = entries.get("MacStartup_OpenLibraryHint", {})
+        self.assertEqual(hint.get("zh"), "打开现有素材库以搜索素材")
+        self.assertEqual(hint.get("en"), "Open an existing library to search for assets")
+        self.assertEqual(hint.get("ja"), "既存のライブラリを開いて素材を検索")
+        self.assertEqual(entries["Search_Hint"]["zh"], "搜索素材")
+        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        overlay = source.split("auto DrawResultsFeedbackOverlay =", 1)[1].split(
+            "// File table with sortable columns", 1
+        )[0]
+        self.assertRegex(
+            overlay,
+            r"#if defined\(__APPLE__\)\s*if \(!state\.database\.isOpen\(\)\) \{"
+            r"[^{}]+L\(MacStartup_OpenLibraryHint\)",
+        )
+        self.assertIn('DrawSearchField("##SearchBar", L(Search_Hint)', source)
+
+    def test_library_and_thesaurus_labels_keep_their_distinct_meanings(self) -> None:
+        entries = {
+            entry["id"]: entry
+            for entry in json.loads(LEDGER_PATH.read_text(encoding="utf-8"))["entries"]
+        }
+        expected = {
+            "Menu_Database": ("数据库", "Database", "データベース"),
+            "View_Database": ("数据库", "Database", "データベース"),
+            "Menu_RecentDB": ("最近素材库", "Recent Libraries", "最近使用したライブラリ"),
+            "File_OpenDB": ("打开素材库...", "Open Library...", "ライブラリを開く..."),
+            "Main_LoadAssetLibrary": ("载入素材库", "Load library", "ライブラリを読み込む"),
+            "SetUX_LibraryScanning": ("素材库与扫描", "Library & scanning", "ライブラリとスキャン"),
+            "SetUX_SearchThesaurus": ("搜索与同义词库", "Search & thesaurus", "検索と同義語辞書"),
+            "SetUX_EditThesaurus": ("编辑同义词库…", "Edit thesaurus…", "同義語辞書を編集…"),
+        }
+        for key, labels in expected.items():
+            for language, label in zip(("zh", "en", "ja"), labels):
+                with self.subTest(key=key, language=language):
+                    self.assertEqual(entries[key][language], label)
+
     def test_workflow_nodes_and_help_follow_ui_language(self) -> None:
         entries = {
             entry["id"]: entry

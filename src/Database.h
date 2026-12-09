@@ -439,6 +439,14 @@ struct SearchFilter {
     int sortColumn = 0;      // 对应 SortColumn 枚举
     bool sortAscending = true;
 
+    // Keyset paging cursor: when `useAfterCursor` is set, "load more" continues
+    // after (afterFileName, afterId) instead of paying LIMIT ... OFFSET N, which
+    // has to walk and re-read every skipped row. Only the natural name ordering
+    // uses it; every other shape keeps the offset path.
+    bool useAfterCursor = false;
+    std::string afterFileName;   // file_name of the last row already on screen
+    int64_t afterId = 0;         // id of that row, as the tie-breaker
+
     // F-033: smart collection preset filters
     bool unplayedOnly = false;       // play_count = 0
     bool playedOnlyAny = false;      // last_played > 0 (has been played at least once)

@@ -8,8 +8,29 @@
 #include "DiagnosticsLogger.h"
 #include "SameFolderScanRuntime.h"
 
+#ifdef __APPLE__
+#include "sqlite3.h"
+#include <cerrno>
+#include <filesystem>
+#include <unistd.h>
+#endif
+
 namespace aura::database_switch {
 namespace {
+
+#ifdef __APPLE__
+bool IsWriteProtected(const std::filesystem::path& path) {
+    return access(path.c_str(), W_OK) != 0 && (errno == EACCES || errno == EROFS);
+}
+
+bool RequiresReadOnlyOpen(const std::string& pathUtf8) {
+    const auto path = std::filesystem::u8path(pathUtf8);
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) return false;
+    return IsWriteProtected(path) ||
+        IsWriteProtected(path.has_parent_path() ? path.parent_path() : ".");
+}
+#endif
 
 class ConcreteBlockingDatabaseSwitchEnvironment final
     : public BlockingDatabaseSwitchEnvironment {
@@ -41,6 +62,11 @@ public:
     void CloseDatabase() override { database_.close(); }
 
     bool OpenDatabase(const std::string& pathUtf8) override {
+#ifdef __APPLE__
+        if (!request_.createNew && RequiresReadOnlyOpen(pathUtf8)) {
+            return database_.openReadOnly(pathUtf8);
+        }
+#endif
         if (request_.createNew &&
             !replacement_.Prepare(pathUtf8, request_.overwriteExisting)) {
             createError_ = replacement_.Error();
@@ -75,6 +101,9 @@ public:
     }
 
     int EnqueueStartupReconciliation() override {
+#ifdef __APPLE__
+        if (sqlite3_db_readonly(database_.db(), "main") == 1) return 0;
+#endif
         return database_.enqueueStartupReconciliation();
     }
 
