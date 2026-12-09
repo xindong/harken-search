@@ -27,9 +27,10 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
 
     def test_database_and_cover_workers_stop_before_app_state_is_destroyed(self):
         host = HOST.read_text(encoding="utf-8")
-        shutdown = host.split("- (void)applicationWillTerminate:", 1)[1]
+        shutdown = host.split("- (void)applicationWillTerminate:", 1)[1].split("\n}", 1)[0]
         self.assertRegex(
             re.sub(r"\s+", " ", shutdown),
+            r"\[self\.renderTimer invalidate\]; self\.renderTimer = nil; .*"
             r"WaitForDatabaseSwitchThread\(\); "
             r"aura::GlobalBackfillWorkerPool\(\)\.stop\(\); "
             r"_appState->database\.stopFileSystemWatcher\(\); "

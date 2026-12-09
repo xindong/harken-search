@@ -207,23 +207,28 @@ void TestMp3RereadDistinguishesEmptyFromUnavailableTags() {
 }
 
 void TestVorbisRereadPublishesCustomTags() {
-    auto flac = Item();
-    flac.filePath = "C:/sounds/tagged.flac";
-    FakeOperationPort flacPort;
-    flacPort.metadata.id3TextTags.emplace();
-    (*flacPort.metadata.id3TextTags)["VENDOR LABEL"] = "Zephyr";
-    Check(RescanSelectedRecord(flac, flacPort) == SelectedRecordRescanItemResult::Updated &&
-              flacPort.update.rereadId3TextTags &&
-              flacPort.update.rereadId3TextTags->at("VENDOR LABEL") == "Zephyr",
-          "FLAC rescan saves reread custom tags");
+    for (const char* path : {"C:/sounds/tagged.flac", "C:/sounds/tagged.OGG"}) {
+        auto item = Item();
+        item.filePath = path;
+        FakeOperationPort changed;
+        changed.metadata.id3TextTags.emplace();
+        (*changed.metadata.id3TextTags)["VENDOR LABEL"] = "Zephyr";
+        Check(RescanSelectedRecord(item, changed) == SelectedRecordRescanItemResult::Updated &&
+                  changed.update.rereadId3TextTags == changed.metadata.id3TextTags,
+              "FLAC/OGG rescan publishes exactly the reread custom tags");
 
-    auto ogg = Item();
-    ogg.filePath = "C:/sounds/tagged.OGG";
-    FakeOperationPort oggPort;
-    oggPort.metadata.id3TextTags.emplace();
-    Check(RescanSelectedRecord(ogg, oggPort) == SelectedRecordRescanItemResult::Updated &&
-              oggPort.update.rereadId3TextTags && oggPort.update.rereadId3TextTags->empty(),
-          "OGG rescan drops custom tags that were removed from the file");
+        FakeOperationPort removed;
+        removed.metadata.id3TextTags.emplace();
+        Check(RescanSelectedRecord(item, removed) == SelectedRecordRescanItemResult::Updated &&
+                  removed.update.rereadId3TextTags && removed.update.rereadId3TextTags->empty(),
+              "FLAC/OGG rescan clears custom tags when none remain in the file");
+
+        FakeOperationPort unreadable;
+        unreadable.metadataResult = false;
+        Check(RescanSelectedRecord(item, unreadable) == SelectedRecordRescanItemResult::Updated &&
+                  !unreadable.update.rereadId3TextTags,
+              "FLAC/OGG rescan preserves custom tags when metadata could not be read");
+    }
 
     auto wav = Item();
     FakeOperationPort wavPort;
