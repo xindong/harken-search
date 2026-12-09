@@ -240,6 +240,24 @@ int testUcsSubcategoryDatabase() {
         Check(valuesMatch, "per-row facet values match the synchronous getter");
     }
 
+    // A library whose derived index is empty must still offer the unassigned facet.
+    {
+        const fs::path emptyDbPath = root / "library" / "unassigned_only.db";
+        Database emptyDb;
+        Check(emptyDb.open(emptyDbPath.u8string(), true), "opens an unassigned-only database");
+        Check(AddFile(emptyDb, (root / "library" / "unassigned.wav").u8string(), "", "", "", "VendorOnly"),
+              "adds a file without any subcategory");
+        std::vector<Database::UcsSubcategoryFacet> emptySummary;
+        std::string emptyError;
+        const bool emptyOk = Database::loadUcsSubcategoryFacetSummaryFromFile(
+            emptyDbPath.u8string(), 100, &emptySummary, &emptyError);
+        Check(emptyOk, "background summary loads for an empty derived index: " + emptyError);
+        Check(emptyOk && emptySummary.size() == 1 && emptySummary.front().unassigned &&
+              emptySummary.front().fileCount == 1,
+              "empty derived index still returns the unassigned facet");
+        emptyDb.close();
+    }
+
     AudioRecord rescan;
     rescan.filePath = bothPath;
     rescan.fileName = fs::u8path(bothPath).filename().u8string();

@@ -9316,6 +9316,7 @@ struct SidebarUcsSubcategoryUiState {
     std::vector<Database::UcsSubcategoryFacet> facets;
     bool loaded = false;
     bool loadFailed = false;
+    bool popupWasOpen = false;
     uint64_t pendingToken = 0;
     int highlightedIndex = -1;
 };
@@ -9324,15 +9325,17 @@ struct SidebarUcsSubcategoryUiState {
 // sidebar frame never waits for the aggregation query. Results are handed back under a mutex and
 // only accepted by the picker that requested them.
 namespace {
+struct UcsFacetAsyncResult {
+    uint64_t revision = 0;
+    bool ok = false;
+    std::vector<Database::UcsSubcategoryFacet> facets;
+};
+
 struct UcsFacetAsyncState {
     std::mutex mutex;
     bool running = false;
     uint64_t nextToken = 1;
-    bool hasResult = false;
-    uint64_t resultToken = 0;
-    uint64_t resultRevision = 0;
-    bool resultOk = false;
-    std::vector<Database::UcsSubcategoryFacet> resultFacets;
+    std::unordered_map<uint64_t, UcsFacetAsyncResult> results;
 };
 
 UcsFacetAsyncState& UcsFacetAsync() {
@@ -9354,11 +9357,11 @@ uint64_t StartUcsFacetLoad(const std::string& dbPath, uint64_t revision) {
         const bool ok = Database::loadUcsSubcategoryFacetSummaryFromFile(dbPath, 2000, &facets, &error);
         auto& async = UcsFacetAsync();
         std::lock_guard<std::mutex> lock(async.mutex);
-        async.hasResult = true;
-        async.resultToken = token;
-        async.resultRevision = revision;
-        async.resultOk = ok;
-        async.resultFacets = std::move(facets);
+        async.results[token] = {revision, ok, std::move(facets)};
+        for (auto it = async.results.begin(); it != async.results.end();) {
+            if (it->first + 8 < token) it = async.results.erase(it);
+            else ++it;
+        }
         async.running = false;
     }).detach();
     return token;
@@ -9370,12 +9373,12 @@ int PollUcsFacetLoad(uint64_t token, std::vector<Database::UcsSubcategoryFacet>*
     if (token == 0) return 0;
     auto& async = UcsFacetAsync();
     std::lock_guard<std::mutex> lock(async.mutex);
-    if (!async.hasResult || async.resultToken != token) return 0;
-    const bool ok = async.resultOk;
-    if (facets) *facets = std::move(async.resultFacets);
-    if (revision) *revision = async.resultRevision;
-    async.hasResult = false;
-    async.resultFacets.clear();
+    auto it = async.results.find(token);
+    if (it == async.results.end()) return 0;
+    const bool ok = it->second.ok;
+    if (facets) *facets = std::move(it->second.facets);
+    if (revision) *revision = it->second.revision;
+    async.results.erase(it);
     return ok ? 1 : -1;
 }
 } // namespace
@@ -9456,6 +9459,13 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
     }
 
     const bool ucsPopupOpen = ImGui::IsPopupOpen("##UcsSubcategoryPopup");
+    const bool ucsPopupOpened = ucsPopupOpen && !ui.popupWasOpen;
+    ui.popupWasOpen = ucsPopupOpen;
+    if (ucsPopupOpened && ui.loaded && ui.pendingToken == 0) {
+        // A scan commits through its own connection, so refresh once on every open instead of
+        // relying only on the primary connection's revision.
+        ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
+    }
     if (ucsPopupOpen && ui.loaded && ui.pendingToken == 0 &&
         (ui.loadFailed || ui.databaseRevision != revision)) {
         ui.pendingToken = StartUcsFacetLoad(dbPath, revision);

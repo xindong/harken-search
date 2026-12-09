@@ -7,8 +7,9 @@ Three modes share one entry point so the proof stays reproducible:
              derived index and record sha256/size/mtime of every database file.
   interrupt  start a real scan of synthetic WAVs, hard-kill the process mid-scan,
              reopen the same library and verify the index is rebuilt and consistent.
-  perf       measure sidebar facet latency cold (first query in a fresh process) and
-             hot (repeated queries in one process), then report p95.
+  perf       measure the synchronous facet getter's data-layer latency cold (fresh process)
+             and hot (one process), then report p95. The real sidebar first-screen path is
+             measured by the normal-build UI probe, not by this isolated getter probe.
 
 The script only touches files under --isolation-root and --output.
 """
@@ -248,6 +249,10 @@ def run_interrupt(args):
         while progress.get("added", 0) < args.kill_after_added and time.monotonic() < deadline:
             time.sleep(0.1)
             progress = driver.command({"cmd": "scan_status"})
+        if progress.get("added", 0) < args.kill_after_added:
+            raise RuntimeError("scan did not commit enough rows before the kill deadline; interruption not exercised")
+        if not progress.get("scanning"):
+            raise RuntimeError("scan was no longer running at the kill point; interruption not exercised")
         time.sleep(args.kill_after)
     finally:
         process.kill()
@@ -348,6 +353,7 @@ def run_perf(args):
 
     report = {
         "mode": "perf",
+        "path": "sync_getter_data_layer",
         "samples": args.samples,
         "cold_ms": cold,
         "hot_ms": hot,
@@ -359,7 +365,7 @@ def run_perf(args):
     }
     (output / "perf.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     assert report["cold_p95"] <= report["budget_ms"] and report["hot_p95"] <= report["budget_ms"], report
-    print(f"PASS: cold p95 {report['cold_p95']:.1f} ms, hot p95 {report['hot_p95']:.1f} ms "
+    print(f"PASS: sync getter cold p95 {report['cold_p95']:.1f} ms, hot p95 {report['hot_p95']:.1f} ms "
           f"over {args.samples} samples each (budget 1800 ms)")
 
 

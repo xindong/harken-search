@@ -18834,31 +18834,32 @@ SELECT normalized_value, file_count FROM selected;
     }
     sqlite3_finalize(statement);
     if (step != SQLITE_DONE) { out->clear(); return false; }
-    if (out->empty()) return true;
 
-    const std::string& lastValue = out->back().normalizedValue;
-    const char* sourcesSql = R"(
+    if (!out->empty()) {
+        const std::string& lastValue = out->back().normalizedValue;
+        const char* sourcesSql = R"(
 SELECT normalized_value, source, COUNT(*)
 FROM subcategory_index
 GROUP BY normalized_value, source
 ORDER BY normalized_value, source;
 )";
-    if (sqlite3_prepare_v2(db, sourcesSql, -1, &statement, nullptr) != SQLITE_OK) {
-        out->clear();
-        return false;
+        if (sqlite3_prepare_v2(db, sourcesSql, -1, &statement, nullptr) != SQLITE_OK) {
+            out->clear();
+            return false;
+        }
+        size_t facetIndex = 0;
+        while ((step = sqlite3_step(statement)) == SQLITE_ROW) {
+            const std::string normalized = safeGetText(statement, 0);
+            if (normalized > lastValue) break; // BINARY order matches the selected prefix.
+            while (facetIndex < out->size() && (*out)[facetIndex].normalizedValue < normalized) ++facetIndex;
+            if (facetIndex >= out->size()) break;
+            if ((*out)[facetIndex].normalizedValue == normalized)
+                (*out)[facetIndex].sources.push_back(safeGetText(statement, 1));
+        }
+        const bool sourcesOk = step == SQLITE_DONE || step == SQLITE_ROW;
+        sqlite3_finalize(statement);
+        if (!sourcesOk) { out->clear(); return false; }
     }
-    size_t facetIndex = 0;
-    while ((step = sqlite3_step(statement)) == SQLITE_ROW) {
-        const std::string normalized = safeGetText(statement, 0);
-        if (normalized > lastValue) break; // BINARY order matches the selected prefix.
-        while (facetIndex < out->size() && (*out)[facetIndex].normalizedValue < normalized) ++facetIndex;
-        if (facetIndex >= out->size()) break;
-        if ((*out)[facetIndex].normalizedValue == normalized)
-            (*out)[facetIndex].sources.push_back(safeGetText(statement, 1));
-    }
-    const bool sourcesOk = step == SQLITE_DONE || step == SQLITE_ROW;
-    sqlite3_finalize(statement);
-    if (!sourcesOk) { out->clear(); return false; }
 
     int64_t indexedFiles = 0;
     statement = nullptr;
