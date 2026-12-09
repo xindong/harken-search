@@ -934,6 +934,8 @@ elseif(APPLE)
     )
     target_compile_features(TestHarkenUserDataLayoutMac PRIVATE cxx_std_17)
     add_test(NAME HarkenUserDataLayoutMac COMMAND TestHarkenUserDataLayoutMac)
+    add_test(NAME HarkenUserDataStartupLayoutMac
+        COMMAND TestHarkenUserDataLayoutMac --startup-layout)
 
 endif()
 
