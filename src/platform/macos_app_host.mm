@@ -208,20 +208,60 @@ static void ProbeTheme(const AppState& state) {
     NSArray<NSURL*>* urls = [[sender draggingPasteboard] readObjectsForClasses:@[[NSURL class]]
         options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
     if (urls.count == 0) return NO;
-    if (g_appState->isScanning.load()) {
+    AppState& state = *g_appState;
+    if (state.isScanning.load()) {
         [self showFinderDropNotice:L(ScanUi_FinderDropBusy)];
         return NO;
     }
+    if (state.dbSwitchInProgress || !state.database.isOpen()) return NO;
+
+    std::vector<std::string> folders;
+    std::vector<std::string> audioFiles;
     for (NSURL* url in urls) {
+        const char* path = url.path.UTF8String;
+        if (!path || !*path) continue;
         NSNumber* isDirectory = nil;
         if ([url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil] && isDirectory.boolValue) {
-            return NO;
+            folders.emplace_back(path);
+            continue;
         }
         const char* extension = url.pathExtension.UTF8String;
-        if (extension && *extension && FileBrowser::isAudioFile(std::string(".") + extension)) return NO;
+        if (extension && *extension && FileBrowser::isAudioFile(std::string(".") + extension)) {
+            audioFiles.emplace_back(path);
+        }
     }
-    [self showFinderDropNotice:L(ScanUi_FinderDropUnsupported)];
-    return NO;
+    if (folders.empty() && audioFiles.empty()) {
+        [self showFinderDropNotice:L(ScanUi_FinderDropUnsupported)];
+        return NO;
+    }
+    if (!folders.empty()) {
+        state.pendingScanIsDirectDriveRootDrop = false;
+        state.pendingScanFolders = std::move(folders);
+        state.scanDialogAutoStart = false;
+        state.showScanDialog = true;
+    }
+    if (!audioFiles.empty()) {
+        state.scanDropImportedCount = 0;
+        state.scanDropExistingCount = 0;
+        state.scanDropFailedCount = 0;
+        for (const auto& path : audioFiles) {
+            if (state.database.fileExists(path)) {
+                ++state.scanDropExistingCount;
+                continue;
+            }
+            AudioRecord record;
+            if (Database::readAudioRecordMetadataSnapshot(path, record) && state.database.addFile(record)) {
+                ++state.scanDropImportedCount;
+            } else {
+                ++state.scanDropFailedCount;
+            }
+        }
+        state.lastDropFirstPath = audioFiles.front();
+        state.lastDropTick = Platform::MonotonicMilliseconds();
+        state.showScanDropNotice = true;
+        if (state.scanDropImportedCount > 0) state.needsDatabaseRefresh = true;
+    }
+    return YES;
 }
 
 @end
@@ -575,6 +615,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         if (state.dbSwitchSettleFramesRemaining > 0) {
             --state.dbSwitchSettleFramesRemaining;
         }
+        (void)PumpOneAsyncSearchResult(state);
         RenderUI(state);
         FlushSettingsDirty(state);
     }
