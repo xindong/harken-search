@@ -114,6 +114,18 @@ def test_macos_settings_cleanup_reuses_the_confirm_dialog_and_scan_cancellation(
     assert "cleanupMissingFiles(" not in entry
 
 
+def test_macos_cleanup_and_cover_rebuild_cannot_start_over_each_other():
+    text = read("main.cpp")
+    cleanup_start = text.split("static bool StartGlobalMissingRecordsCleanup", 1)[1]
+    cleanup_guard = cleanup_start.split("state.audioEngine.stop()", 1)[0]
+    assert "(fromMaintenance && state.coverRebuildActive)" in cleanup_guard
+    cover_start = text.split("void StartCoverRebuild(AppState& state) {", 1)[1]
+    assert "IsMissingRecordsCleanupActive(state)" in cover_start.split("state.coverRebuildTotal", 1)[0]
+    page = read("SettingsMaintenanceTools.inl").split("heading(L(Set_GroupCoverIndex))", 1)[1]
+    before_cover_action = page.split("ActionButton(L(Set_RebuildCoverIndex)", 1)[0]
+    assert "IsMissingRecordsCleanupActive(state)" in before_cover_action
+
+
 def test_mac_cleanup_requeries_once_after_committed_removals():
     text = read("main.cpp")
     start = text.index("static bool StartGlobalMissingRecordsCleanup")

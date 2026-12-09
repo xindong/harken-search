@@ -12385,9 +12385,15 @@ bool BeginSwitchDatabase(AppState& state, const std::string& newDbPathUtf8) {
     return SwitchDatabase(state, newDbPathUtf8);
 }
 
+#ifdef __APPLE__
+static bool IsMissingRecordsCleanupActive(const AppState& state) {
+    return state.isScanning.load() && state.scanPhase.load() == AppState::ScanPhase::RemoveMissing;
+}
+#endif
+
 static bool StartGlobalMissingRecordsCleanup(AppState& state, bool fromMaintenance = false) {
     if (state.dbSwitchInProgress || !state.database.isOpen() || state.isScanning.load() ||
-        state.database.getFileCount() <= 0) return false;
+        (fromMaintenance && state.coverRebuildActive) || state.database.getFileCount() <= 0) return false;
     state.audioEngine.stop();
     state.scanPhase.store(AppState::ScanPhase::RemoveMissing);
     state.isScanning = true;
@@ -12488,7 +12494,8 @@ static void RenderCleanMissingConfirmDialog(AppState& state, bool fromMaintenanc
                 ImGui::TextUnformatted(L(Misc_CleanGlobalMissingCounting));
             }
             ImGui::Spacing();
-            ImGui::BeginDisabled(candidateCount < 0 || state.dbSwitchInProgress || state.isScanning.load());
+            ImGui::BeginDisabled(candidateCount < 0 || state.dbSwitchInProgress || state.isScanning.load() ||
+                                 (fromMaintenance && state.coverRebuildActive));
             if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
                 ImGui::CloseCurrentPopup();
                 StopCleanMissingCountProbe(state);
@@ -13096,6 +13103,9 @@ static const int COVER_REBUILD_PER_FRAME = 2000;   // 每帧处理 2000 条（�
 
 void StartCoverRebuild(AppState& state) {
     if (state.coverRebuildActive) return;
+#ifdef __APPLE__
+    if (IsMissingRecordsCleanupActive(state)) return;
+#endif
 
     // 只获取总数，不加载数据
     state.coverRebuildTotal = state.database.getFileCount();

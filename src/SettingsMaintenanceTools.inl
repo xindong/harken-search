@@ -241,8 +241,7 @@
 #ifdef __APPLE__
                     heading(L(Set_GroupInvalidRecords));
                     su::Observe("maint-group-invalid");
-                    const bool cleaning = state.isScanning.load() &&
-                        state.scanPhase.load() == AppState::ScanPhase::RemoveMissing;
+                    const bool cleaning = IsMissingRecordsCleanupActive(state);
                     const bool canClean = state.database.isOpen() && !state.dbSwitchInProgress &&
                         !state.isScanning.load() && !state.scanCompletionPending.load() &&
                         !state.coverRebuildActive;
@@ -271,7 +270,11 @@
 
                     heading(L(Set_GroupCoverIndex));
                     su::Observe("maint-group-cover");
-                    ImGui::BeginDisabled(state.coverRebuildActive);
+                    bool canRebuildCover = !state.coverRebuildActive;
+#ifdef __APPLE__
+                    canRebuildCover = canRebuildCover && !IsMissingRecordsCleanupActive(state);
+#endif
+                    ImGui::BeginDisabled(!canRebuildCover);
                     if (aura::ui::ActionButton(L(Set_RebuildCoverIndex), ImVec2(actionW, actionH))) {
                         state.audioEngine.stop();
                         ForceCoverWallReload(state);
