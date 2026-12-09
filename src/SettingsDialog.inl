@@ -90,6 +90,8 @@
         }
         const auto previousDay=schedule::Palette(schedule::Period::Day);
         const auto previousNight=schedule::Palette(schedule::Period::Night);
+        const auto previousDayName=schedule::ImportedThemeName(schedule::Period::Day);
+        const auto previousNightName=schedule::ImportedThemeName(schedule::Period::Night);
         bool dayWritten=false,nightWritten=false;
         std::string paletteError;
         bool saved=true;
@@ -98,7 +100,7 @@
             if (nextIndex==oldIndex && nextImported==oldImported) return true;
             ThemeColorScheme scheme;
             if (!su::ResolveSchedulePalette(nextIndex,nextImported,scheme)) return false;
-            written=schedule::SavePalette(period,scheme,paletteError);
+            written=schedule::SavePalette(period,scheme,paletteError,nextImported);
             return written;
         };
         saved=savePaletteIfChanged(schedule::Period::Day,nextRuntime.day,oldRuntime.day,
@@ -147,8 +149,8 @@
             state.pendingReverseRestore=oldPendingReverseRestore;
             std::string rollbackError;
             bool restored=true;
-            if (dayWritten) restored &= schedule::SavePalette(schedule::Period::Day,previousDay,rollbackError);
-            if (nightWritten) restored &= schedule::SavePalette(schedule::Period::Night,previousNight,rollbackError);
+            if (dayWritten) restored &= schedule::SavePalette(schedule::Period::Day,previousDay,rollbackError,previousDayName);
+            if (nightWritten) restored &= schedule::SavePalette(schedule::Period::Night,previousNight,rollbackError,previousNightName);
             if (themePreferencesChanged) schedule::SetMode(state,schedule::Mode::Off);
             state.settings=oldSettings;
             if (themePreferencesChanged) {
