@@ -32,8 +32,15 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
             re.sub(r"\s+", " ", shutdown),
             r"\[self\.renderTimer invalidate\]; self\.renderTimer = nil; .*"
             r"WaitForDatabaseSwitchThread\(\); "
+            r"_appState->waveformWorker\.stop\(\); "
+            r"_appState->searchWorker\.stop\(\); "
+            r"_appState->requestCancelScanTask\(\); "
+            r"if \(_appState->scanThread\.joinable\(\)\) \{ "
+            r"_appState->scanThread\.join\(\); \} "
+            r"_appState->joinRetiredScanThreads\(\); "
             r"aura::GlobalBackfillWorkerPool\(\)\.stop\(\); "
-            r"_appState->database\.stopFileSystemWatcher\(\); "
+            r"_appState->database\.stopFileSystemWatcher\(\); \} "
+            r"\[\[self\.glView openGLContext\] makeCurrentContext\]; "
             r"CoverModule::ShutdownCoverWallPrecache\(\); .*_appState\.reset\(\);",
         )
 

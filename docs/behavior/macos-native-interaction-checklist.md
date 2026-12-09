@@ -21,7 +21,7 @@
 
 ## 4. 窗口位置持久化
 
-- **已实现**：`src/platform/shim_window_macos.mm` 的 `GetWindowPlacement` 和 `SetWindowPlacement` 读写当前 AppKit 窗口的位置和尺寸，也处理 zoom 或最小化。`src/main.cpp` 中的相关调用用于拖出期间暂存和恢复状态。
+- **已实现（函数层）**：`src/platform/shim_window_macos.mm` 的 `GetWindowPlacement` 和 `SetWindowPlacement` 读写当前 AppKit 窗口的位置和尺寸，也处理 zoom 或最小化。`src/main.cpp` 的 `StartFileDrag` 只在 `_WIN32` 分支调用这些接口暂存和恢复拖出期间的窗口状态。
 - **未实现**：AppKit 宿主启动时创建固定初始尺寸并调用 `center`。关闭与退出路径未保存并恢复原生主窗口的位置、尺寸及所在屏幕。
 - **真机复测**：将窗口移到外接屏并设成可辨别的非默认大小，用 `⌘Q` 退出，重开对照屏幕和窗口矩形。随后在退出后断开外接屏，重开时确认窗口落在内建屏可见区。补测主屏同尺寸重开和 zoom 退出后的普通窗口尺寸。
 
