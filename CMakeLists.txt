@@ -924,6 +924,20 @@ if(WIN32)
     target_link_libraries(TestHarkenLegacyDataMigrator PRIVATE shell32 ole32)
     add_test(NAME HarkenLegacyDataMigrator COMMAND TestHarkenLegacyDataMigrator)
 
+elseif(APPLE)
+    add_executable(TestHarkenUserDataLayoutMac EXCLUDE_FROM_ALL
+        tests/test_harken_user_data_layout_macos.cpp
+        src/platform/harken_user_data_layout_macos.cpp
+    )
+    target_include_directories(TestHarkenUserDataLayoutMac PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_features(TestHarkenUserDataLayoutMac PRIVATE cxx_std_17)
+    add_test(NAME HarkenUserDataLayoutMac COMMAND TestHarkenUserDataLayoutMac)
+
+endif()
+
+if(WIN32)
     add_executable(TestFloatingPanelClampPolicy EXCLUDE_FROM_ALL tests/test_floating_panel_clamp_policy.cpp)
     target_include_directories(TestFloatingPanelClampPolicy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_features(TestFloatingPanelClampPolicy PRIVATE cxx_std_17)
