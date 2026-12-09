@@ -114,10 +114,18 @@ inline bool ResolveSchedulePalette(int index, const std::string& importedName, T
     return false;
 }
 inline int PaletteIndex(theme_schedule::Period period) {
-    for (int i=0;i<5;++i) if (theme_schedule::PalettesEqual(theme_schedule::Palette(period),MakeBuiltinScheme(StockThemes[i]))) return i;
+    const auto& palette = theme_schedule::Palette(period);
+    const auto& savedName = theme_schedule::ImportedThemeName(period);
     const auto& imported = ImportedThemes();
+    // A named snapshot keeps its identity even when another theme has the same colors.
+    if (!savedName.empty()) {
+        for (int i=0;i<(int)imported.size();++i)
+            if (imported[i].name == savedName && theme_schedule::PalettesEqual(palette, imported[i].scheme)) return 5 + i;
+        return -1;
+    }
+    for (int i=0;i<5;++i) if (theme_schedule::PalettesEqual(palette,MakeBuiltinScheme(StockThemes[i]))) return i;
     for (int i=0;i<(int)imported.size();++i)
-        if (theme_schedule::PalettesEqual(theme_schedule::Palette(period), imported[i].scheme)) return 5 + i;
+        if (theme_schedule::PalettesEqual(palette, imported[i].scheme)) return 5 + i;
     return -1;
 }
 struct RuntimeValues {

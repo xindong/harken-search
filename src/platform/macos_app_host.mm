@@ -5,8 +5,7 @@
 // and each frame it calls the product UI that the Windows build calls:
 // RenderUI(AppState&) from src/main.cpp.
 //
-// It draws nothing of its own. Any interface change belongs in main.cpp, which
-// both platforms share.
+// Product UI belongs in main.cpp, which both platforms share.
 
 #ifdef __APPLE__
 
@@ -25,6 +24,8 @@
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
 #include "CoverModule.h"
+#include "FileBrowser.h"
+#include "Localization.h"
 #include "PlaybackHistoryStateAdapter.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
@@ -156,12 +157,76 @@ static void ProbeTheme(const AppState& state) {
 
 @end
 
+@interface HarkenAppWindow : NSWindow <NSDraggingDestination>
+@property (nonatomic, assign, readonly) BOOL finderDropHover;
+@end
+
+@interface HarkenAppWindow ()
+@property (nonatomic, assign, readwrite) BOOL finderDropHover;
+@end
+
+@implementation HarkenAppWindow
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return [self draggingUpdated:sender];
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = ([sender draggingSourceOperationMask] & NSDragOperationCopy) != 0 &&
+        [[sender draggingPasteboard] availableTypeFromArray:@[NSPasteboardTypeFileURL]] != nil;
+    return self.finderDropHover ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = NO;
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = NO;
+}
+
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    return [self draggingUpdated:sender] == NSDragOperationCopy;
+}
+
+- (void)showFinderDropNotice:(const char*)message {
+    if (self.attachedSheet) return;
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = [NSString stringWithUTF8String:message];
+    [alert addButtonWithTitle:[NSString stringWithUTF8String:L(Close)]];
+    [alert beginSheetModalForWindow:self completionHandler:nil];
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = NO;
+    if (!g_appState || ([sender draggingSourceOperationMask] & NSDragOperationCopy) == 0) return NO;
+    NSArray<NSURL*>* urls = [[sender draggingPasteboard] readObjectsForClasses:@[[NSURL class]]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    if (urls.count == 0) return NO;
+    if (g_appState->isScanning.load()) {
+        [self showFinderDropNotice:L(ScanUi_FinderDropBusy)];
+        return NO;
+    }
+    for (NSURL* url in urls) {
+        NSNumber* isDirectory = nil;
+        if ([url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil] && isDirectory.boolValue) {
+            return NO;
+        }
+        const char* extension = url.pathExtension.UTF8String;
+        if (extension && *extension && FileBrowser::isAudioFile(std::string(".") + extension)) return NO;
+    }
+    [self showFinderDropNotice:L(ScanUi_FinderDropUnsupported)];
+    return NO;
+}
+
+@end
+
 @interface HarkenAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate> {
     std::unique_ptr<AppState> _appState;
     aura::playback::PlayStatsGate _playStatsGate;
     std::uint64_t _playStatsLoadToken;
 }
-@property (nonatomic, strong) NSWindow* window;
+@property (nonatomic, strong) HarkenAppWindow* window;
 @property (nonatomic, strong) HarkenAppOpenGLView* glView;
 @property (nonatomic, strong) NSTimer* renderTimer;
 @property (nonatomic, assign) BOOL shouldClose;
@@ -173,7 +238,7 @@ static void ProbeTheme(const AppState& state) {
     const NSRect frame = NSMakeRect(0, 0, 1180, 760);
     const NSUInteger styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                  NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-    self.window = [[NSWindow alloc] initWithContentRect:frame
+    self.window = [[HarkenAppWindow alloc] initWithContentRect:frame
                                               styleMask:styleMask
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
@@ -190,6 +255,7 @@ static void ProbeTheme(const AppState& state) {
     [self.window center];
     [self.window setDelegate:self];
     [self.window setReleasedWhenClosed:NO];
+    [self.window registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     // The ImGui macOS backend updates the pointer position only from
     // mouse-moved events, and AppKit delivers those only when the window asks
     // for them. Without this the UI renders but every click lands nowhere
@@ -284,6 +350,7 @@ static void ProbeTheme(const AppState& state) {
                                                      selector:@selector(renderFrame)
                                                      userInfo:nil
                                                       repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.renderTimer forMode:NSEventTrackingRunLoopMode];
 }
 
 - (void)renderFrame {
@@ -308,6 +375,14 @@ static void ProbeTheme(const AppState& state) {
         PumpDatabaseSwitchIfPending(state);
         if (state.dbSwitchSettleFramesRemaining > 0) {
             --state.dbSwitchSettleFramesRemaining;
+        }
+
+        if (state.needsDatabaseRefresh.load() && !state.dbSwitchInProgress &&
+            !state.isScanning.load() && !ImGui::IsPopupOpen(L(Dlg_ScanFolder)) &&
+            state.needsDatabaseRefresh.exchange(false)) {
+            state.invalidateCoverWallAfterDatabaseContentChange();
+            state.viewMode = ViewMode::Database;
+            RefreshSearchResults(state, true);
         }
 
         const double watcherNow = ImGui::GetTime();
@@ -344,6 +419,16 @@ static void ProbeTheme(const AppState& state) {
 
         RenderUI(state);
         FlushSettingsDirty(state);
+    }
+
+    if (self.window.finderDropHover) {
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const float inset = 3.0f;
+        ImGui::GetForegroundDrawList()->AddRect(
+            ImVec2(viewport->Pos.x + inset, viewport->Pos.y + inset),
+            ImVec2(viewport->Pos.x + viewport->Size.x - inset,
+                   viewport->Pos.y + viewport->Size.y - inset),
+            ImGui::GetColorU32(ImGuiCol_DragDropTarget), 0.0f, 0, 3.0f);
     }
 
     ImGui::Render();
@@ -393,6 +478,11 @@ static void ProbeTheme(const AppState& state) {
     [[self.glView openGLContext] makeCurrentContext];
     if (_appState) {
         WaitForDatabaseSwitchThread();
+        _appState->requestCancelScanTask();
+        if (_appState->scanThread.joinable()) {
+            _appState->scanThread.join();
+        }
+        _appState->joinRetiredScanThreads();
         aura::GlobalBackfillWorkerPool().stop();
         _appState->database.stopFileSystemWatcher();
         CoverModule::ShutdownCoverWallPrecache();

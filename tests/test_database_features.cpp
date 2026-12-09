@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <fstream>
 #include <sstream>
 #include <chrono>
@@ -6110,6 +6111,196 @@ int testLegacyWaveformMigrationFillsPartialSidecarRow() {
     return failures;
 }
 
+static bool writeLegacyVorbisFixture(const fs::path& path) {
+    std::string payload;
+    const auto appendLe32 = [&payload](std::uint32_t value) {
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            payload.push_back(static_cast<char>((value >> shift) & 0xff));
+    };
+    const auto appendField = [&](const std::string& value) {
+        appendLe32(static_cast<std::uint32_t>(value.size()));
+        payload += value;
+    };
+    appendField("Harken test");
+    appendLe32(7);
+    for (const char* field : {"TITLE=Embedded title", "DESCRIPTION=Embedded description",
+                             "COMPOSER=FileComposer", "BPM=145", "INITIALKEY=Dorian",
+                             "DATE=2034", "QA VENDOR LABEL=LegacyValue"})
+        appendField(field);
+
+    std::string bytes;
+    if (path.extension() == ".flac") {
+        bytes = "fLaC";
+        bytes.append("\0\0\0\x22", 4);
+        bytes.append(34, '\0');
+        bytes.append("\x84\0", 2);
+        bytes.push_back(static_cast<char>(payload.size() >> 8));
+        bytes.push_back(static_cast<char>(payload.size() & 0xff));
+    } else {
+        payload.insert(0, "\x03" "vorbis", 7);
+        if (payload.size() >= 255) return false;
+        bytes = "OggS";
+        bytes.append(22, '\0');
+        bytes.push_back(1);
+        bytes.push_back(static_cast<char>(payload.size()));
+    }
+    std::ofstream output(path, std::ios::binary);
+    output << bytes << payload;
+    output.close();
+    return static_cast<bool>(output);
+}
+
+static int testLegacyVorbisRefresh() {
+    const auto root = makeTempRoot("legacy_vorbis_refresh_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto dbPath = (root / "legacy.db").u8string();
+    const auto flacPath = root / "legacy.flac";
+    const auto oggPath = root / "legacy.ogg";
+    const auto check = [](bool result, const char* message) {
+        std::cout << (result ? "PASS: " : "FAIL: ") << message << '\n';
+        return result;
+    };
+    Database db;
+    const auto scalar = [&db](const char* sql) {
+        const auto result = db.executeRawQuery(sql);
+        if (!result.success || result.rows.size() != 1 || result.rows.front().size() != 1)
+            return std::string{};
+        return result.rows.front().front();
+    };
+    const auto marker = [&]() {
+        return scalar("SELECT count(*) FROM app_meta "
+                      "WHERE key='legacy_vorbis_metadata_refresh' AND value='1'");
+    };
+    const auto updateCount = [&]() { return scalar("SELECT count(*) FROM refresh_audit"); };
+    const auto cursorCount = [&]() {
+        return scalar("SELECT count(*) FROM app_meta WHERE key='legacy_vorbis_metadata_refresh_cursor'");
+    };
+    if (!check(writeLegacyVorbisFixture(flacPath) && writeLegacyVorbisFixture(oggPath), "write FLAC and Ogg fixtures") ||
+        !check(db.open(dbPath, false), "create an isolated legacy library")) return 1;
+    for (const auto& path : {flacPath, oggPath}) {
+        AudioRecord row;
+        row.filePath = path.u8string();
+        row.fileName = path.filename().u8string();
+        row.extension = path.extension().u8string();
+        row.title = "Manual title";
+        row.description = "Manual description";
+        if (path == flacPath) row.meta["composer"] = "ManualComposer";
+        if (!check(db.addFile(row), "seed a legacy row")) return 1;
+        const auto seeded = db.getFileByPath(row.filePath);
+        if (!check(seeded.getMeta("bpm").empty() && seeded.getMeta("musical_key").empty() &&
+                   seeded.getMeta("track_year").empty() && seeded.id3TextTags.empty(),
+                   "seeded Vorbis columns are empty")) return 1;
+    }
+    if (!check(db.executeRawQuery("CREATE TABLE refresh_audit(row_id INTEGER NOT NULL)").success &&
+               db.executeRawQuery("CREATE TRIGGER audit_vorbis_refresh AFTER UPDATE OF "
+                   "composer,bpm,musical_key,track_year,id3_text_tags ON audio_files "
+                   "BEGIN INSERT INTO refresh_audit VALUES(new.id); END").success &&
+               marker() == "0" && updateCount() == "0", "refresh has not run")) return 1;
+    db.close();
+
+    if (!check(db.open(dbPath, true), "open legacy library on the primary connection")) return 1;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (marker() != "1" && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    db.stopCoverPhashBackfillWorker();
+    bool ok = check(marker() == "1" && cursorCount() == "0" && updateCount() == "2",
+                    "refresh updates each row once and records completion");
+    for (const auto& path : {flacPath, oggPath}) {
+        const auto row = db.getFileByPath(path.u8string());
+        const auto vendor = row.id3TextTags.find("QA VENDOR LABEL");
+        ok &= check(row.title == "Manual title" && row.description == "Manual description" &&
+                    row.getMeta("composer") == (path == flacPath ? "ManualComposer" : "FileComposer"),
+                    "preserve manual fields and fill only the empty composer");
+        ok &= check(row.getMeta("bpm") == "145.00" && row.getMeta("musical_key") == "Dorian" &&
+                    row.getMeta("track_year") == "2034" && vendor != row.id3TextTags.end() &&
+                    vendor->second == "LegacyValue", "fill the empty BPM, key, year and custom tag");
+    }
+    if (!ok || !check(db.executeRawQuery("UPDATE audio_files SET bpm='' WHERE file_name='legacy.ogg'").success &&
+                      db.executeRawQuery("DELETE FROM refresh_audit").success,
+                      "leave a qualifying empty BPM without removing the completion marker")) return 1;
+    db.close();
+
+    if (!check(db.open(dbPath, true), "reopen the completed library")) return 1;
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    db.stopCoverPhashBackfillWorker();
+    ok &= check(marker() == "1" && cursorCount() == "0" && updateCount() == "0" &&
+                db.getFileByPath(oggPath.u8string()).getMeta("bpm").empty(),
+                "reopening does not refresh or refill the qualifying row");
+    db.close();
+    if (ok) {
+        std::error_code error;
+        fs::remove_all(root, error);
+    }
+    return ok ? 0 : 1;
+int testMusicOnlyFlacScan() {
+    constexpr char streamInfo[] =
+        "fLaC\x00\x00\x00\x22\x12\x00\x12\x00\x00\x00\x0b\x00"
+        "\x00\x0b\x0a\xc4\x40\xf0\x00\x00\x24\x00\xf9\xde\xbe\x3f\x07\xbe"
+        "\x68\x53\x3b\xf0\x29\x5e\x3d\x2b\xa6\x8a";
+    constexpr char musicComments[] =
+        "\x04\x00\x00\x44\x06\x00\x00\x00" "Harken\x03\x00\x00\x00"
+        "\x15\x00\x00\x00" "COMPOSER=FixtureScore"
+        "\x07\x00\x00\x00" "BPM=137"
+        "\x0e\x00\x00\x00" "INITIALKEY=C#m";
+    constexpr char emptyComments[] =
+        "\x04\x00\x00\x0e\x06\x00\x00\x00" "Harken\x00\x00\x00\x00";
+    constexpr char paddingHeader[] = "\x81\x00\x00\x40";
+    constexpr char padding[64] = {};
+    constexpr char silenceFrames[] =
+        "\xff\xf8\x59\x08\x00\x3c\x00\x00\x00\x0c\x8e"
+        "\xff\xf8\x59\x08\x01\x3b\x00\x00\x00\x60\xf6";
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("harken_music_only_flac_" + std::to_string(stamp));
+    const auto samples = root / "samples";
+    fs::create_directories(samples);
+    const auto tagged = samples / "music-only.flac";
+    const auto untagged = samples / "untagged.flac";
+    const auto makeFixture = [&](const fs::path& path, std::string_view comments) {
+        std::ofstream out(path, std::ios::binary);
+        out.write(streamInfo, sizeof(streamInfo) - 1);
+        out.write(comments.data(), comments.size());
+        out.write(paddingHeader, sizeof(paddingHeader) - 1);
+        out.write(padding, sizeof(padding));
+        out.write(silenceFrames, sizeof(silenceFrames) - 1);
+        out.close();
+        return out.good();
+    };
+
+    bool passed = false;
+    {
+        Database db;
+        if (makeFixture(tagged, {musicComments, sizeof(musicComments) - 1}) &&
+            makeFixture(untagged, {emptyComments, sizeof(emptyComments) - 1}) &&
+            db.open((root / "test.db").u8string())) {
+            const auto scan = db.scanDirectoryEx(samples.u8string(), false, false, false,
+                                                 nullptr, nullptr, 1, false, false);
+            const auto music = db.getFileByPath(tagged.u8string());
+            const auto control = db.getFileByPath(untagged.u8string());
+            passed = scan.total == 2 && scan.added == 2 && scan.errors == 0 &&
+                music.id > 0 && control.id > 0 && music.getMeta("composer") == "FixtureScore" &&
+                music.bpm == 137.0f && music.musicalKey == "C#m" &&
+                control.getMeta("composer").empty() && control.bpm == 0.0f &&
+                control.musicalKey.empty();
+            std::cout << "MusicOnlyFlacScan: total=" << scan.total << " added=" << scan.added
+                      << " errors=" << scan.errors << " tagged_id=" << music.id
+                      << " composer=" << music.getMeta("composer") << " bpm=" << music.bpm
+                      << " key=" << music.musicalKey << " control_id=" << control.id
+                      << " control_composer=" << control.getMeta("composer")
+                      << " control_bpm=" << control.bpm << " control_key=" << control.musicalKey << '\n';
+            for (const auto& message : scan.errorMessages)
+                std::cerr << "MusicOnlyFlacScan: " << message << '\n';
+        } else {
+            std::cerr << "MusicOnlyFlacScan: fixture setup failed: " << db.getLastError() << '\n';
+        }
+    }
+    std::error_code cleanupError;
+    fs::remove_all(root, cleanupError);
+    if (cleanupError)
+        std::cerr << "MusicOnlyFlacScan: fixture cleanup failed: " << cleanupError.message() << '\n';
+    return passed && !cleanupError ? 0 : 1;
+}
+
 int testConcurrentFtsTriggerRefresh();
 int testUcsSubcategoryDatabase();
 
@@ -6118,10 +6309,14 @@ int main(int argc, char* argv[]) {
         return testLegacyMp3SearchMigration();
     if (argc == 2 && std::string(argv[1]) == "--ucs-subcategory")
         return testUcsSubcategoryDatabase();
+    if (argc == 2 && std::string(argv[1]) == "--music-only-flac-scan")
+        return testMusicOnlyFlacScan();
     if (argc == 2 && std::string(argv[1]) == "--watcher-search-count")
         return testSearchWorkerRecountsAfterWatcherRevision() == 0 ? 0 : 1;
     if (argc == 2 && std::string(argv[1]) == "--fts-trigger-concurrency")
         return testConcurrentFtsTriggerRefresh();
+    if (argc == 2 && std::string(argv[1]) == "--legacy-vorbis-refresh")
+        return testLegacyVorbisRefresh();
     if (readTestEnvironment("HARKEN_DESCRIPTION_DISPLAY_ONLY") == "1")
         return testLegacyDescriptionDisplay();
     if (readTestEnvironment("HARKEN_FAVORITES_MIGRATION_ONLY"))

@@ -5706,6 +5706,9 @@ bool Database::fileExists(const std::string& filePath) {
 
 int Database::cleanupMissingFiles(ScanProgressCallback callback, std::atomic<bool>* cancelFlag) {
     if (!m_db) return 0;
+    const auto cancelled = [cancelFlag]() {
+        return cancelFlag && cancelFlag->load(std::memory_order_acquire);
+    };
 
     const int total = (int)getFileCount();
     if (total <= 0) return 0;
@@ -5722,7 +5725,7 @@ int Database::cleanupMissingFiles(ScanProgressCallback callback, std::atomic<boo
     const int reportInterval = 500;
 
     while (sqlite3_step(stmt) == SQLITE_ROW) {
-        if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
+        if (cancelled())
             break;
         int64_t id = sqlite3_column_int64(stmt, 0);
         const char* pathText = (const char*)sqlite3_column_text(stmt, 1);
@@ -5743,25 +5746,34 @@ int Database::cleanupMissingFiles(ScanProgressCallback callback, std::atomic<boo
     }
     sqlite3_finalize(stmt);
 
-    if (!idsToDelete.empty()) {
-        beginTransaction();
-        const char* deleteSql = "DELETE FROM audio_files WHERE id = ?";
-        sqlite3_stmt* deleteStmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, deleteSql, -1, &deleteStmt, nullptr) == SQLITE_OK) {
-            for (int64_t id : idsToDelete) {
-                sqlite3_reset(deleteStmt);
-                sqlite3_bind_int64(deleteStmt, 1, id);
-                sqlite3_step(deleteStmt);
-            }
-            sqlite3_finalize(deleteStmt);
+    if (idsToDelete.empty() || cancelled() || !beginTransaction()) return 0;
+
+    const char* deleteSql = "DELETE FROM audio_files WHERE id = ?";
+    sqlite3_stmt* deleteStmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, deleteSql, -1, &deleteStmt, nullptr) != SQLITE_OK) {
+        rollbackTransaction();
+        return 0;
+    }
+    int removed = 0;
+    for (const auto id : idsToDelete) {
+        if (cancelled()) break;
+        sqlite3_reset(deleteStmt);
+        if (sqlite3_bind_int64(deleteStmt, 1, id) != SQLITE_OK ||
+            sqlite3_step(deleteStmt) != SQLITE_DONE) {
+            break;
         }
-        commitTransaction();
-        pruneOrphanCoverCaches();
-        invalidateFacetQueryCache();
-        compactCachePackageBestEffort("cleanup_missing_files");
+        ++removed;
+    }
+    sqlite3_finalize(deleteStmt);
+    if (cancelled() || static_cast<size_t>(removed) != idsToDelete.size() || !commitTransaction()) {
+        rollbackTransaction();
+        return 0;
     }
 
-    return (int)idsToDelete.size();
+    pruneOrphanCoverCaches();
+    invalidateFacetQueryCache();
+    compactCachePackageBestEffort("cleanup_missing_files");
+    return removed;
 }
 
 int Database::removeMissingFilesDatabaseWide(ScanProgressCallback callback, std::atomic<bool>* cancelFlag) {
@@ -7068,6 +7080,10 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
                                   " || ' ' || " + HarkenJsonText("af.harken_meta", "function") +
                                   ") LIKE ? ESCAPE '\\'";
                 bq.bindValues.push_back(pattern);
+                for (const char* field : kOptionalMetadataSearchColumns) {
+                    bq.whereClause += " OR IFNULL(" + col(field) + ",'') LIKE ? ESCAPE '\\'";
+                    bq.bindValues.push_back(pattern);
+                }
             }
             // Pinyin/initial/compact aliases remain explainable only when they
             // can be regenerated from the visible search fields.  Do not use
@@ -16208,7 +16224,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
     if (cancelFlag && cancelFlag->load()) {
         return markCancelledAndReturn();
     }
-    const bool networkRoot = Platform::FileSystem::IsNetworkPath(dirPath);
+    const bool networkRoot = Platform::FileSystem::IsNetworkScanPath(dirPath);
     auto probeRoot = [&](const std::string& pathUtf8) {
         if (!networkRoot) {
             return Platform::FileSystem::ProbePath(pathUtf8);
@@ -16217,7 +16233,15 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         auto status = std::make_shared<std::atomic<int>>(
             static_cast<int>(Platform::FileSystem::PathStatus::Unreachable));
         std::thread([pathUtf8, done, status]() {
-            const auto probed = Platform::FileSystem::ProbePath(pathUtf8);
+            auto probed = Platform::FileSystem::ProbePath(pathUtf8);
+#ifdef __APPLE__
+            if (probed == Platform::FileSystem::PathStatus::Present) {
+                Platform::FileSystem::DirectoryIterator directory;
+                if (!directory.Open(pathUtf8, false, false)) {
+                    probed = Platform::FileSystem::PathStatus::Unreachable;
+                }
+            }
+#endif
             status->store(static_cast<int>(probed), std::memory_order_release);
             done->store(true, std::memory_order_release);
         }).detach();
@@ -17932,8 +17956,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 }
                if (readStatus == Platform::FileSystem::DirectoryReadStatus::Error) {
                     const std::string currentDirUtf8 = pathForScanError(currentDir);
-                    const bool networkDir = Platform::FileSystem::IsNetworkPath(currentDirUtf8) ||
-                                            Platform::FileSystem::IsNetworkPath(dirPath);
+                    const bool networkDir = networkRoot || Platform::FileSystem::IsNetworkScanPath(currentDirUtf8);
                     ++consecutiveEntryErrors;
                     stats.addError("Cannot read directory entry in " + currentDirUtf8 + ": " + entryError);
                     m_lastError = entryError;
@@ -21460,10 +21483,10 @@ Database::CoverWallPage Database::getGlobalCoverWallEntriesPage(const std::strin
         int64_t cursorId = 0;
         std::string cursorName;
         std::string cursorPath;
-        if (!afterCursor.empty()) {
-            if (afterCursor.rfind("fl2:", 0) != 0) return page;
+        if (!fallbackCursor.empty()) {
+            if (fallbackCursor.rfind("fl2:", 0) != 0) return page;
             char* end = nullptr;
-            cursorId = std::strtoll(afterCursor.c_str() + 4, &end, 10);
+            cursorId = std::strtoll(fallbackCursor.c_str() + 4, &end, 10);
             if (cursorId <= 0 || !end || *end != '\0') return page;
             sqlite3_stmt* cursorStmt = nullptr;
             if (sqlite3_prepare_v2(m_db,

@@ -7,8 +7,20 @@ if (!editor.closePrompt && !editor.action.empty() && editor.action!="import-them
         editor.action.clear();editor.open=false;ImGui::CloseCurrentPopup();
     } else if (!ImGui::IsPopupOpen("###SettingsTool")) ImGui::OpenPopup("###SettingsTool");
 }
-ImGui::SetNextWindowSize(ImVec2(std::min(780.f,maxW-40),std::min(640.f,maxH-40)),ImGuiCond_Appearing);
-ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
+#ifdef __APPLE__
+if (editor.action == "maintenance") {
+    const float maintenanceWidth = std::clamp(viewport->WorkSize.x - 40.f, 1.f, 780.f);
+    const float maintenanceHeight = std::clamp(viewport->WorkSize.y - 40.f, 1.f, 640.f);
+    const ImVec2 maintenanceCenter(viewport->WorkPos.x + viewport->WorkSize.x * .5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * .5f);
+    ImGui::SetNextWindowSize(ImVec2(maintenanceWidth, maintenanceHeight), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(maintenanceCenter, ImGuiCond_Always, ImVec2(.5f, .5f));
+} else
+#endif
+{
+    ImGui::SetNextWindowSize(ImVec2(std::min(780.f,maxW-40),std::min(640.f,maxH-40)),ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
+}
 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(24,24));
 // One scroll surface only: the modal frame never scrolls, the body child does.
 if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {

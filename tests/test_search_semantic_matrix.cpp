@@ -135,6 +135,31 @@ int main() {
         expect(db.addFile(hiddenMeta),
                "fixture add plain_tail with hidden searchable metadata");
     }
+    {
+        AudioRecord composer = makeRec("E:\\Lib\\Music", "composer.flac", "", "");
+        composer.extension = ".flac";
+        composer.format = "FLAC";
+        composer.meta["composer"] = "青松回响";
+        expect(db.addFile(composer), "fixture add a FLAC row with a Chinese composer");
+
+        SearchFilter filter;
+        filter.keyword = composer.meta.at("composer");
+        const auto rows = db.searchFiles(filter, 20, 0);
+        expect(rows.size() == 1 && db.searchFilesCount(filter) == 1 &&
+                   hasMatchSource(rows, composer.fileName, SearchMatchSource::Metadata),
+               "matrix/vorbis: a contiguous Chinese composer appears in results and count");
+        const auto matchingFields = rows.empty()
+            ? std::vector<SearchMetadataFieldMatch>{}
+            : Database::findOptionalMetadataMatches(rows.front(), filter.keyword);
+        expect(matchingFields.size() == 1 && !matchingFields.front().custom &&
+                   matchingFields.front().field == "composer" &&
+                   matchingFields.front().value == filter.keyword,
+               "matrix/vorbis: the result identifies the original composer field and value");
+
+        filter.exactMode = true;
+        expect(db.searchFiles(filter, 20, 0).empty() && db.searchFilesCount(filter) == 0,
+               "matrix/vorbis: exact filename search excludes a composer-only match");
+    }
 
     {
         SearchFilter f;

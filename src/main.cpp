@@ -1418,8 +1418,13 @@ static void ProcessKeybindings(AppState& state) {
         return false;
     };
 
-    bool playPauseHandled = false;
-    if (!io.WantTextInput && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
+    auto ToggleShortcutPlayback = [&]() -> bool {
+#ifdef __APPLE__
+        if (state.audioEngine.hasPendingStopReset()) {
+            state.audioEngine.play();
+            return false;
+        }
+#endif
         const bool wasPlaying = state.audioEngine.isPlaying();
         if (wasPlaying) {
             state.audioEngine.pause();
@@ -1434,6 +1439,12 @@ static void ProcessKeybindings(AppState& state) {
                 state.audioEngine.play();
             }
         }
+        return wasPlaying;
+    };
+
+    bool playPauseHandled = false;
+    if (!io.WantTextInput && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
+        const bool wasPlaying = ToggleShortcutPlayback();
         UA_LOG(UACategory::Play, wasPlaying ? "Pause (Space)" : "Play (Space)");
         playPauseHandled = true;
     }
@@ -1555,19 +1566,7 @@ static void ProcessKeybindings(AppState& state) {
     if (allowUiShortcuts) {
         // Transport
         if (!playPauseHandled && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
-            if (state.audioEngine.isPlaying()) {
-                state.audioEngine.pause();
-            } else {
-                const float inPt = state.audioEngine.getInPoint();
-                const float outPt = state.audioEngine.getOutPoint();
-                const bool hasRegion = (inPt < outPt) && (inPt > 0.0f || outPt < 1.0f);
-                if (hasRegion) {
-                    state.audioEngine.playRegion(state.uiState.regionLoopEnabled,
-                        state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm);
-                } else {
-                    state.audioEngine.play();
-                }
-            }
+            ToggleShortcutPlayback();
         }
         if (IsShortcutPressedSnapshot(ShortcutAction::Stop, ks)) {
             state.audioEngine.stop();
@@ -12427,8 +12426,15 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
             state.scanRemovedCount = removed;
             state.scanPhase.store(AppState::ScanPhase::Idle);
             state.scanFinishedAtMs.store(AppState::nowSteadyMs(), std::memory_order_release);
+#ifdef __APPLE__
+            if (removed > 0) {
+                state.macMissingRecordsRefreshGeneration.store(scanGeneration, std::memory_order_release);
+            }
+#endif
             state.isScanning = false;
+#ifndef __APPLE__
             state.needsDatabaseRefresh = true;
+#endif
             if (!hadException)
                 if (removed > 0) state.setScanFileKeyStr(LStr::SCAN_CleanupDoneFmt, std::to_string(removed));
                 else state.setScanFileKey(LStr::SCAN_CleanupNone);
@@ -14661,6 +14667,15 @@ static aura::metadata::RuleEditColumn BatchRuleEditColumnOf(const AppState& stat
     }
 }
 
+static bool UsesKeywordRuleModes(const AppState& state) {
+#if defined(__APPLE__)
+    return BatchRuleEditColumnOf(state) == aura::metadata::RuleEditColumn::Keywords;
+#else
+    (void)state;
+    return false;
+#endif
+}
+
 static std::vector<aura::metadata::RuleEditRecord> CollectRuleEditRecords(
     const std::vector<AudioRecord>& selectedRecords) {
     std::vector<aura::metadata::RuleEditRecord> records;
@@ -14850,11 +14865,22 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     using Mode = aura::metadata::RuleEditMode;
     const char* modes[] = {L(RenMode_Replace), L(RenMode_AddPrefix), L(RenMode_AddSuffix),
                            L(Batch_RuleModeSetFixed), L(Batch_RuleModeAppendBefore),
-                           L(Batch_RuleModeAppendAfter)};
+                           L(Batch_RuleModeAppendAfter), L(Batch_RuleKeywordField)};
+    const bool keywordTarget = UsesKeywordRuleModes(state);
+    const int wholeFieldIndex = IM_ARRAYSIZE(modes) - 1;
+    if (keywordTarget) {
+        modes[0] = L(Batch_RuleKeywordTerm);
+    } else if (state.batchRuleEditModeIndex == wholeFieldIndex) {
+        state.batchRuleEditModeIndex = 0;
+    }
     ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::Combo("##RuleEditMode", &state.batchRuleEditModeIndex, modes, IM_ARRAYSIZE(modes));
+    ImGui::Combo("##RuleEditMode", &state.batchRuleEditModeIndex, modes,
+                 keywordTarget ? IM_ARRAYSIZE(modes) : wholeFieldIndex);
 
-    const auto mode = static_cast<Mode>(state.batchRuleEditModeIndex);
+    const int index = state.batchRuleEditModeIndex;
+    const auto mode = index == wholeFieldIndex ? Mode::ReplaceKeywordField
+        : keywordTarget && index == 0 ? Mode::ReplaceKeywordTerm : static_cast<Mode>(index);
+    const bool replace = mode == Mode::Replace || mode == Mode::ReplaceKeywordTerm || mode == Mode::ReplaceKeywordField;
     const char* hint = mode == Mode::Replace ? GetRenameModeDescription(AppState::RenameMode::TextReplace)
         : mode == Mode::AddPrefix ? GetRenameModeDescription(AppState::RenameMode::AddPrefix)
         : mode == Mode::AddSuffix ? GetRenameModeDescription(AppState::RenameMode::AddSuffix)
@@ -14862,7 +14888,7 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     DrawBatchEditRuleHint(hint);
 
     if (mode != Mode::SetFixed) {
-        const char* valueLabel = mode == Mode::Replace ? L(RenField_Search)
+        const char* valueLabel = replace ? L(RenField_Search)
             : mode == Mode::AddPrefix ? L(RenField_Prefix)
             : mode == Mode::AddSuffix ? L(RenField_Suffix)
             : L(Batch_RuleEditValue);
@@ -14870,8 +14896,8 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputText("##RuleEditSearch", state.batchRuleEditSearch, sizeof(state.batchRuleEditSearch));
     }
-    if (mode == Mode::Replace || mode == Mode::SetFixed) {
-        ImGui::TextUnformatted(mode == Mode::Replace ? L(RenField_ReplaceWith) : L(Batch_RuleEditFixedValue));
+    if (replace || mode == Mode::SetFixed) {
+        ImGui::TextUnformatted(replace ? L(RenField_ReplaceWith) : L(Batch_RuleEditFixedValue));
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputText("##RuleEditReplace", state.batchRuleEditReplace, sizeof(state.batchRuleEditReplace));
     }
@@ -14892,11 +14918,15 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     }
 }
 
-static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rule) {
+static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rule, bool keywordTarget) {
     using Mode = aura::metadata::RuleEditMode;
     switch (rule.mode) {
         case Mode::Replace:
-            return std::string(L(RenMode_Replace)) + ": '" + rule.value + "' -> '" + rule.replacement + "'";
+        case Mode::ReplaceKeywordTerm:
+        case Mode::ReplaceKeywordField:
+            return std::string(!keywordTarget ? L(RenMode_Replace)
+                : rule.mode == Mode::ReplaceKeywordField ? L(Batch_RuleKeywordField) : L(Batch_RuleKeywordTerm))
+                + ": '" + rule.value + "' -> '" + rule.replacement + "'";
         case Mode::AddPrefix:
             return std::string(L(RenMode_AddPrefix)) + ": '" + rule.value + "'";
         case Mode::AddSuffix:
@@ -15422,12 +15452,12 @@ static void DrawBatchEditPanel(AppState& state) {
     } else {
         DrawBatchMetadataRuleForm(state);
         if (DrawBatchEditQueue(state.batchRuleEditRules, state.batchRuleEditSelectedIndex,
-                [](aura::metadata::RuleEditRule& rule, bool& changed) {
+                [&state](aura::metadata::RuleEditRule& rule, bool& changed) {
                     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 0.0f));
                     changed = ImGui::Checkbox("##RuleEnabled", &rule.enabled) || changed;
                     ImGui::PopStyleVar();
                     ImGui::SameLine();
-                    return DescribeBatchEditRule(rule);
+                    return DescribeBatchEditRule(rule, UsesKeywordRuleModes(state));
                 })) {
             InvalidateBatchMetadataPreview(state);
         }
@@ -33299,6 +33329,16 @@ static std::string RenderUndoMenuLabel(LStr emptyLabel, LStr actionFormat, std::
 }
 
 void RenderUI(AppState& state) {
+#ifdef __APPLE__
+    if (!state.isScanning.load(std::memory_order_acquire)) {
+        const auto cleanupGeneration =
+            state.macMissingRecordsRefreshGeneration.exchange(0, std::memory_order_acq_rel);
+        if (cleanupGeneration != 0 && state.isScanTaskCurrent(cleanupGeneration) &&
+            !state.dbSwitchInProgress && state.database.isOpen()) {
+            RefreshSearchResults(state, true);
+        }
+    }
+#endif
     PumpExternalAiWriteBridge(state);
     // 批量改元数据是后台会话：每帧开头取一次结果，回填必须发生在界面线程。
     state.PumpMetadataBatch();
@@ -35340,8 +35380,6 @@ void RenderUI(AppState& state) {
                 " · " + (state.scanRecursive ? L(Main_IncludeSubfolders) : L(ScanUi_CurrentFolderOnly)) +
                 (state.scanWorkerThreads > 0 ? std::string(" · ") + L(ScanUi_CustomThreads) : "");
             ImGui::TextWrapped("%s", modeSummary.c_str());
-            const bool pendingHasNetwork = std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
-                [](const std::string& path) { return Platform::FileSystem::IsNetworkPath(path); });
             if (state.scanRemoveMissing) ImGui::TextWrapped("%s", L(ScanUi_RemoveReminder));
             if (state.scanBuildSimilarityIndexAfterScan) ImGui::TextDisabled("%s", L(ScanUi_SimilarEnabled));
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
@@ -35370,7 +35408,8 @@ void RenderUI(AppState& state) {
                 // share is touched and an unreachable or denied root cleans nothing.
                 ImGui::Checkbox(L(ScanUi_RemoveInvalid), &state.scanRemoveMissing);
                 ThemeInspector::RegisterLastItem("scan.option.removeMissing");
-                if (pendingHasNetwork) {
+                if (std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
+                                Platform::FileSystem::IsNetworkScanPath)) {
                     if (HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
                     ImGui::TextWrapped("%s", L(ScanUi_ReadonlyCleanMissingHint));
                 }
@@ -41084,9 +41123,25 @@ void RenderUI(AppState& state) {
                 // 非路径输入：不做搜索也不切模式，保持浏览器
             } else {
                 if (!rejectInvalidSlashSearch(textToSearch)) {
-                    state.lastAppliedSearchText = textToSearch;
-                    KeepPlaylistSearchScopeOrEnterDatabase(state);
-                    RefreshSearchResults(state, true);
+#if defined(__APPLE__)
+                    if (!forceCommit &&
+                        state.viewMode == ViewMode::Database &&
+                        !state.dbSwitchInProgress &&
+                        !state.randomSampleMode &&
+                        !state.loadingMore &&
+                        !g_loadAllBatchRuntime.active() &&
+                        !state.searchResults.empty() &&
+                        textToSearch == state.lastAppliedSearchText) {
+                        const int resultLimit = state.loadedCount > AppState::PAGE_SIZE
+                            ? state.loadedCount : AppState::PAGE_SIZE;
+                        RefreshSearchResultsWithRowLimit(state, false, resultLimit);
+                    } else
+#endif
+                    {
+                        state.lastAppliedSearchText = textToSearch;
+                        KeepPlaylistSearchScopeOrEnterDatabase(state);
+                        RefreshSearchResults(state, true);
+                    }
                 }
             }
             state.syncToTab();
@@ -44627,7 +44682,7 @@ void RenderUI(AppState& state) {
             state.qaRegions.resultsFeedbackEmptyVisible = false;
             state.qaRegions.resultsFeedbackSearchingVisible = false;
 #endif
-            if (state.viewMode == ViewMode::Browser || !state.database.isOpen() ||
+            if (state.viewMode == ViewMode::Browser ||
                 state.startupNeedsDatabaseSetup || state.dbSwitchAwaitingResults ||
                 bodyRect.GetWidth() < 80.0f || bodyRect.GetHeight() < 60.0f) {
                 return;
@@ -44640,6 +44695,23 @@ void RenderUI(AppState& state) {
                 ResultsFeedbackFontScope() { if (font) ImGui::PushFont(font); }
                 ~ResultsFeedbackFontScope() { if (font) ImGui::PopFont(); }
             } feedbackFontScope;
+
+#if defined(__APPLE__)
+            if (!state.database.isOpen()) {
+                const ImVec2 hintPosition(bodyRect.Min.x + workspacePx(18.0f),
+                                          bodyRect.Min.y + workspacePx(26.0f));
+                const float wrapWidth = bodyRect.Max.x - hintPosition.x - workspacePx(18.0f);
+                ImDrawList* hintDrawList = ImGui::GetWindowDrawList();
+                hintDrawList->PushClipRect(bodyRect.Min, bodyRect.Max, true);
+                hintDrawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), hintPosition,
+                    ImGui::GetColorU32(results.secondaryText),
+                    L(MacStartup_OpenLibraryHint), nullptr, wrapWidth);
+                hintDrawList->PopClipRect();
+                return;
+            }
+#else
+            if (!state.database.isOpen()) return;
+#endif
 
             const auto searchElapsed = std::max(0.0, std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - state.lastSearchStartedAt).count());
@@ -44682,6 +44754,19 @@ void RenderUI(AppState& state) {
             if (searching) {
                 char status[256] = {};
                 snprintf(status, sizeof(status), L(Results_SearchingFmt), searchElapsed);
+#if defined(__APPLE__)
+                const ImVec2 textPos(bodyPos.x + workspacePx(18.0f),
+                                     bodyPos.y + workspacePx(26.0f));
+                const float wrapWidth = bodyRect.Max.x - textPos.x - workspacePx(18.0f);
+                if (wrapWidth <= 0.0f) return;
+                const ImVec4 clipRect(bodyRect.Min.x, bodyRect.Min.y, bodyRect.Max.x, bodyRect.Max.y);
+                drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), textPos,
+                                  ImGui::GetColorU32(results.secondaryText),
+                                  status, nullptr, wrapWidth, &clipRect);
+#if ARIS_PREVIEW_ISOLATION
+                const ImVec2 textSize = ImGui::CalcTextSize(status, nullptr, false, wrapWidth);
+#endif
+#else
                 const ImVec2 textSize = ImGui::CalcTextSize(status);
                 const ImVec2 overlaySize((std::max)(120.0f, textSize.x + 24.0f),
                                          textSize.y + 12.0f);
@@ -44698,6 +44783,7 @@ void RenderUI(AppState& state) {
                     ImGui::GetColorU32(uiWithAlpha(results.outline, 0.72f)), 6.0f);
                 const ImVec2 textPos(overlayPos.x + 12.0f, overlayPos.y + 6.0f);
                 drawList->AddText(textPos, ImGui::GetColorU32(results.text), status);
+#endif
 #if ARIS_PREVIEW_ISOLATION
                 state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
                 state.qaRegions.resultsFeedbackSearchingVisible = true;

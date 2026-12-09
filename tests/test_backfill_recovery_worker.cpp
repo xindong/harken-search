@@ -1,6 +1,7 @@
 #include "BackfillQueue.h"
 #include "BackfillWorkerPool.h"
 #include "Database.h"
+#include "LibraryBackfillNotice.h"
 
 #include "sqlite3.h"
 
@@ -168,6 +169,10 @@ int testRebuildAndRefillRecoverDurablePendingRows() {
     check(snapshot.pendingTableRows == 3, "rebuild records durable pending row count", failures);
     check(snapshot.byKind[static_cast<int>(aura::BackfillJobKind::WaveformL1Overview)] == 2,
           "rebuild only enqueues the requested recovery window", failures);
+    const auto beforeRefillNotice = aura::ui::BuildBackfillNotice(snapshot);
+    check(beforeRefillNotice.visible && beforeRefillNotice.remaining == 3 &&
+              beforeRefillNotice.title == aura::ui::BackfillNoticeTitle::Waveforms,
+          "waveform notice includes durable work outside the runtime window", failures);
 
     aura::BackfillJob first{};
     aura::BackfillJob second{};
@@ -179,6 +184,8 @@ int testRebuildAndRefillRecoverDurablePendingRows() {
     snapshot = queue.snapshot();
     check(snapshot.byKind[static_cast<int>(aura::BackfillJobKind::WaveformL1Overview)] == 1,
           "refill advances cursor to the remaining durable row", failures);
+    check(aura::ui::BuildBackfillNotice(snapshot).remaining == beforeRefillNotice.remaining,
+          "refilling the runtime window does not increase the displayed remaining count", failures);
 
     constexpr int64_t foregroundSession = 9001;
     const AudioRecord foreground = db.getFileByPath((root / "c.wav").u8string());
@@ -1587,24 +1594,38 @@ int testInFlightByKindAndRelease() {
               running.inFlightByKind[static_cast<int>(BackfillJobKind::CoverResolveAndThumb)] == 1 &&
               running.inFlightByKind[static_cast<int>(BackfillJobKind::WaveformL1Overview)] == 1,
           "snapshot tracks in-flight jobs per kind", failures);
+    const auto runningNotice = ui::BuildBackfillNotice(running);
+    check(runningNotice.visible && runningNotice.remaining == 2 &&
+              runningNotice.title == ui::BackfillNoticeTitle::Assets,
+          "two executing asset kinds produce a mixed notice", failures);
     queue.releaseInFlight(waveform);
     auto released = queue.snapshot();
     check(released.inFlight == 1 &&
               released.inFlightByKind[static_cast<int>(BackfillJobKind::WaveformL1Overview)] == 0 &&
               released.byKind[static_cast<int>(BackfillJobKind::WaveformL1Overview)] == 1,
           "releaseInFlight returns a scan-drain job to the pending set", failures);
+    const auto releasedNotice = ui::BuildBackfillNotice(released);
+    check(releasedNotice.remaining == runningNotice.remaining &&
+              releasedNotice.title == runningNotice.title,
+          "returning a stopped waveform preserves the remaining count and mixed title", failures);
     check(queue.itemState(702, BackfillJobKind::WaveformL1Overview) == BackfillItemState::Pending,
           "released scan-drain job is claimable again", failures);
     BackfillJob retry{};
     check(queue.tryDequeueKind(BackfillJobKind::WaveformL1Overview, retry) && retry.fileId == 702,
           "released job keeps its identity", failures);
     queue.reportOutcome(retry, BackfillCompletionOutcome::Success);
+    const auto coverNotice = ui::BuildBackfillNotice(queue.snapshot());
+    check(coverNotice.remaining == 1 && coverNotice.title == ui::BackfillNoticeTitle::Covers,
+          "after waveform completion only the cover remains in the notice", failures);
     queue.reportOutcome(cover, BackfillCompletionOutcome::Success);
     auto done = queue.snapshot();
     check(done.inFlight == 0 &&
               done.inFlightByKind[static_cast<int>(BackfillJobKind::CoverResolveAndThumb)] == 0 &&
               done.inFlightByKind[static_cast<int>(BackfillJobKind::WaveformL1Overview)] == 0,
           "per-kind in-flight counters clear after completion", failures);
+    const auto drainedNotice = ui::BuildBackfillNotice(done);
+    check(!drainedNotice.visible && drainedNotice.remaining == 0,
+          "draining the recovered work hides the notice", failures);
     queue.shutdown();
     return failures;
 }

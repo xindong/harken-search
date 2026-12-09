@@ -37,7 +37,7 @@ void AppStateAuditionFrontendAdapter::captureSnapshot(
     const AuditionPitchMode mode = pitchMode();
 
     output.audioLoaded = loaded;
-    output.playing = isPlaying();
+    output.playing = isPlaying() && !hasPendingStopReset();
     output.footerPlaybackEnabled = loaded;
     output.volumeEnabled = true;
     output.pitchEnabled = true;
@@ -91,6 +91,14 @@ void AppStateAuditionFrontendAdapter::setLoopAndRearmRegion(bool enabled) {
 
 bool AppStateAuditionFrontendAdapter::isPlaying() const {
     return state_.audioEngine.isPlaying();
+}
+
+bool AppStateAuditionFrontendAdapter::hasPendingStopReset() const {
+#ifdef __APPLE__
+    return state_.audioEngine.hasPendingStopReset();
+#else
+    return false;
+#endif
 }
 
 bool AppStateAuditionFrontendAdapter::isLoaded() const {

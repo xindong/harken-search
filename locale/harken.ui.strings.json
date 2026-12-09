@@ -221,6 +221,8 @@
     {"id":"ScanUi_CleanupRemovedFmt","type":"ui","zh":"已清理 %d 条失效记录","en":"Removed %d missing records","ja":"無効な記録 %d 件を削除"},
     {"id":"ScanUi_CleanupStopped","type":"ui","zh":"清理已停止","en":"Cleanup stopped","ja":"整理を停止しました"},
     {"id":"ScanUi_BusyTitle","type":"ui","zh":"扫描进行中","en":"Scan in progress","ja":"スキャン中"},
+    {"id":"ScanUi_FinderDropBusy","type":"ui","zh":"正在扫描，稍后再试。","en":"A scan is in progress. Try again after it finishes.","ja":"スキャン中です。終了後にもう一度お試しください。"},
+    {"id":"ScanUi_FinderDropUnsupported","type":"ui","zh":"不支持的文件类型。","en":"Unsupported file type.","ja":"対応していないファイル形式です。"},
     {"id":"ScanUi_BusyFmt","type":"ui","zh":"%d 个文件夹未加入，扫描结束后再拖入。","en":"%d folders were not added. Drop them after this scan finishes.","ja":"%d フォルダーは追加されませんでした。スキャン終了後に再度ドロップしてください。"},
     {"id":"ScanUi_DroppedFmt","type":"ui","zh":"已加入 %d 个音效","en":"Added %d sounds","ja":"音声 %d 件を追加"},
     {"id":"ScanUi_AlreadyImportedFmt","type":"ui","zh":"已在库中 %d 个音效","en":"Already in library: %d sounds","ja":"登録済みの音声 %d 件"},
@@ -335,6 +337,13 @@
     {"id":"ScanUi_FolderCountFmt","type":"ui","zh":"%s 等 %d 个文件夹","en":"%s and %d folders in total","ja":"%s ほか、合計 %d フォルダー"},
     {"id":"ScanUi_Unsupported","type":"ui","zh":"格式不支持","en":"Unsupported format","ja":"未対応の形式"},
     {"id":"ScanUi_MappedDriveHelp","type":"ui","zh":"映射盘不可见？","en":"Mapped drive missing?","ja":"ネットワークドライブが見えませんか？"},
+    {
+      "id": "MacStartup_OpenLibraryHint",
+      "type": "ui",
+      "zh": "打开现有素材库以搜索素材",
+      "en": "Open an existing library to search for assets",
+      "ja": "既存のライブラリを開いて素材を検索"
+    },
     {
       "id": "NewDB_SetupPending",
       "type": "ui",
@@ -15586,6 +15595,8 @@
       "en": "Main area: drag to select | click to seek\nRight-click: set OUT\nMiddle-click to set IN if your mouse has one",
       "ja": "メイン領域: ドラッグで範囲選択 | クリックでシーク\n右クリック: OUT 設定\nマウスに中ボタンがある場合は中クリックで IN 設定"
     },
-    {"id":"Batch_EditScopeFmt","type":"ui","zh":"本次只修改「%s」列。","en":"This edit changes only the %s column.","ja":"今回変更するのは「%s」列のみです。"}
+    {"id":"Batch_EditScopeFmt","type":"ui","zh":"本次只修改「%s」列。","en":"This edit changes only the %s column.","ja":"今回変更するのは「%s」列のみです。"},
+    {"id":"Batch_RuleKeywordTerm","type":"ui","zh":"按词替换","en":"Replace keyword","ja":"キーワードを置換"},
+    {"id":"Batch_RuleKeywordField","type":"ui","zh":"按整串替换","en":"Replace entire field","ja":"フィールド全体を置換"}
   ]
 }

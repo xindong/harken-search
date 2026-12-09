@@ -29,7 +29,9 @@ void Invalidate();
 Period CurrentPeriod();
 const ThemeColorScheme& Palette(Period period);
 const std::string& LoadWarning(Period period);
-bool SavePalette(Period period, const ThemeColorScheme& scheme, std::string& error);
+const std::string& ImportedThemeName(Period period);
+bool SavePalette(Period period, const ThemeColorScheme& scheme, std::string& error,
+                 const std::string& importedTheme = {});
 // Returns whether the caller should draw its existing ordinary-theme controls.
 bool RenderSettings(AppState& state);
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION

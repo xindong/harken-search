@@ -517,6 +517,9 @@ target_include_directories(TestStage6PlaybackLoadSeekProbe PRIVATE
     ${IMGUI_DIR}
 )
 harken_link_database_behavior_test(TestStage6PlaybackLoadSeekProbe)
+if(APPLE)
+    target_sources(TestStage6PlaybackLoadSeekProbe PRIVATE tests/test_macos_audio_stop_reset.cpp)
+endif()
 target_compile_definitions(TestStage6PlaybackLoadSeekProbe PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
 )
@@ -977,6 +980,8 @@ if(MSVC)
 endif()
 add_test(NAME TestBackfillRecoveryWorker COMMAND TestBackfillRecoveryWorker)
 aura_set_test_labels(TestBackfillRecoveryWorker db)
+add_test(NAME TestAssetBackfillOverlay COMMAND TestBackfillRecoveryWorker --asset-progress)
+aura_set_test_labels(TestAssetBackfillOverlay db)
 
 # T1.3: head+tail+size XXH3 stream hash anti-collision ctest.
 # See docs/plans/2026-04-30-cover-folder-canonical-key-refactor.md (T1.3)
@@ -4675,6 +4680,12 @@ elseif(APPLE)
         tests/test_utils_credentials_stub.cpp
         src/platform/harken_user_data_layout_macos.cpp
     )
+else()
+    target_sources(TestBatchMetadataRuleEdit PRIVATE
+        tests/test_get_exe_dir_stub.cpp
+        tests/test_settings_encryption_layout_stub.cpp
+        tests/test_utils_credentials_stub.cpp
+    )
 endif()
 target_include_directories(TestBatchMetadataRuleEdit PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -6011,6 +6022,10 @@ add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy
 aura_set_test_labels(TestLegacyMp3SearchMigration db)
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
+add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)
+aura_set_test_labels(LegacyVorbisRefresh db)
+add_test(NAME MusicOnlyFlacScan COMMAND TestDatabaseFeatures --music-only-flac-scan)
+aura_set_test_labels(MusicOnlyFlacScan db)
 add_test(NAME TestLegacyDescriptionDisplay COMMAND TestDatabaseFeatures)
 set_tests_properties(TestLegacyDescriptionDisplay PROPERTIES
     ENVIRONMENT "HARKEN_DESCRIPTION_DISPLAY_ONLY=1")
