@@ -45,9 +45,9 @@ else if(id=="theme") {
     if(draft.themeScheduleMode!=schedule::Mode::Off)ImGui::TextDisabled("%s",L(SetUX_UsedWhenScheduleIsOff));
 }
 else if(id=="automatic") {bool value=draft.themeScheduleMode!=schedule::Mode::Off;if(ImGui::Checkbox("##value",&value))draft.themeScheduleMode=value?schedule::Mode::Automatic:schedule::Mode::Off;}
-else if(id=="day") {themedSelector(runtime.day,"day-editor");su::Observe("day-combo");}
+else if(id=="day") {themedSelector(runtime.day,runtime.dayImported,"day-editor");su::Observe("day-combo");}
 else if(id=="night") {
-    themedSelector(runtime.night);su::Observe("night-combo");
+    themedSelector(runtime.night,runtime.nightImported);su::Observe("night-combo");
     actionButton(L(ThemeSchedule_EditNight),"night-editor");
     su::Observe("night-editor");
 }
@@ -204,6 +204,7 @@ else if(id=="export")actionButton(L(Set_ExportSettings),"export");
 else if(id=="import")actionButton(L(Set_ImportSettings),"import");
 else if(id=="resetTheme") {if(aura::ui::ActionButton(L(Set_RestoreDefaultTheme))){draft.theme=AppTheme::Dark;draft.useCustomColors=false;draft.themeScheduleMode=schedule::Mode::Off;}}
 else if(id=="resetAll")actionButton(L(Set_ResetAllDefaults),"reset-all");
+else if(id=="diagnosticExport")drawDiagnosticExportButton();
 else if(id=="logging")ImGui::Checkbox("##value",&draft.diagnosticMode);
 else if(id=="overlay") {ImGui::BeginDisabled(!draft.diagnosticMode);ImGui::Checkbox("##value",&draft.showDiagnosticOverlay);ImGui::EndDisabled();}
 else if(id=="diagnosticTools")actionButton(L(SetUX_LogTools),"diagnostics");

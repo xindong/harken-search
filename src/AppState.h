@@ -49,6 +49,7 @@ typedef unsigned int GLuint;
 #include "AudioEngine.h"
 #include "BackfillQueue.h"
 #include "SpectrogramMath.h"
+#include "WaveformSpectralColor.h"
 #include "WaveformPresentationPolicy.h"
 #include "FolderTreePathModePolicy.h"
 #include "AIEngine.h"
@@ -2787,14 +2788,11 @@ struct AppState {
     double waveformTaskDoneAt = 0.0;
     bool coverTaskWasActive = false;
     double coverTaskDoneAt = 0.0;
-    bool backfillTaskWasActive = false;
-    double backfillTaskDoneAt = 0.0;
     bool updateTaskWasActive = false;
     double updateTaskDoneAt = 0.0;
     bool updateTaskDismissed = false;
     HarkenSearch::LibraryTaskPhase waveformTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
     HarkenSearch::LibraryTaskPhase coverTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
-    HarkenSearch::LibraryTaskPhase backfillTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
     bool exportTaskWasActive = false;
     double exportTaskDoneAt = 0.0;
     bool pauseBackfillResumeDone = false;
@@ -2972,7 +2970,8 @@ struct AppState {
     std::unordered_set<std::string> meterFollowupPending;
 
     // Waveform visualization options
-    WaveformColorMode waveformColorMode = WaveformColorMode::FrequencyColored;
+    WaveformColorMode waveformColorMode = WaveformColorMode::Classic;
+    WaveformSpectralColor::PaletteRange waveformPalette;
     bool showLoudnessMeter = true;
     bool showSpectrogram = true;
     bool showLoudnessOverlay = false;
@@ -3525,6 +3524,7 @@ struct AppState {
         // driver; -1 means "nothing pending".
         float listPendingScrollX = -1.0f;
         int waveDrawFrame=-1, waveDrawStyle=-1, spectrumDrawFrame=-1;
+        int waveOriginalWhileColorFrames = 0, waveColoredDrawFrame = -1;
         int menuBarFrame = -1, workspaceTopFrame = -1;
         struct MenuBarItemProbe { std::string label; float x0, y0, x1, y1; };
         std::vector<MenuBarItemProbe> menuBarItems;

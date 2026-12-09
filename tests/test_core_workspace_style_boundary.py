@@ -790,16 +790,12 @@ def test_top_menu_uses_the_system_font_scope():
     assert "s_menuPopupTextSizePx = m_textSizePx;" in popup_shell
 
 
-def test_appended_tools_menu_keeps_the_system_popup_font_scope():
+def test_shared_tools_menu_keeps_the_system_popup_font_scope():
     main = read(MAIN_CPP)
     shared_shell = between(main, "ThemeMenuPopupShellScope menuPopupShell(true, baseMenuFontPx);", "menuPopupShell.reset();")
-    assert "RenderToolsMenu(state);" in shared_shell
-    module = read(ROOT / "src" / "ModuleUI.cpp")
-    tools = between(module, "void RenderToolsMenu(AppState& state)", "// 1)")
-    assert tools.index("ImGui::BeginMenu(L(Menu_Tools))") < tools.index("ThemeMenuPopupStyleScope menuChromeTools;")
-    assert tools.index("ThemeMenuPopupStyleScope menuChromeTools;") < tools.index("ImGui::MenuItem(")
-    assert re.search(r"menuChromeTools\.reset\(\);\s*ImGui::EndMenu\(\);", tools)
-    assert re.search(r"\b(?:ReadingTextScope|MenuTextScope)\s+\w+", tools) is None
+    tools = between(shared_shell, "ImGui::BeginMenu(L(Menu_Tools))", "ImGui::BeginMenu(L(Menu_Settings))")
+    assert tools.index("ThemeMenuPopupStyleScope menuChromeTools(GetUIFontRegular());") < tools.index("RenderToolsMenuItems(state);")
+    assert re.search(r"RenderToolsMenuItems\(state\);\s*\}\s*menuChromeTools\.reset\(\);\s*ImGui::EndMenu\(\);", tools)
 
 
 def test_results_file_path_column_fills_trailing_width():
@@ -1198,9 +1194,10 @@ def test_loop_and_normalize_are_low_priority_footer_mode_buttons():
     assert "loopOn ? L(Loop_On) : L(Loop_Off)" in footer
     assert "L(Main_LoudnessNormFmtTip)" in footer
 
-    # The shared geometry reserves four mode slots: shuffle, listening, loop, normalize.
-    assert "footerMiniModeW * 3.0f + footerLoudnessBtnW" in footer
-    assert "footerMiniModeGap * 3.0f" in footer
+    # The shared geometry reserves three mode slots (shuffle, listening, loop) plus the
+    # spectral-color toggle paired with the Loudness label button.
+    assert "footerPairW = footerMiniModeW + footerMiniModeGap + footerLoudnessBtnW" in footer
+    assert "3.0f * (footerMiniModeW + footerMiniModeGap) + footerPairW" in footer
 
 
 def test_pitch_mode_toggle_reserves_its_full_bottom_tail():

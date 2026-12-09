@@ -563,6 +563,7 @@ set(APP_SOURCES
     src/CenterSenseDsp.cpp
     src/CenterSenseDataSource.cpp
     src/WaveformExtractor.cpp
+    src/WaveformSpectralAnalysis.cpp
     src/NativeFloatReader.cpp
     src/FileBrowser.cpp
     src/Database.cpp
@@ -1295,6 +1296,7 @@ add_executable(TestDiagnosticLogBundle EXCLUDE_FROM_ALL
     tests/test_diagnostic_log_bundle.cpp
     src/DiagnosticLogBundle.cpp
     src/DiagnosticsLogger.cpp
+    src/update/UpdateStateStore.cpp
     src/platform/diagnostic_log_bundle_file.cpp
     src/platform/filesystem_std.cpp
     ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
@@ -1314,14 +1316,14 @@ endif()
 add_test(NAME DiagnosticLogBundle COMMAND TestDiagnosticLogBundle)
 aura_set_test_labels(DiagnosticLogBundle core)
 
-list(APPEND APP_SOURCES src/DiagnosticFileLifecycle.cpp)
+list(APPEND APP_SOURCES src/DiagnosticFileLifecycle.cpp
+    src/DiagnosticLogBundle.cpp src/platform/diagnostic_log_bundle_file.cpp)
 # External AI authorization document: the settings page reads and writes it.
 list(APPEND APP_SOURCES src/ExternalAiAuthorization.cpp src/ExternalAiAuthorizationStore.cpp src/ExternalAiClientLink.cpp src/ExternalAiPlaylistBridge.cpp src/ExternalAiPlaylistService.cpp src/ExternalAiBridgeServer.cpp)
 if(NOT WIN32)
     list(APPEND APP_SOURCES src/platform/protected_config_file_posix.cpp)
 endif()
 if(AURA_BUILD_DIAGNOSTICS)
-    list(APPEND APP_SOURCES src/DiagnosticLogBundle.cpp src/platform/diagnostic_log_bundle_file.cpp)
     list(APPEND APP_SOURCES src/ui/DiagnosticOverlay.cpp)
     list(APPEND APP_SOURCES src/ScanDatabaseOpenDiagnostics.cpp src/DiagnosticsLogger.cpp src/DevToolsModule.cpp src/GMPanel.cpp src/UserActionLog.cpp src/DevToolsHarkenSearchSmoke.cpp src/FrameBudgetDiagnostics.cpp)
 else()
@@ -1351,9 +1353,27 @@ elseif(APPLE)
         ${SQLITE_SOURCES}
         "${HARKEN_MAC_RELEASE_NOTES}"
     )
+    set_target_properties(HarkenSearch PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.harken.search"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
     add_test(NAME MacBundledUpdateNoticeContent COMMAND TestUpdateNoticeContent
         "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Resources/aris_release_notes.json"
         "${PROJECT_VERSION}")
+    add_test(NAME MacBundleIdentifier
+        COMMAND /usr/bin/plutil -extract CFBundleIdentifier raw -expect string -o -
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
+    set_tests_properties(MacBundleIdentifier PROPERTIES
+        PASS_REGULAR_EXPRESSION "^com[.]harken[.]search[ \r\n]*$")
+    string(REPLACE "." "[.]" harken_bundle_version_pattern "${PROJECT_VERSION}")
+    add_test(NAME MacBundleShortVersion
+        COMMAND /usr/bin/plutil -extract CFBundleShortVersionString raw -expect string -o -
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
+    add_test(NAME MacBundleVersion
+        COMMAND /usr/bin/plutil -extract CFBundleVersion raw -expect string -o -
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
+    set_tests_properties(MacBundleShortVersion MacBundleVersion PROPERTIES
+        PASS_REGULAR_EXPRESSION "^${harken_bundle_version_pattern}[ \r\n]*$")
 else()
     add_executable(HarkenSearch
         ${APP_SOURCES}
@@ -1787,6 +1807,7 @@ if(WIN32)
     )
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
+    target_compile_definitions(HarkenSearch PRIVATE IMGUI_USE_WCHAR32)
     add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
         tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
         src/platform/system_macos.mm
@@ -1815,6 +1836,7 @@ elseif(APPLE)
     )
     target_include_directories(TestPlatformMacUiFonts PRIVATE src ${IMGUI_DIR})
     target_compile_features(TestPlatformMacUiFonts PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacUiFonts PRIVATE IMGUI_USE_WCHAR32)
     target_link_libraries(TestPlatformMacUiFonts PRIVATE "-framework Foundation")
     add_test(NAME TestPlatformMacUiFonts COMMAND TestPlatformMacUiFonts)
     set_tests_properties(TestPlatformMacUiFonts PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -2517,6 +2539,13 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     aura_set_test_labels(TestMacosHostThemeContract core)
+    if(APPLE)
+        add_test(
+            NAME TestMacosBatchEditContract
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_batch_metadata_rule_edit_contract.py"
+        )
+        aura_set_test_labels(TestMacosBatchEditContract core)
+    endif()
     add_test(
         NAME TestMacosHostLibraryWatcherContract
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_library_watcher_contract -v

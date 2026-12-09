@@ -27,6 +27,8 @@
 #include "platform/file_watcher.h"
 #include "WaveformExtractor.h"
 #include "WaveformCompression.h"
+#include "SqliteNaturalCollation.h"
+#include "DatabaseWalPolicy.h"
 #include "WaveformCachePolicy.h"
 #include "WaveformPrewarmPolicy.h"
 #include "Utils.h"     // Unicode search-data helpers.
@@ -1750,21 +1752,7 @@ static bool RearmCoverRegistryMaintenanceForEmptyLargeLibrary(sqlite3* db,
                                                               int64_t totalFiles);
 
 static void RegisterAuraNaturalCollation(sqlite3* db) {
-    if (!db) return;
-    sqlite3_create_collation(
-        db,
-        "AURA_NATURAL",
-        SQLITE_UTF8,
-        nullptr,
-        [](void*, int lhsLen, const void* lhsData, int rhsLen, const void* rhsData) -> int {
-            const std::string_view lhs(
-                lhsData ? static_cast<const char*>(lhsData) : "",
-                lhsData && lhsLen > 0 ? static_cast<size_t>(lhsLen) : 0);
-            const std::string_view rhs(
-                rhsData ? static_cast<const char*>(rhsData) : "",
-                rhsData && rhsLen > 0 ? static_cast<size_t>(rhsLen) : 0);
-            return CompareNaturalUtf8(lhs, rhs);
-        });
+    if (db) HarkenSearch::RegisterSqliteNaturalCollation(db);
 }
 Database::Database() {}
 
@@ -1850,6 +1838,7 @@ bool Database::open(const std::string& dbPath, bool isPrimary) {
 
     // Performance-related PRAGMAs.
     executeSQL("PRAGMA journal_mode = WAL;");
+    HarkenSearch::SetWalRecycleLimit(m_db, "main");
     executeSQL("PRAGMA synchronous = NORMAL;");
     // A 512 MB mmap balances page reuse with a predictable working set.
     // Avoid 2 GB mappings, which inflate the reported working set without useful residency.
@@ -1868,6 +1857,8 @@ bool Database::open(const std::string& dbPath, bool isPrimary) {
         executeSQL("PRAGMA waveforms_db.busy_timeout = 5000;");
         executeSQL("PRAGMA blobs_db.journal_mode = WAL;");
         executeSQL("PRAGMA waveforms_db.journal_mode = WAL;");
+        HarkenSearch::SetWalRecycleLimit(m_db, "blobs_db");
+        HarkenSearch::SetWalRecycleLimit(m_db, "waveforms_db");
         executeSQL("PRAGMA blobs_db.synchronous = NORMAL;");
         executeSQL("PRAGMA waveforms_db.synchronous = NORMAL;");
         executeSQL(R"(
@@ -7568,6 +7559,61 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     }
     std::string direction = filter.sortAscending ? " ASC" : " DESC";
 
+    // Keyset paging: a sequential "load more" continues after the last row on
+    // screen instead of walking every skipped row for LIMIT ... OFFSET N. The
+    // offset path stays for random jumps, keyword/FTS ordering and other sorts.
+    const bool cursorApplies =
+        filter.useAfterCursor && !filter.afterFileName.empty() &&
+        (SortColumn)filter.sortColumn == SortColumn::FileName && !bq.hasFtsJoin &&
+        bq.coverKeySubquery.empty() && filter.folderPath.empty();
+    // Boundary count and page fetch must see the same snapshot; a delete between
+    // them would shift the skip count and drop a row that was never shown.
+    struct ReadSnapshot {
+        sqlite3* db = nullptr;
+        bool active = false;
+        ~ReadSnapshot() {
+            if (active) sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr);
+        }
+    } readSnapshot;
+    if (cursorApplies && sqlite3_get_autocommit(m_db) != 0) {
+        readSnapshot.db = m_db;
+        readSnapshot.active =
+            sqlite3_exec(m_db, "BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK;
+    }
+    int skippedRows = 0;
+    if (cursorApplies) {
+        // `>=` keeps the index range usable (a row-value or OR form falls back
+        // to a scan). The rows it re-reads are exactly the already-shown rows
+        // whose name equals the boundary, so count them once and drop them
+        // before converting any record.
+        const std::string countSql =
+            "SELECT COUNT(*) FROM audio_files af " + bq.whereClause +
+            " AND af.file_name COLLATE AURA_NATURAL = ? AND af.id " +
+            (filter.sortAscending ? "<= ?" : ">= ?");
+        sqlite3_stmt* countStmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, countSql.c_str(), -1, &countStmt, nullptr) == SQLITE_OK) {
+            int bindIndex = 1;
+            for (const auto& value : bq.bindValues) {
+                sqlite3_bind_text(countStmt, bindIndex++, value.c_str(), -1, SQLITE_TRANSIENT);
+            }
+            sqlite3_bind_text(countStmt, bindIndex++, filter.afterFileName.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int64(countStmt, bindIndex++, filter.afterId);
+            if (sqlite3_step(countStmt) == SQLITE_ROW) {
+                skippedRows = sqlite3_column_int(countStmt, 0);
+            }
+            sqlite3_finalize(countStmt);
+        }
+        bq.whereClause += std::string(" AND af.file_name COLLATE AURA_NATURAL ") +
+                          (filter.sortAscending ? ">= ?" : "<= ?");
+        bq.bindValues.push_back(filter.afterFileName);
+    }
+    // The direction must apply to both the sort key and the id tie-breaker, so
+    // the whole ORDER BY stays deterministic inside duplicate-name groups.
+    const std::string orderExpr = cursorApplies
+        ? orderClause + direction + ", af.id"
+        : orderClause;
+    const int sqlLimit = cursorApplies ? limit + skippedRows : limit;
+    const int sqlOffset = cursorApplies ? 0 : offset;
     std::string sql;
     // Limit FTS5 row reads to IDs returned by the cover-key index.
     const std::string coverInClause = bq.coverKeySubquery.empty() ? std::string()
@@ -7582,6 +7628,7 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         // broad candidate set before returning visible rows.
         fromClauseForSearch = "FROM audio_files af INDEXED BY idx_files_folder_name_natural";
     } else if (!bq.hasFtsJoin &&
+        !cursorApplies &&
         filter.folderPath.empty() &&
         IsFileTypeOnlyFilter(filter) &&
         (SortColumn)filter.sortColumn == SortColumn::FileName &&
@@ -7617,10 +7664,10 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         sql = "SELECT " + searchColumns + " FROM audio_files af "
               "JOIN ("
               "  SELECT af.id AS id " + fromClauseForSearch + " " + bq.whereClause + coverInClause +
-              "  ORDER BY " + orderClause + direction +
-              "  LIMIT " + std::to_string(limit) + " OFFSET " + std::to_string(offset) +
+              "  ORDER BY " + orderExpr + direction +
+              "  LIMIT " + std::to_string(sqlLimit) + " OFFSET " + std::to_string(sqlOffset) +
               ") temp ON af.id = temp.id "
-              "ORDER BY " + orderClause + direction;
+              "ORDER BY " + orderExpr + direction;
     }
 
     sqlite3_stmt* stmt;
@@ -7667,9 +7714,15 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     int rc = SQLITE_ROW;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         if (results.empty()) firstRowMs = MsSince(tStep);
+        if (cursorApplies && skippedRows > 0) {
+            // Already on the previous page; ordered first by design.
+            --skippedRows;
+            continue;
+        }
         AudioRecord record = recordFromStatement(stmt);
         record.matchSource = DeriveSearchMatchSource(record, filter, explainPowerFields.keyword, explainQuery, explainHasPowerFieldMetadata);
         results.push_back(std::move(record));
+        if (cursorApplies && (int)results.size() >= limit) break;
     }
     const double stepMs = MsSince(tStep);
 
@@ -19208,7 +19261,13 @@ FolderSubtreeRemovalResult Database::removeFolderSubtreeFromDbImpl(const std::st
         m_lastError = "removeFolderSubtreeFromDb: prepare candidate table failed: " + m_lastError;
         return failure();
     }
-    if (!executeSQL("BEGIN IMMEDIATE TRANSACTION")) return failure();
+    DIAG_ACTION("Database", "FolderRemovalWrite begin");
+    if (!executeSQL("BEGIN IMMEDIATE TRANSACTION")) {
+        DIAG_ACTION_FMT("Database", "FolderRemovalWrite rejected rc=%d error=%s",
+                        sqlite3_extended_errcode(m_db), m_lastError.c_str());
+        return failure();
+    }
+    DIAG_ACTION("Database", "FolderRemovalWrite acquired");
     auto rollbackWithError = [this, &failure](const char* message = nullptr) {
         auto result = failure(message);
         if (!sqlite3_get_autocommit(m_db) && !rollbackTransaction()) {
@@ -23722,6 +23781,22 @@ Database::CacheSizeReport Database::getCacheSizeReport() {
     return report;
 }
 
+static bool TryTruncateCachePackageWal(sqlite3* database, std::string& outError) {
+    bool complete = true;
+    for (const char* schema : {"main", "blobs_db", "waveforms_db"}) {
+        if (!sqlite3_db_filename(database, schema)) continue;
+        const auto result = HarkenSearch::TryTruncateWal(database, schema);
+        if (result.complete()) continue;
+        if (!outError.empty()) outError += "; ";
+        outError += std::string(schema) + ": " +
+            (result.status == SQLITE_OK ? "incomplete" : sqlite3_errstr(result.status)) +
+            " log_frames=" + std::to_string(result.logFrames) +
+            " checkpointed_frames=" + std::to_string(result.checkpointedFrames);
+        complete = false;
+    }
+    return complete;
+}
+
 bool Database::compactCachePackage(std::string& outError) {
     outError.clear();
     if (!m_db) {
@@ -23734,11 +23809,9 @@ bool Database::compactCachePackage(std::string& outError) {
         return false;
     }
     clearStmtPool();
+    if (!TryTruncateCachePackageWal(m_db, outError)) return false;
 
     const char* steps[] = {
-        "PRAGMA main.wal_checkpoint(TRUNCATE);",
-        "PRAGMA blobs_db.wal_checkpoint(TRUNCATE);",
-        "PRAGMA waveforms_db.wal_checkpoint(TRUNCATE);",
         "VACUUM main;",
         "VACUUM blobs_db;",
         "VACUUM waveforms_db;",
@@ -23748,9 +23821,6 @@ bool Database::compactCachePackage(std::string& outError) {
         "PRAGMA main.journal_mode=WAL;",
         "PRAGMA blobs_db.journal_mode=WAL;",
         "PRAGMA waveforms_db.journal_mode=WAL;",
-        "PRAGMA main.wal_checkpoint(TRUNCATE);",
-        "PRAGMA blobs_db.wal_checkpoint(TRUNCATE);",
-        "PRAGMA waveforms_db.wal_checkpoint(TRUNCATE);",
     };
     for (const char* sql : steps) {
         if (!executeSQL(sql)) {
@@ -23758,6 +23828,7 @@ bool Database::compactCachePackage(std::string& outError) {
             return false;
         }
     }
+    if (!TryTruncateCachePackageWal(m_db, outError)) return false;
     const DatabasePackagePathsForRepair paths =
         BuildDatabasePackagePathsForRepair(m_mainDbPath);
     const uint64_t mainPageSize = ScalarPragmaUint64(m_db, "PRAGMA main.page_size;");
@@ -23797,28 +23868,20 @@ bool Database::compactCachePackageBestEffort(const char* reason) {
 
 bool Database::checkpointCachePackageBestEffort(const char* reason) {
     if (!m_db) return false;
-    std::lock_guard<std::mutex> writerLk(m_writerSerializeMutex);
-    if (sqlite3_get_autocommit(m_db) == 0) {
+    std::unique_lock<std::mutex> writerLk(m_writerSerializeMutex, std::try_to_lock);
+    if (!writerLk.owns_lock() || sqlite3_get_autocommit(m_db) == 0) {
         DIAG_ACTION_FMT("Database",
-                        "AutoCheckpointCachePackage: reason=%s ok=0 error=transaction_active",
+                        "AutoCheckpointCachePackage: reason=%s ok=0 error=writer_busy",
                         reason ? reason : "");
         return false;
     }
     clearStmtPool();
-
-    const char* steps[] = {
-        "PRAGMA main.wal_checkpoint(TRUNCATE);",
-        "PRAGMA blobs_db.wal_checkpoint(TRUNCATE);",
-        "PRAGMA waveforms_db.wal_checkpoint(TRUNCATE);",
-    };
-    for (const char* sql : steps) {
-        if (!executeSQL(sql)) {
-            DIAG_ACTION_FMT("Database",
-                            "AutoCheckpointCachePackage: reason=%s ok=0 error=%s",
-                            reason ? reason : "",
-                            m_lastError.c_str());
-            return false;
-        }
+    std::string error;
+    if (!TryTruncateCachePackageWal(m_db, error)) {
+        DIAG_ACTION_FMT("Database",
+                        "AutoCheckpointCachePackage: reason=%s ok=0 error=%s",
+                        reason ? reason : "", error.c_str());
+        return false;
     }
 
     DIAG_ACTION_FMT("Database",

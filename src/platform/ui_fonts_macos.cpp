@@ -36,16 +36,25 @@ struct CjkSource {
 
 FontState fonts;
 
+CjkSource LoadCjkSource(const char* path) {
+    CjkSource source;
+    source.data.reset(ImFileLoadToMemory(path, "rb", &source.size));
+    return source;
+}
+
 const CjkSource& SystemCjkSource() {
     static const CjkSource source = [] {
-        CjkSource loaded;
-        loaded.data.reset(ImFileLoadToMemory("/System/Library/Fonts/Hiragino Sans GB.ttc", "rb", &loaded.size));
+        auto loaded = LoadCjkSource("/System/Library/Fonts/Hiragino Sans GB.ttc");
         if (!loaded.data) {
-            loaded.data.reset(ImFileLoadToMemory("/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-                                                "rb", &loaded.size));
+            loaded = LoadCjkSource("/System/Library/Fonts/Supplemental/Arial Unicode.ttf");
         }
         return loaded;
     }();
+    return source;
+}
+
+const CjkSource& SystemCjkExtensionSource() {
+    static const auto source = LoadCjkSource("/System/Library/Fonts/STHeiti Light.ttc");
     return source;
 }
 
@@ -58,12 +67,13 @@ ImFont* AddFace(ImFontAtlas& atlas, const char* path, float pixels, bool chinese
         face = atlas.AddFontDefault(&config);
     }
     if (chinese) {
-        const auto& source = SystemCjkSource();
-        if (source.data) {
-            config.MergeMode = true;
-            config.DstFont = face;
-            config.FontDataOwnedByAtlas = false;
-            atlas.AddFontFromMemoryTTF(source.data.get(), static_cast<int>(source.size), pixels, &config);
+        config.MergeMode = true;
+        config.DstFont = face;
+        config.FontDataOwnedByAtlas = false;
+        for (const auto* source : {&SystemCjkSource(), &SystemCjkExtensionSource()}) {
+            if (source->data) {
+                atlas.AddFontFromMemoryTTF(source->data.get(), static_cast<int>(source->size), pixels, &config);
+            }
         }
     }
     return face;

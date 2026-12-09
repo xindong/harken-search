@@ -21,7 +21,15 @@
 void DevTools_TickFrame(bool diagnosticModeEnabled);
 
 // ---- 探针（仅当 AURA_BUILD_DIAGNOSTICS 且 diagnosticMode 开启时写日志）----
-void DevTools_LogFrameSpike(float deltaTimeSec, bool intentionalThrottleSleep = false);
+// intentionalSleepMs is the deliberate frame-pacing sleep of the interval being
+// reported. It is subtracted before judging a spike or a UI stall, so idle
+// throttling never shows up as a freeze while a real stall that happened in
+// the same interval still does.
+// intervalSpannedHiddenWindow marks an interval that included a minimized or
+// hidden main window. The frame delta then contains unseen wall time, which is
+// not a stall and must not be reported as one.
+void DevTools_LogFrameSpike(float deltaTimeSec, float intentionalSleepMs = 0.0f,
+                            bool intervalSpannedHiddenWindow = false);
 void DevTools_LogCoverUploadMs(double elapsedMs);
 void DevTools_LogCoverPrimingMs(double elapsedMs);
 
@@ -42,13 +50,17 @@ void DevTools_LogWebViewFrameOverheadMs(double ms);    // WebView composition ov
 // When FrameSpikeMs is logged, the slowest phase name and duration are included.
 void DevTools_BeginFramePhase(const char* phaseName);
 void DevTools_EndFramePhase();
+// QA-only probe: blocks the UI thread inside a named phase so the stall trace
+// (UiStallMs / UiStallPhase rows) can be exercised end to end. It only runs when
+// diagnostics are enabled and is only reachable through the QA command file.
+bool DevTools_RunStallTraceProbe(int ms);
 void DevTools_ResetFramePhases();  // call once at start of each frame
 
 #if AURA_BUILD_DIAGNOSTICS
 // 导出、崩溃快照等仍直接使用 DiagnosticsLogger，由调用方 #if AURA_BUILD_DIAGNOSTICS 包裹
 #else
 inline void DevTools_TickFrame(bool) {}
-inline void DevTools_LogFrameSpike(float, bool) {}
+inline void DevTools_LogFrameSpike(float, float, bool) {}
 inline void DevTools_LogCoverUploadMs(double) {}
 inline void DevTools_LogCoverPrimingMs(double) {}
 inline void DevTools_SetEnabled(bool) {}
@@ -59,6 +71,7 @@ inline void DevTools_LogWebViewRpcMs(double) {}
 inline void DevTools_LogWebViewFrameOverheadMs(double) {}
 inline void DevTools_BeginFramePhase(const char*) {}
 inline void DevTools_EndFramePhase() {}
+inline bool DevTools_RunStallTraceProbe(int) { return false; }
 inline void DevTools_ResetFramePhases() {}
 #endif
 

@@ -3,6 +3,7 @@
 #include "update/UpdateManifest.h"
 #include "update/UpdateState.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -52,6 +53,13 @@ struct StoreDeserializeResult {
     UpdateStoreRecord record;
 
     bool ok() const { return error == StoreError::None; }
+};
+
+enum class PersistedUpdateStateStatus { Present, Missing, Unavailable };
+
+struct PersistedUpdateState {
+    PersistedUpdateStateStatus status = PersistedUpdateStateStatus::Unavailable;
+    std::string bytes;
 };
 
 enum class StoreIntentKind {
@@ -107,8 +115,12 @@ struct ApplyAttemptDecision {
 
 class UpdateStateStore {
 public:
+    static constexpr const char* kFilename = "patch-info.json";
+    static constexpr std::size_t kMaximumRecordBytes = 1024 * 1024;
+
     static StoreSerializeResult Serialize(const UpdateStoreRecord& record);
     static StoreDeserializeResult Deserialize(std::string_view bytes);
+    static StoreSerializeResult SerializeDiagnosticCopy(std::string_view bytes);
     static StoreWritePlan PlanAtomicWrite(const UpdateStoreRecord& record);
     static PatchRecordDecision EvaluatePatch(
         const UpdateStoreRecord& record,
