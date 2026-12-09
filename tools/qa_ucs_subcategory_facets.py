@@ -198,6 +198,6 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     try:
         run(parser.parse_args())
-    except Exception as error:  # noqa: BLE001 - the harness reports the raw failure
+    except Exception as error:  # noqa: BLE001 - the script reports the raw failure
         print(f"FAIL: {error}", file=sys.stderr)
         raise SystemExit(1)

@@ -377,6 +377,6 @@ if __name__ == "__main__":
     namespace = parser.parse_args()
     try:
         {"migrate": run_migrate, "interrupt": run_interrupt, "perf": run_perf}[namespace.mode](namespace)
-    except Exception as error:  # noqa: BLE001 - the harness reports the raw failure
+    except Exception as error:  # noqa: BLE001 - the script reports the raw failure
         print(f"FAIL: {error}", file=sys.stderr)
         raise SystemExit(1)

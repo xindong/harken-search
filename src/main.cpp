@@ -9470,11 +9470,9 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
         applyMetaFilters();
         ImGui::CloseCurrentPopup();
     }
-    ImGui::Separator();
     if (!ui.loaded || ui.pendingToken != 0) {
         ImGui::TextDisabled("%s", L(Msg_Loading));
-        ImGui::Separator();
-    }
+        }
     BeginTransientScrollbarChild("##UcsSubcategoryFacetList", ImVec2(0.0f, 320.0f), true);
     const std::string query = NormalizeSuggestText(state.subcategoryPrefixFilterBuffer);
     bool hasUnassigned = false;
