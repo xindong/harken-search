@@ -6273,6 +6273,16 @@ void LoadAppSettings(AppState& state) {
     state.showWMA = ParseBool(kv["showWMA"], state.showWMA);
     state.showOther = ParseBool(kv["showOther"], state.showOther);
     state.showLosslessWavPack = ParseBool(kv["showLosslessWavPack"], state.showLosslessWavPack);
+    // WV used to be grouped under "Other"; when the new key is absent derive the
+    // legacy visibility so upgrading does not reveal or hide WavPack unexpectedly.
+    {
+        auto itShowWv = kv.find("showWV");
+        if (itShowWv != kv.end()) {
+            state.showWv = ParseBool(itShowWv->second, state.showWv);
+        } else {
+            state.showWv = state.showOther || state.showLosslessWavPack;
+        }
+    }
 
     // Personal preferences
     auto itUserName = kv.find("userName");
@@ -6971,6 +6981,7 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     items.push_back({"showWMA", state.showWMA ? "1" : "0"});
     items.push_back({"showOther", state.showOther ? "1" : "0"});
     items.push_back({"showLosslessWavPack", state.showLosslessWavPack ? "1" : "0"});
+    items.push_back({"showWV", state.showWv ? "1" : "0"});
 
     // Personal preferences
     items.push_back({"userName", state.settings.userName});
@@ -9565,7 +9576,8 @@ static bool UseReplacementCoverWallIntegratedMode(const AppState& state) {
 
 static bool HasFileTypeFilter(const AppState& state) {
     return !(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-             state.showAIFF && state.showM4A && state.showWMA && state.showOther);
+             state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+             state.showWv);
 }
 
 // Unified popup typography / hierarchy helpers
@@ -10230,7 +10242,8 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     req.selectedFolderPath = state.selectedFolderPath;
     req.hasAdvancedFilters = HasAdvancedDbFilters(state);
     req.hasFileTypeFilter = !(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-                              state.showAIFF && state.showM4A && state.showWMA && state.showOther);
+                              state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+                              state.showWv);
     req.playlistAggregatedView = state.playlistAggregatedView;
     // Capture the database revision when the request is submitted.
     // Carry it with the result so the apply site records the revision
@@ -16723,7 +16736,8 @@ static void RenderFolderTreeNode(AppState& state,
 // Filter results by file type visibility settings
 void FilterResultsByFileType(AppState& state) {
     if (state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-        state.showAIFF && state.showM4A && state.showWMA && state.showOther) {
+        state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+        state.showWv) {
         return;  // All types visible, no filtering needed
     }
 
@@ -16973,6 +16987,7 @@ static void ClearAllFiltersForShowAll(AppState& state, bool explicitRefresh) {
     state.instrumentPillState.clear();
     state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
     state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+    state.showWv = true;
     state.showLosslessWavPack = false;
     state.suppressNextRealtimeSearchCommit = true;
 
@@ -19215,6 +19230,11 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
+            ImGui::SameLine(160);
+            if (ImGui::Checkbox(L(Main_ExtWvCheck), &state.showWv)) {
+                state.showLosslessWavPack = false;
+                typesChanged = true;
+            }
 
             // Quick buttons
 #if ARIS_PREVIEW_ISOLATION
@@ -19233,6 +19253,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             if (allTypesPressed) {
                 state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                state.showWv = true;
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
@@ -19245,6 +19266,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 state.showWAV = true;
                 state.showMP3 = state.showFLAC = state.showOGG = false;
                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = false;
+                state.showWv = false;
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
@@ -19256,6 +19278,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             if (losslessOnlyPressed) {
                 state.showWAV = state.showFLAC = state.showAIFF = true;
                 state.showMP3 = state.showOGG = state.showM4A = state.showWMA = state.showOther = false;
+                state.showWv = true;
                 state.showLosslessWavPack = true;
                 typesChanged = true;
             }
@@ -43782,7 +43805,8 @@ void RenderUI(AppState& state) {
             {
                 const bool allFileTypesVisible =
                     state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-                    state.showAIFF && state.showM4A && state.showWMA && state.showOther;
+                    state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+                    state.showWv;
                 if (!allFileTypesVisible) {
                     struct FileTypeVisibilityLabel {
                         bool visible;
@@ -43796,6 +43820,7 @@ void RenderUI(AppState& state) {
                         {state.showAIFF, "AIFF"},
                         {state.showM4A, "M4A"},
                         {state.showWMA, "WMA"},
+                        {state.showWv, "WV"},
                         {state.showOther, L(Filter_OtherType)},
                     };
                     std::vector<std::string> enabledTypes;
@@ -43804,7 +43829,6 @@ void RenderUI(AppState& state) {
                         if (ft.visible) enabledTypes.emplace_back(ft.label);
                         else ++hiddenCount;
                     }
-                    if (state.showLosslessWavPack && !state.showOther) enabledTypes.emplace_back("WV");
 
                     std::string label;
                     if (enabledTypes.empty()) {
@@ -44141,6 +44165,7 @@ void RenderUI(AppState& state) {
                             case FilterChipType::FileTypes:
                                 state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
                                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                                state.showWv = true;
                                 state.showLosslessWavPack = false;
                                 break;
                             case FilterChipType::Channels:
