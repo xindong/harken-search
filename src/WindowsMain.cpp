@@ -5224,6 +5224,7 @@ static void PollQaCommandFile(AppState& state) {
                 {"effective_row_height",state.settings.getEffectiveRowHeight()},{"live_scan_threads",state.scanWorkerThreads},
                 {"draft_monitor",editor.app.Value().monitorLayout},{"live_monitor",state.settings.monitorLayout},
                 {"draft_day",editor.runtime.Value().day},{"draft_night",editor.runtime.Value().night},
+                {"draft_day_imported",editor.runtime.Value().dayImported},{"draft_night_imported",editor.runtime.Value().nightImported},
                 {"draft_fft",editor.runtime.Value().fft},{"live_fft",state.spectrogramFFTSize},{"default_fft",GetReadableSpectrogramPreset().fftSize},
                 {"schedule",(int)editor.app.Value().themeScheduleMode},{"tool",editor.action},{"recording",editor.recording},
                 {"error",su::SettingsEditor().error},{"imgui_errors",ImGui::GetCurrentContext()->ErrorCountCurrentFrame},

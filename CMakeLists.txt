@@ -1224,6 +1224,18 @@ if(MSVC)
 endif()
 add_test(NAME UpdateNoticeContent COMMAND TestUpdateNoticeContent)
 
+add_executable(TestUpdateNoticeBundledHistory EXCLUDE_FROM_ALL
+    tests/test_update_notice_bundled_history.cpp
+    src/update/HarkenSearchUpdateNoticeModel.cpp
+    src/release_notes/ReleaseNotes.cpp)
+target_include_directories(TestUpdateNoticeBundledHistory PRIVATE src thirdparty)
+target_compile_features(TestUpdateNoticeBundledHistory PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestUpdateNoticeBundledHistory PRIVATE /utf-8)
+endif()
+add_test(NAME UpdateNoticeBundledHistory COMMAND TestUpdateNoticeBundledHistory
+    "${CMAKE_CURRENT_SOURCE_DIR}/installer/harken_release_history.json")
+
 if(WIN32)
     add_executable(TestUpdateReadyReleaseNotes EXCLUDE_FROM_ALL
         tests/test_update_ready_release_notes.cpp

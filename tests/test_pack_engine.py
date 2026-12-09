@@ -169,8 +169,10 @@ class PackEngineTests(unittest.TestCase):
                 "schema_version": 2,
                 "releases": [{
                     "version": "2.3.0", "release_date": "2026-10-19",
-                    "headline": "修复更新状态", "contributors": ["Harken Search Team"],
-                    "items": [{"category": "fix", "text": "修复更新提示"}],
+                    "headline": "修复更新状态", "headline_en": "Update status fixes",
+                    "contributors": ["Harken Search Team"],
+                    "items": [{"category": "fix", "text": "修复更新提示",
+                               "title_en": "Update prompt", "text_en": "Fixed the update prompt."}],
                 }],
             })
             # Legacy decoys prove that publishing selects Aris artifacts rather
@@ -298,8 +300,10 @@ class PackEngineTests(unittest.TestCase):
                 "schema_version": 2,
                 "releases": [{
                     "version": "2.3.0", "release_date": "2026-10-19",
-                    "headline": "修复更新状态", "contributors": ["Harken Search Team"],
-                    "items": [{"category": "fix", "text": "修复更新提示"}],
+                    "headline": "修复更新状态", "headline_en": "Update status fixes",
+                    "contributors": ["Harken Search Team"],
+                    "items": [{"category": "fix", "text": "修复更新提示",
+                               "title_en": "Update prompt", "text_en": "Fixed the update prompt."}],
                 }],
             })
 
@@ -327,8 +331,10 @@ class PackEngineTests(unittest.TestCase):
                 "schema_version": 2,
                 "releases": [{
                     "version": "2.3.0", "release_date": "2026-10-19",
-                    "headline": "Similarity package test", "contributors": ["Harken Search Team"],
-                    "items": [{"category": "fix", "text": "Keep configured runtime bundled"}],
+                    "headline": "Similarity package test", "headline_en": "Similarity package test",
+                    "contributors": ["Harken Search Team"],
+                    "items": [{"category": "fix", "text": "Keep configured runtime bundled",
+                               "title_en": "Runtime", "text_en": "Keep the configured runtime bundled."}],
                 }],
             })
             (release_dir / "THIRD_PARTY_COMPONENTS.json").write_text(
