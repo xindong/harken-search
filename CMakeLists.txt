@@ -1327,6 +1327,8 @@ add_executable(TestDiagnosticLogBundle EXCLUDE_FROM_ALL
 )
 if(WIN32)
     target_sources(TestDiagnosticLogBundle PRIVATE src/platform/text_encoding_win32.cpp)
+elseif(APPLE)
+    target_sources(TestDiagnosticLogBundle PRIVATE src/platform/update_persistence_port.cpp)
 endif()
 target_include_directories(TestDiagnosticLogBundle PRIVATE
     src thirdparty "${CMAKE_CURRENT_BINARY_DIR}/generated")
