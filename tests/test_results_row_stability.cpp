@@ -43,6 +43,9 @@ struct TableProbe {
     int rowCount = 0;
     std::vector<DrawnRow> drawn;
     float scrollY = 0.0f;
+    float scrollMaxY = 0.0f;
+    int fullVisibleRows = 0;
+    float viewportHeight = 0.0f;
 };
 
 void RenderFrame(const char* tableName, TableProbe& probe, float requestedScrollY) {
@@ -64,7 +67,14 @@ void RenderFrame(const char* tableName, TableProbe& probe, float requestedScroll
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
 
+        ImGuiTable* table = ImGui::GetCurrentTable();
+        // After the frozen header has been drawn, its lower edge bounds the body.
+        const float bodyTop = (std::max)(table->InnerClipRect.Min.y, table->RowPosY2);
+        const float bodyBottom = table->InnerClipRect.Max.y;
+        probe.viewportHeight = bodyBottom - bodyTop;
+        probe.fullVisibleRows = 0;
         ImGui::SetScrollY(requestedScrollY);
+        probe.scrollMaxY = ImGui::GetScrollMaxY();
         probe.scrollY = ImGui::GetScrollY();
         probe.drawn.clear();
 
@@ -76,7 +86,10 @@ void RenderFrame(const char* tableName, TableProbe& probe, float requestedScroll
         while (clipper.Step()) {
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
                 ImGui::TableNextRow(0, probe.rowHeight);
-                probe.drawn.push_back({i, ImGui::GetCurrentTable()->RowPosY1});
+                const float rowTop = table->RowPosY1;
+                probe.drawn.push_back({i, rowTop});
+                if (rowTop >= bodyTop && rowTop + probe.rowHeight <= bodyBottom)
+                    ++probe.fullVisibleRows;
                 ImGui::TableNextColumn();
                 ImGui::PushID(i);
                 ImGui::Selectable("##RowSelect", false,
@@ -150,7 +163,9 @@ void TestRowMetricsKeepEveryCellInsideTheRow() {
     Check(Near(AuditionHeatCellHeight(28.0f, -1.0f), 28.0f), "a negative padding cannot inflate the cell");
 }
 
-void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell) {
+void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell,
+                                                float configuredHeight = 28.0f,
+                                                float scale = 1.0f) {
     using namespace harken::results;
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -159,10 +174,15 @@ void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell) {
     io.DisplaySize = ImVec2(900.0f, 520.0f);
     io.DeltaTime = 1.0f / 60.0f;
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-    io.Fonts->AddFontDefault();
+    ImFontConfig font;
+    font.SizePixels = 18.0f;
+    io.Fonts->AddFontDefault(&font);
+    ImGui::GetStyle().FontSizeBase = font.SizePixels;
+    ImGui::GetStyle().FontScaleMain = scale;
     ImGui::GetStyle().ScrollbarSize = 12.0f;
 
-    const RowMetrics metrics = ComputeRowMetrics(28.0f, 18.0f, 18.0f, 1.0f);
+    const float fontPixels = font.SizePixels * scale;
+    const RowMetrics metrics = ComputeRowMetrics(configuredHeight, fontPixels, fontPixels, scale);
     TableProbe probe;
     probe.rowHeight = metrics.rowHeight;
     probe.cellPaddingY = metrics.cellPaddingY;
@@ -194,11 +214,15 @@ void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell) {
     int trackedSamples = 0;
     float worstResidual = 0.0f;
     float worstPitchError = 0.0f;
+    int visibleRowShortfalls = 0;
     float requestedScroll = 0.0f;
     for (int frame = 0; frame < 120; ++frame) {
         requestedScroll += 7.0f;
         RenderFrame(tableName, probe, requestedScroll);
         worstPitchError = (std::max)(worstPitchError, WorstPitchError(probe));
+        // At most one otherwise complete row can straddle the viewport edges.
+        const int minimumRows = static_cast<int>(probe.viewportHeight / metrics.rowHeight) - 1;
+        if (probe.fullVisibleRows < minimumRows) ++visibleRowShortfalls;
         const int wantIndex = (int)(probe.scrollY / metrics.rowHeight) + 3;
         for (const DrawnRow& row : probe.drawn) {
             if (row.index != wantIndex) continue;
@@ -212,6 +236,7 @@ void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell) {
             ++trackedSamples;
         }
     }
+    Check(visibleRowShortfalls == 0, "scrolling keeps the expected full rows on screen");
     Check(trackedSamples > 20, "the scroll sweep kept one row on screen long enough to track it");
     Check(Near(worstPitchError, 0.0f, 0.01f),
           "no frame draws a row taller than the clipper pitch while scrolling");
@@ -249,6 +274,22 @@ void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell) {
     Check(refreshSamples > 5, "the refreshed list kept a row on screen long enough to track it");
     Check(Near(refreshWorstResidual, 0.0f, 0.01f),
           "the refreshed list keeps its rows anchored to the scroll offset");
+    // Now shrink below the tracked position itself: the scroll offset must clamp
+    // to the new end, and the shorter result screen must still be full.
+    const float oldScroll = probe.scrollY;
+    probe.rowCount = 32;
+    RenderFrame(tableName, probe, oldScroll);
+    RenderFrame(tableName, probe, oldScroll);
+    RenderFrame(tableName, probe, oldScroll);
+    Check(probe.scrollY < oldScroll && Near(probe.scrollY, probe.scrollMaxY),
+          "a short refreshed result set clamps the former scroll position to its end");
+    Check(!probe.drawn.empty() && probe.drawn.back().index == probe.rowCount - 1,
+          "the final search result remains reachable after clamping");
+    const int minimumRows = static_cast<int>(probe.viewportHeight / metrics.rowHeight) - 1;
+    Check(probe.fullVisibleRows >= minimumRows,
+          "the clamped search results still fill the viewport with complete rows");
+    Check(Near(WorstPitchError(probe), 0.0f),
+          "the final screen retains the clipper pitch after clamping");
     ImGui::DestroyContext();
 }
 
@@ -257,6 +298,7 @@ void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell) {
 int main() {
     TestRowMetricsKeepEveryCellInsideTheRow();
     TestDrawnPitchTracksTheClipperWhileScrolling(false);
+    TestDrawnPitchTracksTheClipperWhileScrolling(false, 16.0f, 0.9f);
     // Sensitivity guard: the same fixture must observe the growth when the heat
     // cell is sized from the whole row instead of the row content box.
     TestDrawnPitchTracksTheClipperWhileScrolling(true);
