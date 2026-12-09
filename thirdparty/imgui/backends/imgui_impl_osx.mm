@@ -856,8 +856,9 @@ static void ImGui_ImplOSX_AddTrackingArea(NSView* _Nonnull view)
     bd->Monitor = [NSEvent addLocalMonitorForEventsMatchingMask:eventMask
                                                         handler:^NSEvent* _Nullable(NSEvent* event)
     {
-        if ((event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp)
-            && event.window.firstResponder == bd->KeyEventResponder)
+        // Let the text input client handle composition before forwarding key downs.
+        // Keep monitoring key ups because AppKit may not deliver them for Command shortcuts.
+        if (event.type == NSEventTypeKeyDown && event.window.firstResponder == bd->KeyEventResponder)
             return event;
         ImGui_ImplOSX_HandleEvent(event, view);
         return event;
