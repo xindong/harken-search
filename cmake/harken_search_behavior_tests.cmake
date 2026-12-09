@@ -911,6 +911,21 @@ aura_set_test_labels(TestScanRenameQa db)
 
 # F-034: Relink missing files integration tests
 
+add_executable(TestLibraryBackfillNotice EXCLUDE_FROM_ALL
+    tests/test_library_backfill_notice.cpp
+)
+target_include_directories(TestLibraryBackfillNotice PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(TestLibraryBackfillNotice PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestLibraryBackfillNotice PRIVATE /W3 /utf-8 /UNDEBUG)
+else()
+    target_compile_options(TestLibraryBackfillNotice PRIVATE -UNDEBUG)
+endif()
+add_test(NAME TestLibraryBackfillNotice COMMAND TestLibraryBackfillNotice)
+aura_set_test_labels(TestLibraryBackfillNotice core)
+
 add_executable(TestBackfillRecoveryWorker EXCLUDE_FROM_ALL
     tests/test_backfill_recovery_worker.cpp
     tests/test_database_link_stubs.cpp
@@ -1147,6 +1162,55 @@ if(MSVC)
 endif()
 add_test(NAME TestWaveformPresentationPolicy COMMAND TestWaveformPresentationPolicy)
 aura_set_test_labels(TestWaveformPresentationPolicy core)
+
+add_executable(TestWaveformSpectralColor EXCLUDE_FROM_ALL
+    tests/test_waveform_spectral_color.cpp
+)
+target_include_directories(TestWaveformSpectralColor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME TestWaveformSpectralColor COMMAND TestWaveformSpectralColor)
+aura_set_test_labels(TestWaveformSpectralColor core)
+
+# Decodes real OGG material through the production analysis path so the unknown-length
+# (push-mode Vorbis, non-ANSI path) colour regression cannot return unnoticed.
+add_executable(TestWaveformSpectralOgg EXCLUDE_FROM_ALL
+    tests/test_waveform_spectral_ogg.cpp
+    src/WaveformSpectralAnalysis.cpp
+    src/DiagnosticsLogger.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    src/platform/media_foundation_audio_unsupported.cpp
+    tests/miniaudio_impl.cpp
+)
+target_include_directories(TestWaveformSpectralOgg PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(TestWaveformSpectralOgg PRIVATE cxx_std_17)
+if(WIN32)
+    target_sources(TestWaveformSpectralOgg PRIVATE
+        src/platform/text_encoding_win32.cpp
+        src/platform/emergency_file_writer_win32.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/filesystem_win32.cpp
+        src/platform/thread_id_win32.cpp
+    )
+else()
+    target_sources(TestWaveformSpectralOgg PRIVATE
+        src/platform/text_encoding_std.cpp
+        src/platform/emergency_file_writer_std.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/thread_id_std.cpp
+    )
+endif()
+target_compile_definitions(TestWaveformSpectralOgg PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+    target_compile_options(TestWaveformSpectralOgg PRIVATE /W3 /utf-8)
+    set_target_properties(TestWaveformSpectralOgg PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestWaveformSpectralOgg COMMAND TestWaveformSpectralOgg)
+aura_set_test_labels(TestWaveformSpectralOgg audio)
 
 add_executable(TestImportPrecomputeWaveform EXCLUDE_FROM_ALL
     tests/test_import_precompute_waveform.cpp
@@ -4096,6 +4160,39 @@ target_compile_features(TestAuditionHeat PRIVATE cxx_std_17)
 add_test(NAME TestAuditionHeat COMMAND TestAuditionHeat)
 aura_set_test_labels(TestAuditionHeat core audio)
 
+add_executable(TestResultsRowStability EXCLUDE_FROM_ALL
+    tests/test_results_row_stability.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+)
+target_include_directories(TestResultsRowStability PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${IMGUI_DIR}
+)
+target_compile_features(TestResultsRowStability PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestResultsRowStability PRIVATE /W3 /utf-8)
+    set_target_properties(TestResultsRowStability PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestResultsRowStability COMMAND TestResultsRowStability)
+aura_set_test_labels(TestResultsRowStability core)
+
+add_test(
+    NAME TestResultsRowStabilityBoundary
+    COMMAND ${Python3_EXECUTABLE} -m pytest -q
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_results_row_stability_boundary.py"
+)
+set_tests_properties(TestResultsRowStabilityBoundary PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    TIMEOUT 60
+)
+aura_set_test_labels(TestResultsRowStabilityBoundary core)
+
 add_test(
     NAME TestAuditionHeatContract
     COMMAND ${Python3_EXECUTABLE} -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_audition_heat_contract.py"
@@ -4563,14 +4660,20 @@ add_executable(TestBatchMetadataRuleEdit EXCLUDE_FROM_ALL
     src/BatchRenamePolicy.cpp
     src/Utils.cpp
     src/platform/filesystem_std.cpp
-    src/platform/harken_user_data_layout.cpp
-    src/platform/harken_legacy_data_migrator.cpp
-    src/platform/system_win32.cpp
     ${AURO_AUDIO_TEXT_SOURCE}
 )
 if(WIN32)
     target_sources(TestBatchMetadataRuleEdit PRIVATE
         src/platform/filesystem_win32.cpp
+        src/platform/harken_user_data_layout.cpp
+        src/platform/harken_legacy_data_migrator.cpp
+        src/platform/system_win32.cpp
+    )
+elseif(APPLE)
+    target_sources(TestBatchMetadataRuleEdit PRIVATE
+        tests/test_get_exe_dir_stub.cpp
+        tests/test_utils_credentials_stub.cpp
+        src/platform/harken_user_data_layout_macos.cpp
     )
 endif()
 target_include_directories(TestBatchMetadataRuleEdit PRIVATE
@@ -5903,8 +6006,12 @@ add_test(NAME TestDatabaseFeatures COMMAND TestDatabaseFeatures)
 set_tests_properties(TestDatabaseFeatures PROPERTIES
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 aura_set_test_labels(TestDatabaseFeatures db)
+add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy-mp3-search-migration)
+aura_set_test_labels(TestLegacyMp3SearchMigration db)
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
+add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)
+aura_set_test_labels(LegacyVorbisRefresh db)
 add_test(NAME TestLegacyDescriptionDisplay COMMAND TestDatabaseFeatures)
 set_tests_properties(TestLegacyDescriptionDisplay PROPERTIES
     ENVIRONMENT "HARKEN_DESCRIPTION_DISPLAY_ONLY=1")
@@ -6060,6 +6167,75 @@ if(MSVC)
 endif()
 add_test(NAME TestPerfOptimizations COMMAND TestPerfOptimizations)
 aura_set_test_labels(TestPerfOptimizations perf)
+
+add_executable(TestSearchKeysetPagination EXCLUDE_FROM_ALL
+    tests/test_search_keyset_pagination.cpp
+    tests/test_database_link_stubs.cpp
+    tests/test_appstate_link_stubs.cpp
+    tests/test_get_exe_dir_stub.cpp
+    src/AppState.cpp
+    src/FileTypeVisibilityPolicy.cpp
+    src/CoverReplacementFoundation.cpp
+    src/Database.cpp
+    src/BackfillQueue.cpp
+    src/BackfillWorkerPool.cpp
+    src/PathUtils.cpp
+    src/platform/file_watcher.cpp
+    src/Utils.cpp
+    src/MetadataReader.cpp
+    src/SearchQuery.cpp
+    src/SimilaritySearch.cpp
+    src/AudioEngine.cpp
+    src/platform/audio_playback_miniaudio.cpp
+    src/TagVocabularyMapper.cpp
+    src/DiagnosticsLogger.cpp
+    src/CenterSenseDataSource.cpp
+    src/CenterSenseDsp.cpp
+    src/TimeStretch.cpp
+    src/WaveformExtractor.cpp
+    src/NativeFloatReader.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    src/platform/audio_file_miniaudio.cpp
+    src/platform/filesystem_std.cpp
+    ${AURO_MEDIA_FOUNDATION_AUDIO_SOURCE}
+    ${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}
+    ${AURO_SEARCH_TEXT_GB2312_SOURCE}
+    ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
+    ${AURO_THREAD_ID_SOURCE}
+    ${AURO_AUDIO_TEXT_SOURCE}
+    ${SQLITE_SOURCES}
+)
+if(WIN32)
+    target_sources(TestSearchKeysetPagination PRIVATE src/platform/filesystem_win32.cpp)
+endif()
+target_include_directories(TestSearchKeysetPagination PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
+    ${SQLITE_DIR}
+    ${IMGUI_DIR}
+)
+harken_link_database_behavior_test(TestSearchKeysetPagination)
+if(WIN32)
+    target_link_libraries(TestSearchKeysetPagination PRIVATE mfplat mfreadwrite mfuuid)
+endif()
+target_compile_definitions(TestSearchKeysetPagination PRIVATE
+    UNICODE
+    _UNICODE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    SQLITE_ENABLE_FTS5
+    AURO_TEST_EXTERNAL_EXE_DIR=1
+    AURO_TEST_EXTERNAL_PATH_ATTRIBUTES=1
+)
+if(MSVC)
+    target_compile_options(TestSearchKeysetPagination PRIVATE /W3 /MP /utf-8)
+    set_target_properties(TestSearchKeysetPagination PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestSearchKeysetPagination COMMAND TestSearchKeysetPagination)
+aura_set_test_labels(TestSearchKeysetPagination perf)
 
 foreach(_auro_db_behavior_target
     TestSearchSemanticMatrix
@@ -6849,7 +7025,7 @@ if(Python3_Interpreter_FOUND)
 
     add_test(
         NAME TestWaveformFooterLoudnessLabelContract
-        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_waveform_footer_loudness_label_contract.py"
+        COMMAND ${Python3_EXECUTABLE} -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_waveform_footer_loudness_label_contract.py"
     )
     set_tests_properties(TestWaveformFooterLoudnessLabelContract PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -7650,6 +7826,7 @@ aura_set_test_labels(TestAcousticSimilarityFile core)
 set(HARKEN_ONNXRUNTIME_ROOT "" CACHE PATH "Pinned ONNX Runtime C++ SDK, optional for audio similarity")
 add_executable(TestSimilarityAnalysisStore EXCLUDE_FROM_ALL
     tests/test_similarity_analysis_store.cpp src/SimilarityAnalysisStore.cpp
+    src/AcousticStorageCodec.cpp tools/StandaloneMiniz.cpp
     src/LibraryStatisticsWorker.cpp ${AURO_THREAD_ID_SOURCE}
     src/AcousticSimilarity.cpp src/AudioEmbeddingService.cpp ${_acoustic_file_sources} ${SQLITE_SOURCES})
 target_include_directories(TestSimilarityAnalysisStore PRIVATE src ${SQLITE_DIR})
@@ -7665,6 +7842,10 @@ if(MSVC)
 endif()
 add_test(NAME TestSimilarityAnalysisStore COMMAND TestSimilarityAnalysisStore)
 aura_set_test_labels(TestSimilarityAnalysisStore core)
+add_executable(TestDatabaseWalPolicy EXCLUDE_FROM_ALL tests/test_database_wal_policy.cpp ${SQLITE_SOURCES})
+target_include_directories(TestDatabaseWalPolicy PRIVATE src ${SQLITE_DIR})
+add_test(NAME TestDatabaseWalPolicy COMMAND TestDatabaseWalPolicy)
+aura_set_test_labels(TestDatabaseWalPolicy core)
 get_target_property(_similarity_store_sources TestSimilarityAnalysisStore SOURCES)
 list(REMOVE_ITEM _similarity_store_sources tests/test_similarity_analysis_store.cpp)
 set(_statistics_worker_store_sources ${_similarity_store_sources})
@@ -7676,6 +7857,21 @@ if(WIN32)
     target_link_libraries(TestLibraryStatisticsWorker PRIVATE bcrypt)
 endif()
 list(REMOVE_ITEM _similarity_store_sources src/LibraryStatisticsWorker.cpp ${AURO_THREAD_ID_SOURCE})
+add_executable(HarkenSimilarityMaintenance EXCLUDE_FROM_ALL tools/similarity_storage_maintenance.cpp
+    ${_similarity_store_sources})
+target_include_directories(HarkenSimilarityMaintenance PRIVATE src ${SQLITE_DIR})
+if(WIN32)
+    target_link_libraries(HarkenSimilarityMaintenance PRIVATE bcrypt)
+endif()
+if(MSVC)
+    target_compile_options(HarkenSimilarityMaintenance PRIVATE /W3 /utf-8)
+endif()
+if(Python3_Interpreter_FOUND)
+    add_test(NAME TestSimilarityStorageMaintenance
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_similarity_storage_maintenance.py"
+            "$<TARGET_FILE:HarkenSimilarityMaintenance>")
+    aura_set_test_labels(TestSimilarityStorageMaintenance core)
+endif()
 add_executable(TestSimilarityIndexer EXCLUDE_FROM_ALL tests/test_similarity_indexer.cpp
     src/SimilarityIndexer.cpp src/AcousticSimilarityFile.cpp ${_similarity_store_sources})
 target_include_directories(TestSimilarityIndexer PRIVATE src ${SQLITE_DIR})

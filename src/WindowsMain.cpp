@@ -8,6 +8,7 @@
 #include "PathUtils.h"  // Canonical folder filtering.
 #include "ScanFailureHistoryCapture.h"
 #include "ScanFailureExport.h"
+#include "ScanDialogQaText.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
 #endif
@@ -1426,6 +1427,9 @@ static bool g_loginPhaseActive = false;
 static std::atomic<bool> g_explicitExitRequested{ false };
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
 static std::atomic<bool> s_qaUpdateExitRequested{ false };
+#endif
+#if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
+static std::atomic<int> s_qaStallProbeMs{ 0 };  // QA-only: pending stall-trace probe duration
 #endif
 static NOTIFYICONDATAW g_trayNid = {};
 static bool g_trayIconAdded = false;
@@ -4034,6 +4038,71 @@ extern std::string ControlAboutWindowForQa(AppState&, const std::string&);
 extern std::string ControlDawSendFeedbackPreview(const nlohmann::json&);
 #endif
 
+#if ARIS_PREVIEW_ISOLATION
+static std::string GetWaveformPaletteQaState(const AppState& state) {
+    s_magicEqQaCollectUntilMs.store(Platform::MonotonicMilliseconds() + 5000, std::memory_order_release);
+    const auto snapshot = ThemeInspector::CopyLatestSnapshot();
+    auto zones = nlohmann::json::object();
+    for (const auto& zone : snapshot.zones) {
+        if (zone.key.rfind("waveform.", 0) != 0) continue;
+        zones[zone.key] = {zone.minX, zone.minY, zone.maxX, zone.maxY};
+    }
+    const auto& palette = state.waveformPalette;
+    const auto& audio = state.audioEngine;
+    const ImVec2 viewportPos = ImGui::GetMainViewport()->Pos;
+    const ImGuiContext& context = *ImGui::GetCurrentContext();
+    return nlohmann::json({
+        {"ok", true}, {"frame", snapshot.frameNumber}, {"zones", zones},
+        {"viewport", {viewportPos.x, viewportPos.y}}, {"region", {audio.getInPoint(), audio.getOutPoint()}},
+        {"mouse", {context.IO.MousePos.x, context.IO.MousePos.y}},
+        {"left_down", context.IO.MouseDown[0]}, {"active_id", context.ActiveId},
+        {"hovered_id", context.HoveredId}, {"hovered_window", context.HoveredWindow ? context.HoveredWindow->Name : ""},
+        {"playing", audio.isPlaying()}, {"position", audio.getPlaybackPosition()},
+        {"frame_intervals", std::vector<float>(s_magicEqQaFrameIntervalsMs,
+            s_magicEqQaFrameIntervalsMs + s_magicEqQaFrameCount)},
+        {"color", state.waveformColorMode == WaveformColorMode::FrequencyColored},
+        {"original_while_color_frames", state.qaRegions.waveOriginalWhileColorFrames},
+        {"colored_draw_frame", state.qaRegions.waveColoredDrawFrame},
+        {"palette", {palette.start, palette.end, palette.steps}},
+        {"language", static_cast<int>(state.settings.language)}, {"scale", state.settings.uiScalePercent}
+    }).dump();
+}
+
+static std::string HandleQaUiPointerPhase(const AppState& state, const std::string& phase,
+                                          ImGuiMouseButton button, float x, float y) {
+    if (!MagicEqQaIsolationReady()) return R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+    if (phase == "waveform_state") return GetWaveformPaletteQaState(state);
+    if (!std::isfinite(x) || !std::isfinite(y) || x < 0.0f || y < 0.0f)
+        return R"({"ok":false,"error":"invalid_pointer_position"})";
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    if (const ImGuiWindow* modal = ImGui::GetTopMostPopupModal()) viewport = modal->Viewport;
+    const unsigned int viewportId = viewport ? viewport->ID : 0;
+    if (phase == "reset") {
+        s_magicEqQaPointer = {};
+        s_magicEqQaFrameCount = 0;
+        return R"({"ok":true,"phase":"reset"})";
+    }
+    if (phase == "hover" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer = {true, false, false, x, y, viewportId, ImGuiMouseButton_Left};
+        return R"({"ok":true,"phase":"hover"})";
+    }
+    if (phase == "down" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer = {true, true, true, x, y, viewportId, button};
+        return R"({"ok":true,"phase":"down"})";
+    }
+    if (phase == "move" && s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer.x = x;
+        s_magicEqQaPointer.y = y;
+        return R"({"ok":true,"phase":"move"})";
+    }
+    if (phase == "up" && s_magicEqQaPointer.active && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer = {true, true, false, x, y, viewportId, s_magicEqQaPointer.button};
+        return R"({"ok":true,"phase":"up"})";
+    }
+    return R"({"ok":false,"error":"invalid_pointer_transition"})";
+}
+#endif
+
 static void PollQaCommandFile(AppState& state) {
     static int s_pollSkip = 0;
     const int pollSkipTarget = IsHarkenSearchHarnessMultiInstanceEnabled() ? 1 : 10;
@@ -5155,6 +5224,7 @@ static void PollQaCommandFile(AppState& state) {
                 {"effective_row_height",state.settings.getEffectiveRowHeight()},{"live_scan_threads",state.scanWorkerThreads},
                 {"draft_monitor",editor.app.Value().monitorLayout},{"live_monitor",state.settings.monitorLayout},
                 {"draft_day",editor.runtime.Value().day},{"draft_night",editor.runtime.Value().night},
+                {"draft_day_imported",editor.runtime.Value().dayImported},{"draft_night_imported",editor.runtime.Value().nightImported},
                 {"draft_fft",editor.runtime.Value().fft},{"live_fft",state.spectrogramFFTSize},{"default_fft",GetReadableSpectrogramPreset().fftSize},
                 {"schedule",(int)editor.app.Value().themeScheduleMode},{"tool",editor.action},{"recording",editor.recording},
                 {"error",su::SettingsEditor().error},{"imgui_errors",ImGui::GetCurrentContext()->ErrorCountCurrentFrame},
@@ -6342,7 +6412,8 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"instrument_count\":" + std::to_string(state.instrumentPillState.size()) + ",";
         result += "\"all_file_types\":" + std::string(
             state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-            state.showAIFF && state.showM4A && state.showWMA && state.showOther ? "true" : "false") + "},";
+            state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+            state.showWv ? "true" : "false") + "},";
 #endif
         result += "\"history_panel_visible\":" + std::string(state.showHistoryPanel ? "true" : "false") + ",";
         result += "\"metadata_dialog_visible\":" + std::string((state.showMetadataEditDialog || state.metadataEditMode) ? "true" : "false") + ",";
@@ -6621,6 +6692,12 @@ static void PollQaCommandFile(AppState& state) {
             for (int i = 0; i < aura::kBackfillJobKindCount; ++i) queued += std::max(0, backfill.byKind[i]);
             result += "\"backfill_queued\":" + std::to_string(queued) + ",";
             result += "\"backfill_inflight\":" + std::to_string(std::max(0, backfill.inFlight)) + ",";
+            result += "\"backfill_pending_rows\":" + std::to_string(backfill.pendingTableRows) + ",";
+            for (int kind = 0; kind < aura::kBackfillJobKindCount; ++kind) {
+                static const char* const kKindNames[aura::kBackfillJobKindCount] = {"cover", "waveform", "metadata"};
+                result += "\"backfill_inflight_" + std::string(kKindNames[kind]) + "\":" +
+                    std::to_string(std::max(0, backfill.inFlightByKind[kind])) + ",";
+            }
             result += "\"backfill_pool_running\":" + std::string(aura::GlobalBackfillWorkerPool().running() ? "true" : "false") + ",";
             result += "\"backfill_watchdog_attempts\":" + std::to_string(state.backfillWatchdogAttempts) + ",";
             result += "\"backfill_watchdog_starts\":" + std::to_string(state.backfillWatchdogStarts) + ",";
@@ -6674,6 +6751,12 @@ static void PollQaCommandFile(AppState& state) {
         result = "{\"ok\":true,\"cmd\":\"focus_window\"}";
 
     } else if (cmd == "search") {
+        if (getBool(raw, "shuffle", false)) {
+            // QA seam: run the real dice path (async random refresh + play first).
+            extern void ShuffleRandomForQa(AppState&);
+            ShuffleRandomForQa(state);
+            result = "{\"ok\":true,\"cmd\":\"search\",\"shuffle\":true}";
+        } else {
         std::string query = getStr(raw, "query");
         if (query.size() < sizeof(state.searchBuffer) - 1) {
             strncpy_s(state.searchBuffer, sizeof(state.searchBuffer), query.c_str(), _TRUNCATE);
@@ -6703,6 +6786,7 @@ static void PollQaCommandFile(AppState& state) {
                     (state.filterQueryState == FilterQueryState::Idle || state.filterQueryState == FilterQueryState::Ready)
                     ? "true" : "false")
                + "}";
+        }
 
     } else if (cmd == "select_row") {
         int row = getInt(raw, "row", -1);
@@ -6931,6 +7015,7 @@ static void PollQaCommandFile(AppState& state) {
             if (!enabled) {
                 state.showMP3 = state.showFLAC = state.showOGG =
                     state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                state.showWv = true;
                 state.showLosslessWavPack = false;
             }
             cancelPendingSearchForQaMutation();
@@ -7765,6 +7850,28 @@ static void PollQaCommandFile(AppState& state) {
             result = "{\"ok\":true,\"cmd\":\"set_theme\",\"theme\":" + std::to_string(theme) + "}";
         }
 
+    } else if (cmd == "diagnostic_mode") {
+#if AURA_BUILD_DIAGNOSTICS
+        // QA-only: turn the real diagnostic mode on so the stall trace and the
+        // bundle export can be exercised without the F10 overlay.
+        const bool enabled = getBool(raw, "enabled", true);
+        state.settings.diagnosticMode = enabled;
+        SetDiagnosticFileEnabled(enabled);
+        result = std::string("{\"ok\":true,\"cmd\":\"diagnostic_mode\",\"enabled\":") +
+                 (enabled ? "true" : "false") + "}";
+#else
+        result = "{\"ok\":false,\"cmd\":\"diagnostic_mode\",\"error\":\"diagnostics_disabled\"}";
+#endif
+    } else if (cmd == "stall_trace_probe") {
+#if AURA_BUILD_DIAGNOSTICS
+        // QA-only: proves the stall trace names the phase that held the UI thread.
+        const int requested = getInt(raw, "ms", 250);
+        const int probeMs = (std::max)(100, (std::min)(2000, requested));
+        s_qaStallProbeMs.store(probeMs, std::memory_order_release);
+        result = "{\"ok\":true,\"cmd\":\"stall_trace_probe\",\"ms\":" + std::to_string(probeMs) + "}";
+#else
+        result = "{\"ok\":false,\"cmd\":\"stall_trace_probe\",\"error\":\"diagnostics_disabled\"}";
+#endif
     } else if (cmd == "diagnostic_export") {
 #if AURA_BUILD_DIAGNOSTICS
         const bool started = harken::diagnostic_overlay::StartExportForQa();
@@ -7877,6 +7984,12 @@ static void PollQaCommandFile(AppState& state) {
         s_magicEqQaCollectUntilMs.store(Platform::MonotonicMilliseconds() + 10000, std::memory_order_release);
         if (!isolated || state.dbSwitchInProgress || !s_mainUiReady.load()) {
             result = R"({"ok":false,"error":"isolated_ready_library_required"})";
+        } else if (action == "drop_failure_details") {
+            // Simulates an unreadable per-file record list; failure counters stay intact.
+            std::lock_guard<std::mutex> lk(state.scanErrorMutex);
+            state.scanErrorMessages_.clear();
+            state.scanErrorMessageCounts_.clear();
+            result = R"({"ok":true})";
         } else if (action == "cleanup") {
             extern bool StartGlobalMissingRecordsCleanupForQa(AppState&);
             const bool idle = !state.isScanning.load() && !state.scanCompletionPending.load() &&
@@ -7989,7 +8102,12 @@ static void PollQaCommandFile(AppState& state) {
                 {"removal", {{"active", state.folderRemoval.Active()}, {"phase", static_cast<int>(state.folderRemovalPhase)},
                     {"count", state.folderRemovalCount}, {"details", state.folderRemovalDetails},
                     {"error", state.folderRemovalError}}},
-                {"manual_similarity", state.manualSimilarityTask}}).dump();
+                {"manual_similarity", state.manualSimilarityTask},
+                {"scan_dialog_texts", [&] { auto rows = nlohmann::json::array();
+                    for (const auto& text : HarkenSearch::g_scanDialogQaTexts)
+                        rows.push_back({{"id", text.id}, {"text", text.text}});
+                    return rows; }()},
+                {"scan_dialog_texts_frame", HarkenSearch::g_scanDialogQaFrame}}).dump();
         } else result = R"({"ok":false,"error":"unknown_scan_ui_action"})";
 #else
         result = R"({"ok":false,"error":"preview_isolation_disabled"})";
@@ -9182,30 +9300,8 @@ static void PollQaCommandFile(AppState& state) {
         const std::string phase = getStr(raw, "phase");
         const float x = static_cast<float>(getDouble(raw, "x", -1.0));
         const float y = static_cast<float>(getDouble(raw, "y", -1.0));
-        if (!MagicEqQaIsolationReady() || x < 0.0f || y < 0.0f) {
-            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
-        } else {
-            // A modal lives in its own ImGui viewport, so the pointer must carry that
-            // viewport ID or the click never reaches the dialog.
-            const ImGuiViewport* viewport = ImGui::GetMainViewport();
-            if (const ImGuiWindow* modal = ImGui::GetTopMostPopupModal()) viewport = modal->Viewport;
-            const unsigned int viewportId = viewport ? viewport->ID : 0;
-        if (phase == "reset") {
-            s_magicEqQaPointer = {};
-            result = R"({"ok":true,"phase":"reset"})";
-        } else if (phase == "hover" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
-            s_magicEqQaPointer = {true, false, false, x, y, viewportId, ImGuiMouseButton_Left};
-            result = R"({"ok":true,"phase":"hover"})";
-        } else if (phase == "down" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
-            s_magicEqQaPointer = {true, true, true, x, y, viewportId, ImGuiMouseButton_Left};
-            result = R"({"ok":true,"phase":"down"})";
-        } else if (phase == "up" && s_magicEqQaPointer.active && !s_magicEqQaPointer.pending) {
-            s_magicEqQaPointer = {true, false, true, x, y, viewportId, ImGuiMouseButton_Left};
-            result = R"({"ok":true,"phase":"up"})";
-        } else {
-            result = R"({"ok":false,"error":"invalid_pointer_transition"})";
-        }
-        }
+        const ImGuiMouseButton button = getStr(raw, "button") == "right" ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+        result = HandleQaUiPointerPhase(state, phase, button, x, y);
 #else
         result = R"({"ok":false,"error":"preview_isolation_disabled"})";
 #endif
@@ -15097,6 +15193,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Main loop
     bool running = true;
+    // A hidden/minimized window stops presenting while its wall clock keeps
+    // running; the restore frame must not be judged as a UI stall.
+    bool windowHiddenLastFrame = false;
     MSG msg = {};
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
     struct DockTraceSample {
@@ -15226,6 +15325,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // 窗口最小化或隐藏时不进行主窗口 OpenGL 呈现，避免 NVIDIA 驱动在 DrvPresentBuffers 内空指针崩溃 (ACCESS_VIOLATION 0x4)
         // 已拖出的平台视口仍要继续刷新，否则副屏面板会跟着主窗口一起冻住。
         const bool mainWindowHidden = IsIconic(hwnd) || !Platform::WindowIsVisible(hwnd);
+        const bool intervalSpannedHiddenWindow = mainWindowHidden || windowHiddenLastFrame;
+        windowHiddenLastFrame = mainWindowHidden;
 #if AURA_BUILD_DIAGNOSTICS
         if (mainWindowHidden && state.diagnosticOverlayMonitor.IsOpen()) state.diagnosticOverlayMonitor.Pause();
 #endif
@@ -15246,6 +15347,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         //   3. 前台空闲    → ~15fps (Sleep 66)    无输入无播放时自动降速
         //   4. 前台活跃    → fpsLimit (默认 60)   正常交互
         bool intentionalFrameThrottleSleep = false;
+        float intentionalThrottleSleepMs = 0.0f;
+        auto intentionalSleep = [&](int ms) {
+            intentionalFrameThrottleSleep = true;
+            intentionalThrottleSleepMs += (float)ms;
+            Platform::SleepMilliseconds(ms);
+        };
         if (!ShouldDisableHarnessBgThrottle()) {
             // Any foreground window owned by this process counts as active.
             // This includes WebView2 child windows and auxiliary application windows.
@@ -15289,37 +15396,30 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 // settings or child windows move focus between process-owned HWNDs.
                 if (interactIdleSec < 0.5) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_interact_wake sleep=16 interactIdle=%.2f", interactIdleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(16);
+                    intentionalSleep(16);
                 } else if (visibleNotMinimized && idleSec < 2.0) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_visible_recent_input sleep=16 idle=%.2f", idleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(16);
+                    intentionalSleep(16);
                 } else if (scanForegroundPending) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_scan_completion_pending sleep=16 scanForegroundPending=%d", (int)scanForegroundPending);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(16);
+                    intentionalSleep(16);
                 } else if (hasPendingWork) {
                     // 后台有活（封面去重/预加载/扫描）时跑 ~30fps 让准备工作尽快完成
                     DIAG_ACTION_FMT("FrameThrottle", "BG_pending sleep=33 playing=%d scanForegroundPending=%d", (int)audioPlaying, (int)scanForegroundPending);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(33);
+                    intentionalSleep(33);
                 } else if (visibleNotMinimized) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_visible_idle sleep=66 idle=%.1f", idleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(66);
+                    intentionalSleep(66);
                 } else {
                     // 真正空闲：~4fps 省电
                     int ms = audioPlaying ? 66 : 250;
                     DIAG_ACTION_FMT("FrameThrottle", "BG sleep=%d playing=%d idle=%.1f", ms, (int)audioPlaying, idleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(ms);
+                    intentionalSleep(ms);
                 }
             } else if (foregroundIdle) {
                 // 前台但完全空闲：降到 ~15fps，肉眼无感但 CPU/GPU 降 75%
                 DIAG_ACTION_FMT("FrameThrottle", "FG_idle sleep=66 idle=%.1f pending=%d scanForegroundPending=%d", idleSec, (int)hasPendingWork, (int)scanForegroundPending);
-                intentionalFrameThrottleSleep = true;
-                Platform::SleepMilliseconds(66);
+                intentionalSleep(66);
             }
             // else: 前台活跃，不额外 Sleep，由 fpsLimit 控制
         }
@@ -15377,8 +15477,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // ── DevTools：诊断心跳（上线构建 AURA_BUILD_DIAGNOSTICS=0 时为空）
         {
             DevTools_TickFrame(state.settings.diagnosticMode);
-            DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalFrameThrottleSleep);
+            DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalThrottleSleepMs,
+                                   intervalSpannedHiddenWindow);
             DevTools_ResetFramePhases();
+#if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
+            const int stallProbeMs = s_qaStallProbeMs.exchange(0, std::memory_order_acq_rel);
+            if (stallProbeMs > 0) DevTools_RunStallTraceProbe(stallProbeMs);
+#endif
             static int s_diagFrameCounterMain = 0;
             if (state.settings.diagnosticMode && (++s_diagFrameCounterMain % 300 == 0)) {
                 DevTools_LogFrameFps(DiagnosticsLogger::instance().currentFps());

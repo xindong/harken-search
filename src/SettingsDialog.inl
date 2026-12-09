@@ -90,15 +90,23 @@
         }
         const auto previousDay=schedule::Palette(schedule::Period::Day);
         const auto previousNight=schedule::Palette(schedule::Period::Night);
+        const auto previousDayName=schedule::ImportedThemeName(schedule::Period::Day);
+        const auto previousNightName=schedule::ImportedThemeName(schedule::Period::Night);
         bool dayWritten=false,nightWritten=false;
         std::string paletteError;
         bool saved=true;
-        if (nextRuntime.day!=oldRuntime.day && nextRuntime.day>=0) {
-            saved=schedule::SavePalette(schedule::Period::Day,MakeBuiltinScheme(su::StockThemes[nextRuntime.day]),paletteError); dayWritten=saved;
-        }
-        if (saved && nextRuntime.night!=oldRuntime.night && nextRuntime.night>=0) {
-            saved=schedule::SavePalette(schedule::Period::Night,MakeBuiltinScheme(su::StockThemes[nextRuntime.night]),paletteError); nightWritten=saved;
-        }
+        auto savePaletteIfChanged=[&](schedule::Period period,int nextIndex,int oldIndex,
+                                     const std::string& nextImported,const std::string& oldImported,bool& written) {
+            if (nextIndex==oldIndex && nextImported==oldImported) return true;
+            ThemeColorScheme scheme;
+            if (!su::ResolveSchedulePalette(nextIndex,nextImported,scheme)) return false;
+            written=schedule::SavePalette(period,scheme,paletteError,nextImported);
+            return written;
+        };
+        saved=savePaletteIfChanged(schedule::Period::Day,nextRuntime.day,oldRuntime.day,
+            nextRuntime.dayImported,oldRuntime.dayImported,dayWritten);
+        if (saved) saved=savePaletteIfChanged(schedule::Period::Night,nextRuntime.night,oldRuntime.night,
+            nextRuntime.nightImported,oldRuntime.nightImported,nightWritten);
         const auto nextMode=next.themeScheduleMode;
         const auto liveTheme=state.settings.theme;
         const bool liveUseCustomColors=state.settings.useCustomColors;
@@ -141,8 +149,8 @@
             state.pendingReverseRestore=oldPendingReverseRestore;
             std::string rollbackError;
             bool restored=true;
-            if (dayWritten) restored &= schedule::SavePalette(schedule::Period::Day,previousDay,rollbackError);
-            if (nightWritten) restored &= schedule::SavePalette(schedule::Period::Night,previousNight,rollbackError);
+            if (dayWritten) restored &= schedule::SavePalette(schedule::Period::Day,previousDay,rollbackError,previousDayName);
+            if (nightWritten) restored &= schedule::SavePalette(schedule::Period::Night,previousNight,rollbackError,previousNightName);
             if (themePreferencesChanged) schedule::SetMode(state,schedule::Mode::Off);
             state.settings=oldSettings;
             if (themePreferencesChanged) {
@@ -343,9 +351,6 @@
             su::Page::Diagnostics, su::Page::ExternalAi,
         };
         for (const auto page : navigationPages) {
-#if !AURA_BUILD_DIAGNOSTICS
-            if (page==su::Page::Diagnostics) continue;
-#endif
             const auto i=static_cast<int>(page);
             ImGui::PushID(i);
             const char* label=su::PageLabel(page);
@@ -437,12 +442,38 @@
             return changed;
         };
         auto stringInput=[&](std::string& value){char buffer[2048]{};std::snprintf(buffer,sizeof(buffer),"%s",value.c_str());if(ImGui::InputText("##value",buffer,sizeof(buffer)))value=buffer;};
-        auto themedSelector=[&](int& value,const char* editAction=nullptr){
-            const char* preview=su::StockLabel(value);
+        auto themedSelector=[&](int& value,std::string& importedName,const char* editAction=nullptr){
+            const std::string preview=importedName.empty()?su::StockLabel(value):importedName;
+            auto fitLabel=[](const std::string& text,float maxWidth) {
+                if (maxWidth<=0.f || ImGui::CalcTextSize(text.c_str()).x<=maxWidth) return text;
+                const char* ellipsis="\xE2\x80\xA6";
+                size_t end=text.size();
+                while (end>0) {
+                    do { --end; } while (end>0 && (static_cast<unsigned char>(text[end]) & 0xC0)==0x80);
+                    std::string candidate=text.substr(0,end)+ellipsis;
+                    if (ImGui::CalcTextSize(candidate.c_str()).x<=maxWidth) return candidate;
+                }
+                return std::string(ellipsis);
+            };
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12,8));
             const bool open=ImGui::BeginCombo("##value","");
             if(open){
-                for(int i=0;i<5;++i){if(ImGui::Selectable(su::StockLabel(i),value==i))value=i;su::Observe(("theme-option-"+std::to_string(i)).c_str());}
+                for(int i=0;i<5;++i){if(ImGui::Selectable(su::StockLabel(i),value==i && importedName.empty())){value=i;importedName.clear();}su::Observe(("theme-option-"+std::to_string(i)).c_str());}
+                const auto& imported=su::ImportedThemes();
+                if(!imported.empty()){
+                    ImGui::Separator();
+                    const float labelMax=ImGui::GetContentRegionAvail().x;
+                    for(int i=0;i<(int)imported.size();++i){
+                        const std::string& name=imported[i].name;
+                        const bool selected=value==5+i && importedName==name;
+                        const std::string label=fitLabel(name,labelMax);
+                        ImGui::PushID(1000+i);
+                        if(ImGui::Selectable(label.c_str(),selected)){value=5+i;importedName=name;}
+                        if(ImGui::IsItemHovered() && label!=name)ImGui::SetTooltip("%s",name.c_str());
+                        ImGui::PopID();
+                        su::Observe(("theme-imported-"+std::to_string(i)).c_str());
+                    }
+                }
 #if AURA_BUILD_DIAGNOSTICS
                 if(editAction && ProductEdition::hasFeature("theme_editor")){
                     ImGui::Separator();
@@ -453,7 +484,7 @@
                 if(ImGui::IsKeyPressed(ImGuiKey_Escape))ImGui::CloseCurrentPopup();
                 ImGui::EndCombo();
             }
-            centeredComboText(preview);
+            centeredComboText(preview.c_str());
             ImGui::PopStyleVar();
         };
         auto transportSwitch=[&](bool& visible,float width){
@@ -475,6 +506,7 @@
                 dl->AddRect(ImVec2(p.x-2,p.y-2),ImVec2(end.x+2,end.y+2),ImGui::GetColorU32(preview.controlAccent),14.f,0,2.f);
         };
 #include "SettingsDawFields.inl"
+#include "SettingsDiagnosticExport.inl"
         auto drawEntry=[&](const su::Entry& entry,bool trailingSeparator=true,float rightInset=0.f){
             const auto& id=entry.id;
             if (!su::Available(entry,AURA_BUILD_DIAGNOSTICS!=0,draft.themeScheduleMode!=schedule::Mode::Off,kEnableLufsUiAndDetection)) return;
@@ -523,11 +555,12 @@
             su::Observe(id.c_str());
             const float bottom=std::max(labelBottom,ImGui::GetCursorPosY());
             ImGui::SetCursorPos(ImVec2(rowX,std::max(rowY+42.f,bottom)));
+            if(id=="diagnosticExport") drawDiagnosticExportStatus(rowX+rowW-2);
             if(trailingSeparator){
                 // An inset row keeps its separator inside the same column as the text,
                 // otherwise the line would run under the card's right padding.
                 const ImVec2 line=ImGui::GetCursorScreenPos();
-                if(rightInset>0.f)ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),ImVec2(line.x+rowW,line.y+3.f),false);
+                if(rightInset>0.f)ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),ImVec2(line.x+rowW,line.y+3.f),true);
                 ImGui::Separator();
                 if(rightInset>0.f)ImGui::PopClipRect();
             }

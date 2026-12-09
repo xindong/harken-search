@@ -6,6 +6,7 @@
 #include "Version.h"
 #include "nlohmann_json.hpp"
 #include "platform/diagnostic_log_bundle_file.h"
+#include "update/UpdateStateStore.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +31,9 @@ struct EventRule {
     bool prefix = false;
     const char* exportCategory = nullptr;
     bool exportReason = false;
+    // Exports the bounded [A-Za-z0-9_.-] token that follows the prefix instead
+    // of dropping the detail. Used for fixed identifiers such as frame phases.
+    bool exportToken = false;
 };
 
 constexpr EventRule kEvents[]{
@@ -122,6 +126,9 @@ constexpr EventRule kEvents[]{
     {Type::Action, "UI", "Physical All-Select Executed", "PhysicalAllSelect"},
     {Type::Metric, "Frame", "FPS", "FPS"},
     {Type::Metric, "Pointer", "FrameSpikeMs", "FrameSpikeMs"},
+    {Type::Metric, "Pointer", "UiStallMs", "UiStallMs"},
+    {Type::Metric, "Pointer", "UiStallOutsideFrameMs", "UiStallOutsideFrameMs"},
+    {Type::Performance, "Pointer", "StallPhase ", "UiStallPhase", true, nullptr, false, true},
     {Type::Performance, "WebView", "FrameOverhead", "FrameOverhead"},
 };
 
@@ -213,6 +220,16 @@ Json publicRow(const DiagLogEntry& entry, int64_t clickMs, size_t threadGroup) {
                 if (!code.empty()) result["reason_code"] = sensitive ? "redacted" : code;
             }
         }
+        if (match->exportToken && detail.size() > match->detail.size()) {
+            std::string token;
+            for (const char ch : detail.substr(match->detail.size())) {
+                const bool keep = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                                  (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.';
+                if (!keep || token.size() >= 48) break;
+                token.push_back(ch);
+            }
+            if (!token.empty()) result["phase"] = token;
+        }
         if (entry.type == Type::Performance && std::isfinite(entry.durationMs) && entry.durationMs >= 0)
             result["duration_ms"] = entry.durationMs;
         if (entry.type == Type::Metric && std::isfinite(entry.value))
@@ -222,8 +239,9 @@ Json publicRow(const DiagLogEntry& entry, int64_t clickMs, size_t threadGroup) {
 }
 
 struct BundleJson {
-    std::string manifest;
+    Json manifest;
     std::string logs;
+    std::string updateState;
     bool empty;
 };
 
@@ -247,7 +265,7 @@ BundleJson serialize(const DiagLogSnapshot& snapshot, DiagnosticLogBuildLabels l
         logs.push_back(publicRow(*entry, snapshot.clickMs, group.first->second));
     }
     const bool empty = logs.empty();
-    const Json manifest = {
+    Json manifest = {
         {"schema", "harken.diagnostic-log-bundle.v1"},
         {"version", safeBuildLabel(labels.version)},
         {"build_id", safeBuildLabel(labels.buildId)},
@@ -268,12 +286,13 @@ BundleJson serialize(const DiagLogSnapshot& snapshot, DiagnosticLogBuildLabels l
             "Dropped entries is a process total, not a window loss count. The flags reflect the capture time.",
         }},
     };
-    return {manifest.dump(), logs.dump(), empty};
+    return {std::move(manifest), logs.dump(), {}, empty};
 }
 
 using ArchiveBytes = std::unique_ptr<void, decltype(&mz_free)>;
 
-ArchiveBytes compress(const BundleJson& bundle, size_t& size) {
+ArchiveBytes compress(const BundleJson& bundle, const char* logsFilename, size_t& size) {
+    const auto manifest = bundle.manifest.dump();
     std::tm fixedDate{};
     fixedDate.tm_year = 80;
     fixedDate.tm_mday = 2;
@@ -288,12 +307,33 @@ ArchiveBytes compress(const BundleJson& bundle, size_t& size) {
                                           nullptr, 0, nullptr, 0);
     };
     void* bytes = nullptr;
-    const bool ok = add("manifest.json", bundle.manifest) && add("logs.json", bundle.logs) &&
+    const bool ok = add("manifest.json", manifest) &&
+                    (bundle.logs.empty() || add(logsFilename, bundle.logs)) &&
+                    (bundle.updateState.empty() || add("update-state.json", bundle.updateState)) &&
                     mz_zip_writer_finalize_heap_archive(&archive, &bytes, &size);
     mz_zip_writer_end(&archive);
     ArchiveBytes result(bytes, &mz_free);
     if (!ok) result.reset();
     return result;
+}
+
+DiagnosticLogBundleResult publish(const BundleJson& bundle, const char* logsFilename,
+                                  const fs::path& root, int64_t clickMs) {
+    size_t size = 0;
+    const auto archive = compress(bundle, logsFilename, size);
+    if (!archive || !size) return {Status::EncodeFailed, {}};
+    return Platform::DiagnosticLogBundleFile::Publish(
+        root, clickMs, archive.get(), size, bundle.empty);
+}
+
+const char* inputStatusName(DiagnosticBundleInputStatus status) {
+    switch (status) {
+    case DiagnosticBundleInputStatus::Included: return "included";
+    case DiagnosticBundleInputStatus::Disabled: return "disabled";
+    case DiagnosticBundleInputStatus::Missing: return "missing";
+    case DiagnosticBundleInputStatus::Unavailable: return "unavailable";
+    }
+    return "unavailable";
 }
 
 } // namespace
@@ -305,14 +345,57 @@ DiagnosticLogBundleResult WriteDiagnosticLogBundle(
     try {
         const auto bundle = serialize(snapshot, labels.value_or(
             DiagnosticLogBuildLabels{SOUNDMANAGER_VERSION_STRING, AIRS_BUILD_ID}));
-        size_t size = 0;
-        const auto archive = compress(bundle, size);
-        if (!archive || !size) return {Status::EncodeFailed, {}};
-        return Platform::DiagnosticLogBundleFile::Publish(
-            root, snapshot.clickMs, archive.get(), size, bundle.empty);
+        return publish(bundle, "logs.json", root, snapshot.clickMs);
     } catch (...) {
         return {Status::EncodeFailed, {}};
     }
+}
+
+DiagnosticSupportBundleResult WriteDiagnosticSupportBundle(
+    int64_t clickMs, const DiagLogSnapshot* snapshot,
+    const aris::update::PersistedUpdateState& state, const fs::path& root,
+    std::optional<DiagnosticLogBuildLabels> labels) noexcept {
+    using Input = DiagnosticBundleInputStatus;
+    using State = aris::update::PersistedUpdateStateStatus;
+    DiagnosticSupportBundleResult result;
+    if (root.empty()) {
+        result.archive.status = Status::InvalidRoot;
+        return result;
+    }
+    try {
+        DiagLogSnapshot emptySnapshot;
+        emptySnapshot.clickMs = clickMs;
+        auto bundle = serialize(snapshot && snapshot->enabled ? *snapshot : emptySnapshot,
+                                labels.value_or(DiagnosticLogBuildLabels{
+                                    SOUNDMANAGER_VERSION_STRING, AIRS_BUILD_ID}));
+        if (snapshot) {
+            result.diagnostics = !snapshot->enabled ? Input::Disabled
+                               : bundle.empty ? Input::Missing : Input::Included;
+        } else {
+            bundle.manifest["diagnostics_enabled"] = nullptr;
+        }
+        if (result.diagnostics != Input::Included) bundle.logs.clear();
+
+        if (state.status == State::Present) {
+            auto copy = aris::update::UpdateStateStore::SerializeDiagnosticCopy(state.bytes);
+            if (copy.ok()) {
+                result.updateState = Input::Included;
+                bundle.updateState = std::move(copy.bytes);
+            }
+        } else if (state.status == State::Missing) {
+            result.updateState = Input::Missing;
+        }
+        bundle.empty = bundle.logs.empty() && bundle.updateState.empty();
+        bundle.manifest["schema"] = "harken.diagnostic-support-bundle.v1";
+        bundle.manifest["inputs"] = {
+            {"diagnostics", inputStatusName(result.diagnostics)},
+            {"update_state", inputStatusName(result.updateState)},
+        };
+        result.archive = publish(bundle, "diagnostics.json", root, clickMs);
+    } catch (...) {
+        result.archive = {};
+    }
+    return result;
 }
 
 } // namespace HarkenSearch

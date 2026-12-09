@@ -19,6 +19,16 @@ int main() {
     const auto encoded = EncodePalette(night);
     Check(DecodePalette(encoded, Period::Night, decoded, error), "night round trip");
     Check(PalettesEqual(night, decoded), "preset identity survives palette round trip");
+    const std::string selectedTheme = "Zinnia Light";
+    const auto imported = EncodePalette(night, selectedTheme);
+    std::string importedName;
+    Check(DecodePalette(imported, Period::Day, decoded, error, &importedName), "imported palette round trip");
+    Check(importedName == selectedTheme && PalettesEqual(night, decoded),
+          "the same colors must not erase the name of the selected imported theme");
+    Check(DecodePalette("{broken", Period::Day, decoded, error, &importedName) == false &&
+          importedName == selectedTheme, "invalid snapshots preserve the previous name");
+    Check(DecodePalette(encoded, Period::Day, decoded, error, &importedName) && importedName.empty(),
+          "legacy snapshots load without an imported name");
     size_t count = 0;
     const auto* fields = GetThemeEditorItems(count);
     for (size_t i = 0; i < count; ++i) {
