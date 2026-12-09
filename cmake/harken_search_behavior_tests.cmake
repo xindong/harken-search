@@ -4570,14 +4570,20 @@ add_executable(TestBatchMetadataRuleEdit EXCLUDE_FROM_ALL
     src/BatchRenamePolicy.cpp
     src/Utils.cpp
     src/platform/filesystem_std.cpp
-    src/platform/harken_user_data_layout.cpp
-    src/platform/harken_legacy_data_migrator.cpp
-    src/platform/system_win32.cpp
     ${AURO_AUDIO_TEXT_SOURCE}
 )
 if(WIN32)
     target_sources(TestBatchMetadataRuleEdit PRIVATE
         src/platform/filesystem_win32.cpp
+        src/platform/harken_user_data_layout.cpp
+        src/platform/harken_legacy_data_migrator.cpp
+        src/platform/system_win32.cpp
+    )
+elseif(APPLE)
+    target_sources(TestBatchMetadataRuleEdit PRIVATE
+        tests/test_get_exe_dir_stub.cpp
+        tests/test_utils_credentials_stub.cpp
+        src/platform/harken_user_data_layout_macos.cpp
     )
 endif()
 target_include_directories(TestBatchMetadataRuleEdit PRIVATE

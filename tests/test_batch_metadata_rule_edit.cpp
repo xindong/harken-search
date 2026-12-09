@@ -66,6 +66,26 @@ int main() {
           "change counters reflect per-row results");
     check(forward.CanApply(), "preview with changes can be applied");
 
+    const std::vector<md::RuleEditRecord> titleBatch = {
+        record(21, "A.wav", "Old A", "Old A description", "Old A keyword"),
+        record(22, "B.wav", "Old B", "Old B description", "Old B keyword"),
+        record(23, "C.wav", "Old C", "Old C description", "Old C keyword"),
+    };
+    const auto titlePreview = md::BuildRuleEditPreview(
+        md::RuleEditColumn::Title, titleBatch, {rule(md::RuleEditMode::Replace, "Old ", "New ")});
+    check(titlePreview.CanApply() && titlePreview.changeCount == 3 &&
+              titlePreview.rows.size() == 3,
+          "title preview includes three changes");
+    if (titlePreview.rows.size() == titleBatch.size()) {
+        for (size_t index = 0; index < titleBatch.size(); ++index) {
+            const auto& source = titleBatch[index];
+            const auto& row = titlePreview.rows[index];
+            check(row.id == source.id && row.oldValue == source.title &&
+                      row.newValue == "New " + source.title.substr(4),
+                  "title preview pairs each selected record with its own before and after value");
+        }
+    }
+
     const std::vector<md::RuleEditRule> reversed = {chain[1], chain[0]};
     md::RuleEditPreview backward =
         md::BuildRuleEditPreview(md::RuleEditColumn::Title, records, reversed);
