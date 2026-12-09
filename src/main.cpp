@@ -36100,6 +36100,7 @@ void RenderUI(AppState& state) {
                     state.showScanDialog = true;
                     ImGui::CloseCurrentPopup();
                 }
+                if (resume) HarkenSearch::SetTooltip("%s", L(ScanUi_RescanSkipImportedHint));
                 ThemeInspector::RegisterLastItem("scan.result.rescan");
             }
             const ImVec2 doneSize = aura::ui::FittedActionButtonSize(L(Done), ImVec2(100.0f, 32.0f));
