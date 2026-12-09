@@ -82,6 +82,7 @@ void ResetDatabaseSessionViewState(AppState& state) {
     state.filterQueryAppliedGeneration = 0;
     state.filterQueryState = FilterQueryState::Idle;
     state.filterQueryError.clear();
+    state.filterQuerySyntaxError = false;
 
     for (auto& tab : state.listTabs) {
         tab.searchResults.clear();

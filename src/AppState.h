@@ -3322,6 +3322,7 @@ struct AppState {
     uint64_t filterQueryAppliedGeneration = 0;
     FilterQueryState filterQueryState = FilterQueryState::Idle;
     std::string filterQueryError;
+    bool filterQuerySyntaxError = false;
     double lastFilterQueryMs = 0.0;
 
     // 当前筛选结果对应的 Facet（封面/路径）
