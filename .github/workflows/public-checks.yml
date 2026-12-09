@@ -154,10 +154,10 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
-      - name: Run legacy database and FLAC/OGG import tests
+      - name: Run database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
-          -R "^(TestWritableLegacyHarkenMeta|LegacyVorbisRefresh|MusicOnlyFlacScan)$"
+          -R "^(TestWritableLegacyHarkenMeta|TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan)$"
       - name: Run waveform spectral color regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
