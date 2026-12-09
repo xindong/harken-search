@@ -205,6 +205,41 @@ int testUcsSubcategoryDatabase() {
     Check(forestFacetOk, "facet folds case for grouping while preserving vendor/user source values and distinct file counts");
     Check(unassignedFacetOk, "facet includes a separate unassigned state with a file count");
 
+    // The picker now loads counts/sources from a background read-only connection and fetches
+    // original spellings per row on demand; both must match the synchronous full getter.
+    {
+        std::vector<Database::UcsSubcategoryFacet> summary;
+        std::string summaryError;
+        const bool summaryOk = Database::loadUcsSubcategoryFacetSummaryFromFile(
+            dbPath.u8string(), 100, &summary, &summaryError);
+        Check(summaryOk, "background facet summary loads from a readonly connection: " + summaryError);
+        bool summaryMatch = summaryOk && summary.size() == facets.size();
+        if (summaryMatch) {
+            for (size_t i = 0; i < facets.size(); ++i) {
+                summaryMatch = summaryMatch &&
+                    summary[i].normalizedValue == facets[i].normalizedValue &&
+                    summary[i].fileCount == facets[i].fileCount &&
+                    summary[i].unassigned == facets[i].unassigned &&
+                    summary[i].sources == facets[i].sources;
+            }
+        }
+        Check(summaryMatch, "background facet summary matches the synchronous getter");
+
+        bool valuesMatch = true;
+        for (const auto& facet : facets) {
+            if (facet.unassigned) continue;
+            const auto lazyValues = database.getUcsSubcategoryFacetValues(facet.normalizedValue);
+            auto keys = [](std::vector<Database::UcsSubcategoryFacetValue> values) {
+                std::vector<std::string> result;
+                for (const auto& value : values) result.push_back(value.source + "\n" + value.rawValue);
+                std::sort(result.begin(), result.end());
+                return result;
+            };
+            valuesMatch = valuesMatch && keys(lazyValues) == keys(facet.values);
+        }
+        Check(valuesMatch, "per-row facet values match the synchronous getter");
+    }
+
     AudioRecord rescan;
     rescan.filePath = bothPath;
     rescan.fileName = fs::u8path(bothPath).filename().u8string();

@@ -9352,7 +9352,7 @@ uint64_t StartUcsFacetLoad(const std::string& dbPath, uint64_t revision) {
     std::thread([dbPath, revision, token]() {
         std::vector<Database::UcsSubcategoryFacet> facets;
         std::string error;
-        const bool ok = Database::loadUcsSubcategoryFacetsFromFile(dbPath, 2000, &facets, &error);
+        const bool ok = Database::loadUcsSubcategoryFacetSummaryFromFile(dbPath, 2000, &facets, &error);
         auto& async = UcsFacetAsync();
         std::lock_guard<std::mutex> lock(async.mutex);
         async.hasResult = true;
@@ -9381,25 +9381,28 @@ int PollUcsFacetLoad(uint64_t token, std::vector<Database::UcsSubcategoryFacet>*
 }
 } // namespace
 
-static std::vector<std::string> UcsSubcategorySourceLabels(const Database::UcsSubcategoryFacet& facet, std::string& detail) {
-    struct Entry { const char* label; std::string raw; };
-    std::vector<Entry> entries;
+static std::vector<std::string> UcsSubcategorySourceLabels(const Database::UcsSubcategoryFacet& facet) {
+    std::vector<std::string> labels;
+    for (const auto& source : facet.sources) {
+        labels.push_back(source == "vendor" ? L(UcsSubcategory_VendorSource)
+                                            : L(UcsSubcategory_UserSource));
+    }
+    return labels;
+}
+
+static std::string UcsSubcategoryValueDetail(const Database::UcsSubcategoryFacet& facet) {
+    std::string detail;
     std::unordered_set<std::string> seen;
     for (const auto& value : facet.values) {
         const std::string key = value.source + "\n" + value.rawValue;
         if (!seen.insert(key).second) continue;
-        entries.push_back({value.source == "vendor" ? L(UcsSubcategory_VendorSource)
-                                                     : L(UcsSubcategory_UserSource),
-                           value.rawValue});
+        if (!detail.empty()) detail += " · ";
+        detail += std::string(value.source == "vendor" ? L(UcsSubcategory_VendorSource)
+                                                       : L(UcsSubcategory_UserSource));
+        detail += ": ";
+        detail += harken::sidebar::PickerDisplayName(value.rawValue, L(Filter_DamagedMetadataName));
     }
-    std::vector<std::string> labels;
-    for (size_t i = 0; i < entries.size(); ++i) {
-        if (i > 0) detail += " · ";
-        detail += std::string(entries[i].label) + ": " + harken::sidebar::PickerDisplayName(
-            entries[i].raw, L(Filter_DamagedMetadataName));
-        if (i < 3) labels.push_back(entries[i].label);
-    }
-    return labels;
+    return detail;
 }
 
 static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadataScope, const std::function<void()>& applyMetaFilters) {
@@ -9477,7 +9480,7 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
     const std::string query = NormalizeSuggestText(state.subcategoryPrefixFilterBuffer);
     bool hasUnassigned = false;
     for (int i = 0; i < static_cast<int>(ui.facets.size()); ++i) {
-        const auto& facet = ui.facets[i];
+        auto& facet = ui.facets[i];
         if (facet.unassigned) {
             hasUnassigned = true;
             continue;
@@ -9488,8 +9491,7 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
                 rawMatches = rawMatches || NormalizeSuggestText(value.rawValue).find(query) != std::string::npos;
             if (!rawMatches) continue;
         }
-        std::string detail;
-        const auto sourceLabels = UcsSubcategorySourceLabels(facet, detail);
+        const auto sourceLabels = UcsSubcategorySourceLabels(facet);
         std::string line = facet.normalizedValue + "  (" + std::to_string(facet.fileCount) + ")";
         if (!sourceLabels.empty()) {
             line += "  ";
@@ -9502,7 +9504,13 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
         const bool selected = state.subcategoryFilterNormalized == facet.normalizedValue &&
                               !state.subcategoryEmptyFilterActive;
         const bool picked = ImGui::Selectable(line.c_str(), selected, 0, ImVec2(0.0f, 0.0f));
-        if (ImGui::IsItemHovered() && !detail.empty()) HarkenSearch::SetTooltip("%s", detail.c_str());
+        if (ImGui::IsItemHovered()) {
+            if (facet.values.empty()) {
+                facet.values = state.database.getUcsSubcategoryFacetValues(facet.normalizedValue);
+            }
+            const std::string detail = UcsSubcategoryValueDetail(facet);
+            if (!detail.empty()) HarkenSearch::SetTooltip("%s", detail.c_str());
+        }
         if (picked) {
             state.subcategoryPrefixFilterBuffer.clear();
             state.subcategoryFilterNormalized = facet.normalizedValue;

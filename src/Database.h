@@ -1068,6 +1068,7 @@ public:
         std::string normalizedValue;
         int64_t fileCount = 0; // Distinct files across either source.
         bool unassigned = false;
+        std::vector<std::string> sources; // Distinct sources present, in index order.
         std::vector<UcsSubcategoryFacetValue> values;
     };
     struct UcsCsvImportResult {
@@ -1080,10 +1081,13 @@ public:
     };
     std::vector<std::string> getUniqueCategories(int limit = 2000);
     std::vector<UcsSubcategoryFacet> getUcsSubcategoryFacets(int limit);
-    // Background-safe load: opens its own read-only connection to dbPath (WAL readers).
-    static bool loadUcsSubcategoryFacetsFromFile(const std::string& dbPath, int limit,
-                                                std::vector<UcsSubcategoryFacet>* facets,
-                                                std::string* error);
+    // Index-only rows for the picker (counts + sources); no audio_files join, safe to load
+    // from a worker with its own read-only connection.
+    static bool loadUcsSubcategoryFacetSummaryFromFile(const std::string& dbPath, int limit,
+                                                       std::vector<UcsSubcategoryFacet>* facets,
+                                                       std::string* error);
+    // Original spellings for one normalized value, fetched on demand by the picker tooltip.
+    std::vector<UcsSubcategoryFacetValue> getUcsSubcategoryFacetValues(const std::string& normalizedValue);
     std::string exportUcsMetadataCsv() const;
     UcsCsvImportResult importUcsMetadataCsv(const std::string& csvText);
 

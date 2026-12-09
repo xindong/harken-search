@@ -18782,23 +18782,139 @@ ORDER BY selected.normalized_value, si.source, raw_value;
     return true;
 
 }
+
+// Picker rows without the wide audio_files join: counts and source presence come from the
+// covering subcategory index alone, so the dropdown is usable in milliseconds.
+bool QueryUcsSubcategoryFacetSummary(sqlite3* db, int64_t totalFiles, int limit,
+                                     std::vector<Database::UcsSubcategoryFacet>* out) {
+    if (!db || !out || limit <= 0) return false;
+    out->clear();
+    sqlite3_stmt* statement = nullptr;
+    const char* countsSql = R"(
+WITH selected AS (
+    SELECT normalized_value, COUNT(DISTINCT file_id) AS file_count
+    FROM subcategory_index
+    GROUP BY normalized_value
+    ORDER BY normalized_value
+    LIMIT ?
+)
+SELECT normalized_value, file_count FROM selected;
+)";
+    if (sqlite3_prepare_v2(db, countsSql, -1, &statement, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int(statement, 1, limit);
+    int step = SQLITE_OK;
+    while ((step = sqlite3_step(statement)) == SQLITE_ROW) {
+        Database::UcsSubcategoryFacet facet;
+        facet.normalizedValue = safeGetText(statement, 0);
+        facet.fileCount = sqlite3_column_int64(statement, 1);
+        out->push_back(std::move(facet));
+    }
+    sqlite3_finalize(statement);
+    if (step != SQLITE_DONE) { out->clear(); return false; }
+    if (out->empty()) return true;
+
+    const std::string& lastValue = out->back().normalizedValue;
+    const char* sourcesSql = R"(
+SELECT normalized_value, source, COUNT(*)
+FROM subcategory_index
+GROUP BY normalized_value, source
+ORDER BY normalized_value, source;
+)";
+    if (sqlite3_prepare_v2(db, sourcesSql, -1, &statement, nullptr) != SQLITE_OK) {
+        out->clear();
+        return false;
+    }
+    size_t facetIndex = 0;
+    while ((step = sqlite3_step(statement)) == SQLITE_ROW) {
+        const std::string normalized = safeGetText(statement, 0);
+        if (normalized > lastValue) break; // BINARY order matches the selected prefix.
+        while (facetIndex < out->size() && (*out)[facetIndex].normalizedValue < normalized) ++facetIndex;
+        if (facetIndex >= out->size()) break;
+        if ((*out)[facetIndex].normalizedValue == normalized)
+            (*out)[facetIndex].sources.push_back(safeGetText(statement, 1));
+    }
+    const bool sourcesOk = step == SQLITE_DONE || step == SQLITE_ROW;
+    sqlite3_finalize(statement);
+    if (!sourcesOk) { out->clear(); return false; }
+
+    int64_t indexedFiles = 0;
+    statement = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT COUNT(DISTINCT file_id) FROM subcategory_index", -1,
+                           &statement, nullptr) == SQLITE_OK) {
+        if (sqlite3_step(statement) == SQLITE_ROW) indexedFiles = sqlite3_column_int64(statement, 0);
+        sqlite3_finalize(statement);
+    }
+    const int64_t unassignedFiles = std::max<int64_t>(0, totalFiles - indexedFiles);
+    if (unassignedFiles > 0 && static_cast<int>(out->size()) < limit) {
+        Database::UcsSubcategoryFacet unassigned;
+        unassigned.unassigned = true;
+        unassigned.fileCount = unassignedFiles;
+        out->push_back(std::move(unassigned));
+    }
+    return true;
+}
 } // namespace
 
 std::vector<Database::UcsSubcategoryFacet> Database::getUcsSubcategoryFacets(int limit) {
     std::vector<UcsSubcategoryFacet> facets;
     if (!m_db || limit <= 0) return facets;
     if (!QueryUcsSubcategoryFacets(m_db, getFileCount(), limit, &facets)) return {};
+    for (auto& facet : facets) {
+        std::unordered_set<std::string> seenSources;
+        for (const auto& value : facet.values)
+            if (seenSources.insert(value.source).second) facet.sources.push_back(value.source);
+    }
     return facets;
 }
 
-bool Database::loadUcsSubcategoryFacetsFromFile(const std::string& dbPath, int limit,
-                                                std::vector<UcsSubcategoryFacet>* facets,
-                                                std::string* error) {
+std::vector<Database::UcsSubcategoryFacetValue> Database::getUcsSubcategoryFacetValues(
+        const std::string& normalizedValue) {
+    std::vector<UcsSubcategoryFacetValue> values;
+    if (!m_db || normalizedValue.empty()) return values;
+    const char* sql = R"(
+SELECT si.source,
+       CASE si.source WHEN 'vendor' THEN af.subcategory ELSE af.user_subcategory END AS raw_value,
+       COUNT(DISTINCT si.file_id) AS file_count
+FROM subcategory_index AS si INDEXED BY idx_subcategory_lookup
+JOIN audio_files AS af ON af.id = si.file_id
+WHERE si.normalized_value = ?
+GROUP BY si.source, raw_value
+ORDER BY si.source, raw_value;
+)";
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(m_db, sql, -1, &statement, nullptr) != SQLITE_OK) return values;
+    sqlite3_bind_text(statement, 1, normalizedValue.c_str(), -1, SQLITE_TRANSIENT);
+    int step = SQLITE_OK;
+    while ((step = sqlite3_step(statement)) == SQLITE_ROW) {
+        const std::string source = safeGetText(statement, 0);
+        const std::string raw = safeGetText(statement, 1);
+        const int64_t fileCount = sqlite3_column_int64(statement, 2);
+        for (const auto& displayValue : UcsSubcategory::SplitRawValues(raw)) {
+            if (UcsSubcategory::NormalizeValue(displayValue) != normalizedValue) continue;
+            auto valueIt = std::find_if(values.begin(), values.end(),
+                [&](const UcsSubcategoryFacetValue& value) {
+                    return value.source == source && value.rawValue == displayValue;
+                });
+            if (valueIt == values.end()) {
+                values.push_back({displayValue, source, fileCount});
+            } else {
+                valueIt->fileCount += fileCount;
+            }
+        }
+    }
+    sqlite3_finalize(statement);
+    if (step != SQLITE_DONE) values.clear();
+    return values;
+}
+
+bool Database::loadUcsSubcategoryFacetSummaryFromFile(const std::string& dbPath, int limit,
+                                                       std::vector<UcsSubcategoryFacet>* facets,
+                                                       std::string* error) {
     if (!facets) return false;
     facets->clear();
     if (error) error->clear();
     if (dbPath.empty() || limit <= 0) {
-        if (error) *error = "invalid facet load input";
+        if (error) *error = "invalid facet summary input";
         return false;
     }
     sqlite3* db = nullptr;
@@ -18809,7 +18925,7 @@ bool Database::loadUcsSubcategoryFacetsFromFile(const std::string& dbPath, int l
     }
     sqlite3_busy_timeout(db, 3000);
     const int64_t totalFiles = QueryUcsSubcategoryTotalFiles(db);
-    const bool ok = QueryUcsSubcategoryFacets(db, totalFiles, limit, facets);
+    const bool ok = QueryUcsSubcategoryFacetSummary(db, totalFiles, limit, facets);
     if (!ok) {
         if (error) *error = sqlite3_errmsg(db);
         facets->clear();
