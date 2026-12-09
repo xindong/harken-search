@@ -517,6 +517,9 @@ target_include_directories(TestStage6PlaybackLoadSeekProbe PRIVATE
     ${IMGUI_DIR}
 )
 harken_link_database_behavior_test(TestStage6PlaybackLoadSeekProbe)
+if(APPLE)
+    target_sources(TestStage6PlaybackLoadSeekProbe PRIVATE tests/test_macos_audio_stop_reset.cpp)
+endif()
 target_compile_definitions(TestStage6PlaybackLoadSeekProbe PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
 )
