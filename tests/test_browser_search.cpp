@@ -49,6 +49,7 @@ static int totalChecks = 0;
 struct QuickScanDialogTestState {
     std::atomic<bool> isScanning{false};
     std::vector<std::string> pendingScanFolders;
+    bool pendingScanIsDirectDriveRootDrop = false;
     bool scanDialogAutoStart = false;
     bool showScanDialog = false;
 };
@@ -65,6 +66,7 @@ static void TestQuickScanDialogRejectsRetriggersWhileScanning() {
         QuickScanDialogTestState state;
         state.isScanning.store(true);
         state.pendingScanFolders = {activeFolder};
+        state.pendingScanIsDirectDriveRootDrop = true;
         state.scanDialogAutoStart = true;
         state.showScanDialog = false;
 
@@ -72,6 +74,8 @@ static void TestQuickScanDialogRejectsRetriggersWhileScanning() {
 
         CHECK(state.pendingScanFolders == std::vector<std::string>{activeFolder},
               "active scan keeps the existing folder request when the same resource retriggers");
+        CHECK(state.pendingScanIsDirectDriveRootDrop,
+              "active scan preserves the existing request's drive-root origin");
         CHECK(state.scanDialogAutoStart,
               "active scan does not change the existing request's start intent");
         CHECK(!state.showScanDialog,
@@ -322,6 +326,12 @@ int main() {
               mainCpp.find("BeginBrowserFolderRow(node.displayName.c_str(), flags, rowMetrics)") != std::string::npos &&
               mainCpp.find("nodeOpen = TreeNodeFolderRow(labelBuf, flags, *modernRow, databaseRow);") != std::string::npos,
               "browser folder tree and search tree share the database tree row opener, row height and indent spacing");
+        CHECK(mainCpp.find("PaintBrowserFolderRow(rowMetrics, hasChildren, opened,") != std::string::npos &&
+              mainCpp.find("PaintBrowserFolderRow(rowMetrics, !node.children.empty(), opened,") != std::string::npos &&
+              mainCpp.find("MakeFolderTreeRowColors(selected, false, hovered, roseDatabaseStyle)") != std::string::npos &&
+              mainCpp.find("DrawFolderTreeRowModern(ImGui::GetWindowDrawList(), m,") != std::string::npos &&
+              mainCpp.find("DrawFolderTreeRowModern(treeDrawList, *modernRow,") != std::string::npos,
+              "normal browser rows, search hits and database rows share the folder row painter");
         CHECK(mainCpp.find("BeginTransientScrollbarChild(\"##SidebarContent\"") != std::string::npos &&
               mainCpp.find("ImGuiWindowFlags_NoScrollbar") != std::string::npos,
               "sidebar content does not keep an extra outer scrollbar over the folder Filter");
@@ -599,7 +609,8 @@ int main() {
               mainCpp.find("g_browserSystemFolderSearchFocusRoot.clear();") != std::string::npos,
               "browser refresh clears search text and clicked-path search scope like DB refresh clears folder search");
         CHECK(mainCpp.find("if (g_browserSystemFolderTreeCollapseAll)") != std::string::npos &&
-              mainCpp.find("tw->DC.StateStorage->Clear();") != std::string::npos,
+              mainCpp.find("ImGui::SetStateStorage(&expansionStorage);") != std::string::npos &&
+              mainCpp.find("if (collapseAll) {\n        expansionStorage.Clear();") != std::string::npos,
               "browser refresh clears ImGui tree storage so expanded nodes collapse like the database tree");
         CHECK(mainCpp.find("if (g_browserSystemFolderTreeCollapseAll) {") != std::string::npos &&
               mainCpp.find("ImGui::SetNextItemOpen(false);") != std::string::npos &&
