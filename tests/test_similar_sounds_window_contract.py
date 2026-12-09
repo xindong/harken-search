@@ -444,3 +444,7 @@ def test_search_and_cancel_share_the_wrapping_parameter_row():
     cancel = action_impl.index("aura::ui::ActionButton(L(Cancel)", action_slot)
     find_or_next = action_impl.index("aura::ui::Button(actionLabel, options)", cancel)
     assert "ImGui::SetCursorPos(" not in action_impl[action_slot:find_or_next]
+
+
+if __name__ == "__main__":
+    test_search_and_cancel_share_the_wrapping_parameter_row()
