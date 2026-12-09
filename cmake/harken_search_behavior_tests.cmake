@@ -6069,6 +6069,8 @@ set_tests_properties(TestDatabaseFeatures PROPERTIES
 aura_set_test_labels(TestDatabaseFeatures db)
 add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy-mp3-search-migration)
 aura_set_test_labels(TestLegacyMp3SearchMigration db)
+add_test(NAME TestWritableLegacyHarkenMeta COMMAND TestDatabaseFeatures --writable-legacy-harken-meta)
+aura_set_test_labels(TestWritableLegacyHarkenMeta db)
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
 add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)

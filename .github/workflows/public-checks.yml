@@ -152,7 +152,7 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
-      - name: Run database feature and FLAC/OGG import tests
+      - name: Run legacy database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
-          -R "^(LegacyVorbisRefresh|MusicOnlyFlacScan)$"
+          -R "^(TestWritableLegacyHarkenMeta|LegacyVorbisRefresh|MusicOnlyFlacScan)$"

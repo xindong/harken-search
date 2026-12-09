@@ -2,6 +2,7 @@
 // 数据库拆分和路径索引功能测试程序
 
 #include "Database.h"
+#include "HarkenMeta.h"
 #include "MetadataReader.h"
 #include "AsyncWorker.h"
 #include "AudioEngine.h"
@@ -6150,6 +6151,78 @@ static bool writeLegacyVorbisFixture(const fs::path& path) {
     return static_cast<bool>(output);
 }
 
+static int testWritableLegacyHarkenMeta() {
+    const auto root = makeTempRoot("legacy_harken_meta_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto audioDir = root / "audio";
+    const auto audioPath = audioDir / "sampler.wav";
+    const auto dbPath = (root / "legacy.db").u8string();
+    writeSilentMonoWav(audioPath);
+
+    Database db;
+    const auto check = [](bool result, const std::string& message) {
+        std::cout << (result ? "PASS: " : "FAIL: ") << message << '\n';
+        return result;
+    };
+    const auto run = [&]() {
+        if (!check(db.open(dbPath), "create writable fixture")) return false;
+        db.stopCoverPhashBackfillWorker();
+        const auto scan = [&]() {
+            return db.scanDirectoryEx(audioDir.u8string(), false, true, false,
+                                      nullptr, nullptr, 1, false, false);
+        };
+        const auto initial = scan();
+        if (!check(initial.added == 1 && initial.failedFiles == 0, "index one PCM WAV")) return false;
+        const auto path = audioPath.u8string();
+        const auto id = db.getFileByPath(path).id;
+        if (!check(id > 0, "capture original record ID")) return false;
+
+        const auto drop = db.executeRawQuery("ALTER TABLE audio_files DROP COLUMN harken_meta");
+        if (!check(drop.success, "prepare old schema: " + drop.error)) return false;
+        const char* columnQuery = "SELECT name FROM pragma_table_info('audio_files') WHERE name='harken_meta'";
+        const auto before = db.executeRawQuery(columnQuery);
+        if (!check(before.success && before.rows.empty(), "old library lacks harken_meta")) return false;
+        db.close();
+        if (!check(db.open(dbPath), "reopen old library for writing")) return false;
+        db.stopCoverPhashBackfillWorker();
+        const auto after = db.executeRawQuery(columnQuery);
+        if (!check(after.success && after.rows.size() == 1, "writable open restores harken_meta")) return false;
+
+        MetadataEditPatch patch;
+        patch.set("harken_meta", R"({"category":"城市&交通","function":"回响&冲击","source":"manual"})");
+        if (!check(db.applyMetadataPatch(id, patch), "save both custom labels")) return false;
+        const auto checkLabels = [&](const std::string& phase) {
+            const auto row = db.getFileByPath(path);
+            const auto labels = HarkenMeta::Parse(row.getMeta("harken_meta"));
+            bool passed = check(row.id == id && labels.category == "城市&交通" &&
+                                labels.function == "回响&冲击" && labels.source == "manual",
+                                phase + ": original record holds both exact labels");
+            SearchFilter filter;
+            for (const auto* term : {"城市", "交通", "回响", "冲击"}) {
+                filter.keyword = term;
+                const auto rows = db.searchFiles(filter, 10);
+                passed &= check(rows.size() == 1 && rows.front().id == id,
+                                phase + ": " + term + " matches original record (hits=" +
+                                    std::to_string(rows.size()) + ")");
+            }
+            return passed;
+        };
+        const bool immediate = checkLabels("immediately after save");
+
+        fs::last_write_time(audioPath, fs::last_write_time(audioPath) - std::chrono::hours(2));
+        const auto rescan = scan();
+        const bool updated = check(rescan.updated == 1 && rescan.added == 0 && rescan.failedFiles == 0,
+                                   "rescan updates one existing WAV without adding a row");
+        const bool retained = checkLabels("after rescan");
+        return immediate && updated && retained;
+    };
+    const bool passed = run();
+    db.close();
+    std::error_code cleanupError;
+    fs::remove_all(root, cleanupError);
+    return check(!cleanupError, "remove test fixture: " + cleanupError.message()) && passed ? 0 : 1;
+}
+
 static int testLegacyVorbisRefresh() {
     const auto root = makeTempRoot("legacy_vorbis_refresh_" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -6309,6 +6382,8 @@ int testUcsSubcategoryDatabase();
 int main(int argc, char* argv[]) {
     if (argc == 2 && std::string(argv[1]) == "--legacy-mp3-search-migration")
         return testLegacyMp3SearchMigration();
+    if (argc == 2 && std::string(argv[1]) == "--writable-legacy-harken-meta")
+        return testWritableLegacyHarkenMeta();
     if (argc == 2 && std::string(argv[1]) == "--ucs-subcategory")
         return testUcsSubcategoryDatabase();
     if (argc == 2 && std::string(argv[1]) == "--music-only-flac-scan")
