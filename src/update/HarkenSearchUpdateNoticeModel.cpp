@@ -41,8 +41,24 @@ bool ParseHarkenSearchReleaseNotes(std::string_view bytes, std::vector<ReleaseNo
                                            JoinContributors(item.contributors), item.titleEn, item.descriptionEn});
                     continue;
                 }
-                if (entry.items.empty() || entry.items.back().category != item.group) {
+                if (item.objectItem) {
+                    if (item.opensObjectGroup) {
+                        entry.items.push_back({item.group, item.group, {}, {},
+                                               item.groupTitleEn, {}, true});
+                        entry.items.back().author = JoinContributors(item.groupContributors);
+                    }
+                    entry.items.push_back({item.group, item.title, item.description,
+                                           item.groupContributors.empty()
+                                               ? JoinContributors(item.contributors)
+                                               : std::string{},
+                                           item.titleEn, item.descriptionEn, false});
+                    continue;
+                }
+                if (entry.items.empty() || entry.items.back().category != item.group ||
+                    !entry.items.back().bulletGroup) {
                     entry.items.push_back({item.group, item.group, {}, {}, item.titleEn, {}});
+                    entry.items.back().author = JoinContributors(item.groupContributors);
+                    entry.items.back().bulletGroup = true;
                 }
                 auto& section = entry.items.back();
                 if (!section.text.empty()) {

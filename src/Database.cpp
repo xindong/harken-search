@@ -1412,7 +1412,12 @@ bool Database::requireFts5() {
         DROP TABLE temp.__fts5_probe;
     )";
     if (!execSqlite(m_db, probe, &err)) {
-        m_lastError = FormatDbError(L(Db_Fts5DisabledFmt), err.c_str());
+        std::string detail = err;
+        if (detail.find("SQLITE_ENABLE_FTS5") == std::string::npos) {
+            if (!detail.empty()) detail += "\n";
+            detail += "SQLITE_ENABLE_FTS5 required.";
+        }
+        m_lastError = FormatDbError(L(Db_Fts5DisabledFmt), detail.c_str());
         return false;
     }
     return true;
@@ -6840,6 +6845,14 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
             for (size_t i = 0; i < std::size(kExplainableColumns); ++i) {
                 if (i > 0) bq.whereClause += " OR ";
                 bq.whereClause += "IFNULL(" + col(kExplainableColumns[i]) + ",'') LIKE ? ESCAPE '\\'";
+                bq.bindValues.push_back(pattern);
+            }
+            if (!filter.exactMode) {
+                // The normalized search text separates consecutive CJK characters.
+                // Match the literal text against the same Harken values users edited.
+                bq.whereClause += " OR (" + HarkenJsonText("af.harken_meta", "category") +
+                                  " || ' ' || " + HarkenJsonText("af.harken_meta", "function") +
+                                  ") LIKE ? ESCAPE '\\'";
                 bq.bindValues.push_back(pattern);
             }
             // Pinyin/initial/compact aliases remain explainable only when they
@@ -15876,7 +15889,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
     if (cancelFlag && cancelFlag->load()) {
         return markCancelledAndReturn();
     }
-    const bool networkRoot = Platform::FileSystem::IsNetworkPath(dirPath);
+    const bool networkRoot = Platform::FileSystem::IsNetworkScanPath(dirPath);
     auto probeRoot = [&](const std::string& pathUtf8) {
         if (!networkRoot) {
             return Platform::FileSystem::ProbePath(pathUtf8);
@@ -15885,7 +15898,15 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         auto status = std::make_shared<std::atomic<int>>(
             static_cast<int>(Platform::FileSystem::PathStatus::Unreachable));
         std::thread([pathUtf8, done, status]() {
-            const auto probed = Platform::FileSystem::ProbePath(pathUtf8);
+            auto probed = Platform::FileSystem::ProbePath(pathUtf8);
+#ifdef __APPLE__
+            if (probed == Platform::FileSystem::PathStatus::Present) {
+                Platform::FileSystem::DirectoryIterator directory;
+                if (!directory.Open(pathUtf8, false, false)) {
+                    probed = Platform::FileSystem::PathStatus::Unreachable;
+                }
+            }
+#endif
             status->store(static_cast<int>(probed), std::memory_order_release);
             done->store(true, std::memory_order_release);
         }).detach();
@@ -17594,8 +17615,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 }
                if (readStatus == Platform::FileSystem::DirectoryReadStatus::Error) {
                     const std::string currentDirUtf8 = pathForScanError(currentDir);
-                    const bool networkDir = Platform::FileSystem::IsNetworkPath(currentDirUtf8) ||
-                                            Platform::FileSystem::IsNetworkPath(dirPath);
+                    const bool networkDir = networkRoot || Platform::FileSystem::IsNetworkScanPath(currentDirUtf8);
                     ++consecutiveEntryErrors;
                     stats.addError("Cannot read directory entry in " + currentDirUtf8 + ": " + entryError);
                     m_lastError = entryError;
@@ -20631,10 +20651,10 @@ Database::CoverWallPage Database::getGlobalCoverWallEntriesPage(const std::strin
         int64_t cursorId = 0;
         std::string cursorName;
         std::string cursorPath;
-        if (!afterCursor.empty()) {
-            if (afterCursor.rfind("fl2:", 0) != 0) return page;
+        if (!fallbackCursor.empty()) {
+            if (fallbackCursor.rfind("fl2:", 0) != 0) return page;
             char* end = nullptr;
-            cursorId = std::strtoll(afterCursor.c_str() + 4, &end, 10);
+            cursorId = std::strtoll(fallbackCursor.c_str() + 4, &end, 10);
             if (cursorId <= 0 || !end || *end != '\0') return page;
             sqlite3_stmt* cursorStmt = nullptr;
             if (sqlite3_prepare_v2(m_db,

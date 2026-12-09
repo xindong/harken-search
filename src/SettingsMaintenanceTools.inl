@@ -194,6 +194,7 @@
                         ImGui::TextWrapped("%s", L(Set_ClearSimilarChanged));
                     ImGui::Dummy(ImVec2(0, 6));
 
+#ifdef _WIN32
                     heading(L(Set_GroupInvalidRecords));
                     su::Observe("maint-group-invalid");
                     ImGui::BeginDisabled(state.cleanupInvalidRecordsActive);
@@ -232,6 +233,7 @@
                                       "maint-clean-cancel");
                     }
                     ImGui::Dummy(ImVec2(0, 6));
+#endif
 
                     heading(L(Set_GroupCoverIndex));
                     su::Observe("maint-group-cover");
@@ -323,45 +325,47 @@
                             ImGui::PopTextWrapPos();
                         } else if (s_scanFailureReports.empty()) {
                             ImGui::TextDisabled("%s", L(Set_ScanFailureHistoryEmpty));
-                        } else if (BeginTransientScrollbarChild("##ScanFailureReportList", ImVec2(0, 136))) {
-                            for (size_t i = 0; i < s_scanFailureReports.size(); ++i) {
-                                const auto& summary = s_scanFailureReports[i];
-                                char failedCount[64];
-                                std::snprintf(failedCount, sizeof(failedCount), L(Main_FailedFmt), summary.failed);
-                                std::string row = HarkenSearch::FormatScanFailureReportTime(summary.finishedAtMs);
-                                const std::string tail = u8"  ·  " + std::string(failedCount);
-                                // Only the folder name is shown; the full path stays in the tooltip.
-                                std::string folderName;
-                                if (!summary.folder.empty()) {
-                                    folderName = std::filesystem::u8path(summary.folder).filename().u8string();
-                                    if (folderName.empty()) folderName = summary.folder;
-                                }
-                                const float folderWidth = ImGui::GetContentRegionAvail().x -
-                                    ImGui::CalcTextSize(row.c_str()).x - ImGui::CalcTextSize(tail.c_str()).x - ImGui::GetStyle().ScrollbarSize - 24.f;
-                                const auto folder = folderName.empty()
-                                    ? std::string{} : fitTextToWidth(folderName, folderWidth);
-                                if (!folder.empty()) row += u8"  ·  " + folder;
-                                row += tail;
-                                ImGui::PushID(static_cast<int>(i));
-                                if (ImGui::Selectable(row.c_str(), s_scanFailureSelected == static_cast<int>(i))) {
-                                    s_scanFailureSelected = static_cast<int>(i);
-                                    s_scanFailureReport = {};
-                                    if (!scanFailureStore.Load(summary.id, s_scanFailureReport)) {
-                                        s_scanFailureReport = {};
-                                        s_scanFailureError = L(Set_ScanFailureHistoryOpenFailed);
+                        } else {
+                            if (BeginTransientScrollbarChild("##ScanFailureReportList", ImVec2(0, 136))) {
+                                for (size_t i = 0; i < s_scanFailureReports.size(); ++i) {
+                                    const auto& summary = s_scanFailureReports[i];
+                                    char failedCount[64];
+                                    std::snprintf(failedCount, sizeof(failedCount), L(Main_FailedFmt), summary.failed);
+                                    std::string row = HarkenSearch::FormatScanFailureReportTime(summary.finishedAtMs);
+                                    const std::string tail = u8"  ·  " + std::string(failedCount);
+                                    // Only the folder name is shown; the full path stays in the tooltip.
+                                    std::string folderName;
+                                    if (!summary.folder.empty()) {
+                                        folderName = std::filesystem::u8path(summary.folder).filename().u8string();
+                                        if (folderName.empty()) folderName = summary.folder;
                                     }
+                                    const float folderWidth = ImGui::GetContentRegionAvail().x -
+                                        ImGui::CalcTextSize(row.c_str()).x - ImGui::CalcTextSize(tail.c_str()).x - ImGui::GetStyle().ScrollbarSize - 24.f;
+                                    const auto folder = folderName.empty()
+                                        ? std::string{} : fitTextToWidth(folderName, folderWidth);
+                                    if (!folder.empty()) row += u8"  ·  " + folder;
+                                    row += tail;
+                                    ImGui::PushID(static_cast<int>(i));
+                                    if (ImGui::Selectable(row.c_str(), s_scanFailureSelected == static_cast<int>(i))) {
+                                        s_scanFailureSelected = static_cast<int>(i);
+                                        s_scanFailureReport = {};
+                                        if (!scanFailureStore.Load(summary.id, s_scanFailureReport)) {
+                                            s_scanFailureReport = {};
+                                            s_scanFailureError = L(Set_ScanFailureHistoryOpenFailed);
+                                        }
+                                    }
+                                    if (!summary.folder.empty() && ImGui::IsItemHovered()) {
+                                        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f));
+                                        ImGui::BeginTooltip();
+                                        ImGui::PushTextWrapPos(520.f);
+                                        ImGui::TextUnformatted(summary.folder.c_str());
+                                        ImGui::PopTextWrapPos();
+                                        ImGui::EndTooltip();
+                                        ImGui::PopStyleVar();
+                                    }
+                                    if (i == 0) su::Observe("scan-failures-row-0");
+                                    ImGui::PopID();
                                 }
-                                if (!summary.folder.empty() && ImGui::IsItemHovered()) {
-                                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f));
-                                    ImGui::BeginTooltip();
-                                    ImGui::PushTextWrapPos(520.f);
-                                    ImGui::TextUnformatted(summary.folder.c_str());
-                                    ImGui::PopTextWrapPos();
-                                    ImGui::EndTooltip();
-                                    ImGui::PopStyleVar();
-                                }
-                                if (i == 0) su::Observe("scan-failures-row-0");
-                                ImGui::PopID();
                             }
                             ImGui::EndChild();
                         }
@@ -431,8 +435,8 @@
                                     int listed = 0;
                                     for (const auto& entry : report.entries) listed += entry.count;
                                     if (report.failed > listed) ImGui::TextWrapped(L(Main_MoreErrorsOmittedFmt), report.failed - listed);
-                                    ImGui::EndChild();
                                 }
+                                ImGui::EndChild();
                             }
                         }
                         ImGui::Spacing();

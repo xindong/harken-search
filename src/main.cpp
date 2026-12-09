@@ -69,6 +69,7 @@
 #include "FileBrowser.h"
 #include "CoverReplacementFoundation.h"
 #include "Database.h"
+#include "LibraryBackfillNotice.h"
 #include "sqlite3.h"
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
@@ -172,6 +173,7 @@
 #include "ui/CoreWorkspaceStyle.h"
 #include "ui/DatabaseBreadcrumbScroll.h"
 #include "ui/ResultsPanelLayout.h"
+#include "ui/ResultsRowMetrics.h"
 #include "ui/AuditionHeat.h"
 #include "ui/ResultRowFilenameLayout.h"
 #include "ui/ToolbarSearchControls.h"
@@ -6271,6 +6273,16 @@ void LoadAppSettings(AppState& state) {
     state.showWMA = ParseBool(kv["showWMA"], state.showWMA);
     state.showOther = ParseBool(kv["showOther"], state.showOther);
     state.showLosslessWavPack = ParseBool(kv["showLosslessWavPack"], state.showLosslessWavPack);
+    // WV used to be grouped under "Other"; when the new key is absent derive the
+    // legacy visibility so upgrading does not reveal or hide WavPack unexpectedly.
+    {
+        auto itShowWv = kv.find("showWV");
+        if (itShowWv != kv.end()) {
+            state.showWv = ParseBool(itShowWv->second, state.showWv);
+        } else {
+            state.showWv = state.showOther || state.showLosslessWavPack;
+        }
+    }
 
     // Personal preferences
     auto itUserName = kv.find("userName");
@@ -6969,6 +6981,7 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     items.push_back({"showWMA", state.showWMA ? "1" : "0"});
     items.push_back({"showOther", state.showOther ? "1" : "0"});
     items.push_back({"showLosslessWavPack", state.showLosslessWavPack ? "1" : "0"});
+    items.push_back({"showWV", state.showWv ? "1" : "0"});
 
     // Personal preferences
     items.push_back({"userName", state.settings.userName});
@@ -9563,7 +9576,8 @@ static bool UseReplacementCoverWallIntegratedMode(const AppState& state) {
 
 static bool HasFileTypeFilter(const AppState& state) {
     return !(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-             state.showAIFF && state.showM4A && state.showWMA && state.showOther);
+             state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+             state.showWv);
 }
 
 // Unified popup typography / hierarchy helpers
@@ -10228,7 +10242,8 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     req.selectedFolderPath = state.selectedFolderPath;
     req.hasAdvancedFilters = HasAdvancedDbFilters(state);
     req.hasFileTypeFilter = !(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-                              state.showAIFF && state.showM4A && state.showWMA && state.showOther);
+                              state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+                              state.showWv);
     req.playlistAggregatedView = state.playlistAggregatedView;
     // Capture the database revision when the request is submitted.
     // Carry it with the result so the apply site records the revision
@@ -13661,11 +13676,57 @@ private:
     AppState& state_;
 };
 
+// Scan drain ownership is split in two places:
+// - The scan drain dequeues BackfillQueue jobs and submits them to the
+//   waveform worker. Jobs waiting in the worker request queue are still
+//   counted as in-flight by BackfillQueue.
+// - The waveform worker is stopped at every scan start / DB switch. Before
+//   this card it silently dropped those queued backfill requests, so their
+//   in-flight entries survived forever and the next scans preserved them.
+// These helpers return such jobs to the durable pending set. Only a stopped
+// scan reclaims ordinary queued requests; active background scanning keeps
+// its queue.
+static void ReleaseReclaimedBackfillJobs(AppState& state,
+                                         std::vector<aura::BackfillJob>& jobs,
+                                         const char* reason) {
+    if (jobs.empty()) return;
+    for (const auto& job : jobs) {
+        state.backfillQueue.releaseInFlight(job);
+    }
+    DIAG_SYSTEM_FMT("Backfill",
+                    "BackfillOwnershipReturned: reason=%s count=%zu",
+                    reason, jobs.size());
+}
+
+static void ReclaimStoppedBackfillRequests(AppState& state) {
+    std::vector<aura::BackfillJob> reclaimed;
+    if (state.waveformWorker.takeStoppedBackfillJobs(reclaimed) <= 0) return;
+    ReleaseReclaimedBackfillJobs(state, reclaimed, "worker_stopped");
+}
+
+static void ReclaimIdleScanDrainBackfillRequests(AppState& state) {
+    std::vector<aura::BackfillJob> reclaimed;
+    if (state.waveformWorker.reclaimQueuedBackfillJobs(reclaimed) <= 0) return;
+    ReleaseReclaimedBackfillJobs(state, reclaimed, "scan_stopped");
+}
+
 static void PumpScanWaveformBackfillQueue(AppState& state) {
+    // The worker may have been stopped while this frame was queued; take its
+    // dropped backfill jobs before any early return so nothing remains in the
+    // ledger without an owner.
+    ReclaimStoppedBackfillRequests(state);
     if (!state.database.isOpen()) return;
     if (state.waveformRebuildActive) return;
     const bool foregroundCompletionActive =
         state.scanCompletionPending.load(std::memory_order_acquire);
+    // 暂停/取消后不再从扫描排空里取新任务；先把已取出、尚未开始的任务交回队列，
+    // 让「在途」只反映真正在执行的任务。
+    const bool scanStopped = state.scanStopDisposition.load(
+        std::memory_order_acquire) != HarkenSearch::ScanStopDisposition::None;
+    if (scanStopped) {
+        ReclaimIdleScanDrainBackfillRequests(state);
+        return;
+    }
     // Automatic L1 waveform backfill is disabled by default. Product
     // semantics: only current-file playback, explicit rebuild, or scan-time
     // cache actions may decode uncached source audio.
@@ -16675,7 +16736,8 @@ static void RenderFolderTreeNode(AppState& state,
 // Filter results by file type visibility settings
 void FilterResultsByFileType(AppState& state) {
     if (state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-        state.showAIFF && state.showM4A && state.showWMA && state.showOther) {
+        state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+        state.showWv) {
         return;  // All types visible, no filtering needed
     }
 
@@ -16925,6 +16987,7 @@ static void ClearAllFiltersForShowAll(AppState& state, bool explicitRefresh) {
     state.instrumentPillState.clear();
     state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
     state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+    state.showWv = true;
     state.showLosslessWavPack = false;
     state.suppressNextRealtimeSearchCommit = true;
 
@@ -17808,7 +17871,7 @@ static void RenderActivePlaylistFolderTree(AppState& state, const Playlist& play
     }
 
     if (state.playlistFolderHierarchy.subfolders.empty() && state.asyncSearchInProgress) {
-        ImGui::TextDisabled(L(Main_LoadingText));
+        ImGui::TextDisabled(L(Main_LoadingZhText));
     } else {
         for (const FolderInfo& child : state.playlistFolderHierarchy.subfolders) {
             RenderFolderTreeNode(state, child, std::string(), FolderTreeSelectionMode::PlaylistFilter);
@@ -19167,6 +19230,11 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
+            ImGui::SameLine(160);
+            if (ImGui::Checkbox(L(Main_ExtWvCheck), &state.showWv)) {
+                state.showLosslessWavPack = false;
+                typesChanged = true;
+            }
 
             // Quick buttons
 #if ARIS_PREVIEW_ISOLATION
@@ -19185,6 +19253,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             if (allTypesPressed) {
                 state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                state.showWv = true;
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
@@ -19197,6 +19266,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 state.showWAV = true;
                 state.showMP3 = state.showFLAC = state.showOGG = false;
                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = false;
+                state.showWv = false;
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
@@ -19208,6 +19278,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             if (losslessOnlyPressed) {
                 state.showWAV = state.showFLAC = state.showAIFF = true;
                 state.showMP3 = state.showOGG = state.showM4A = state.showWMA = state.showOther = false;
+                state.showWv = true;
                 state.showLosslessWavPack = true;
                 typesChanged = true;
             }
@@ -32404,38 +32475,24 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
                    L(Set_RebuildCoverIndex), &state.coverTaskWasActive, &state.coverTaskDoneAt,
                    &state.coverTaskLastPhase, state.coverRebuildCancel && !state.coverRebuildActive);
 
-    int queuedAssets = 0;
-    int inFlightAssets = 0;
-    int queuedCovers = 0;
-    int queuedWaveforms = 0;
-    int queuedMetadata = 0;
+    aura::ui::BackfillNotice backfillNotice;
     try {
-        const auto backfill = state.backfillQueue.snapshot();
-        for (int kind = 0; kind < aura::kBackfillJobKindCount; ++kind) {
-            queuedAssets += std::max(0, backfill.byKind[kind]);
-        }
-        queuedCovers = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::CoverResolveAndThumb)]);
-        queuedWaveforms = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::WaveformL1Overview)]);
-        queuedMetadata = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::MetadataRefresh)]);
-        inFlightAssets = std::max(0, backfill.inFlight);
+        backfillNotice = aura::ui::BuildBackfillNotice(state.backfillQueue.snapshot());
     } catch (...) {
-        queuedAssets = 0;
-        inFlightAssets = 0;
+        backfillNotice = {};
     }
-    const bool backfillActive = (queuedAssets > 0 || inFlightAssets > 0) && !state.isScanning.load();
-    // 标题按队列里真实存在的活来写，避免只补封面时也写「波形与封面」。
-    const char* backfillTitle = L(Task_BackfillAssets);
-    if (queuedWaveforms <= 0 && queuedCovers > 0 && queuedMetadata <= 0) backfillTitle = L(Task_BackfillCovers);
-    else if (queuedCovers <= 0 && queuedWaveforms > 0 && queuedMetadata <= 0) backfillTitle = L(Task_BackfillWaveforms);
-    else if (queuedCovers <= 0 && queuedWaveforms <= 0 && queuedMetadata > 0) backfillTitle = L(Task_BackfillMetadata);
-    if (backfillActive) {
-        // 只有真的有任务在跑才叫「处理中」；队列里躺着没动就是排队。
-        char detail[96];
-        if (inFlightAssets > 0) {
-            std::snprintf(detail, sizeof(detail), L(Task_BackfillRunningFmt), inFlightAssets);
-        } else {
-            std::snprintf(detail, sizeof(detail), L(Task_BackfillQueuedFmt), queuedAssets);
+    // 标题按真实排队/在途的 kind 写，数字写剩余（排队 + 在途）：
+    // 暂停保留后不再用瞬时在途数冒充某一类任务的数量。
+    if (backfillNotice.visible && !state.isScanning.load()) {
+        const char* backfillTitle = L(Task_BackfillAssets);
+        switch (backfillNotice.title) {
+            case aura::ui::BackfillNoticeTitle::Covers: backfillTitle = L(Task_BackfillCovers); break;
+            case aura::ui::BackfillNoticeTitle::Waveforms: backfillTitle = L(Task_BackfillWaveforms); break;
+            case aura::ui::BackfillNoticeTitle::Metadata: backfillTitle = L(Task_BackfillMetadata); break;
+            default: break;
         }
+        char detail[96];
+        std::snprintf(detail, sizeof(detail), L(Task_BackfillRemainingFmt), backfillNotice.remaining);
         rows.push_back({LibraryTaskKind::Backfill, Phase::Running, backfillTitle,
                         detail, -1.0f});
     }
@@ -34969,8 +35026,6 @@ void RenderUI(AppState& state) {
                 " · " + (state.scanRecursive ? L(Main_IncludeSubfolders) : L(ScanUi_CurrentFolderOnly)) +
                 (state.scanWorkerThreads > 0 ? std::string(" · ") + L(ScanUi_CustomThreads) : "");
             ImGui::TextWrapped("%s", modeSummary.c_str());
-            const bool pendingHasNetwork = std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
-                [](const std::string& path) { return Platform::FileSystem::IsNetworkPath(path); });
             if (state.scanRemoveMissing) ImGui::TextWrapped("%s", L(ScanUi_RemoveReminder));
             if (state.scanBuildSimilarityIndexAfterScan) ImGui::TextDisabled("%s", L(ScanUi_SimilarEnabled));
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
@@ -34999,7 +35054,8 @@ void RenderUI(AppState& state) {
                 // share is touched and an unreachable or denied root cleans nothing.
                 ImGui::Checkbox(L(ScanUi_RemoveInvalid), &state.scanRemoveMissing);
                 ThemeInspector::RegisterLastItem("scan.option.removeMissing");
-                if (pendingHasNetwork) {
+                if (std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
+                                Platform::FileSystem::IsNetworkScanPath)) {
                     if (HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
                     ImGui::TextWrapped("%s", L(ScanUi_ReadonlyCleanMissingHint));
                 }
@@ -36043,6 +36099,7 @@ void RenderUI(AppState& state) {
                     state.showScanDialog = true;
                     ImGui::CloseCurrentPopup();
                 }
+                if (resume) HarkenSearch::SetTooltip("%s", L(ScanUi_RescanSkipImportedHint));
                 ThemeInspector::RegisterLastItem("scan.result.rescan");
             }
             const ImVec2 doneSize = aura::ui::FittedActionButtonSize(L(Done), ImVec2(100.0f, 32.0f));
@@ -40652,9 +40709,25 @@ void RenderUI(AppState& state) {
                 // 非路径输入：不做搜索也不切模式，保持浏览器
             } else {
                 if (!rejectInvalidSlashSearch(textToSearch)) {
-                    state.lastAppliedSearchText = textToSearch;
-                    KeepPlaylistSearchScopeOrEnterDatabase(state);
-                    RefreshSearchResults(state, true);
+#if defined(__APPLE__)
+                    if (!forceCommit &&
+                        state.viewMode == ViewMode::Database &&
+                        !state.dbSwitchInProgress &&
+                        !state.randomSampleMode &&
+                        !state.loadingMore &&
+                        !g_loadAllBatchRuntime.active() &&
+                        !state.searchResults.empty() &&
+                        textToSearch == state.lastAppliedSearchText) {
+                        const int resultLimit = state.loadedCount > AppState::PAGE_SIZE
+                            ? state.loadedCount : AppState::PAGE_SIZE;
+                        RefreshSearchResultsWithRowLimit(state, false, resultLimit);
+                    } else
+#endif
+                    {
+                        state.lastAppliedSearchText = textToSearch;
+                        KeepPlaylistSearchScopeOrEnterDatabase(state);
+                        RefreshSearchResults(state, true);
+                    }
                 }
             }
             state.syncToTab();
@@ -43748,7 +43821,8 @@ void RenderUI(AppState& state) {
             {
                 const bool allFileTypesVisible =
                     state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-                    state.showAIFF && state.showM4A && state.showWMA && state.showOther;
+                    state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+                    state.showWv;
                 if (!allFileTypesVisible) {
                     struct FileTypeVisibilityLabel {
                         bool visible;
@@ -43762,6 +43836,7 @@ void RenderUI(AppState& state) {
                         {state.showAIFF, "AIFF"},
                         {state.showM4A, "M4A"},
                         {state.showWMA, "WMA"},
+                        {state.showWv, "WV"},
                         {state.showOther, L(Filter_OtherType)},
                     };
                     std::vector<std::string> enabledTypes;
@@ -43770,7 +43845,6 @@ void RenderUI(AppState& state) {
                         if (ft.visible) enabledTypes.emplace_back(ft.label);
                         else ++hiddenCount;
                     }
-                    if (state.showLosslessWavPack && !state.showOther) enabledTypes.emplace_back("WV");
 
                     std::string label;
                     if (enabledTypes.empty()) {
@@ -44107,6 +44181,7 @@ void RenderUI(AppState& state) {
                             case FilterChipType::FileTypes:
                                 state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
                                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                                state.showWv = true;
                                 state.showLosslessWavPack = false;
                                 break;
                             case FilterChipType::Channels:
@@ -44176,7 +44251,7 @@ void RenderUI(AppState& state) {
             state.qaRegions.resultsFeedbackEmptyVisible = false;
             state.qaRegions.resultsFeedbackSearchingVisible = false;
 #endif
-            if (state.viewMode == ViewMode::Browser || !state.database.isOpen() ||
+            if (state.viewMode == ViewMode::Browser ||
                 state.startupNeedsDatabaseSetup || state.dbSwitchAwaitingResults ||
                 bodyRect.GetWidth() < 80.0f || bodyRect.GetHeight() < 60.0f) {
                 return;
@@ -44189,6 +44264,23 @@ void RenderUI(AppState& state) {
                 ResultsFeedbackFontScope() { if (font) ImGui::PushFont(font); }
                 ~ResultsFeedbackFontScope() { if (font) ImGui::PopFont(); }
             } feedbackFontScope;
+
+#if defined(__APPLE__)
+            if (!state.database.isOpen()) {
+                const ImVec2 hintPosition(bodyRect.Min.x + workspacePx(18.0f),
+                                          bodyRect.Min.y + workspacePx(26.0f));
+                const float wrapWidth = bodyRect.Max.x - hintPosition.x - workspacePx(18.0f);
+                ImDrawList* hintDrawList = ImGui::GetWindowDrawList();
+                hintDrawList->PushClipRect(bodyRect.Min, bodyRect.Max, true);
+                hintDrawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), hintPosition,
+                    ImGui::GetColorU32(results.secondaryText),
+                    L(MacStartup_OpenLibraryHint), nullptr, wrapWidth);
+                hintDrawList->PopClipRect();
+                return;
+            }
+#else
+            if (!state.database.isOpen()) return;
+#endif
 
             const auto searchElapsed = std::max(0.0, std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - state.lastSearchStartedAt).count());
@@ -44231,6 +44323,19 @@ void RenderUI(AppState& state) {
             if (searching) {
                 char status[256] = {};
                 snprintf(status, sizeof(status), L(Results_SearchingFmt), searchElapsed);
+#if defined(__APPLE__)
+                const ImVec2 textPos(bodyPos.x + workspacePx(18.0f),
+                                     bodyPos.y + workspacePx(26.0f));
+                const float wrapWidth = bodyRect.Max.x - textPos.x - workspacePx(18.0f);
+                if (wrapWidth <= 0.0f) return;
+                const ImVec4 clipRect(bodyRect.Min.x, bodyRect.Min.y, bodyRect.Max.x, bodyRect.Max.y);
+                drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), textPos,
+                                  ImGui::GetColorU32(results.secondaryText),
+                                  status, nullptr, wrapWidth, &clipRect);
+#if ARIS_PREVIEW_ISOLATION
+                const ImVec2 textSize = ImGui::CalcTextSize(status, nullptr, false, wrapWidth);
+#endif
+#else
                 const ImVec2 textSize = ImGui::CalcTextSize(status);
                 const ImVec2 overlaySize((std::max)(120.0f, textSize.x + 24.0f),
                                          textSize.y + 12.0f);
@@ -44247,6 +44352,7 @@ void RenderUI(AppState& state) {
                     ImGui::GetColorU32(uiWithAlpha(results.outline, 0.72f)), 6.0f);
                 const ImVec2 textPos(overlayPos.x + 12.0f, overlayPos.y + 6.0f);
                 drawList->AddText(textPos, ImGui::GetColorU32(results.text), status);
+#endif
 #if ARIS_PREVIEW_ISOLATION
                 state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
                 state.qaRegions.resultsFeedbackSearchingVisible = true;
@@ -44511,10 +44617,12 @@ void RenderUI(AppState& state) {
         ImFont* numericFont = GetUIListMono();
         const float numericFontPx = numericFont ? workspacePx(numericFont->LegacySize) : listFontPx;
         const float minimumTextHeight = (std::max)(listFontPx, numericFontPx);
-        const float targetRowHeight = (std::max)(workspacePx(static_cast<float>(state.settings.rowHeight)),
-                                                minimumTextHeight + workspacePx(4.0f));
-        const float idealListCellPadY = (std::max)(0.0f, floorf((targetRowHeight - listFontPx) * 0.5f));
-        const float listCellPadY = (std::min)(idealListCellPadY, workspacePx(2.0f));
+        // One source for the row pitch the clipper assumes, the height TableNextRow
+        // enforces and the height every cell must fit inside.
+        const harken::results::RowMetrics rowMetrics = harken::results::ComputeRowMetrics(
+            static_cast<float>(state.settings.rowHeight), listFontPx, minimumTextHeight, workspaceScale);
+        const float targetRowHeight = rowMetrics.targetRowHeight;
+        const float listCellPadY = rowMetrics.cellPaddingY;
         ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, listCellPadY));
         if (listFont) ImGui::PushFont(listFont);
         auto DrawListFontText = [&](const char* text) {
@@ -44689,7 +44797,7 @@ void RenderUI(AppState& state) {
                 // keeps its index in saved layouts. It sorts like the waveform
                 // column (no sort id) and behaves like any other column.
                 if (showAuditionHeat) {
-                    ImGui::TableSetupColumn(L(Col_AuditionHeat), ImGuiTableColumnFlags_WidthFixed,
+                    ImGui::TableSetupColumn(L(Col_AuditionHeat), harken::results::kAuditionHeatColumnFlags,
                                             auditionHeatWidth, 0);
                 }
                 ImGui::GetCurrentTable()->DisableDefaultContextMenu = true;
@@ -45962,8 +46070,8 @@ void RenderUI(AppState& state) {
                 // 行高 = 设定行高 + CellPadding.y*2，像素取整避免滚动抖动。
                 // 名称换行时文字用满整行高度（含上下留白），三行文字在设定行高内完整显示，
                 // 行高本身不因换行额外增加。
-                const float fixedRowHeight = floorf(targetRowHeight) - listCellPadY * 2.0f;
-                const float actualRowHeight = fixedRowHeight + listCellPadY * 2.0f; // Row height including cell padding.
+                const float fixedRowHeight = rowMetrics.rowContentHeight;
+                const float actualRowHeight = rowMetrics.rowHeight; // Row height including cell padding.
                 const std::string activePlaybackPath =
                     kUseIndustrialGrayPlayedFilename && state.audioEngine.isPlaying()
                         ? state.audioEngine.getLoadedFilePath() : std::string{};
@@ -47727,10 +47835,12 @@ void RenderUI(AppState& state) {
                         const float heatColumnWidth = resultsTable->Columns[auditionHeatColumnIndex].WidthGiven;
                         const float heatCellWidth = (std::max)((std::min)(ImGui::GetContentRegionAvail().x,
                                                                          heatColumnWidth), 0.0f);
-                        // Cover the whole row so hovering anywhere in the cell shows the
-                        // hint, not just the text line.
-                        const float heatCellHeight = (std::max)(
-                            resultsTable->RowPosY2 - resultsTable->RowPosY1, ImGui::GetTextLineHeight());
+                        // Fill exactly the row's content box. The table adds CellPadding.y
+                        // above and below every cell on its own, so a cell as tall as the
+                        // whole row would grow the row past the RowMinHeight the list
+                        // clipper was given and the list would jump on every scroll step.
+                        const float heatCellHeight = harken::results::AuditionHeatCellHeight(
+                            actualRowHeight, listCellPadY);
                         const ImVec2 heatCellMin = ImGui::GetCursorScreenPos();
                         ImGui::Dummy(ImVec2(heatCellWidth, heatCellHeight));
                         char heatTooltip[96];

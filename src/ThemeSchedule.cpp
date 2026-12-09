@@ -18,6 +18,7 @@ struct Runtime {
     bool editorWasOpen = false;
     std::filesystem::path settingsFile;
     std::array<ThemeColorScheme, 2> palettes;
+    std::array<std::string, 2> importedThemeNames;
     std::array<std::optional<AppTheme>, 2> builtinThemes;
     std::array<std::string, 2> warnings;
     std::optional<Period> applied;
@@ -70,7 +71,8 @@ void Initialize(const std::string& path) {
             auto& warning = g_runtime.warnings[index];
             std::string json;
             if (ReadPaletteJson(g_runtime.settingsFile, period, json, warning))
-                DecodePalette(json, period, g_runtime.palettes[index], warning);
+                DecodePalette(json, period, g_runtime.palettes[index], warning,
+                              &g_runtime.importedThemeNames[index]);
         }
         g_runtime.builtinThemes[index] = BuiltinThemeForPalette(g_runtime.palettes[index]);
     }
@@ -149,6 +151,7 @@ void Invalidate() {
 Period CurrentPeriod() { return ReadPeriod().value_or(g_runtime.applied.value_or(Period::Night)); }
 const ThemeColorScheme& Palette(Period period) { return g_runtime.palettes[Index(period)]; }
 const std::string& LoadWarning(Period period) { return g_runtime.warnings[Index(period)]; }
+const std::string& ImportedThemeName(Period period) { return g_runtime.importedThemeNames[Index(period)]; }
 
 void Tick(AppState& state, bool force) {
     if (!Ready()) return;
@@ -182,13 +185,16 @@ void Tick(AppState& state, bool force) {
     g_runtime.dirty = false;
 }
 
-bool SavePalette(Period period, const ThemeColorScheme& scheme, std::string& error) {
+bool SavePalette(Period period, const ThemeColorScheme& scheme, std::string& error,
+                 const std::string& importedTheme) {
     if (!ValidatePalette(scheme, period, error)) return false;
-    if (!SavePaletteJson(g_runtime.settingsFile, period, EncodePalette(scheme), error)) return false;
-    const bool changed = !PalettesEqual(g_runtime.palettes[Index(period)], scheme);
-    g_runtime.palettes[Index(period)] = scheme;
-    g_runtime.builtinThemes[Index(period)] = BuiltinThemeForPalette(scheme);
-    g_runtime.warnings[Index(period)].clear();
+    if (!SavePaletteJson(g_runtime.settingsFile, period, EncodePalette(scheme, importedTheme), error)) return false;
+    const auto index = Index(period);
+    const bool changed = !PalettesEqual(g_runtime.palettes[index], scheme);
+    g_runtime.palettes[index] = scheme;
+    g_runtime.importedThemeNames[index] = importedTheme;
+    g_runtime.builtinThemes[index] = BuiltinThemeForPalette(scheme);
+    g_runtime.warnings[index].clear();
     if (changed) Invalidate();
     return true;
 }

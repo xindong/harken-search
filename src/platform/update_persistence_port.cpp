@@ -1598,7 +1598,11 @@ CreateResult CreateUpdatePersistencePort() {
 }
 
 aris::update::PersistedUpdateState ReadPersistedUpdateStateForDiagnostics() {
+#if defined(__APPLE__)
+    return {aris::update::PersistedUpdateStateStatus::Missing, {}};
+#else
     return {};
+#endif
 }
 
 void RecordBootstrapFailureDiagnostic(const char*, int, const char*) {

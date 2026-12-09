@@ -1003,7 +1003,10 @@ void ImGui::TableUpdateLayout(ImGuiTable* table)
 
         // [Resize Rule 1] The right-most Visible column is not resizable if there is at least one Stretch column
         // See additional comments in TableSetColumnWidth().
-        if (column->NextEnabledColumn == -1 && table->LeftMostStretchedColumn != -1)
+        const bool allow_trailing_fixed_resize = (table->Flags & ImGuiTableFlags_ScrollX) &&
+            (column->Flags & ImGuiTableColumnFlags_WidthFixed) &&
+            (column->Flags & ImGuiTableColumnFlags_AllowTrailingFixedResize);
+        if (column->NextEnabledColumn == -1 && table->LeftMostStretchedColumn != -1 && !allow_trailing_fixed_resize)
             column->Flags |= ImGuiTableColumnFlags_NoDirectResize_;
 
         // Assign final width, record width in case we will need to shrink

@@ -91,7 +91,9 @@ Timeline AnalyzeDecoded(const std::string& path, bool mono, int channelSolo, con
     return canceled.load(std::memory_order_relaxed) ? Timeline{} : output;
 }
 
-Timeline Analyze(const std::string& path, bool mono, int channelSolo, const std::atomic_bool& canceled)
+} // namespace
+
+Timeline AnalyzeFile(const std::string& path, bool mono, int channelSolo, const std::atomic_bool& canceled)
 {
     if (canceled.load(std::memory_order_relaxed)) return {};
     constexpr uint32_t sampleRate = 24000;
@@ -108,12 +110,26 @@ Timeline Analyze(const std::string& path, bool mono, int channelSolo, const std:
     if (!format.Succeeded() || format.channels < 1 || format.channels > 64 ||
         format.sampleRate != sampleRate) return {};
     const auto length = Reader::QueryLength(source);
-    if (!length.Succeeded() || length.frames == 0) return {};
-    const uint64_t totalFrames = length.frames;
-
+    uint64_t totalFrames = length.Succeeded() ? length.frames : 0;
     const int channels = static_cast<int>(format.channels);
     const int fftSize = FftSize(sampleRate);
     const int half = fftSize / 2;
+    if (totalFrames == 0) {
+        // Vorbis files opened through miniaudio's fallback VFS (the pulling stb_vorbis
+        // path only accepts an ANSI path) report no length and decode in push mode.
+        // Count the frames once, then rewind for the column pass instead of dropping
+        // the color analysis for the whole file.
+        std::vector<float> scratch(static_cast<size_t>(fftSize) * channels);
+        for (;;) {
+            if (canceled.load(std::memory_order_relaxed)) return {};
+            const auto got = Reader::ReadPcmFrames(source, scratch.data(), fftSize).framesRead;
+            if (got == 0) break;
+            totalFrames += got;
+        }
+        if (totalFrames == 0) return {};
+        if (!Reader::SeekPcmFrame(source, 0).Succeeded()) return {};
+    }
+
     const int columns = std::min(AnalysisColumns(totalFrames, sampleRate), 4200 / channels);
     Timeline output{channels, std::vector<uint8_t>(static_cast<size_t>(columns) * channels)};
     std::vector<float> interleaved(static_cast<size_t>(fftSize) * channels);
@@ -155,8 +171,6 @@ Timeline Analyze(const std::string& path, bool mono, int channelSolo, const std:
     return output;
 }
 
-}
-
 const Timeline* AnalysisCache::Update(const std::string& path, uint64_t loadGeneration, bool mono, int channelSolo)
 {
     const bool changed = path_ != path || loadGeneration_ != loadGeneration ||
@@ -186,7 +200,7 @@ const Timeline* AnalysisCache::Update(const std::string& path, uint64_t loadGene
         try {
             future_ = std::async(std::launch::async,
                 [path = path_, mono, channelSolo, cancel = &cancel_] {
-                    return Analyze(path, mono, channelSolo, *cancel);
+                    return AnalyzeFile(path, mono, channelSolo, *cancel);
                 });
         } catch (...) {
             timeline_ = {};
