@@ -6017,6 +6017,8 @@ add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --f
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
 add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)
 aura_set_test_labels(LegacyVorbisRefresh db)
+add_test(NAME MusicOnlyFlacScan COMMAND TestDatabaseFeatures --music-only-flac-scan)
+aura_set_test_labels(MusicOnlyFlacScan db)
 add_test(NAME TestLegacyDescriptionDisplay COMMAND TestDatabaseFeatures)
 set_tests_properties(TestLegacyDescriptionDisplay PROPERTIES
     ENVIRONMENT "HARKEN_DESCRIPTION_DISPLAY_ONLY=1")

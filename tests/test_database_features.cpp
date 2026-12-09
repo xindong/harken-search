@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <fstream>
 #include <sstream>
 #include <chrono>
@@ -6231,6 +6232,73 @@ static int testLegacyVorbisRefresh() {
         fs::remove_all(root, error);
     }
     return ok ? 0 : 1;
+int testMusicOnlyFlacScan() {
+    constexpr char streamInfo[] =
+        "fLaC\x00\x00\x00\x22\x12\x00\x12\x00\x00\x00\x0b\x00"
+        "\x00\x0b\x0a\xc4\x40\xf0\x00\x00\x24\x00\xf9\xde\xbe\x3f\x07\xbe"
+        "\x68\x53\x3b\xf0\x29\x5e\x3d\x2b\xa6\x8a";
+    constexpr char musicComments[] =
+        "\x04\x00\x00\x44\x06\x00\x00\x00" "Harken\x03\x00\x00\x00"
+        "\x15\x00\x00\x00" "COMPOSER=FixtureScore"
+        "\x07\x00\x00\x00" "BPM=137"
+        "\x0e\x00\x00\x00" "INITIALKEY=C#m";
+    constexpr char emptyComments[] =
+        "\x04\x00\x00\x0e\x06\x00\x00\x00" "Harken\x00\x00\x00\x00";
+    constexpr char paddingHeader[] = "\x81\x00\x00\x40";
+    constexpr char padding[64] = {};
+    constexpr char silenceFrames[] =
+        "\xff\xf8\x59\x08\x00\x3c\x00\x00\x00\x0c\x8e"
+        "\xff\xf8\x59\x08\x01\x3b\x00\x00\x00\x60\xf6";
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("harken_music_only_flac_" + std::to_string(stamp));
+    const auto samples = root / "samples";
+    fs::create_directories(samples);
+    const auto tagged = samples / "music-only.flac";
+    const auto untagged = samples / "untagged.flac";
+    const auto makeFixture = [&](const fs::path& path, std::string_view comments) {
+        std::ofstream out(path, std::ios::binary);
+        out.write(streamInfo, sizeof(streamInfo) - 1);
+        out.write(comments.data(), comments.size());
+        out.write(paddingHeader, sizeof(paddingHeader) - 1);
+        out.write(padding, sizeof(padding));
+        out.write(silenceFrames, sizeof(silenceFrames) - 1);
+        out.close();
+        return out.good();
+    };
+
+    bool passed = false;
+    {
+        Database db;
+        if (makeFixture(tagged, {musicComments, sizeof(musicComments) - 1}) &&
+            makeFixture(untagged, {emptyComments, sizeof(emptyComments) - 1}) &&
+            db.open((root / "test.db").u8string())) {
+            const auto scan = db.scanDirectoryEx(samples.u8string(), false, false, false,
+                                                 nullptr, nullptr, 1, false, false);
+            const auto music = db.getFileByPath(tagged.u8string());
+            const auto control = db.getFileByPath(untagged.u8string());
+            passed = scan.total == 2 && scan.added == 2 && scan.errors == 0 &&
+                music.id > 0 && control.id > 0 && music.getMeta("composer") == "FixtureScore" &&
+                music.bpm == 137.0f && music.musicalKey == "C#m" &&
+                control.getMeta("composer").empty() && control.bpm == 0.0f &&
+                control.musicalKey.empty();
+            std::cout << "MusicOnlyFlacScan: total=" << scan.total << " added=" << scan.added
+                      << " errors=" << scan.errors << " tagged_id=" << music.id
+                      << " composer=" << music.getMeta("composer") << " bpm=" << music.bpm
+                      << " key=" << music.musicalKey << " control_id=" << control.id
+                      << " control_composer=" << control.getMeta("composer")
+                      << " control_bpm=" << control.bpm << " control_key=" << control.musicalKey << '\n';
+            for (const auto& message : scan.errorMessages)
+                std::cerr << "MusicOnlyFlacScan: " << message << '\n';
+        } else {
+            std::cerr << "MusicOnlyFlacScan: fixture setup failed: " << db.getLastError() << '\n';
+        }
+    }
+    std::error_code cleanupError;
+    fs::remove_all(root, cleanupError);
+    if (cleanupError)
+        std::cerr << "MusicOnlyFlacScan: fixture cleanup failed: " << cleanupError.message() << '\n';
+    return passed && !cleanupError ? 0 : 1;
 }
 
 int testConcurrentFtsTriggerRefresh();
@@ -6238,6 +6306,8 @@ int testConcurrentFtsTriggerRefresh();
 int main(int argc, char* argv[]) {
     if (argc == 2 && std::string(argv[1]) == "--legacy-mp3-search-migration")
         return testLegacyMp3SearchMigration();
+    if (argc == 2 && std::string(argv[1]) == "--music-only-flac-scan")
+        return testMusicOnlyFlacScan();
     if (argc == 2 && std::string(argv[1]) == "--watcher-search-count")
         return testSearchWorkerRecountsAfterWatcherRevision() == 0 ? 0 : 1;
     if (argc == 2 && std::string(argv[1]) == "--fts-trigger-concurrency")
