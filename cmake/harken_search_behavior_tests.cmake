@@ -980,6 +980,8 @@ if(MSVC)
 endif()
 add_test(NAME TestBackfillRecoveryWorker COMMAND TestBackfillRecoveryWorker)
 aura_set_test_labels(TestBackfillRecoveryWorker db)
+add_test(NAME TestAssetBackfillOverlay COMMAND TestBackfillRecoveryWorker --asset-progress)
+aura_set_test_labels(TestAssetBackfillOverlay db)
 
 # T1.3: head+tail+size XXH3 stream hash anti-collision ctest.
 # See docs/plans/2026-04-30-cover-folder-canonical-key-refactor.md (T1.3)
