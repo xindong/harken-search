@@ -61,6 +61,17 @@ def test_maintenance_page_lists_and_prunes_reports():
     assert "Set_ScanFailureHistoryRetention" in MAINTENANCE
 
 
+def test_history_children_end_even_when_clipped():
+    for child_name in ("##ScanFailureReportList", "##ScanFailureReportDetail"):
+        visibility_block = re.search(
+            rf'^(?P<indent> +)if \(BeginTransientScrollbarChild\("{child_name}",[^\n]*\)\) \{{\n'
+            r'.*?^(?P=indent)\}\n(?P=indent)ImGui::EndChild\(\);',
+            MAINTENANCE,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        assert visibility_block, child_name
+
+
 def test_report_labels_exist_in_every_language():
     entries = {item["id"]: item for item in LEDGER["entries"]}
     for key in ("Set_ScanFailureHistory", "Set_ScanFailureHistoryRetention",
