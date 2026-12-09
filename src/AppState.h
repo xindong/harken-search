@@ -616,6 +616,9 @@ struct ListTab {
     // Search/filter state
     char searchBuffer[256] = "";
     std::string lastAppliedSearchText;
+    FilterQueryState filterQueryState = FilterQueryState::Idle;
+    std::string filterQueryError;
+    bool filterQuerySyntaxError = false;
     bool focusSearchBar = false;
     std::string selectedFolderPath;
     bool folderFilterActive = false;

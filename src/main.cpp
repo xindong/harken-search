@@ -42818,8 +42818,14 @@ void RenderUI(AppState& state) {
                         ? (int64_t)state.loadedCount
                         : (int64_t)state.searchResults.size());
                 const int64_t displayCount = std::max<int64_t>(0, isActiveTab ? liveCount : tabSnapshotCount);
-                const std::string label = std::string(prefix) + tabName + " (" +
-                    std::to_string(displayCount) + ")###Tab" + std::to_string(tab.id);
+                const bool tabHasSyntaxError = isActiveTab
+                    ? state.filterQueryState == FilterQueryState::Error && state.filterQuerySyntaxError
+                    : tab.filterQuerySyntaxError;
+                std::string label = std::string(prefix) + tabName;
+                if (!tabHasSyntaxError) {
+                    label += " (" + std::to_string(displayCount) + ")";
+                }
+                label += "###Tab" + std::to_string(tab.id);
 
                 // Tab color palette
                 static const ImU32 kTabPalette[8] = {
