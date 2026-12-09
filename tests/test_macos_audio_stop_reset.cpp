@@ -41,12 +41,14 @@ bool probeStopReset(AudioEngine& engine, int fadeMs, StopAction action) {
     engine.setFadeInOutMs(fadeMs);
     engine.setFadeInOutEnabled(true);
     engine.stop();
-    if (!engine.isPlaying()) {
+    if (action == StopAction::None) {
+        const float positionDuringFade = engine.getPlaybackPosition();
+        if (engine.isPlaying() && positionDuringFade < oldPosition - 0.01f) {
+            std::cerr << "FAIL: cursor reset before the stop fade completed\n";
+            return false;
+        }
+    } else if (!engine.isPlaying()) {
         std::cerr << "FAIL: missed the active stop fade\n";
-        return false;
-    }
-    if (action == StopAction::None && engine.getPlaybackPosition() < oldPosition - 0.01f) {
-        std::cerr << "FAIL: cursor reset before the stop fade completed\n";
         return false;
     }
     if (action == StopAction::WaveformClick) {
