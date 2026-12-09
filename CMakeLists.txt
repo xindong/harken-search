@@ -1825,6 +1825,13 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacSettingsShim PRIVATE cxx_std_17)
     add_test(NAME TestPlatformMacSettingsShim COMMAND TestPlatformMacSettingsShim)
     aura_set_test_labels(TestPlatformMacSettingsShim core)
+    add_executable(TestPlatformMacShimHeaders EXCLUDE_FROM_ALL
+        tests/test_platform_mac_shim_headers.cpp
+    )
+    target_include_directories(TestPlatformMacShimHeaders PRIVATE src)
+    target_compile_features(TestPlatformMacShimHeaders PRIVATE cxx_std_17)
+    add_test(NAME TestPlatformMacShimHeaders COMMAND TestPlatformMacShimHeaders)
+    aura_set_test_labels(TestPlatformMacShimHeaders core)
     add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
         tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
         src/platform/system_macos.mm
