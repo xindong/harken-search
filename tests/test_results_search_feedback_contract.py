@@ -164,6 +164,38 @@ def test_feedback_is_drawn_into_the_results_table() -> None:
     assert "ImGui::Dummy(" not in block
 
 
+def test_mac_searching_feedback_wraps_in_the_results_reading_flow() -> None:
+    block = _overlay_block()
+    searching = block[block.index("if (searching) {"):block.index("if (!noResults) return;")]
+    assert "#if defined(__APPLE__)" in searching
+    mac = searching[searching.index("#if defined(__APPLE__)"):searching.index("#else")]
+    assert "bodyPos.x + workspacePx(18.0f)" in mac
+    assert "bodyPos.y + workspacePx(26.0f)" in mac
+    assert "bodyRect.Max.x - textPos.x" in mac
+    assert "results.secondaryText" in mac
+    assert "ImGui::CalcTextSize(status, nullptr, false, wrapWidth)" in mac
+    assert "status, nullptr, wrapWidth, &clipRect" in mac
+    assert "AddRect" not in mac
+
+
+def test_mac_enter_requery_preserves_visible_database_rows() -> None:
+    start = MAIN.index("if (!rejectInvalidSlashSearch(textToSearch))")
+    end = MAIN.index('DIAG_ACTION("Search", "Immediate Commit via Enter")', start)
+    commit = MAIN[start:end]
+    assert "#if defined(__APPLE__)" in commit
+    before_mac, mac_and_tail = commit.split("#if defined(__APPLE__)", 1)
+    mac, tail = mac_and_tail.split("#endif", 1)
+    assert "state.viewMode == ViewMode::Database" in mac
+    assert "textToSearch == state.lastAppliedSearchText" in mac
+    assert "state.lastAppliedSearchText = textToSearch" not in before_mac
+    assert "!state.searchResults.empty()" in mac
+    assert "state.loadedCount > AppState::PAGE_SIZE" in mac
+    assert "RefreshSearchResultsWithRowLimit(state, false, resultLimit)" in mac
+    assert "RefreshSearchResults(state, true)" in tail
+    refresh = MAIN[MAIN.index("static uint64_t RefreshSearchResultsWithRowLimit("):]
+    assert "resultLimit, 0, true, needFacets" in refresh[:refresh.index("void RefreshSearchResults(")]
+
+
 def test_contract_is_registered() -> None:
     assert "TestResultsSearchFeedbackContract" in CMAKE
     assert "test_results_search_feedback_contract.py" in CMAKE
@@ -177,5 +209,7 @@ if __name__ == "__main__":
     test_empty_state_counts_structural_filters_not_search_terms()
     test_clear_all_resets_text_path_and_cover_filters()
     test_feedback_is_drawn_into_the_results_table()
+    test_mac_searching_feedback_wraps_in_the_results_reading_flow()
+    test_mac_enter_requery_preserves_visible_database_rows()
     test_contract_is_registered()
     print("PASS")
