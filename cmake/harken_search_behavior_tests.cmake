@@ -1155,6 +1155,48 @@ target_include_directories(TestWaveformSpectralColor PRIVATE ${CMAKE_CURRENT_SOU
 add_test(NAME TestWaveformSpectralColor COMMAND TestWaveformSpectralColor)
 aura_set_test_labels(TestWaveformSpectralColor core)
 
+# Decodes real OGG material through the production analysis path so the unknown-length
+# (push-mode Vorbis, non-ANSI path) colour regression cannot return unnoticed.
+add_executable(TestWaveformSpectralOgg EXCLUDE_FROM_ALL
+    tests/test_waveform_spectral_ogg.cpp
+    src/WaveformSpectralAnalysis.cpp
+    src/DiagnosticsLogger.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    src/platform/media_foundation_audio_unsupported.cpp
+    tests/miniaudio_impl.cpp
+)
+target_include_directories(TestWaveformSpectralOgg PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(TestWaveformSpectralOgg PRIVATE cxx_std_17)
+if(WIN32)
+    target_sources(TestWaveformSpectralOgg PRIVATE
+        src/platform/text_encoding_win32.cpp
+        src/platform/emergency_file_writer_win32.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/filesystem_win32.cpp
+        src/platform/thread_id_win32.cpp
+    )
+else()
+    target_sources(TestWaveformSpectralOgg PRIVATE
+        src/platform/text_encoding_std.cpp
+        src/platform/emergency_file_writer_std.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/thread_id_std.cpp
+    )
+endif()
+target_compile_definitions(TestWaveformSpectralOgg PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+    target_compile_options(TestWaveformSpectralOgg PRIVATE /W3 /utf-8)
+    set_target_properties(TestWaveformSpectralOgg PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestWaveformSpectralOgg COMMAND TestWaveformSpectralOgg)
+aura_set_test_labels(TestWaveformSpectralOgg audio)
+
 add_executable(TestImportPrecomputeWaveform EXCLUDE_FROM_ALL
     tests/test_import_precompute_waveform.cpp
     tests/test_database_link_stubs.cpp
