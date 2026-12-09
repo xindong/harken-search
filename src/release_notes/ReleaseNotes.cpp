@@ -221,8 +221,18 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
             return false;
         }
         const auto sectionTitleEn = ReadOptionalTranslation(sectionJson, "title_en");
+        std::vector<std::string> sectionContributors;
+        if (!ReadStringArray(sectionJson, "contributors", sectionContributors)) return false;
+        for (const auto& contributor : sectionContributors) {
+            if (std::find(release.contributors.begin(), release.contributors.end(), contributor) ==
+                release.contributors.end()) {
+                release.contributors.push_back(contributor);
+            }
+        }
         const auto groups = sectionJson.find("items");
         if (groups == sectionJson.end() || !groups->is_array()) return false;
+        bool objectHeadingEmitted = false;
+        bool sectionHeadingEmitted = false;
         for (const auto& groupJson : *groups) {
             if (!groupJson.is_object()) return false;
             std::string author;
@@ -238,6 +248,8 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
             for (const auto& itemJson : *list) {
                 ReleaseNoteEntry entry;
                 std::string sourceRef = "aris_release_notes.json";
+                bool isObjectEntry = false;
+                bool isStringGroupEntry = false;
                 if (itemJson.is_string()) {
                     entry.title = sectionTitle;
                     entry.description = itemJson.get<std::string>();
@@ -246,6 +258,9 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
                         entry.descriptionEn = ReadOptionalTranslation(*translations, entry.description);
                     if (author.empty() && !release.contributors.empty()) {
                         entry.group = sectionTitle;
+                        entry.groupTitleEn = sectionTitleEn;
+                        entry.groupContributors = sectionContributors;
+                        isStringGroupEntry = true;
                     }
                 } else if (itemJson.is_object()) {
                     if (!ReadString(itemJson, "title", entry.title) ||
@@ -260,10 +275,23 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
                         if (entry.titleEn.empty()) entry.titleEn = sectionTitleEn;
                     }
                     if (sourceRef.empty()) sourceRef = "aris_release_notes.json";
+                    isObjectEntry = true;
                 } else {
                     return false;
                 }
                 if (entry.description.empty()) continue;
+                if (isStringGroupEntry) sectionHeadingEmitted = true;
+                if (isObjectEntry) {
+                    entry.group = sectionTitle;
+                    entry.groupTitleEn = sectionTitleEn;
+                    entry.groupContributors = sectionContributors;
+                    entry.objectItem = true;
+                    if (!objectHeadingEmitted && !sectionHeadingEmitted) {
+                        entry.opensObjectGroup = true;
+                        objectHeadingEmitted = true;
+                        sectionHeadingEmitted = true;
+                    }
+                }
                 if (!author.empty()) entry.contributors.push_back(author);
                 if (entry.contributors.empty() && entry.group.empty()) {
                     entry.contributors.push_back("Harken Search Team");
