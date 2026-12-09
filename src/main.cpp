@@ -9316,8 +9316,70 @@ struct SidebarUcsSubcategoryUiState {
     std::string databasePath;
     std::vector<Database::UcsSubcategoryFacet> facets;
     bool loaded = false;
+    bool loadFailed = false;
+    uint64_t pendingToken = 0;
     int highlightedIndex = -1;
 };
+
+// Facet loading runs on one background worker with its own read-only connection, so the first
+// sidebar frame never waits for the aggregation query. Results are handed back under a mutex and
+// only accepted by the picker that requested them.
+namespace {
+struct UcsFacetAsyncState {
+    std::mutex mutex;
+    bool running = false;
+    uint64_t nextToken = 1;
+    bool hasResult = false;
+    uint64_t resultToken = 0;
+    uint64_t resultRevision = 0;
+    bool resultOk = false;
+    std::vector<Database::UcsSubcategoryFacet> resultFacets;
+};
+
+UcsFacetAsyncState& UcsFacetAsync() {
+    // Intentionally leaked: a detached worker may still be finishing while the app shuts down.
+    static UcsFacetAsyncState* state = new UcsFacetAsyncState();
+    return *state;
+}
+
+uint64_t StartUcsFacetLoad(const std::string& dbPath, uint64_t revision) {
+    if (dbPath.empty()) return 0;
+    auto& async = UcsFacetAsync();
+    std::lock_guard<std::mutex> lock(async.mutex);
+    if (async.running) return 0;
+    const uint64_t token = async.nextToken++;
+    async.running = true;
+    std::thread([dbPath, revision, token]() {
+        std::vector<Database::UcsSubcategoryFacet> facets;
+        std::string error;
+        const bool ok = Database::loadUcsSubcategoryFacetsFromFile(dbPath, 2000, &facets, &error);
+        auto& async = UcsFacetAsync();
+        std::lock_guard<std::mutex> lock(async.mutex);
+        async.hasResult = true;
+        async.resultToken = token;
+        async.resultRevision = revision;
+        async.resultOk = ok;
+        async.resultFacets = std::move(facets);
+        async.running = false;
+    }).detach();
+    return token;
+}
+
+// 0 = still loading (or not this token), 1 = loaded, -1 = failed.
+int PollUcsFacetLoad(uint64_t token, std::vector<Database::UcsSubcategoryFacet>* facets,
+                     uint64_t* revision) {
+    if (token == 0) return 0;
+    auto& async = UcsFacetAsync();
+    std::lock_guard<std::mutex> lock(async.mutex);
+    if (!async.hasResult || async.resultToken != token) return 0;
+    const bool ok = async.resultOk;
+    if (facets) *facets = std::move(async.resultFacets);
+    if (revision) *revision = async.resultRevision;
+    async.hasResult = false;
+    async.resultFacets.clear();
+    return ok ? 1 : -1;
+}
+} // namespace
 
 static std::vector<std::string> UcsSubcategorySourceLabels(const Database::UcsSubcategoryFacet& facet, std::string& detail) {
     struct Entry { const char* label; std::string raw; };
@@ -9344,11 +9406,28 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
     static std::unordered_map<std::string, SidebarUcsSubcategoryUiState> ucsPickers;
     auto& ui = ucsPickers[metadataScope];
     const uint64_t revision = state.database.dataRevision();
-    if (!ui.loaded || ui.databaseRevision != revision || ui.databasePath != state.currentDbPathUtf8) {
-        ui.facets = state.database.getUcsSubcategoryFacets(2000);
-        ui.databaseRevision = revision;
-        ui.databasePath = state.currentDbPathUtf8;
-        ui.loaded = true;
+    const std::string& dbPath = state.currentDbPathUtf8;
+    if (ui.databasePath != dbPath) {
+        const int highlightedIndex = ui.highlightedIndex;
+        ui = SidebarUcsSubcategoryUiState{};
+        ui.databasePath = dbPath;
+        ui.highlightedIndex = highlightedIndex;
+    }
+
+    if (ui.pendingToken != 0) {
+        std::vector<Database::UcsSubcategoryFacet> loadedFacets;
+        uint64_t loadedRevision = 0;
+        const int loadState = PollUcsFacetLoad(ui.pendingToken, &loadedFacets, &loadedRevision);
+        if (loadState != 0) {
+            ui.pendingToken = 0;
+            ui.databaseRevision = loadedRevision;
+            ui.loaded = true;
+            ui.loadFailed = loadState < 0;
+            if (loadState > 0) ui.facets = std::move(loadedFacets);
+        }
+    }
+    if (!ui.loaded && ui.pendingToken == 0) {
+        ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
     }
 
     std::string visible = state.subcategoryFilterNormalized;
@@ -9374,6 +9453,12 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
         ImGui::OpenPopup("##UcsSubcategoryPopup");
     }
 
+    const bool ucsPopupOpen = ImGui::IsPopupOpen("##UcsSubcategoryPopup");
+    if (ucsPopupOpen && ui.loaded && ui.pendingToken == 0 &&
+        (ui.loadFailed || ui.databaseRevision != revision)) {
+        ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
+    }
+
     ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 180.0f), ImVec2(640.0f, 560.0f));
     if (!ImGui::BeginPopup("##UcsSubcategoryPopup")) return;
     if (ImGui::Selectable(L(Filter_All), false)) {
@@ -9384,6 +9469,10 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
         ImGui::CloseCurrentPopup();
     }
     ImGui::Separator();
+    if (!ui.loaded || ui.pendingToken != 0) {
+        ImGui::TextDisabled("%s", L(Msg_Loading));
+        ImGui::Separator();
+    }
     BeginTransientScrollbarChild("##UcsSubcategoryFacetList", ImVec2(0.0f, 320.0f), true);
     const std::string query = NormalizeSuggestText(state.subcategoryPrefixFilterBuffer);
     bool hasUnassigned = false;

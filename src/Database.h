@@ -1080,6 +1080,10 @@ public:
     };
     std::vector<std::string> getUniqueCategories(int limit = 2000);
     std::vector<UcsSubcategoryFacet> getUcsSubcategoryFacets(int limit);
+    // Background-safe load: opens its own read-only connection to dbPath (WAL readers).
+    static bool loadUcsSubcategoryFacetsFromFile(const std::string& dbPath, int limit,
+                                                std::vector<UcsSubcategoryFacet>* facets,
+                                                std::string* error);
     std::string exportUcsMetadataCsv() const;
     UcsCsvImportResult importUcsMetadataCsv(const std::string& csvText);
 
