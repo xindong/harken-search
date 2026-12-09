@@ -80,11 +80,13 @@ def test_library_manager_cleanup_is_confirmed_and_shows_the_count():
     assert "showCleanMissingConfirmDialog = true;" in click_block
     assert "suppressConfirmDialogs" in click_block, "the skip-confirmations switch must still work"
 
-    dialog_start = text.index("if (state.showCleanMissingConfirmDialog)")
-    dialog = text[dialog_start:text.index("aura::ui::EndAlertDialog();", dialog_start)]
+    manager_dialog = text[text.index("if (state.showCleanMissingConfirmDialog)"):]
+    assert "RenderCleanMissingConfirmDialog(state);" in manager_dialog.split("ImGui::SetCursorPosY", 1)[0]
+    dialog = text.split("static void RenderCleanMissingConfirmDialog", 1)[1].split(
+        "aura::ui::EndAlertDialog();", 1)[0]
     assert "Misc_CleanGlobalMissingConfirmFmt" in dialog, "the dialog must show the affected row count"
     assert "Main_ConfirmBtn" in dialog and "L(Cancel)" in dialog
-    assert "StartGlobalMissingRecordsCleanup(state);" in dialog
+    assert "StartGlobalMissingRecordsCleanup(state, fromMaintenance);" in dialog
     assert "StopCleanMissingCountProbe(state);" in dialog, "the count thread must be joined on close"
 
     start = text.index("void StopCleanMissingCountProbe(AppState& state) {")
@@ -100,12 +102,16 @@ def test_settings_maintenance_does_not_duplicate_the_rebuilds():
     assert "Main_MenuRebuildAllWave" not in page
 
 
-def test_macos_settings_maintenance_does_not_duplicate_library_cleanup():
-    page = read("SettingsMaintenanceTools.inl")
-    macos_page = WINDOWS_ONLY_BLOCK.sub("", page)
-    assert not CLEANUP_ENTRY.search(macos_page), (
-        "on macOS, settings must not expose or start missing-record cleanup"
-    )
+def test_macos_settings_cleanup_reuses_the_confirm_dialog_and_scan_cancellation():
+    page = WINDOWS_ONLY_BLOCK.sub("", read("SettingsMaintenanceTools.inl"))
+    entry = page[:page.index("heading(L(Set_GroupCoverIndex))")]
+    assert "ActionButton(L(Set_CleanInvalid2)" in entry, "the Mac cleanup button was hidden"
+    assert "BeginCleanMissingCountProbe(state);" in entry
+    assert "RenderCleanMissingConfirmDialog(state, true);" in entry
+    assert "requestCancelScanTask()" in entry
+    assert "L(Set_CleanProgressFmt)" in entry
+    assert "StartGlobalMissingRecordsCleanup(" not in entry
+    assert "cleanupMissingFiles(" not in entry
 
 
 def test_mac_cleanup_requeries_once_after_committed_removals():
