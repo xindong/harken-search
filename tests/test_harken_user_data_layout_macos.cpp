@@ -4,13 +4,25 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <unistd.h>
 
 namespace {
+
+namespace fs = std::filesystem;
 
 bool Check(bool condition, const char* message) {
     if (!condition) std::cerr << message << '\n';
     return condition;
 }
+
+struct TemporaryDirectory {
+    fs::path path;
+
+    ~TemporaryDirectory() {
+        std::error_code error;
+        fs::remove_all(path, error);
+    }
+};
 
 }
 
@@ -21,9 +33,8 @@ int main() {
     }
 
     const auto roots = Platform::HarkenUserData::ResolveRoots();
-    const std::wstring expectedSupport =
-        Platform::HarkenUserData::Utf8ToWidePath(
-            std::string(home) + "/Library/Application Support");
+    const std::string supportPath = std::string(home) + "/Library/Application Support";
+    const std::wstring expectedSupport = Platform::HarkenUserData::Utf8ToWidePath(supportPath);
     if (!Check(roots.localAppData == expectedSupport,
                "localAppData must resolve below the user's Application Support")) {
         return 1;
@@ -33,7 +44,9 @@ int main() {
         return 1;
     }
 
-    const std::wstring expectedRoot = expectedSupport + L"/ArisAudio";
+    const fs::path canonicalSupport = fs::weakly_canonical(fs::absolute(supportPath));
+    const std::wstring expectedRoot =
+        Platform::HarkenUserData::Utf8ToWidePath((canonicalSupport / "ArisAudio").string());
     if (!Check(Platform::HarkenUserData::CanonicalRoot(roots) == expectedRoot,
                "CanonicalRoot must append the product data directory")) {
         return 1;
@@ -59,30 +72,33 @@ int main() {
         return 1;
     }
 
-    namespace fs = std::filesystem;
-    const fs::path fixture = fs::temp_directory_path() / "harken-user-data-layout-mac";
-    const fs::path realRoot = fixture / "real";
-    const fs::path linkedRoot = fixture / "linked";
+    std::string fixtureTemplate =
+        (fs::absolute(fs::temp_directory_path()) / "harken-user-data-layout-mac.XXXXXX").string();
+    const char* fixturePath = ::mkdtemp(fixtureTemplate.data());
+    if (!Check(fixturePath != nullptr, "failed to create a unique path normalization fixture")) {
+        return 1;
+    }
+    const TemporaryDirectory fixture{fixturePath};
+    const fs::path realRoot = fixture.path / "real";
+    const fs::path linkedRoot = fixture.path / "linked";
     std::error_code error;
-    fs::remove_all(fixture, error);
-    fs::create_directories(realRoot, error);
+    fs::create_directory(realRoot, error);
     if (!Check(!error, "failed to create the path normalization fixture")) return 1;
-    fs::create_directory_symlink(realRoot, linkedRoot, error);
+    fs::create_directory_symlink(realRoot.filename(), linkedRoot, error);
     if (!Check(!error, "failed to create the symlink normalization fixture")) return 1;
-    const fs::path relativeRoot = fs::relative(linkedRoot, fs::current_path(), error);
-    if (!Check(!error, "failed to create a relative normalization fixture")) return 1;
+    // A lexical conversion preserves the link component passed to CanonicalRoot.
+    const fs::path relativeRoot = linkedRoot.lexically_relative(fs::current_path());
+    if (!Check(relativeRoot.is_relative() && fs::is_symlink(relativeRoot),
+               "the relative normalization fixture must still point to the symlink")) {
+        return 1;
+    }
 
     Platform::HarkenUserData::Roots normalizedRoots;
     normalizedRoots.localAppData =
         Platform::HarkenUserData::Utf8ToWidePath(relativeRoot.string());
     const fs::path expectedNormalized = fs::weakly_canonical(realRoot) / "ArisAudio";
-    if (!Check(Platform::HarkenUserData::WideToUtf8Path(
-                   Platform::HarkenUserData::CanonicalRoot(normalizedRoots)) ==
-                   expectedNormalized.string(),
-               "CanonicalRoot must normalize relative and symlinked roots")) {
-        fs::remove_all(fixture, error);
-        return 1;
-    }
-    fs::remove_all(fixture, error);
-    return 0;
+    return Check(Platform::HarkenUserData::WideToUtf8Path(
+                     Platform::HarkenUserData::CanonicalRoot(normalizedRoots)) ==
+                     expectedNormalized.string(),
+                 "CanonicalRoot must normalize relative and symlinked roots") ? 0 : 1;
 }
