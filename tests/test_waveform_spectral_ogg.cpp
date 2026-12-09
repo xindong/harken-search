@@ -153,6 +153,51 @@ void TestSilenceKeepsPlainColor(const fs::path& asciiRoot) {
     Check(NonZeroCodes(timeline) == 0, "silent frames keep the original waveform color");
 }
 
+void TestNoisyPunchIsVisible(const fs::path& asciiRoot) {
+    // A loud broadband noise burst (kick/snare-like punch) has no dominant frequency, so the
+    // tonal estimate alone would leave it uncolored. Onset detection must keep it visible.
+    const fs::path path = asciiRoot / "noisy_punch.wav";
+    const uint32_t sampleRate = 48000;
+    const size_t total = sampleRate;  // one second
+    std::vector<int16_t> samples(total, 0);
+    std::mt19937 rng(20261209u);
+    std::uniform_real_distribution<float> noise(-1.0f, 1.0f);
+    const size_t burstStart = static_cast<size_t>(0.25 * sampleRate);
+    const size_t burstEnd = static_cast<size_t>(0.45 * sampleRate);
+    for (size_t i = burstStart; i < burstEnd && i < total; ++i) {
+        samples[i] = static_cast<int16_t>(noise(rng) * 0.9f * 32767.0f);
+    }
+    WritePcmWav(path, sampleRate, 1, samples);
+
+    const Timeline timeline = Analyze(path);
+    Check(timeline.channels == 1, "noisy punch WAV keeps one lane");
+    Check(!timeline.codes.empty(), "noisy punch WAV reports analyzed columns");
+
+    bool burstColored = false;
+    const size_t columns = timeline.codes.size();
+    for (size_t column = 0; column < columns; ++column) {
+        const double position = columns > 1
+            ? static_cast<double>(column) / static_cast<double>(columns - 1) : 0.0;
+        if (position >= 0.20 && position <= 0.55 && timeline.codes[column] != 0) {
+            burstColored = true;
+            break;
+        }
+    }
+    Check(burstColored, "broadband noise punch is visible in the spectral color");
+
+    // The quiet lead-in before the burst must stay uncolored (no false punch on silence).
+    bool leadColored = false;
+    for (size_t column = 0; column < columns; ++column) {
+        const double position = columns > 1
+            ? static_cast<double>(column) / static_cast<double>(columns - 1) : 0.0;
+        if (position < 0.15 && timeline.codes[column] != 0) {
+            leadColored = true;
+            break;
+        }
+    }
+    Check(!leadColored, "silent lead-in before the punch stays uncolored");
+}
+
 void TestMissingFileYieldsNoTimeline(const fs::path& asciiRoot) {
     const Timeline timeline = Analyze(asciiRoot / "missing.ogg");
     Check(timeline.codes.empty(), "missing files produce no color timeline");
@@ -182,6 +227,7 @@ int main() {
     TestOggWithAsciiPathStillColored(asciiRoot);
     TestWavRegression(unicodeRoot, asciiRoot);
     TestSilenceKeepsPlainColor(asciiRoot);
+    TestNoisyPunchIsVisible(asciiRoot);
     TestMissingFileYieldsNoTimeline(asciiRoot);
 
     fs::remove_all(root, ec);
