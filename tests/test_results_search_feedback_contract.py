@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import json
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,10 +100,35 @@ def test_filter_bar_keeps_the_only_clear_entry() -> None:
     # The existing filter bar remains the one clear entry.
     filter_bar = MAIN[MAIN.index("// Display filter bar if any filters are active"):
                       MAIN.index("// File table with sortable columns")]
-    assert "ImGui::Button(L(Main_ClearAllBtn2))" in filter_bar
-    assert "ClearAllFiltersForShowAll(state);" in filter_bar
-    assert "RefreshSearchResults(state, true);" in filter_bar
-    assert "state.syncToTab();" in filter_bar
+    clear_button = re.search(
+        r"if \(ImGui::Button\(L\(Main_ClearAllBtn2\)\)\) \{([^{}]*)\}",
+        filter_bar,
+    )
+    assert clear_button, "The filter bar must expose a Clear All button"
+    action = clear_button.group(1)
+    reset = "ClearAllFiltersForShowAll(state);"
+    refresh = "RefreshSearchResults(state, true);"
+    persist = "state.syncToTab();"
+    assert all(step in action for step in (reset, refresh, persist))
+    assert action.index(reset) < action.index(refresh) < action.index(persist)
+
+
+def test_clear_all_resets_text_path_and_cover_filters() -> None:
+    start = MAIN.index("static void ClearAllFiltersForShowAll(AppState& state, bool explicitRefresh) {")
+    end = MAIN.index("void LoadAllFilesFiltered(", start)
+    reset = MAIN[start:end]
+    for statement in (
+        "state.searchBuffer[0] = '\\0';",
+        "state.uiState.pendingFolderPath.clear();",
+        "state.folderFilterActive = false;",
+        "state.selectedFolderPath.clear();",
+        "state.coverFilterActive = false;",
+        "state.coverFilterPath.clear();",
+        "state.coverFilterMatchSig = 0;",
+        "state.coverFilterMatchPaths.clear();",
+        "state.coverFilterIndex = 0;",
+    ):
+        assert statement in reset, f"Clear All no longer resets {statement}"
 
 
 def test_feedback_is_drawn_into_the_results_table() -> None:
@@ -125,6 +151,7 @@ if __name__ == "__main__":
     test_search_start_timestamp_covers_both_submit_paths()
     test_empty_state_is_one_line_in_the_list_reading_flow()
     test_filter_bar_keeps_the_only_clear_entry()
+    test_clear_all_resets_text_path_and_cover_filters()
     test_feedback_is_drawn_into_the_results_table()
     test_contract_is_registered()
     print("PASS")
