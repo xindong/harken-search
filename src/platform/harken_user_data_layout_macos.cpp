@@ -222,7 +222,9 @@ Layout EnsureLayout() {
         EnsureDirectory(fs::path(WideToUtf8Path(layout.activeSettingsDir)));
     }
     if (!layout.activeDatabaseDir.empty()) {
-        EnsureDirectory(fs::path(WideToUtf8Path(layout.activeDatabaseDir)));
+        const fs::path databaseDir(WideToUtf8Path(layout.activeDatabaseDir));
+        // Create the layout's cache directory along with its database parent.
+        EnsureDirectory(databaseDir / "Cache");
     }
     g_layoutCached = layout;
     return layout;
