@@ -1531,6 +1531,17 @@ void SearchWorker::workerThread() {
         int64_t totalCountLocal = 0;
         if (m_db) {
             try {
+                if (req.viewMode == 1) { // ViewMode::Database
+                    result.querySyntaxError = m_db->searchQuerySyntaxError(req.filter);
+                    if (!result.querySyntaxError.empty()) {
+                        std::lock_guard<std::mutex> lk(m_resultMutex);
+                        if (!isRequestStale())
+                            m_completedQueue.push_back(std::move(result));
+                        m_searching.store(false);
+                        continue;
+                    }
+                }
+
                 const bool hasKeywordFilter = !req.filter.keyword.empty();
                 const bool hasStructuralFilter =
                     req.folderFilterActive ||

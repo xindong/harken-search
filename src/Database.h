@@ -788,6 +788,7 @@ public:
     AudioRecord getFileById(int64_t id);
 
     // Search and query
+    static std::string searchQuerySyntaxError(const SearchFilter& filter);
     std::vector<AudioRecord> searchFiles(const SearchFilter& filter, int limit = 1000, int offset = 0);
     static std::vector<SearchMetadataFieldMatch> findOptionalMetadataMatches(
         const AudioRecord& record, const std::string& query);

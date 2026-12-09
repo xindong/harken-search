@@ -10616,6 +10616,7 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     }
     state.pendingSearchRequestId = id;
     state.asyncSearchInProgress = true;
+    state.filterQuerySyntaxError = false;
     state.lastSearchStartedAt = std::chrono::steady_clock::now();
     // The same follow-up channel carries either facets or a deferred count.
     // Navigation can suppress facets while still deferring the total count.
@@ -42857,8 +42858,14 @@ void RenderUI(AppState& state) {
                         ? (int64_t)state.loadedCount
                         : (int64_t)state.searchResults.size());
                 const int64_t displayCount = std::max<int64_t>(0, isActiveTab ? liveCount : tabSnapshotCount);
-                const std::string label = std::string(prefix) + tabName + " (" +
-                    std::to_string(displayCount) + ")###Tab" + std::to_string(tab.id);
+                const bool tabHasSyntaxError = isActiveTab
+                    ? state.filterQueryState == FilterQueryState::Error && state.filterQuerySyntaxError
+                    : tab.filterQuerySyntaxError;
+                std::string label = std::string(prefix) + tabName;
+                if (!tabHasSyntaxError) {
+                    label += " (" + std::to_string(displayCount) + ")";
+                }
+                label += "###Tab" + std::to_string(tab.id);
 
                 // Tab color palette
                 static const ImU32 kTabPalette[8] = {
@@ -44175,6 +44182,12 @@ void RenderUI(AppState& state) {
         }
         }
         ImGui::Separator();
+
+        if (state.viewMode == ViewMode::Database &&
+            state.filterQueryState == FilterQueryState::Error &&
+            state.filterQuerySyntaxError) {
+            ImGui::TextWrapped("%s", L(Results_SearchSyntaxError));
+        }
 
         // Show active filter info bar (when filters are active)
         const bool showSearchQueryChips =
@@ -48880,7 +48893,12 @@ void RenderUI(AppState& state) {
     }
     s_bottomStatusWasScanning = bottomStatusScanningNow;
 
+    const bool showSearchSyntaxError =
+        state.viewMode == ViewMode::Database &&
+        state.filterQueryState == FilterQueryState::Error &&
+        state.filterQuerySyntaxError;
     auto BuildInlineBottomStatusText = [&]() -> std::string {
+        if (showSearchSyntaxError) return std::string();
         std::string status;
         if (bottomStatusScanningNow) {
             int scanProgress = state.scanProgress.load();
@@ -48980,6 +48998,7 @@ void RenderUI(AppState& state) {
         return status;
     };
     auto BuildTransportItemCountText = [&]() -> std::string {
+        if (showSearchSyntaxError) return std::string();
         if (bottomStatusScanningNow ||
             (state.scanCompletionPending.load(std::memory_order_acquire) && state.scanTotal.load() > 0) ||
             (state.scanSummaryToastUntil > ImGui::GetTime() && state.scanTotal.load() > 0) ||

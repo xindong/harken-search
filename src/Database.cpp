@@ -6889,6 +6889,23 @@ static std::vector<std::string> SplitTopLevelPowerFieldOr(const std::string& key
     return arms;
 }
 
+std::string Database::searchQuerySyntaxError(const SearchFilter& filter) {
+    if (filter.keyword.empty()) return {};
+    const auto orArms = SplitTopLevelPowerFieldOr(filter.keyword);
+    for (const auto& arm : orArms) {
+        SearchFilter armFilter;
+        armFilter.keyword = arm;
+        armFilter.exactMode = filter.exactMode;
+        armFilter.synonyms = filter.synonyms;
+        auto error = searchQuerySyntaxError(armFilter);
+        if (!error.empty()) return error;
+    }
+    if (!orArms.empty()) return {};
+    const auto powerFields = ExtractNormalizedPowerFieldFilters(filter.keyword);
+    if (powerFields.keyword.empty()) return {};
+    return ParseSearchQueryToFts5(powerFields.keyword, filter.exactMode, filter.synonyms).error;
+}
+
 Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter) {
     const auto orArms = SplitTopLevelPowerFieldOr(filter.keyword);
     if (!orArms.empty()) {
