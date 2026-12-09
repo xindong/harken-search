@@ -53,9 +53,14 @@ class ResultRowFilenameWrapContractTests(unittest.TestCase):
 
         start = main.index("const bool useIdlePlayedColor")
         label = main[start:main.index("if (rowSelectClicked)", start)]
-        for condition in ("kUseIndustrialGrayPlayedFilename", "wasPlayed", "!isSelected",
-                          "!rowHovered", "!ImGui::IsItemHovered()", "activePlaybackPath != record.filePath"):
-            self.assertIn(condition, label)
+        # Every guard must hold. A disjunction could color a row even while it
+        # is selected or playing, with all of the expected operands still present.
+        predicate = label.split("=", 1)[1].split(";", 1)[0]
+        self.assertCountEqual(
+            [" ".join(condition.split()) for condition in predicate.split("&&")],
+            ["kUseIndustrialGrayPlayedFilename", "wasPlayed", "!isSelected",
+             "!rowHovered", "!ImGui::IsItemHovered()", "activePlaybackPath != record.filePath"],
+        )
         self.assertRegex(
             label,
             r"if \(useIdlePlayedColor\) \{\s*ImGui::PushStyleColor\(ImGuiCol_Text, kIdlePlayedFilenameText\);"
