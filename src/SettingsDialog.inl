@@ -441,7 +441,7 @@
         };
         auto stringInput=[&](std::string& value){char buffer[2048]{};std::snprintf(buffer,sizeof(buffer),"%s",value.c_str());if(ImGui::InputText("##value",buffer,sizeof(buffer)))value=buffer;};
         auto themedSelector=[&](int& value,std::string& importedName,const char* editAction=nullptr){
-            const char* preview=importedName.empty()?su::StockLabel(value):importedName.c_str();
+            const std::string preview=importedName.empty()?su::StockLabel(value):importedName;
             auto fitLabel=[](const std::string& text,float maxWidth) {
                 if (maxWidth<=0.f || ImGui::CalcTextSize(text.c_str()).x<=maxWidth) return text;
                 const char* ellipsis="\xE2\x80\xA6";
@@ -482,7 +482,7 @@
                 if(ImGui::IsKeyPressed(ImGuiKey_Escape))ImGui::CloseCurrentPopup();
                 ImGui::EndCombo();
             }
-            centeredComboText(preview);
+            centeredComboText(preview.c_str());
             ImGui::PopStyleVar();
         };
         auto transportSwitch=[&](bool& visible,float width){

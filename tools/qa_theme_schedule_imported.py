@@ -213,7 +213,9 @@ def run(args):
         day = schedule(540)
         assert day["day_bg"] == LIGHT_THEME["mainWindowBG"], (day, LIGHT_THEME["mainWindowBG"])
         day_file = profile / "theme_schedule_day.json"
-        assert day_file.is_file() and day_file.read_bytes()
+        assert day_file.is_file()
+        day_bytes = day_file.read_bytes()
+        assert day_bytes
         check("day selector lists five built-ins then the imported themes in name order",
               builtinOptions=5, importedOptions=2)
         check("choosing an imported light theme stores the day snapshot and the label shows its name",
@@ -242,7 +244,6 @@ def run(args):
         assert night["night_bg"] == "ff2d2d2d", night
         night_file = profile / "theme_schedule_night.json"
         assert night_file.is_file() and night_file.read_bytes()
-        day_bytes = day_file.read_bytes()
         check("night selector accepts an imported theme without changing the day snapshot",
               draftNight=draft["draft_night"], nightBackground=night["night_bg"],
               dayFileUnchanged=day_file.read_bytes() == day_bytes)
