@@ -15889,7 +15889,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
     if (cancelFlag && cancelFlag->load()) {
         return markCancelledAndReturn();
     }
-    const bool networkRoot = Platform::FileSystem::IsNetworkPath(dirPath);
+    const bool networkRoot = Platform::FileSystem::IsNetworkScanPath(dirPath);
     auto probeRoot = [&](const std::string& pathUtf8) {
         if (!networkRoot) {
             return Platform::FileSystem::ProbePath(pathUtf8);
@@ -15898,7 +15898,15 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         auto status = std::make_shared<std::atomic<int>>(
             static_cast<int>(Platform::FileSystem::PathStatus::Unreachable));
         std::thread([pathUtf8, done, status]() {
-            const auto probed = Platform::FileSystem::ProbePath(pathUtf8);
+            auto probed = Platform::FileSystem::ProbePath(pathUtf8);
+#ifdef __APPLE__
+            if (probed == Platform::FileSystem::PathStatus::Present) {
+                Platform::FileSystem::DirectoryIterator directory;
+                if (!directory.Open(pathUtf8, false, false)) {
+                    probed = Platform::FileSystem::PathStatus::Unreachable;
+                }
+            }
+#endif
             status->store(static_cast<int>(probed), std::memory_order_release);
             done->store(true, std::memory_order_release);
         }).detach();
@@ -17607,8 +17615,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 }
                if (readStatus == Platform::FileSystem::DirectoryReadStatus::Error) {
                     const std::string currentDirUtf8 = pathForScanError(currentDir);
-                    const bool networkDir = Platform::FileSystem::IsNetworkPath(currentDirUtf8) ||
-                                            Platform::FileSystem::IsNetworkPath(dirPath);
+                    const bool networkDir = networkRoot || Platform::FileSystem::IsNetworkScanPath(currentDirUtf8);
                     ++consecutiveEntryErrors;
                     stats.addError("Cannot read directory entry in " + currentDirUtf8 + ": " + entryError);
                     m_lastError = entryError;
