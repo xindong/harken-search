@@ -46,6 +46,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 // Defined in src/main.cpp: the resolved settings and ImGui layout files the
@@ -233,6 +234,16 @@ static void ProbeTheme(const AppState& state) {
     if (folders.empty() && audioFiles.empty()) {
         [self showFinderDropNotice:L(ScanUi_FinderDropUnsupported)];
         return NO;
+    }
+    // Match the Windows drop route for large file-only selections.
+    constexpr size_t kDirectFileDropLimit = 200;
+    if (folders.empty() && audioFiles.size() > kDirectFileDropLimit) {
+        std::unordered_set<std::string> seenFolders;
+        for (const auto& path : audioFiles) {
+            auto parent = PathToUtf8(Utf8ToPath(path).parent_path());
+            if (seenFolders.insert(parent).second) folders.push_back(std::move(parent));
+        }
+        audioFiles.clear();
     }
     if (!folders.empty()) {
         state.pendingScanIsDirectDriveRootDrop = false;
