@@ -1,0 +1,269 @@
+// Results-list row stability: the pitch handed to the list clipper must be the
+// pitch the table actually draws. A cell that is as tall as the whole row grows
+// the row past that pitch, and the list then slides against the scrollbar a
+// little more on every scroll step.
+#include "ui/AuditionHeat.h"
+#include "ui/ResultsRowMetrics.h"
+
+#include "imgui.h"
+#include "imgui_internal.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+
+void Check(bool condition, const char* message) {
+    if (condition) return;
+    std::fprintf(stderr, "FAIL: %s\n", message);
+    ++g_failures;
+}
+
+bool Near(float left, float right, float epsilon = 0.01f) {
+    return std::fabs(left - right) <= epsilon;
+}
+
+struct DrawnRow {
+    int index = -1;
+    float y1 = 0.0f;
+};
+
+// One rendered frame of the results list. The same fixture renders the healthy
+// layout and the historical "heat cell is as tall as the whole row" layout, so
+// the stability assertions are proven to react to that difference.
+struct TableProbe {
+    float rowHeight = 0.0f;
+    float cellPaddingY = 0.0f;
+    float rowContentHeight = 0.0f;
+    bool fullRowHeatCell = false;
+    int rowCount = 0;
+    std::vector<DrawnRow> drawn;
+    float scrollY = 0.0f;
+};
+
+void RenderFrame(const char* tableName, TableProbe& probe, float requestedScrollY) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::Begin("RowStabilityHost", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                 ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(4.0f, probe.cellPaddingY));
+    const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg |
+        ImGuiTableFlags_BordersOuter | ImGuiTableFlags_SizingFixedFit;
+    if (ImGui::BeginTable(tableName, 4, flags, ImVec2(0.0f, 0.0f))) {
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Wave", ImGuiTableColumnFlags_WidthFixed, 200.0f);
+        ImGui::TableSetupColumn("Length", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+        ImGui::TableSetupColumn("Heat", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableHeadersRow();
+
+        ImGui::SetScrollY(requestedScrollY);
+        probe.scrollY = ImGui::GetScrollY();
+        probe.drawn.clear();
+
+        const float heatCell = probe.fullRowHeatCell
+            ? probe.rowHeight
+            : harken::results::AuditionHeatCellHeight(probe.rowHeight, probe.cellPaddingY);
+        ImGuiListClipper clipper;
+        clipper.Begin(probe.rowCount, probe.rowHeight);
+        while (clipper.Step()) {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                ImGui::TableNextRow(0, probe.rowHeight);
+                probe.drawn.push_back({i, ImGui::GetCurrentTable()->RowPosY1});
+                ImGui::TableNextColumn();
+                ImGui::PushID(i);
+                ImGui::Selectable("##RowSelect", false,
+                                  ImGuiSelectableFlags_SpanAllColumns |
+                                  ImGuiSelectableFlags_AllowOverlap,
+                                  ImVec2(0.0f, probe.rowContentHeight));
+                ImGui::PopID();
+                ImGui::TableNextColumn();
+                ImGui::Dummy(ImVec2(200.0f, probe.rowContentHeight));
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted("00:00:01.15");
+                ImGui::TableNextColumn();
+                ImGui::Dummy(ImVec2(60.0f, heatCell));
+            }
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
+    ImGui::End();
+    ImGui::Render();
+}
+
+// Pitch between two adjacent rows in the same frame; -1 when the frame drew
+// fewer than two consecutive rows.
+float MeasuredPitch(const TableProbe& probe) {
+    for (size_t i = 1; i < probe.drawn.size(); ++i) {
+        if (probe.drawn[i].index == probe.drawn[i - 1].index + 1)
+            return probe.drawn[i].y1 - probe.drawn[i - 1].y1;
+    }
+    return -1.0f;
+}
+
+float WorstPitchError(const TableProbe& probe) {
+    float worst = 0.0f;
+    for (size_t i = 1; i < probe.drawn.size(); ++i) {
+        if (probe.drawn[i].index != probe.drawn[i - 1].index + 1) continue;
+        const float pitch = probe.drawn[i].y1 - probe.drawn[i - 1].y1;
+        worst = (std::max)(worst, std::fabs(pitch - probe.rowHeight));
+    }
+    return worst;
+}
+
+void TestRowMetricsKeepEveryCellInsideTheRow() {
+    using namespace harken::results;
+    const float rowHeights[] = {16.0f, 20.0f, 24.0f, 28.0f, 32.0f, 40.0f, 48.0f, 60.0f};
+    const float fontSizes[] = {11.0f, 13.0f, 18.0f, 20.0f, 26.0f};
+    const float scales[] = {0.5f, 0.8f, 0.9f, 1.0f, 1.25f, 1.5f, 2.0f};
+    int cases = 0;
+    for (float configured : rowHeights) {
+        for (float font : fontSizes) {
+            for (float scale : scales) {
+                const RowMetrics metrics = ComputeRowMetrics(configured, font, font, scale);
+                ++cases;
+                Check(Near(metrics.rowHeight, std::floor(metrics.targetRowHeight)),
+                      "row pitch is the whole-pixel target so scroll and rows agree");
+                Check(Near(metrics.rowContentHeight + metrics.cellPaddingY * 2.0f, metrics.rowHeight),
+                      "row content plus the table's own cell padding is exactly the row pitch");
+                Check(metrics.rowContentHeight + 0.01f >= font,
+                      "the list font fits inside the row content box");
+                Check(Near(AuditionHeatCellHeight(metrics.rowHeight, metrics.cellPaddingY),
+                           metrics.rowContentHeight),
+                      "the heat cell fills the row content box, never the row plus padding");
+                Check(AuditionHeatCellHeight(metrics.rowHeight, metrics.cellPaddingY) +
+                          metrics.cellPaddingY * 2.0f <= metrics.rowHeight + 0.01f,
+                      "no cell may grow the row past the clipper pitch");
+            }
+        }
+    }
+    Check(cases == 8 * 5 * 7, "the whole metrics matrix was exercised");
+    Check(Near(AuditionHeatCellHeight(0.0f, 2.0f), 0.0f), "an empty row never yields a negative cell");
+    Check(Near(AuditionHeatCellHeight(28.0f, -1.0f), 28.0f), "a negative padding cannot inflate the cell");
+}
+
+void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell) {
+    using namespace harken::results;
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    io.DisplaySize = ImVec2(900.0f, 520.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.Fonts->AddFontDefault();
+    ImGui::GetStyle().ScrollbarSize = 12.0f;
+
+    const RowMetrics metrics = ComputeRowMetrics(28.0f, 18.0f, 18.0f, 1.0f);
+    TableProbe probe;
+    probe.rowHeight = metrics.rowHeight;
+    probe.cellPaddingY = metrics.cellPaddingY;
+    probe.rowContentHeight = metrics.rowContentHeight;
+    probe.fullRowHeatCell = fullRowHeatCell;
+    probe.rowCount = 400;
+
+    const char* tableName = fullRowHeatCell ? "RowStabilityFullRowCell" : "RowStabilityList";
+    // Warm up so the table settles its scroll extent and frozen header.
+    for (int frame = 0; frame < 4; ++frame) {
+        RenderFrame(tableName, probe, 0.0f);
+    }
+
+    const float expectedPitch = metrics.rowHeight + (fullRowHeatCell ? metrics.cellPaddingY * 2.0f : 0.0f);
+    Check(Near(MeasuredPitch(probe), expectedPitch),
+          fullRowHeatCell
+              ? "a full-row heat cell grows every row, so the list cannot keep its pitch"
+              : "every drawn row is exactly one clipper pitch tall");
+
+    if (fullRowHeatCell) {
+        ImGui::DestroyContext();
+        return;
+    }
+
+    // Scroll in uneven wheel-sized steps and require one tracked row to keep a
+    // constant distance to the scroll offset: content must move one-to-one.
+    float trackedYPlusScroll = 0.0f;
+    int trackedIndex = -1;
+    int trackedSamples = 0;
+    float worstResidual = 0.0f;
+    float worstPitchError = 0.0f;
+    float requestedScroll = 0.0f;
+    for (int frame = 0; frame < 120; ++frame) {
+        requestedScroll += 7.0f;
+        RenderFrame(tableName, probe, requestedScroll);
+        worstPitchError = (std::max)(worstPitchError, WorstPitchError(probe));
+        const int wantIndex = (int)(probe.scrollY / metrics.rowHeight) + 3;
+        for (const DrawnRow& row : probe.drawn) {
+            if (row.index != wantIndex) continue;
+            const float value = row.y1 + probe.scrollY;
+            if (row.index != trackedIndex) {
+                trackedIndex = row.index;
+                trackedYPlusScroll = value;
+                continue;
+            }
+            worstResidual = (std::max)(worstResidual, std::fabs(value - trackedYPlusScroll));
+            ++trackedSamples;
+        }
+    }
+    Check(trackedSamples > 20, "the scroll sweep kept one row on screen long enough to track it");
+    Check(Near(worstPitchError, 0.0f, 0.01f),
+          "no frame draws a row taller than the clipper pitch while scrolling");
+    Check(Near(worstResidual, 0.0f, 0.01f),
+          "a tracked row keeps the same distance to the scrollbar: content never jumps");
+
+    // Async refresh: a new result set arrives while the list is scrolled. The
+    // drawn rows must keep the same pitch and stay one-to-one with the (possibly
+    // clamped) scroll offset instead of re-anchoring themselves.
+    probe.rowCount = 120;
+    float refreshWorstPitch = 0.0f;
+    float refreshWorstResidual = 0.0f;
+    float expectedYPlusScroll = -1.0f;
+    int refreshIndex = -1;
+    int refreshSamples = 0;
+    for (int frame = 0; frame < 40; ++frame) {
+        requestedScroll += 11.0f;
+        RenderFrame(tableName, probe, requestedScroll);
+        refreshWorstPitch = (std::max)(refreshWorstPitch, WorstPitchError(probe));
+        const int wantIndex = (int)(probe.scrollY / metrics.rowHeight) + 2;
+        for (const DrawnRow& row : probe.drawn) {
+            if (row.index != wantIndex) continue;
+            const float value = row.y1 + probe.scrollY;
+            if (row.index != refreshIndex) {
+                refreshIndex = row.index;
+                expectedYPlusScroll = value;
+                continue;
+            }
+            refreshWorstResidual = (std::max)(refreshWorstResidual, std::fabs(value - expectedYPlusScroll));
+            ++refreshSamples;
+        }
+    }
+    Check(Near(refreshWorstPitch, 0.0f, 0.01f),
+          "a refreshed result set keeps drawing exactly one row pitch per row");
+    Check(refreshSamples > 5, "the refreshed list kept a row on screen long enough to track it");
+    Check(Near(refreshWorstResidual, 0.0f, 0.01f),
+          "the refreshed list keeps its rows anchored to the scroll offset");
+    ImGui::DestroyContext();
+}
+
+} // namespace
+
+int main() {
+    TestRowMetricsKeepEveryCellInsideTheRow();
+    TestDrawnPitchTracksTheClipperWhileScrolling(false);
+    // Sensitivity guard: the same fixture must observe the growth when the heat
+    // cell is sized from the whole row instead of the row content box.
+    TestDrawnPitchTracksTheClipperWhileScrolling(true);
+    if (g_failures == 0) {
+        std::puts("All results list row stability tests passed.");
+        return 0;
+    }
+    std::fprintf(stderr, "%d results list row stability test(s) failed.\n", g_failures);
+    return 1;
+}

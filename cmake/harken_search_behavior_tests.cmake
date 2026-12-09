@@ -4118,6 +4118,39 @@ target_compile_features(TestAuditionHeat PRIVATE cxx_std_17)
 add_test(NAME TestAuditionHeat COMMAND TestAuditionHeat)
 aura_set_test_labels(TestAuditionHeat core audio)
 
+add_executable(TestResultsRowStability EXCLUDE_FROM_ALL
+    tests/test_results_row_stability.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+)
+target_include_directories(TestResultsRowStability PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${IMGUI_DIR}
+)
+target_compile_features(TestResultsRowStability PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestResultsRowStability PRIVATE /W3 /utf-8)
+    set_target_properties(TestResultsRowStability PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestResultsRowStability COMMAND TestResultsRowStability)
+aura_set_test_labels(TestResultsRowStability core)
+
+add_test(
+    NAME TestResultsRowStabilityBoundary
+    COMMAND ${Python3_EXECUTABLE} -m pytest -q
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_results_row_stability_boundary.py"
+)
+set_tests_properties(TestResultsRowStabilityBoundary PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    TIMEOUT 60
+)
+aura_set_test_labels(TestResultsRowStabilityBoundary core)
+
 add_test(
     NAME TestAuditionHeatContract
     COMMAND ${Python3_EXECUTABLE} -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_audition_heat_contract.py"
@@ -4585,14 +4618,20 @@ add_executable(TestBatchMetadataRuleEdit EXCLUDE_FROM_ALL
     src/BatchRenamePolicy.cpp
     src/Utils.cpp
     src/platform/filesystem_std.cpp
-    src/platform/harken_user_data_layout.cpp
-    src/platform/harken_legacy_data_migrator.cpp
-    src/platform/system_win32.cpp
     ${AURO_AUDIO_TEXT_SOURCE}
 )
 if(WIN32)
     target_sources(TestBatchMetadataRuleEdit PRIVATE
         src/platform/filesystem_win32.cpp
+        src/platform/harken_user_data_layout.cpp
+        src/platform/harken_legacy_data_migrator.cpp
+        src/platform/system_win32.cpp
+    )
+elseif(APPLE)
+    target_sources(TestBatchMetadataRuleEdit PRIVATE
+        tests/test_get_exe_dir_stub.cpp
+        tests/test_utils_credentials_stub.cpp
+        src/platform/harken_user_data_layout_macos.cpp
     )
 endif()
 target_include_directories(TestBatchMetadataRuleEdit PRIVATE
@@ -5925,6 +5964,8 @@ add_test(NAME TestDatabaseFeatures COMMAND TestDatabaseFeatures)
 set_tests_properties(TestDatabaseFeatures PROPERTIES
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 aura_set_test_labels(TestDatabaseFeatures db)
+add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy-mp3-search-migration)
+aura_set_test_labels(TestLegacyMp3SearchMigration db)
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
 add_test(NAME TestLegacyDescriptionDisplay COMMAND TestDatabaseFeatures)

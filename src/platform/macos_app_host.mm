@@ -25,6 +25,7 @@
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
 #include "CoverModule.h"
+#include "PlaybackHistoryStateAdapter.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
 #include "UIRenderer.h"
@@ -37,6 +38,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -156,6 +158,8 @@ static void ProbeTheme(const AppState& state) {
 
 @interface HarkenAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate> {
     std::unique_ptr<AppState> _appState;
+    aura::playback::PlayStatsGate _playStatsGate;
+    std::uint64_t _playStatsLoadToken;
 }
 @property (nonatomic, strong) NSWindow* window;
 @property (nonatomic, strong) HarkenAppOpenGLView* glView;
@@ -319,6 +323,23 @@ static void ProbeTheme(const AppState& state) {
             state.loadErrorToastUntil = 0.0;
             OnAudioLoadPumped(state);
             state.audioEngine.playIfLoadReady();
+            const auto playedFileId = state.currentFileId;
+            if (aura::playback::RecordSuccessfulPlayStats(
+                    state.database, _playStatsGate,
+                    {true, state.audioEngine.isPlaying(), playedFileId, ++_playStatsLoadToken})) {
+                const auto updateCachedCount = [playedFileId](std::vector<AudioRecord>& rows) {
+                    for (auto& record : rows) {
+                        if (record.id == playedFileId && record.playCount < (std::numeric_limits<int>::max)()) {
+                            ++record.playCount;
+                        }
+                    }
+                };
+                updateCachedCount(state.searchResults);
+                updateCachedCount(state.albumGrid.expandedTracks);
+                for (auto& tab : state.listTabs) {
+                    if (tab.searchResultsSnapshotValid) updateCachedCount(tab.searchResults);
+                }
+            }
         }
 
         RenderUI(state);

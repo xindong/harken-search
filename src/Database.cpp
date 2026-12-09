@@ -1412,7 +1412,12 @@ bool Database::requireFts5() {
         DROP TABLE temp.__fts5_probe;
     )";
     if (!execSqlite(m_db, probe, &err)) {
-        m_lastError = FormatDbError(L(Db_Fts5DisabledFmt), err.c_str());
+        std::string detail = err;
+        if (detail.find("SQLITE_ENABLE_FTS5") == std::string::npos) {
+            if (!detail.empty()) detail += "\n";
+            detail += "SQLITE_ENABLE_FTS5 required.";
+        }
+        m_lastError = FormatDbError(L(Db_Fts5DisabledFmt), detail.c_str());
         return false;
     }
     return true;
