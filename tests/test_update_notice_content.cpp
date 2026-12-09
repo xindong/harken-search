@@ -119,10 +119,48 @@ void checkObjectEntryGroupHeadings() {
                   "Interface scaling from 80% to 200%",
           "English mode selects the translated group heading and entry title");
 }
+
+void checkMixedAndEmptyObjectSections() {
+    const std::string document = R"({"schema_version":2,"releases":[
+        {"version":"1.0.46","release_date":"2026-11-23","contributors":["Cindy"],"sections":[
+            {"title":"Mixed","title_en":"Mixed","contributors":["HarkenDeveloper-zhongziyu"],"items":[
+                {"name":"Cindy","list":[{"title":"Object A","description":"Object body","title_en":"Object A","description_en":"Object body"}]},
+                {"name":"","list":["String bullet"]}
+            ]},
+            {"title":"Empty first","title_en":"Empty first","contributors":["HarkenDeveloper-zhongziyu"],"items":[
+                {"name":"Cindy","list":[
+                    {"title":"Empty","description":"","title_en":"Empty","description_en":""},
+                    {"title":"Kept","description":"Kept body","title_en":"Kept","description_en":"Kept body"}
+                ]}
+            ]}
+        ]}
+    ]})";
+    std::vector<ReleaseNotesEntry> releases;
+    check(ParseHarkenSearchReleaseNotes(document, releases), "mixed and empty object sections parse");
+    const auto* release = FindHarkenSearchReleaseNotes(releases, "1.0.46");
+    check(release && release->items.size() == 5,
+          "mixed sections add a string container instead of appending to an object entry");
+    if (!release || release->items.size() != 5) return;
+
+    check(release->items[0].groupHeading && release->items[0].title == "Mixed" &&
+              release->items[0].author == "HarkenDeveloper-zhongziyu",
+          "mixed section keeps its first heading");
+    check(release->items[1].title == "Object A" && release->items[1].text == "Object body" &&
+              release->items[1].author.empty(),
+          "object entry body is not reused as a string container");
+    check(release->items[2].title == "Mixed" && !release->items[2].groupHeading &&
+              release->items[2].text == u8"• String bullet",
+          "string entries after an object entry open their own container");
+    check(release->items[3].groupHeading && release->items[3].title == "Empty first",
+          "an empty first object does not consume the section heading");
+    check(release->items[4].title == "Kept" && release->items[4].text == "Kept body",
+          "the next retained object still renders under the heading");
+}
 }
 int main(int argc, char** argv) {
     checkLegacyNotices();
     checkObjectEntryGroupHeadings();
+    checkMixedAndEmptyObjectSections();
     const std::string document = R"({"schema_version":2,"releases":[{"version":"1.0.37","release_date":"2026-10-22","headline":"New update","contributors":["Dev"],"sections":[{"title":"Changes","items":[{"name":"Dev","list":[{"title":"A title","description":"Complete details"}]}]}]}]})";
     ReleaseNotesUiState notes;
     check(ParseHarkenSearchReleaseNotes(document, notes.releases), "existing structured schema parses");

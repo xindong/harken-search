@@ -15,6 +15,7 @@ struct ReleaseNotesItem {
     std::string titleEn;
     std::string textEn;
     bool groupHeading = false;
+    bool bulletGroup = false;
 };
 
 struct ReleaseNotesEntry {

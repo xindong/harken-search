@@ -248,6 +248,8 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
             for (const auto& itemJson : *list) {
                 ReleaseNoteEntry entry;
                 std::string sourceRef = "aris_release_notes.json";
+                bool isObjectEntry = false;
+                bool isStringGroupEntry = false;
                 if (itemJson.is_string()) {
                     entry.title = sectionTitle;
                     entry.description = itemJson.get<std::string>();
@@ -258,7 +260,7 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
                         entry.group = sectionTitle;
                         entry.groupTitleEn = sectionTitleEn;
                         entry.groupContributors = sectionContributors;
-                        sectionHeadingEmitted = true;
+                        isStringGroupEntry = true;
                     }
                 } else if (itemJson.is_object()) {
                     if (!ReadString(itemJson, "title", entry.title) ||
@@ -273,6 +275,13 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
                         if (entry.titleEn.empty()) entry.titleEn = sectionTitleEn;
                     }
                     if (sourceRef.empty()) sourceRef = "aris_release_notes.json";
+                    isObjectEntry = true;
+                } else {
+                    return false;
+                }
+                if (entry.description.empty()) continue;
+                if (isStringGroupEntry) sectionHeadingEmitted = true;
+                if (isObjectEntry) {
                     entry.group = sectionTitle;
                     entry.groupTitleEn = sectionTitleEn;
                     entry.groupContributors = sectionContributors;
@@ -282,10 +291,7 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
                         objectHeadingEmitted = true;
                         sectionHeadingEmitted = true;
                     }
-                } else {
-                    return false;
                 }
-                if (entry.description.empty()) continue;
                 if (!author.empty()) entry.contributors.push_back(author);
                 if (entry.contributors.empty() && entry.group.empty()) {
                     entry.contributors.push_back("Harken Search Team");

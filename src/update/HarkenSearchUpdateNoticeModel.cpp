@@ -54,9 +54,11 @@ bool ParseHarkenSearchReleaseNotes(std::string_view bytes, std::vector<ReleaseNo
                                            item.titleEn, item.descriptionEn, false});
                     continue;
                 }
-                if (entry.items.empty() || entry.items.back().category != item.group) {
+                if (entry.items.empty() || entry.items.back().category != item.group ||
+                    !entry.items.back().bulletGroup) {
                     entry.items.push_back({item.group, item.group, {}, {}, item.titleEn, {}});
                     entry.items.back().author = JoinContributors(item.groupContributors);
+                    entry.items.back().bulletGroup = true;
                 }
                 auto& section = entry.items.back();
                 if (!section.text.empty()) {
