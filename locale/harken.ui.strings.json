@@ -279,6 +279,7 @@
     {"id":"ScanUi_RevokeReminder","type":"ui","zh":"撤销数据库改动，原文件不动。","en":"Reverts library changes; source files stay unchanged.","ja":"ライブラリの変更を取り消します。元ファイルは変更しません。"},
     {"id":"ScanUi_ContinueScan","type":"ui","zh":"继续扫描","en":"Continue scanning","ja":"スキャンを続ける"},
     {"id":"ScanUi_Rescan","type":"ui","zh":"再次扫描","en":"Scan again","ja":"再スキャン"},
+    {"id":"ScanUi_RescanSkipImportedHint","type":"ui","zh":"重跑上次扫描的文件夹；已在库中的会自动跳过。","en":"Re-scan the folders from last time; items already in the library are skipped automatically.","ja":"前回スキャンしたフォルダーを再実行します。ライブラリにある項目は自動でスキップされます。"},
     {"id":"ScanUi_ResultTitle","type":"ui","zh":"扫描结果","en":"Scan results","ja":"スキャン結果"},
     {"id":"ScanUi_CompletedTitle","type":"ui","zh":"扫描完成","en":"Scan complete","ja":"スキャン完了"},
     {"id":"ScanUi_PausedTitle","type":"ui","zh":"扫描已暂停","en":"Scan paused","ja":"スキャンを一時停止"},
