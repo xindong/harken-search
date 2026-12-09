@@ -827,6 +827,7 @@ struct AppSettings {
     bool autoplayOnSelect = true;      // Both compatibility flags derive from listeningMode.
     bool continuousPlayback = false;
     bool shufflePlayback = false;
+    bool autoplayFolderOnClick = false; // REQ-20261209: 点击文件夹自动播放该目录下第一个音频（默认关，独立于 autoplayOnSelect）
 
     // Sync autoplayOnSelect/continuousPlayback from listeningMode
     void syncFromListeningMode() {
@@ -3075,6 +3076,7 @@ struct AppState {
     std::string browserLocateAnchorPath;               // file to highlight after DB->browser jump
     std::string browserLocateSourceLabel;              // e.g. "from database result: Kick_01.wav"
     double browserLocateSourceUntilMs = 0.0;           // auto-dismiss timestamp for source label
+    bool browserPendingFolderAutoplay = false;         // REQ-20261209: folder click → audition first audio once the dir scan lands
 
     // Browser DB metadata cache — populated when current directory changes.
     // Reuse the complete database record so Browser follows new metadata fields

@@ -5048,6 +5048,13 @@
       "ja": "連続（自動で次へ）"
     },
     {
+      "id": "Set_AutoplayFolderOnClick",
+      "type": "ui",
+      "zh": "点击文件夹自动播放",
+      "en": "Autoplay on folder click",
+      "ja": "フォルダークリックで自動再生"
+    },
+    {
       "id": "Set_EnableFadeOnJump",
       "type": "ui",
       "zh": "启用跳转时的淡入淡出",

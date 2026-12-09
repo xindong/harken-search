@@ -49,6 +49,7 @@ static int totalChecks = 0;
 struct QuickScanDialogTestState {
     std::atomic<bool> isScanning{false};
     std::vector<std::string> pendingScanFolders;
+    bool pendingScanIsDirectDriveRootDrop = false;
     bool scanDialogAutoStart = false;
     bool showScanDialog = false;
 };
@@ -245,7 +246,10 @@ int main() {
               "browser search tree keeps only hit chains; opened/clicked nodes populate Related Paths instead of inline real-subtree expansion");
         CHECK(mainCpp.find("fileNode.isFile = true") == std::string::npos &&
               mainCpp.find("BeginBrowserPathAudition(state, selectedFile, state.settings.autoplayOnSelect)") == std::string::npos,
-              "browser system folder tree clicks never audition paths; only the center file list auditions audio");
+              "browser system folder tree clicks never audition a selected path inline; the center file list owns inline audition");
+        CHECK(mainCpp.find("state.browserPendingFolderAutoplay = true;") != std::string::npos &&
+              mainCpp.find("static void MaybeAutoplayFirstBrowserAudio(AppState& state)") != std::string::npos,
+              "browser folder clicks defer first-audio audition to a shared scan-completion helper");
         CHECK(mainCpp.find("aura::browser::BuildSystemFolderSearchTree(") != std::string::npos &&
               browserPolicy.find("BuildSystemFolderPathChain(hit.path)") != std::string::npos,
               "browser folder search renders folder hits as ancestor chains inside the system tree");

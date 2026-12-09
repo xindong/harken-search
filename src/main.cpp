@@ -5839,6 +5839,7 @@ void LoadAppSettings(AppState& state) {
     // Playback/UI behavior
     state.settings.playbackMode = (PlaybackMode)ParseInt(kv["playbackMode"], (int)state.settings.playbackMode);
     state.settings.autoplayOnSelect = ParseBool(kv["autoplayOnSelect"], state.settings.autoplayOnSelect);
+    state.settings.autoplayFolderOnClick = ParseBool(kv["autoplayFolderOnClick"], state.settings.autoplayFolderOnClick);
     state.settings.showMilliseconds = ParseBool(kv["showMilliseconds"], state.settings.showMilliseconds);
     state.settings.showFrameNumber = ParseBool(kv["showFrameNumber"], state.settings.showFrameNumber);
     state.settings.hideWindowOnDrag = ParseBool(kv["hideWindowOnDrag"], state.settings.hideWindowOnDrag);
@@ -6801,6 +6802,7 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     // Playback/UI behavior
     items.push_back({"playbackMode", std::to_string((int)state.settings.playbackMode)});
     items.push_back({"autoplayOnSelect", state.settings.autoplayOnSelect ? "1" : "0"});
+    items.push_back({"autoplayFolderOnClick", state.settings.autoplayFolderOnClick ? "1" : "0"});
     items.push_back({"showMilliseconds", state.settings.showMilliseconds ? "1" : "0"});
     items.push_back({"showFrameNumber", state.settings.showFrameNumber ? "1" : "0"});
     items.push_back({"hideWindowOnDrag", state.settings.hideWindowOnDrag ? "1" : "0"});
@@ -12357,6 +12359,29 @@ static void BeginBrowserPathAudition(AppState& state,
     ResetWaveformZoom(state);
 }
 
+// REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+// Clicking a folder (folder tree or a directory row's double-click) navigates into
+// it; when the independent "click folder autoplay" setting is on, audition the first
+// audio entry the browser scan lands on. Directory enter / single-click select and the
+// playback engine itself are unchanged; empty directories just play nothing.
+static void MaybeAutoplayFirstBrowserAudio(AppState& state) {
+    if (!state.settings.autoplayFolderOnClick) {
+        return;
+    }
+    const auto& entries = state.fileBrowser.activeEntries();
+    for (const FileEntry& entry : entries) {
+        if (entry.isDirectory || entry.fullPath.empty()) {
+            continue;
+        }
+        if (!FileBrowser::isAudioFile(entry.extension)) {
+            continue;
+        }
+        BeginBrowserPathAudition(state, entry, true);
+        MarkFilePlayed(state, entry.fullPath, 0, false);
+        return;
+    }
+}
+
 static std::string BuildBrowserSelectedAudioPaths(AppState& state) {
     const auto& entries = state.fileBrowser.activeEntries();
     std::string allPaths;
@@ -15788,6 +15813,7 @@ static void RenderBrowserSystemFolderNode(AppState& state,
         SetBrowserSystemFolderSearchFocusRoot(folderPath);
         g_browserSystemFolderRelatedPath = folderPath;
         NavigateBrowserToFolder(state, folderPath, state.fileBrowser.getScope());
+        state.browserPendingFolderAutoplay = true;
     }
     if (HoveredForHelp()) {
         HarkenSearch::SetTooltip("%s", folderPath.c_str());
@@ -15854,6 +15880,7 @@ static void RenderBrowserSystemFolderSearchNode(AppState& state,
     if (ImGui::IsItemClicked() && !node.path.empty()) {
         g_browserSystemFolderRelatedPath = node.path;
         NavigateBrowserToFolder(state, node.path, state.fileBrowser.getScope());
+        state.browserPendingFolderAutoplay = true;
     }
     if (HoveredForHelp()) {
         HarkenSearch::SetTooltip("%s", node.path.c_str());
@@ -16183,6 +16210,7 @@ static void RenderBrowserFolderTreeSidebarPanel(
                         if (ImGui::Selectable(child.second.c_str(), false, ImGuiSelectableFlags_SpanAvailWidth)) {
                             g_browserSystemFolderRelatedPath = child.first;
                             NavigateBrowserToFolder(state, child.first, state.fileBrowser.getScope());
+                            state.browserPendingFolderAutoplay = true;
                         }
                         if (HoveredForHelp()) {
                             HarkenSearch::SetTooltip("%s", child.first.c_str());
@@ -43464,6 +43492,12 @@ void RenderUI(AppState& state) {
                 // Pump async scan results into the active list
                 state.fileBrowser.tickDirScanResult();
                 state.fileBrowser.tickScanResult();
+                if (state.browserPendingFolderAutoplay &&
+                    !state.fileBrowser.isDirScanInProgress() &&
+                    !state.fileBrowser.isScanInProgress()) {
+                    state.browserPendingFolderAutoplay = false;
+                    MaybeAutoplayFirstBrowserAudio(state);
+                }
 
                 int audioCount = (int)state.fileBrowser.activeAudioFileCount();
 
@@ -45328,6 +45362,7 @@ void RenderUI(AppState& state) {
                                     if (ImGui::IsMouseDoubleClicked(0)) {
                                         if (entry.isDirectory) {
                                             NavigateBrowserToFolder(state, entry.fullPath, state.fileBrowser.getScope());
+                                            state.browserPendingFolderAutoplay = true;
                                         } else {
                                             BeginBrowserPathAudition(state, entry, true);
                                             PlaybackAction action = GetPlaybackAction(state.settings, wasPlaying, selectionChanged, true);
@@ -45350,6 +45385,7 @@ void RenderUI(AppState& state) {
                                     // 就算点在波形列，双击文件夹依然要能进入
                                     if (ImGui::IsMouseDoubleClicked(0) && entry.isDirectory) {
                                         NavigateBrowserToFolder(state, entry.fullPath, state.fileBrowser.getScope());
+                                        state.browserPendingFolderAutoplay = true;
                                     }
                                 }
                             }
