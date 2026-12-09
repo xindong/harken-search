@@ -1,6 +1,7 @@
 #include "BatchMetadataRuleEdit.h"
 
 #include <cctype>
+#include <string_view>
 
 namespace aura::metadata {
 
@@ -45,13 +46,57 @@ void ReplaceAll(std::string& text, const std::string& search, const std::string&
     }
 }
 
-std::string ApplyRuleToText(const std::string& input, const RuleEditRule& rule, bool& usable) {
+size_t KeywordSeparatorSize(std::string_view text) {
+    if (text.empty()) return 0;
+    if (text.front() == ',' || text.front() == ';' || text.front() == '\n') return 1;
+    const auto prefix = text.substr(0, 3);
+    return prefix == "，" || prefix == "；" || prefix == "、" ? 3 : 0;
+}
+
+std::string ReplaceKeywordTerms(std::string_view input, const RuleEditRule& rule) {
+    std::string result;
+    for (size_t start = 0; start < input.size();) {
+        size_t end = start;
+        size_t separatorSize = 0;
+        while (end < input.size() && (separatorSize = KeywordSeparatorSize(input.substr(end))) == 0) {
+            ++end;
+        }
+        auto term = input.substr(start, end - start);
+        while (!term.empty() && std::isspace(static_cast<unsigned char>(term.front()))) term.remove_prefix(1);
+        while (!term.empty() && std::isspace(static_cast<unsigned char>(term.back()))) term.remove_suffix(1);
+        if (term == rule.value) {
+            const auto offset = static_cast<size_t>(term.data() - input.data());
+            result += input.substr(start, offset - start);
+            result += rule.replacement;
+            result += input.substr(offset + term.size(), end + separatorSize - offset - term.size());
+        } else {
+            result += input.substr(start, end + separatorSize - start);
+        }
+        start = end + separatorSize;
+    }
+    return result;
+}
+
+std::string ApplyRuleToText(const std::string& input, RuleEditColumn column, const RuleEditRule& rule, bool& usable) {
     std::string result = input;
     switch (rule.mode) {
     case RuleEditMode::Replace:
+    case RuleEditMode::ReplaceKeywordTerm:
+    case RuleEditMode::ReplaceKeywordField:
         if (rule.value.empty()) {
             usable = false;
             return input;
+        }
+        if (column == RuleEditColumn::Keywords &&
+            (rule.mode == RuleEditMode::ReplaceKeywordTerm
+#if defined(__APPLE__)
+             || rule.mode == RuleEditMode::Replace
+#endif
+            )) {
+            return ReplaceKeywordTerms(input, rule);
+        }
+        if (column == RuleEditColumn::Keywords && rule.mode == RuleEditMode::ReplaceKeywordField) {
+            return input == rule.value ? rule.replacement : input;
         }
         ReplaceAll(result, rule.value, rule.replacement);
         break;
@@ -130,7 +175,7 @@ RuleEditPreview BuildRuleEditPreview(
         bool usable = true;
         for (const auto& rule : rules) {
             if (!rule.enabled) continue;
-            row.newValue = ApplyRuleToText(row.newValue, rule, usable);
+            row.newValue = ApplyRuleToText(row.newValue, column, rule, usable);
             if (!usable) break;
         }
 

@@ -14359,6 +14359,15 @@ static aura::metadata::RuleEditColumn BatchRuleEditColumnOf(const AppState& stat
     }
 }
 
+static bool UsesKeywordRuleModes(const AppState& state) {
+#if defined(__APPLE__)
+    return BatchRuleEditColumnOf(state) == aura::metadata::RuleEditColumn::Keywords;
+#else
+    (void)state;
+    return false;
+#endif
+}
+
 static std::vector<aura::metadata::RuleEditRecord> CollectRuleEditRecords(
     const std::vector<AudioRecord>& selectedRecords) {
     std::vector<aura::metadata::RuleEditRecord> records;
@@ -14548,11 +14557,22 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     using Mode = aura::metadata::RuleEditMode;
     const char* modes[] = {L(RenMode_Replace), L(RenMode_AddPrefix), L(RenMode_AddSuffix),
                            L(Batch_RuleModeSetFixed), L(Batch_RuleModeAppendBefore),
-                           L(Batch_RuleModeAppendAfter)};
+                           L(Batch_RuleModeAppendAfter), L(Batch_RuleKeywordField)};
+    const bool keywordTarget = UsesKeywordRuleModes(state);
+    const int wholeFieldIndex = IM_ARRAYSIZE(modes) - 1;
+    if (keywordTarget) {
+        modes[0] = L(Batch_RuleKeywordTerm);
+    } else if (state.batchRuleEditModeIndex == wholeFieldIndex) {
+        state.batchRuleEditModeIndex = 0;
+    }
     ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::Combo("##RuleEditMode", &state.batchRuleEditModeIndex, modes, IM_ARRAYSIZE(modes));
+    ImGui::Combo("##RuleEditMode", &state.batchRuleEditModeIndex, modes,
+                 keywordTarget ? IM_ARRAYSIZE(modes) : wholeFieldIndex);
 
-    const auto mode = static_cast<Mode>(state.batchRuleEditModeIndex);
+    const int index = state.batchRuleEditModeIndex;
+    const auto mode = index == wholeFieldIndex ? Mode::ReplaceKeywordField
+        : keywordTarget && index == 0 ? Mode::ReplaceKeywordTerm : static_cast<Mode>(index);
+    const bool replace = mode == Mode::Replace || mode == Mode::ReplaceKeywordTerm || mode == Mode::ReplaceKeywordField;
     const char* hint = mode == Mode::Replace ? GetRenameModeDescription(AppState::RenameMode::TextReplace)
         : mode == Mode::AddPrefix ? GetRenameModeDescription(AppState::RenameMode::AddPrefix)
         : mode == Mode::AddSuffix ? GetRenameModeDescription(AppState::RenameMode::AddSuffix)
@@ -14560,7 +14580,7 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     DrawBatchEditRuleHint(hint);
 
     if (mode != Mode::SetFixed) {
-        const char* valueLabel = mode == Mode::Replace ? L(RenField_Search)
+        const char* valueLabel = replace ? L(RenField_Search)
             : mode == Mode::AddPrefix ? L(RenField_Prefix)
             : mode == Mode::AddSuffix ? L(RenField_Suffix)
             : L(Batch_RuleEditValue);
@@ -14568,8 +14588,8 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputText("##RuleEditSearch", state.batchRuleEditSearch, sizeof(state.batchRuleEditSearch));
     }
-    if (mode == Mode::Replace || mode == Mode::SetFixed) {
-        ImGui::TextUnformatted(mode == Mode::Replace ? L(RenField_ReplaceWith) : L(Batch_RuleEditFixedValue));
+    if (replace || mode == Mode::SetFixed) {
+        ImGui::TextUnformatted(replace ? L(RenField_ReplaceWith) : L(Batch_RuleEditFixedValue));
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputText("##RuleEditReplace", state.batchRuleEditReplace, sizeof(state.batchRuleEditReplace));
     }
@@ -14590,11 +14610,15 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     }
 }
 
-static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rule) {
+static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rule, bool keywordTarget) {
     using Mode = aura::metadata::RuleEditMode;
     switch (rule.mode) {
         case Mode::Replace:
-            return std::string(L(RenMode_Replace)) + ": '" + rule.value + "' -> '" + rule.replacement + "'";
+        case Mode::ReplaceKeywordTerm:
+        case Mode::ReplaceKeywordField:
+            return std::string(!keywordTarget ? L(RenMode_Replace)
+                : rule.mode == Mode::ReplaceKeywordField ? L(Batch_RuleKeywordField) : L(Batch_RuleKeywordTerm))
+                + ": '" + rule.value + "' -> '" + rule.replacement + "'";
         case Mode::AddPrefix:
             return std::string(L(RenMode_AddPrefix)) + ": '" + rule.value + "'";
         case Mode::AddSuffix:
@@ -15120,12 +15144,12 @@ static void DrawBatchEditPanel(AppState& state) {
     } else {
         DrawBatchMetadataRuleForm(state);
         if (DrawBatchEditQueue(state.batchRuleEditRules, state.batchRuleEditSelectedIndex,
-                [](aura::metadata::RuleEditRule& rule, bool& changed) {
+                [&state](aura::metadata::RuleEditRule& rule, bool& changed) {
                     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 0.0f));
                     changed = ImGui::Checkbox("##RuleEnabled", &rule.enabled) || changed;
                     ImGui::PopStyleVar();
                     ImGui::SameLine();
-                    return DescribeBatchEditRule(rule);
+                    return DescribeBatchEditRule(rule, UsesKeywordRuleModes(state));
                 })) {
             InvalidateBatchMetadataPreview(state);
         }
