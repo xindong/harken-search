@@ -12390,12 +12390,25 @@ void OpenFolderShortcut(AppState& state, const FolderShortcut& shortcut) {
     if (shortcut.openInBrowser) {
         state.viewMode = ViewMode::Browser;
         NavigateBrowserToFolder(state, shortcut.path, state.fileBrowser.getScope());
+        if (state.settings.autoplayFolderOnClick) {
+            RequestBrowserFolderClickAutoplay(state);
+        } else {
+            state.folderAutoplayPending.Clear();
+        }
     } else {
         state.selectedFolderPath = HarkenSearch::CanonicalFolderPath(shortcut.path);
         state.folderFilterActive = true;
         state.viewMode = ViewMode::Database;
         state.preferDeferredCountForNextRefresh = true;
         RefreshSearchResults(state, true);
+        // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST: a database folder shortcut is a
+        // folder click on the left panel too, so it arms the same shared wait slot.
+        if (state.settings.autoplayFolderOnClick) {
+            RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,
+                                  state.selectedFolderPath);
+        } else {
+            state.folderAutoplayPending.Clear();
+        }
     }
     state.syncToTab();
 }
@@ -18550,6 +18563,16 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                                 state.suppressFacetsForNextRefresh = true;
                                 state.preservePathFacetsForNextRefresh = true;
                                 RefreshSearchResults(state, true);
+                                // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+                                // Related-path rows are folder clicks too: they filter the
+                                // database list directly instead of going through the debounced
+                                // tree handshake, so they arm the same shared wait slot.
+                                if (state.settings.autoplayFolderOnClick) {
+                                    RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,
+                                                          canonPathFacet);
+                                } else {
+                                    state.folderAutoplayPending.Clear();
+                                }
                                 state.syncToTab();
                             }
                         }

@@ -267,6 +267,25 @@ int main() {
               mainCpp.find("PlayFirstAudioOfFilteredFolder(state);") != std::string::npos &&
               mainCpp.find("FirstAudioRowPosition(") != std::string::npos,
               "database and playlist folder-click auditions play only after the clicked folder's own filter results land, first audio row from searchResults");
+        {
+            const size_t facetFn = mainCpp.find("if (applyRelatedPathFacet && !relatedPathFacetToApply.empty())");
+            const std::string facetBody = facetFn != std::string::npos
+                ? mainCpp.substr(facetFn, 1400)
+                : std::string();
+            CHECK(facetFn != std::string::npos &&
+                  facetBody.find("RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,") != std::string::npos,
+                  "database related-path rows arm the same folder-click audition wait slot");
+        }
+        {
+            const size_t shortcutFn = mainCpp.find("void OpenFolderShortcut(AppState& state");
+            const std::string shortcutBody = shortcutFn != std::string::npos
+                ? mainCpp.substr(shortcutFn, 1600)
+                : std::string();
+            CHECK(shortcutFn != std::string::npos &&
+                  shortcutBody.find("RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,") != std::string::npos &&
+                  shortcutBody.find("RequestBrowserFolderClickAutoplay(state);") != std::string::npos,
+                  "folder shortcuts arm folder-click audition in both destination views");
+        }
         CHECK(mainCpp.find("aura::browser::BuildSystemFolderSearchTree(") != std::string::npos &&
               browserPolicy.find("BuildSystemFolderPathChain(hit.path)") != std::string::npos,
               "browser folder search renders folder hits as ancestor chains inside the system tree");
