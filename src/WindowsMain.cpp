@@ -6411,7 +6411,8 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"instrument_count\":" + std::to_string(state.instrumentPillState.size()) + ",";
         result += "\"all_file_types\":" + std::string(
             state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-            state.showAIFF && state.showM4A && state.showWMA && state.showOther ? "true" : "false") + "},";
+            state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+            state.showWv ? "true" : "false") + "},";
 #endif
         result += "\"history_panel_visible\":" + std::string(state.showHistoryPanel ? "true" : "false") + ",";
         result += "\"metadata_dialog_visible\":" + std::string((state.showMetadataEditDialog || state.metadataEditMode) ? "true" : "false") + ",";
@@ -7007,6 +7008,7 @@ static void PollQaCommandFile(AppState& state) {
             if (!enabled) {
                 state.showMP3 = state.showFLAC = state.showOGG =
                     state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                state.showWv = true;
                 state.showLosslessWavPack = false;
             }
             cancelPendingSearchForQaMutation();

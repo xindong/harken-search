@@ -9610,6 +9610,13 @@
       "ja": "WMA"
     },
     {
+      "id": "Main_ExtWvCheck",
+      "type": "ui",
+      "zh": "WV",
+      "en": "WV",
+      "ja": "WV"
+    },
+    {
       "id": "Main_FilterListTip",
       "type": "ui",
       "zh": "[Filter] %s:\n%s",

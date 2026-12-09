@@ -15,6 +15,7 @@ struct FileTypeVisibility {
     bool showWma = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
+    bool showWv = true;
 };
 
 struct FileTypeVisibilityPolicy {
