@@ -429,3 +429,18 @@ def test_independent_similar_layout_is_separate_from_theme_colors():
     assert "independentLayout || !sharedSimilarStyle" in index_panel
     assert index_panel.count("if (showSeparators) ImGui::Separator();") == 2
     assert "DrawSimilarityIndexPanel(state, independentLayout)" in body
+
+
+def test_search_and_cancel_share_the_wrapping_parameter_row():
+    # All three controls participate in one width calculation. At narrow
+    # widths, the next control starts at the left of the next row.
+    assert "const float widths[] = {deepWidth, comboWidth, actionWidth};" in action_impl
+    assert "nextX + widths[index] > available" in action_impl
+    wrap = action_impl.index("++optionRow; nextX = 0;")
+    place = action_impl.index("positions[index] = ImVec2(nextX,", wrap)
+    assert wrap < place
+
+    action_slot = action_impl.index("rowX+positions[2].x,rowY+positions[2].y")
+    cancel = action_impl.index("aura::ui::ActionButton(L(Cancel)", action_slot)
+    find_or_next = action_impl.index("aura::ui::Button(actionLabel, options)", cancel)
+    assert "ImGui::SetCursorPos(" not in action_impl[action_slot:find_or_next]
