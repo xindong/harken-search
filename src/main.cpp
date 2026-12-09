@@ -5861,9 +5861,14 @@ void LoadAppSettings(AppState& state) {
     state.settings.rowHeight = ParseInt(kv["rowHeight"], state.settings.rowHeight);
     state.settings.listDensity = static_cast<ListDensity>(ParseInt(kv["listDensity"], (int)state.settings.listDensity));
     state.settings.rowHeight = state.settings.getEffectiveRowHeight(); // legacy density or explicit custom height
+#ifdef __APPLE__
+    constexpr float settingsDialogMinWidth = AppSettings::kMacSettingsDialogMinWidth;
+#else
+    constexpr float settingsDialogMinWidth = 820.0f;
+#endif
     state.settings.settingsDialogWidth = std::clamp(
         ParseFloat(kv["settingsDialogWidth"], state.settings.settingsDialogWidth),
-        820.0f, 1600.0f);
+        settingsDialogMinWidth, 1600.0f);
     state.settings.settingsDialogHeight = std::clamp(
         ParseFloat(kv["settingsDialogHeight"], state.settings.settingsDialogHeight),
         520.0f, 1200.0f);

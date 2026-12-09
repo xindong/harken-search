@@ -79,6 +79,18 @@ int main() {
     }
 
     AppSettings settings;
+#ifdef __APPLE__
+    constexpr float settingsWidth = 1120.0f, settingsHeight = 800.0f;
+#else
+    constexpr float settingsWidth = 860.0f, settingsHeight = 560.0f;
+#endif
+    if (settings.settingsDialogWidth != settingsWidth ||
+        settings.settingsDialogHeight != settingsHeight) {
+        std::printf("FAIL: default settings dialog size should be %.0fx%.0f, got %.0fx%.0f\n",
+                    settingsWidth, settingsHeight,
+                    settings.settingsDialogWidth, settings.settingsDialogHeight);
+        return 1;
+    }
     if (settings.readingFontSize != 18 || settings.listFontSize != 18) {
         std::printf("FAIL: new system/list font defaults should be 18/18, got %d/%d\n",
                     settings.readingFontSize, settings.listFontSize);
