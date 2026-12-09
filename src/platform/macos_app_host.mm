@@ -310,6 +310,14 @@ static void ProbeTheme(const AppState& state) {
             --state.dbSwitchSettleFramesRemaining;
         }
 
+        if (state.needsDatabaseRefresh.load() && !state.dbSwitchInProgress &&
+            !state.isScanning.load() && !ImGui::IsPopupOpen(L(Dlg_ScanFolder)) &&
+            state.needsDatabaseRefresh.exchange(false)) {
+            state.invalidateCoverWallAfterDatabaseContentChange();
+            state.viewMode = ViewMode::Database;
+            RefreshSearchResults(state, true);
+        }
+
         const double watcherNow = ImGui::GetTime();
         if (!state.dbSwitchInProgress && !state.isScanning.load() &&
             watcherNow - state.lastWatcherRefreshTime >= 1.0) {
