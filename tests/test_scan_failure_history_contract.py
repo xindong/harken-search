@@ -37,6 +37,21 @@ def test_both_completion_owners_record_the_same_report():
     assert WINDOWS.count("RecordScanFailureHistory(") == 1
 
 
+def test_macos_joins_current_and_retired_scans_before_destroying_state():
+    host = (ROOT / "src/platform/macos_app_host.mm").read_text(encoding="utf-8")
+    shutdown = host.split("- (void)applicationWillTerminate:", 1)[1]
+    before_reset = shutdown.split("_appState.reset();", 1)[0]
+    assert re.search(
+        r"\[self\.renderTimer invalidate\];.*"
+        r"_appState->requestCancelScanTask\(\);.*"
+        r"if \(_appState->scanThread\.joinable\(\)\)\s*\{\s*"
+        r"_appState->scanThread\.join\(\);\s*\}.*"
+        r"_appState->joinRetiredScanThreads\(\);",
+        before_reset,
+        re.DOTALL,
+    )
+
+
 def test_recorder_builds_the_report_from_the_same_rows_the_popup_shows():
     assert "input.messages = messages" in CAPTURE
     assert "input.counts = messageCounts" in CAPTURE
