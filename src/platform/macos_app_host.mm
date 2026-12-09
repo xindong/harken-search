@@ -40,9 +40,12 @@
 #include "ui/UiScale.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
 #include <limits>
 #include <memory>
 #include <string>
@@ -163,6 +166,78 @@ static void ProbeTheme(const AppState& state) {
 
 @end
 
+struct FinderDropImportResult {
+    int imported = 0;
+    int existing = 0;
+    int failed = 0;
+};
+
+struct FinderDropImport {
+    std::string databasePath;
+    int64_t databaseGeneration = 0;
+    std::vector<std::string> folders;
+    std::string firstPath;
+    std::atomic<bool> stopRequested{false};
+    std::future<FinderDropImportResult> result;
+};
+
+static FinderDropImport g_finderDropImport;
+
+static FinderDropImportResult ImportFinderDropFiles(
+    Database& database, const std::vector<std::string>& paths,
+    const std::atomic<bool>* stopRequested = nullptr) {
+    FinderDropImportResult result;
+    for (const auto& path : paths) {
+        if (stopRequested && stopRequested->load()) break;
+        if (database.fileExists(path)) {
+            ++result.existing;
+            continue;
+        }
+        AudioRecord record;
+        if (Database::readAudioRecordMetadataSnapshot(path, record) && database.addFile(record)) {
+            ++result.imported;
+        } else {
+            ++result.failed;
+        }
+    }
+    return result;
+}
+
+static void ShowFinderDropScanConfirmation(AppState& state, std::vector<std::string> folders) {
+    state.pendingScanIsDirectDriveRootDrop = false;
+    state.pendingScanFolders = std::move(folders);
+    state.scanDialogAutoStart = false;
+    state.showScanDialog = true;
+}
+
+static void ApplyFinderDropImportResult(
+    AppState& state, const FinderDropImportResult& result, const std::string& firstPath) {
+    state.scanDropImportedCount = result.imported;
+    state.scanDropExistingCount = result.existing;
+    state.scanDropFailedCount = result.failed;
+    state.lastDropFirstPath = firstPath;
+    state.lastDropTick = Platform::MonotonicMilliseconds();
+    state.showScanDropNotice = true;
+    if (result.imported > 0) state.needsDatabaseRefresh = true;
+}
+
+static void PumpFinderDropImport(AppState& state) {
+    auto& import = g_finderDropImport;
+    if (!import.result.valid()) return;
+    const bool sameDatabase = !state.dbSwitchInProgress && state.database.isOpen() &&
+        state.backfillDbGeneration == import.databaseGeneration &&
+        state.database.getMainDbPath() == import.databasePath;
+    if (!sameDatabase) import.stopRequested.store(true);
+    if (state.isScanning.load() ||
+        import.result.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) return;
+
+    const auto result = import.result.get();
+    if (!sameDatabase || import.stopRequested.load()) return;
+    if (result.imported > 0) state.database.bumpDataRevision();
+    ApplyFinderDropImportResult(state, result, import.firstPath);
+    ShowFinderDropScanConfirmation(state, std::move(import.folders));
+}
+
 @interface HarkenAppWindow : NSWindow <NSDraggingDestination>
 @property (nonatomic, assign, readonly) BOOL finderDropHover;
 @end
@@ -210,7 +285,7 @@ static void ProbeTheme(const AppState& state) {
         options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
     if (urls.count == 0) return NO;
     AppState& state = *g_appState;
-    if (state.isScanning.load()) {
+    if (state.isScanning.load() || g_finderDropImport.result.valid()) {
         [self showFinderDropNotice:L(ScanUi_FinderDropBusy)];
         return NO;
     }
@@ -245,32 +320,27 @@ static void ProbeTheme(const AppState& state) {
         }
         audioFiles.clear();
     }
-    if (!folders.empty()) {
-        state.pendingScanIsDirectDriveRootDrop = false;
-        state.pendingScanFolders = std::move(folders);
-        state.scanDialogAutoStart = false;
-        state.showScanDialog = true;
+    if (!folders.empty() && audioFiles.size() > kDirectFileDropLimit) {
+        auto& import = g_finderDropImport;
+        import.databasePath = state.database.getMainDbPath();
+        import.databaseGeneration = state.backfillDbGeneration;
+        import.folders = std::move(folders);
+        import.firstPath = audioFiles.front();
+        import.stopRequested.store(false);
+        import.result = std::async(std::launch::async,
+            [databasePath = import.databasePath, files = std::move(audioFiles)] {
+                Database database;
+                if (!database.open(databasePath)) {
+                    return FinderDropImportResult{0, 0, static_cast<int>(files.size())};
+                }
+                return ImportFinderDropFiles(database, files, &g_finderDropImport.stopRequested);
+            });
+        return YES;
     }
+    if (!folders.empty()) ShowFinderDropScanConfirmation(state, std::move(folders));
     if (!audioFiles.empty()) {
-        state.scanDropImportedCount = 0;
-        state.scanDropExistingCount = 0;
-        state.scanDropFailedCount = 0;
-        for (const auto& path : audioFiles) {
-            if (state.database.fileExists(path)) {
-                ++state.scanDropExistingCount;
-                continue;
-            }
-            AudioRecord record;
-            if (Database::readAudioRecordMetadataSnapshot(path, record) && state.database.addFile(record)) {
-                ++state.scanDropImportedCount;
-            } else {
-                ++state.scanDropFailedCount;
-            }
-        }
-        state.lastDropFirstPath = audioFiles.front();
-        state.lastDropTick = Platform::MonotonicMilliseconds();
-        state.showScanDropNotice = true;
-        if (state.scanDropImportedCount > 0) state.needsDatabaseRefresh = true;
+        ApplyFinderDropImportResult(
+            state, ImportFinderDropFiles(state.database, audioFiles), audioFiles.front());
     }
     return YES;
 }
@@ -582,6 +652,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         if (state.dbSwitchSettleFramesRemaining > 0) {
             --state.dbSwitchSettleFramesRemaining;
         }
+        PumpFinderDropImport(state);
 
         if (state.needsDatabaseRefresh.load() && !state.dbSwitchInProgress &&
             !state.isScanning.load() && !ImGui::IsPopupOpen(L(Dlg_ScanFolder)) &&
@@ -683,6 +754,8 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     Platform::Shim::RegisterMainWindow(nullptr);
     [self.renderTimer invalidate];
     self.renderTimer = nil;
+    g_finderDropImport.stopRequested.store(true);
+    if (g_finderDropImport.result.valid()) g_finderDropImport.result.wait();
     if (_appState && _appState->settingsDirty) {
         SaveAppSettings(*_appState);
     }
