@@ -87,6 +87,21 @@ int main() {
         assert(slot.Accept(View::Database, "D:\\SFX\\A", 3));
     }
 
+    // Same-scope refresh takeover (the deterministic regression): the intent is
+    // keyed by the click-scope epoch, not the search request id. A refresh that
+    // supersedes the original request within the same folder/view does NOT
+    // advance the epoch, so its delivery still satisfies the intent exactly once;
+    // a duplicate delivery must not double-play.
+    {
+        WaitSlot slot;
+        slot.Request(View::Database, "D:\\SFX\\A", 1);  // click: intent on epoch 1
+        // Same-scope refresh supersedes the original request; epoch stays 1.
+        assert(slot.Matches(View::Database, "D:\\SFX\\A", 1));
+        assert(slot.Accept(View::Database, "D:\\SFX\\A", 1));
+        assert(!slot.Pending());
+        assert(!slot.Accept(View::Database, "D:\\SFX\\A", 1));  // no double-play
+    }
+
     // Clear() drops the wait, e.g. when the user leaves that view.
     {
         WaitSlot slot;
