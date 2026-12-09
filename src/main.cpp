@@ -17808,7 +17808,7 @@ static void RenderActivePlaylistFolderTree(AppState& state, const Playlist& play
     }
 
     if (state.playlistFolderHierarchy.subfolders.empty() && state.asyncSearchInProgress) {
-        ImGui::TextDisabled(L(Main_LoadingText));
+        ImGui::TextDisabled(L(Main_LoadingZhText));
     } else {
         for (const FolderInfo& child : state.playlistFolderHierarchy.subfolders) {
             RenderFolderTreeNode(state, child, std::string(), FolderTreeSelectionMode::PlaylistFilter);
