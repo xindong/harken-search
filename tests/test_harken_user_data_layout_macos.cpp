@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <unistd.h>
@@ -23,6 +24,57 @@ struct TemporaryDirectory {
         fs::remove_all(path, error);
     }
 };
+
+bool CheckLayoutInitialization(const fs::path& home) {
+    fs::create_directory(home);
+    if (!Check(::setenv("HOME", home.c_str(), 1) == 0,
+               "failed to set the isolated HOME")) {
+        return false;
+    }
+
+    const fs::path settings = fs::canonical(home) / "Library" / "Application Support" / "ArisAudio";
+    const fs::path database = settings / "Database";
+    const fs::path cache = database / "Cache";
+    if (!Check(!fs::exists(settings), "the isolated layout must start empty")) return false;
+
+    const auto layout = Platform::HarkenUserData::EnsureLayout();
+    if (!Check(Platform::HarkenUserData::WideToUtf8Path(layout.activeSettingsDir) ==
+                   settings.string(),
+               "EnsureLayout must preserve the settings path") ||
+        !Check(Platform::HarkenUserData::WideToUtf8Path(layout.activeDatabaseDir) ==
+                   database.string(),
+               "EnsureLayout must preserve the database path") ||
+        !Check(fs::is_directory(settings), "EnsureLayout must create the settings directory") ||
+        !Check(fs::is_directory(database), "EnsureLayout must create the database directory") ||
+        !Check(fs::is_directory(cache), "EnsureLayout must create the cache directory")) {
+        return false;
+    }
+
+    for (const auto& directory : {settings, database, cache}) {
+        std::ofstream marker(directory / "layout-test");
+        marker << "initialized\n";
+        marker.close();
+        if (!Check(marker.good(), "the data directory must be writable")) return false;
+    }
+
+    Platform::HarkenUserData::ResetLayoutCacheForTests();
+    const auto repeated = Platform::HarkenUserData::EnsureLayout();
+    if (!Check(repeated.activeSettingsDir == layout.activeSettingsDir &&
+                   repeated.activeDatabaseDir == layout.activeDatabaseDir,
+               "initializing again must preserve the paths")) {
+        return false;
+    }
+    for (const auto& directory : {settings, database, cache}) {
+        std::ifstream marker(directory / "layout-test");
+        std::string contents;
+        std::getline(marker, contents);
+        if (!Check(contents == "initialized", "initializing again must preserve existing files")) {
+            return false;
+        }
+    }
+    std::cout << "Settings, database and cache are writable; reinitialization preserves all three.\n";
+    return true;
+}
 
 }
 
@@ -97,8 +149,11 @@ int main() {
     normalizedRoots.localAppData =
         Platform::HarkenUserData::Utf8ToWidePath(relativeRoot.string());
     const fs::path expectedNormalized = fs::weakly_canonical(realRoot) / "ArisAudio";
-    return Check(Platform::HarkenUserData::WideToUtf8Path(
+    if (!Check(Platform::HarkenUserData::WideToUtf8Path(
                      Platform::HarkenUserData::CanonicalRoot(normalizedRoots)) ==
                      expectedNormalized.string(),
-                 "CanonicalRoot must normalize relative and symlinked roots") ? 0 : 1;
+                 "CanonicalRoot must normalize relative and symlinked roots")) {
+        return 1;
+    }
+    return CheckLayoutInitialization(fixture.path / "home") ? 0 : 1;
 }
