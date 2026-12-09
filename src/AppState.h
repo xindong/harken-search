@@ -2136,6 +2136,9 @@ struct AppState {
     std::mutex scanTaskMutex;
     std::shared_ptr<std::atomic<bool>> scanTaskCancelToken;
     std::atomic<uint64_t> scanTaskGeneration{0};
+#ifdef __APPLE__
+    std::atomic<uint64_t> macMissingRecordsRefreshGeneration{0};
+#endif
     std::atomic<bool> needsDatabaseRefresh{false};
     bool needsCoverWallReload = false;
     bool coverWallDisplayRefreshRequested = false;

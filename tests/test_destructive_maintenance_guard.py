@@ -108,6 +108,23 @@ def test_macos_settings_maintenance_does_not_duplicate_library_cleanup():
     )
 
 
+def test_mac_cleanup_requeries_once_after_committed_removals():
+    text = read("main.cpp")
+    start = text.index("static bool StartGlobalMissingRecordsCleanup")
+    cleanup = text[start:text.index("void StopCleanMissingCountProbe(AppState& state) {", start)]
+    publish = cleanup.find("macMissingRecordsRefreshGeneration.store(scanGeneration, std::memory_order_release)")
+    assert publish >= 0, "committed cleanup has no Mac refresh notification"
+    assert cleanup.rfind("if (removed > 0)", 0, publish) >= 0
+    assert publish < cleanup.index("state.isScanning = false;")
+    render = text[text.index("void RenderUI(AppState& state) {"):]
+    entry = render[:render.index("PumpExternalAiWriteBridge(state);")]
+    assert "#ifdef __APPLE__" in entry
+    assert "macMissingRecordsRefreshGeneration.exchange(0, std::memory_order_acq_rel)" in entry
+    assert "state.isScanTaskCurrent(cleanupGeneration)" in entry
+    assert "!state.dbSwitchInProgress" in entry
+    assert "RefreshSearchResults(state, true);" in entry
+
+
 def test_new_copy_exists_in_every_language():
     import json
 
