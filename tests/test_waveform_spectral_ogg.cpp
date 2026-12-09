@@ -156,16 +156,22 @@ void TestSilenceKeepsPlainColor(const fs::path& asciiRoot) {
 void TestNoisyPunchIsVisible(const fs::path& asciiRoot) {
     // A loud broadband noise burst (kick/snare-like punch) has no dominant frequency, so the
     // tonal estimate alone would leave it uncolored. Onset detection must keep it visible.
+    // Use a sustained low-level broadband noise bed (not silence) plus four bursts so the
+    // test proves the energy floor tracks the bed and only the burst attacks get colored.
     const fs::path path = asciiRoot / "noisy_punch.wav";
     const uint32_t sampleRate = 48000;
-    const size_t total = sampleRate;  // one second
+    const size_t total = 2 * sampleRate;  // two seconds
     std::vector<int16_t> samples(total, 0);
     std::mt19937 rng(20261209u);
     std::uniform_real_distribution<float> noise(-1.0f, 1.0f);
-    const size_t burstStart = static_cast<size_t>(0.25 * sampleRate);
-    const size_t burstEnd = static_cast<size_t>(0.45 * sampleRate);
-    for (size_t i = burstStart; i < burstEnd && i < total; ++i) {
-        samples[i] = static_cast<int16_t>(noise(rng) * 0.9f * 32767.0f);
+    for (size_t i = 0; i < total; ++i) samples[i] = static_cast<int16_t>(noise(rng) * 0.10f * 32767.0f);
+    const double burstAt[4] = {0.35, 0.75, 1.15, 1.55};
+    for (double t : burstAt) {
+        const size_t start = static_cast<size_t>(t * sampleRate);
+        const size_t dur = static_cast<size_t>(0.05 * sampleRate);
+        for (size_t j = 0; j < dur && start + j < total; ++j) {
+            samples[start + j] = static_cast<int16_t>(noise(rng) * 0.9f * 32767.0f);
+        }
     }
     WritePcmWav(path, sampleRate, 1, samples);
 
@@ -173,29 +179,35 @@ void TestNoisyPunchIsVisible(const fs::path& asciiRoot) {
     Check(timeline.channels == 1, "noisy punch WAV keeps one lane");
     Check(!timeline.codes.empty(), "noisy punch WAV reports analyzed columns");
 
-    bool burstColored = false;
     const size_t columns = timeline.codes.size();
-    for (size_t column = 0; column < columns; ++column) {
-        const double position = columns > 1
-            ? static_cast<double>(column) / static_cast<double>(columns - 1) : 0.0;
-        if (position >= 0.20 && position <= 0.55 && timeline.codes[column] != 0) {
-            burstColored = true;
-            break;
+    const auto positionOf = [&](size_t column) {
+        return columns > 1 ? static_cast<double>(column) / static_cast<double>(columns - 1) : 0.0;
+    };
+    const auto coloredNear = [&](double t) {
+        const double target = t / 2.0;  // normalized over the two-second file
+        for (size_t column = 0; column < columns; ++column) {
+            if (std::abs(positionOf(column) - target) <= 0.04 && timeline.codes[column] != 0) return true;
         }
-    }
-    Check(burstColored, "broadband noise punch is visible in the spectral color");
+        return false;
+    };
+    Check(coloredNear(0.35), "punch 1 is visible in the spectral color");
+    Check(coloredNear(0.75), "punch 2 is visible in the spectral color");
+    Check(coloredNear(1.15), "punch 3 is visible in the spectral color");
+    Check(coloredNear(1.55), "punch 4 is visible in the spectral color");
 
-    // The quiet lead-in before the burst must stay uncolored (no false punch on silence).
-    bool leadColored = false;
+    // The sustained noise bed between bursts must stay mostly uncolored: once the floor catches
+    // up to the bed energy, no onset fires. Count a pure-bed region (0.10–0.30, before punch 1).
+    size_t bedTotal = 0;
+    size_t bedColored = 0;
     for (size_t column = 0; column < columns; ++column) {
-        const double position = columns > 1
-            ? static_cast<double>(column) / static_cast<double>(columns - 1) : 0.0;
-        if (position < 0.15 && timeline.codes[column] != 0) {
-            leadColored = true;
-            break;
+        const double position = positionOf(column);
+        if (position >= 0.05 && position <= 0.15) {
+            ++bedTotal;
+            if (timeline.codes[column] != 0) ++bedColored;
         }
     }
-    Check(!leadColored, "silent lead-in before the punch stays uncolored");
+    Check(bedTotal > 0, "noise-bed region has analysis columns");
+    Check(bedColored * 10 <= bedTotal, "sustained noise bed stays mostly uncolored");
 }
 
 void TestMissingFileYieldsNoTimeline(const fs::path& asciiRoot) {

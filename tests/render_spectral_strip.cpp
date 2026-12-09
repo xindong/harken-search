@@ -19,22 +19,27 @@
 namespace {
 using namespace WaveformSpectralColor;
 
-void WritePpm(const std::string& path, int width, int height, const std::vector<uint8_t>& rgb) {
+bool WritePpm(const std::string& path, int width, int height, const std::vector<uint8_t>& rgb) {
     std::ofstream out(path, std::ios::binary);
     if (!out) {
         std::fprintf(stderr, "cannot open %s\n", path.c_str());
-        return;
+        return false;
     }
     out << "P6\n" << width << ' ' << height << "\n255\n";
     out.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+    if (!out) {
+        std::fprintf(stderr, "write failed %s\n", path.c_str());
+        return false;
+    }
+    return true;
 }
 
-void Render(const std::string& wavPath, const std::string& prefix, bool lightSurface) {
+bool Render(const std::string& wavPath, const std::string& prefix, bool lightSurface) {
     std::atomic_bool canceled{false};
     const Timeline timeline = AnalyzeFile(wavPath, false, 0, canceled);
     if (timeline.codes.empty() || timeline.channels < 1) {
         std::fprintf(stderr, "no timeline for %s\n", wavPath.c_str());
-        return;
+        return false;
     }
     const size_t columns = timeline.codes.size() / static_cast<size_t>(timeline.channels);
     const uint32_t base = lightSurface ? 0x303030u : 0xC8C8C8u;
@@ -66,9 +71,10 @@ void Render(const std::string& wavPath, const std::string& prefix, bool lightSur
             px[2] = b;
         }
     }
-    WritePpm(prefix + (lightSurface ? "-light.ppm" : "-dark.ppm"), width, height, rgb);
-    std::printf("wrote %s (%dx%d, %zu columns)\n",
-                (prefix + (lightSurface ? "-light.ppm" : "-dark.ppm")).c_str(), width, height, columns);
+    const std::string outPath = prefix + (lightSurface ? "-light.ppm" : "-dark.ppm");
+    if (!WritePpm(outPath, width, height, rgb)) return false;
+    std::printf("wrote %s (%dx%d, %zu columns)\n", outPath.c_str(), width, height, columns);
+    return true;
 }
 
 } // namespace
@@ -80,7 +86,7 @@ int main(int argc, char** argv) {
     }
     const std::string wav = argv[1];
     const std::string prefix = argv[2];
-    Render(wav, prefix, false);
-    Render(wav, prefix, true);
-    return 0;
+    bool ok = Render(wav, prefix, false);
+    ok = Render(wav, prefix, true) && ok;
+    return ok ? 0 : 1;
 }
