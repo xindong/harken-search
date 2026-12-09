@@ -9241,6 +9241,13 @@
       "ja": "%d 件のフィルタが有効"
     },
     {
+      "id": "Results_SearchSyntaxError",
+      "type": "ui",
+      "zh": "搜索语法有误，请检查引号、括号和运算符。",
+      "en": "Check your search syntax for unmatched quotes or parentheses, or misplaced operators.",
+      "ja": "検索の構文に誤りがあります。引用符、括弧、演算子を確認してください。"
+    },
+    {
       "id": "Results_SearchingFmt",
       "type": "ui",
       "zh": "正在搜索… 已用 %.1f 秒",

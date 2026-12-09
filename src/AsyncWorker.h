@@ -248,6 +248,7 @@ struct AsyncSearchResult {
     int loadedCount = 0;
     bool hasMore = false;
     bool success = false;
+    std::string querySyntaxError;
     std::vector<Database::CoverFacetEntry> coverFacets;
     std::vector<Database::PathFacetEntry> pathFacets;
     // True when coverFacets/pathFacets were intentionally computed.
