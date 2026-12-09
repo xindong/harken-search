@@ -8,6 +8,10 @@
 
 namespace WaveformSpectralColor {
 
+// Decodes one file and returns its dominant-frequency codes. Returns an empty timeline when
+// the file cannot be decoded or the requested format is unsupported.
+Timeline AnalyzeFile(const std::string& path, bool mono, int channelSolo, const std::atomic_bool& canceled);
+
 class AnalysisCache {
 public:
     ~AnalysisCache() { cancel_.store(true, std::memory_order_relaxed); }
