@@ -6232,6 +6232,8 @@ static int testLegacyVorbisRefresh() {
         fs::remove_all(root, error);
     }
     return ok ? 0 : 1;
+}
+
 int testMusicOnlyFlacScan() {
     constexpr char streamInfo[] =
         "fLaC\x00\x00\x00\x22\x12\x00\x12\x00\x00\x00\x0b\x00"
@@ -6302,10 +6304,13 @@ int testMusicOnlyFlacScan() {
 }
 
 int testConcurrentFtsTriggerRefresh();
+int testUcsSubcategoryDatabase();
 
 int main(int argc, char* argv[]) {
     if (argc == 2 && std::string(argv[1]) == "--legacy-mp3-search-migration")
         return testLegacyMp3SearchMigration();
+    if (argc == 2 && std::string(argv[1]) == "--ucs-subcategory")
+        return testUcsSubcategoryDatabase();
     if (argc == 2 && std::string(argv[1]) == "--music-only-flac-scan")
         return testMusicOnlyFlacScan();
     if (argc == 2 && std::string(argv[1]) == "--watcher-search-count")

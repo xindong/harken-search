@@ -5951,6 +5951,7 @@ aura_set_test_labels(CoverWallPageDedupe db)
 
 add_executable(TestDatabaseFeatures EXCLUDE_FROM_ALL
     tests/test_database_features.cpp
+    tests/test_ucs_subcategory_database.cpp
     tests/test_database_fts_trigger_concurrency.cpp
     tests/test_database_link_stubs.cpp
     tests/test_appstate_link_stubs.cpp

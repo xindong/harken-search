@@ -41,6 +41,22 @@ if(MSVC)
 endif()
 add_test(NAME SidebarMetadataPicker COMMAND TestSidebarMetadataPicker)
 
+add_executable(TestUcsSubcategory EXCLUDE_FROM_ALL tests/test_ucs_subcategory.cpp)
+target_include_directories(TestUcsSubcategory PRIVATE src)
+target_compile_features(TestUcsSubcategory PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestUcsSubcategory PRIVATE /utf-8)
+endif()
+add_test(NAME UcsSubcategory COMMAND TestUcsSubcategory)
+
+add_executable(TestUcsMetadataCsv EXCLUDE_FROM_ALL tests/test_ucs_metadata_csv.cpp)
+target_include_directories(TestUcsMetadataCsv PRIVATE src)
+target_compile_features(TestUcsMetadataCsv PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestUcsMetadataCsv PRIVATE /utf-8)
+endif()
+add_test(NAME UcsMetadataCsv COMMAND TestUcsMetadataCsv)
+
 add_executable(TestAITaskQueueStop EXCLUDE_FROM_ALL
     tests/test_ai_task_queue_stop.cpp
     src/AITaskQueueStopGate.cpp)
@@ -2156,6 +2172,9 @@ endif()
 # Behavior-module test target wiring for the integrated Aris workflow layer.
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_similarity_runtime.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_search_behavior_tests.cmake" OPTIONAL)
+add_test(NAME TestUcsSubcategoryDatabase COMMAND TestDatabaseFeatures --ucs-subcategory)
+set_tests_properties(TestUcsSubcategoryDatabase PROPERTIES TIMEOUT 180)
+aura_set_test_labels(TestUcsSubcategoryDatabase db)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_external_ai_mcp.cmake")
 
 option(HARKEN_YAMNET_QA_SCAN "Enable the internal isolated Windows YAMNet scan" OFF)

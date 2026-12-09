@@ -626,6 +626,9 @@ struct ListTab {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterText;
     std::string categoryFilterText;
+    std::string subcategoryPrefixFilterText;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int formatFilterIndex = 0;
     int channelFilterIndex = 0;
     float minDurationFilter = 0.0f;
@@ -750,6 +753,9 @@ struct TabPresetEntry {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterText;
     std::string categoryFilterText;
+    std::string subcategoryPrefixFilterText;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int         formatFilterIndex = 0;
     int         channelFilterIndex = 0;
     float       minDurationFilter = 0.0f;
@@ -2622,6 +2628,9 @@ struct AppState {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterBuffer;
     std::string categoryFilterBuffer;
+    std::string subcategoryPrefixFilterBuffer;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int formatFilterIndex = 0;
     int channelFilterIndex = 0;
     float minDurationFilter = 0.0f;
@@ -3033,6 +3042,10 @@ struct AppState {
     int64_t metadataEditFileId = -1;
     bool metadataBatchMode = false;
     std::vector<int64_t> metadataBatchIds;
+    bool showUcsCsvImportConfirm = false;
+    bool showUcsCsvResultPopup = false;
+    std::string ucsCsvImportPath;
+    std::string ucsCsvImportFeedback;
     char metadataDescBuffer[1024] = "";
     char metadataKeywordsBuffer[512] = "";
     char metadataCategoryBuffer[256] = "";
