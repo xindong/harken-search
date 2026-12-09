@@ -238,9 +238,43 @@
                     ImGui::Dummy(ImVec2(0, 6));
 #endif
 
+#ifdef __APPLE__
+                    heading(L(Set_GroupInvalidRecords));
+                    su::Observe("maint-group-invalid");
+                    const bool cleaning = IsMissingRecordsCleanupActive(state);
+                    const bool canClean = state.database.isOpen() && !state.dbSwitchInProgress &&
+                        !state.isScanning.load() && !state.scanCompletionPending.load() &&
+                        !state.coverRebuildActive;
+                    ImGui::BeginDisabled(!canClean);
+                    if (aura::ui::ActionButton(L(Set_CleanInvalid2), ImVec2(actionW, actionH))) {
+                        BeginCleanMissingCountProbe(state);
+                        ImGui::OpenPopup(L(Misc_CleanGlobalMissingConfirmTitle));
+                    }
+                    su::Observe("maint-clean");
+                    ImGui::EndDisabled();
+                    RenderCleanMissingConfirmDialog(state, true);
+
+                    const int checked = state.scanProgress.load(std::memory_order_relaxed);
+                    const int total = state.scanTotal.load(std::memory_order_relaxed);
+                    const float fraction = total > 0
+                        ? std::clamp(static_cast<float>(checked) / total, 0.0f, 1.0f) : 0.0f;
+                    char progressLabel[128];
+                    snprintf(progressLabel, sizeof(progressLabel), L(Set_CleanProgressFmt),
+                             static_cast<int>(fraction * 100.0f), checked, total);
+                    bool cancelRequested = false;
+                    drawStatusRow(cleaning, fraction, progressLabel, L(Set_CancelClean),
+                                  cancelRequested, "maint-clean-cancel");
+                    if (cancelRequested) state.requestCancelScanTask();
+                    ImGui::Dummy(ImVec2(0, 6));
+#endif
+
                     heading(L(Set_GroupCoverIndex));
                     su::Observe("maint-group-cover");
-                    ImGui::BeginDisabled(state.coverRebuildActive);
+                    bool canRebuildCover = !state.coverRebuildActive;
+#ifdef __APPLE__
+                    canRebuildCover = canRebuildCover && !IsMissingRecordsCleanupActive(state);
+#endif
+                    ImGui::BeginDisabled(!canRebuildCover);
                     if (aura::ui::ActionButton(L(Set_RebuildCoverIndex), ImVec2(actionW, actionH))) {
                         state.audioEngine.stop();
                         ForceCoverWallReload(state);

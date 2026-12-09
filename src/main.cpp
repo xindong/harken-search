@@ -12385,8 +12385,15 @@ bool BeginSwitchDatabase(AppState& state, const std::string& newDbPathUtf8) {
     return SwitchDatabase(state, newDbPathUtf8);
 }
 
-static bool StartGlobalMissingRecordsCleanup(AppState& state) {
-    if (!state.database.isOpen() || state.isScanning.load() || state.database.getFileCount() <= 0) return false;
+#ifdef __APPLE__
+static bool IsMissingRecordsCleanupActive(const AppState& state) {
+    return state.isScanning.load() && state.scanPhase.load() == AppState::ScanPhase::RemoveMissing;
+}
+#endif
+
+static bool StartGlobalMissingRecordsCleanup(AppState& state, bool fromMaintenance = false) {
+    if (state.dbSwitchInProgress || !state.database.isOpen() || state.isScanning.load() ||
+        (fromMaintenance && state.coverRebuildActive) || state.database.getFileCount() <= 0) return false;
     state.audioEngine.stop();
     state.scanPhase.store(AppState::ScanPhase::RemoveMissing);
     state.isScanning = true;
@@ -12411,18 +12418,20 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
     state.needsDatabaseRefresh = false;
     const uint64_t scanGeneration = state.beginNewScanTask();
     std::shared_ptr<std::atomic<bool>> scanCancelToken = state.getActiveScanCancelToken();
-    state.scanThread = std::thread([&state, scanGeneration, scanCancelToken]() {
+    state.scanThread = std::thread([&state, scanGeneration, scanCancelToken, fromMaintenance]() {
         int removed = 0;
         bool hadException = false;
         try {
-            removed = state.database.removeMissingFilesDatabaseWide(
-                [&state, scanGeneration](int current, int total, const std::string& msg, bool /*dataCommitted*/) {
-                    if (!state.isScanTaskCurrent(scanGeneration)) return;
-                    state.scanProgress = current;
-                    state.scanTotal = total;
-                    state.setScanFile(msg);
-                },
-                scanCancelToken.get());
+            const auto reportProgress = [&state, scanGeneration](int current, int total,
+                                                                  const std::string& msg, bool) {
+                if (!state.isScanTaskCurrent(scanGeneration)) return;
+                state.scanProgress = current;
+                state.scanTotal = total;
+                state.setScanFile(msg);
+            };
+            removed = fromMaintenance
+                ? state.database.cleanupMissingFiles(reportProgress, scanCancelToken.get())
+                : state.database.removeMissingFilesDatabaseWide(reportProgress, scanCancelToken.get());
         } catch (...) {
             hadException = true;
             if (state.isScanTaskCurrent(scanGeneration)) {
@@ -12459,11 +12468,11 @@ void StopCleanMissingCountProbe(AppState& state) {
     if (state.cleanMissingCountThread.joinable()) state.cleanMissingCountThread.join();
     state.cleanMissingCountCancel.store(false, std::memory_order_release);
     state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
+    state.cleanMissingCandidateCount.store(-1, std::memory_order_relaxed);
 }
 
 static void BeginCleanMissingCountProbe(AppState& state) {
     StopCleanMissingCountProbe(state);   // 复用前先收掉上一轮
-    state.cleanMissingCandidateCount.store(-1, std::memory_order_relaxed);
     state.cleanMissingCountActive.store(true, std::memory_order_relaxed);
     state.cleanMissingCountThread = std::thread([&state]() {
         const int count = state.database.countMissingFilesOnDisk(
@@ -12472,6 +12481,35 @@ static void BeginCleanMissingCountProbe(AppState& state) {
             state.cleanMissingCandidateCount.store(count, std::memory_order_relaxed);
         state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
     });
+}
+
+static void RenderCleanMissingConfirmDialog(AppState& state, bool fromMaintenance = false) {
+    if (aura::ui::BeginAlertDialog(L(Misc_CleanGlobalMissingConfirmTitle), L(Misc_CleanGlobalMissingConfirmTitle))) {
+        {
+            ReadingTextScope readingScope;
+            const int candidateCount = state.cleanMissingCandidateCount.load(std::memory_order_relaxed);
+            if (candidateCount >= 0) {
+                ImGui::TextWrapped(L(Misc_CleanGlobalMissingConfirmFmt), candidateCount);
+            } else {
+                ImGui::TextUnformatted(L(Misc_CleanGlobalMissingCounting));
+            }
+            ImGui::Spacing();
+            ImGui::BeginDisabled(candidateCount < 0 || state.dbSwitchInProgress || state.isScanning.load() ||
+                                 (fromMaintenance && state.coverRebuildActive));
+            if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+                StartGlobalMissingRecordsCleanup(state, fromMaintenance);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+            }
+        }
+        aura::ui::EndAlertDialog();
+    }
 }
 
 #if ARIS_PREVIEW_ISOLATION
@@ -13065,6 +13103,9 @@ static const int COVER_REBUILD_PER_FRAME = 2000;   // 每帧处理 2000 条（�
 
 void StartCoverRebuild(AppState& state) {
     if (state.coverRebuildActive) return;
+#ifdef __APPLE__
+    if (IsMissingRecordsCleanupActive(state)) return;
+#endif
 
     // 只获取总数，不加载数据
     state.coverRebuildTotal = state.database.getFileCount();
@@ -37073,30 +37114,7 @@ void RenderUI(AppState& state) {
             ImGui::OpenPopup(L(Misc_CleanGlobalMissingConfirmTitle));
             state.showCleanMissingConfirmDialog = false;
         }
-        if (aura::ui::BeginAlertDialog(L(Misc_CleanGlobalMissingConfirmTitle), L(Misc_CleanGlobalMissingConfirmTitle))) {
-            { ReadingTextScope _readingPopup;  // dialog body is a reading surface
-            const int candidateCount = state.cleanMissingCandidateCount.load(std::memory_order_relaxed);
-            if (candidateCount >= 0) {
-                ImGui::TextWrapped(L(Misc_CleanGlobalMissingConfirmFmt), candidateCount);
-            } else {
-                ImGui::TextUnformatted(L(Misc_CleanGlobalMissingCounting));
-            }
-            ImGui::Spacing();
-            ImGui::BeginDisabled(candidateCount < 0);
-            if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
-                ImGui::CloseCurrentPopup();
-                StopCleanMissingCountProbe(state);
-                StartGlobalMissingRecordsCleanup(state);
-            }
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
-                ImGui::CloseCurrentPopup();
-                StopCleanMissingCountProbe(state);
-            }
-            }
-            aura::ui::EndAlertDialog();
-        }
+        RenderCleanMissingConfirmDialog(state);
 
         ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 38.0f);
         }
