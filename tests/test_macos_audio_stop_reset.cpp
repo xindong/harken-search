@@ -21,6 +21,27 @@ bool waitFor(Predicate ready, std::chrono::milliseconds timeout) {
 
 enum class StopAction { Replay, SeekAndReplay, Seek, WaveformClick };
 
+bool probeImmediateStopReset(AudioEngine& engine) {
+    engine.setFadeInOutEnabled(false);
+    engine.setFadeInOutMs(60);
+    engine.stop();
+    engine.seekToPosition(0.65f);
+    engine.play();
+    if (!waitFor([&] { return engine.isPlaying() && engine.getPlaybackPosition() >= 0.64f; },
+                 500ms)) {
+        std::cerr << "FAIL: playback did not reach the starting position with fade disabled\n";
+        return false;
+    }
+
+    engine.stop();
+    const bool playing = engine.isPlaying();
+    const float position = engine.getPlaybackPosition();
+    const bool passed = !playing && position == 0.0f;
+    std::cout << (passed ? "PASS" : "FAIL") << " fade_disabled"
+              << " playing_after_stop=" << playing << " cursor_after_stop=" << position << '\n';
+    return passed;
+}
+
 bool probeStopReset(AudioEngine& engine, int fadeMs, StopAction action) {
     const bool seek = action != StopAction::Replay;
     const bool restart = action == StopAction::Replay || action == StopAction::SeekAndReplay;
@@ -83,7 +104,7 @@ bool probeStopReset(AudioEngine& engine, int fadeMs, StopAction action) {
 }
 
 int RunMacAudioStopResetProbe(AudioEngine& engine) {
-    bool passed = true;
+    bool passed = probeImmediateStopReset(engine);
     for (const int fadeMs : {12, 60}) {
         passed = probeStopReset(engine, fadeMs, StopAction::Replay) && passed;
         passed = probeStopReset(engine, fadeMs, StopAction::SeekAndReplay) && passed;
