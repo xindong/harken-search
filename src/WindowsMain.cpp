@@ -5224,6 +5224,7 @@ static void PollQaCommandFile(AppState& state) {
                 {"effective_row_height",state.settings.getEffectiveRowHeight()},{"live_scan_threads",state.scanWorkerThreads},
                 {"draft_monitor",editor.app.Value().monitorLayout},{"live_monitor",state.settings.monitorLayout},
                 {"draft_day",editor.runtime.Value().day},{"draft_night",editor.runtime.Value().night},
+                {"draft_day_imported",editor.runtime.Value().dayImported},{"draft_night_imported",editor.runtime.Value().nightImported},
                 {"draft_fft",editor.runtime.Value().fft},{"live_fft",state.spectrogramFFTSize},{"default_fft",GetReadableSpectrogramPreset().fftSize},
                 {"schedule",(int)editor.app.Value().themeScheduleMode},{"tool",editor.action},{"recording",editor.recording},
                 {"error",su::SettingsEditor().error},{"imgui_errors",ImGui::GetCurrentContext()->ErrorCountCurrentFrame},
@@ -6411,7 +6412,8 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"instrument_count\":" + std::to_string(state.instrumentPillState.size()) + ",";
         result += "\"all_file_types\":" + std::string(
             state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-            state.showAIFF && state.showM4A && state.showWMA && state.showOther ? "true" : "false") + "},";
+            state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+            state.showWv ? "true" : "false") + "},";
 #endif
         result += "\"history_panel_visible\":" + std::string(state.showHistoryPanel ? "true" : "false") + ",";
         result += "\"metadata_dialog_visible\":" + std::string((state.showMetadataEditDialog || state.metadataEditMode) ? "true" : "false") + ",";
@@ -6690,6 +6692,12 @@ static void PollQaCommandFile(AppState& state) {
             for (int i = 0; i < aura::kBackfillJobKindCount; ++i) queued += std::max(0, backfill.byKind[i]);
             result += "\"backfill_queued\":" + std::to_string(queued) + ",";
             result += "\"backfill_inflight\":" + std::to_string(std::max(0, backfill.inFlight)) + ",";
+            result += "\"backfill_pending_rows\":" + std::to_string(backfill.pendingTableRows) + ",";
+            for (int kind = 0; kind < aura::kBackfillJobKindCount; ++kind) {
+                static const char* const kKindNames[aura::kBackfillJobKindCount] = {"cover", "waveform", "metadata"};
+                result += "\"backfill_inflight_" + std::string(kKindNames[kind]) + "\":" +
+                    std::to_string(std::max(0, backfill.inFlightByKind[kind])) + ",";
+            }
             result += "\"backfill_pool_running\":" + std::string(aura::GlobalBackfillWorkerPool().running() ? "true" : "false") + ",";
             result += "\"backfill_watchdog_attempts\":" + std::to_string(state.backfillWatchdogAttempts) + ",";
             result += "\"backfill_watchdog_starts\":" + std::to_string(state.backfillWatchdogStarts) + ",";
@@ -7007,6 +7015,7 @@ static void PollQaCommandFile(AppState& state) {
             if (!enabled) {
                 state.showMP3 = state.showFLAC = state.showOGG =
                     state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                state.showWv = true;
                 state.showLosslessWavPack = false;
             }
             cancelPendingSearchForQaMutation();

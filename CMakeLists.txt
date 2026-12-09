@@ -1238,6 +1238,18 @@ if(MSVC)
 endif()
 add_test(NAME UpdateNoticeContent COMMAND TestUpdateNoticeContent)
 
+add_executable(TestUpdateNoticeBundledHistory EXCLUDE_FROM_ALL
+    tests/test_update_notice_bundled_history.cpp
+    src/update/HarkenSearchUpdateNoticeModel.cpp
+    src/release_notes/ReleaseNotes.cpp)
+target_include_directories(TestUpdateNoticeBundledHistory PRIVATE src thirdparty)
+target_compile_features(TestUpdateNoticeBundledHistory PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestUpdateNoticeBundledHistory PRIVATE /utf-8)
+endif()
+add_test(NAME UpdateNoticeBundledHistory COMMAND TestUpdateNoticeBundledHistory
+    "${CMAKE_CURRENT_SOURCE_DIR}/installer/harken_release_history.json")
+
 if(WIN32)
     add_executable(TestUpdateReadyReleaseNotes EXCLUDE_FROM_ALL
         tests/test_update_ready_release_notes.cpp
@@ -1368,7 +1380,9 @@ elseif(APPLE)
         "${HARKEN_MAC_RELEASE_NOTES}"
     )
     set_target_properties(HarkenSearch PROPERTIES
-        MACOSX_BUNDLE_GUI_IDENTIFIER "com.harken.search")
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.harken.search"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
     add_test(NAME MacBundledUpdateNoticeContent COMMAND TestUpdateNoticeContent
         "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Resources/aris_release_notes.json"
         "${PROJECT_VERSION}")
@@ -1377,6 +1391,15 @@ elseif(APPLE)
             "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
     set_tests_properties(MacBundleIdentifier PROPERTIES
         PASS_REGULAR_EXPRESSION "^com[.]harken[.]search[ \r\n]*$")
+    string(REPLACE "." "[.]" harken_bundle_version_pattern "${PROJECT_VERSION}")
+    add_test(NAME MacBundleShortVersion
+        COMMAND /usr/bin/plutil -extract CFBundleShortVersionString raw -expect string -o -
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
+    add_test(NAME MacBundleVersion
+        COMMAND /usr/bin/plutil -extract CFBundleVersion raw -expect string -o -
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
+    set_tests_properties(MacBundleShortVersion MacBundleVersion PROPERTIES
+        PASS_REGULAR_EXPRESSION "^${harken_bundle_version_pattern}[ \r\n]*$")
 else()
     add_executable(HarkenSearch
         ${APP_SOURCES}
@@ -1811,6 +1834,11 @@ if(WIN32)
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
     target_compile_definitions(HarkenSearch PRIVATE IMGUI_USE_WCHAR32)
+    add_executable(TestPlatformMacSettingsShim EXCLUDE_FROM_ALL tests/test_platform_mac_settings_shim.cpp)
+    target_include_directories(TestPlatformMacSettingsShim PRIVATE src)
+    target_compile_features(TestPlatformMacSettingsShim PRIVATE cxx_std_17)
+    add_test(NAME TestPlatformMacSettingsShim COMMAND TestPlatformMacSettingsShim)
+    aura_set_test_labels(TestPlatformMacSettingsShim core)
     add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
         tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
         src/platform/system_macos.mm

@@ -48,8 +48,7 @@
     {"id": "Task_BackfillCovers", "type": "ui", "zh": "补全封面", "en": "Backfilling covers", "ja": "カバーを補完"},
     {"id": "Task_BackfillWaveforms", "type": "ui", "zh": "补全波形", "en": "Backfilling waveforms", "ja": "波形を補完"},
     {"id": "Task_BackfillMetadata", "type": "ui", "zh": "补全音频信息", "en": "Backfilling metadata", "ja": "メタデータを補完"},
-    {"id": "Task_BackfillRunningFmt", "type": "ui", "zh": "正在处理 %d 项", "en": "Processing %d item(s)", "ja": "%d 件を処理中"},
-    {"id": "Task_BackfillQueuedFmt", "type": "ui", "zh": "排队 %d 项", "en": "Queued: %d item(s)", "ja": "%d 件を待機中"},
+    {"id": "Task_BackfillRemainingFmt", "type": "ui", "zh": "剩余 %d 项", "en": "Remaining: %d item(s)", "ja": "残り %d 件"},
     {"id": "Task_WwiseFailedFmt", "type": "ui", "zh": "%d 条失败", "en": "%d failed", "ja": "%d 件失敗"},
     {"id": "Task_WwiseTransferringFmt", "type": "ui", "zh": "传输中 %d / %d", "en": "Transferring %d / %d", "ja": "転送中 %d / %d"},
     {"id": "Task_WwiseImport", "type": "ui", "zh": "Wwise 导入", "en": "Importing to Wwise", "ja": "Wwise へインポート"},
@@ -279,6 +278,7 @@
     {"id":"ScanUi_RevokeReminder","type":"ui","zh":"撤销数据库改动，原文件不动。","en":"Reverts library changes; source files stay unchanged.","ja":"ライブラリの変更を取り消します。元ファイルは変更しません。"},
     {"id":"ScanUi_ContinueScan","type":"ui","zh":"继续扫描","en":"Continue scanning","ja":"スキャンを続ける"},
     {"id":"ScanUi_Rescan","type":"ui","zh":"再次扫描","en":"Scan again","ja":"再スキャン"},
+    {"id":"ScanUi_RescanSkipImportedHint","type":"ui","zh":"重跑上次扫描的文件夹；已在库中的会自动跳过。","en":"Re-scan the folders from last time; items already in the library are skipped automatically.","ja":"前回スキャンしたフォルダーを再実行します。ライブラリにある項目は自動でスキップされます。"},
     {"id":"ScanUi_ResultTitle","type":"ui","zh":"扫描结果","en":"Scan results","ja":"スキャン結果"},
     {"id":"ScanUi_CompletedTitle","type":"ui","zh":"扫描完成","en":"Scan complete","ja":"スキャン完了"},
     {"id":"ScanUi_PausedTitle","type":"ui","zh":"扫描已暂停","en":"Scan paused","ja":"スキャンを一時停止"},
@@ -8758,9 +8758,9 @@
     {
       "id": "Main_ChannelCapPendingNote",
       "type": "ui",
-      "zh": "声道能力检测将在 F-033 多声道枚举实现后启用。",
-      "en": "Channel capability detection will be enabled after F-033 multichannel enumeration is implemented.",
-      "ja": "チャンネル能力検出は F-033 マルチチャンネル列挙の実装後に有効化されます。"
+      "zh": "多声道能力检测尚未启用。",
+      "en": "Multichannel capability detection is not enabled yet.",
+      "ja": "マルチチャンネル対応の検出はまだ有効になっていません。"
     },
     {
       "id": "Main_SaveMeBtn",
@@ -9498,13 +9498,6 @@
       "ja": "キャンセル"
     },
     {
-      "id": "Main_LoadingText",
-      "type": "ui",
-      "zh": "Loading...",
-      "en": "Loading...",
-      "ja": "読み込み中..."
-    },
-    {
       "id": "Main_ParenStatusFmt",
       "type": "ui",
       "zh": "(%s)",
@@ -9608,6 +9601,13 @@
       "zh": "WMA",
       "en": "WMA",
       "ja": "WMA"
+    },
+    {
+      "id": "Main_ExtWvCheck",
+      "type": "ui",
+      "zh": "WV",
+      "en": "WV",
+      "ja": "WV"
     },
     {
       "id": "Main_FilterListTip",
@@ -11104,9 +11104,9 @@
     {
       "id": "WinTitle_Initial",
       "type": "ui",
-      "zh": "Harken Search - Professional Sound Manager",
+      "zh": "Harken Search - 专业音效管理",
       "en": "Harken Search - Professional Sound Manager",
-      "ja": "Harken Search - Professional Sound Manager"
+      "ja": "Harken Search - プロフェッショナル・サウンドマネージャー"
     },
     {
       "id": "WinTitle_NoDatabase",
@@ -11146,16 +11146,16 @@
     {
       "id": "MB_GlContextFail",
       "type": "ui",
-      "zh": "Failed to create OpenGL context.",
-      "en": "Failed to create OpenGL context.",
-      "ja": "OpenGL コンテキストの作成に失敗しました。"
+      "zh": "无法创建图形显示环境。请更新显卡驱动后重试。",
+      "en": "Could not create the graphics context (OpenGL). Update your graphics driver and try again.",
+      "ja": "グラフィック表示環境（OpenGL）を作成できませんでした。グラフィックドライバーを更新して再試行してください。"
     },
     {
       "id": "MB_AudioInitFail",
       "type": "ui",
-      "zh": "Failed to initialize audio engine.",
-      "en": "Failed to initialize audio engine.",
-      "ja": "オーディオエンジンの初期化に失敗しました。"
+      "zh": "音频引擎初始化失败。请检查音频设备是否被其他程序占用，然后重试。",
+      "en": "The audio engine failed to start. Check that no other program is using your audio device, then try again.",
+      "ja": "オーディオエンジンの初期化に失敗しました。他のアプリがオーディオデバイスを使用していないか確認し、再試行してください。"
     },
     {
       "id": "MB_LoginIncomplete",
@@ -11230,9 +11230,9 @@
     {
       "id": "Tray_BalloonHint",
       "type": "ui",
-      "zh": "Minimized to tray. Right-click tray icon to show/exit.",
-      "en": "Minimized to tray. Right-click tray icon to show/exit.",
-      "ja": "トレーに最小化しました。トレーアイコンを右クリックで表示/終了。"
+      "zh": "已最小化到托盘。右键托盘图标可显示或退出。",
+      "en": "Minimized to tray. Right-click the tray icon to show or exit.",
+      "ja": "トレイに最小化しました。トレイアイコンを右クリックすると表示または終了できます。"
     },
     {
       "id": "Tray_MenuHide",
@@ -14400,9 +14400,9 @@
     {
       "id": "Db_Fts5DisabledFmt",
       "type": "ui",
-      "zh": "SQLite 未启用 FTS5（需要 SQLITE_ENABLE_FTS5）。\n当前程序要求 FTS5 才能使用搜索功能。\n详细信息: %s",
-      "en": "SQLite was built without FTS5 (SQLITE_ENABLE_FTS5 required).\nThis program needs FTS5 for search.\nDetails: %s",
-      "ja": "SQLite が FTS5 なしでビルドされています（SQLITE_ENABLE_FTS5 が必要）。\n検索に FTS5 が必要です。\n詳細: %s"
+      "zh": "搜索功能不可用：当前数据库缺少全文索引组件。\n技术细节：%s",
+      "en": "Search is unavailable: this database is missing the full-text index component.\nTechnical detail: %s",
+      "ja": "検索を利用できません：このデータベースに全文検索インデックスのコンポーネントがありません。\n技術詳細：%s"
     },
     {
       "id": "Db_HeartbeatFeatureExtract",
@@ -14862,9 +14862,9 @@
     {
       "id": "DBflow_BundledVerifyFail",
       "type": "ui",
-      "zh": "包内 REAPER 发送组件未通过版本、协议、manifest 或 SHA-256 校验",
-      "en": "Bundled component failed version/protocol/manifest/SHA-256 verification",
-      "ja": "バンドル検証失敗（版/协议/manifest/SHA-256）"
+      "zh": "安装包内的 REAPER 发送组件未通过校验，安装已停止。技术细节：版本、协议或文件签名不一致。",
+      "en": "The bundled REAPER send component failed verification; installation stopped. Technical detail: version, protocol or file signature mismatch.",
+      "ja": "同梱の REAPER 送信コンポーネントが検証に失敗したため、インストールを中止しました。技術詳細：バージョン・プロトコル・ファイル署名の不一致。"
     },
     {
       "id": "DBflow_BundledArch",
@@ -14939,9 +14939,9 @@
     {
       "id": "DBflow_StagedVerifyFail",
       "type": "ui",
-      "zh": "暂存组件未通过版本、协议、架构、manifest 或 SHA-256 校验",
-      "en": "Staged component failed version/protocol/architecture/manifest/SHA-256 verification",
-      "ja": "一時保存コンポーネント検証失敗（版/协议/アーキ/manifest/SHA-256）"
+      "zh": "待安装的 REAPER 发送组件未通过校验，已回滚到原版本。技术细节：版本、协议、架构或文件签名不一致。",
+      "en": "The staged REAPER send component failed verification and was rolled back. Technical detail: version, protocol, architecture or file signature mismatch.",
+      "ja": "ステージ済みの REAPER 送信コンポーネントが検証に失敗したため、元のバージョンに戻しました。技術詳細：バージョン・プロトコル・アーキテクチャ・ファイル署名の不一致。"
     },
     {
       "id": "DBflow_AbortBeforeWrite",
@@ -15009,9 +15009,9 @@
     {
       "id": "DBflow_InstalledVerified",
       "type": "ui",
-      "zh": "REAPER 发送组件已安装并通过版本、协议、架构、manifest 与 SHA-256 校验",
-      "en": "The send component is installed and passed version/protocol/architecture/manifest/SHA-256 verification",
-      "ja": "送信コンポーネント導入・検証済（版/协议/アーキ/manifest/SHA-256）"
+      "zh": "REAPER 发送组件已安装，版本、协议与文件完整性均已确认。",
+      "en": "The REAPER send component is installed; version, protocol and file integrity are confirmed.",
+      "ja": "REAPER 送信コンポーネントをインストールしました。バージョン・プロトコル・ファイル整合性を確認済みです。"
     },
     {
       "id": "DBflow_UserPluginsUnlocatable",

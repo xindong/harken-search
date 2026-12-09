@@ -1412,7 +1412,12 @@ bool Database::requireFts5() {
         DROP TABLE temp.__fts5_probe;
     )";
     if (!execSqlite(m_db, probe, &err)) {
-        m_lastError = FormatDbError(L(Db_Fts5DisabledFmt), err.c_str());
+        std::string detail = err;
+        if (detail.find("SQLITE_ENABLE_FTS5") == std::string::npos) {
+            if (!detail.empty()) detail += "\n";
+            detail += "SQLITE_ENABLE_FTS5 required.";
+        }
+        m_lastError = FormatDbError(L(Db_Fts5DisabledFmt), detail.c_str());
         return false;
     }
     return true;
@@ -6840,6 +6845,14 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
             for (size_t i = 0; i < std::size(kExplainableColumns); ++i) {
                 if (i > 0) bq.whereClause += " OR ";
                 bq.whereClause += "IFNULL(" + col(kExplainableColumns[i]) + ",'') LIKE ? ESCAPE '\\'";
+                bq.bindValues.push_back(pattern);
+            }
+            if (!filter.exactMode) {
+                // The normalized search text separates consecutive CJK characters.
+                // Match the literal text against the same Harken values users edited.
+                bq.whereClause += " OR (" + HarkenJsonText("af.harken_meta", "category") +
+                                  " || ' ' || " + HarkenJsonText("af.harken_meta", "function") +
+                                  ") LIKE ? ESCAPE '\\'";
                 bq.bindValues.push_back(pattern);
             }
             // Pinyin/initial/compact aliases remain explainable only when they

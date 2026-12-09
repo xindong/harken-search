@@ -45,9 +45,9 @@ else if(id=="theme") {
     if(draft.themeScheduleMode!=schedule::Mode::Off)ImGui::TextDisabled("%s",L(SetUX_UsedWhenScheduleIsOff));
 }
 else if(id=="automatic") {bool value=draft.themeScheduleMode!=schedule::Mode::Off;if(ImGui::Checkbox("##value",&value))draft.themeScheduleMode=value?schedule::Mode::Automatic:schedule::Mode::Off;}
-else if(id=="day") {themedSelector(runtime.day,"day-editor");su::Observe("day-combo");}
+else if(id=="day") {themedSelector(runtime.day,runtime.dayImported,"day-editor");su::Observe("day-combo");}
 else if(id=="night") {
-    themedSelector(runtime.night);su::Observe("night-combo");
+    themedSelector(runtime.night,runtime.nightImported);su::Observe("night-combo");
     actionButton(L(ThemeSchedule_EditNight),"night-editor");
     su::Observe("night-editor");
 }

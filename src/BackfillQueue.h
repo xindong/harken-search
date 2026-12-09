@@ -130,6 +130,12 @@ public:
     // and requeue policy per the v6 failure-semantics contract.
     void reportOutcome(const BackfillJob& job, BackfillCompletionOutcome outcome);
 
+    // Takes ownership back for work that was dequeued on behalf of a volatile
+    // consumer (scan waveform drain) but will no longer be executed. The job
+    // returns to the pending set without consuming a transient retry, so a
+    // paused scan cannot leave permanent "in-flight" entries behind.
+    void releaseInFlight(const BackfillJob& job);
+
     // UI render code queries this. Workers MUST NOT draw based on this — they
     // only report state via reportOutcome().
     BackfillItemState itemState(int64_t fileId, BackfillJobKind kind) const;
@@ -140,6 +146,7 @@ public:
         int done;                // success + permanent-failure
         int inFlight;            // dequeued but not yet reported
         int byKind[kBackfillJobKindCount];        // current queued count per kind
+        int inFlightByKind[kBackfillJobKindCount]; // current in-flight count per kind
         int byPriority[kBackfillPriorityCount];   // current queued count per priority
         int scanStaleRejected;   // enqueueFromScan drops due to gen mismatch
         int pendingTableRows;    // last refill estimate; -1 if never queried
