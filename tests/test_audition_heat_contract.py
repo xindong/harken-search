@@ -127,7 +127,11 @@ class AuditionHeatContract(unittest.TestCase):
         hover = heat_cell.split("#if ARIS_PREVIEW_ISOLATION", 1)[0]
         self.assertIn("ImGui::Dummy(ImVec2(heatCellWidth, heatCellHeight));", hover)
         self.assertRegex(hover, r"\bheatCellWidth\s*=\s*\(std::max\)\(\(std::min\)\(")
-        self.assertIn("resultsTable->RowPosY2 - resultsTable->RowPosY1", hover)
+        self.assertRegex(
+            hover,
+            r"\bheatCellHeight\s*=\s*harken::results::AuditionHeatCellHeight\(\s*"
+            r"actualRowHeight,\s*listCellPadY\s*\);",
+        )
         self.assertIn("L(Main_AuditionHeatTooltipFmt), record.playCount);", hover)
         self.assertIn('ImGui::SetTooltip("%s", heatTooltip);', hover)
 
