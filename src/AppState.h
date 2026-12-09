@@ -884,8 +884,14 @@ struct AppSettings {
     // Application-level interface scale (80-200). Multiplies the monitor DPI so the
     // whole UI can grow or shrink without changing Windows scaling.
     int uiScalePercent = 100;
+#ifdef __APPLE__
+    static constexpr float kMacSettingsDialogMinWidth = 760.f;
+    float settingsDialogWidth = 1120.0f;
+    float settingsDialogHeight = 800.0f;
+#else
     float settingsDialogWidth = 860.0f;
     float settingsDialogHeight = 560.0f;
+#endif
     float waveformPanelHeight = 200.0f;
     float sidebarRelatedPathsHeight = 104.0f;
     float meterWidth = 68.0f;  // Loudness meter width (px); user-draggable, clamp [40, 300]
