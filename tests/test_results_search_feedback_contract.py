@@ -131,6 +131,29 @@ def test_clear_all_resets_text_path_and_cover_filters() -> None:
         assert statement in reset, f"Clear All no longer resets {statement}"
 
 
+def test_empty_state_counts_structural_filters_not_search_terms() -> None:
+    assert re.search(
+        r"switch \(filter\.type\) \{\s*"
+        r"case FilterChipType::Keyword:\s*"
+        r"case FilterChipType::ExcludeKeyword:\s*"
+        r"case FilterChipType::FieldKeyword:\s*"
+        r"case FilterChipType::ExcludeField:\s*break;\s*"
+        r"default:\s*\+\+activeResultFilterCount;",
+        MAIN,
+    )
+    block = _overlay_block()
+    assert re.search(
+        r"if \(activeResultFilterCount > 0\) \{\s*"
+        r"snprintf\(filterLine, sizeof\(filterLine\), L\(Results_EmptyFiltersActiveFmt\),"
+        r"\s*activeResultFilterCount\);",
+        block,
+    )
+    assert re.search(
+        r"if \(filterLine\[0\]\) \{\s*message \+= separator;\s*message \+= filterLine;",
+        block,
+    )
+
+
 def test_feedback_is_drawn_into_the_results_table() -> None:
     block = _overlay_block()
     assert "ImGui::GetWindowDrawList()" in block
@@ -151,6 +174,7 @@ if __name__ == "__main__":
     test_search_start_timestamp_covers_both_submit_paths()
     test_empty_state_is_one_line_in_the_list_reading_flow()
     test_filter_bar_keeps_the_only_clear_entry()
+    test_empty_state_counts_structural_filters_not_search_terms()
     test_clear_all_resets_text_path_and_cover_filters()
     test_feedback_is_drawn_into_the_results_table()
     test_contract_is_registered()
