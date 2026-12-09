@@ -1,6 +1,7 @@
 #include "HarkenSearchUpdateNoticeUi.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <string_view>
@@ -16,7 +17,7 @@
 
 namespace aris::update {
 namespace {
-#if AURA_BUILD_DIAGNOSTICS
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
 HarkenSearchUpdateNoticeQaSnapshot g_noticeQa;
 void RecordBodyForQa() {
     const auto pos = ImGui::GetWindowPos();
@@ -85,6 +86,13 @@ void TextWrappedAt(std::string_view text, float x, float y, float width, const I
     ImGui::PopTextWrapPos();
 }
 
+ImVec2 MeasureNoticeButton(const char* label, const ImVec2& minimumSize) {
+    const auto textSize = ImGui::CalcTextSize(label, nullptr, true);
+    const auto padding = ImGui::GetStyle().FramePadding;
+    return ImVec2(std::max(minimumSize.x, std::ceil(textSize.x + 2.0f * padding.x)),
+                  std::max(minimumSize.y, std::ceil(textSize.y + 2.0f * padding.y)));
+}
+
 bool ButtonAt(
     const char* id,
     const char* label,
@@ -102,7 +110,7 @@ bool ButtonAt(
         theme, aura::ui::ActionButtonStyle::CurrentSurface(),
         primary ? aura::ui::ButtonVariant::PrimarySearch : aura::ui::ButtonVariant::Secondary));
     const bool clicked = aura::ui::ActionButtonStyle::Draw(label, ImVec2(width, height));
-#if AURA_BUILD_DIAGNOSTICS
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
     const auto min = ImGui::GetItemRectMin();
     const auto max = ImGui::GetItemRectMax();
     g_noticeQa.controls[id] = {min.x, min.y, max.x, max.y};
@@ -169,27 +177,31 @@ float PanelHeight(HarkenSearchUpdateNoticeVisibleState state) {
     return kErrorHeight;
 }
 
-void RenderHeader(
+float RenderHeader(
     bool& open,
     ReleaseNotesUiState& notes,
     const ThemeColorScheme& theme) {
     const ThemeModuleColors modules = ResolveThemeModuleColors(theme);
-    TextAt(notes.showHistory ? u8"更新历史" : u8"检查更新",
-           kContentLeft, 22.0f, modules.topBar.text);
-    if (!notes.showHistory && ButtonAt(
-            "history", u8"更新历史", 594.0f, 20.0f, 108.0f, 24.0f,
+    constexpr float headerY = 20.0f;
+    constexpr float actionRight = 702.0f;
+    const bool showHistory = notes.showHistory;
+    const char* historyTitle = L(Update_InlineHistory);
+    const char* title = showHistory ? historyTitle : u8"检查更新";
+    const char* action = showHistory ? L(Update_InlineBackToCheck) : historyTitle;
+    const auto actionSize = MeasureNoticeButton(action, ImVec2(showHistory ? 138.0f : 108.0f, 24.0f));
+    const float actionX = actionRight - actionSize.x;
+    const float titleWidth = std::max(1.0f, actionX - kContentLeft - ImGui::GetStyle().ItemSpacing.x);
+    const float titleHeight = ImGui::CalcTextSize(title, nullptr, false, titleWidth).y;
+    const float headerHeight = std::max(actionSize.y, titleHeight);
+    TextWrappedAt(title, kContentLeft, headerY + (headerHeight - titleHeight) * 0.5f,
+                  titleWidth, modules.topBar.text);
+    if (ButtonAt(showHistory ? "back-to-update" : "history", action, actionX,
+            headerY + (headerHeight - actionSize.y) * 0.5f, actionSize.x, actionSize.y,
             false, true, theme)) {
-        notes.showHistory = true;
+        notes.showHistory = !showHistory;
         notes.summaryScrollKey.clear();
     }
-    if (notes.showHistory && ButtonAt(
-            "back-to-update", L(Update_InlineBackToCheck), 564.0f, 20.0f, 138.0f, 24.0f,
-            false, true, theme)) {
-        notes.showHistory = false;
-        notes.summaryScrollKey.clear();
-    }
-    // Center the 20px hit area on the adjacent 24px header action.
-    ImGui::SetCursorPos(ImVec2(714.0f, 22.0f));
+    ImGui::SetCursorPos(ImVec2(714.0f, headerY + (headerHeight - 20.0f) * 0.5f));
     ImGui::PushID("close");
     // About uses a 1.55x window font. Match its visible X without scaling
     // the rest of this update window or changing the existing close action.
@@ -197,7 +209,7 @@ void RenderHeader(
     const bool closeClicked = aura::ui::IconButton(ICON_LC_X, L(Close),
                                                     aura::ui::ButtonSize::Sm);
     ImGui::PopFont();
-#if AURA_BUILD_DIAGNOSTICS
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
     const auto closeMin = ImGui::GetItemRectMin();
     const auto closeMax = ImGui::GetItemRectMax();
     g_noticeQa.controls["close"] = {closeMin.x, closeMin.y, closeMax.x, closeMax.y};
@@ -206,6 +218,7 @@ void RenderHeader(
     if (closeClicked) {
         FinalizeHarkenSearchUpdateNoticeClose(open, notes);
     }
+    return headerY + headerHeight;
 }
 
 void RenderStatusRow(
@@ -313,7 +326,8 @@ std::string FormatContributors(const ReleaseNotesEntry* release) {
 }
 
 // Shared single-column content for target preview and history.
-void RenderReleaseContents(const ReleaseNotesEntry& release, const ThemeColorScheme& theme) {
+void RenderReleaseContents(const ReleaseNotesEntry& release, const ReleaseNotesUiState& notes,
+    const ThemeColorScheme& theme) {
     const ThemeModuleColors modules = ResolveThemeModuleColors(theme);
     const bool useEnglish = g_currentLanguage == AppLanguage::English;
     const std::string metadata = DisplayVersion(release.version) + "   " +
@@ -322,7 +336,7 @@ void RenderReleaseContents(const ReleaseNotesEntry& release, const ThemeColorSch
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0.0f);
     ImGui::PushStyleColor(ImGuiCol_Text, modules.results.text);
-    const auto headlineText = HarkenSearchReleaseNoteText(release.headline, release.headlineEn, useEnglish);
+    const auto headlineText = HarkenSearchReleaseHistoryHeadline(notes, release, useEnglish);
     if (!headlineText.empty()) {
         const auto headline = SanitizeHarkenSearchUpdateDisplayText(headlineText);
         ImGui::TextUnformatted(headline.c_str());
@@ -386,7 +400,7 @@ void RenderUpdateLog(float y, float bottom, const char* sectionTitle,
         false, ImGuiWindowFlags_NoSavedSettings);
     if (changed) ImGui::SetScrollY(0.0f);
     if (release) {
-        RenderReleaseContents(*release, theme);
+        RenderReleaseContents(*release, notes, theme);
     } else {
         const bool failed = candidate ? notes.candidateNotesFailed : notes.loadFailed;
         const char* message = failed ? L(Update_InlineReadFailed)
@@ -395,7 +409,7 @@ void RenderUpdateLog(float y, float bottom, const char* sectionTitle,
         ImGui::TextWrapped("%s", message);
         ImGui::PopStyleColor();
     }
-#if AURA_BUILD_DIAGNOSTICS
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
     g_noticeQa.version = release ? release->version : std::string{};
     g_noticeQa.itemCount = release ? release->items.size() : 0;
     RecordBodyForQa();
@@ -442,13 +456,17 @@ void RenderDownloadProgress(
     ImGui::PopStyleVar();
 }
 
-void RenderHistory(ReleaseNotesUiState& notes, bool& open, float panelHeight,
+void RenderHistory(ReleaseNotesUiState& notes, bool& open, float panelHeight, float headerBottom,
     std::string_view installedVersion, const ThemeColorScheme& theme) {
     const ThemeModuleColors modules = ResolveThemeModuleColors(theme);
     const auto history = BuildHarkenSearchReleaseNotesHistory(notes, installedVersion);
-    ImGui::SetCursorPos(ImVec2(kContentLeft, 66.0f));
+    const char* dismiss = L(Update_InlineHistoryDismiss);
+    const auto dismissSize = MeasureNoticeButton(dismiss, ImVec2(108.0f, kActionButtonHeight));
+    const float dismissTop = panelHeight - kContentLeft - dismissSize.y;
+    const float bodyTop = headerBottom + 22.0f;
+    ImGui::SetCursorPos(ImVec2(kContentLeft, bodyTop));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, modules.overlay.background);
-    ImGui::BeginChild("##UpdateHistoryContents", ImVec2(kContentWidth, panelHeight - 134.0f),
+    ImGui::BeginChild("##UpdateHistoryContents", ImVec2(kContentWidth, std::max(1.0f, dismissTop - 14.0f - bodyTop)),
         false, ImGuiWindowFlags_NoSavedSettings);
     if (history.empty()) {
         ImGui::TextColored(modules.results.secondaryText, "%s", notes.loadFailed
@@ -456,22 +474,22 @@ void RenderHistory(ReleaseNotesUiState& notes, bool& open, float panelHeight,
     } else {
         for (const auto* release : history) {
             ImGui::PushID(release->version.c_str());
-            RenderReleaseContents(*release, theme);
+            RenderReleaseContents(*release, notes, theme);
             ImGui::Dummy(ImVec2(0.0f, 12.0f));
             ImGui::Separator();
             ImGui::Dummy(ImVec2(0.0f, 20.0f));
             ImGui::PopID();
         }
     }
-#if AURA_BUILD_DIAGNOSTICS
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
     g_noticeQa.version = history.empty() ? std::string{} : history.front()->version;
     g_noticeQa.itemCount = history.size();
     RecordBodyForQa();
 #endif
     ImGui::EndChild();
     ImGui::PopStyleColor();
-    if (ButtonAt("history-dismiss", u8"知道了", 326.0f, panelHeight - 54.0f,
-                 108.0f, 36.0f, false, true, theme))
+    if (ButtonAt("history-dismiss", dismiss, (kPanelWidth - dismissSize.x) * 0.5f, dismissTop,
+                 dismissSize.x, dismissSize.y, false, true, theme))
         FinalizeHarkenSearchUpdateNoticeClose(open, notes);
 }
 
@@ -619,7 +637,7 @@ void RenderActionBar(
 
 }  // namespace
 
-#if AURA_BUILD_DIAGNOSTICS
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
 HarkenSearchUpdateNoticeQaSnapshot GetHarkenSearchUpdateNoticeQaSnapshot() { return g_noticeQa; }
 #endif
 
@@ -633,7 +651,7 @@ void RenderHarkenSearchUpdateNoticeUi(
         ResetNoticeScrollState(notes);
         return;
     }
-#if AURA_BUILD_DIAGNOSTICS
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
     g_noticeQa = {};
     g_noticeQa.visible = true;
     g_noticeQa.history = notes.showHistory;
@@ -673,9 +691,9 @@ void RenderHarkenSearchUpdateNoticeUi(
                                        ImGuiWindowFlags_NoScrollbar |
                                        ImGuiWindowFlags_NoScrollWithMouse;
     if (ImGui::Begin(presentation.windowId, &open, flags)) {
-        RenderHeader(open, notes, theme);
+        const float headerBottom = RenderHeader(open, notes, theme);
         if (state == HarkenSearchUpdateNoticeVisibleState::History) {
-            RenderHistory(notes, open, panelHeight,
+            RenderHistory(notes, open, panelHeight, headerBottom,
                 updateState.currentVersion.empty() ? SOUNDMANAGER_VERSION_STRING : updateState.currentVersion, theme);
         } else {
             RenderStatusRow(state, updateState, theme);

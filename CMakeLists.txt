@@ -1285,12 +1285,17 @@ endif()
 if(WIN32)
     add_executable(HarkenSearchUpdateNoticeNativeQa WIN32 EXCLUDE_FROM_ALL
         tests/test_update_notice_presentation.cpp
+        src/Localization.cpp
+        src/HarkenSearchWidgets.cpp
+        src/HarkenSearchWidgetsFocus.cpp
         src/update/HarkenSearchUpdateNoticeUi.cpp
         src/update/HarkenSearchUpdateNoticeModel.cpp
         src/release_notes/ReleaseNotes.cpp
         src/update/HarkenSearchUpdateFailureExplanation.cpp
         src/Theme.cpp
         src/DiagnosticsLoggerStub.cpp
+        src/platform/animation_preferences_win32.cpp
+        src/platform/search_text_gb2312_win32.cpp
         src/platform/filesystem_std.cpp
         src/platform/system_win32.cpp
         src/platform/harken_user_data_layout.cpp
@@ -1308,8 +1313,12 @@ if(WIN32)
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${IMGUI_DIR} ${IMGUI_DIR}/backends)
     target_compile_definitions(HarkenSearchUpdateNoticeNativeQa PRIVATE
         ARIS_UPDATE_NOTICE_NATIVE_QA=1 AURA_BUILD_DIAGNOSTICS=0)
+    target_include_directories(HarkenSearchUpdateNoticeNativeQa PRIVATE thirdparty)
+    add_dependencies(HarkenSearchUpdateNoticeNativeQa ArisLocalizationGenerated)
     target_compile_options(HarkenSearchUpdateNoticeNativeQa PRIVATE /utf-8)
     target_link_libraries(HarkenSearchUpdateNoticeNativeQa PRIVATE opengl32 gdi32 user32)
+    add_test(NAME UpdateNoticeHistoryTextLayout
+        COMMAND HarkenSearchUpdateNoticeNativeQa --check-history-layout)
 endif()
 
 # GPL boundary (see AURO_ENABLE_AUBIO_BPM above): swap BPM impl for the no-op

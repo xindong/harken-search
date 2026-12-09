@@ -15306,11 +15306,25 @@
       "ja": "設定が無効なため Magic EQ をバイパスしました。帯域を設定し直してください。"
     },
     {
+      "id": "Update_InlineHistory",
+      "type": "ui",
+      "zh": "更新历史",
+      "en": "Update history",
+      "ja": "更新履歴"
+    },
+    {
       "id": "Update_InlineBackToCheck",
       "type": "ui",
       "zh": "返回检查更新",
       "en": "Back to updates",
       "ja": "更新画面に戻る"
+    },
+    {
+      "id": "Update_InlineHistoryDismiss",
+      "type": "ui",
+      "zh": "知道了",
+      "en": "Got it",
+      "ja": "了解"
     },
     {
       "id": "Update_InlineReadFailed",

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import re
 
@@ -30,9 +31,13 @@ def test_truthful_copy_and_actions_are_present() -> None:
     source = _source()
     for copy in (
         "正在检查更新", "当前已是最新版本", "有新版本可用", "正在下载更新",
-        "正在准备更新", "独立更新窗口", "立即更新", "重试", "知道了",
+        "正在准备更新", "独立更新窗口", "立即更新", "重试",
     ):
         assert copy in source
+    ledger = json.loads((ROOT / "locale/harken.ui.strings.json").read_text(encoding="utf-8"))
+    dismiss = next(entry for entry in ledger["entries"] if entry["id"] == "Update_InlineHistoryDismiss")
+    assert "L(Update_InlineHistoryDismiss)" in source
+    assert (dismiss["zh"], dismiss["en"], dismiss["ja"]) == ("知道了", "Got it", "了解")
     assert "已更新到" not in source
     assert "50%" not in source
     # The main process cannot truthfully claim replacement while still alive.
@@ -49,7 +54,7 @@ def test_history_shares_full_content_and_returns_to_update() -> None:
         assert f"HarkenSearchUpdateHistoryState::{state}" in header
     assert "ClassifyHarkenSearchUpdateHistory" in header
     assert "BuildHarkenSearchReleaseNotesHistory" in source
-    assert "RenderReleaseContents(*release, theme)" in source
+    assert "RenderReleaseContents(*release, notes, theme)" in source
     assert '"##UpdateHistoryContents"' in source
     assert "expandedReleaseVersion" in source
     assert "!rendersUpdateSummary && state != HarkenSearchUpdateNoticeVisibleState::History" in source
