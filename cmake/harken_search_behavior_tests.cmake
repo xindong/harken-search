@@ -5916,6 +5916,8 @@ add_test(NAME TestDatabaseFeatures COMMAND TestDatabaseFeatures)
 set_tests_properties(TestDatabaseFeatures PROPERTIES
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 aura_set_test_labels(TestDatabaseFeatures db)
+add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy-mp3-search-migration)
+aura_set_test_labels(TestLegacyMp3SearchMigration db)
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
 add_test(NAME TestLegacyDescriptionDisplay COMMAND TestDatabaseFeatures)
