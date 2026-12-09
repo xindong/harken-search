@@ -129,9 +129,13 @@ int main() {
     CHECK(BrowserEntryMatchesQuery("kick_01.wav", "", SplitBrowserQuery("kick  01")), "double space between terms");
 
     const std::string mainCpp = readTextFile("src/main.cpp");
+    const std::string appStateHeader = readTextFile("src/AppState.h");
     const std::string browserPolicy = readTextFile("src/BrowserSystemFolderSearchPolicy.cpp");
     const std::string browserRuntime = readTextFile("src/BrowserSystemFolderSearchRuntime.cpp");
     CHECK(!mainCpp.empty(), "source contract can read main.cpp");
+    CHECK(appStateHeader.find("bool autoplayFolderOnClick = false;") != std::string::npos &&
+          appStateHeader.find("aura::folder_autoplay::WaitSlot folderAutoplayPending;") != std::string::npos,
+          "click-folder autoplay defaults to off and both views share one wait slot");
     CHECK(!browserPolicy.empty(), "source contract can read browser system folder search policy");
     CHECK(!browserRuntime.empty(), "source contract can read browser system folder search runtime");
     if (!mainCpp.empty() && !browserPolicy.empty() && !browserRuntime.empty()) {
@@ -247,9 +251,22 @@ int main() {
         CHECK(mainCpp.find("fileNode.isFile = true") == std::string::npos &&
               mainCpp.find("BeginBrowserPathAudition(state, selectedFile, state.settings.autoplayOnSelect)") == std::string::npos,
               "browser system folder tree clicks never audition a selected path inline; the center file list owns inline audition");
-        CHECK(mainCpp.find("state.browserPendingFolderAutoplay = true;") != std::string::npos &&
-              mainCpp.find("static void MaybeAutoplayFirstBrowserAudio(AppState& state)") != std::string::npos,
-              "browser folder clicks defer first-audio audition to a shared scan-completion helper");
+        CHECK(mainCpp.find("RequestBrowserFolderClickAutoplay(state);") != std::string::npos &&
+              mainCpp.find("static void MaybeAutoplayFirstBrowserAudio(AppState& state,") != std::string::npos,
+              "browser folder clicks defer first-audio audition to the shared folder-autoplay wait slot");
+        CHECK(mainCpp.find("state.folderAutoplayPending.Accept(aura::folder_autoplay::View::Browser,") != std::string::npos &&
+              mainCpp.find("const auto& filteredRows = *filteredRowsPtr;") != std::string::npos &&
+              mainCpp.find("state.browserPendingFolderAutoplay") == std::string::npos,
+              "browser folder-click audition waits on the sorted+filtered display list and a folder path+generation, not a bare bool");
+        CHECK(mainCpp.find("state.folderAutoplayPending.Request(") != std::string::npos &&
+              mainCpp.find("aura::folder_autoplay::View::Database,") != std::string::npos &&
+              mainCpp.find("const uint64_t requestId = state.pendingSearchRequestId != previousRequestId") != std::string::npos,
+              "database folder-tree clicks arm the shared wait slot with the folder path and that refresh's request generation");
+        CHECK(mainCpp.find("waitView = aura::folder_autoplay::View::Database;") != std::string::npos &&
+              mainCpp.find("waitView = aura::folder_autoplay::View::Playlist;") != std::string::npos &&
+              mainCpp.find("PlayFirstAudioOfFilteredFolder(state);") != std::string::npos &&
+              mainCpp.find("FirstAudioRowPosition(") != std::string::npos,
+              "database and playlist folder-click auditions play only after the clicked folder's own filter results land, first audio row from searchResults");
         CHECK(mainCpp.find("aura::browser::BuildSystemFolderSearchTree(") != std::string::npos &&
               browserPolicy.find("BuildSystemFolderPathChain(hit.path)") != std::string::npos,
               "browser folder search renders folder hits as ancestor chains inside the system tree");
@@ -767,7 +784,6 @@ int main() {
               "Database exposes an exact-folder query for Browser metadata preload");
     }
 
-    const std::string appStateHeader = readTextFile("src/AppState.h");
     CHECK(!appStateHeader.empty(), "source contract can read AppState.h");
     if (!appStateHeader.empty()) {
         CHECK(appStateHeader.find("std::unordered_map<std::string, AudioRecord> browserMetaCache") != std::string::npos &&

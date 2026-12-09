@@ -10,6 +10,7 @@
 #endif
 #include "DockTabGroups.h"
 #include "DawSendFeedback.h"
+#include "FolderAutoplayWait.h"
 // SoundManager - 应用状态模块
 // AppState.h - 应用状态、设置、标签页结构
 // 注意：这是权威定义，main.cpp 中不再重复定义这些类型
@@ -3076,7 +3077,10 @@ struct AppState {
     std::string browserLocateAnchorPath;               // file to highlight after DB->browser jump
     std::string browserLocateSourceLabel;              // e.g. "from database result: Kick_01.wav"
     double browserLocateSourceUntilMs = 0.0;           // auto-dismiss timestamp for source label
-    bool browserPendingFolderAutoplay = false;         // REQ-20261209: folder click → audition first audio once the dir scan lands
+    // REQ-20261209: folder click → audition the folder's first audio once the
+    // clicked view really lands (database filter results / browser dir scan).
+    // One slot for both views: newest click wins, stale generations are dropped.
+    aura::folder_autoplay::WaitSlot folderAutoplayPending;
 
     // Browser DB metadata cache — populated when current directory changes.
     // Reuse the complete database record so Browser follows new metadata fields

@@ -849,6 +849,25 @@ endif()
 add_test(NAME TestBrowserSearch COMMAND TestBrowserSearch)
 aura_set_test_labels(TestBrowserSearch core)
 
+# REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST: shared folder-click audition wait.
+add_executable(TestFolderAutoplay EXCLUDE_FROM_ALL
+    tests/test_folder_autoplay.cpp
+    src/FolderAutoplayWait.cpp
+)
+target_include_directories(TestFolderAutoplay PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+if(MSVC)
+    target_compile_options(TestFolderAutoplay PRIVATE /W3 /utf-8)
+    set_target_properties(TestFolderAutoplay PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestFolderAutoplay COMMAND TestFolderAutoplay)
+aura_set_test_labels(TestFolderAutoplay core)
+
 add_executable(TestFuzzySearchPrd EXCLUDE_FROM_ALL
     tests/test_fuzzy_search_prd.cpp
     tests/test_database_link_stubs.cpp
