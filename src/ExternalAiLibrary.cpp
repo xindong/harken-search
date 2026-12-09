@@ -1,4 +1,6 @@
 #include "ExternalAiLibrary.h"
+#include "ExternalAiAuthorization.h"
+#include "ExternalAiMetadataRevision.h"
 #include "HarkenMeta.h"
 #include "SearchTextIndex.h"
 #include "SimilarityAnalysisStore.h"
@@ -41,6 +43,13 @@ constexpr std::size_t MaxPathComponents = 128;
 struct LibraryScope {
     fs::path root;
     bool foldRootCase = false;
+};
+
+struct ReadPathScope {
+    std::optional<LibraryScope> primary;
+    std::vector<LibraryScope> authorizedRoots;
+    const ExternalAiAuthorization* authorization = nullptr;
+    std::string libraryId;
 };
 
 Json Payload(const char* status, Json rows = Json::array()) {
@@ -560,13 +569,36 @@ std::optional<std::string> CatalogRelativePath(const LibraryScope& scope, std::s
     return relative.generic_u8string();
 }
 
+std::optional<std::string> ScopedRelativePath(const ReadPathScope& scope, std::string_view value) {
+    if (!scope.authorization) {
+        return scope.primary ? CatalogRelativePath(*scope.primary, value) : std::nullopt;
+    }
+    for (const auto& root : scope.authorizedRoots) {
+        auto relative = CatalogRelativePath(root, value);
+        if (!relative) {
+            continue;
+        }
+        if (scope.authorization->Authorize(ExternalAiCapability::SearchAudio, scope.libraryId,
+                std::string(value)) == ExternalAiAccess::Denied) {
+            return std::nullopt;
+        }
+        if (scope.primary && scope.primary->root != root.root) {
+            if (auto primaryRelative = CatalogRelativePath(*scope.primary, value)) {
+                return primaryRelative;
+            }
+        }
+        return relative;
+    }
+    return std::nullopt;
+}
+
 void ScopedPath(sqlite3_context* context, int, sqlite3_value** args) noexcept {
     try {
-        const auto& scope = *static_cast<const LibraryScope*>(sqlite3_user_data(context));
+        const auto& scope = *static_cast<const ReadPathScope*>(sqlite3_user_data(context));
         const auto* value = sqlite3_value_text(args[0]);
         const int size = sqlite3_value_bytes(args[0]);
         if (value && size > 0) {
-            const auto relative = CatalogRelativePath(scope,
+            const auto relative = ScopedRelativePath(scope,
                 {reinterpret_cast<const char*>(value), static_cast<std::size_t>(size)});
             if (relative) {
                 sqlite3_result_text(context, relative->c_str(), static_cast<int>(relative->size()), SQLITE_TRANSIENT);
@@ -703,12 +735,27 @@ void LiteralContains(sqlite3_context* context, int, sqlite3_value** args) noexce
 
 class ReadSession final {
 public:
-    bool Open(CatalogLocation& catalog, const fs::path& authorizedRoot) {
+    bool Open(CatalogLocation& catalog, const fs::path& authorizedRoot,
+        const ExternalAiAuthorization* authorization = nullptr, std::string_view libraryId = {}) {
         const auto root = LocalAbsolutePath(authorizedRoot.u8string(), true);
-        if (!root || !vfs_.Register(catalog)) {
+        if ((!root && !authorization) || !vfs_.Register(catalog)) {
             return false;
         }
-        scope_ = {*root, CanFoldRootCase(*root)};
+        if (root) {
+            scope_.primary = LibraryScope{*root, CanFoldRootCase(*root)};
+        }
+        if (authorization) {
+            scope_.authorization = authorization;
+            scope_.libraryId = libraryId;
+            for (const auto& entry : authorization->roots()) {
+                if (!entry.enabled) {
+                    continue;
+                }
+                if (const auto path = LocalAbsolutePath(entry.path, true)) {
+                    scope_.authorizedRoots.push_back({*path, CanFoldRootCase(*path)});
+                }
+            }
+        }
         sqlite3* raw = nullptr;
         const auto result = sqlite3_open_v2(catalog.uri.c_str(), &raw,
             SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_PRIVATECACHE | SQLITE_OPEN_NOFOLLOW, vfs_.zName);
@@ -741,7 +788,7 @@ public:
     bool Expired() const { return Clock::now() >= deadline_; }
 
 private:
-    LibraryScope scope_;
+    ReadPathScope scope_;
     ReadOnlyVfs vfs_;
 #ifdef _WIN32
     LiteralTokenizer literalTokenizer_;
@@ -914,10 +961,11 @@ bool ExternalAiLibrary::Open(const std::string& databasePath, const std::string&
     }
 }
 
-Json ExternalAiLibrary::SearchAudio(const std::string& query, int limit, int offset) {
+Json ExternalAiLibrary::SearchAudio(const std::string& query, int limit, int offset,
+    const ExternalAiAuthorization* authorization, std::string_view libraryId) {
     ReadSession session;
     if (!implementation_ || !ValidQuery(query, limit, offset) ||
-        !session.Open(implementation_->catalog, implementation_->root)) {
+        !session.Open(implementation_->catalog, implementation_->root, authorization, libraryId)) {
         return Payload("query_failed");
     }
     auto* database = session.Database();
@@ -1246,6 +1294,12 @@ bool ExternalAiLibrary::ApplyMetadata(std::int64_t fileId, const Json& fields, s
         error = "metadata schema unavailable";
         return false;
     }
+    const auto hasDesigner = *hasSearchData ? HasColumn(raw, "designer") : std::optional<bool>(false);
+    const auto hasSubcategory = *hasSearchData ? HasColumn(raw, "subcategory") : std::optional<bool>(false);
+    if (!hasDesigner || !hasSubcategory) {
+        error = "metadata schema unavailable";
+        return false;
+    }
     // A library the desktop app has not upgraded yet has no harken_meta column;
     // everything that does not touch Harken must keep working there.
     const bool hasHarkenColumn = HasColumn(raw, "harken_meta").value_or(false);
@@ -1291,13 +1345,29 @@ bool ExternalAiLibrary::ApplyMetadata(std::int64_t fileId, const Json& fields, s
     std::string searchSource = fileName + " " + title + " " + description + " " + category + " " + keywords;
     const std::string harkenSearch = HarkenMeta::SearchText(newHarken);
     if (!harkenSearch.empty()) searchSource += " " + harkenSearch;
-    const std::string searchData = HarkenSearch::Search::BuildSearchDataForFts(searchSource);
     char* beginError = nullptr;
     if (sqlite3_exec(raw, "BEGIN IMMEDIATE", nullptr, nullptr, &beginError) != SQLITE_OK) {
         sqlite3_free(beginError);
         error = "database is busy";
         return false;
     }
+    if (*hasDesigner || *hasSubcategory) {
+        const std::string preservedSql = std::string("SELECT ") +
+            (*hasDesigner ? "designer" : "NULL") + "," +
+            (*hasSubcategory ? "subcategory" : "NULL") + " FROM main.audio_files WHERE id=?1";
+        auto preserved = Prepare(raw, preservedSql);
+        if (!preserved || sqlite3_bind_int64(preserved.get(), 1, fileId) != SQLITE_OK ||
+            sqlite3_step(preserved.get()) != SQLITE_ROW) {
+            sqlite3_exec(raw, "ROLLBACK", nullptr, nullptr, nullptr);
+            error = "metadata target not found";
+            return false;
+        }
+        searchSource += ' ';
+        searchSource += SqlText(preserved.get(), 0);
+        searchSource += ' ';
+        searchSource += SqlText(preserved.get(), 1);
+    }
+    const std::string searchData = HarkenSearch::Search::BuildSearchDataForFts(searchSource);
     const std::string standardColumns = "title=?1,description=?2,category=?3,keywords=?4";
     std::string sql;
     int idParameter = 0;
@@ -1330,7 +1400,16 @@ bool ExternalAiLibrary::ApplyMetadata(std::int64_t fileId, const Json& fields, s
         error = "metadata write failed";
         return false;
     }
-    if (sqlite3_exec(raw, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK) {
+    const auto hasAppMeta = HasTable(raw, "app_meta");
+    bool revisionReady = hasAppMeta.has_value();
+    if (hasAppMeta.value_or(false)) {
+        auto revision = Prepare(raw,
+            "INSERT INTO main.app_meta(key, value) VALUES(?1, '1') "
+            "ON CONFLICT(key) DO UPDATE SET value=CAST(app_meta.value AS INTEGER)+1");
+        revisionReady = revision && BindText(revision.get(), 1, kExternalAiMetadataRevisionKey) &&
+            sqlite3_step(revision.get()) == SQLITE_DONE;
+    }
+    if (!revisionReady || sqlite3_exec(raw, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK) {
         sqlite3_exec(raw, "ROLLBACK", nullptr, nullptr, nullptr);
         error = "metadata write failed";
         return false;

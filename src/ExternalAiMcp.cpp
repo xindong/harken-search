@@ -333,6 +333,13 @@ Json ProjectResultFields(Json payload, const std::vector<std::string>& fields)
     return payload;
 }
 
+void WithholdName(Json& row)
+{
+    if (row.contains("name")) row["name"] = "";
+    if (row.contains("relative_path")) row["relative_path"] = "";
+    row["name_withheld"] = true;
+}
+
 // A row whose file name is not authorized must not leak the name or the path:
 // the capability switch has to mean what the settings page says.
 Json WithholdUnauthorizedNames(Json payload, const HarkenSearch::ExternalAiAuthorization& authorization,
@@ -355,9 +362,7 @@ Json WithholdUnauthorizedNames(Json payload, const HarkenSearch::ExternalAiAutho
         if (allowed) {
             continue;
         }
-        if (row.contains("name")) row["name"] = "";
-        if (row.contains("relative_path")) row["relative_path"] = "";
-        row["name_withheld"] = true;
+        WithholdName(row);
     }
     return payload;
 }
@@ -674,6 +679,7 @@ private:
         int offset = 0;
         Json pending = Json::array();
         bool backendMore = false;
+        std::vector<HarkenSearch::ExternalAiRoot> searchRoots;
     };
 
     struct PendingPlaylistSelection {
@@ -702,10 +708,45 @@ private:
         return token;
     }
 
+    Json QueryAudioPage(const Json& id, const std::string& key, int limit,
+        const std::vector<std::string>& fields, const HarkenSearch::ExternalAiAuthorization& authorization,
+        CursorState state)
+    {
+        if (state.offset < 0 || state.offset > MaxCursorOffset) {
+            return ToolResult(id, {{"status", "query_failed"}, {"results", Json::array()}});
+        }
+        const int fetchLimit = (std::min)(MaxLimit, limit + 1);
+        auto payload = library_.SearchAudio(key, fetchLimit, state.offset, &authorization, config_.libraryId);
+        if (payload["status"] != "ok") {
+            return ToolResult(id, std::move(payload));
+        }
+        auto& rows = payload["results"];
+        const bool more = rows.size() == static_cast<std::size_t>(fetchLimit);
+        if (rows.size() > static_cast<std::size_t>(limit)) {
+            rows.erase(rows.begin() + limit, rows.end());
+        }
+        state.offset += static_cast<int>(rows.size());
+        state.fields = fields;
+        if (more) {
+            payload["next_cursor"] = CreateCursor(std::move(state));
+        }
+        payload = ProjectResultFields(std::move(payload), fields);
+        if (authorization.AccessFor(HarkenSearch::ExternalAiCapability::ReadFileName)
+                == HarkenSearch::ExternalAiAccess::Denied) {
+            for (auto& row : payload["results"]) {
+                WithholdName(row);
+            }
+        }
+        return ToolResult(id, std::move(payload));
+    }
+
     Json QueryTool(const Json& id, ToolKind kind, const std::string& key, int limit,
         const std::vector<std::string>& fields, const HarkenSearch::ExternalAiAuthorization& authorization,
         HarkenSearch::ExternalAiCapability capability, CursorState state)
     {
+        if (kind == ToolKind::SearchAudio) {
+            return QueryAudioPage(id, key, limit, fields, authorization, std::move(state));
+        }
         int offset = state.offset;
         Json pending = std::move(state.pending);
         bool backendMore = state.backendMore;
@@ -724,9 +765,7 @@ private:
                     return ToolResult(id, {{"status", "query_failed"}, {"results", Json::array()}});
                 }
                 const auto fetchLimit = (std::min)(MaxLimit, limit + 1);
-                if (kind == ToolKind::SearchAudio) {
-                    batch = library_.SearchAudio(key, fetchLimit, offset);
-                } else if (kind == ToolKind::FindFolders) {
+                if (kind == ToolKind::FindFolders) {
                     batch = library_.FindFolders(key, fetchLimit, offset);
                 } else {
                     batch = library_.FindSimilar(std::stoll(key), fetchLimit, offset);
@@ -1339,6 +1378,9 @@ private:
 
             std::vector<std::string> fields = *parsedFields;
             CursorState state{tool->kind, key, fields, 0, Json::array(), true};
+            if (tool->kind == ToolKind::SearchAudio) {
+                state.searchRoots = authorization.roots();
+            }
             if (arguments.contains("cursor")) {
                 if (!arguments["cursor"].is_string()
                     || arguments["cursor"].get_ref<const std::string&>().empty()
@@ -1349,6 +1391,7 @@ private:
                 const auto found = cursors_.find(cursor);
                 if (found == cursors_.end() || found->second.kind != state.kind
                     || found->second.key != state.key
+                    || found->second.searchRoots != state.searchRoots
                     || (arguments.contains("fields") && found->second.fields != fields)) {
                     return RpcError(id, -32602, "Invalid or expired cursor");
                 }

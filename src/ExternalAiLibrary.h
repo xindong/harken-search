@@ -5,8 +5,11 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace HarkenSearch {
+
+class ExternalAiAuthorization;
 
 class ExternalAiLibrary final {
 public:
@@ -16,7 +19,8 @@ public:
     ExternalAiLibrary& operator=(const ExternalAiLibrary&) = delete;
 
     bool Open(const std::string& databasePath, const std::string& libraryRoot, std::string& error);
-    nlohmann::json SearchAudio(const std::string& query, int limit, int offset = 0);
+    nlohmann::json SearchAudio(const std::string& query, int limit, int offset = 0,
+        const ExternalAiAuthorization* authorization = nullptr, std::string_view libraryId = {});
     nlohmann::json FindFolders(const std::string& query, int limit, int offset = 0);
     nlohmann::json FindSimilar(std::int64_t referenceId, int limit, int offset = 0);
     nlohmann::json GetMetadata(std::int64_t fileId);

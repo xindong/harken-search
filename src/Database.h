@@ -1319,6 +1319,7 @@ public:
     bool rebuildFolderIndex();
     /** 删除/移动文件后调用，使 facet 总数与文件夹树数量下次从数据库重算 */
     bool invalidateFacetQueryCache();
+    std::optional<std::string> externalAiMetadataRevision() const;
     void clearSearchCountMemoryCache() {
         std::lock_guard<std::mutex> lock(m_searchCountCacheMutex);
         m_countMemCache.clear();

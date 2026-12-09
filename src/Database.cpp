@@ -1,4 +1,5 @@
 #include "Database.h"
+#include "ExternalAiMetadataRevision.h"
 #include "HarkenMeta.h"
 
 #include <functional>
@@ -989,7 +990,7 @@ static std::string HarkenMetaSearchSql(const std::string& columnExpression) {
 }
 
 static constexpr const char* kOptionalMetadataSearchColumns[] = {
-    "composer", "track_year", "bpm", "musical_key", "mood"
+    "composer", "track_year", "bpm", "musical_key", "mood", "designer", "subcategory"
 };
 
 static std::string PreserveExistingMp3Metadata(const std::string& column, const std::string& otherFormat) {
@@ -3775,6 +3776,15 @@ bool Database::saveFacetQueryCache(const std::string& cacheKey,
     sqlite3_finalize(stmt);
     if (ok) pruneFacetQueryCache(kFacetQueryCacheMaxEntries);
     return ok;
+}
+
+std::optional<std::string> Database::externalAiMetadataRevision() const {
+    std::string revision;
+    if (!m_db || sqlite3_get_autocommit(m_db) == 0 ||
+        !TryReadAppMetaString(m_db, HarkenSearch::kExternalAiMetadataRevisionKey, revision)) {
+        return std::nullopt;
+    }
+    return revision;
 }
 
 bool Database::invalidateFacetQueryCache() {
@@ -6858,7 +6868,7 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
             // Pinyin/initial/compact aliases remain explainable only when they
             // can be regenerated from the visible search fields.  Do not use
             // the stored search_data blob here: it also contains searchable
-            // extended metadata (for example designer), which would let a row
+            // extended metadata, which would let a row
             // pass the candidate guard without a user-visible match source.
             bq.whereClause +=
                 " OR aura_search_data("
