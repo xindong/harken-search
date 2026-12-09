@@ -152,6 +152,32 @@ int main() {
         md::BuildRuleEditPreview(md::RuleEditColumn::Title, records, disabled);
     check(!disabledPreview.rows[0].changed, "disabled rule does not contribute");
 
+    const std::vector<md::RuleEditRecord> keywordRecords = {
+        record(10, "term.wav", "", "", "雨， 阵雨;  雨, 风"),
+        record(11, "exact.wav", "", "", "雨"),
+        record(12, "partial.wav", "", "", "阵雨"),
+    };
+    const std::vector<md::RuleEditRule> byTerm = {rule(md::RuleEditMode::ReplaceKeywordTerm, "雨", "雷")};
+    const std::vector<md::RuleEditRule> wholeField = {rule(md::RuleEditMode::ReplaceKeywordField, "雨", "雷")};
+    const auto termPreview = md::BuildRuleEditPreview(md::RuleEditColumn::Keywords, keywordRecords, byTerm);
+    check(termPreview.CanApply() && termPreview.changeCount == 2 &&
+              termPreview.rows[0].newValue == "雷， 阵雨;  雷, 风" &&
+              termPreview.rows[1].newValue == "雷" &&
+              termPreview.rows[2].newValue == "阵雨",
+          "keyword term replacement preserves longer keywords and formatting");
+    const auto fieldPreview = md::BuildRuleEditPreview(md::RuleEditColumn::Keywords, keywordRecords, wholeField);
+    check(fieldPreview.CanApply() && fieldPreview.changeCount == 1 &&
+              fieldPreview.rows[0].newValue == keywordRecords[0].keywords &&
+              fieldPreview.rows[1].newValue == "雷" &&
+              fieldPreview.rows[2].newValue == keywordRecords[2].keywords,
+          "whole-field replacement only changes an exactly matching keyword field");
+    check(termPreview.signature != fieldPreview.signature, "keyword match mode is part of the preview signature");
+    const auto fieldWithDelimiters = md::BuildRuleEditPreview(md::RuleEditColumn::Keywords, keywordRecords,
+        {rule(md::RuleEditMode::ReplaceKeywordField, "雨， 阵雨;  雨, 风", "暴雨, 风")});
+    check(fieldWithDelimiters.CanApply() && fieldWithDelimiters.changeCount == 1 &&
+              fieldWithDelimiters.rows[0].newValue == "暴雨, 风",
+          "whole-field matching accepts an exact list including its delimiters");
+
     const std::string signature = md::BuildRuleEditSignature(md::RuleEditColumn::Title, records, chain);
     check(signature == md::BuildRuleEditSignature(md::RuleEditColumn::Title, records, chain),
           "signature is stable for identical conditions");

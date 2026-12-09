@@ -306,11 +306,11 @@ static void TestCsvExport() {
     std::ifstream in(target, std::ios::binary);
     const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
-#ifdef _WIN32
-    Check(bytes.rfind("\xEF\xBB\xBF", 0) == 0, "Excel gets a UTF-8 BOM on Windows");
-    Check(bytes.find("Scanned,Folders,File") != std::string::npos, "the header follows the BOM");
+#if defined(_WIN32) || defined(__APPLE__)
+    Check(bytes == "\xEF\xBB\xBF" + csv, "the CSV includes a UTF-8 BOM and the complete report");
+#else
+    Check(bytes == csv, "the CSV contains the complete report");
 #endif
-    Check(bytes.find("Scanned,Folders,File") != std::string::npos, "the header is in the file");
     fs::remove(target);
 }
 

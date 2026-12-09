@@ -85,12 +85,22 @@ class MacosHostFinderDragContract(unittest.TestCase):
         self.assertIn("ImGuiCol_DragDropTarget", text)
         self.assertIn("NSEventTrackingRunLoopMode", text)
 
-    def test_leaving_or_releasing_does_not_leave_feedback_or_import(self):
+    def test_leaving_or_releasing_clears_feedback(self):
         text = MACOS_HOST.read_text(encoding="utf-8")
         for method in ("draggingExited", "draggingEnded", "performDragOperation"):
             with self.subTest(method=method):
                 self.assertRegex(text, method + r":[^\n]*\n\s+self\.finderDropHover = NO;")
-        self.assertRegex(text, r"performDragOperation:[^\n]*\n\s+self\.finderDropHover = NO;\n\s+return NO;")
+
+    def test_rejected_drops_show_the_reason_without_importing(self):
+        text = MACOS_HOST.read_text(encoding="utf-8")
+        release = text.split("- (BOOL)performDragOperation:", 1)[1].split("\n}", 1)[0]
+        self.assertIn("NSPasteboardURLReadingFileURLsOnlyKey", release)
+        self.assertLess(release.index("urls.count == 0"), release.index("isScanning.load()"))
+        self.assertLess(release.index("ScanUi_FinderDropBusy"), release.index("NSURLIsDirectoryKey"))
+        self.assertLess(release.index("FileBrowser::isAudioFile"), release.index("ScanUi_FinderDropUnsupported"))
+        self.assertIn("beginSheetModalForWindow:self", text)
+        self.assertNotIn("return YES;", release)
+        self.assertNotIn("database.", release)
 
 
 if __name__ == "__main__":

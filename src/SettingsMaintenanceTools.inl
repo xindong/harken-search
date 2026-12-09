@@ -13,7 +13,10 @@
                     // and the label slides to the bottom edge.
                     const float actionH = ImGui::GetFrameHeight();
                     const float availW = ImGui::GetContentRegionAvail().x;
-                    const float actionW = std::min(200.0f, std::max(120.0f, availW * 0.45f));
+                    const char* relinkLabel = L(Relink_OpenWindowBtn);
+                    const float relinkLabelW = ImGui::CalcTextSize(relinkLabel).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                    const float preferredActionW = std::min(200.0f, std::max(120.0f, availW * 0.45f));
+                    const float actionW = std::min(availW, std::max(preferredActionW, relinkLabelW));
                     // Progress + cancel share the reserved row: the bar keeps the
                     // width the cancel button leaves, and an idle run leaves the
                     // same row empty instead of collapsing the layout.
@@ -247,13 +250,18 @@
                     ImGui::EndDisabled();
                     {
                         const bool rebuilding = state.coverRebuildActive;
-                        float progress = state.coverRebuildTotal > 0
-                            ? (float)state.coverRebuildProgress / (float)state.coverRebuildTotal : 0.0f;
-                        char buf[128];
-                        snprintf(buf, sizeof(buf), L(Scan_ProgressCountFmt),
-                                 (long long)state.coverRebuildProgress, (long long)state.coverRebuildTotal,
+                        const auto scanned = state.coverRebuildProgress;
+                        const auto total = state.coverRebuildTotal;
+                        const double progress = total > 0
+                            ? std::clamp(static_cast<double>(scanned) / total, 0.0, 1.0) : 0.0;
+                        char counts[128];
+                        snprintf(counts, sizeof(counts), L(Scan_ProgressCountFmt),
+                                 static_cast<long long>(scanned), static_cast<long long>(total),
                                  state.coverRebuildFound);
-                        drawStatusRow(rebuilding, progress, buf, L(Set_CancelRebuild),
+                        char label[144];
+                        snprintf(label, sizeof(label), "%d%%  %s",
+                                 static_cast<int>(progress * 100.0), counts);
+                        drawStatusRow(rebuilding, progress, label, L(Set_CancelRebuild),
                                       state.coverRebuildCancel, "maint-cover-cancel");
                     }
                     ImGui::Dummy(ImVec2(0, 6));
@@ -519,6 +527,17 @@
                     if (s_miniPurged >= 0) {
                         ImGui::SameLine();
                         ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), L(Set_ClearedN), s_miniPurged);
+                    }
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    if (state.openRelinkMaintenanceSettings) {
+                        ImGui::SetScrollHereY(0.0f);
+                        state.openRelinkMaintenanceSettings = false;
+                    }
+                    ImGui::TextDisabled("%s", L(Relink_Title));
+                    if (aura::ui::ActionButton(relinkLabel, ImVec2(actionW, actionH))) {
+                        state.showRelinkDialog = true;
+                        state.panelRelink.visible = true;
                     }
                     }
 

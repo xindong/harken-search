@@ -9,6 +9,7 @@ public:
     virtual ~AuditionNativeTransportEffects() = default;
 
     virtual bool isPlaying() const = 0;
+    virtual bool hasPendingStopReset() const = 0;
     virtual bool isLoaded() const = 0;
     virtual bool isReversed() const = 0;
     virtual bool regionLoopEnabled() const = 0;

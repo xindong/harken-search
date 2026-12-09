@@ -153,6 +153,63 @@ void TestSilenceKeepsPlainColor(const fs::path& asciiRoot) {
     Check(NonZeroCodes(timeline) == 0, "silent frames keep the original waveform color");
 }
 
+void TestNoisyPunchIsVisible(const fs::path& asciiRoot) {
+    // A loud broadband noise burst (kick/snare-like punch) has no dominant frequency, so the
+    // tonal estimate alone would leave it uncolored. Onset detection must keep it visible.
+    // Use a sustained low-level broadband noise bed (not silence) plus four bursts so the
+    // test proves the energy floor tracks the bed and only the burst attacks get colored.
+    const fs::path path = asciiRoot / "noisy_punch.wav";
+    const uint32_t sampleRate = 48000;
+    const size_t total = 2 * sampleRate;  // two seconds
+    std::vector<int16_t> samples(total, 0);
+    std::mt19937 rng(20261209u);
+    std::uniform_real_distribution<float> noise(-1.0f, 1.0f);
+    for (size_t i = 0; i < total; ++i) samples[i] = static_cast<int16_t>(noise(rng) * 0.10f * 32767.0f);
+    const double burstAt[4] = {0.35, 0.75, 1.15, 1.55};
+    for (double t : burstAt) {
+        const size_t start = static_cast<size_t>(t * sampleRate);
+        const size_t dur = static_cast<size_t>(0.05 * sampleRate);
+        for (size_t j = 0; j < dur && start + j < total; ++j) {
+            samples[start + j] = static_cast<int16_t>(noise(rng) * 0.9f * 32767.0f);
+        }
+    }
+    WritePcmWav(path, sampleRate, 1, samples);
+
+    const Timeline timeline = Analyze(path);
+    Check(timeline.channels == 1, "noisy punch WAV keeps one lane");
+    Check(!timeline.codes.empty(), "noisy punch WAV reports analyzed columns");
+
+    const size_t columns = timeline.codes.size();
+    const auto positionOf = [&](size_t column) {
+        return columns > 1 ? static_cast<double>(column) / static_cast<double>(columns - 1) : 0.0;
+    };
+    const auto coloredNear = [&](double t) {
+        const double target = t / 2.0;  // normalized over the two-second file
+        for (size_t column = 0; column < columns; ++column) {
+            if (std::abs(positionOf(column) - target) <= 0.04 && timeline.codes[column] != 0) return true;
+        }
+        return false;
+    };
+    Check(coloredNear(0.35), "punch 1 is visible in the spectral color");
+    Check(coloredNear(0.75), "punch 2 is visible in the spectral color");
+    Check(coloredNear(1.15), "punch 3 is visible in the spectral color");
+    Check(coloredNear(1.55), "punch 4 is visible in the spectral color");
+
+    // The sustained noise bed between bursts must stay mostly uncolored: once the floor catches
+    // up to the bed energy, no onset fires. Count a pure-bed region (0.10–0.30, before punch 1).
+    size_t bedTotal = 0;
+    size_t bedColored = 0;
+    for (size_t column = 0; column < columns; ++column) {
+        const double position = positionOf(column);
+        if (position >= 0.05 && position <= 0.15) {
+            ++bedTotal;
+            if (timeline.codes[column] != 0) ++bedColored;
+        }
+    }
+    Check(bedTotal > 0, "noise-bed region has analysis columns");
+    Check(bedColored * 10 <= bedTotal, "sustained noise bed stays mostly uncolored");
+}
+
 void TestMissingFileYieldsNoTimeline(const fs::path& asciiRoot) {
     const Timeline timeline = Analyze(asciiRoot / "missing.ogg");
     Check(timeline.codes.empty(), "missing files produce no color timeline");
@@ -182,6 +239,7 @@ int main() {
     TestOggWithAsciiPathStillColored(asciiRoot);
     TestWavRegression(unicodeRoot, asciiRoot);
     TestSilenceKeepsPlainColor(asciiRoot);
+    TestNoisyPunchIsVisible(asciiRoot);
     TestMissingFileYieldsNoTimeline(asciiRoot);
 
     fs::remove_all(root, ec);
