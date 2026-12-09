@@ -9472,7 +9472,7 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
     }
 
     ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 180.0f), ImVec2(640.0f, 560.0f));
-    if (!ImGui::BeginPopup("##UcsSubcategoryPopup")) return;
+    if (!BeginTransientScrollbarPopup("##UcsSubcategoryPopup")) return;
     if (ImGui::Selectable(L(Filter_All), false)) {
         state.subcategoryPrefixFilterBuffer.clear();
         state.subcategoryFilterNormalized.clear();
