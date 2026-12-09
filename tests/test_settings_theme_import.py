@@ -71,6 +71,20 @@ class SettingsThemeImportTests(unittest.TestCase):
         self.assertLess(tick.index("importOverridePeriod == wanted"), tick.index("ShouldApply"))
         self.assertIn("importOverridePeriod.reset();", tick)
 
+    def test_schedule_dropdown_appends_imported_themes_after_the_five_builtins(self):
+        dialog = source("src/SettingsDialog.inl")
+        selector = dialog.split("auto themedSelector", 1)[1].split("auto transportSwitch", 1)[0]
+        self.assertIn("su::ImportedThemes()", selector)
+        self.assertIn("if(!imported.empty())", selector)
+        self.assertIn('"theme-imported-"', selector)
+        self.assertLess(selector.index('"theme-option-"'), selector.index("su::ImportedThemes()"))
+        state = source("src/SettingsDialogState.h")
+        self.assertIn("ThemeColors::filterImportColors", state)
+        self.assertIn("ThemeColors::importFromJSON", state)
+        self.assertIn("theme_library::ListThemes", state)
+        self.assertIn("dayImported", state)
+        self.assertIn("nightImported", state)
+
 
 if __name__ == "__main__":
     unittest.main()
