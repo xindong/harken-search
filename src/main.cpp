@@ -1280,10 +1280,18 @@ static constexpr bool ShortcutBindingsMatch(const KeyBinding& left, const KeyBin
 
 static std::optional<LStr> ReservedOpenShortcutLabel(const KeyBinding& binding) {
     if (ShortcutBindingsMatch(binding, kOpenFolderBinding)) return LStr::File_OpenFolder;
-#ifdef _WIN32
     if (ShortcutBindingsMatch(binding, kOpenDatabaseBinding)) return LStr::File_OpenDB;
-#endif
     return std::nullopt;
+}
+
+static std::string FixedOpenShortcutText(const KeyBinding& binding) {
+    std::string text = binding.toString();
+#ifdef __APPLE__
+    if (ReservedOpenShortcutLabel(binding)) {
+        text.replace(0, sizeof("Ctrl") - 1, "Cmd");
+    }
+#endif
+    return text;
 }
 
 struct FixedShortcutEntry {
@@ -1308,6 +1316,14 @@ static void OpenFolderInBrowser(AppState& state) {
     if (!folder.empty()) {
         state.fileBrowser.navigateTo(folder);
         state.viewMode = ViewMode::Browser;
+    }
+}
+
+static void OpenDatabaseInDefaultDirectory(AppState& state) {
+    const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
+        g_hwnd, GetDefaultDbDirWide());
+    if (!databasePath.empty()) {
+        SwitchDatabase(state, databasePath);
     }
 }
 
@@ -1778,14 +1794,18 @@ static void ProcessKeybindings(AppState& state) {
             if (isFixedShortcutPressed(kOpenFolderBinding)) {
                 OpenFolderInBrowser(state);
             }
-#ifdef _WIN32
             if (isFixedShortcutPressed(kOpenDatabaseBinding)) {
+#ifdef _WIN32
                 const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8(g_hwnd);
                 if (!databasePath.empty()) {
                     SwitchDatabase(state, databasePath);
                 }
-            }
+#else
+                if (!io.KeySuper) {
+                    OpenDatabaseInDefaultDirectory(state);
+                }
 #endif
+            }
             // Ctrl+Shift+T: Reopen closed Tab (moved from Ctrl+Z)
             if (!io.WantTextInput &&
                 io.KeyCtrl && io.KeyShift && !io.KeyAlt &&
@@ -38335,6 +38355,9 @@ void RenderUI(AppState& state) {
                         key == ImGuiKey_LeftShift || key == ImGuiKey_RightShift ||
                         key == ImGuiKey_LeftAlt || key == ImGuiKey_RightAlt ||
                         key == ImGuiKey_LeftSuper || key == ImGuiKey_RightSuper) continue;
+#ifdef __APPLE__
+                    if (key >= ImGuiKey_ReservedForModCtrl && key <= ImGuiKey_ReservedForModSuper) continue;
+#endif
 
                     if (ImGui::IsKeyPressed(key)) {
                         // Tab (no modifiers) advances to the next shortcut slot
@@ -38535,7 +38558,7 @@ void RenderUI(AppState& state) {
                 ImGui::TableSetColumnIndex(0);
                 ImGui::TextWrapped("%s", GetLocalizedString(shortcut.label));
                 ImGui::TableSetColumnIndex(1);
-                ImGui::TextUnformatted(shortcut.binding.toString().c_str());
+                ImGui::TextUnformatted(FixedOpenShortcutText(shortcut.binding).c_str());
                 ImGui::TableSetColumnIndex(2);
                 ImGui::TextDisabled("%s", L(Set_ShortcutFixedBadge));
                 ImGui::TableSetColumnIndex(3);
@@ -38814,7 +38837,7 @@ void RenderUI(AppState& state) {
         if (fileMenuOpen) {
             ThemeMenuPopupStyleScope menuChromeFile(GetUIFontRegular());
             { ChromeTextScope _readingMenuFile; // menu dropdowns share the chrome face.
-            if (ImGui::MenuItem(L(File_OpenFolder), kOpenFolderBinding.toString().c_str())) {
+            if (ImGui::MenuItem(L(File_OpenFolder), FixedOpenShortcutText(kOpenFolderBinding).c_str())) {
                 OpenFolderInBrowser(state);
             }
             if (ImGui::MenuItem(L(File_ScanFolderToDB), "Ctrl+Shift+S")) {
@@ -39185,16 +39208,10 @@ void RenderUI(AppState& state) {
             ImGui::Separator();
 
             ImGui::BeginDisabled(state.isScanning.load());
-#ifdef _WIN32
-            if (ImGui::MenuItem(L(File_OpenDB), kOpenDatabaseBinding.toString().c_str())) {
-                std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
-                    g_hwnd,
-                    GetDefaultDbDirWide());
-                if (!p.empty()) {
-                    // 新数据库 → 重启程序走 splash 加载
-                    SwitchDatabase(state, p);
-                }
+            if (ImGui::MenuItem(L(File_OpenDB), FixedOpenShortcutText(kOpenDatabaseBinding).c_str())) {
+                OpenDatabaseInDefaultDirectory(state);
             }
+#ifdef _WIN32
             if (ImGui::MenuItem(L(File_NewDB), kNewDatabaseBinding.toString().c_str())) {
                 state.showNewDbDialog = true;
             }
