@@ -1127,7 +1127,8 @@ class LocalizationPurityBaselineTests(unittest.TestCase):
         self.assertIsInstance(stored, set)
         # The nine QA-narrator strings remain frozen in stockKeys, but are no
         # longer present in the main-only product source or active baseline.
-        self.assertEqual(len(stored), 73)
+        # C-1 (TASK-20261127-35D3CA) removed four DBflow/FTS5 mixed entries.
+        self.assertEqual(len(stored), 69)
 
 
 if __name__ == "__main__":

@@ -517,6 +517,9 @@ target_include_directories(TestStage6PlaybackLoadSeekProbe PRIVATE
     ${IMGUI_DIR}
 )
 harken_link_database_behavior_test(TestStage6PlaybackLoadSeekProbe)
+if(APPLE)
+    target_sources(TestStage6PlaybackLoadSeekProbe PRIVATE tests/test_macos_audio_stop_reset.cpp)
+endif()
 target_compile_definitions(TestStage6PlaybackLoadSeekProbe PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
 )
@@ -911,6 +914,21 @@ aura_set_test_labels(TestScanRenameQa db)
 
 # F-034: Relink missing files integration tests
 
+add_executable(TestLibraryBackfillNotice EXCLUDE_FROM_ALL
+    tests/test_library_backfill_notice.cpp
+)
+target_include_directories(TestLibraryBackfillNotice PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(TestLibraryBackfillNotice PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestLibraryBackfillNotice PRIVATE /W3 /utf-8 /UNDEBUG)
+else()
+    target_compile_options(TestLibraryBackfillNotice PRIVATE -UNDEBUG)
+endif()
+add_test(NAME TestLibraryBackfillNotice COMMAND TestLibraryBackfillNotice)
+aura_set_test_labels(TestLibraryBackfillNotice core)
+
 add_executable(TestBackfillRecoveryWorker EXCLUDE_FROM_ALL
     tests/test_backfill_recovery_worker.cpp
     tests/test_database_link_stubs.cpp
@@ -962,6 +980,8 @@ if(MSVC)
 endif()
 add_test(NAME TestBackfillRecoveryWorker COMMAND TestBackfillRecoveryWorker)
 aura_set_test_labels(TestBackfillRecoveryWorker db)
+add_test(NAME TestAssetBackfillOverlay COMMAND TestBackfillRecoveryWorker --asset-progress)
+aura_set_test_labels(TestAssetBackfillOverlay db)
 
 # T1.3: head+tail+size XXH3 stream hash anti-collision ctest.
 # See docs/plans/2026-04-30-cover-folder-canonical-key-refactor.md (T1.3)
@@ -1154,6 +1174,88 @@ add_executable(TestWaveformSpectralColor EXCLUDE_FROM_ALL
 target_include_directories(TestWaveformSpectralColor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_test(NAME TestWaveformSpectralColor COMMAND TestWaveformSpectralColor)
 aura_set_test_labels(TestWaveformSpectralColor core)
+
+# Decodes real OGG material through the production analysis path so the unknown-length
+# (push-mode Vorbis, non-ANSI path) colour regression cannot return unnoticed.
+add_executable(TestWaveformSpectralOgg EXCLUDE_FROM_ALL
+    tests/test_waveform_spectral_ogg.cpp
+    src/WaveformSpectralAnalysis.cpp
+    src/DiagnosticsLogger.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    src/platform/media_foundation_audio_unsupported.cpp
+    tests/miniaudio_impl.cpp
+)
+target_include_directories(TestWaveformSpectralOgg PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(TestWaveformSpectralOgg PRIVATE cxx_std_17)
+if(WIN32)
+    target_sources(TestWaveformSpectralOgg PRIVATE
+        src/platform/text_encoding_win32.cpp
+        src/platform/emergency_file_writer_win32.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/filesystem_win32.cpp
+        src/platform/thread_id_win32.cpp
+    )
+else()
+    target_sources(TestWaveformSpectralOgg PRIVATE
+        src/platform/text_encoding_std.cpp
+        src/platform/emergency_file_writer_std.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/thread_id_std.cpp
+    )
+endif()
+target_compile_definitions(TestWaveformSpectralOgg PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+    target_compile_options(TestWaveformSpectralOgg PRIVATE /W3 /utf-8)
+    set_target_properties(TestWaveformSpectralOgg PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestWaveformSpectralOgg COMMAND TestWaveformSpectralOgg)
+aura_set_test_labels(TestWaveformSpectralOgg audio)
+
+# Evidence-only renderer: dumps the spectral color timeline for a WAV as light/dark PPM strips.
+# Not a test (no assertions); built on demand to show punch/transient coloring before and after.
+add_executable(RenderSpectralStrip EXCLUDE_FROM_ALL
+    tests/render_spectral_strip.cpp
+    src/WaveformSpectralAnalysis.cpp
+    src/DiagnosticsLogger.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    src/platform/media_foundation_audio_unsupported.cpp
+    tests/miniaudio_impl.cpp
+)
+target_include_directories(RenderSpectralStrip PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(RenderSpectralStrip PRIVATE cxx_std_17)
+if(WIN32)
+    target_sources(RenderSpectralStrip PRIVATE
+        src/platform/text_encoding_win32.cpp
+        src/platform/emergency_file_writer_win32.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/filesystem_win32.cpp
+        src/platform/thread_id_win32.cpp
+    )
+else()
+    target_sources(RenderSpectralStrip PRIVATE
+        src/platform/text_encoding_std.cpp
+        src/platform/emergency_file_writer_std.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/thread_id_std.cpp
+    )
+endif()
+target_compile_definitions(RenderSpectralStrip PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+    target_compile_options(RenderSpectralStrip PRIVATE /W3 /utf-8)
+    set_target_properties(RenderSpectralStrip PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
 
 add_executable(TestImportPrecomputeWaveform EXCLUDE_FROM_ALL
     tests/test_import_precompute_waveform.cpp
@@ -1377,6 +1479,15 @@ if(MSVC)
 endif()
 add_test(NAME TestSwitchDatabaseBoundary COMMAND TestSwitchDatabaseBoundary)
 aura_set_test_labels(TestSwitchDatabaseBoundary core)
+
+if(APPLE)
+    add_executable(TestMacosStartupSlowHint EXCLUDE_FROM_ALL
+        tests/test_macos_startup_slow_hint.cpp
+    )
+    target_include_directories(TestMacosStartupSlowHint PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME TestMacosStartupSlowHint COMMAND TestMacosStartupSlowHint)
+    aura_set_test_labels(TestMacosStartupSlowHint core)
+endif()
 
 # Clear-Play-History side-effect contract: must not touch cover/waveform caches.
 # Pins the 2026-06-12 bug fix where the Tools menu entry incorrectly called
@@ -4103,6 +4214,39 @@ target_compile_features(TestAuditionHeat PRIVATE cxx_std_17)
 add_test(NAME TestAuditionHeat COMMAND TestAuditionHeat)
 aura_set_test_labels(TestAuditionHeat core audio)
 
+add_executable(TestResultsRowStability EXCLUDE_FROM_ALL
+    tests/test_results_row_stability.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+)
+target_include_directories(TestResultsRowStability PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${IMGUI_DIR}
+)
+target_compile_features(TestResultsRowStability PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestResultsRowStability PRIVATE /W3 /utf-8)
+    set_target_properties(TestResultsRowStability PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestResultsRowStability COMMAND TestResultsRowStability)
+aura_set_test_labels(TestResultsRowStability core)
+
+add_test(
+    NAME TestResultsRowStabilityBoundary
+    COMMAND ${Python3_EXECUTABLE} -m pytest -q
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_results_row_stability_boundary.py"
+)
+set_tests_properties(TestResultsRowStabilityBoundary PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    TIMEOUT 60
+)
+aura_set_test_labels(TestResultsRowStabilityBoundary core)
+
 add_test(
     NAME TestAuditionHeatContract
     COMMAND ${Python3_EXECUTABLE} -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_audition_heat_contract.py"
@@ -4570,14 +4714,26 @@ add_executable(TestBatchMetadataRuleEdit EXCLUDE_FROM_ALL
     src/BatchRenamePolicy.cpp
     src/Utils.cpp
     src/platform/filesystem_std.cpp
-    src/platform/harken_user_data_layout.cpp
-    src/platform/harken_legacy_data_migrator.cpp
-    src/platform/system_win32.cpp
     ${AURO_AUDIO_TEXT_SOURCE}
 )
 if(WIN32)
     target_sources(TestBatchMetadataRuleEdit PRIVATE
         src/platform/filesystem_win32.cpp
+        src/platform/harken_user_data_layout.cpp
+        src/platform/harken_legacy_data_migrator.cpp
+        src/platform/system_win32.cpp
+    )
+elseif(APPLE)
+    target_sources(TestBatchMetadataRuleEdit PRIVATE
+        tests/test_get_exe_dir_stub.cpp
+        tests/test_utils_credentials_stub.cpp
+        src/platform/harken_user_data_layout_macos.cpp
+    )
+else()
+    target_sources(TestBatchMetadataRuleEdit PRIVATE
+        tests/test_get_exe_dir_stub.cpp
+        tests/test_settings_encryption_layout_stub.cpp
+        tests/test_utils_credentials_stub.cpp
     )
 endif()
 target_include_directories(TestBatchMetadataRuleEdit PRIVATE
@@ -5835,6 +5991,7 @@ aura_set_test_labels(CoverWallPageDedupe db)
 
 add_executable(TestDatabaseFeatures EXCLUDE_FROM_ALL
     tests/test_database_features.cpp
+    tests/test_ucs_subcategory_database.cpp
     tests/test_database_fts_trigger_concurrency.cpp
     tests/test_database_link_stubs.cpp
     tests/test_appstate_link_stubs.cpp
@@ -5910,8 +6067,14 @@ add_test(NAME TestDatabaseFeatures COMMAND TestDatabaseFeatures)
 set_tests_properties(TestDatabaseFeatures PROPERTIES
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 aura_set_test_labels(TestDatabaseFeatures db)
+add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy-mp3-search-migration)
+aura_set_test_labels(TestLegacyMp3SearchMigration db)
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
+add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)
+aura_set_test_labels(LegacyVorbisRefresh db)
+add_test(NAME MusicOnlyFlacScan COMMAND TestDatabaseFeatures --music-only-flac-scan)
+aura_set_test_labels(MusicOnlyFlacScan db)
 add_test(NAME TestLegacyDescriptionDisplay COMMAND TestDatabaseFeatures)
 set_tests_properties(TestLegacyDescriptionDisplay PROPERTIES
     ENVIRONMENT "HARKEN_DESCRIPTION_DISPLAY_ONLY=1")

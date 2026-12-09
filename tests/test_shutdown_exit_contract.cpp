@@ -119,7 +119,13 @@ void RequireCleanupDrainUnconditional(const std::string& windowsMain) {
 }
 
 void RequireWaveformStopWakesIdleWorkers(const std::string& asyncWorker) {
-    const std::string stop = SliceAfter(asyncWorker, "void WaveformWorker::stop()", 1000);
+    const auto stopStart = asyncWorker.find("void WaveformWorker::stop() {");
+    const auto stopEnd = asyncWorker.find("\n}", stopStart);
+    if (stopEnd == std::string::npos) {
+        std::cerr << "Missing WaveformWorker::stop definition\n";
+        std::exit(1);
+    }
+    const auto stop = std::string_view(asyncWorker).substr(stopStart, stopEnd - stopStart);
     const size_t lock = stop.find("std::lock_guard<std::mutex> lk(m_requestMutex);");
     const size_t publish = stop.find("m_running.store(false");
     const size_t unlock = stop.find("\n    }", lock);

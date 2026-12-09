@@ -626,6 +626,9 @@ struct ListTab {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterText;
     std::string categoryFilterText;
+    std::string subcategoryPrefixFilterText;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int formatFilterIndex = 0;
     int channelFilterIndex = 0;
     float minDurationFilter = 0.0f;
@@ -648,6 +651,7 @@ struct ListTab {
     bool showWMA = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
+    bool showWv = true;
     
     // Pagination
     int64_t totalFileCount = 0;
@@ -749,6 +753,9 @@ struct TabPresetEntry {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterText;
     std::string categoryFilterText;
+    std::string subcategoryPrefixFilterText;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int         formatFilterIndex = 0;
     int         channelFilterIndex = 0;
     float       minDurationFilter = 0.0f;
@@ -771,6 +778,7 @@ struct TabPresetEntry {
     bool        showWMA = true;
     bool        showOther = true;
     bool        showLosslessWavPack = false;
+    bool        showWv = true;
     std::string findSameFilenameQuery;
     bool        findSameFilenameActive = false;
     int64_t     selectedPlaylistId = -1;
@@ -2134,7 +2142,10 @@ struct AppState {
     std::mutex scanTaskMutex;
     std::shared_ptr<std::atomic<bool>> scanTaskCancelToken;
     std::atomic<uint64_t> scanTaskGeneration{0};
-    bool needsDatabaseRefresh = false;
+#ifdef __APPLE__
+    std::atomic<uint64_t> macMissingRecordsRefreshGeneration{0};
+#endif
+    std::atomic<bool> needsDatabaseRefresh{false};
     bool needsCoverWallReload = false;
     bool coverWallDisplayRefreshRequested = false;
     bool coverWallDatabaseInvalidationRequested = false;
@@ -2617,6 +2628,9 @@ struct AppState {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterBuffer;
     std::string categoryFilterBuffer;
+    std::string subcategoryPrefixFilterBuffer;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int formatFilterIndex = 0;
     int channelFilterIndex = 0;
     float minDurationFilter = 0.0f;
@@ -2648,6 +2662,7 @@ struct AppState {
     bool showWMA = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
+    bool showWv = true;
     
     bool shouldShowFile(const AudioRecord& record) const;
 
@@ -3027,6 +3042,10 @@ struct AppState {
     int64_t metadataEditFileId = -1;
     bool metadataBatchMode = false;
     std::vector<int64_t> metadataBatchIds;
+    bool showUcsCsvImportConfirm = false;
+    bool showUcsCsvResultPopup = false;
+    std::string ucsCsvImportPath;
+    std::string ucsCsvImportFeedback;
     char metadataDescBuffer[1024] = "";
     char metadataKeywordsBuffer[512] = "";
     char metadataCategoryBuffer[256] = "";

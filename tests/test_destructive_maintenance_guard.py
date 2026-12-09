@@ -4,9 +4,20 @@ ask before they run (TASK-20261127-DBF8AD).
 Source-level only. The real-window interaction is covered separately by
 tools/qa_destructive_maintenance_confirm.py, which needs an interactive desktop.
 """
+import re
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src"
+CLEANUP_ENTRY = re.compile(
+    r"\b(?:Misc_CleanGlobalMissing|Main_CleanMissingRecords|Set_CleanInvalid2|"
+    r"cleanupMissingFiles|"
+    r"StartGlobalMissingRecordsCleanup|BeginCleanMissingCountProbe|"
+    r"showCleanMissingConfirmDialog)\b"
+)
+WINDOWS_ONLY_BLOCK = re.compile(
+    r"^#ifdef _WIN32\s*\n(?:(?!^[ \t]*#).+\n|\n)*?^#endif\b",
+    re.MULTILINE,
+)
 
 
 def read(name):
@@ -28,6 +39,15 @@ def test_file_menu_keeps_both_rebuilds_but_drops_the_destructive_cleanup():
     assert "Main_MenuRebuildAllWave" in block, "full rebuild must stay in the File menu"
     # 清理全库缺失是不可撤销的批量删除，只保留素材库管理器一个入口。
     assert "Misc_CleanGlobalMissing" not in block
+
+
+def test_missing_record_cleanup_is_not_exposed_by_main_menus():
+    body = read("main.cpp")
+    start = body.index("if (ImGui::BeginMainMenuBar())")
+    menus = body[start:body.index("ImGui::EndMainMenuBar();", start)]
+    assert not CLEANUP_ENTRY.search(menus), (
+        "the main menus must not expose or start missing-record cleanup"
+    )
 
 
 def test_incremental_fill_has_no_prompt_and_full_rebuild_asks_first():
@@ -55,6 +75,7 @@ def test_library_manager_cleanup_is_confirmed_and_shows_the_count():
     text = read("main.cpp")
     click_start = text.index("const bool canPurgeMissingSelection")
     click_block = text[click_start:text.index("ImGui::Spacing();", click_start)]
+    assert "ActionButton(L(Main_CleanMissingRecords)" in click_block
     assert "BeginCleanMissingCountProbe(state);" in click_block
     assert "showCleanMissingConfirmDialog = true;" in click_block
     assert "suppressConfirmDialogs" in click_block, "the skip-confirmations switch must still work"
@@ -77,6 +98,31 @@ def test_settings_maintenance_does_not_duplicate_the_rebuilds():
     page = read("SettingsMaintenanceTools.inl")
     assert "Main_MenuFillMissingWave" not in page
     assert "Main_MenuRebuildAllWave" not in page
+
+
+def test_macos_settings_maintenance_does_not_duplicate_library_cleanup():
+    page = read("SettingsMaintenanceTools.inl")
+    macos_page = WINDOWS_ONLY_BLOCK.sub("", page)
+    assert not CLEANUP_ENTRY.search(macos_page), (
+        "on macOS, settings must not expose or start missing-record cleanup"
+    )
+
+
+def test_mac_cleanup_requeries_once_after_committed_removals():
+    text = read("main.cpp")
+    start = text.index("static bool StartGlobalMissingRecordsCleanup")
+    cleanup = text[start:text.index("void StopCleanMissingCountProbe(AppState& state) {", start)]
+    publish = cleanup.find("macMissingRecordsRefreshGeneration.store(scanGeneration, std::memory_order_release)")
+    assert publish >= 0, "committed cleanup has no Mac refresh notification"
+    assert cleanup.rfind("if (removed > 0)", 0, publish) >= 0
+    assert publish < cleanup.index("state.isScanning = false;")
+    render = text[text.index("void RenderUI(AppState& state) {"):]
+    entry = render[:render.index("PumpExternalAiWriteBridge(state);")]
+    assert "#ifdef __APPLE__" in entry
+    assert "macMissingRecordsRefreshGeneration.exchange(0, std::memory_order_acq_rel)" in entry
+    assert "state.isScanTaskCurrent(cleanupGeneration)" in entry
+    assert "!state.dbSwitchInProgress" in entry
+    assert "RefreshSearchResults(state, true);" in entry
 
 
 def test_new_copy_exists_in_every_language():

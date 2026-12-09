@@ -21,6 +21,9 @@ void ResetDatabaseSessionViewState(AppState& state) {
     state.artistFilterAlternates.clear();
     state.albumFilterBuffer.clear();
     state.categoryFilterBuffer.clear();
+    state.subcategoryPrefixFilterBuffer.clear();
+    state.subcategoryFilterNormalized.clear();
+    state.subcategoryEmptyFilterActive = false;
     state.formatFilterIndex = 0;
     state.channelFilterIndex = 0;
     state.minDurationFilter = 0.0f;

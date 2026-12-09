@@ -14,6 +14,7 @@ using aris::frontend::AuditionPitchMode;
 class FakeEffects final : public AuditionNativeTransportEffects {
 public:
     bool playing = false;
+    bool stopResetPending = false;
     bool loaded = true;
     bool reversed = false;
     bool failOnEnable = false;
@@ -29,6 +30,7 @@ public:
     std::vector<std::string> events;
 
     bool isPlaying() const override { return playing; }
+    bool hasPendingStopReset() const override { return stopResetPending; }
     bool isLoaded() const override { return loaded; }
     bool isReversed() const override { return reversed; }
     bool regionLoopEnabled() const override { return loop; }
@@ -112,6 +114,15 @@ int main() {
         effects.playing = true;
         AuditionNativeIntentWorkflow::toggleVisibleFooterPlayback(effects);
         assert((effects.events == std::vector<std::string>{"pause"}));
+    }
+
+    {
+        FakeEffects effects;
+        effects.playing = true;
+        effects.stopResetPending = true;
+        effects.loop = true;
+        AuditionNativeIntentWorkflow::toggleVisibleFooterPlayback(effects);
+        assert((effects.events == std::vector<std::string>{"play"}));
     }
 
     {

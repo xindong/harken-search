@@ -121,14 +121,37 @@ inline int AnalysisColumns(uint64_t frames, uint32_t sampleRate) noexcept
     return static_cast<int>(std::min<uint64_t>(1 + (frames - 1) / hop, kMaxAnalysisColumns));
 }
 
-inline uint8_t DominantFrequencyCode(const std::vector<std::complex<float>>& spectrum, uint32_t sampleRate) noexcept
+// Onset detection tuning. A broadband transient (kick/snare punch) has no single dominant
+// frequency, so the tonal estimate above returns code 0. When the column's total energy spikes
+// well above the recent per-channel energy floor, it is treated as a punch and re-marked with the
+// strongest band at full confidence (still one of the existing palette colors, no new color).
+constexpr float kOnsetEnergyGain = 3.0f;
+constexpr float kOnsetFloorSmoothing = 0.8f;
+
+struct FrequencyEstimate {
+    uint8_t code = 0;
+    float totalEnergy = 0.0f;
+    int strongestBand = 0;
+    bool audible = false;
+};
+
+// Maximum-confidence code for the given band; shared by tonal frames and punch frames so the
+// overlay reuses the existing palette instead of introducing a separate color.
+inline uint8_t PunchCode(int band) noexcept
 {
-    if (spectrum.size() < 8 || sampleRate == 0) return 0;
+    return static_cast<uint8_t>(std::clamp(band, 0, kFrequencyBands - 1) * kConfidenceLevels +
+                                (kConfidenceLevels - 1));
+}
+
+inline FrequencyEstimate EstimateFrequency(const std::vector<std::complex<float>>& spectrum, uint32_t sampleRate) noexcept
+{
+    FrequencyEstimate result{};
+    if (spectrum.size() < 8 || sampleRate == 0) return result;
     const int half = static_cast<int>(spectrum.size() / 2);
     const float bucketHz = static_cast<float>(sampleRate) / spectrum.size();
     const int low = std::max(2, static_cast<int>(std::ceil(55.0f / bucketHz)));
     const int high = std::min(half - 2, static_cast<int>(10500.0f / bucketHz));
-    if (low > high) return 0;
+    if (low > high) return result;
 
     float total = 0.0f;
     float strongestEnergy = 0.0f;
@@ -142,13 +165,14 @@ inline uint8_t DominantFrequencyCode(const std::vector<std::complex<float>>& spe
         }
     }
     const float peak = std::sqrt(strongestEnergy);
-    if (!std::isfinite(total) || total <= 0.0f || peak <= spectrum.size() * 0.000625f) return 0;
+    if (!std::isfinite(total) || total <= 0.0f || peak <= spectrum.size() * 0.000625f) return result;
+    result.totalEnergy = total;
+    result.audible = true;
     const float previous = std::norm(spectrum[strongest - 1]);
     const float next = std::norm(spectrum[strongest + 1]);
     const float concentration = (previous + strongestEnergy + next) / total;
     const int confidence = static_cast<int>(std::lround(
         (kConfidenceLevels - 1) * std::clamp((concentration - 0.27f) / 0.34f, 0.0f, 1.0f)));
-    if (confidence == 0) return 0;
 
     const float left = std::sqrt(previous);
     const float right = std::sqrt(next);
@@ -157,7 +181,14 @@ inline uint8_t DominantFrequencyCode(const std::vector<std::complex<float>>& spe
     const float hz = (strongest + offset) * bucketHz;
     const int band = std::clamp(static_cast<int>(std::lround(
         (kFrequencyBands - 1) * std::log2(hz / 70.0f) / std::log2(6800.0f / 70.0f))), 0, kFrequencyBands - 1);
-    return static_cast<uint8_t>(band * kConfidenceLevels + confidence);
+    result.strongestBand = band;
+    if (confidence != 0) result.code = static_cast<uint8_t>(band * kConfidenceLevels + confidence);
+    return result;
+}
+
+inline uint8_t DominantFrequencyCode(const std::vector<std::complex<float>>& spectrum, uint32_t sampleRate) noexcept
+{
+    return EstimateFrequency(spectrum, sampleRate).code;
 }
 
 struct Timeline {
