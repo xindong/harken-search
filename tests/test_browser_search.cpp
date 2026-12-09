@@ -258,10 +258,10 @@ int main() {
               mainCpp.find("const auto& filteredRows = *filteredRowsPtr;") != std::string::npos &&
               mainCpp.find("state.browserPendingFolderAutoplay") == std::string::npos,
               "browser folder-click audition waits on the sorted+filtered display list and a folder path+generation, not a bare bool");
-        CHECK(mainCpp.find("state.folderAutoplayPending.Request(") != std::string::npos &&
-              mainCpp.find("aura::folder_autoplay::View::Database,") != std::string::npos &&
-              mainCpp.find("const uint64_t requestId = state.pendingSearchRequestId != previousRequestId") != std::string::npos,
-              "database folder-tree clicks arm the shared wait slot with the folder path and that refresh's request generation");
+        CHECK(mainCpp.find("RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,") != std::string::npos &&
+              mainCpp.find("++state.folderAutoplayClickEpoch;") != std::string::npos &&
+              mainCpp.find("state.folderAutoplayPending.Accept(waitView, waitPath, state.folderAutoplayClickEpoch)") != std::string::npos,
+              "database folder-tree clicks arm the shared wait slot with the folder path and the click-scope epoch, not the search request id");
         CHECK(mainCpp.find("waitView = aura::folder_autoplay::View::Database;") != std::string::npos &&
               mainCpp.find("waitView = aura::folder_autoplay::View::Playlist;") != std::string::npos &&
               mainCpp.find("PlayFirstAudioOfFilteredFolder(state);") != std::string::npos &&

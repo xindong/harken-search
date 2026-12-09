@@ -11128,6 +11128,17 @@ static bool FolderAutoplayViewMatches(const AppState& state,
     }
 }
 
+// Arm the shared wait slot for a new folder-click intent. The epoch is a
+// click-scope counter (distinct from any search request id): it only advances
+// when the user clicks again or the scope changes, so a same-scope refresh that
+// supersedes the original request can still satisfy the intent.
+static void RequestFolderAutoplay(AppState& state,
+                                  aura::folder_autoplay::View view,
+                                  const std::string& path) {
+    ++state.folderAutoplayClickEpoch;
+    state.folderAutoplayPending.Request(view, path, state.folderAutoplayClickEpoch);
+}
+
 // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
 // Every async search delivery goes through this one place, so a folder-click
 // audition is checked exactly once per applied result against the shared wait
@@ -11164,7 +11175,7 @@ static void ApplyAsyncSearchDelivery(AppState& state, AsyncSearchResult& result)
         return;
     }
 
-    if (!state.folderAutoplayPending.Accept(waitView, waitPath, result.requestId)) {
+    if (!state.folderAutoplayPending.Accept(waitView, waitPath, state.folderAutoplayClickEpoch)) {
         return;
     }
     PlayFirstAudioOfFilteredFolder(state);
@@ -17240,7 +17251,6 @@ void ActivatePlaylistView(AppState& state,
     state.playlistAggregatedView = aggregatedView;
     state.viewMode = ViewMode::Playlist;
     state.syncToTab();
-    const uint64_t previousRequestId = state.pendingSearchRequestId;
     LoadPlaylistFiltered(state, playlistId, resetFolderFilter);
     if (expandedFolderId > 0) {
         state.expandedPlaylistFolderTreePlaylistId = expandedFolderId;
@@ -17249,11 +17259,9 @@ void ActivatePlaylistView(AppState& state,
         // Folder-type playlist: a click on the "folder" playlist shows the union
         // of its sub-playlists; audition the first row of that union in display
         // order, gated by the same independent setting.
-        const uint64_t requestId = state.pendingSearchRequestId != previousRequestId
-            ? state.pendingSearchRequestId : 0;
-        if (state.settings.autoplayFolderOnClick && requestId != 0) {
-            state.folderAutoplayPending.Request(aura::folder_autoplay::View::Playlist,
-                                                "playlist:" + std::to_string(playlistId), requestId);
+        if (state.settings.autoplayFolderOnClick) {
+            RequestFolderAutoplay(state, aura::folder_autoplay::View::Playlist,
+                                  "playlist:" + std::to_string(playlistId));
         } else {
             state.folderAutoplayPending.Clear();
         }
@@ -17994,13 +18002,9 @@ static void SelectPlaylistFolderFilter(AppState& state, const std::string& folde
     state.selectedFolderPath = canonical;
     state.folderFilterActive = true;
     state.clearPendingWaveforms();
-    const uint64_t previousRequestId = state.pendingSearchRequestId;
     LoadPlaylistFiltered(state, state.selectedPlaylistId, false);
-    const uint64_t requestId = state.pendingSearchRequestId != previousRequestId
-        ? state.pendingSearchRequestId : 0;
-    if (state.settings.autoplayFolderOnClick && requestId != 0) {
-        state.folderAutoplayPending.Request(aura::folder_autoplay::View::Playlist,
-                                            canonical, requestId);
+    if (state.settings.autoplayFolderOnClick) {
+        RequestFolderAutoplay(state, aura::folder_autoplay::View::Playlist, canonical);
     } else {
         state.folderAutoplayPending.Clear();
     }
@@ -39428,22 +39432,18 @@ void RenderUI(AppState& state) {
             state.preferDeferredCountForNextRefresh = true;
 
             state.clearPendingWaveforms();
-            const uint64_t previousRequestId = state.pendingSearchRequestId;
             RefreshSearchResults(state, true);
             state.uiState.pendingFolderPath.clear();
 
             // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
-            // A folder-tree click filters first. The audition of that folder's
-            // first audio waits for exactly this refresh (view + folder path +
-            // request generation) to land, so a quick click sequence can neither
-            // play the previous folder nor double-play.
-            const uint64_t requestId = state.pendingSearchRequestId != previousRequestId
-                ? state.pendingSearchRequestId : 0;
-            if (state.settings.autoplayFolderOnClick && requestId != 0) {
-                state.folderAutoplayPending.Request(
-                    aura::folder_autoplay::View::Database,
-                    state.selectedFolderPath,
-                    requestId);
+            // A folder-tree click filters first. The audition waits for this
+            // folder's results to land, keyed by the click-scope epoch rather
+            // than the search request id: a same-scope refresh that supersedes
+            // the original request still satisfies the intent, while a newer
+            // click (different folder/scope) has already replaced it.
+            if (state.settings.autoplayFolderOnClick) {
+                RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,
+                                      state.selectedFolderPath);
             } else {
                 state.folderAutoplayPending.Clear();
             }

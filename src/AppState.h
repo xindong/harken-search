@@ -3081,6 +3081,10 @@ struct AppState {
     // clicked view really lands (database filter results / browser dir scan).
     // One slot for both views: newest click wins, stale generations are dropped.
     aura::folder_autoplay::WaitSlot folderAutoplayPending;
+    // Click-scope epoch for folder autoplay: advances only on a new folder click
+    // or a scope change, so a same-scope refresh that supersedes the original
+    // search request can still satisfy the intent (distinct from requestId).
+    uint64_t folderAutoplayClickEpoch = 0;
 
     // Browser DB metadata cache — populated when current directory changes.
     // Reuse the complete database record so Browser follows new metadata fields
