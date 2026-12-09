@@ -911,6 +911,21 @@ aura_set_test_labels(TestScanRenameQa db)
 
 # F-034: Relink missing files integration tests
 
+add_executable(TestLibraryBackfillNotice EXCLUDE_FROM_ALL
+    tests/test_library_backfill_notice.cpp
+)
+target_include_directories(TestLibraryBackfillNotice PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(TestLibraryBackfillNotice PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestLibraryBackfillNotice PRIVATE /W3 /utf-8 /UNDEBUG)
+else()
+    target_compile_options(TestLibraryBackfillNotice PRIVATE -UNDEBUG)
+endif()
+add_test(NAME TestLibraryBackfillNotice COMMAND TestLibraryBackfillNotice)
+aura_set_test_labels(TestLibraryBackfillNotice core)
+
 add_executable(TestBackfillRecoveryWorker EXCLUDE_FROM_ALL
     tests/test_backfill_recovery_worker.cpp
     tests/test_database_link_stubs.cpp

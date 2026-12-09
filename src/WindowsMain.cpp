@@ -6691,6 +6691,12 @@ static void PollQaCommandFile(AppState& state) {
             for (int i = 0; i < aura::kBackfillJobKindCount; ++i) queued += std::max(0, backfill.byKind[i]);
             result += "\"backfill_queued\":" + std::to_string(queued) + ",";
             result += "\"backfill_inflight\":" + std::to_string(std::max(0, backfill.inFlight)) + ",";
+            result += "\"backfill_pending_rows\":" + std::to_string(backfill.pendingTableRows) + ",";
+            for (int kind = 0; kind < aura::kBackfillJobKindCount; ++kind) {
+                static const char* const kKindNames[aura::kBackfillJobKindCount] = {"cover", "waveform", "metadata"};
+                result += "\"backfill_inflight_" + std::string(kKindNames[kind]) + "\":" +
+                    std::to_string(std::max(0, backfill.inFlightByKind[kind])) + ",";
+            }
             result += "\"backfill_pool_running\":" + std::string(aura::GlobalBackfillWorkerPool().running() ? "true" : "false") + ",";
             result += "\"backfill_watchdog_attempts\":" + std::to_string(state.backfillWatchdogAttempts) + ",";
             result += "\"backfill_watchdog_starts\":" + std::to_string(state.backfillWatchdogStarts) + ",";
