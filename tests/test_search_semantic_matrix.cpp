@@ -1,4 +1,5 @@
 #include "Database.h"
+#include "HarkenMeta.h"
 
 #include <filesystem>
 #include <fstream>
@@ -354,6 +355,52 @@ int main() {
                "matrix/explainability-tooltip-wrap: tooltip snippet keeps wrap-aware highlight painting");
         expect(inlineHighlightBlock.find("SameLine(0, 0)") == std::string::npos,
                "matrix/explainability-tooltip-wrap: tooltip snippet no longer uses SameLine split rendering");
+    }
+
+    {
+        AudioRecord record = makeRec(tmpDir.u8string(), "classification.wav", "", "");
+        record.filePath = (tmpDir / record.fileName).u8string();
+        record.category = "Nature";
+        record.meta["subcategory"] = "Birds";
+        expect(db.addFile(record), "Harken classification: seed standard category and subcategory");
+        const auto id = db.getFileByPath(record.filePath).id;
+
+        MetadataEditPatch patch;
+        patch.set("harken_meta", R"({"category":"晨雾","function":"脚步","source":"manual"})");
+        expect(id > 0 && db.applyMetadataPatch(id, patch), "Harken classification: seed distinct tags");
+        const auto before = db.getFileByPath(record.filePath);
+        const auto oldTags = HarkenMeta::Parse(before.getMeta("harken_meta"));
+        expect(before.category == "Nature" && before.getMeta("subcategory") == "Birds" &&
+               oldTags.category == "晨雾" && oldTags.function == "脚步",
+               "Harken classification: both sets of fields are present before editing");
+
+        patch.set("harken_meta", R"({"category":"城市&交通","function":"回响&冲击","source":"manual"})");
+        expect(db.applyMetadataPatch(id, patch), "Harken classification: save only the custom tags");
+        db.close();
+        if (!db.open(dbPath, false)) {
+            std::cerr << "FAIL: reopen classification library: " << db.getLastError() << "\n";
+            return 1;
+        }
+        const auto after = db.getFileByPath(record.filePath);
+        const auto newTags = HarkenMeta::Parse(after.getMeta("harken_meta"));
+        expect(after.id == id && after.category == before.category &&
+               after.getMeta("subcategory") == before.getMeta("subcategory"),
+               "Harken classification: reopening preserves the standard category and subcategory");
+        expect(newTags.category == "城市&交通" && newTags.function == "回响&冲击" && newTags.source == "manual",
+               "Harken classification: reopening reads back the edited custom tags");
+
+        SearchFilter filter;
+        for (const char* term : {"城市", "交通", "回响", "冲击"}) {
+            filter.keyword = term;
+            const auto matches = db.searchFiles(filter, 10);
+            expect(matches.size() == 1 && matches.front().id == id,
+                   "Harken classification: updated term matches the saved record: " + filter.keyword);
+        }
+        for (const char* term : {"晨雾", "脚步"}) {
+            filter.keyword = term;
+            expect(db.searchFiles(filter, 10).empty(),
+                   "Harken classification: replaced term is gone: " + filter.keyword);
+        }
     }
 
     db.close();

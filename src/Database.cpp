@@ -6847,6 +6847,14 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
                 bq.whereClause += "IFNULL(" + col(kExplainableColumns[i]) + ",'') LIKE ? ESCAPE '\\'";
                 bq.bindValues.push_back(pattern);
             }
+            if (!filter.exactMode) {
+                // The normalized search text separates consecutive CJK characters.
+                // Match the literal text against the same Harken values users edited.
+                bq.whereClause += " OR (" + HarkenJsonText("af.harken_meta", "category") +
+                                  " || ' ' || " + HarkenJsonText("af.harken_meta", "function") +
+                                  ") LIKE ? ESCAPE '\\'";
+                bq.bindValues.push_back(pattern);
+            }
             // Pinyin/initial/compact aliases remain explainable only when they
             // can be regenerated from the visible search fields.  Do not use
             // the stored search_data blob here: it also contains searchable
