@@ -6232,6 +6232,8 @@ static int testLegacyVorbisRefresh() {
         fs::remove_all(root, error);
     }
     return ok ? 0 : 1;
+}
+
 int testMusicOnlyFlacScan() {
     constexpr char streamInfo[] =
         "fLaC\x00\x00\x00\x22\x12\x00\x12\x00\x00\x00\x0b\x00"

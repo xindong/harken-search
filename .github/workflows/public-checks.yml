@@ -121,3 +121,34 @@ jobs:
           name: windows-tests-${{ github.sha }}
           path: build/public/test-results.xml
           if-no-files-found: warn
+
+  macos-build:
+    name: Harken Search / macOS build and test
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Configure a clean macOS build
+        run: cmake -S . -B build/macos -DCMAKE_BUILD_TYPE=Debug
+      - name: Build Mac app and core regression tests
+        run: >-
+          cmake --build build/macos --parallel 4 --target
+          HarkenSearch
+          TestHarkenUserDataLayoutMac
+          TestPlatformMacSettingsShim
+          TestPlatformMacPinnedTaskbarIconRefresh
+          TestPlatformMacWindowCoordinates
+          TestPlatformMacUiFonts
+          TestStartupReconciliation
+          TestSwitchDatabaseBoundary
+          TestDatabaseFeatures
+          TestPlayStatsRecorder
+          TestDestructiveMaintenanceGuard
+      - name: Run macOS platform and startup regression tests
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
+      - name: Run database feature and FLAC/OGG import tests
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan)$"
