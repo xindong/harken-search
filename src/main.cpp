@@ -1019,6 +1019,9 @@ static uint64_t BuildSearchFilterSignature(const AppState& state, const SearchFi
     h = HashCombine64(h, state.playlistAggregatedView ? 1ull : 0ull);
     h = HashCombine64(h, HashString64Local(filter.keyword));
     h = HashCombine64(h, HashString64Local(filter.category));
+    h = HashCombine64(h, HashString64Local(filter.ucsSubcategoryValue));
+    h = HashCombine64(h, HashString64Local(filter.ucsSubcategoryPrefix));
+    h = HashCombine64(h, (uint64_t)filter.ucsSubcategoryEmptyOnly);
     h = HashCombine64(h, HashString64Local(filter.folderPath));
     h = HashCombine64(h, HashString64Local(filter.artist));
     h = HashCombine64(h, HashString64Local(filter.album));
@@ -1277,10 +1280,18 @@ static constexpr bool ShortcutBindingsMatch(const KeyBinding& left, const KeyBin
 
 static std::optional<LStr> ReservedOpenShortcutLabel(const KeyBinding& binding) {
     if (ShortcutBindingsMatch(binding, kOpenFolderBinding)) return LStr::File_OpenFolder;
-#ifdef _WIN32
     if (ShortcutBindingsMatch(binding, kOpenDatabaseBinding)) return LStr::File_OpenDB;
-#endif
     return std::nullopt;
+}
+
+static std::string FixedOpenShortcutText(const KeyBinding& binding) {
+    std::string text = binding.toString();
+#ifdef __APPLE__
+    if (ReservedOpenShortcutLabel(binding)) {
+        text.replace(0, sizeof("Ctrl") - 1, "Cmd");
+    }
+#endif
+    return text;
 }
 
 struct FixedShortcutEntry {
@@ -1305,6 +1316,14 @@ static void OpenFolderInBrowser(AppState& state) {
     if (!folder.empty()) {
         state.fileBrowser.navigateTo(folder);
         state.viewMode = ViewMode::Browser;
+    }
+}
+
+static void OpenDatabaseInDefaultDirectory(AppState& state) {
+    const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
+        g_hwnd, GetDefaultDbDirWide());
+    if (!databasePath.empty()) {
+        SwitchDatabase(state, databasePath);
     }
 }
 
@@ -1415,8 +1434,13 @@ static void ProcessKeybindings(AppState& state) {
         return false;
     };
 
-    bool playPauseHandled = false;
-    if (!io.WantTextInput && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
+    auto ToggleShortcutPlayback = [&]() -> bool {
+#ifdef __APPLE__
+        if (state.audioEngine.hasPendingStopReset()) {
+            state.audioEngine.play();
+            return false;
+        }
+#endif
         const bool wasPlaying = state.audioEngine.isPlaying();
         if (wasPlaying) {
             state.audioEngine.pause();
@@ -1431,6 +1455,12 @@ static void ProcessKeybindings(AppState& state) {
                 state.audioEngine.play();
             }
         }
+        return wasPlaying;
+    };
+
+    bool playPauseHandled = false;
+    if (!io.WantTextInput && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
+        const bool wasPlaying = ToggleShortcutPlayback();
         UA_LOG(UACategory::Play, wasPlaying ? "Pause (Space)" : "Play (Space)");
         playPauseHandled = true;
     }
@@ -1552,19 +1582,7 @@ static void ProcessKeybindings(AppState& state) {
     if (allowUiShortcuts) {
         // Transport
         if (!playPauseHandled && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
-            if (state.audioEngine.isPlaying()) {
-                state.audioEngine.pause();
-            } else {
-                const float inPt = state.audioEngine.getInPoint();
-                const float outPt = state.audioEngine.getOutPoint();
-                const bool hasRegion = (inPt < outPt) && (inPt > 0.0f || outPt < 1.0f);
-                if (hasRegion) {
-                    state.audioEngine.playRegion(state.uiState.regionLoopEnabled,
-                        state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm);
-                } else {
-                    state.audioEngine.play();
-                }
-            }
+            ToggleShortcutPlayback();
         }
         if (IsShortcutPressedSnapshot(ShortcutAction::Stop, ks)) {
             state.audioEngine.stop();
@@ -1776,14 +1794,18 @@ static void ProcessKeybindings(AppState& state) {
             if (isFixedShortcutPressed(kOpenFolderBinding)) {
                 OpenFolderInBrowser(state);
             }
-#ifdef _WIN32
             if (isFixedShortcutPressed(kOpenDatabaseBinding)) {
+#ifdef _WIN32
                 const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8(g_hwnd);
                 if (!databasePath.empty()) {
                     SwitchDatabase(state, databasePath);
                 }
-            }
+#else
+                if (!io.KeySuper) {
+                    OpenDatabaseInDefaultDirectory(state);
+                }
 #endif
+            }
             // Ctrl+Shift+T: Reopen closed Tab (moved from Ctrl+Z)
             if (!io.WantTextInput &&
                 io.KeyCtrl && io.KeyShift && !io.KeyAlt &&
@@ -1950,7 +1972,88 @@ static void ProcessKeybindings(AppState& state) {
 
 static aura::same_folder::SameFolderScanRuntime g_sameFolderScanner;
 
+static void DrawUcsCsvWriteResultPopup(AppState& state);
+static void RunUcsCsvImport(AppState& state);
+
 // Database file management helpers
+
+static void RunUcsCsvImport(AppState& state) {
+    if (state.ucsCsvImportPath.empty()) return;
+    state.ucsCsvImportFeedback.clear();
+    state.showUcsCsvResultPopup = false;
+    std::string csv;
+    if (!Platform::FileSystem::ReadFileBinaryText(state.ucsCsvImportPath, csv)) {
+        state.ucsCsvImportFeedback = L(UcsCsv_ReadFailed);
+        state.showUcsCsvResultPopup = true;
+        return;
+    }
+    const auto result = state.database.importUcsMetadataCsv(csv);
+    if (!result.success) {
+        char failure[512];
+        std::snprintf(failure, sizeof(failure), L(UcsCsv_ImportFailedFmt), result.error.c_str());
+        state.ucsCsvImportFeedback = failure;
+        state.showUcsCsvResultPopup = true;
+        return;
+    }
+    char summary[256];
+    std::snprintf(summary, sizeof(summary), L(UcsCsv_ResultSummaryFmt),
+                  result.written, result.skipped, result.conflicts, result.inserted);
+    state.ucsCsvImportFeedback = summary;
+    state.showUcsCsvResultPopup = true;
+    if (result.written > 0) {
+        RefreshSearchResults(state, true);
+        state.syncToTab();
+    }
+}
+
+static void DrawUcsCsvImportConfirmPopup(AppState& state) {
+    if (state.showUcsCsvImportConfirm) {
+        ImGui::OpenPopup(L(UcsCsv_ImportTitle));
+        state.showUcsCsvImportConfirm = false;
+    }
+    if (aura::ui::BeginAlertDialog(L(UcsCsv_ImportTitle), L(UcsCsv_ImportTitle))) {
+        { ReadingTextScope _readingPopup;
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+        ImGui::TextUnformatted(L(UcsCsv_ImportConfirm));
+        ImGui::Spacing();
+        ImGui::TextUnformatted(state.ucsCsvImportPath.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (aura::ui::ActionButton(L(UcsCsv_ImportRun), ImVec2(120, 0), aura::ui::ButtonVariant::PrimarySearch)) {
+            RunUcsCsvImport(state);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (aura::ui::ActionButton(L(UcsCsv_ImportCancel), ImVec2(120, 0))) {
+            state.ucsCsvImportPath.clear();
+            state.ucsCsvImportFeedback.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        }
+        aura::ui::EndAlertDialog();
+    }
+}
+
+static void DrawUcsCsvWriteResultPopup(AppState& state) {
+    if (state.showUcsCsvResultPopup) {
+        ImGui::OpenPopup(L(UcsCsv_ResultTitle));
+        state.showUcsCsvResultPopup = false;
+    }
+    if (aura::ui::BeginAlertDialog(L(UcsCsv_ResultTitle), L(UcsCsv_ResultTitle))) {
+        { ReadingTextScope _readingPopup;
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+        ImGui::TextUnformatted(state.ucsCsvImportFeedback.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (aura::ui::ActionButton(L(OK), ImVec2(120, 0))) {
+            state.ucsCsvImportFeedback.clear();
+            state.ucsCsvImportPath.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        }
+        aura::ui::EndAlertDialog();
+    }
+}
 
 #ifdef _WIN32
 static std::string SaveDatabaseFileDialogUtf8(HWND owner) {
@@ -5758,9 +5861,14 @@ void LoadAppSettings(AppState& state) {
     state.settings.rowHeight = ParseInt(kv["rowHeight"], state.settings.rowHeight);
     state.settings.listDensity = static_cast<ListDensity>(ParseInt(kv["listDensity"], (int)state.settings.listDensity));
     state.settings.rowHeight = state.settings.getEffectiveRowHeight(); // legacy density or explicit custom height
+#ifdef __APPLE__
+    constexpr float settingsDialogMinWidth = AppSettings::kMacSettingsDialogMinWidth;
+#else
+    constexpr float settingsDialogMinWidth = 820.0f;
+#endif
     state.settings.settingsDialogWidth = std::clamp(
         ParseFloat(kv["settingsDialogWidth"], state.settings.settingsDialogWidth),
-        820.0f, 1600.0f);
+        settingsDialogMinWidth, 1600.0f);
     state.settings.settingsDialogHeight = std::clamp(
         ParseFloat(kv["settingsDialogHeight"], state.settings.settingsDialogHeight),
         520.0f, 1200.0f);
@@ -9225,6 +9333,238 @@ static void DrawSidebarMetadataPickerField(
     }
 }
 
+// One merged UCS subcategory facet list. Rows group by normalized value, but keep the
+// original spelling and whether a value came from the vendor or the user column.
+struct SidebarUcsSubcategoryUiState {
+    uint64_t databaseRevision = UINT64_MAX;
+    std::string databasePath;
+    std::vector<Database::UcsSubcategoryFacet> facets;
+    bool loaded = false;
+    bool loadFailed = false;
+    bool popupWasOpen = false;
+    uint64_t pendingToken = 0;
+    int highlightedIndex = -1;
+};
+
+// Facet loading runs on one background worker with its own read-only connection, so the first
+// sidebar frame never waits for the aggregation query. Results are handed back under a mutex and
+// only accepted by the picker that requested them.
+namespace {
+struct UcsFacetAsyncResult {
+    uint64_t revision = 0;
+    bool ok = false;
+    std::vector<Database::UcsSubcategoryFacet> facets;
+};
+
+struct UcsFacetAsyncState {
+    std::mutex mutex;
+    bool running = false;
+    uint64_t nextToken = 1;
+    std::unordered_map<uint64_t, UcsFacetAsyncResult> results;
+};
+
+UcsFacetAsyncState& UcsFacetAsync() {
+    // Intentionally leaked: a detached worker may still be finishing while the app shuts down.
+    static UcsFacetAsyncState* state = new UcsFacetAsyncState();
+    return *state;
+}
+
+uint64_t StartUcsFacetLoad(const std::string& dbPath, uint64_t revision) {
+    if (dbPath.empty()) return 0;
+    auto& async = UcsFacetAsync();
+    std::lock_guard<std::mutex> lock(async.mutex);
+    if (async.running) return 0;
+    const uint64_t token = async.nextToken++;
+    async.running = true;
+    std::thread([dbPath, revision, token]() {
+        std::vector<Database::UcsSubcategoryFacet> facets;
+        std::string error;
+        const bool ok = Database::loadUcsSubcategoryFacetSummaryFromFile(dbPath, 2000, &facets, &error);
+        auto& async = UcsFacetAsync();
+        std::lock_guard<std::mutex> lock(async.mutex);
+        async.results[token] = {revision, ok, std::move(facets)};
+        for (auto it = async.results.begin(); it != async.results.end();) {
+            if (it->first + 8 < token) it = async.results.erase(it);
+            else ++it;
+        }
+        async.running = false;
+    }).detach();
+    return token;
+}
+
+// 0 = still loading (or not this token), 1 = loaded, -1 = failed.
+int PollUcsFacetLoad(uint64_t token, std::vector<Database::UcsSubcategoryFacet>* facets,
+                     uint64_t* revision) {
+    if (token == 0) return 0;
+    auto& async = UcsFacetAsync();
+    std::lock_guard<std::mutex> lock(async.mutex);
+    auto it = async.results.find(token);
+    if (it == async.results.end()) return 0;
+    const bool ok = it->second.ok;
+    if (facets) *facets = std::move(it->second.facets);
+    if (revision) *revision = it->second.revision;
+    async.results.erase(it);
+    return ok ? 1 : -1;
+}
+} // namespace
+
+static std::vector<std::string> UcsSubcategorySourceLabels(const Database::UcsSubcategoryFacet& facet) {
+    std::vector<std::string> labels;
+    for (const auto& source : facet.sources) {
+        labels.push_back(source == "vendor" ? L(UcsSubcategory_VendorSource)
+                                            : L(UcsSubcategory_UserSource));
+    }
+    return labels;
+}
+
+static std::string UcsSubcategoryValueDetail(const Database::UcsSubcategoryFacet& facet) {
+    std::string detail;
+    std::unordered_set<std::string> seen;
+    for (const auto& value : facet.values) {
+        const std::string key = value.source + "\n" + value.rawValue;
+        if (!seen.insert(key).second) continue;
+        if (!detail.empty()) detail += " · ";
+        detail += std::string(value.source == "vendor" ? L(UcsSubcategory_VendorSource)
+                                                       : L(UcsSubcategory_UserSource));
+        detail += ": ";
+        detail += harken::sidebar::PickerDisplayName(value.rawValue, L(Filter_DamagedMetadataName));
+    }
+    return detail;
+}
+
+static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadataScope, const std::function<void()>& applyMetaFilters) {
+    static std::unordered_map<std::string, SidebarUcsSubcategoryUiState> ucsPickers;
+    auto& ui = ucsPickers[metadataScope];
+    const uint64_t revision = state.database.dataRevision();
+    const std::string& dbPath = state.currentDbPathUtf8;
+    if (ui.databasePath != dbPath) {
+        const int highlightedIndex = ui.highlightedIndex;
+        ui = SidebarUcsSubcategoryUiState{};
+        ui.databasePath = dbPath;
+        ui.highlightedIndex = highlightedIndex;
+    }
+
+    if (ui.pendingToken != 0) {
+        std::vector<Database::UcsSubcategoryFacet> loadedFacets;
+        uint64_t loadedRevision = 0;
+        const int loadState = PollUcsFacetLoad(ui.pendingToken, &loadedFacets, &loadedRevision);
+        if (loadState != 0) {
+            ui.pendingToken = 0;
+            ui.databaseRevision = loadedRevision;
+            ui.loaded = true;
+            ui.loadFailed = loadState < 0;
+            if (loadState > 0) ui.facets = std::move(loadedFacets);
+        }
+    }
+    if (!ui.loaded && ui.pendingToken == 0) {
+        ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
+    }
+
+    std::string visible = state.subcategoryFilterNormalized;
+    if (visible.empty() && state.subcategoryEmptyFilterActive) visible = L(UcsSubcategory_Unassigned);
+    if (visible.empty()) visible = state.subcategoryPrefixFilterBuffer;
+    const float arrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+    const float fieldWidth = std::max(80.0f, ImGui::GetContentRegionAvail().x - arrowWidth);
+    PushSidebarMetadataInputColors();
+    aura::ui::TextInputOptions inputOptions;
+    inputOptions.placeholder = L(UcsSubcategory_InputHint);
+    inputOptions.width = fieldWidth;
+    inputOptions.inheritContextColors = true;
+    const bool changed = aura::ui::TextInput("##UcsSubcategoryPrefix", &visible, inputOptions);
+    ImGui::PopStyleColor(6);
+    if (changed) {
+        state.subcategoryPrefixFilterBuffer = visible;
+        state.subcategoryFilterNormalized.clear();
+        state.subcategoryEmptyFilterActive = false;
+        applyMetaFilters();
+    }
+    ImGui::SameLine();
+    if (ImGui::ArrowButton("##PickUcsSubcategory", ImGuiDir_Down)) {
+        ImGui::OpenPopup("##UcsSubcategoryPopup");
+    }
+
+    const bool ucsPopupOpen = ImGui::IsPopupOpen("##UcsSubcategoryPopup");
+    const bool ucsPopupOpened = ucsPopupOpen && !ui.popupWasOpen;
+    ui.popupWasOpen = ucsPopupOpen;
+    if (ucsPopupOpened && ui.loaded && ui.pendingToken == 0) {
+        // A scan commits through its own connection, so refresh once on every open instead of
+        // relying only on the primary connection's revision.
+        ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
+    }
+    if (ucsPopupOpen && ui.loaded && ui.pendingToken == 0 &&
+        (ui.loadFailed || ui.databaseRevision != revision)) {
+        ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
+    }
+
+    ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 180.0f), ImVec2(640.0f, 560.0f));
+    if (!BeginTransientScrollbarPopup("##UcsSubcategoryPopup")) return;
+    if (ImGui::Selectable(L(Filter_All), false)) {
+        state.subcategoryPrefixFilterBuffer.clear();
+        state.subcategoryFilterNormalized.clear();
+        state.subcategoryEmptyFilterActive = false;
+        applyMetaFilters();
+        ImGui::CloseCurrentPopup();
+    }
+    if (!ui.loaded || ui.pendingToken != 0) {
+        ImGui::TextDisabled("%s", L(Msg_Loading));
+        }
+    BeginTransientScrollbarChild("##UcsSubcategoryFacetList", ImVec2(0.0f, 320.0f), true);
+    const std::string query = NormalizeSuggestText(state.subcategoryPrefixFilterBuffer);
+    bool hasUnassigned = false;
+    for (int i = 0; i < static_cast<int>(ui.facets.size()); ++i) {
+        auto& facet = ui.facets[i];
+        if (facet.unassigned) {
+            hasUnassigned = true;
+            continue;
+        }
+        if (!query.empty() && NormalizeSuggestText(facet.normalizedValue).find(query) == std::string::npos) {
+            bool rawMatches = false;
+            for (const auto& value : facet.values)
+                rawMatches = rawMatches || NormalizeSuggestText(value.rawValue).find(query) != std::string::npos;
+            if (!rawMatches) continue;
+        }
+        const auto sourceLabels = UcsSubcategorySourceLabels(facet);
+        std::string line = facet.normalizedValue + "  (" + std::to_string(facet.fileCount) + ")";
+        if (!sourceLabels.empty()) {
+            line += "  ";
+            for (size_t labelIndex = 0; labelIndex < sourceLabels.size(); ++labelIndex) {
+                if (labelIndex > 0) line += "/";
+                line += "[" + sourceLabels[labelIndex] + "]";
+            }
+        }
+        ImGui::PushID(i);
+        const bool selected = state.subcategoryFilterNormalized == facet.normalizedValue &&
+                              !state.subcategoryEmptyFilterActive;
+        const bool picked = ImGui::Selectable(line.c_str(), selected, 0, ImVec2(0.0f, 0.0f));
+        if (ImGui::IsItemHovered()) {
+            if (facet.values.empty()) {
+                facet.values = state.database.getUcsSubcategoryFacetValues(facet.normalizedValue);
+            }
+            const std::string detail = UcsSubcategoryValueDetail(facet);
+            if (!detail.empty()) HarkenSearch::SetTooltip("%s", detail.c_str());
+        }
+        if (picked) {
+            state.subcategoryPrefixFilterBuffer.clear();
+            state.subcategoryFilterNormalized = facet.normalizedValue;
+            state.subcategoryEmptyFilterActive = false;
+            applyMetaFilters();
+        }
+        ImGui::PopID();
+    }
+    if (hasUnassigned) {
+        const bool unassignedSelected = state.subcategoryEmptyFilterActive;
+        if (ImGui::Selectable(std::string(L(UcsSubcategory_Unassigned)).c_str(), unassignedSelected)) {
+            state.subcategoryPrefixFilterBuffer.clear();
+            state.subcategoryFilterNormalized.clear();
+            state.subcategoryEmptyFilterActive = true;
+            applyMetaFilters();
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::EndChild();
+    ImGui::EndPopup();
+}
+
 // Renders [optional search field][optional synthetic 全部 row][scrollable list].
 // - Call inside an already-open popup (BeginPopup or BeginCombo).
 // - Auto-hides the search field when items.size() <= searchThreshold.
@@ -12070,8 +12410,15 @@ bool BeginSwitchDatabase(AppState& state, const std::string& newDbPathUtf8) {
     return SwitchDatabase(state, newDbPathUtf8);
 }
 
-static bool StartGlobalMissingRecordsCleanup(AppState& state) {
-    if (!state.database.isOpen() || state.isScanning.load() || state.database.getFileCount() <= 0) return false;
+#ifdef __APPLE__
+static bool IsMissingRecordsCleanupActive(const AppState& state) {
+    return state.isScanning.load() && state.scanPhase.load() == AppState::ScanPhase::RemoveMissing;
+}
+#endif
+
+static bool StartGlobalMissingRecordsCleanup(AppState& state, bool fromMaintenance = false) {
+    if (state.dbSwitchInProgress || !state.database.isOpen() || state.isScanning.load() ||
+        (fromMaintenance && state.coverRebuildActive) || state.database.getFileCount() <= 0) return false;
     state.audioEngine.stop();
     state.scanPhase.store(AppState::ScanPhase::RemoveMissing);
     state.isScanning = true;
@@ -12096,18 +12443,20 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
     state.needsDatabaseRefresh = false;
     const uint64_t scanGeneration = state.beginNewScanTask();
     std::shared_ptr<std::atomic<bool>> scanCancelToken = state.getActiveScanCancelToken();
-    state.scanThread = std::thread([&state, scanGeneration, scanCancelToken]() {
+    state.scanThread = std::thread([&state, scanGeneration, scanCancelToken, fromMaintenance]() {
         int removed = 0;
         bool hadException = false;
         try {
-            removed = state.database.removeMissingFilesDatabaseWide(
-                [&state, scanGeneration](int current, int total, const std::string& msg, bool /*dataCommitted*/) {
-                    if (!state.isScanTaskCurrent(scanGeneration)) return;
-                    state.scanProgress = current;
-                    state.scanTotal = total;
-                    state.setScanFile(msg);
-                },
-                scanCancelToken.get());
+            const auto reportProgress = [&state, scanGeneration](int current, int total,
+                                                                  const std::string& msg, bool) {
+                if (!state.isScanTaskCurrent(scanGeneration)) return;
+                state.scanProgress = current;
+                state.scanTotal = total;
+                state.setScanFile(msg);
+            };
+            removed = fromMaintenance
+                ? state.database.cleanupMissingFiles(reportProgress, scanCancelToken.get())
+                : state.database.removeMissingFilesDatabaseWide(reportProgress, scanCancelToken.get());
         } catch (...) {
             hadException = true;
             if (state.isScanTaskCurrent(scanGeneration)) {
@@ -12119,8 +12468,15 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
             state.scanRemovedCount = removed;
             state.scanPhase.store(AppState::ScanPhase::Idle);
             state.scanFinishedAtMs.store(AppState::nowSteadyMs(), std::memory_order_release);
+#ifdef __APPLE__
+            if (removed > 0) {
+                state.macMissingRecordsRefreshGeneration.store(scanGeneration, std::memory_order_release);
+            }
+#endif
             state.isScanning = false;
+#ifndef __APPLE__
             state.needsDatabaseRefresh = true;
+#endif
             if (!hadException)
                 if (removed > 0) state.setScanFileKeyStr(LStr::SCAN_CleanupDoneFmt, std::to_string(removed));
                 else state.setScanFileKey(LStr::SCAN_CleanupNone);
@@ -12137,11 +12493,11 @@ void StopCleanMissingCountProbe(AppState& state) {
     if (state.cleanMissingCountThread.joinable()) state.cleanMissingCountThread.join();
     state.cleanMissingCountCancel.store(false, std::memory_order_release);
     state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
+    state.cleanMissingCandidateCount.store(-1, std::memory_order_relaxed);
 }
 
 static void BeginCleanMissingCountProbe(AppState& state) {
     StopCleanMissingCountProbe(state);   // 复用前先收掉上一轮
-    state.cleanMissingCandidateCount.store(-1, std::memory_order_relaxed);
     state.cleanMissingCountActive.store(true, std::memory_order_relaxed);
     state.cleanMissingCountThread = std::thread([&state]() {
         const int count = state.database.countMissingFilesOnDisk(
@@ -12150,6 +12506,35 @@ static void BeginCleanMissingCountProbe(AppState& state) {
             state.cleanMissingCandidateCount.store(count, std::memory_order_relaxed);
         state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
     });
+}
+
+static void RenderCleanMissingConfirmDialog(AppState& state, bool fromMaintenance = false) {
+    if (aura::ui::BeginAlertDialog(L(Misc_CleanGlobalMissingConfirmTitle), L(Misc_CleanGlobalMissingConfirmTitle))) {
+        {
+            ReadingTextScope readingScope;
+            const int candidateCount = state.cleanMissingCandidateCount.load(std::memory_order_relaxed);
+            if (candidateCount >= 0) {
+                ImGui::TextWrapped(L(Misc_CleanGlobalMissingConfirmFmt), candidateCount);
+            } else {
+                ImGui::TextUnformatted(L(Misc_CleanGlobalMissingCounting));
+            }
+            ImGui::Spacing();
+            ImGui::BeginDisabled(candidateCount < 0 || state.dbSwitchInProgress || state.isScanning.load() ||
+                                 (fromMaintenance && state.coverRebuildActive));
+            if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+                StartGlobalMissingRecordsCleanup(state, fromMaintenance);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+            }
+        }
+        aura::ui::EndAlertDialog();
+    }
 }
 
 #if ARIS_PREVIEW_ISOLATION
@@ -12743,6 +13128,9 @@ static const int COVER_REBUILD_PER_FRAME = 2000;   // 每帧处理 2000 条（�
 
 void StartCoverRebuild(AppState& state) {
     if (state.coverRebuildActive) return;
+#ifdef __APPLE__
+    if (IsMissingRecordsCleanupActive(state)) return;
+#endif
 
     // 只获取总数，不加载数据
     state.coverRebuildTotal = state.database.getFileCount();
@@ -14353,6 +14741,15 @@ static aura::metadata::RuleEditColumn BatchRuleEditColumnOf(const AppState& stat
     }
 }
 
+static bool UsesKeywordRuleModes(const AppState& state) {
+#if defined(__APPLE__)
+    return BatchRuleEditColumnOf(state) == aura::metadata::RuleEditColumn::Keywords;
+#else
+    (void)state;
+    return false;
+#endif
+}
+
 static std::vector<aura::metadata::RuleEditRecord> CollectRuleEditRecords(
     const std::vector<AudioRecord>& selectedRecords) {
     std::vector<aura::metadata::RuleEditRecord> records;
@@ -14542,11 +14939,22 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     using Mode = aura::metadata::RuleEditMode;
     const char* modes[] = {L(RenMode_Replace), L(RenMode_AddPrefix), L(RenMode_AddSuffix),
                            L(Batch_RuleModeSetFixed), L(Batch_RuleModeAppendBefore),
-                           L(Batch_RuleModeAppendAfter)};
+                           L(Batch_RuleModeAppendAfter), L(Batch_RuleKeywordField)};
+    const bool keywordTarget = UsesKeywordRuleModes(state);
+    const int wholeFieldIndex = IM_ARRAYSIZE(modes) - 1;
+    if (keywordTarget) {
+        modes[0] = L(Batch_RuleKeywordTerm);
+    } else if (state.batchRuleEditModeIndex == wholeFieldIndex) {
+        state.batchRuleEditModeIndex = 0;
+    }
     ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::Combo("##RuleEditMode", &state.batchRuleEditModeIndex, modes, IM_ARRAYSIZE(modes));
+    ImGui::Combo("##RuleEditMode", &state.batchRuleEditModeIndex, modes,
+                 keywordTarget ? IM_ARRAYSIZE(modes) : wholeFieldIndex);
 
-    const auto mode = static_cast<Mode>(state.batchRuleEditModeIndex);
+    const int index = state.batchRuleEditModeIndex;
+    const auto mode = index == wholeFieldIndex ? Mode::ReplaceKeywordField
+        : keywordTarget && index == 0 ? Mode::ReplaceKeywordTerm : static_cast<Mode>(index);
+    const bool replace = mode == Mode::Replace || mode == Mode::ReplaceKeywordTerm || mode == Mode::ReplaceKeywordField;
     const char* hint = mode == Mode::Replace ? GetRenameModeDescription(AppState::RenameMode::TextReplace)
         : mode == Mode::AddPrefix ? GetRenameModeDescription(AppState::RenameMode::AddPrefix)
         : mode == Mode::AddSuffix ? GetRenameModeDescription(AppState::RenameMode::AddSuffix)
@@ -14554,7 +14962,7 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     DrawBatchEditRuleHint(hint);
 
     if (mode != Mode::SetFixed) {
-        const char* valueLabel = mode == Mode::Replace ? L(RenField_Search)
+        const char* valueLabel = replace ? L(RenField_Search)
             : mode == Mode::AddPrefix ? L(RenField_Prefix)
             : mode == Mode::AddSuffix ? L(RenField_Suffix)
             : L(Batch_RuleEditValue);
@@ -14562,8 +14970,8 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputText("##RuleEditSearch", state.batchRuleEditSearch, sizeof(state.batchRuleEditSearch));
     }
-    if (mode == Mode::Replace || mode == Mode::SetFixed) {
-        ImGui::TextUnformatted(mode == Mode::Replace ? L(RenField_ReplaceWith) : L(Batch_RuleEditFixedValue));
+    if (replace || mode == Mode::SetFixed) {
+        ImGui::TextUnformatted(replace ? L(RenField_ReplaceWith) : L(Batch_RuleEditFixedValue));
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputText("##RuleEditReplace", state.batchRuleEditReplace, sizeof(state.batchRuleEditReplace));
     }
@@ -14584,11 +14992,15 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     }
 }
 
-static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rule) {
+static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rule, bool keywordTarget) {
     using Mode = aura::metadata::RuleEditMode;
     switch (rule.mode) {
         case Mode::Replace:
-            return std::string(L(RenMode_Replace)) + ": '" + rule.value + "' -> '" + rule.replacement + "'";
+        case Mode::ReplaceKeywordTerm:
+        case Mode::ReplaceKeywordField:
+            return std::string(!keywordTarget ? L(RenMode_Replace)
+                : rule.mode == Mode::ReplaceKeywordField ? L(Batch_RuleKeywordField) : L(Batch_RuleKeywordTerm))
+                + ": '" + rule.value + "' -> '" + rule.replacement + "'";
         case Mode::AddPrefix:
             return std::string(L(RenMode_AddPrefix)) + ": '" + rule.value + "'";
         case Mode::AddSuffix:
@@ -15114,12 +15526,12 @@ static void DrawBatchEditPanel(AppState& state) {
     } else {
         DrawBatchMetadataRuleForm(state);
         if (DrawBatchEditQueue(state.batchRuleEditRules, state.batchRuleEditSelectedIndex,
-                [](aura::metadata::RuleEditRule& rule, bool& changed) {
+                [&state](aura::metadata::RuleEditRule& rule, bool& changed) {
                     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 0.0f));
                     changed = ImGui::Checkbox("##RuleEnabled", &rule.enabled) || changed;
                     ImGui::PopStyleVar();
                     ImGui::SameLine();
-                    return DescribeBatchEditRule(rule);
+                    return DescribeBatchEditRule(rule, UsesKeywordRuleModes(state));
                 })) {
             InvalidateBatchMetadataPreview(state);
         }
@@ -16972,6 +17384,9 @@ static void ClearAllFiltersForShowAll(AppState& state, bool explicitRefresh) {
     state.coverWall.pinnedCoverFilterItem = CoverModule::CoverItem{};
     state.coverFilterIndex = 0;
     state.categoryFilterBuffer.clear();
+    state.subcategoryPrefixFilterBuffer.clear();
+    state.subcategoryFilterNormalized.clear();
+    state.subcategoryEmptyFilterActive = false;
     state.artistFilterBuffer.clear();
     state.artistFilterAlternates.clear();
     state.albumFilterBuffer.clear();
@@ -18889,6 +19304,9 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             state.currentDbPathUtf8, categoryPicker, &state,
             [&]() { return state.database.getUniqueCategories(std::numeric_limits<int>::max()); },
             [&]() { applyMetaFilters(); });
+
+        drawSidebarFilterLabel(L(UcsSubcategory_Label));
+        DrawUcsSubcategoryFilter(state, metadataScope, applyMetaFilters);
 
         // --- Enum filters: single combo trigger, unified popup body ---
         drawSidebarFilterLabel(L(Filter_Format));
@@ -32985,6 +33403,16 @@ static std::string RenderUndoMenuLabel(LStr emptyLabel, LStr actionFormat, std::
 }
 
 void RenderUI(AppState& state) {
+#ifdef __APPLE__
+    if (!state.isScanning.load(std::memory_order_acquire)) {
+        const auto cleanupGeneration =
+            state.macMissingRecordsRefreshGeneration.exchange(0, std::memory_order_acq_rel);
+        if (cleanupGeneration != 0 && state.isScanTaskCurrent(cleanupGeneration) &&
+            !state.dbSwitchInProgress && state.database.isOpen()) {
+            RefreshSearchResults(state, true);
+        }
+    }
+#endif
     PumpExternalAiWriteBridge(state);
     // 批量改元数据是后台会话：每帧开头取一次结果，回填必须发生在界面线程。
     state.PumpMetadataBatch();
@@ -35026,8 +35454,6 @@ void RenderUI(AppState& state) {
                 " · " + (state.scanRecursive ? L(Main_IncludeSubfolders) : L(ScanUi_CurrentFolderOnly)) +
                 (state.scanWorkerThreads > 0 ? std::string(" · ") + L(ScanUi_CustomThreads) : "");
             ImGui::TextWrapped("%s", modeSummary.c_str());
-            const bool pendingHasNetwork = std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
-                [](const std::string& path) { return Platform::FileSystem::IsNetworkPath(path); });
             if (state.scanRemoveMissing) ImGui::TextWrapped("%s", L(ScanUi_RemoveReminder));
             if (state.scanBuildSimilarityIndexAfterScan) ImGui::TextDisabled("%s", L(ScanUi_SimilarEnabled));
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
@@ -35056,7 +35482,8 @@ void RenderUI(AppState& state) {
                 // share is touched and an unreachable or denied root cleans nothing.
                 ImGui::Checkbox(L(ScanUi_RemoveInvalid), &state.scanRemoveMissing);
                 ThemeInspector::RegisterLastItem("scan.option.removeMissing");
-                if (pendingHasNetwork) {
+                if (std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
+                                Platform::FileSystem::IsNetworkScanPath)) {
                     if (HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
                     ImGui::TextWrapped("%s", L(ScanUi_ReadonlyCleanMissingHint));
                 }
@@ -36712,30 +37139,7 @@ void RenderUI(AppState& state) {
             ImGui::OpenPopup(L(Misc_CleanGlobalMissingConfirmTitle));
             state.showCleanMissingConfirmDialog = false;
         }
-        if (aura::ui::BeginAlertDialog(L(Misc_CleanGlobalMissingConfirmTitle), L(Misc_CleanGlobalMissingConfirmTitle))) {
-            { ReadingTextScope _readingPopup;  // dialog body is a reading surface
-            const int candidateCount = state.cleanMissingCandidateCount.load(std::memory_order_relaxed);
-            if (candidateCount >= 0) {
-                ImGui::TextWrapped(L(Misc_CleanGlobalMissingConfirmFmt), candidateCount);
-            } else {
-                ImGui::TextUnformatted(L(Misc_CleanGlobalMissingCounting));
-            }
-            ImGui::Spacing();
-            ImGui::BeginDisabled(candidateCount < 0);
-            if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
-                ImGui::CloseCurrentPopup();
-                StopCleanMissingCountProbe(state);
-                StartGlobalMissingRecordsCleanup(state);
-            }
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
-                ImGui::CloseCurrentPopup();
-                StopCleanMissingCountProbe(state);
-            }
-            }
-            aura::ui::EndAlertDialog();
-        }
+        RenderCleanMissingConfirmDialog(state);
 
         ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 38.0f);
         }
@@ -37956,6 +38360,9 @@ void RenderUI(AppState& state) {
                         key == ImGuiKey_LeftShift || key == ImGuiKey_RightShift ||
                         key == ImGuiKey_LeftAlt || key == ImGuiKey_RightAlt ||
                         key == ImGuiKey_LeftSuper || key == ImGuiKey_RightSuper) continue;
+#ifdef __APPLE__
+                    if (key >= ImGuiKey_ReservedForModCtrl && key <= ImGuiKey_ReservedForModSuper) continue;
+#endif
 
                     if (ImGui::IsKeyPressed(key)) {
                         // Tab (no modifiers) advances to the next shortcut slot
@@ -38156,7 +38563,7 @@ void RenderUI(AppState& state) {
                 ImGui::TableSetColumnIndex(0);
                 ImGui::TextWrapped("%s", GetLocalizedString(shortcut.label));
                 ImGui::TableSetColumnIndex(1);
-                ImGui::TextUnformatted(shortcut.binding.toString().c_str());
+                ImGui::TextUnformatted(FixedOpenShortcutText(shortcut.binding).c_str());
                 ImGui::TableSetColumnIndex(2);
                 ImGui::TextDisabled("%s", L(Set_ShortcutFixedBadge));
                 ImGui::TableSetColumnIndex(3);
@@ -38435,7 +38842,7 @@ void RenderUI(AppState& state) {
         if (fileMenuOpen) {
             ThemeMenuPopupStyleScope menuChromeFile(GetUIFontRegular());
             { ChromeTextScope _readingMenuFile; // menu dropdowns share the chrome face.
-            if (ImGui::MenuItem(L(File_OpenFolder), kOpenFolderBinding.toString().c_str())) {
+            if (ImGui::MenuItem(L(File_OpenFolder), FixedOpenShortcutText(kOpenFolderBinding).c_str())) {
                 OpenFolderInBrowser(state);
             }
             if (ImGui::MenuItem(L(File_ScanFolderToDB), "Ctrl+Shift+S")) {
@@ -38806,16 +39213,10 @@ void RenderUI(AppState& state) {
             ImGui::Separator();
 
             ImGui::BeginDisabled(state.isScanning.load());
-#ifdef _WIN32
-            if (ImGui::MenuItem(L(File_OpenDB), kOpenDatabaseBinding.toString().c_str())) {
-                std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
-                    g_hwnd,
-                    GetDefaultDbDirWide());
-                if (!p.empty()) {
-                    // 新数据库 → 重启程序走 splash 加载
-                    SwitchDatabase(state, p);
-                }
+            if (ImGui::MenuItem(L(File_OpenDB), FixedOpenShortcutText(kOpenDatabaseBinding).c_str())) {
+                OpenDatabaseInDefaultDirectory(state);
             }
+#ifdef _WIN32
             if (ImGui::MenuItem(L(File_NewDB), kNewDatabaseBinding.toString().c_str())) {
                 state.showNewDbDialog = true;
             }
@@ -38851,6 +39252,64 @@ void RenderUI(AppState& state) {
                 ImGui::EndMenu();
             }
             ImGui::EndDisabled();
+
+            if (ImGui::MenuItem(L(UcsCsv_Export))) {
+
+                std::filesystem::path suggested = std::filesystem::path(Utf8ToPath(state.currentDbPathUtf8)).parent_path() /
+
+                    "ucs-user-metadata.csv";
+
+                const std::string outputPath = Platform::SaveFileDialog(
+
+                    g_hwnd, L(UcsCsv_Export), suggested.u8string());
+
+                if (!outputPath.empty()) {
+
+                    const std::string csv = state.database.exportUcsMetadataCsv();
+
+                    Platform::FileSystem::StreamWriter writer;
+
+                    const bool exported = writer.Open(outputPath, false, true) &&
+
+                        writer.Write(csv) && writer.CloseChecked();
+
+                    state.ucsCsvImportFeedback = exported ? L(UcsCsv_Exported) : L(UcsCsv_ExportFailed);
+
+                    state.showUcsCsvResultPopup = true;
+
+                }
+
+            }
+
+
+
+            if (ImGui::MenuItem(L(UcsCsv_Import))) {
+
+                const std::string inputPath = Platform::OpenFileDialog(
+
+                    g_hwnd, L(UcsCsv_ImportTitle), "CSV files (*.csv)\0*.csv\0All files (*.*)\0*.*\0");
+
+                if (!inputPath.empty()) {
+
+                    std::string csv;
+
+                    if (!Platform::FileSystem::ReadFileBinaryText(inputPath, csv)) {
+
+                        state.ucsCsvImportFeedback = L(UcsCsv_ReadFailed);
+
+                        state.showUcsCsvResultPopup = true;
+
+                    } else {
+
+                        state.ucsCsvImportPath = inputPath;
+
+                        state.showUcsCsvImportConfirm = true;
+
+                    }
+
+                }
+
+            }
 
             if (ImGui::MenuItem(L(DB_ScanFolder))) {
                 state.scanDialogAutoStart = false;
@@ -39163,6 +39622,8 @@ void RenderUI(AppState& state) {
         ImGui::EndMainMenuBar();
     }
     ImGui::PopFont();
+    DrawUcsCsvImportConfirmPopup(state);
+    DrawUcsCsvWriteResultPopup(state);
 
 
     // MAIN LAYOUT - classic library layout
@@ -40710,9 +41171,25 @@ void RenderUI(AppState& state) {
                 // 非路径输入：不做搜索也不切模式，保持浏览器
             } else {
                 if (!rejectInvalidSlashSearch(textToSearch)) {
-                    state.lastAppliedSearchText = textToSearch;
-                    KeepPlaylistSearchScopeOrEnterDatabase(state);
-                    RefreshSearchResults(state, true);
+#if defined(__APPLE__)
+                    if (!forceCommit &&
+                        state.viewMode == ViewMode::Database &&
+                        !state.dbSwitchInProgress &&
+                        !state.randomSampleMode &&
+                        !state.loadingMore &&
+                        !g_loadAllBatchRuntime.active() &&
+                        !state.searchResults.empty() &&
+                        textToSearch == state.lastAppliedSearchText) {
+                        const int resultLimit = state.loadedCount > AppState::PAGE_SIZE
+                            ? state.loadedCount : AppState::PAGE_SIZE;
+                        RefreshSearchResultsWithRowLimit(state, false, resultLimit);
+                    } else
+#endif
+                    {
+                        state.lastAppliedSearchText = textToSearch;
+                        KeepPlaylistSearchScopeOrEnterDatabase(state);
+                        RefreshSearchResults(state, true);
+                    }
                 }
             }
             state.syncToTab();
@@ -43716,6 +44193,7 @@ void RenderUI(AppState& state) {
                 CoverKey,
                 CoverMode,
                 Category,
+                Subcategory,
                 Artist,
                 Album,
                 Format,
@@ -43782,6 +44260,17 @@ void RenderUI(AppState& state) {
             if (!state.categoryFilterBuffer.empty()) {
                 activeFilters.push_back({FilterChipType::Category, u8"分类: " +
                     harken::sidebar::PickerDisplayName(state.categoryFilterBuffer, L(Filter_DamagedMetadataName))});
+            }
+            if (!state.subcategoryFilterNormalized.empty() || state.subcategoryEmptyFilterActive ||
+                !state.subcategoryPrefixFilterBuffer.empty()) {
+                std::string label = u8"子分类: ";
+                if (state.subcategoryEmptyFilterActive) label += L(UcsSubcategory_Unassigned);
+                else if (!state.subcategoryFilterNormalized.empty()) label += state.subcategoryFilterNormalized;
+                if (!state.subcategoryPrefixFilterBuffer.empty()) {
+                    if (!state.subcategoryFilterNormalized.empty()) label += " / ";
+                    label += u8"前缀 " + state.subcategoryPrefixFilterBuffer;
+                }
+                activeFilters.push_back({FilterChipType::Subcategory, std::move(label)});
             }
             if (!state.artistFilterBuffer.empty()) {
                 activeFilters.push_back({FilterChipType::Artist, u8"艺术家: " +
@@ -44153,6 +44642,11 @@ void RenderUI(AppState& state) {
                             case FilterChipType::Category:
                                 state.categoryFilterBuffer.clear();
                                 break;
+                            case FilterChipType::Subcategory:
+                                state.subcategoryPrefixFilterBuffer.clear();
+                                state.subcategoryFilterNormalized.clear();
+                                state.subcategoryEmptyFilterActive = false;
+                                break;
                             case FilterChipType::Artist:
                                 state.artistFilterBuffer.clear();
                                 state.artistFilterAlternates.clear();
@@ -44236,7 +44730,7 @@ void RenderUI(AppState& state) {
             state.qaRegions.resultsFeedbackEmptyVisible = false;
             state.qaRegions.resultsFeedbackSearchingVisible = false;
 #endif
-            if (state.viewMode == ViewMode::Browser || !state.database.isOpen() ||
+            if (state.viewMode == ViewMode::Browser ||
                 state.startupNeedsDatabaseSetup || state.dbSwitchAwaitingResults ||
                 bodyRect.GetWidth() < 80.0f || bodyRect.GetHeight() < 60.0f) {
                 return;
@@ -44249,6 +44743,23 @@ void RenderUI(AppState& state) {
                 ResultsFeedbackFontScope() { if (font) ImGui::PushFont(font); }
                 ~ResultsFeedbackFontScope() { if (font) ImGui::PopFont(); }
             } feedbackFontScope;
+
+#if defined(__APPLE__)
+            if (!state.database.isOpen()) {
+                const ImVec2 hintPosition(bodyRect.Min.x + workspacePx(18.0f),
+                                          bodyRect.Min.y + workspacePx(26.0f));
+                const float wrapWidth = bodyRect.Max.x - hintPosition.x - workspacePx(18.0f);
+                ImDrawList* hintDrawList = ImGui::GetWindowDrawList();
+                hintDrawList->PushClipRect(bodyRect.Min, bodyRect.Max, true);
+                hintDrawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), hintPosition,
+                    ImGui::GetColorU32(results.secondaryText),
+                    L(MacStartup_OpenLibraryHint), nullptr, wrapWidth);
+                hintDrawList->PopClipRect();
+                return;
+            }
+#else
+            if (!state.database.isOpen()) return;
+#endif
 
             const auto searchElapsed = std::max(0.0, std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - state.lastSearchStartedAt).count());
@@ -44291,6 +44802,19 @@ void RenderUI(AppState& state) {
             if (searching) {
                 char status[256] = {};
                 snprintf(status, sizeof(status), L(Results_SearchingFmt), searchElapsed);
+#if defined(__APPLE__)
+                const ImVec2 textPos(bodyPos.x + workspacePx(18.0f),
+                                     bodyPos.y + workspacePx(26.0f));
+                const float wrapWidth = bodyRect.Max.x - textPos.x - workspacePx(18.0f);
+                if (wrapWidth <= 0.0f) return;
+                const ImVec4 clipRect(bodyRect.Min.x, bodyRect.Min.y, bodyRect.Max.x, bodyRect.Max.y);
+                drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), textPos,
+                                  ImGui::GetColorU32(results.secondaryText),
+                                  status, nullptr, wrapWidth, &clipRect);
+#if ARIS_PREVIEW_ISOLATION
+                const ImVec2 textSize = ImGui::CalcTextSize(status, nullptr, false, wrapWidth);
+#endif
+#else
                 const ImVec2 textSize = ImGui::CalcTextSize(status);
                 const ImVec2 overlaySize((std::max)(120.0f, textSize.x + 24.0f),
                                          textSize.y + 12.0f);
@@ -44307,6 +44831,7 @@ void RenderUI(AppState& state) {
                     ImGui::GetColorU32(uiWithAlpha(results.outline, 0.72f)), 6.0f);
                 const ImVec2 textPos(overlayPos.x + 12.0f, overlayPos.y + 6.0f);
                 drawList->AddText(textPos, ImGui::GetColorU32(results.text), status);
+#endif
 #if ARIS_PREVIEW_ISOLATION
                 state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
                 state.qaRegions.resultsFeedbackSearchingVisible = true;
@@ -44751,7 +45276,7 @@ void RenderUI(AppState& state) {
                 // keeps its index in saved layouts. It sorts like the waveform
                 // column (no sort id) and behaves like any other column.
                 if (showAuditionHeat) {
-                    ImGui::TableSetupColumn(L(Col_AuditionHeat), ImGuiTableColumnFlags_WidthFixed,
+                    ImGui::TableSetupColumn(L(Col_AuditionHeat), harken::results::kAuditionHeatColumnFlags,
                                             auditionHeatWidth, 0);
                 }
                 ImGui::GetCurrentTable()->DisableDefaultContextMenu = true;

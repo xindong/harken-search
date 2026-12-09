@@ -37,6 +37,21 @@ def test_both_completion_owners_record_the_same_report():
     assert WINDOWS.count("RecordScanFailureHistory(") == 1
 
 
+def test_macos_joins_current_and_retired_scans_before_destroying_state():
+    host = (ROOT / "src/platform/macos_app_host.mm").read_text(encoding="utf-8")
+    shutdown = host.split("- (void)applicationWillTerminate:", 1)[1]
+    before_reset = shutdown.split("_appState.reset();", 1)[0]
+    assert re.search(
+        r"\[self\.renderTimer invalidate\];.*"
+        r"_appState->requestCancelScanTask\(\);.*"
+        r"if \(_appState->scanThread\.joinable\(\)\)\s*\{\s*"
+        r"_appState->scanThread\.join\(\);\s*\}.*"
+        r"_appState->joinRetiredScanThreads\(\);",
+        before_reset,
+        re.DOTALL,
+    )
+
+
 def test_recorder_builds_the_report_from_the_same_rows_the_popup_shows():
     assert "input.messages = messages" in CAPTURE
     assert "input.counts = messageCounts" in CAPTURE
@@ -59,6 +74,17 @@ def test_maintenance_page_lists_and_prunes_reports():
     assert re.search(r"scanFailureStore\.Load\(summary\.id, s_scanFailureReport\)", MAINTENANCE)
     # The stored identity is the only thing the page asks for; the path is display only.
     assert "Set_ScanFailureHistoryRetention" in MAINTENANCE
+
+
+def test_history_children_end_even_when_clipped():
+    for child_name in ("##ScanFailureReportList", "##ScanFailureReportDetail"):
+        visibility_block = re.search(
+            rf'^(?P<indent> +)if \(BeginTransientScrollbarChild\("{child_name}",[^\n]*\)\) \{{\n'
+            r'.*?^(?P=indent)\}\n(?P=indent)ImGui::EndChild\(\);',
+            MAINTENANCE,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        assert visibility_block, child_name
 
 
 def test_report_labels_exist_in_every_language():
@@ -171,3 +197,23 @@ def test_export_titles_exist_in_every_language():
         assert key in entries, key
         for language in ("zh", "en", "ja"):
             assert entries[key][language].strip(), (key, language)
+
+
+def test_macos_export_uses_a_native_save_panel():
+    cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    dialog = "src/platform/scan_failure_export_dialog_macos.mm"
+    assert f"set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE {dialog})" in cmake
+    source = (ROOT / dialog).read_text(encoding="utf-8")
+    assert "NSSavePanel" in source
+    assert "suggestedNameUtf8" in source and "setNameFieldStringValue:" in source
+    assert "[panel runModal] != NSModalResponseOK" in source
+
+
+def test_macos_joins_active_and_retired_scan_threads_before_destroying_state():
+    host = (ROOT / "src/platform/macos_app_host.mm").read_text(encoding="utf-8")
+    shutdown = host.split("- (void)applicationWillTerminate:", 1)[1]
+    shutdown = shutdown.split("- (BOOL)applicationShouldTerminateAfterLastWindowClosed:", 1)[0]
+    assert shutdown.index("_appState->requestCancelScanTask()") < shutdown.index("_appState->scanThread.join()")
+    assert "if (_appState->scanThread.joinable())" in shutdown
+    assert shutdown.index("_appState->scanThread.join()") < shutdown.index("_appState->joinRetiredScanThreads()")
+    assert shutdown.index("_appState->joinRetiredScanThreads()") < shutdown.index("_appState.reset()")

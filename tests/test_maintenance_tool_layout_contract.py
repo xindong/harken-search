@@ -53,18 +53,29 @@ class MaintenanceToolLayoutContract(unittest.TestCase):
 
     def test_cleanup_and_cover_rebuild_share_one_status_row(self) -> None:
         calls = re.findall(r"drawStatusRow\(", TOOLS)
-        self.assertEqual(len(calls), 2, calls)  # cleanup + cover rebuild
+        self.assertEqual(len(calls), 3, calls)  # Windows cleanup, Mac cleanup, cover rebuild
         self.assertIn("state.cleanupInvalidRecordsCancel", TOOLS)
+        self.assertIn("state.requestCancelScanTask()", TOOLS)
         self.assertIn("state.coverRebuildCancel", TOOLS)
 
     def test_cleanup_progress_shows_percentage_and_checked_count(self) -> None:
         self.assertIn("L(Set_CleanProgressFmt)", TOOLS)
         self.assertIn('"maint-clean-cancel"', TOOLS)
 
+    def test_cover_rebuild_progress_shows_percentage_and_scanned_count(self) -> None:
+        body = _between("heading(L(Set_GroupCoverIndex))", "heading(L(Set_ScanFailureHistory))")
+        self.assertIn("L(Scan_ProgressCountFmt)", body)
+        self.assertRegex(body, r'snprintf\(\w+, sizeof\(\w+\), "%d%%  %s",')
+        self.assertRegex(body, r'drawStatusRow\(rebuilding, progress, label,')
+
     def test_action_buttons_use_one_shared_width(self) -> None:
         # 行高由 #281 改成 ImGui::GetFrameHeight()，宽度仍统一取 actionW；
         # 两边都不再允许写死像素，避免同一页出现第二种按钮尺寸。
-        self.assertIn("const float actionW = std::min(200.0f", TOOLS)
+        self.assertIn("const float preferredActionW = std::min(200.0f", TOOLS)
+        self.assertIn("ImGui::CalcTextSize(relinkLabel).x", TOOLS)
+        self.assertIn("ImGui::GetStyle().FramePadding.x * 2.0f", TOOLS)
+        self.assertIn("std::min(availW, std::max(preferredActionW, relinkLabelW))", TOOLS)
+        self.assertIn("ActionButton(relinkLabel, ImVec2(actionW, actionH))", TOOLS)
         self.assertIn("const float actionH = ImGui::GetFrameHeight();", TOOLS)
         for label in ("Main_RefreshHealthBtn", "Set_ClearSimilarAnalysis", "Set_CleanInvalid2",
                       "Set_RebuildCoverIndex", "Set_ClearDetailCache", "Set_ClearMiniCache"):
@@ -80,6 +91,14 @@ class MaintenanceToolLayoutContract(unittest.TestCase):
         self.assertIn('ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar'
                       '|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)', ACTIONS)
         self.assertIn('ImGui::BeginChild("SettingsToolBody"', ACTIONS)
+
+    def test_mac_maintenance_modal_tracks_the_current_viewport(self) -> None:
+        placement = ACTIONS[:ACTIONS.index('ImGui::BeginPopupModal("###SettingsTool"')]
+        self.assertRegex(placement, r'#ifdef __APPLE__\s+if \(editor\.action == "maintenance"\)')
+        self.assertIn("viewport->WorkSize.x - 40.f", placement)
+        self.assertIn("viewport->WorkSize.y - 40.f", placement)
+        self.assertIn("ImGui::SetNextWindowPos(maintenanceCenter, ImGuiCond_Always", placement)
+        self.assertRegex(placement, r"ImGui::SetNextWindowSize\(ImVec2\(maintenanceWidth, maintenanceHeight\),\s*ImGuiCond_Always\)")
 
     def test_close_label_is_chinese(self) -> None:
         self.assertEqual(ENTRIES["Main_CloseBtn"]["zh"], "关闭")
@@ -106,7 +125,7 @@ class MaintenanceToolLayoutContract(unittest.TestCase):
 
     def test_similar_clear_cancel_sits_outside_the_disabled_scope(self) -> None:
         body = _between("L(Set_ClearSimilarConfirmFmt)",
-                        "heading(L(Set_GroupInvalidRecords))")
+                        "#ifdef _WIN32")
         self.assertEqual(len(re.findall(r"ImGui::BeginDisabled\(", body)), 1, body)
         self.assertEqual(len(re.findall(r"ImGui::EndDisabled\(\);", body)), 1, body)
         close = body.index("ImGui::EndDisabled();")

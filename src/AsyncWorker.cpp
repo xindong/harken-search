@@ -175,6 +175,9 @@ uint64_t BuildSearchFilterSignature(const SearchFilter& filter, int viewMode, in
     hashCombine(filter.keyword);
     hashCombine(filter.folderPath);
     hashCombine(filter.category);
+    hashCombine(filter.ucsSubcategoryValue);
+    hashCombine(filter.ucsSubcategoryPrefix);
+    h ^= (uint64_t)filter.ucsSubcategoryEmptyOnly; h *= 0x100000001B3ull;
     hashCombine(filter.artist);
     hashCombine(filter.album);
     hashCombine(filter.format);
@@ -215,6 +218,9 @@ static std::string BuildFacetCacheKey(const AsyncSearchRequest& req, int64_t tot
         << req.selectedFolderPath << '|'
         << req.filter.keyword << '|'
         << req.filter.category << '|'
+        << req.filter.ucsSubcategoryValue << '|'
+        << req.filter.ucsSubcategoryPrefix << '|'
+        << req.filter.ucsSubcategoryEmptyOnly << '|'
         << req.filter.folderPath << '|'
         << req.filter.minDuration << '|'
         << req.filter.maxDuration << '|'

@@ -41,6 +41,22 @@ if(MSVC)
 endif()
 add_test(NAME SidebarMetadataPicker COMMAND TestSidebarMetadataPicker)
 
+add_executable(TestUcsSubcategory EXCLUDE_FROM_ALL tests/test_ucs_subcategory.cpp)
+target_include_directories(TestUcsSubcategory PRIVATE src)
+target_compile_features(TestUcsSubcategory PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestUcsSubcategory PRIVATE /utf-8)
+endif()
+add_test(NAME UcsSubcategory COMMAND TestUcsSubcategory)
+
+add_executable(TestUcsMetadataCsv EXCLUDE_FROM_ALL tests/test_ucs_metadata_csv.cpp)
+target_include_directories(TestUcsMetadataCsv PRIVATE src)
+target_compile_features(TestUcsMetadataCsv PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestUcsMetadataCsv PRIVATE /utf-8)
+endif()
+add_test(NAME UcsMetadataCsv COMMAND TestUcsMetadataCsv)
+
 add_executable(TestAITaskQueueStop EXCLUDE_FROM_ALL
     tests/test_ai_task_queue_stop.cpp
     src/AITaskQueueStopGate.cpp)
@@ -506,6 +522,9 @@ else()
         # The open-library picker is a native panel on macOS; the std source is a
         # cancel-only stub and would leave the product button dead.
         set(AURO_DATABASE_FILE_DIALOG_SOURCE src/platform/database_file_dialog_macos.mm)
+        set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_macos.mm)
+    else()
+        set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_std.cpp)
     endif()
     set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_std.cpp)
     set(AURO_AVATAR_IMAGE_FILE_DIALOG_SOURCE src/platform/avatar_image_file_dialog_std.cpp)
@@ -513,8 +532,10 @@ else()
     set(AURO_THESAURUS_JSON_DIALOG_SOURCE src/platform/thesaurus_json_dialog_std.cpp)
     set(AURO_SETTINGS_IMPORT_DIALOG_SOURCE src/platform/settings_import_dialog_std.cpp)
     set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_std.cpp)
+    if(APPLE)
+        set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_macos.mm)
+    endif()
     set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
-    set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_std.cpp)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_std.cpp)
     set(AURO_PROTOOLS_PATH_ENCODING_SOURCE src/platform/pro_tools_path_encoding_std.cpp)
 endif()
@@ -924,6 +945,22 @@ if(WIN32)
     target_link_libraries(TestHarkenLegacyDataMigrator PRIVATE shell32 ole32)
     add_test(NAME HarkenLegacyDataMigrator COMMAND TestHarkenLegacyDataMigrator)
 
+elseif(APPLE)
+    add_executable(TestHarkenUserDataLayoutMac EXCLUDE_FROM_ALL
+        tests/test_harken_user_data_layout_macos.cpp
+        src/platform/harken_user_data_layout_macos.cpp
+    )
+    target_include_directories(TestHarkenUserDataLayoutMac PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_features(TestHarkenUserDataLayoutMac PRIVATE cxx_std_17)
+    add_test(NAME HarkenUserDataLayoutMac COMMAND TestHarkenUserDataLayoutMac)
+    add_test(NAME HarkenUserDataStartupLayoutMac
+        COMMAND TestHarkenUserDataLayoutMac --startup-layout)
+
+endif()
+
+if(WIN32)
     add_executable(TestFloatingPanelClampPolicy EXCLUDE_FROM_ALL tests/test_floating_panel_clamp_policy.cpp)
     target_include_directories(TestFloatingPanelClampPolicy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_features(TestFloatingPanelClampPolicy PRIVATE cxx_std_17)
@@ -948,11 +985,6 @@ if(WIN32)
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_maintenance_action_height_contract.py")
     set_tests_properties(MaintenanceActionHeightContract PROPERTIES
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-    add_test(NAME SettingsTransportGroupCardLayerSourceContract
-        COMMAND ${Python3_EXECUTABLE} -m pytest -q
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings_transport_group_card_layer.py")
-    set_tests_properties(SettingsTransportGroupCardLayerSourceContract PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     add_executable(TestDockLayoutTree EXCLUDE_FROM_ALL tests/test_dock_layout_tree.cpp src/DockLayout.cpp)
     target_include_directories(TestDockLayoutTree PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -1316,6 +1348,8 @@ add_executable(TestDiagnosticLogBundle EXCLUDE_FROM_ALL
 )
 if(WIN32)
     target_sources(TestDiagnosticLogBundle PRIVATE src/platform/text_encoding_win32.cpp)
+elseif(APPLE)
+    target_sources(TestDiagnosticLogBundle PRIVATE src/platform/update_persistence_port.cpp)
 endif()
 target_include_directories(TestDiagnosticLogBundle PRIVATE
     src thirdparty "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -1843,6 +1877,17 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
     target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
     add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestPlatformMacOpenShortcutInput EXCLUDE_FROM_ALL
+        tests/test_platform_mac_open_shortcut_input.mm
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacOpenShortcutInput PRIVATE ${IMGUI_DIR})
+    target_compile_features(TestPlatformMacOpenShortcutInput PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacOpenShortcutInput PRIVATE IMGUI_USE_WCHAR32)
+    target_link_libraries(TestPlatformMacOpenShortcutInput PRIVATE "-framework Cocoa" "-framework GameController")
+    add_test(NAME TestPlatformMacOpenShortcutInput COMMAND TestPlatformMacOpenShortcutInput)
+    aura_set_test_labels(TestPlatformMacOpenShortcutInput core)
     add_executable(TestPlatformMacUiFonts EXCLUDE_FROM_ALL
         tests/test_platform_mac_ui_fonts.cpp
         src/platform/ui_fonts_macos.cpp
@@ -2138,6 +2183,9 @@ endif()
 # Behavior-module test target wiring for the integrated Aris workflow layer.
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_similarity_runtime.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_search_behavior_tests.cmake" OPTIONAL)
+add_test(NAME TestUcsSubcategoryDatabase COMMAND TestDatabaseFeatures --ucs-subcategory)
+set_tests_properties(TestUcsSubcategoryDatabase PROPERTIES TIMEOUT 180)
+aura_set_test_labels(TestUcsSubcategoryDatabase db)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_external_ai_mcp.cmake")
 
 option(HARKEN_YAMNET_QA_SCAN "Enable the internal isolated Windows YAMNet scan" OFF)
@@ -2227,6 +2275,9 @@ if(WIN32)
    aura_set_test_labels(Mp3MetadataSearch db)
    add_test(NAME FlacMetadataSearch COMMAND TestPreviewPinyinDatabase --flac-search)
    aura_set_test_labels(FlacMetadataSearch db)
+endif()
+
+if(WIN32 OR APPLE)
     add_executable(TestCoverWallOrderIndex EXCLUDE_FROM_ALL
         tests/test_cover_wall_order_index.cpp
         tests/test_database_link_stubs.cpp
@@ -2252,9 +2303,6 @@ if(WIN32)
         src/WaveformExtractor.cpp
         src/NativeFloatReader.cpp
         src/platform/audio_data_source_miniaudio.cpp
-        src/platform/harken_user_data_layout.cpp
-        src/platform/harken_legacy_data_migrator.cpp
-        src/platform/filesystem_win32.cpp
         src/platform/filesystem_std.cpp
         src/platform/audio_file_miniaudio.cpp
         ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
@@ -2271,20 +2319,33 @@ if(WIN32)
         ${SQLITE_DIR}
         ${IMGUI_DIR}
     )
-    target_link_libraries(TestCoverWallOrderIndex PRIVATE
-        opengl32 gdi32 ole32 windowscodecs uuid shell32 comdlg32 winmm mfplat mfreadwrite mfuuid
-    )
+    if(WIN32)
+        target_sources(TestCoverWallOrderIndex PRIVATE
+            src/platform/harken_user_data_layout.cpp
+            src/platform/harken_legacy_data_migrator.cpp
+            src/platform/filesystem_win32.cpp
+        )
+        target_link_libraries(TestCoverWallOrderIndex PRIVATE
+            opengl32 gdi32 ole32 windowscodecs uuid shell32 comdlg32 winmm mfplat mfreadwrite mfuuid
+        )
+        target_compile_options(TestCoverWallOrderIndex PRIVATE /W3 /MP /utf-8)
+        set_target_properties(TestCoverWallOrderIndex PROPERTIES
+            LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+            LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+        )
+    elseif(APPLE)
+        target_sources(TestCoverWallOrderIndex PRIVATE src/FileTypeVisibilityPolicy.cpp)
+        harken_link_database_behavior_test(TestCoverWallOrderIndex)
+    endif()
     target_compile_definitions(TestCoverWallOrderIndex PRIVATE
         UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
         AURO_TEST_EXTERNAL_PATH_ATTRIBUTES
     )
-    target_compile_options(TestCoverWallOrderIndex PRIVATE /W3 /MP /utf-8)
-    set_target_properties(TestCoverWallOrderIndex PROPERTIES
-        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
-        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
-    )
     add_test(NAME CoverWallOrderIndex COMMAND TestCoverWallOrderIndex)
     aura_set_test_labels(CoverWallOrderIndex db)
+endif()
+
+if(WIN32)
     add_executable(TestPreviewNasProbe EXCLUDE_FROM_ALL
         tests/test_preview_nas_probe.cpp
         src/platform/filesystem_std.cpp
@@ -2443,6 +2504,10 @@ aris_attach_generated_localization()
 # Generate integrity signature file (SHA-256 hash of exe for tamper detection)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME SettingsTransportGroupCardLayerSourceContract
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_settings_transport_group_card_layer.py")
+
     add_custom_command(TARGET HarkenSearch POST_BUILD
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_sig.py"
             "$<TARGET_FILE:HarkenSearch>" "$<TARGET_FILE:HarkenSearch>.sig"

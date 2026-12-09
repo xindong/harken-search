@@ -431,6 +431,9 @@ public:
 
     // State queries
     bool isPlaying() const;
+    bool hasPendingStopReset() const {
+        return m_stopResetPending.load(std::memory_order_acquire);
+    }
     bool isPaused() const;
     bool isLoaded() const;
     uint32_t getEngineSampleRate() const;

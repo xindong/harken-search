@@ -169,6 +169,7 @@ class LocaleContract(unittest.TestCase):
             "Batch_RuleEditOldValue", "Batch_RuleEditNewValue",
             "Batch_RuleEditValue", "Batch_RuleEditFixedValue", "Batch_RuleEditSeparator",
             "Batch_RuleModeSetFixed", "Batch_RuleModeAppendBefore", "Batch_RuleModeAppendAfter",
+            "Batch_RuleKeywordTerm", "Batch_RuleKeywordField",
         ]
         for key in required:
             with self.subTest(key=key):

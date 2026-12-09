@@ -126,7 +126,7 @@ class SearchSuggestionCandidateTests(unittest.TestCase):
             read_only_source.index("ensureSearchSuggestionVocabulary("),
             read_only_source.index("attachSidecarDatabases("),
         )
-        self.add_terms("water_splash")
+        self.add_terms("water_splash", "混音")
         self.database.commit()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "audio.db"
@@ -138,6 +138,12 @@ class SearchSuggestionCandidateTests(unittest.TestCase):
                 read_only.execute("PRAGMA query_only = ON")
                 args = ("water", "wates", 8, 254, "|wav|")
                 self.assertEqual(read_only.execute(SUGGESTION_SQL, args).fetchall(), [("water",)])
+                prefix = "混"
+                upper = chr(ord(prefix) + 1)
+                for budget, expected in ((5, []), (6, [("混音",)])):
+                    with self.subTest(budget=budget):
+                        args = (prefix, upper, 8, budget, "|wav|")
+                        self.assertEqual(read_only.execute(SUGGESTION_SQL, args).fetchall(), expected)
 
 
 if __name__ == "__main__":

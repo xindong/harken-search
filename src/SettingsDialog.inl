@@ -90,6 +90,8 @@
         }
         const auto previousDay=schedule::Palette(schedule::Period::Day);
         const auto previousNight=schedule::Palette(schedule::Period::Night);
+        const auto previousDayName=schedule::ImportedThemeName(schedule::Period::Day);
+        const auto previousNightName=schedule::ImportedThemeName(schedule::Period::Night);
         bool dayWritten=false,nightWritten=false;
         std::string paletteError;
         bool saved=true;
@@ -98,7 +100,7 @@
             if (nextIndex==oldIndex && nextImported==oldImported) return true;
             ThemeColorScheme scheme;
             if (!su::ResolveSchedulePalette(nextIndex,nextImported,scheme)) return false;
-            written=schedule::SavePalette(period,scheme,paletteError);
+            written=schedule::SavePalette(period,scheme,paletteError,nextImported);
             return written;
         };
         saved=savePaletteIfChanged(schedule::Period::Day,nextRuntime.day,oldRuntime.day,
@@ -147,8 +149,8 @@
             state.pendingReverseRestore=oldPendingReverseRestore;
             std::string rollbackError;
             bool restored=true;
-            if (dayWritten) restored &= schedule::SavePalette(schedule::Period::Day,previousDay,rollbackError);
-            if (nightWritten) restored &= schedule::SavePalette(schedule::Period::Night,previousNight,rollbackError);
+            if (dayWritten) restored &= schedule::SavePalette(schedule::Period::Day,previousDay,rollbackError,previousDayName);
+            if (nightWritten) restored &= schedule::SavePalette(schedule::Period::Night,previousNight,rollbackError,previousNightName);
             if (themePreferencesChanged) schedule::SetMode(state,schedule::Mode::Off);
             state.settings=oldSettings;
             if (themePreferencesChanged) {
@@ -243,9 +245,13 @@
 #endif
     const auto* viewport=ImGui::GetMainViewport();
     const float maxW=std::max(640.f,viewport->WorkSize.x-40.f), maxH=std::max(480.f,viewport->WorkSize.y-40.f);
-    const ImVec2 minimum(std::min(880.f,maxW),std::min(600.f,maxH));
     float savedW=state.settings.settingsDialogWidth, savedH=state.settings.settingsDialogHeight;
+#ifdef __APPLE__
+    const ImVec2 minimum(std::min(AppSettings::kMacSettingsDialogMinWidth,maxW),std::min(520.f,maxH));
+#else
+    const ImVec2 minimum(std::min(880.f,maxW),std::min(600.f,maxH));
     if (savedW<=860 && savedH<=560) {savedW=1120;savedH=800;}
+#endif
     ImGui::SetNextWindowSize(ImVec2(std::clamp(savedW,minimum.x,maxW),std::clamp(savedH,minimum.y,maxH)),ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
     ImGui::SetNextWindowSizeConstraints(minimum,ImVec2(maxW,maxH));
@@ -558,7 +564,7 @@
                 // An inset row keeps its separator inside the same column as the text,
                 // otherwise the line would run under the card's right padding.
                 const ImVec2 line=ImGui::GetCursorScreenPos();
-                if(rightInset>0.f)ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),ImVec2(line.x+rowW,line.y+3.f),false);
+                if(rightInset>0.f)ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),ImVec2(line.x+rowW,line.y+3.f),true);
                 ImGui::Separator();
                 if(rightInset>0.f)ImGui::PopClipRect();
             }

@@ -457,6 +457,9 @@ static uint64_t BuildCoverPrefetchSignature(const AppState& state) {
     mix(HashString64(state.artistFilterBuffer));
     mix(HashString64(state.albumFilterBuffer));
     mix(HashString64(state.categoryFilterBuffer));
+    mix(HashString64(state.subcategoryPrefixFilterBuffer));
+    mix(HashString64(state.subcategoryFilterNormalized));
+    mix((uint64_t)state.subcategoryEmptyFilterActive);
     mix((uint64_t)state.coverFilterActive);
     mix(HashString64(state.coverFilterPath));
     mix((uint64_t)state.searchResults.size());
@@ -6404,6 +6407,9 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"artist\":\"" + jsonEscape(state.artistFilterBuffer) + "\",";
         result += "\"album\":\"" + jsonEscape(state.albumFilterBuffer) + "\",";
         result += "\"category\":\"" + jsonEscape(state.categoryFilterBuffer) + "\",";
+        result += "\"subcategory_prefix\":\"" + jsonEscape(state.subcategoryPrefixFilterBuffer) + "\",";
+        result += "\"subcategory_value\":\"" + jsonEscape(state.subcategoryFilterNormalized) + "\",";
+        result += "\"subcategory_empty\":" + std::string(state.subcategoryEmptyFilterActive ? "true" : "false") + ",";
         result += "\"format\":\"" + jsonEscape(formatFilterValue(state.formatFilterIndex)) + "\"},";
 #if ARIS_PREVIEW_ISOLATION
         result += "\"qa_filter_extras\":{";
@@ -7075,6 +7081,54 @@ static void PollQaCommandFile(AppState& state) {
         }
 #else
         result = "{\"ok\":false,\"error\":\"preview only\"}";
+#endif
+
+    } else if (cmd == "ucs_subcategory") {
+#if ARIS_PREVIEW_ISOLATION
+        // UCS subcategory facet/prefix/unassigned states through the same filter
+        // fields the sidebar writes; no OS input is injected.
+        const std::string actionRaw = getStr(raw, "action");
+        const std::string action = actionRaw.empty() ? "state" : actionRaw;
+        if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire)) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else if (action != "state" && action != "filter") {
+            result = R"({"ok":false,"error":"invalid_ucs_subcategory_action"})";
+        } else {
+            if (action == "filter") {
+                state.viewMode = ViewMode::Database;
+                state.subcategoryFilterNormalized = getStr(raw, "value");
+                state.subcategoryPrefixFilterBuffer = getStr(raw, "prefix");
+                state.subcategoryEmptyFilterActive = getBool(raw, "unassigned", false);
+                cancelPendingSearchForQaMutation();
+                RefreshSearchResults(state, true);
+                pumpImmediateSearchForQa();
+            }
+            nlohmann::json facets = nlohmann::json::array();
+            for (const auto& facet : state.database.getUcsSubcategoryFacets(2000)) {
+                nlohmann::json sources = nlohmann::json::array();
+                for (const auto& value : facet.values) {
+                    sources.push_back({{"raw", value.rawValue},
+                                       {"source", value.source},
+                                       {"count", value.fileCount}});
+                }
+                facets.push_back({{"normalized", facet.normalizedValue},
+                                  {"count", facet.fileCount},
+                                  {"unassigned", facet.unassigned},
+                                  {"sources", sources}});
+            }
+            nlohmann::json payload;
+            payload["ok"] = true;
+            payload["cmd"] = "ucs_subcategory";
+            payload["value"] = state.subcategoryFilterNormalized;
+            payload["prefix"] = state.subcategoryPrefixFilterBuffer;
+            payload["unassigned"] = state.subcategoryEmptyFilterActive;
+            payload["result_count"] = static_cast<int64_t>(state.searchResults.size());
+            payload["total_count"] = state.totalFileCount;
+            payload["facets"] = facets;
+            result = payload.dump();
+        }
+#else
+        result = R"({"ok":false,"error":"preview only"})";
 #endif
 
     } else if (cmd == "folder_search_pointer") {
@@ -8188,6 +8242,9 @@ static void PollQaCommandFile(AppState& state) {
         const std::string artist = getStr(raw, "artist");
         const std::string album = getStr(raw, "album");
         const std::string category = getStr(raw, "category");
+        const std::string subcategoryPrefix = getStr(raw, "subcategory_prefix");
+        const std::string subcategoryValue = getStr(raw, "subcategory_value");
+        const bool subcategoryEmpty = getBool(raw, "subcategory_empty", false);
         const std::string format = getStr(raw, "format");
         std::string appliedKind;
         std::string appliedValue;
@@ -8206,6 +8263,14 @@ static void PollQaCommandFile(AppState& state) {
             state.categoryFilterBuffer = category;
             appliedKind = "category";
             appliedValue = category;
+        }
+        if (!subcategoryPrefix.empty() || !subcategoryValue.empty() || subcategoryEmpty) {
+            state.subcategoryPrefixFilterBuffer = subcategoryPrefix;
+            state.subcategoryFilterNormalized = subcategoryValue;
+            state.subcategoryEmptyFilterActive = subcategoryEmpty;
+            appliedKind = "subcategory";
+            appliedValue = subcategoryEmpty ? "unassigned"
+                : !subcategoryValue.empty() ? subcategoryValue : subcategoryPrefix;
         }
         if (!format.empty()) {
             state.formatFilterIndex = formatFilterIndexFromValue(format);
@@ -8229,6 +8294,9 @@ static void PollQaCommandFile(AppState& state) {
         state.artistFilterAlternates.clear();
         state.albumFilterBuffer.clear();
         state.categoryFilterBuffer.clear();
+        state.subcategoryPrefixFilterBuffer.clear();
+        state.subcategoryFilterNormalized.clear();
+        state.subcategoryEmptyFilterActive = false;
         state.formatFilterIndex = 0;
         cancelPendingSearchForQaMutation();
         state.preferDeferredCountForNextRefresh = !ShouldUseHarnessImmediateFilterRefresh();

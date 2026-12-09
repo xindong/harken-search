@@ -517,6 +517,9 @@ target_include_directories(TestStage6PlaybackLoadSeekProbe PRIVATE
     ${IMGUI_DIR}
 )
 harken_link_database_behavior_test(TestStage6PlaybackLoadSeekProbe)
+if(APPLE)
+    target_sources(TestStage6PlaybackLoadSeekProbe PRIVATE tests/test_macos_audio_stop_reset.cpp)
+endif()
 target_compile_definitions(TestStage6PlaybackLoadSeekProbe PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
 )
@@ -977,6 +980,8 @@ if(MSVC)
 endif()
 add_test(NAME TestBackfillRecoveryWorker COMMAND TestBackfillRecoveryWorker)
 aura_set_test_labels(TestBackfillRecoveryWorker db)
+add_test(NAME TestAssetBackfillOverlay COMMAND TestBackfillRecoveryWorker --asset-progress)
+aura_set_test_labels(TestAssetBackfillOverlay db)
 
 # T1.3: head+tail+size XXH3 stream hash anti-collision ctest.
 # See docs/plans/2026-04-30-cover-folder-canonical-key-refactor.md (T1.3)
@@ -1212,6 +1217,46 @@ endif()
 add_test(NAME TestWaveformSpectralOgg COMMAND TestWaveformSpectralOgg)
 aura_set_test_labels(TestWaveformSpectralOgg audio)
 
+# Evidence-only renderer: dumps the spectral color timeline for a WAV as light/dark PPM strips.
+# Not a test (no assertions); built on demand to show punch/transient coloring before and after.
+add_executable(RenderSpectralStrip EXCLUDE_FROM_ALL
+    tests/render_spectral_strip.cpp
+    src/WaveformSpectralAnalysis.cpp
+    src/DiagnosticsLogger.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    src/platform/media_foundation_audio_unsupported.cpp
+    tests/miniaudio_impl.cpp
+)
+target_include_directories(RenderSpectralStrip PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(RenderSpectralStrip PRIVATE cxx_std_17)
+if(WIN32)
+    target_sources(RenderSpectralStrip PRIVATE
+        src/platform/text_encoding_win32.cpp
+        src/platform/emergency_file_writer_win32.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/filesystem_win32.cpp
+        src/platform/thread_id_win32.cpp
+    )
+else()
+    target_sources(RenderSpectralStrip PRIVATE
+        src/platform/text_encoding_std.cpp
+        src/platform/emergency_file_writer_std.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/thread_id_std.cpp
+    )
+endif()
+target_compile_definitions(RenderSpectralStrip PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+    target_compile_options(RenderSpectralStrip PRIVATE /W3 /utf-8)
+    set_target_properties(RenderSpectralStrip PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+
 add_executable(TestImportPrecomputeWaveform EXCLUDE_FROM_ALL
     tests/test_import_precompute_waveform.cpp
     tests/test_database_link_stubs.cpp
@@ -1434,6 +1479,15 @@ if(MSVC)
 endif()
 add_test(NAME TestSwitchDatabaseBoundary COMMAND TestSwitchDatabaseBoundary)
 aura_set_test_labels(TestSwitchDatabaseBoundary core)
+
+if(APPLE)
+    add_executable(TestMacosStartupSlowHint EXCLUDE_FROM_ALL
+        tests/test_macos_startup_slow_hint.cpp
+    )
+    target_include_directories(TestMacosStartupSlowHint PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME TestMacosStartupSlowHint COMMAND TestMacosStartupSlowHint)
+    aura_set_test_labels(TestMacosStartupSlowHint core)
+endif()
 
 # Clear-Play-History side-effect contract: must not touch cover/waveform caches.
 # Pins the 2026-06-12 bug fix where the Tools menu entry incorrectly called
@@ -4675,6 +4729,12 @@ elseif(APPLE)
         tests/test_utils_credentials_stub.cpp
         src/platform/harken_user_data_layout_macos.cpp
     )
+else()
+    target_sources(TestBatchMetadataRuleEdit PRIVATE
+        tests/test_get_exe_dir_stub.cpp
+        tests/test_settings_encryption_layout_stub.cpp
+        tests/test_utils_credentials_stub.cpp
+    )
 endif()
 target_include_directories(TestBatchMetadataRuleEdit PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -5931,6 +5991,7 @@ aura_set_test_labels(CoverWallPageDedupe db)
 
 add_executable(TestDatabaseFeatures EXCLUDE_FROM_ALL
     tests/test_database_features.cpp
+    tests/test_ucs_subcategory_database.cpp
     tests/test_database_fts_trigger_concurrency.cpp
     tests/test_database_link_stubs.cpp
     tests/test_appstate_link_stubs.cpp
@@ -6010,6 +6071,10 @@ add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy
 aura_set_test_labels(TestLegacyMp3SearchMigration db)
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
+add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)
+aura_set_test_labels(LegacyVorbisRefresh db)
+add_test(NAME MusicOnlyFlacScan COMMAND TestDatabaseFeatures --music-only-flac-scan)
+aura_set_test_labels(MusicOnlyFlacScan db)
 add_test(NAME TestLegacyDescriptionDisplay COMMAND TestDatabaseFeatures)
 set_tests_properties(TestLegacyDescriptionDisplay PROPERTIES
     ENVIRONMENT "HARKEN_DESCRIPTION_DISPLAY_ONLY=1")

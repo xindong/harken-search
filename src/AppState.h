@@ -626,6 +626,9 @@ struct ListTab {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterText;
     std::string categoryFilterText;
+    std::string subcategoryPrefixFilterText;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int formatFilterIndex = 0;
     int channelFilterIndex = 0;
     float minDurationFilter = 0.0f;
@@ -750,6 +753,9 @@ struct TabPresetEntry {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterText;
     std::string categoryFilterText;
+    std::string subcategoryPrefixFilterText;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int         formatFilterIndex = 0;
     int         channelFilterIndex = 0;
     float       minDurationFilter = 0.0f;
@@ -878,8 +884,14 @@ struct AppSettings {
     // Application-level interface scale (80-200). Multiplies the monitor DPI so the
     // whole UI can grow or shrink without changing Windows scaling.
     int uiScalePercent = 100;
+#ifdef __APPLE__
+    static constexpr float kMacSettingsDialogMinWidth = 760.f;
+    float settingsDialogWidth = 1120.0f;
+    float settingsDialogHeight = 800.0f;
+#else
     float settingsDialogWidth = 860.0f;
     float settingsDialogHeight = 560.0f;
+#endif
     float waveformPanelHeight = 200.0f;
     float sidebarRelatedPathsHeight = 104.0f;
     float meterWidth = 68.0f;  // Loudness meter width (px); user-draggable, clamp [40, 300]
@@ -2136,7 +2148,10 @@ struct AppState {
     std::mutex scanTaskMutex;
     std::shared_ptr<std::atomic<bool>> scanTaskCancelToken;
     std::atomic<uint64_t> scanTaskGeneration{0};
-    bool needsDatabaseRefresh = false;
+#ifdef __APPLE__
+    std::atomic<uint64_t> macMissingRecordsRefreshGeneration{0};
+#endif
+    std::atomic<bool> needsDatabaseRefresh{false};
     bool needsCoverWallReload = false;
     bool coverWallDisplayRefreshRequested = false;
     bool coverWallDatabaseInvalidationRequested = false;
@@ -2619,6 +2634,9 @@ struct AppState {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterBuffer;
     std::string categoryFilterBuffer;
+    std::string subcategoryPrefixFilterBuffer;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int formatFilterIndex = 0;
     int channelFilterIndex = 0;
     float minDurationFilter = 0.0f;
@@ -3030,6 +3048,10 @@ struct AppState {
     int64_t metadataEditFileId = -1;
     bool metadataBatchMode = false;
     std::vector<int64_t> metadataBatchIds;
+    bool showUcsCsvImportConfirm = false;
+    bool showUcsCsvResultPopup = false;
+    std::string ucsCsvImportPath;
+    std::string ucsCsvImportFeedback;
     char metadataDescBuffer[1024] = "";
     char metadataKeywordsBuffer[512] = "";
     char metadataCategoryBuffer[256] = "";
