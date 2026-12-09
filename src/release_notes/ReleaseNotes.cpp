@@ -221,6 +221,14 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
             return false;
         }
         const auto sectionTitleEn = ReadOptionalTranslation(sectionJson, "title_en");
+        std::vector<std::string> sectionContributors;
+        if (!ReadStringArray(sectionJson, "contributors", sectionContributors)) return false;
+        for (const auto& contributor : sectionContributors) {
+            if (std::find(release.contributors.begin(), release.contributors.end(), contributor) ==
+                release.contributors.end()) {
+                release.contributors.push_back(contributor);
+            }
+        }
         const auto groups = sectionJson.find("items");
         if (groups == sectionJson.end() || !groups->is_array()) return false;
         bool objectHeadingEmitted = false;
@@ -249,6 +257,7 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
                     if (author.empty() && !release.contributors.empty()) {
                         entry.group = sectionTitle;
                         entry.groupTitleEn = sectionTitleEn;
+                        entry.groupContributors = sectionContributors;
                         sectionHeadingEmitted = true;
                     }
                 } else if (itemJson.is_object()) {
@@ -266,6 +275,7 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
                     if (sourceRef.empty()) sourceRef = "aris_release_notes.json";
                     entry.group = sectionTitle;
                     entry.groupTitleEn = sectionTitleEn;
+                    entry.groupContributors = sectionContributors;
                     entry.objectItem = true;
                     if (!objectHeadingEmitted && !sectionHeadingEmitted) {
                         entry.opensObjectGroup = true;

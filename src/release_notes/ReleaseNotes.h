@@ -36,6 +36,7 @@ struct ReleaseNoteEntry {
     std::string titleEn;
     std::string descriptionEn;
     std::string groupTitleEn;
+    std::vector<std::string> groupContributors;
     bool objectItem = false;
     bool opensObjectGroup = false;
 };

@@ -64,7 +64,7 @@ void checkLegacyNotices() {
 void checkObjectEntryGroupHeadings() {
     const std::string document = R"({"schema_version":2,"releases":[
         {"version":"1.0.46","release_date":"2026-11-23","headline":"任务进度看得见","headline_en":"Visible task progress","contributors":["Cindy"],"sections":[
-            {"title":"界面 / 字体 / 主题","title_en":"Interface, fonts and themes","items":[
+            {"title":"界面 / 字体 / 主题","title_en":"Interface, fonts and themes","contributors":["HarkenDeveloper-zhongziyu","Cindy"],"items":[
                 {"name":"Cindy","list":[
                     {"title":"应用内界面缩放 80%–200%","description":"第一段原文","title_en":"Interface scaling from 80% to 200%","description_en":"First English body"},
                     {"title":"设置页底栏按钮不再裁字","description":"第二段原文","title_en":"Settings footer buttons","description_en":"Second English body"}
@@ -88,30 +88,30 @@ void checkObjectEntryGroupHeadings() {
     check(firstHeading.groupHeading && firstHeading.title == u8"界面 / 字体 / 主题" &&
               firstHeading.titleEn == "Interface, fonts and themes" &&
               firstHeading.text.empty() && firstHeading.textEn.empty() &&
-              firstHeading.author.empty(),
-          "the first object section emits its translated group heading");
+              firstHeading.author == u8"HarkenDeveloper-zhongziyu · Cindy",
+          "the object section heading shows its submitter list on the right");
 
     const auto& firstEntry = release->items[1];
     check(!firstEntry.groupHeading && firstEntry.title == u8"应用内界面缩放 80%–200%" &&
               firstEntry.titleEn == "Interface scaling from 80% to 200%" &&
               firstEntry.text == u8"第一段原文" &&
-              firstEntry.textEn == "First English body" && firstEntry.author == "Cindy",
-          "the first object keeps its own title, original text and contributor");
+              firstEntry.textEn == "First English body" && firstEntry.author.empty(),
+          "a credited section does not repeat the submitter on every entry");
 
     const auto& secondEntry = release->items[2];
     check(!secondEntry.groupHeading && secondEntry.title == u8"设置页底栏按钮不再裁字" &&
-              secondEntry.text == u8"第二段原文" && secondEntry.author == "Cindy",
+              secondEntry.text == u8"第二段原文" && secondEntry.author.empty(),
           "object entries keep their source order inside the section");
 
     const auto& secondHeading = release->items[3];
     check(secondHeading.groupHeading && secondHeading.title == u8"任务进度" &&
-              secondHeading.titleEn == "Task progress",
-          "each object section opens with its own group heading");
+              secondHeading.titleEn == "Task progress" && secondHeading.author.empty(),
+          "a section without a submitter list keeps the old empty heading author");
 
     const auto& thirdEntry = release->items[4];
     check(!thirdEntry.groupHeading && thirdEntry.title == u8"任务进度浮到右下角" &&
               thirdEntry.textEn == "Third English body" && thirdEntry.author == "Cindy",
-          "the last object entry is not merged into a bullet list");
+          "a section without a submitter list keeps its per-entry contributor");
 
     check(HarkenSearchReleaseNoteText(firstHeading.title, firstHeading.titleEn, true) ==
               "Interface, fonts and themes" &&

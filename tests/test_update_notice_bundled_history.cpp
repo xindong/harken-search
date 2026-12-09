@@ -69,19 +69,49 @@ const aris::update::ReleaseNotesEntry* FindVersion(
     return aris::update::FindHarkenSearchReleaseNotes(releases, version);
 }
 
+std::string JoinNames(const std::vector<std::string>& names) {
+    std::string text;
+    for (const auto& name : names) {
+        if (name.empty()) continue;
+        if (!text.empty()) text += u8" · ";
+        text += name;
+    }
+    return text;
+}
+
 void CheckObjectSectionsAgainstSource(
     const nlohmann::json& source, const aris::update::ReleaseNotesEntry& release) {
+    static const char* const kExpectedSubmitters[] = {
+        "HarkenDeveloper-zhongziyu",
+        "HarkenDeveloper-zhongziyu · Cindy",
+        "HarkenDeveloper-zhongziyu · Cindy",
+        "HarkenDeveloper-zhongziyu · Cindy",
+        "HarkenDeveloper-zhongziyu",
+        "HarkenDeveloper-zhongziyu",
+        "HarkenDeveloper-zhongziyu · Cindy",
+        "HarkenDeveloper-zhongziyu",
+    };
     std::size_t modelIndex = 0;
     std::size_t sourceEntryCount = 0;
+    std::size_t sectionIndex = 0;
     for (const auto& section : source.at("sections")) {
         const std::string title = section.at("title").get<std::string>();
         const std::string titleEn = section.at("title_en").get<std::string>();
+        std::vector<std::string> sectionContributors;
+        if (const auto found = section.find("contributors"); found != section.end()) {
+            for (const auto& name : *found) sectionContributors.push_back(name.get<std::string>());
+        }
+        const std::string expectedHeadingAuthor = JoinNames(sectionContributors);
         check(modelIndex < release.items.size(), "object section heading exists");
         if (modelIndex >= release.items.size()) return;
         const auto& heading = release.items[modelIndex++];
         check(heading.groupHeading && heading.title == title && heading.titleEn == titleEn &&
-                  heading.text.empty() && heading.author.empty(),
-              "object section heading keeps its section title and translation");
+                  heading.text.empty() && heading.author == expectedHeadingAuthor,
+              "object section heading keeps its title, translation and submitter list");
+        check(sectionIndex < std::size(kExpectedSubmitters) &&
+                  heading.author == kExpectedSubmitters[sectionIndex],
+              "1.0.46 section heading credits the commit submitters");
+        ++sectionIndex;
         for (const auto& group : section.at("items")) {
             const std::string author = group.at("name").get<std::string>();
             for (const auto& item : group.at("list")) {
@@ -94,11 +124,13 @@ void CheckObjectSectionsAgainstSource(
                           entry.text == item.at("description").get<std::string>() &&
                           entry.titleEn == item.at("title_en").get<std::string>() &&
                           entry.textEn == item.at("description_en").get<std::string>() &&
-                          entry.author == author,
-                      "object entry keeps its title, original text, translation and contributor");
+                          entry.author == (sectionContributors.empty() ? author : std::string{}),
+                      "object entry keeps its title, original text and expected author");
             }
         }
     }
+    check(sectionIndex == std::size(kExpectedSubmitters),
+          "all eight 1.0.46 sections expose their submitter list");
     check(sourceEntryCount == 63, "1.0.46 source still has 63 object entries");
     check(release.items.size() == modelIndex,
           "object history renders every source entry once without merging");
