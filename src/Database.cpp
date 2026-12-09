@@ -6866,6 +6866,10 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
                                   " || ' ' || " + HarkenJsonText("af.harken_meta", "function") +
                                   ") LIKE ? ESCAPE '\\'";
                 bq.bindValues.push_back(pattern);
+                for (const char* field : kOptionalMetadataSearchColumns) {
+                    bq.whereClause += " OR IFNULL(" + col(field) + ",'') LIKE ? ESCAPE '\\'";
+                    bq.bindValues.push_back(pattern);
+                }
             }
             // Pinyin/initial/compact aliases remain explainable only when they
             // can be regenerated from the visible search fields.  Do not use
