@@ -12243,7 +12243,9 @@ void PumpDatabaseSwitchIfPending(AppState& state) {
 #else
         constexpr bool writable = true;
 #endif
-        if (writable) {
+        const bool ucsStartupRepairPending =
+            state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending;
+        if (writable && !ucsStartupRepairPending) {
             state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
             aura::GlobalBackfillWorkerPool().start(
                 pendingPath, state.backfillDbGeneration, &state.backfillQueue,

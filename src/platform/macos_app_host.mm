@@ -38,6 +38,8 @@
 #include "platform/shim_window.h"
 #include "platform/system.h"
 #include "ui/UiScale.h"
+#include "WorkerThreadPolicy.h"
+#include "sqlite3.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -300,6 +302,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     aura::playback::PlayStatsGate _playStatsGate;
     std::uint64_t _playStatsLoadToken;
     StartupProgress _startup;
+    int64_t _deferredUcsStartupGeneration;
     StartupProgress::Clock::time_point _startupDeadline;
     std::vector<CoverModule::CoverItem> _startupCovers;
     int _reportedStartupPhase;
@@ -446,10 +449,13 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         case StartupPhase::WaitForDatabase:
             PumpDatabaseSwitchIfPending(state);
             if (!state.dbSwitchInProgress) {
-                if (state.dbSwitchJustCompleted && state.database.isOpen())
+                if (state.dbSwitchJustCompleted && state.database.isOpen()) {
+                    if (state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending)
+                        _deferredUcsStartupGeneration = state.backfillDbGeneration;
                     _startup.advance();
-                else
+                } else {
                     _startup.cancel();
+                }
             }
             break;
         case StartupPhase::PrepareLibrary:
@@ -528,6 +534,10 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             RefreshSearchResults(state, true);
         }
         PumpDatabaseSwitchIfPending(state);
+        if (state.dbSwitchJustCompleted && state.database.isOpen() &&
+            state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending) {
+            _deferredUcsStartupGeneration = state.backfillDbGeneration;
+        }
         if (state.dbSwitchSettleFramesRemaining > 0) {
             --state.dbSwitchSettleFramesRemaining;
         }
@@ -600,6 +610,31 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     [[self.glView openGLContext] flushBuffer];
+    if (_appState && _deferredUcsStartupGeneration != 0) {
+        AppState& state = *_appState;
+        if (_deferredUcsStartupGeneration != state.backfillDbGeneration || !state.database.isOpen()) {
+            _deferredUcsStartupGeneration = 0;
+        } else {
+            const auto repair = state.database.ucsIndexStartupState();
+            if (repair == Database::UcsIndexStartupState::Pending) {
+                if (ImGui::GetFrameCount() > 1) state.database.startDeferredUcsIndexRepair();
+            } else {
+                _deferredUcsStartupGeneration = 0;
+                if (repair == Database::UcsIndexStartupState::Ready) {
+                    const bool writable = sqlite3_db_readonly(state.database.db(), "main") == 0;
+                    if (writable) {
+                        state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
+                        aura::GlobalBackfillWorkerPool().start(
+                            state.currentDbPathUtf8, state.backfillDbGeneration,
+                            &state.backfillQueue, aura::RecommendedBackfillWorkerThreads());
+                    }
+                    if (state.settings.autoReconcileOnStartup)
+                        state.database.enqueueStartupReconciliation();
+                }
+                if (state.ucsStartupSearchDeferred) RefreshSearchResults(state, true);
+            }
+        }
+    }
     if (_startup.active()) [self advanceStartupAfterPresent];
 }
 
