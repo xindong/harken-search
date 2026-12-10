@@ -53,8 +53,9 @@ class MaintenanceToolLayoutContract(unittest.TestCase):
 
     def test_cleanup_and_cover_rebuild_share_one_status_row(self) -> None:
         calls = re.findall(r"drawStatusRow\(", TOOLS)
-        self.assertEqual(len(calls), 2, calls)  # cleanup + cover rebuild
+        self.assertEqual(len(calls), 3, calls)  # Windows cleanup, Mac cleanup, cover rebuild
         self.assertIn("state.cleanupInvalidRecordsCancel", TOOLS)
+        self.assertIn("state.requestCancelScanTask()", TOOLS)
         self.assertIn("state.coverRebuildCancel", TOOLS)
 
     def test_cleanup_progress_shows_percentage_and_checked_count(self) -> None:
@@ -124,7 +125,7 @@ class MaintenanceToolLayoutContract(unittest.TestCase):
 
     def test_similar_clear_cancel_sits_outside_the_disabled_scope(self) -> None:
         body = _between("L(Set_ClearSimilarConfirmFmt)",
-                        "heading(L(Set_GroupInvalidRecords))")
+                        "#ifdef _WIN32")
         self.assertEqual(len(re.findall(r"ImGui::BeginDisabled\(", body)), 1, body)
         self.assertEqual(len(re.findall(r"ImGui::EndDisabled\(\);", body)), 1, body)
         close = body.index("ImGui::EndDisabled();")

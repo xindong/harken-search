@@ -4,7 +4,7 @@
 // Cleanup and cover rebuild keep a permanently reserved status row, so
 // starting or cancelling a run never moves the buttons below it.
                     {
-                    const float statusH = 22.0f;
+                    const float statusH = std::max(22.0f, ImGui::GetFrameHeight());
                     const float cancelW = 96.0f;
                     const float actionGap = 8.0f;
                     // Action height follows the live frame height (font + vertical
@@ -238,9 +238,43 @@
                     ImGui::Dummy(ImVec2(0, 6));
 #endif
 
+#ifdef __APPLE__
+                    heading(L(Set_GroupInvalidRecords));
+                    su::Observe("maint-group-invalid");
+                    const bool cleaning = IsMissingRecordsCleanupActive(state);
+                    const bool canClean = state.database.isOpen() && !state.dbSwitchInProgress &&
+                        !state.isScanning.load() && !state.scanCompletionPending.load() &&
+                        !state.coverRebuildActive;
+                    ImGui::BeginDisabled(!canClean);
+                    if (aura::ui::ActionButton(L(Set_CleanInvalid2), ImVec2(actionW, actionH))) {
+                        BeginCleanMissingCountProbe(state);
+                        ImGui::OpenPopup(L(Misc_CleanGlobalMissingConfirmTitle));
+                    }
+                    su::Observe("maint-clean");
+                    ImGui::EndDisabled();
+                    RenderCleanMissingConfirmDialog(state, true);
+
+                    const int checked = state.scanProgress.load(std::memory_order_relaxed);
+                    const int total = state.scanTotal.load(std::memory_order_relaxed);
+                    const float fraction = total > 0
+                        ? std::clamp(static_cast<float>(checked) / total, 0.0f, 1.0f) : 0.0f;
+                    char progressLabel[128];
+                    snprintf(progressLabel, sizeof(progressLabel), L(Set_CleanProgressFmt),
+                             static_cast<int>(fraction * 100.0f), checked, total);
+                    bool cancelRequested = false;
+                    drawStatusRow(cleaning, fraction, progressLabel, L(Set_CancelClean),
+                                  cancelRequested, "maint-clean-cancel");
+                    if (cancelRequested) state.requestCancelScanTask();
+                    ImGui::Dummy(ImVec2(0, 6));
+#endif
+
                     heading(L(Set_GroupCoverIndex));
                     su::Observe("maint-group-cover");
-                    ImGui::BeginDisabled(state.coverRebuildActive);
+                    bool canRebuildCover = !state.coverRebuildActive;
+#ifdef __APPLE__
+                    canRebuildCover = canRebuildCover && !IsMissingRecordsCleanupActive(state);
+#endif
+                    ImGui::BeginDisabled(!canRebuildCover);
                     if (aura::ui::ActionButton(L(Set_RebuildCoverIndex), ImVec2(actionW, actionH))) {
                         state.audioEngine.stop();
                         ForceCoverWallReload(state);
@@ -530,26 +564,13 @@
                     }
                     ImGui::Spacing();
                     ImGui::Separator();
+                    ImGui::TextDisabled("%s", L(Relink_Title));
                     if (state.openRelinkMaintenanceSettings) {
                         ImGui::SetScrollHereY(0.0f);
                         state.openRelinkMaintenanceSettings = false;
                     }
-                    ImGui::TextDisabled("%s", L(Relink_Title));
                     if (aura::ui::ActionButton(relinkLabel, ImVec2(actionW, actionH))) {
                         state.showRelinkDialog = true;
                         state.panelRelink.visible = true;
                     }
                     }
-
-
-ImGui::Spacing();
-ImGui::Separator();
-ImGui::TextDisabled("%s", L(Relink_Title));
-if (state.openRelinkMaintenanceSettings) {
-    ImGui::SetScrollHereY(0.0f);
-    state.openRelinkMaintenanceSettings = false;
-}
-if (aura::ui::ActionButton(L(Relink_OpenWindowBtn))) {
-    state.showRelinkDialog = true;
-    state.panelRelink.visible = true;
-}

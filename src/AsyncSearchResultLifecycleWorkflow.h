@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 namespace aura::search {
 
 struct AsyncSearchResultLifecycleInput {
@@ -8,6 +10,7 @@ struct AsyncSearchResultLifecycleInput {
     bool loadAll = false;
     bool acceptsLoadAll = true;
     double queryDurationMs = 0.0;
+    std::string_view querySyntaxError{};
 };
 
 class AsyncSearchResultLifecycleEffects {

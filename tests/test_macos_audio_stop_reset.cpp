@@ -19,7 +19,12 @@ bool waitFor(Predicate ready, std::chrono::milliseconds timeout) {
     return false;
 }
 
-bool probeStopReset(AudioEngine& engine, int fadeMs, bool seek, bool restart) {
+enum class StopAction { None, Replay, SeekAndReplay, Seek, WaveformClick };
+
+bool probeStopReset(AudioEngine& engine, int fadeMs, StopAction action) {
+    const bool seek = action == StopAction::Seek || action == StopAction::SeekAndReplay ||
+                      action == StopAction::WaveformClick;
+    const bool restart = action == StopAction::Replay || action == StopAction::SeekAndReplay;
     constexpr float oldPosition = 0.65f;
     constexpr float seekPosition = 0.25f;
     const float expected = seek ? seekPosition : 0.0f;
@@ -36,9 +41,20 @@ bool probeStopReset(AudioEngine& engine, int fadeMs, bool seek, bool restart) {
     engine.setFadeInOutMs(fadeMs);
     engine.setFadeInOutEnabled(true);
     engine.stop();
-    if (!engine.isPlaying()) {
+    if (action == StopAction::None) {
+        const float positionDuringFade = engine.getPlaybackPosition();
+        if (engine.isPlaying() && positionDuringFade < oldPosition - 0.01f) {
+            std::cerr << "FAIL: cursor reset before the stop fade completed\n";
+            return false;
+        }
+    } else if (!engine.isPlaying()) {
         std::cerr << "FAIL: missed the active stop fade\n";
         return false;
+    }
+    if (action == StopAction::WaveformClick) {
+        // Clicking outside the old selection clears it before committing the seek.
+        engine.clearInOutPoints();
+        engine.stopRegionPlaybackMode();
     }
     if (seek) engine.seekToPosition(seekPosition);
     if (restart) {
@@ -64,7 +80,9 @@ bool probeStopReset(AudioEngine& engine, int fadeMs, bool seek, bool restart) {
         : std::abs(settled - expected) < 0.001f;
     const bool passed = reached && stillPlaying == restart && settledCorrectly;
     std::cout << (passed ? "PASS" : "FAIL") << " fade_ms=" << fadeMs
-              << " seek=" << seek << " restart=" << restart << " expected=" << expected
+              << " seek=" << seek << " restart=" << restart
+              << " waveform_click=" << (action == StopAction::WaveformClick)
+              << " expected=" << expected
               << " observed=" << observed << " settled=" << settled
               << " playing_after_deadline=" << stillPlaying << '\n';
     return passed;
@@ -74,10 +92,12 @@ bool probeStopReset(AudioEngine& engine, int fadeMs, bool seek, bool restart) {
 int RunMacAudioStopResetProbe(AudioEngine& engine) {
     bool passed = true;
     for (const int fadeMs : {12, 60}) {
-        passed = probeStopReset(engine, fadeMs, false, true) && passed;
-        passed = probeStopReset(engine, fadeMs, true, true) && passed;
-        passed = probeStopReset(engine, fadeMs, true, false) && passed;
+        passed = probeStopReset(engine, fadeMs, StopAction::None) && passed;
+        passed = probeStopReset(engine, fadeMs, StopAction::Replay) && passed;
+        passed = probeStopReset(engine, fadeMs, StopAction::SeekAndReplay) && passed;
+        passed = probeStopReset(engine, fadeMs, StopAction::Seek) && passed;
     }
+    passed = probeStopReset(engine, 60, StopAction::WaveformClick) && passed;
     engine.setFadeInOutEnabled(false);
     engine.stop();
     return passed ? 0 : 1;

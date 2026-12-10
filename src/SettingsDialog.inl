@@ -227,6 +227,8 @@
         editor.reaperConsentDestination.clear();
 #endif
         editor.page=state.openDawIntegrationSettings ? su::Page::DawIntegration : su::Page::Appearance;
+        const int requestedPage = su::QaRequestedSettingsPage().exchange(-1);
+        if (requestedPage >= 0) editor.page = static_cast<su::Page>(requestedPage);
         if (state.openRelinkMaintenanceSettings) {
             editor.page=su::Page::Library;
             requestAction("maintenance");
@@ -236,7 +238,10 @@
             editor.scrollToTop=true;
         }
         state.openDawIntegrationSettings=false;
-        editor.query[0]=0; editor.focusId.clear();
+        editor.query[0]=0;
+        if (requestedPage >= 0)
+            editor.focusId = requestedPage == static_cast<int>(su::Page::Interaction) ? "hotkey" : "themeEditor";
+        else editor.focusId.clear();
         editor.devices=state.audioEngine.enumerateOutputDevices();
         ImGui::OpenPopup("###HarkenSettings"); state.showSettingsDialog=false;
     }
@@ -245,9 +250,13 @@
 #endif
     const auto* viewport=ImGui::GetMainViewport();
     const float maxW=std::max(640.f,viewport->WorkSize.x-40.f), maxH=std::max(480.f,viewport->WorkSize.y-40.f);
-    const ImVec2 minimum(std::min(880.f,maxW),std::min(600.f,maxH));
     float savedW=state.settings.settingsDialogWidth, savedH=state.settings.settingsDialogHeight;
+#ifdef __APPLE__
+    const ImVec2 minimum(std::min(AppSettings::kMacSettingsDialogMinWidth,maxW),std::min(520.f,maxH));
+#else
+    const ImVec2 minimum(std::min(880.f,maxW),std::min(600.f,maxH));
     if (savedW<=860 && savedH<=560) {savedW=1120;savedH=800;}
+#endif
     ImGui::SetNextWindowSize(ImVec2(std::clamp(savedW,minimum.x,maxW),std::clamp(savedH,minimum.y,maxH)),ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
     ImGui::SetNextWindowSizeConstraints(minimum,ImVec2(maxW,maxH));
@@ -270,6 +279,11 @@
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,1.f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(12,10));
     if (ImGui::BeginPopupModal("###HarkenSettings",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {
+        if (const int requested = su::QaRequestedSettingsPage().exchange(-1); requested >= 0) {
+            editor.page = static_cast<su::Page>(requested);
+            editor.focusId = requested == static_cast<int>(su::Page::Interaction) ? "hotkey" : "themeEditor";
+            editor.scrollToTop = false;
+        }
         {
         ReadingTextScope reading;
         // Preview the selected reading size throughout Settings, including sizes below 18 px.

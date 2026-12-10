@@ -167,7 +167,7 @@ ProbeResult runProbe(bool stopReset) {
         if (RunMacAudioStopResetProbe(engine) != 0)
             return failed("stop_reset", "one or more playback transitions failed");
         if (cleanup()) return {1, statusJson("failed", "cleanup", "fixture cleanup failed")};
-        return {0, "{\"schema\":1,\"status\":\"measured\",\"stage\":\"stop_reset\",\"cases\":6}"};
+        return {0, "{\"schema\":1,\"status\":\"measured\",\"stage\":\"stop_reset\",\"cases\":9}"};
     }
 #else
     (void)stopReset;

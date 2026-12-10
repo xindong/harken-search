@@ -16,6 +16,7 @@
 #include "DiagnosticsLogger.h"
 #include "Utils.h"
 #include "ui/CoreWorkspaceStyle.h"
+#include "ui/TextInk.h"
 #include "nlohmann_json.hpp"
 #include <algorithm>
 #include <cmath>
@@ -638,7 +639,7 @@ ThemeMenuBarStyleScope::ThemeMenuBarStyleScope(ImFont* textFont, float textSizeP
     const float height = ImGui::GetCurrentWindow()->MenuBarHeight;
     const float desiredTextPx = textSizePx * scale;
     PushMenuTextFont(textFont, height > 0.0f ? std::min(desiredTextPx, height) : desiredTextPx, m_pushedFont);
-    const float padY = std::max(0.0f, std::floor((height - ImGui::GetFontSize()) * 0.5f));
+    const float padY = std::max(0.0f, std::floor((height - ImGui::GetFontSize()) * 0.5f + aura::ui::TextInk::SlotShift()));
     pushVar(ImGuiStyleVar_FrameRounding, 5.0f * scale);
     pushVar2(ImGuiStyleVar_ItemSpacing, ImVec2(legacyTitleSpacing, std::min(6.0f * scale, padY * 2.0f)));
     pushVar2(ImGuiStyleVar_FramePadding, ImVec2(7.0f * scale, padY));

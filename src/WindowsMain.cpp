@@ -3,11 +3,13 @@
 // Platform code extracted from main.cpp.
 
 #include "WindowsMain.h"
+#include "clippackage/ClipPackageFormat.h"
 #include "DefaultAudioPlayerAssociation.h"
 #include "CoverBrowseSurfaceState.h"
 #include "PathUtils.h"  // Canonical folder filtering.
 #include "ScanFailureHistoryCapture.h"
 #include "ScanFailureExport.h"
+#include "ScanFailureDiagnostics.h"
 #include "ScanDialogQaText.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
@@ -92,9 +94,23 @@ static constexpr const char* kLegacyAuroAudioFileAssociation = "Auro.AudioFile";
 #include <fstream>
 #include <iomanip>
 
-#if ARIS_PREVIEW_ISOLATION
 static std::string s_previewFrameCapturePath;
-#endif
+static bool ButtonAuditEnabled() {
+    char* value = nullptr;
+    size_t length = 0;
+    const bool enabled = _dupenv_s(&value, &length, "HARKEN_BUTTON_AUDIT") == 0 &&
+        value && value[0] == '1' && value[1] == '\0';
+    if (value) free(value);
+    return enabled;
+}
+static bool ButtonAuditCapturePath(const std::string& path) {
+    std::string normalized = path;
+    std::replace(normalized.begin(), normalized.end(), '/', '\\');
+    for (char& c : normalized) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (normalized.find("..") != std::string::npos) return false;
+    return normalized.rfind("d:\\harken-qa\\", 0) == 0 ||
+        normalized.rfind("e:\\tmp\\", 0) == 0;
+}
 
 #if AURA_BUILD_DIAGNOSTICS
 // Forward-declare the diagnostic widget smoke window.
@@ -1990,6 +2006,46 @@ static LONG WINAPI HarkenSearchCrashHandler(EXCEPTION_POINTERS* pExceptionInfo) 
 
 namespace fs = std::filesystem;
 
+#if ARIS_PREVIEW_ISOLATION
+// QA seam for the scan failure diagnostics bundle: same builder and writer the
+// dialog button uses, but a caller-supplied path, so a capture script can check
+// the real JSON without the blocking native save dialog.
+bool ExportScanFailureDiagnosticsForQa(const std::string& targetUtf8, std::string& error) {
+    if (targetUtf8.empty() || !Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(targetUtf8)) {
+        error = "no target path or path rejected";
+        return false;
+    }
+    HarkenSearch::ScanFailureHistoryStore store(
+        HarkenSearch::DefaultScanFailureHistoryDirectory(Platform::GetAppDataDir()));
+    std::vector<HarkenSearch::ScanFailureReportSummary> summaries;
+    HarkenSearch::ScanFailureReport report;
+    if (!store.Enabled() || !store.List(summaries) || summaries.empty() ||
+        !store.Load(summaries.front().id, report)) {
+        error = store.Enabled() ? "no stored scan failure report" : store.Error();
+        return false;
+    }
+    std::vector<std::string> messages;
+    std::vector<int> counts;
+    for (const auto& entry : report.entries) {
+        messages.push_back(entry.message);
+        counts.push_back(entry.count);
+    }
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+    struct tm utc = {};
+    gmtime_s(&utc, &seconds);
+    char stamp[32] = {};
+    std::strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    const auto context = HarkenSearch::MakeScanFailureDiagnosticsContext(
+        report.folders, report.discovered, report.succeeded, report.skipped, report.failed,
+        messages, counts, stamp);
+    const char* labels[] = {L(ScanUi_FailedPath), L(ScanUi_FailedRead), L(ScanUi_FailedEmpty),
+                            L(ScanUi_FailedSave), L(ScanUi_FailedOther)};
+    const std::vector<std::string> categoryLabels(labels, labels + 5);
+    return HarkenSearch::WriteScanFailureDiagnosticsFile(targetUtf8, context, categoryLabels, &error);
+}
+#endif
+
 // Diagnostic Logging
 
 namespace {
@@ -3161,8 +3217,11 @@ static bool BeginFolderScan(
     state.scanThread = std::thread([&state, foldersToScan, recursive, updateExisting, removeMissing, workerThreads, precomputeWaveforms, buildSimilarityIndexAfterScan, waveformFolderScope, scanGeneration, scanCancelToken, scanDbPath, backfillDbPathSnapshot, backfillDbGenerationSnapshot]() {
       try {
         Database scanDb;
-        const bool scanDbOpen = !scanDbPath.empty() && scanDb.open(scanDbPath);
-        if (!scanDbOpen) {
+        const auto isOpenCancelled = [&] {
+            return state.isScanTaskCancelled(scanGeneration, scanCancelToken);
+        };
+        const bool scanDbOpen = scanDb.openForScan(scanDbPath, state.database, isOpenCancelled);
+        if (!scanDbOpen && !isOpenCancelled()) {
             const std::string err = scanDb.getLastError().empty()
                 ? std::string("open scan database failed")
                 : scanDb.getLastError();
@@ -3175,7 +3234,7 @@ static bool BeginFolderScan(
                 state.scanErrorCount = 1;
                 state.scanFatalFailure.store(true, std::memory_order_release);
             }
-        } else {
+        } else if (scanDbOpen) {
         scanDb.mergeLibraryRoots(foldersToScan);
          aura::GlobalBackfillWorkerPool().stop();
          scanDb.beginScanRollbackSession();
@@ -3758,6 +3817,8 @@ static bool BeginFolderScan(
     return true;
 }
 
+extern void StopCleanMissingCountProbe(AppState&);
+
 #if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
 struct FrameBudgetColdMiniArm {
     bool holding = false, armed = false, captureStarted = false, workerStarted = false, seedSubmitted = false;
@@ -3884,6 +3945,36 @@ struct MagicEqQaPointer {
     ImGuiMouseButton button = ImGuiMouseButton_Left;
 };
 static MagicEqQaPointer s_magicEqQaPointer;
+#if ARIS_PREVIEW_ISOLATION
+// Injected pointer for the filter "clear all" control. Kept out of the command
+// dispatch chain, which sits at the MSVC block-nesting limit.
+static std::string HandleQaFilterClearPointer(AppState& state, const std::string& raw) {
+    static std::string heldKey;
+    const auto payload = nlohmann::json::parse(raw, nullptr, false);
+    const std::string phase = payload.is_object() && payload.contains("phase") && payload["phase"].is_string()
+                                  ? payload["phase"].get<std::string>()
+                                  : std::string();
+    const auto it = state.qaFilterUiRects.find("clear_all");
+    const bool validTarget = it != state.qaFilterUiRects.end() &&
+        state.searchBuffer[0] != '\0' &&
+        it->second.z > it->second.x && it->second.w > it->second.y;
+    if (!validTarget || s_magicEqQaPointer.pending ||
+        (phase != "hover" && phase != "down" && phase != "up") ||
+        ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
+        (phase == "up" && (!s_magicEqQaPointer.held || heldKey != "clear_all"))) {
+        return R"({"ok":false,"error":"invalid_filter_clear_pointer_transition"})";
+    }
+    // QA rects are client-relative while ImGui mouse events use absolute screen
+    // coordinates under multi-viewport.
+    const float x = (it->second.x + it->second.z) * 0.5f + ImGui::GetMainViewport()->Pos.x;
+    const float y = (it->second.y + it->second.w) * 0.5f + ImGui::GetMainViewport()->Pos.y;
+    s_magicEqQaPointer = {true, phase != "hover", phase == "down", x, y,
+                          ImGui::GetMainViewport()->ID};
+    if (phase == "up") { s_magicEqQaPointer.held = false; heldKey.clear(); }
+    if (phase == "down") heldKey = "clear_all";
+    return R"({"ok":true})";
+}
+#endif
 // Drives a real edge drag on the open modal by feeding ImGui's own mouse queue.
 // SetWindowSize() would prove nothing about the grip the user actually grabs.
 struct QaDialogResizeDrag {
@@ -4034,7 +4125,6 @@ static void ApplyMagicEqQaPointerBeforeFrame() {
     }
 }
 
-extern void StopCleanMissingCountProbe(AppState&);
 extern std::string ControlUpdateNoticeForQa(AppState&, const std::string&);
 extern std::string ControlAboutWindowForQa(AppState&, const std::string&);
 #if ARIS_PREVIEW_ISOLATION
@@ -5131,10 +5221,19 @@ static void PollQaCommandFile(AppState& state) {
                 if (!ok && error.empty()) error = "report or path rejected";
                 result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
             }
+            if (action == "scan_failure_diagnostics_export") {
+                // QA helper: write the newest stored report as the diagnostics bundle
+                // with the same builder and writer the failure-dialog button uses, so a
+                // script can read the real JSON without the native save dialog.
+                const std::string target = getStr(raw, "path");
+                std::string error;
+                const bool ok = ExportScanFailureDiagnosticsForQa(target, error);
+                result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
+            }
             if (action == "key") {
                 const auto name=getStr(raw,"key");
                 const bool down=getBool(raw,"down",false);
-                const ImGuiKey key=name=="Shift"?ImGuiMod_Shift:name=="Space"?ImGuiKey_Space:name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:ImGuiKey_None;
+                const ImGuiKey key=name=="Shift"?ImGuiMod_Shift:name=="Space"?ImGuiKey_Space:name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:name=="Delete"?ImGuiKey_Delete:ImGuiKey_None;
                 if(key!=ImGuiKey_None) ImGui::GetIO().AddKeyEvent(key,down);
             }
             if (action == "scroll") {
@@ -5612,6 +5711,9 @@ static void PollQaCommandFile(AppState& state) {
             } else if (module == "batch-edit") {
                 panel = &state.panelBatchEdit;
                 show = &state.panelBatchEdit.visible;
+            } else if (module == "clip-tracks") {
+                panel = &state.panelClipTracks;
+                show = &state.panelClipTracks.visible;
             }
             const std::string action = getStr(raw, "action");
             if (!panel || !show) {
@@ -6120,20 +6222,61 @@ static void PollQaCommandFile(AppState& state) {
         result = R"({"ok":false,"error":"preview_isolation_disabled"})";
 #endif
 
+    } else if (cmd == "button_clip_shot") {
+        if (!ButtonAuditEnabled() || !s_mainUiReady.load(std::memory_order_acquire)) {
+            result = R"({"ok":false,"error":"button_audit_disabled"})";
+        } else {
+            static bool settingsOpenedForAudit = false;
+            if (!settingsOpenedForAudit) {
+                state.showSettingsDialog = true;
+                settingsOpenedForAudit = true;
+            }
+            const std::string page = getStr(raw, "page");
+            int requested = static_cast<int>(harken::settings::Page::Appearance);
+            if (page == "interaction") requested = static_cast<int>(harken::settings::Page::Interaction);
+            else if (page == "library") requested = static_cast<int>(harken::settings::Page::Library);
+            harken::settings::QaRequestedSettingsPage().store(requested);
+            const int width = getInt(raw, "width", 0);
+            const int height = getInt(raw, "height", 0);
+            if (auto* window = ImGui::FindWindowByName("###HarkenSettings")) {
+                if (width > 0 && height > 0)
+                    ImGui::SetWindowSize(window, ImVec2(static_cast<float>(width), static_cast<float>(height)), ImGuiCond_Always);
+            }
+#if AURA_BUILD_DIAGNOSTICS
+            aura::ui::ActionButtonStyle::RequestAudit();
+            auto checks = nlohmann::json::array();
+            for (const auto& item : aura::ui::ActionButtonStyle::observations) {
+                const float buttonW = item.max.x - item.min.x;
+                const float buttonH = item.max.y - item.min.y;
+                const float needW = item.textSize.x + item.framePadding.x * 2.0f;
+                const float needH = item.textSize.y + item.framePadding.y * 2.0f;
+                checks.push_back(nlohmann::json{
+                    {"label", item.label}, {"window", item.window},
+                    {"x", item.min.x}, {"y", item.min.y},
+                    {"w", buttonW}, {"h", buttonH}, {"need_w", needW}, {"need_h", needH},
+                    {"clips", buttonH + 0.5f < needH || buttonW + 0.5f < needW}});
+            }
+            result = nlohmann::json{{"ok", true}, {"checks", checks}}.dump();
+#else
+            result = R"({"ok":true,"checks":[]})";
+#endif
+        }
     } else if (cmd == "capture_preview_frame") {
-#if ARIS_PREVIEW_ISOLATION
         const std::string path = getStr(raw, "path");
-        if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire) ||
-            !s_previewFrameCapturePath.empty() || path.empty() || PathExistsUtf8(path) ||
-            !Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(path)) {
-            result = R"({"ok":false,"error":"isolated_capture_path_required"})";
+        const bool isolation = 
+#if ARIS_PREVIEW_ISOLATION
+            MagicEqQaIsolationReady() && Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(path);
+#else
+            false;
+#endif
+        const bool audit = ButtonAuditEnabled() && ButtonAuditCapturePath(path);
+        if ((!isolation && !audit) || !s_mainUiReady.load(std::memory_order_acquire) ||
+            !s_previewFrameCapturePath.empty() || path.empty() || PathExistsUtf8(path)) {
+            result = R"({"ok":false,"error":"capture_path_rejected"})";
         } else {
             s_previewFrameCapturePath = path;
             result = R"({"ok":true,"pending":true})";
         }
-#else
-        result = R"({"ok":false,"error":"preview_isolation_disabled"})";
-#endif
     } else if (cmd == "get_state") {
         // Return current app state snapshot
         int resultCount = (int)state.searchResults.size();
@@ -6209,6 +6352,9 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"total_count\":" + std::to_string((long long)totalCount) + ",";
         result += "\"play_state\":\"" + std::string(playState) + "\",";
         result += "\"current_file\":\"" + jsonEscape(currentFile) + "\",";
+#if ARIS_PREVIEW_ISOLATION
+        result += "\"audition_source\":\"" + jsonEscape(audioInfo.auditionFile ? *audioInfo.auditionFile : "") + "\",";
+#endif
         result += "\"audio_loaded\":" + std::string(audioLoaded ? "true" : "false") + ",";
         result += "\"playback_position\":" + std::to_string(playbackPosition) + ",";
 #if ARIS_PREVIEW_ISOLATION
@@ -9448,30 +9594,9 @@ static void PollQaCommandFile(AppState& state) {
         result = buf;
 
     } else if (cmd == "filter_clear_pointer") {
-        static std::string heldKey;
-        const std::string phase = getStr(raw, "phase");
-        const auto it = state.qaFilterUiRects.find("clear_all");
-        const bool validTarget = it != state.qaFilterUiRects.end() &&
-            state.searchBuffer[0] != '\0' &&
-            it->second.z > it->second.x && it->second.w > it->second.y;
-        if (!validTarget || s_magicEqQaPointer.pending ||
-            (phase != "hover" && phase != "down" && phase != "up") ||
-            ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
-            (phase == "up" && (!s_magicEqQaPointer.held || heldKey != "clear_all"))) {
-            result = R"({"ok":false,"error":"invalid_filter_clear_pointer_transition"})";
-        } else {
-            // QA rects are client-relative while ImGui mouse events use
-            // absolute screen coordinates under multi-viewport.
-            const float x = (it->second.x + it->second.z) * 0.5f +
-                ImGui::GetMainViewport()->Pos.x;
-            const float y = (it->second.y + it->second.w) * 0.5f +
-                ImGui::GetMainViewport()->Pos.y;
-            s_magicEqQaPointer = {true, phase != "hover", phase == "down", x, y,
-                                  ImGui::GetMainViewport()->ID};
-            if (phase == "up") { s_magicEqQaPointer.held = false; heldKey.clear(); }
-            if (phase == "down") heldKey = "clear_all";
-            result = R"({"ok":true})";
-        }
+        // Body lives in a helper: this dispatch chain sits at the MSVC block-nesting
+        // limit and one more level here would not compile.
+        result = HandleQaFilterClearPointer(state, raw);
 #endif
 
     } else if (cmd == "ping") {        result = "{\"ok\":true,\"cmd\":\"ping\"}";
@@ -10062,6 +10187,19 @@ static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSi
         0,
     };
 
+    // Emoji and pictographs live above U+FFFF, so they only work because the build
+    // defines IMGUI_USE_WCHAR32 for every target (see CMakeLists). Both faces carry
+    // real outlines on Windows and neither is shipped in the repo; a missing file
+    // just leaves the character unrendered as before.
+    const char* uiSymbolMergePaths[] = {
+        "C:\\Windows\\Fonts\\seguiemj.ttf", // Widest coverage of the blocks below.
+        "C:\\Windows\\Fonts\\seguisym.ttf", // Fills in codepoints whose emoji glyph has no outline.
+    };
+    static const ImWchar kSymbolRanges[] = {
+        0x1F300, 0x1F5FF, 0x1F600, 0x1F64F, 0x1F680, 0x1F6FF,
+        0x1F900, 0x1F9FF, 0x1FA70, 0x1FAFF,
+        0,
+    };
     auto preferred = [&](float pixels, const ImFontConfig& config) {
         ImFont* font = nullptr;
         if (families.numerals)
@@ -10091,6 +10229,23 @@ static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSi
         if (auto* added = AddFontFromCandidates(io, cjkPaths, static_cast<int>(std::size(cjkPaths)),
                                                 pixels, cjk, io.Fonts->GetGlyphRangesChineseFull()))
             font = added;
+
+        // Merged before Lucide. On-demand lookup uses the first source that has
+        // the codepoint, so Segoe UI Symbol would otherwise own Lucide's private
+        // use (U+E145 is a rectangle, U+E247 is a speaker). Exclude that block;
+        // LucideFont.cpp merges 0xE042..0xE55E afterwards. A missing file leaves
+        // the character unrendered, as before.
+        if (font != nullptr) {
+            static const ImWchar kLucidePrivateUse[] = { 0xE042, 0xE55E, 0 };
+            for (const char* symbolPath : uiSymbolMergePaths) {
+                if (!PathExistsUtf8(symbolPath)) continue;
+                ImFontConfig symbols = uiConfig;
+                symbols.MergeMode = true;
+                symbols.RasterizerMultiply = 1.0f;
+                symbols.GlyphExcludeRanges = kLucidePrivateUse;
+                io.Fonts->AddFontFromFileTTF(symbolPath, pixels, &symbols, kSymbolRanges);
+            }
+        }
         return font;
     };
 
@@ -10512,7 +10667,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                             dbFiles.push_back(pathUtf8);
                         }
                         else if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg" ||
-                            ext == ".wv" ||
+                            ext == ".wv" || ext == harken::clippackage::Extension ||
                             ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".wma") {
                             files.push_back(pathUtf8);
                         }
@@ -14450,7 +14605,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Open-source startup has no remote authorization gate.
     // Open-source startup: no whitelist, tester registration, or authorization gate.
-    RegisterOpenWith();
+    // Verification runs may use a real signed-in account; never rewrite that
+    // account's shell registration in that mode.
+    if (!Platform::HarkenUserData::HostUserStateWritesSuppressed()) RegisterOpenWith();
 
     // Resolve the persisted diagnostic switch before installing the crash
     // handler.  The handler itself can emit a diagnostic line, so waiting for
@@ -14688,6 +14845,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Initialize application state
     AppState state;
+    int64_t deferredUcsStartupGeneration = 0;
+    const auto startStartupBackfill = [&state] {
+        state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
+        aura::GlobalBackfillWorkerPool().start(
+            state.currentDbPathUtf8, state.backfillDbGeneration, &state.backfillQueue,
+            aura::RecommendedBackfillWorkerThreads());
+    };
     g_appState = &state;
     state.panelSimilarSounds.visible = false;
     if (startupBypassForDirectFilePlayback) {
@@ -14902,7 +15066,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 report(0, kStartupPhaseTotal, L(Splash_StageMountIntegrity));
                 bool opened = dataLayout.readOnly
                     ? state.database.openReadOnly(dbPathUtf8)
-                    : state.database.open(dbPathUtf8, true);
+                    : state.database.open(dbPathUtf8, true, s_isIngestMode
+                        ? Database::UcsIndexOpenPolicy::Synchronous
+                        : Database::UcsIndexOpenPolicy::DeferDirtyRepair);
                 std::string lastErr = opened ? "" : state.database.getLastError();
 
                 if (!opened) {
@@ -14935,10 +15101,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     }
                 }
 
-                state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
-                aura::GlobalBackfillWorkerPool().start(
-                    dbPathUtf8, state.backfillDbGeneration, &state.backfillQueue,
-                    aura::RecommendedBackfillWorkerThreads());
+                if (state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending) {
+                    deferredUcsStartupGeneration = state.backfillDbGeneration;
+                } else {
+                    startStartupBackfill();
+                }
 
 // 初始化内存预算管理器
                 if (!state.memoryBudget) {
@@ -14990,10 +15157,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     // T-296: 自动重扫 watched roots，捕获关闭期间发生的文件变化。
                     // 使用现有 watcher rescan worker 异步执行，不阻塞启动。
                     if (state.settings.autoReconcileOnStartup) {
-                        int n = state.database.enqueueStartupReconciliation();
-                        DIAG_SYSTEM_FMT("Startup",
-                                        "AutoReconcile: queued %d watched roots for rescan",
-                                        n);
+                        if (!deferredUcsStartupGeneration) {
+                            int n = state.database.enqueueStartupReconciliation();
+                            DIAG_SYSTEM_FMT("Startup",
+                                            "AutoReconcile: queued %d watched roots for rescan",
+                                            n);
+                        }
                     } else {
                         DIAG_SYSTEM("Startup",
                                     "AutoReconcile skipped: setting is opt-in and currently disabled");
@@ -15859,7 +16028,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         static float lastPlaybackPos = 0.0f;
         static int consecutiveLoadFailures = 0;
         
-        if (state.settings.continuousPlayback && state.viewMode != ViewMode::Browser) {
+        if (state.settings.continuousPlayback && !aura::ui::IsRelinkAudition(state) &&
+            state.viewMode != ViewMode::Browser) {
             bool isPlaying = state.audioEngine.isPlaying();
             float currentPos = state.audioEngine.getPlaybackPosition();
             bool isLoaded = state.audioEngine.isLoaded();
@@ -16429,9 +16599,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             glClearColor(clearBg.x, clearBg.y, clearBg.z, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-#if ARIS_PREVIEW_ISOLATION
-            // Capture the actual rendered client frame on an inactive desktop,
-            // where Windows PrintWindow cannot capture this OpenGL surface.
+#if 1
+            // Capture the actual rendered client frame. Isolation builds and a
+            // button-audit session both use this; the path is only set by those
+            // commands, so a normal launch never writes a frame.
             if (!s_previewFrameCapturePath.empty()) {
                 const int width = rect.right - rect.left, height = rect.bottom - rect.top;
                 if (width > 0 && height > 0 && width <= 8192 && height <= 8192) {
@@ -16495,6 +16666,28 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         aura::diagnostics::FrameBudgetDiagnostics::endPresent();
         DevTools_EndFramePhase();
         aura::diagnostics::FrameBudgetDiagnostics::endFrame();
+        if (deferredUcsStartupGeneration) {
+            if (deferredUcsStartupGeneration != state.backfillDbGeneration || !state.database.isOpen()) {
+                deferredUcsStartupGeneration = 0;
+            } else if (!state.dbSwitchInProgress) {
+                const auto repair = state.database.ucsIndexStartupState();
+                if (repair == Database::UcsIndexStartupState::Pending) {
+                    if (framePresented && s_mainUiReady.load(std::memory_order_acquire) &&
+                        (!state.searchResults.empty() || !state.asyncSearchInProgress ||
+                         state.ucsStartupSearchDeferred)) {
+                        state.database.startDeferredUcsIndexRepair();
+                    }
+                } else {
+                    deferredUcsStartupGeneration = 0;
+                    if (repair == Database::UcsIndexStartupState::Ready) {
+                        startStartupBackfill();
+                        if (state.settings.autoReconcileOnStartup)
+                            state.database.enqueueStartupReconciliation();
+                    }
+                    if (state.ucsStartupSearchDeferred) RefreshSearchResults(state, true);
+                }
+            }
+        }
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
         const double dockTracePresentMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - dockTracePresentStart).count();

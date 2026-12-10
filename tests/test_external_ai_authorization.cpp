@@ -448,8 +448,20 @@ int main(int argc, char** argv)
             !draft.enabled && !ParseOk(ReadText(fixtureDocument)).enabled(),
         "retry after the write fault is cleared persists the closed switch");
 
-    const auto mixed = HarkenSearch::ExternalAiLinkRootFor({{"E:/Synthetic/First", true}, {"D:/Synthetic/Second", true}});
-    Check(mixed.spansVolumes && mixed.path.empty(), "cross-drive directories never produce a link root");
+    const auto mixed = HarkenSearch::ExternalAiLinkRootFor({{"C:/Synthetic/Disabled", false},
+        {"E:/Synthetic/First", true}, {"e:/Synthetic/Sibling", true}, {"D:/Synthetic/Second", true}});
+    Check(mixed.spansVolumes && mixed.path == "E:\\Synthetic\\First",
+        "cross-drive directories launch from the first enabled root without widening it");
+    const auto reversed = HarkenSearch::ExternalAiLinkRootFor({{"D:/Synthetic/Second", true},
+        {"E:/Synthetic/First", true}});
+    Check(reversed.spansVolumes && reversed.path == "D:\\Synthetic\\Second",
+        "the launch root follows the saved order, not a preferred drive");
+    const auto unsupported = HarkenSearch::ExternalAiLinkRootFor({{"E:/Synthetic/First", true},
+        {"D:/Synthetic/Second", true}, {"//server/share/Sounds", true}});
+    Check(unsupported.path.empty(), "an enabled non-local root still prevents one-click connection");
+    const auto disabledRoots = HarkenSearch::ExternalAiLinkRootFor({{"E:/Synthetic/First", false},
+        {"D:/Synthetic/Second", false}});
+    Check(disabledRoots.path.empty(), "one-click connection still needs an enabled directory");
     const auto same = HarkenSearch::ExternalAiLinkRootFor({{"E:/Synthetic/First", true},
         {"D:/Synthetic/Disabled", false}, {"e:/Synthetic/Second", true}});
     Check(!same.spansVolumes && same.path == "E:\\Synthetic", "same-drive siblings share their nearest ancestor");

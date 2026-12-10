@@ -76,12 +76,14 @@ void ResetDatabaseSessionViewState(AppState& state) {
     state.pendingSearchRequestId = 0;
     state.pendingFacetRequestId = 0;
     state.asyncSearchInProgress = false;
+    state.ucsStartupSearchDeferred = false;
     state.lastSearchSubmitted.clear();
     state.lastAppliedSearchText.clear();
     state.filterQueryGeneration++;
     state.filterQueryAppliedGeneration = 0;
     state.filterQueryState = FilterQueryState::Idle;
     state.filterQueryError.clear();
+    state.filterQuerySyntaxError = false;
 
     for (auto& tab : state.listTabs) {
         tab.searchResults.clear();

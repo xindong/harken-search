@@ -6,9 +6,10 @@ Harken Search public-release builds bundle, link, or intentionally reference the
 
 | Component | Source / path | License | Usage in Harken Search public release |
 |---|---|---|---|
-| Dear ImGui | `thirdparty/imgui/` | MIT | Immediate-mode desktop UI framework |
+| Dear ImGui | `thirdparty/imgui/` | MIT | Immediate-mode desktop UI framework. Harken Search patches `backends/imgui_impl_osx.mm` to preserve AppKit marked text until commit and handle composition cancellation. |
 | WavPack | thirdparty/wavpack/ (5.9.0) | BSD-3-Clause | WV (.wv) decode backend linked into the audio decoder |
 | miniaudio | `thirdparty/miniaudio.h` | Public Domain / MIT-0 dual | Audio decode and playback |
+| TinyXML-2 | `thirdparty/tinyxml2/` (10.0.0) | zlib | Read the track layout in Nuendo clip packages |
 | SQLite | `thirdparty/sqlite/` amalgamation | Public Domain | Database and FTS indexing |
 | stb image headers | `thirdparty/stb_image*.h` | Public Domain / MIT dual | Image decode / resize / write |
 | xxHash | `thirdparty/xxhash.h` | BSD-2-Clause | Cover-cache and content hashing |

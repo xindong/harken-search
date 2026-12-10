@@ -351,6 +351,7 @@ int AppState::saveTabPresetFromCurrent(const std::string& name) {
         e.showOther               = t.showOther;
         e.showLosslessWavPack      = t.showLosslessWavPack;
         e.showWv                  = t.showWv;
+        e.showClipPackage         = t.showClipPackage;
         e.findSameFilenameQuery   = t.findSameFilenameQuery;
         e.findSameFilenameActive  = t.findSameFilenameActive;
         e.selectedPlaylistId      = t.selectedPlaylistId;
@@ -431,6 +432,7 @@ bool AppState::loadTabPreset(int presetIdx) {
         t.showOther               = e.showOther;
         t.showLosslessWavPack      = e.showLosslessWavPack;
         t.showWv                  = e.showWv;
+        t.showClipPackage         = e.showClipPackage;
         t.findSameFilenameQuery   = e.findSameFilenameQuery;
         t.findSameFilenameActive  = e.findSameFilenameActive;
         t.selectedPlaylistId      = e.selectedPlaylistId;
@@ -623,6 +625,7 @@ void AppState::syncFromTab() {
     showOther = tab.showOther;
     showLosslessWavPack = tab.showLosslessWavPack;
     showWv = tab.showWv;
+    showClipPackage = tab.showClipPackage;
     if (!coverFilterActive) {
         coverFilterPath.clear();
         coverFilterMatchSig = 0;
@@ -634,6 +637,9 @@ void AppState::syncFromTab() {
     hasMoreResults = tab.hasMoreResults;
     memcpy(searchBuffer, tab.searchBuffer, sizeof(searchBuffer));
     lastAppliedSearchText = tab.lastAppliedSearchText;
+    filterQueryState = tab.filterQueryState;
+    filterQueryError = tab.filterQueryError;
+    filterQuerySyntaxError = tab.filterQuerySyntaxError;
 }
 
 void AppState::syncToTab() {
@@ -697,11 +703,21 @@ void AppState::syncToTab() {
     tab.showOther = showOther;
     tab.showLosslessWavPack = showLosslessWavPack;
     tab.showWv = showWv;
+    tab.showClipPackage = showClipPackage;
     tab.totalFileCount = totalFileCount;
     tab.loadedCount = loadedCount;
     tab.hasMoreResults = hasMoreResults;
     memcpy(tab.searchBuffer, searchBuffer, sizeof(searchBuffer));
     tab.lastAppliedSearchText = lastAppliedSearchText;
+    // Active requests belong to the live view. Restore only settled feedback
+    // when a cached tab is activated.
+    tab.filterQueryState = filterQueryState == FilterQueryState::Running ||
+                           filterQueryState == FilterQueryState::Debouncing
+        ? FilterQueryState::Idle : filterQueryState;
+    tab.filterQuerySyntaxError = tab.filterQueryState == FilterQueryState::Error &&
+                                 filterQuerySyntaxError;
+    tab.filterQueryError = tab.filterQueryState == FilterQueryState::Error
+        ? filterQueryError : std::string();
 }
 
 void AppState::parkLiveResultsInCurrentTab() {
@@ -743,7 +759,7 @@ static bool AppStateHasActiveDbFilterForCoverWall(const AppState& state) {
     if (HasActivePillFilterState(state.instrumentPillState)) return true;
     if (!(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
           state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-          state.showWv)) return true;
+          state.showWv && state.showClipPackage)) return true;
     return false;
 }
 
@@ -775,7 +791,7 @@ static bool ListTabHasActiveDbFilterForCoverWall(const ListTab& tab) {
     if (HasActivePillFilterState(tab.instrumentPillState)) return true;
     if (!(tab.showWAV && tab.showMP3 && tab.showFLAC && tab.showOGG &&
           tab.showAIFF && tab.showM4A && tab.showWMA && tab.showOther &&
-          tab.showWv)) return true;
+          tab.showWv && tab.showClipPackage)) return true;
     return false;
 }
 
@@ -1313,7 +1329,7 @@ bool AppState::viewStateForward() {
 bool AppState::shouldShowFile(const AudioRecord& record) const {
     return aura::file_types::isVisible(
         {showWAV, showMP3, showFLAC, showOGG, showAIFF, showM4A, showWMA, showOther,
-         showLosslessWavPack, showWv},
+         showLosslessWavPack, showClipPackage, showWv},
         record.extension, record.wavPackLossless.value_or(false));
 }
 

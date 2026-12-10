@@ -13,6 +13,7 @@
 #include "BuiltinThemeScheme.h"
 #include "ThemeSchedule.h"
 #include "ThemeSchedulePaletteCodec.h"
+#include <atomic>
 #include "ThemeLibraryFiles.h"
 #include <algorithm>
 #include <filesystem>
@@ -174,7 +175,7 @@ inline AppSettings CaptureSettings(const AppState& state) {
 struct Editor {
     PreferenceDraft<AppSettings> app{
 #define PREF(name) Field(&AppSettings::name)
-        PREF(audioOutputDeviceIndex),PREF(audioOutputDeviceName),PREF(audioPeriodSizeMs),PREF(transportEffectVisibility),PREF(listeningMode),
+        PREF(audioOutputDeviceIndex),PREF(audioOutputDeviceName),PREF(audioPeriodSizeMs),PREF(transportEffectVisibility),PREF(listeningMode),PREF(autoplayFolderOnClick),
         PREF(defaultVolume),PREF(loudnessNormEnabled),PREF(loudnessNormTargetLUFS),PREF(fadeInOutEnabled),PREF(fadeInOutMs),
         PREF(skipLeadingSilence),PREF(silenceThresholdDb),PREF(defaultPitch),PREF(pitchRange),
         PREF(monitorLayout),PREF(downmixMode),PREF(downmixCenterDb),PREF(downmixSurroundDb),PREF(binauralMonitor),
@@ -218,6 +219,7 @@ struct Editor {
     size_t ChangedCount() const { return app.ChangedCount()+runtime.ChangedCount()+dawTargets.ChangedCount()+(resetAll ? 1 : 0)+(deviceEdited&&deviceIdentity!=baselineDeviceIdentity ? 1 : 0); }
 };
 inline Editor& SettingsEditor() { static Editor editor; return editor; }
+inline std::atomic<int>& QaRequestedSettingsPage() { static std::atomic<int> page{-1}; return page; }
 #if defined(_WIN32)
 inline void AppendReaperFieldSearchResults(std::vector<const Entry*>& results,const char* query) {
     static const Entry fields[]{
