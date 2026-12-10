@@ -31,6 +31,14 @@ static uint8_t AnalyzeTone(float frequency, float amplitude, uint32_t sampleRate
     return DominantFrequencyCode(spectrum, sampleRate);
 }
 
+static FrequencyEstimate AnalyzeBroadband(float magnitude, uint32_t sampleRate)
+{
+    const int size = FftSize(sampleRate);
+    std::vector<std::complex<float>> spectrum(size);
+    for (int bin = 1; bin < size / 2; ++bin) spectrum[bin] = {magnitude, 0.0f};
+    return EstimateFrequency(spectrum, sampleRate);
+}
+
 int main()
 {
     Check(!CanPresentMainWaveform(false, false, false), "no geometry means no waveform");
@@ -80,6 +88,19 @@ int main()
     Check(AnalyzeTone(2200.0f, 0.0001f, 48000) == 0, "very quiet frames retain original color");
     const auto lowerRate = AnalyzeTone(2200.0f, 0.5f, 44100);
     Check(std::abs(int(lowerRate) - int(high)) <= 5, "frequency mapping is independent of sample rate");
+
+    // A broadband transient (punch) has no single dominant frequency, so the tonal estimate
+    // reports no code; the punch overlay reuses the strongest band at full confidence.
+    const auto broadband = AnalyzeBroadband(2.0f, 48000);
+    Check(broadband.code == 0, "flat broadband noise has no dominant frequency code");
+    Check(broadband.audible && broadband.totalEnergy > 0.0f, "broadband noise is audible and loud");
+    Check(PunchCode(broadband.strongestBand) ==
+          static_cast<uint8_t>(broadband.strongestBand * kConfidenceLevels + (kConfidenceLevels - 1)),
+          "punch code reuses the strongest band at full confidence");
+    Check(PunchCode(0) == 4 && PunchCode(kFrequencyBands - 1) == kPaletteCodeCount - 1,
+          "punch codes stay inside the existing palette");
+    Check(EstimateFrequency(std::vector<std::complex<float>>(8), 48000).code == 0,
+          "an empty spectrum has no estimate");
 
     const Timeline timeline{2, {low, high, 0, high, high, low}};
     Check(timeline.CodeAt(0.0, 0, 2, false) == low &&

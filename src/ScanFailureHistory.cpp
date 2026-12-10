@@ -142,7 +142,7 @@ bool WriteScanFailureReportCsvFile(const std::string& pathUtf8, const ScanFailur
         return false;
     }
     std::string bytes;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     // Excel reads UTF-8 CSV without asking about the encoding only with a BOM.
     bytes = "\xEF\xBB\xBF";
 #endif

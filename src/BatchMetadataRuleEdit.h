@@ -25,7 +25,9 @@ enum class RuleEditMode {
     AddSuffix,
     SetFixed,
     AppendBefore,
-    AppendAfter
+    AppendAfter,
+    ReplaceKeywordTerm,
+    ReplaceKeywordField
 };
 
 // Database column names accepted by the guarded batch write.

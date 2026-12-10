@@ -10,6 +10,7 @@
 #include "Database.h"
 #include "imgui.h"
 #include "HarkenSearchMetrics.h"
+#include "ui/TextInk.h"
 #include "HarkenSearchWidgets.h"
 
 #include "UCSCategory.h"
@@ -104,6 +105,9 @@ static std::unordered_map<std::string, std::string> BuildMetadataMap(const Audio
     m["Duration"] = std::to_string(rec.durationSeconds);
     m["Extension"] = rec.extension;
     m["SubCategory"] = GetExtendedNamingField(rec, "subcategory");
+    m["UserSubCategory"] = GetExtendedNamingField(rec, "user_subcategory");
+    m["UserCategory"] = GetExtendedNamingField(rec, "user_category");
+    m["VendorCategory"] = GetExtendedNamingField(rec, "vendor_category");
     m["Library"] = GetExtendedNamingField(rec, "library");
     m["Designer"] = GetExtendedNamingField(rec, "designer");
     m["Show"] = GetExtendedNamingField(rec, "show_name", "show");
@@ -594,7 +598,7 @@ void RenderTagBrowserContent(AppState& state) {
 
             // 清除本维度
             if (facet.hasFilter()) {
-                if (ImGui::SmallButton(L(ModuleUI_Clear))) {
+                if (aura::ui::TextInk::SmallButton(L(ModuleUI_Clear))) {
                     facet.clear();
                 }
             }
@@ -907,7 +911,7 @@ static void RenderNamingDialog(AppState& state) {
             if (col > 0) ImGui::SameLine(0, 10);
             char btnLabel[128];
             snprintf(btnLabel, sizeof(btnLabel), "<%s>", f.c_str());
-            if (ImGui::SmallButton(btnLabel)) {
+            if (aura::ui::TextInk::SmallButton(btnLabel)) {
                 // 插入到模板末尾
                 std::string cur = state.namingPatternBuffer;
                 cur += "<" + f + ">";
@@ -1221,11 +1225,21 @@ void RenderTransferDialogContent(AppState& state) {
                 }
 
                 // 复制文件 (当前版本直接复制，不做格式转换)
+                const std::string destinationPath = PathToUtf8(destPath);
                 if (!(Platform::FileSystem::CopyFile)(
-                        PathToUtf8(srcPath), PathToUtf8(destPath), true)) {
+                        PathToUtf8(srcPath), destinationPath, true)) {
                     s_transferFailCount++;
                     continue;
                 }
+#ifdef __APPLE__
+                const std::string harkenMeta = rec.getMeta("harken_meta");
+                std::string harkenError;
+                if (!harkenMeta.empty() &&
+                    !MetadataWriter::writeHarkenMetadata(destinationPath, harkenMeta, harkenError)) {
+                    s_transferFailCount++;
+                    continue;
+                }
+#endif
                 s_transferSuccessCount++;
             } catch (...) {
                 s_transferFailCount++;
@@ -1412,11 +1426,11 @@ void RenderWorkflowDialogContent(AppState& state) {
 
         // 上/下/删除按钮
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 80);
-        if (ImGui::SmallButton(u8"↑") && i > 0) moveUpIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"↑") && i > 0) moveUpIdx = i;
         ImGui::SameLine();
-        if (ImGui::SmallButton(u8"↓") && i < (int)s_currentWorkflow.nodes.size() - 1) moveDownIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"↓") && i < (int)s_currentWorkflow.nodes.size() - 1) moveDownIdx = i;
         ImGui::SameLine();
-        if (ImGui::SmallButton(u8"×")) deleteIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"×")) deleteIdx = i;
 
         if (nodeOpen) {
             // 根据节点类型显示不同参数 (使用临时 buffer 避免 std::string 直接操作)
@@ -1567,7 +1581,8 @@ void RenderWorkflowDialogContent(AppState& state) {
                         {"Location","location"}, {"Microphone","microphone"}, {"MicPerspective","mic_perspective"},
                         {"RecType","rec_type"}, {"RecMedium","rec_medium"}, {"Scene","scene"},
                         {"Take","take_num"}, {"Tape","tape"}, {"UserComments","user_comments"},
-                        {"UserCategory","user_category"}, {"VendorCategory","vendor_category"},
+                        {"UserCategory","user_category"}, {"UserSubCategory","user_subcategory"},
+                        {"VendorCategory","vendor_category"},
                         {"OpenTier","open_tier"}, {"Source","source"}, {"CatID","cat_id"},
                         {"CategoryFull","category_full"}, {"URL","url"}, {"Copyright","copyright"},
                         {"ShowCategory","show_category"}, {"ShowSubCategory","show_subcategory"},

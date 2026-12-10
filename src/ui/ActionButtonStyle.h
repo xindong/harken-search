@@ -3,6 +3,7 @@
 #include "../HarkenSearchWidgets.h"
 #include "../BuildConfig.h"
 #include "EmptyStatePalette.h"
+#include "TextInk.h"
 #include "UiScale.h"
 #include "imgui_internal.h"
 
@@ -142,7 +143,13 @@ public:
 
 inline bool Draw(const char* label, const ImVec2& size, bool loading = false) {
     if (!loading) {
+        // Keep the real button for input, then paint the label from its visible
+        // pixels. ImGui centers the em box, so the strokes miss the button centre.
+        const ImU32 textColor = ImGui::GetColorU32(ImGuiCol_Text);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
         const bool clicked = ImGui::Button(label, size);
+        ImGui::PopStyleColor();
+        TextInk::PaintLastItem(label, textColor);
         Record(label);
         return clicked;
     }
@@ -169,9 +176,12 @@ inline bool Draw(const char* label, const ImVec2& size, bool loading = false) {
         const float angle = static_cast<float>(ImGui::GetTime() * 6.0);
         draw->PathArcTo(ImVec2(x + spinner * .5f, centerY), spinner * .35f, angle, angle + IM_PI * 1.5f, 16);
         draw->PathStroke(textColor, 0, 1.5f);
+        const char* textEnd = ImGui::FindRenderedTextEnd(label);
+        const TextInk::Ink ink = TextInk::Measure(label, textEnd);
+        const float textMidY = ink.visible ? (ink.minY + ink.maxY) * .5f : textSize.y * .5f;
         draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
-                      ImVec2(x + spinner + gap, centerY - textSize.y * .5f), textColor,
-                      label, ImGui::FindRenderedTextEnd(label), 0, &clip);
+                      ImVec2(ImFloor(x + spinner + gap + .5f), ImFloor(centerY - textMidY + .5f)),
+                      textColor, label, textEnd, 0, &clip);
         draw->PopClipRect();
     }
     Record(label);

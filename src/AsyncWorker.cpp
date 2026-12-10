@@ -175,6 +175,9 @@ uint64_t BuildSearchFilterSignature(const SearchFilter& filter, int viewMode, in
     hashCombine(filter.keyword);
     hashCombine(filter.folderPath);
     hashCombine(filter.category);
+    hashCombine(filter.ucsSubcategoryValue);
+    hashCombine(filter.ucsSubcategoryPrefix);
+    h ^= (uint64_t)filter.ucsSubcategoryEmptyOnly; h *= 0x100000001B3ull;
     hashCombine(filter.artist);
     hashCombine(filter.album);
     hashCombine(filter.format);
@@ -215,6 +218,9 @@ static std::string BuildFacetCacheKey(const AsyncSearchRequest& req, int64_t tot
         << req.selectedFolderPath << '|'
         << req.filter.keyword << '|'
         << req.filter.category << '|'
+        << req.filter.ucsSubcategoryValue << '|'
+        << req.filter.ucsSubcategoryPrefix << '|'
+        << req.filter.ucsSubcategoryEmptyOnly << '|'
         << req.filter.folderPath << '|'
         << req.filter.minDuration << '|'
         << req.filter.maxDuration << '|'
@@ -1525,6 +1531,17 @@ void SearchWorker::workerThread() {
         int64_t totalCountLocal = 0;
         if (m_db) {
             try {
+                if (req.viewMode == 1) { // ViewMode::Database
+                    result.querySyntaxError = m_db->searchQuerySyntaxError(req.filter);
+                    if (!result.querySyntaxError.empty()) {
+                        std::lock_guard<std::mutex> lk(m_resultMutex);
+                        if (!isRequestStale())
+                            m_completedQueue.push_back(std::move(result));
+                        m_searching.store(false);
+                        continue;
+                    }
+                }
+
                 const bool hasKeywordFilter = !req.filter.keyword.empty();
                 const bool hasStructuralFilter =
                     req.folderFilterActive ||

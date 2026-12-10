@@ -10,8 +10,13 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
+
+#ifdef __APPLE__
+int RunMacAudioStopResetProbe(AudioEngine& engine);
+#endif
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -104,7 +109,7 @@ bool writeFixture(const fs::path& path) {
     return out.good();
 }
 
-ProbeResult runProbe() {
+ProbeResult runProbe(bool stopReset) {
     ScopedTimerResolution timerResolution;
     if (!timerResolution.Succeeded()) {
         return {2, statusJson("environment_gate", "timer_resolution",
@@ -157,6 +162,16 @@ ProbeResult runProbe() {
     engine.loadFileAsync(fixture.string(), false);
     if (!pump(std::chrono::seconds(kPerLoadTimeoutSeconds)) || !loadedFixture())
         return failed("warmup", "warm-up load did not satisfy fixture invariants");
+#ifdef __APPLE__
+    if (stopReset) {
+        if (RunMacAudioStopResetProbe(engine) != 0)
+            return failed("stop_reset", "one or more playback transitions failed");
+        if (cleanup()) return {1, statusJson("failed", "cleanup", "fixture cleanup failed")};
+        return {0, "{\"schema\":1,\"status\":\"measured\",\"stage\":\"stop_reset\",\"cases\":9}"};
+    }
+#else
+    (void)stopReset;
+#endif
     engine.seekToPosition(0.5f);
     if (std::abs(engine.getPlaybackPosition() - 0.5f) > 0.0001f)
         return failed("warmup", "warm-up seek cursor invariant failed");
@@ -216,13 +231,23 @@ ProbeResult runProbe() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    bool stopReset = false;
+    if (argc != 1) {
+#ifdef __APPLE__
+        stopReset = argc == 2 && std::string_view(argv[1]) == "--mac-stop-reset";
+#endif
+        if (!stopReset) {
+            std::cerr << "Unsupported playback probe argument\n";
+            return 2;
+        }
+    }
     std::ostringstream captured; std::streambuf* old = std::cout.rdbuf(captured.rdbuf());
     ProbeResult result;
-    try { result = runProbe(); }
+    try { result = runProbe(stopReset); }
     catch (...) { result = {1, statusJson("failed", "probe", "unexpected probe exception")}; }
     std::cout.rdbuf(old);
-    if (result.code != 0 && !captured.str().empty()) std::cerr << captured.str();
+    if ((stopReset || result.code != 0) && !captured.str().empty()) std::cerr << captured.str();
     std::cout << result.json << '\n';
     return result.code;
 }

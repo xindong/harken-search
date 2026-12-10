@@ -4,7 +4,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <unistd.h>
 
 namespace {
@@ -25,7 +28,7 @@ struct TemporaryDirectory {
     }
 };
 
-bool CheckLayoutInitialization(const fs::path& home) {
+bool CheckStartupLayout(const fs::path& home) {
     fs::create_directory(home);
     if (!Check(::setenv("HOME", home.c_str(), 1) == 0,
                "failed to set the isolated HOME")) {
@@ -38,7 +41,8 @@ bool CheckLayoutInitialization(const fs::path& home) {
     if (!Check(!fs::exists(settings), "the isolated layout must start empty")) return false;
 
     const auto layout = Platform::HarkenUserData::EnsureLayout();
-    if (!Check(Platform::HarkenUserData::WideToUtf8Path(layout.activeSettingsDir) ==
+    if (!Check(!layout.readOnly, "EnsureLayout must return a writable startup layout") ||
+        !Check(Platform::HarkenUserData::WideToUtf8Path(layout.activeSettingsDir) ==
                    settings.string(),
                "EnsureLayout must preserve the settings path") ||
         !Check(Platform::HarkenUserData::WideToUtf8Path(layout.activeDatabaseDir) ==
@@ -50,11 +54,19 @@ bool CheckLayoutInitialization(const fs::path& home) {
         return false;
     }
 
-    for (const auto& directory : {settings, database, cache}) {
-        std::ofstream marker(directory / "layout-test");
-        marker << "initialized\n";
+    const std::pair<fs::path, const char*> directories[] = {
+        {settings, "settings\n"},
+        {database, "database\n"},
+        {cache, "cache\n"},
+    };
+    for (const auto& [directory, contents] : directories) {
+        std::ofstream marker(directory / "layout-test", std::ios::binary);
+        marker << contents;
         marker.close();
-        if (!Check(marker.good(), "the data directory must be writable")) return false;
+        if (!marker) {
+            std::cerr << "Could not write a marker in " << directory << '\n';
+            return false;
+        }
     }
 
     Platform::HarkenUserData::ResetLayoutCacheForTests();
@@ -64,21 +76,37 @@ bool CheckLayoutInitialization(const fs::path& home) {
                "initializing again must preserve the paths")) {
         return false;
     }
-    for (const auto& directory : {settings, database, cache}) {
-        std::ifstream marker(directory / "layout-test");
-        std::string contents;
-        std::getline(marker, contents);
-        if (!Check(contents == "initialized", "initializing again must preserve existing files")) {
+    for (const auto& [directory, expected] : directories) {
+        std::ifstream marker(directory / "layout-test", std::ios::binary);
+        const std::string contents{std::istreambuf_iterator<char>(marker),
+                                   std::istreambuf_iterator<char>()};
+        if (contents != expected) {
+            std::cerr << "Could not read the original marker in " << directory << '\n';
             return false;
         }
+        std::cout << "Marker write/read passed in " << directory << '\n';
     }
-    std::cout << "Settings, database and cache are writable; reinitialization preserves all three.\n";
     return true;
 }
 
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const bool startup = argc == 2 && std::string_view(argv[1]) == "--startup-layout";
+    if (argc != 1 && !startup) {
+        std::cerr << "Usage: " << argv[0] << " [--startup-layout]\n";
+        return 1;
+    }
+
+    std::string fixtureTemplate =
+        (fs::absolute(fs::temp_directory_path()) / "harken-user-data-layout-mac.XXXXXX").string();
+    const char* fixturePath = ::mkdtemp(fixtureTemplate.data());
+    if (!Check(fixturePath != nullptr, "failed to create a unique macOS layout fixture")) {
+        return 1;
+    }
+    const TemporaryDirectory fixture{fixturePath};
+    if (startup) return CheckStartupLayout(fixture.path / "home") ? 0 : 1;
+
     const char* home = std::getenv("HOME");
     if (!Check(home && home[0] != '\0', "HOME must be set for the macOS layout test")) {
         return 1;
@@ -124,13 +152,6 @@ int main() {
         return 1;
     }
 
-    std::string fixtureTemplate =
-        (fs::absolute(fs::temp_directory_path()) / "harken-user-data-layout-mac.XXXXXX").string();
-    const char* fixturePath = ::mkdtemp(fixtureTemplate.data());
-    if (!Check(fixturePath != nullptr, "failed to create a unique path normalization fixture")) {
-        return 1;
-    }
-    const TemporaryDirectory fixture{fixturePath};
     const fs::path realRoot = fixture.path / "real";
     const fs::path linkedRoot = fixture.path / "linked";
     std::error_code error;
@@ -149,11 +170,8 @@ int main() {
     normalizedRoots.localAppData =
         Platform::HarkenUserData::Utf8ToWidePath(relativeRoot.string());
     const fs::path expectedNormalized = fs::weakly_canonical(realRoot) / "ArisAudio";
-    if (!Check(Platform::HarkenUserData::WideToUtf8Path(
+    return Check(Platform::HarkenUserData::WideToUtf8Path(
                      Platform::HarkenUserData::CanonicalRoot(normalizedRoots)) ==
                      expectedNormalized.string(),
-                 "CanonicalRoot must normalize relative and symlinked roots")) {
-        return 1;
-    }
-    return CheckLayoutInitialization(fixture.path / "home") ? 0 : 1;
+                 "CanonicalRoot must normalize relative and symlinked roots") ? 0 : 1;
 }

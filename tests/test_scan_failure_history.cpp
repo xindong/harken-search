@@ -145,9 +145,13 @@ static void TestPruneOnlyRemovesExpiredReports() {
     const std::string directory = DefaultScanFailureHistoryDirectory(root);
     ScanFailureHistoryStore store(directory);
     ScanFailureReport fresh = SampleReport(kNow);
-    ScanFailureReport old = SampleReport(kNow - 31 * kDayMs);
+    ScanFailureReport withinBoundary = SampleReport(kNow - 30 * kDayMs + 1);
+    ScanFailureReport atBoundary = SampleReport(kNow - 30 * kDayMs);
+    ScanFailureReport pastBoundary = SampleReport(kNow - 30 * kDayMs - 1);
     Check(store.Save(fresh), "a fresh report is written");
-    Check(store.Save(old), "an expired report is written");
+    Check(store.Save(withinBoundary), "a report just under 30 days old is written");
+    Check(store.Save(atBoundary), "a report exactly 30 days old is written");
+    Check(store.Save(pastBoundary), "a report just past 30 days is written");
 
     // A damaged leftover has no report time, so it ages by its write time.
     const auto damaged = fs::u8path(directory) / fs::u8path("damaged.json");
@@ -160,11 +164,19 @@ static void TestPruneOnlyRemovesExpiredReports() {
     fs::last_write_time(damaged, oldWrite);
     fs::last_write_time(damagedPending, oldWrite);
 
-    Check(store.PruneExpired(kNow) == 3, "the expired report and both aged leftovers are deleted");
+    ScanFailureHistoryStore reopened(directory);
+    Check(reopened.PruneExpired(kNow) == 3, "the report past 30 days and both aged leftovers are deleted");
     std::vector<ScanFailureReportSummary> summaries;
-    Check(store.List(summaries), "the store still lists what remains");
-    Check(summaries.size() == 1, "the fresh report survives the cleanup");
-    Check(summaries[0].id == fresh.id, "and it is the one the user just produced");
+    Check(reopened.List(summaries), "the reopened store still lists what remains");
+    Check(summaries.size() == 3, "fresh, under-30-day and exactly-30-day reports survive");
+    Check(summaries[0].id == fresh.id && summaries[1].id == withinBoundary.id &&
+              summaries[2].id == atBoundary.id,
+          "the surviving reports appear newest first");
+    ScanFailureReport loaded;
+    Check(reopened.Load(atBoundary.id, loaded) && loaded.finishedAtMs == atBoundary.finishedAtMs,
+          "the report exactly at the boundary still opens");
+    Check(!reopened.Load(pastBoundary.id, loaded), "the report past the boundary no longer opens");
+    Check(reopened.PruneExpired(kNow) == 0, "repeating cleanup at the same instant removes nothing else");
     Check(!fs::exists(damaged) && !fs::exists(damagedPending), "old leftovers cannot keep the directory alive");
     Check(fs::exists(recentDamaged), "a leftover written just now is left for inspection");
 }
@@ -294,11 +306,11 @@ static void TestCsvExport() {
     std::ifstream in(target, std::ios::binary);
     const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
-#ifdef _WIN32
-    Check(bytes.rfind("\xEF\xBB\xBF", 0) == 0, "Excel gets a UTF-8 BOM on Windows");
-    Check(bytes.find("Scanned,Folders,File") != std::string::npos, "the header follows the BOM");
+#if defined(_WIN32) || defined(__APPLE__)
+    Check(bytes == "\xEF\xBB\xBF" + csv, "the CSV includes a UTF-8 BOM and the complete report");
+#else
+    Check(bytes == csv, "the CSV contains the complete report");
 #endif
-    Check(bytes.find("Scanned,Folders,File") != std::string::npos, "the header is in the file");
     fs::remove(target);
 }
 

@@ -4594,7 +4594,11 @@ void AudioEngine::clearInOutPoints() {
     }
     if (m_sound) {
         Platform::AudioPlayback::SetVolume(m_sound->Borrow(), std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)));
-        Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        // The waveform clears region state before seeking. Let an active Stop
+        // finish its fade so the deferred seek can land at the clicked position.
+        if (!m_stopResetPending.load(std::memory_order_relaxed)) {
+            Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        }
     }
 }
 
@@ -4851,7 +4855,11 @@ void AudioEngine::stopRegionPlaybackMode() {
     }
     if (m_sound) {
         Platform::AudioPlayback::SetVolume(m_sound->Borrow(), std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)));
-        Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        // The waveform clears region state before seeking. Let an active Stop
+        // finish its fade so the deferred seek can land at the clicked position.
+        if (!m_stopResetPending.load(std::memory_order_relaxed)) {
+            Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        }
     }
 }
 

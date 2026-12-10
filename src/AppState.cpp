@@ -325,6 +325,9 @@ int AppState::saveTabPresetFromCurrent(const std::string& name) {
         e.artistFilterAlternates  = t.artistFilterAlternates;
         e.albumFilterText         = t.albumFilterText;
         e.categoryFilterText      = t.categoryFilterText;
+        e.subcategoryPrefixFilterText = t.subcategoryPrefixFilterText;
+        e.subcategoryFilterNormalized = t.subcategoryFilterNormalized;
+        e.subcategoryEmptyFilterActive = t.subcategoryEmptyFilterActive;
         e.formatFilterIndex       = t.formatFilterIndex;
         e.channelFilterIndex      = t.channelFilterIndex;
         e.minDurationFilter       = t.minDurationFilter;
@@ -402,6 +405,9 @@ bool AppState::loadTabPreset(int presetIdx) {
         t.artistFilterAlternates  = e.artistFilterAlternates;
         t.albumFilterText         = e.albumFilterText;
         t.categoryFilterText      = e.categoryFilterText;
+        t.subcategoryPrefixFilterText = e.subcategoryPrefixFilterText;
+        t.subcategoryFilterNormalized = e.subcategoryFilterNormalized;
+        t.subcategoryEmptyFilterActive = e.subcategoryEmptyFilterActive;
         t.formatFilterIndex       = e.formatFilterIndex;
         t.channelFilterIndex      = e.channelFilterIndex;
         t.minDurationFilter       = e.minDurationFilter;
@@ -591,6 +597,9 @@ void AppState::syncFromTab() {
     artistFilterAlternates = tab.artistFilterAlternates;
     albumFilterBuffer = tab.albumFilterText;
     categoryFilterBuffer = tab.categoryFilterText;
+    subcategoryPrefixFilterBuffer = tab.subcategoryPrefixFilterText;
+    subcategoryFilterNormalized = tab.subcategoryFilterNormalized;
+    subcategoryEmptyFilterActive = tab.subcategoryEmptyFilterActive;
     formatFilterIndex = tab.formatFilterIndex;
     channelFilterIndex = tab.channelFilterIndex;
     minDurationFilter = tab.minDurationFilter;
@@ -625,6 +634,9 @@ void AppState::syncFromTab() {
     hasMoreResults = tab.hasMoreResults;
     memcpy(searchBuffer, tab.searchBuffer, sizeof(searchBuffer));
     lastAppliedSearchText = tab.lastAppliedSearchText;
+    filterQueryState = tab.filterQueryState;
+    filterQueryError = tab.filterQueryError;
+    filterQuerySyntaxError = tab.filterQuerySyntaxError;
 }
 
 void AppState::syncToTab() {
@@ -662,6 +674,9 @@ void AppState::syncToTab() {
     tab.artistFilterAlternates = artistFilterAlternates;
     tab.albumFilterText = albumFilterBuffer;
     tab.categoryFilterText = categoryFilterBuffer;
+    tab.subcategoryPrefixFilterText = subcategoryPrefixFilterBuffer;
+    tab.subcategoryFilterNormalized = subcategoryFilterNormalized;
+    tab.subcategoryEmptyFilterActive = subcategoryEmptyFilterActive;
     tab.formatFilterIndex = formatFilterIndex;
     tab.channelFilterIndex = channelFilterIndex;
     tab.minDurationFilter = minDurationFilter;
@@ -690,6 +705,15 @@ void AppState::syncToTab() {
     tab.hasMoreResults = hasMoreResults;
     memcpy(tab.searchBuffer, searchBuffer, sizeof(searchBuffer));
     tab.lastAppliedSearchText = lastAppliedSearchText;
+    // Active requests belong to the live view. Restore only settled feedback
+    // when a cached tab is activated.
+    tab.filterQueryState = filterQueryState == FilterQueryState::Running ||
+                           filterQueryState == FilterQueryState::Debouncing
+        ? FilterQueryState::Idle : filterQueryState;
+    tab.filterQuerySyntaxError = tab.filterQueryState == FilterQueryState::Error &&
+                                 filterQuerySyntaxError;
+    tab.filterQueryError = tab.filterQueryState == FilterQueryState::Error
+        ? filterQueryError : std::string();
 }
 
 void AppState::parkLiveResultsInCurrentTab() {
@@ -744,6 +768,9 @@ static bool ListTabHasActiveDbFilterForCoverWall(const ListTab& tab) {
     if (!tab.artistFilterAlternates.empty()) return true;
     if (!tab.albumFilterText.empty()) return true;
     if (!tab.categoryFilterText.empty()) return true;
+    if (!tab.subcategoryPrefixFilterText.empty() ||
+        !tab.subcategoryFilterNormalized.empty() ||
+        tab.subcategoryEmptyFilterActive) return true;
     if (tab.formatFilterIndex != 0) return true;
     if (tab.channelFilterIndex != 0) return true;
     if (tab.sampleRateFilterIndex != 0) return true;

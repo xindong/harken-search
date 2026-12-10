@@ -65,7 +65,7 @@ bool ValidatePalette(const ThemeColorScheme& scheme, Period /*period*/, std::str
     return error.empty();
 }
 
-std::string EncodePalette(const ThemeColorScheme& scheme) {
+std::string EncodePalette(const ThemeColorScheme& scheme, const std::string& importedTheme) {
     nlohmann::json colors = nlohmann::json::object();
     ForEachColor([&](const char* key, auto member) {
         const auto& c = scheme.*member;
@@ -75,10 +75,13 @@ std::string EncodePalette(const ThemeColorScheme& scheme) {
         if (const auto& color = scheme.*(field->member))
             colors[field->key] = {color->x, color->y, color->z, color->w};
     }
-    return nlohmann::json({{"version", 1}, {"colors", colors}}).dump(2) + "\n";
+    nlohmann::json document = {{"version", 1}, {"colors", colors}};
+    if (!importedTheme.empty()) document["importedTheme"] = importedTheme;
+    return document.dump(2) + "\n";
 }
 
-bool DecodePalette(const std::string& text, Period period, ThemeColorScheme& destination, std::string& error) {
+bool DecodePalette(const std::string& text, Period period, ThemeColorScheme& destination,
+                   std::string& error, std::string* importedTheme) {
     try {
         const auto json = nlohmann::json::parse(text);
         if (json.at("version") != 1 || !json.at("colors").is_object()) {
@@ -100,6 +103,11 @@ bool DecodePalette(const std::string& text, Period period, ThemeColorScheme& des
         }
         if (!valid) { error = "invalid_palette"; return false; }
         if (!ValidatePalette(candidate, period, error)) return false;
+        if (importedTheme) {
+            const auto name = json.find("importedTheme");
+            *importedTheme = name != json.end() && name->is_string()
+                ? name->get<std::string>() : std::string{};
+        }
         destination = candidate;
         return true;
     } catch (const nlohmann::json::exception&) {
