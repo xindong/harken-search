@@ -143,6 +143,7 @@ jobs:
           TestPlatformMacSettingsShim
           TestPlatformMacPinnedTaskbarIconRefresh
           TestPlatformMacWindowCoordinates
+          TestPlatformMacFloatingWindowSize
           TestPlatformMacUiFonts
           TestStartupReconciliation
           TestSwitchDatabaseBoundary
@@ -153,7 +154,7 @@ jobs:
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
-          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
+          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMacFloatingWindowSize|TestPlatformMac|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
       - name: Run database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
