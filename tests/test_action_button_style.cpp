@@ -245,6 +245,8 @@ int main() {
     io.DisplaySize = ImVec2(1600, 1000);
     // Match the actual desktop backend's dynamic glyph rasterization.
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    const auto sourceHan = std::filesystem::path(__FILE__).parent_path().parent_path() /
+        "assets/fonts/SourceHanSansSC-Regular.otf";
 #ifdef _WIN32
     if (std::filesystem::exists("C:/Windows/Fonts/segoeui.ttf") && std::filesystem::exists("C:/Windows/Fonts/msyh.ttc")) {
         ImFontConfig config; config.OversampleH = 3; config.OversampleV = 2; config.PixelSnapH = true;
@@ -253,7 +255,11 @@ int main() {
         io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/msyh.ttc", 14, &config, io.Fonts->GetGlyphRangesChineseFull());
     } else
 #endif
-    io.Fonts->AddFontDefault();
+    if (std::filesystem::exists(sourceHan)) {
+        ImFontConfig config; config.OversampleH = 3; config.OversampleV = 2; config.PixelSnapH = true;
+        io.Fonts->AddFontFromFileTTF(sourceHan.string().c_str(), 14, &config, io.Fonts->GetGlyphRangesChineseFull());
+    } else
+        io.Fonts->AddFontDefault();
     ImFontConfig icons;
     icons.MergeMode = true; icons.PixelSnapH = true;
     icons.GlyphMinAdvanceX = 14.0f; icons.OversampleH = icons.OversampleV = 1;

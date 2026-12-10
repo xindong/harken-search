@@ -671,7 +671,7 @@ static bool FlatCombo(const char* label, int* currentIndex,
     const ImVec2 textMin(min.x + kPadXMd, min.y);
     const ImVec2 textMax(max.x - kHeightMd, max.y);
     if (preview && preview[0]) {
-        const ImVec4 clip(min.x, min.y, max.x, max.y);
+        const ImVec4 clip(textMin.x, textMin.y, textMax.x, textMax.y);
         const ImVec2 origin = TextInk::LabelOrigin(ImRect(textMin, textMax), preview, ImVec2(0.0f, 0.5f));
         draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), origin, ink, preview, nullptr, 0.0f, &clip);
     }

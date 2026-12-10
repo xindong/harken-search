@@ -71,6 +71,8 @@ inline Ink Measure(const char* begin, const char* end) {
         const ImFontGlyph* glyph = baked->FindGlyph((ImWchar)codepoint);
         if (!glyph) continue;
         if (glyph->Visible) {
+            // FindGlyph can grow the atlas and replace the texture.
+            texture = font->OwnerAtlas ? font->OwnerAtlas->TexData : nullptr;
             const ImRect bounds = VisibleGlyphBounds(*glyph, texture);
             const float x0 = cursorX + bounds.Min.x * scale;
             const float y0 = cursorY + bounds.Min.y * scale;
