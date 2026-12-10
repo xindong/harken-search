@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import subprocess
+import threading
 import time
 import win32con
 import win32gui
@@ -37,12 +38,26 @@ class Connector:
         self.process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         self.process.stdin.flush()
 
+    def read_line(self, timeout):
+        box = {}
+
+        def read():
+            box["line"] = self.process.stdout.readline()
+
+        worker = threading.Thread(target=read, daemon=True)
+        worker.start()
+        worker.join(timeout)
+        if worker.is_alive():
+            self.process.kill()
+            raise TimeoutError("connector did not reply within %s seconds" % timeout)
+        return box.get("line", b"")
+
     def exchange(self, method, params):
         self.counter += 1
         self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.counter, "method": method,
                                              "params": params}).encode() + b"\n")
         self.process.stdin.flush()
-        line = self.process.stdout.readline()
+        line = self.read_line(20)
         return json.loads(line.decode("utf-8")) if line else {}
 
     def call(self, name, arguments):

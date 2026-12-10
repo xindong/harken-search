@@ -50,6 +50,9 @@ struct ReadPathScope {
     std::vector<LibraryScope> authorizedRoots;
     const ExternalAiAuthorization* authorization = nullptr;
     std::string libraryId;
+    // Search hides a row the document does not grant. Identity lookups only
+    // ask which enabled root contains the file; the caller checks its own grant.
+    bool requireSearchGrant = true;
 };
 
 Json Payload(const char* status, Json rows = Json::array()) {
@@ -578,7 +581,8 @@ std::optional<std::string> ScopedRelativePath(const ReadPathScope& scope, std::s
         if (!relative) {
             continue;
         }
-        if (scope.authorization->Authorize(ExternalAiCapability::SearchAudio, scope.libraryId,
+        if (scope.requireSearchGrant &&
+            scope.authorization->Authorize(ExternalAiCapability::SearchAudio, scope.libraryId,
                 std::string(value)) == ExternalAiAccess::Denied) {
             return std::nullopt;
         }
@@ -736,7 +740,8 @@ void LiteralContains(sqlite3_context* context, int, sqlite3_value** args) noexce
 class ReadSession final {
 public:
     bool Open(CatalogLocation& catalog, const fs::path& authorizedRoot,
-        const ExternalAiAuthorization* authorization = nullptr, std::string_view libraryId = {}) {
+        const ExternalAiAuthorization* authorization = nullptr, std::string_view libraryId = {},
+        bool requireSearchGrant = true) {
         const auto root = LocalAbsolutePath(authorizedRoot.u8string(), true);
         if ((!root && !authorization) || !vfs_.Register(catalog)) {
             return false;
@@ -744,6 +749,7 @@ public:
         if (root) {
             scope_.primary = LibraryScope{*root, CanFoldRootCase(*root)};
         }
+        scope_.requireSearchGrant = requireSearchGrant;
         if (authorization) {
             scope_.authorization = authorization;
             scope_.libraryId = libraryId;
@@ -1045,10 +1051,11 @@ Json ExternalAiLibrary::SearchAudio(const std::string& query, int limit, int off
     return step == SQLITE_DONE && !session.Expired() ? Payload("ok", std::move(results)) : Payload("query_failed");
 }
 
-Json ExternalAiLibrary::FindFolders(const std::string& query, int limit, int offset) {
+Json ExternalAiLibrary::FindFolders(const std::string& query, int limit, int offset,
+    const ExternalAiAuthorization* authorization, std::string_view libraryId) {
     ReadSession session;
     if (!implementation_ || !ValidQuery(query, limit, offset) ||
-        !session.Open(implementation_->catalog, implementation_->root)) {
+        !session.Open(implementation_->catalog, implementation_->root, authorization, libraryId)) {
         return Payload("query_failed");
     }
     auto* database = session.Database();
@@ -1086,11 +1093,12 @@ Json ExternalAiLibrary::FindFolders(const std::string& query, int limit, int off
     return step == SQLITE_DONE && !session.Expired() ? Payload("ok", std::move(results)) : Payload("query_failed");
 }
 
-Json ExternalAiLibrary::FindSimilar(std::int64_t referenceId, int limit, int offset) {
+Json ExternalAiLibrary::FindSimilar(std::int64_t referenceId, int limit, int offset,
+    const ExternalAiAuthorization* authorization, std::string_view libraryId) {
     ReadSession session;
     if (!implementation_ || referenceId <= 0 || limit < 1 || limit > MaxResults ||
         offset < 0 || offset > MaxCandidateRows || offset > MaxCandidateRows - limit ||
-        !session.Open(implementation_->catalog, implementation_->root)) {
+        !session.Open(implementation_->catalog, implementation_->root, authorization, libraryId)) {
         return Payload("query_failed");
     }
     auto* database = session.Database();
@@ -1210,12 +1218,13 @@ Json ExternalAiLibrary::FindSimilar(std::int64_t referenceId, int limit, int off
     return Payload("ok", std::move(results));
 }
 
-Json ExternalAiLibrary::GetMetadata(std::int64_t fileId) {
+Json ExternalAiLibrary::GetMetadata(std::int64_t fileId,
+    const ExternalAiAuthorization* authorization, std::string_view libraryId) {
     if (!implementation_ || fileId <= 0) {
         return {{"status", "query_failed"}};
     }
     std::string relativePath;
-    if (!RelativePath(fileId, relativePath)) {
+    if (!RelativePath(fileId, relativePath, authorization, libraryId)) {
         return {{"status", "reference_not_found"}};
     }
     ReadSession session;
@@ -1257,12 +1266,13 @@ Json ExternalAiLibrary::GetMetadata(std::int64_t fileId) {
     };
 }
 
-bool ExternalAiLibrary::ApplyMetadata(std::int64_t fileId, const Json& fields, std::string& error) {
+bool ExternalAiLibrary::ApplyMetadata(std::int64_t fileId, const Json& fields, std::string& error,
+    const ExternalAiAuthorization* authorization, std::string_view libraryId) {
     error.clear();
     if (!implementation_ || fileId <= 0 || !ValidMetadataPatch(fields, error)) {
         return false;
     }
-    const auto current = GetMetadata(fileId);
+    const auto current = GetMetadata(fileId, authorization, libraryId);
     if (!current.is_object() || current.value("status", "") != "ok") {
         error = "metadata target not found";
         return false;
@@ -1351,10 +1361,30 @@ bool ExternalAiLibrary::ApplyMetadata(std::int64_t fileId, const Json& fields, s
         error = "database is busy";
         return false;
     }
-    if (*hasDesigner || *hasSubcategory) {
-        const std::string preservedSql = std::string("SELECT ") +
-            (*hasDesigner ? "designer" : "NULL") + "," +
-            (*hasSubcategory ? "subcategory" : "NULL") + " FROM main.audio_files WHERE id=?1";
+    // Same searchable columns the desktop folds into search_data. A library
+    // that has not added one of them yet simply skips that column.
+    constexpr const char* searchableColumns[] = {
+        "subcategory", "fx_name", "user_comments", "library", "cd_title", "composer",
+        "bpm", "musical_key", "mood", "show_name", "designer", "short_id",
+    };
+    std::vector<std::string> presentColumns;
+    for (const char* column : searchableColumns) {
+        if (HasColumn(raw, column).value_or(false)) {
+            presentColumns.emplace_back(column);
+        }
+    }
+    const bool hasId3 = HasColumn(raw, "id3_text_tags").value_or(false);
+    if (!presentColumns.empty() || hasId3) {
+        std::string preservedSql = "SELECT ";
+        for (std::size_t index = 0; index < presentColumns.size(); ++index) {
+            if (index != 0) preservedSql += ',';
+            preservedSql += presentColumns[index];
+        }
+        if (hasId3) {
+            if (!presentColumns.empty()) preservedSql += ',';
+            preservedSql += "id3_text_tags";
+        }
+        preservedSql += " FROM main.audio_files WHERE id=?1";
         auto preserved = Prepare(raw, preservedSql);
         if (!preserved || sqlite3_bind_int64(preserved.get(), 1, fileId) != SQLITE_OK ||
             sqlite3_step(preserved.get()) != SQLITE_ROW) {
@@ -1362,10 +1392,27 @@ bool ExternalAiLibrary::ApplyMetadata(std::int64_t fileId, const Json& fields, s
             error = "metadata target not found";
             return false;
         }
-        searchSource += ' ';
-        searchSource += SqlText(preserved.get(), 0);
-        searchSource += ' ';
-        searchSource += SqlText(preserved.get(), 1);
+        int column = 0;
+        for (std::size_t index = 0; index < presentColumns.size(); ++index, ++column) {
+            searchSource += ' ';
+            searchSource += SqlText(preserved.get(), column);
+        }
+        if (hasId3) {
+            const auto encoded = nlohmann::json::parse(std::string(SqlText(preserved.get(), column)), nullptr, false);
+            std::vector<std::string> values;
+            if (encoded.is_object()) {
+                for (const auto& entry : encoded.items()) {
+                    if (entry.value().is_string() && !entry.value().get<std::string>().empty()) {
+                        values.push_back(entry.value().get<std::string>());
+                    }
+                }
+            }
+            std::sort(values.begin(), values.end());
+            for (const auto& value : values) {
+                searchSource += ' ';
+                searchSource += value;
+            }
+        }
     }
     const std::string searchData = HarkenSearch::Search::BuildSearchDataForFts(searchSource);
     const std::string standardColumns = "title=?1,description=?2,category=?3,keywords=?4";
@@ -1417,23 +1464,48 @@ bool ExternalAiLibrary::ApplyMetadata(std::int64_t fileId, const Json& fields, s
     return true;
 }
 
-bool ExternalAiLibrary::RelativePath(std::int64_t fileId, std::string& relativePath) {
-    relativePath.clear();
-    ReadSession session;
-    if (!implementation_ || fileId <= 0 || !session.Open(implementation_->catalog, implementation_->root)) {
-        return false;
-    }
+bool ReadScopedFile(ReadSession& session, std::int64_t fileId,
+    std::string& relativePath, std::string* absolutePath) {
     auto statement = Prepare(session.Database(),
-        "SELECT harken_scoped_path(file_path) FROM main.audio_files "
+        "SELECT file_path,harken_scoped_path(file_path) FROM main.audio_files "
         "WHERE id=?1 AND harken_scoped_path(file_path) IS NOT NULL");
-    if (!statement || sqlite3_bind_int64(statement.get(), 1, fileId) != SQLITE_OK) {
+    if (!statement || sqlite3_bind_int64(statement.get(), 1, fileId) != SQLITE_OK ||
+        sqlite3_step(statement.get()) != SQLITE_ROW || session.Expired()) {
         return false;
     }
-    if (sqlite3_step(statement.get()) != SQLITE_ROW) {
+    const auto storedPath = std::string(SqlText(statement.get(), 0));
+    relativePath = SqlText(statement.get(), 1);
+    if (relativePath.empty() || storedPath.empty()) {
         return false;
     }
-    relativePath = SqlText(statement.get(), 0);
-    return !relativePath.empty() && !session.Expired();
+    if (absolutePath) *absolutePath = storedPath;
+    return true;
+}
+
+bool ExternalAiLibrary::RelativePath(std::int64_t fileId, std::string& relativePath,
+    const ExternalAiAuthorization* authorization, std::string_view libraryId, std::string* absolutePath) {
+    relativePath.clear();
+    if (absolutePath) absolutePath->clear();
+    if (!implementation_ || fileId <= 0) {
+        return false;
+    }
+    ReadSession granted;
+    if (!granted.Open(implementation_->catalog, implementation_->root, authorization, libraryId, false)) {
+        return false;
+    }
+    if (ReadScopedFile(granted, fileId, relativePath, absolutePath)) {
+        return true;
+    }
+    if (!authorization) {
+        return false;
+    }
+    // Still inside the launch root, but outside every ticked directory. Return
+    // it so the caller can say "not authorized" instead of "missing".
+    ReadSession launch;
+    if (!launch.Open(implementation_->catalog, implementation_->root)) {
+        return false;
+    }
+    return ReadScopedFile(launch, fileId, relativePath, absolutePath);
 }
 
 }

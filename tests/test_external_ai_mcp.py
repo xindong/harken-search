@@ -1083,6 +1083,12 @@ class ExternalAiMcpTest(unittest.TestCase):
             full = search(exchange, 1)
             self.assertEqual(ids(full), [*range(1, 15), 99])
             self.assertEqual(self.tool_payload(full)["results"][-1]["relative_path"], "wind/wind-outside.wav")
+            metadata = self.raw_tool_payload(exchange(call(METADATA, {"file_id": 99}, 10)))
+            self.assertEqual(metadata["status"], "ok")
+            self.assertEqual(metadata["relative_path"], "wind/wind-outside.wav")
+            self.assertNotIn(str(self.outside), json.dumps(metadata))
+            similar = self.tool_payload(exchange(call(SIMILAR, {"reference_id": 99}, 11)))
+            self.assertEqual(similar["status"], "index_required")
             self.assert_no_echo(json.dumps(full).encode("utf-8"), b"")
 
             head = search(exchange, 2, limit=14)

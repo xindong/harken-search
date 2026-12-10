@@ -219,8 +219,13 @@ void TestMetadataEditKeepsExistingSearchTerms(const fs::path& scratch) {
                 CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 ALTER TABLE audio_files ADD COLUMN designer TEXT;
                 ALTER TABLE audio_files ADD COLUMN subcategory TEXT;
+                ALTER TABLE audio_files ADD COLUMN composer TEXT;
+                ALTER TABLE audio_files ADD COLUMN mood TEXT;
+                ALTER TABLE audio_files ADD COLUMN id3_text_tags TEXT;
                 UPDATE audio_files SET designer='Nightsmith',subcategory='Timberchime',
-                    search_data='Nightsmith Timberchime' WHERE id=1;
+                    composer='Keptcomposer',mood='Keptmood',
+                    id3_text_tags='{"COMM":"Keptid3"}',
+                    search_data='Nightsmith Timberchime Keptcomposer Keptmood Keptid3' WHERE id=1;
             )SQL");
         }
         const auto indexed = [&](const char* term) {
@@ -260,8 +265,9 @@ void TestMetadataEditKeepsExistingSearchTerms(const fs::path& scratch) {
             "external edit indexes the new values without the old title");
         if (extendedSchema) {
             Check(metadataRevision() == 1, "the open desktop connection sees one committed external edit");
-            Check(indexed("Nightsmith") && indexed("Timberchime"),
-                "external edit preserves the two existing desktop index terms");
+            Check(indexed("Nightsmith") && indexed("Timberchime") &&
+                indexed("Keptcomposer") && indexed("Keptmood") && indexed("Keptid3"),
+                "external edit preserves the existing desktop index terms");
             Check(Empty(library.SearchAudio("Nightsmith", 20), "ok") &&
                 Empty(library.SearchAudio("Timberchime", 20), "ok"),
                 "preserved desktop fields remain outside external search scope");

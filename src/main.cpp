@@ -33607,7 +33607,9 @@ static void PumpExternalAiMetadataRefresh(AppState& state) {
     state.database.bumpDataRevision();
     const int pageSize = AppState::PAGE_SIZE;
     const int resultLimit = std::max(state.loadedCount, pageSize);
-    if (RefreshSearchResultsWithRowLimit(state, false, resultLimit) != 0) {
+    // The cover-refresh flag is what keeps the current multi-selection by file
+    // ID. A plain refresh clears it, even when the edited file is not selected.
+    if (RefreshSearchResultsWithRowLimit(state, false, resultLimit, true) != 0) {
         observedMetadataRevision = *revision;
     }
 }
