@@ -84,9 +84,10 @@ void OverlayLabelHighlight(const std::string& label, SettingsSearchLabelKind kin
         textX += ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
         textY += style.FramePadding.y;
     } else if (kind == SettingsSearchLabelKind::Button) {
-        const ImVec2 textSize = ImGui::CalcTextSize(label.c_str());
-        textX += (itemMax.x - itemMin.x - textSize.x) * 0.5f;
-        textY += (itemMax.y - itemMin.y - textSize.y) * 0.5f;
+        const ImVec2 origin = TextInk::LabelOrigin(ImRect(itemMin, itemMax), label.c_str(),
+            style.ButtonTextAlign, style.FramePadding);
+        textX = origin.x;
+        textY = origin.y;
     } else if (kind == SettingsSearchLabelKind::Separator) {
         textX += style.SeparatorTextPadding.x;
         // Mirror SeparatorTextEx's full horizontal formula (imgui_widgets.cpp label_pos)
@@ -275,8 +276,15 @@ bool Button(const char* label, const ButtonOptions& opts) {
             clicked = CloseIconButton::Draw(buf, ImVec2(0, h), theme.sidebarIconInactive,
                 TransportContrast::Over(ActionButtonStyle::CurrentSurface(), theme.mainWindowBG));
         } else {
-            clicked = opts.loading ? ActionButtonStyle::Draw(buf, ImVec2(0, h), true)
-                                   : ImGui::Button(buf, ImVec2(0, h));
+            if (opts.loading) {
+                clicked = ActionButtonStyle::Draw(buf, ImVec2(0, h), true);
+            } else {
+                const ImU32 labelColor = ImGui::GetColorU32(ImGuiCol_Text);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+                clicked = ImGui::Button(buf, ImVec2(0, h));
+                ImGui::PopStyleColor();
+                TextInk::PaintLastItem(buf, labelColor);
+            }
         }
         if (!closeIcon) DrawFocusRing();
         ImGui::PopStyleVar();
@@ -314,7 +322,7 @@ bool IconButton(const char* icon, const char* tooltip, ButtonSize size) {
 bool SmallActionButton(const char* label, ButtonVariant variant) {
     const ActionButtonStyle::Scope style(ActionButtonStyle::Make(
         ThemeColors::current(), ActionButtonStyle::CurrentSurface(), variant));
-    const bool clicked = ImGui::SmallButton(label);
+    const bool clicked = TextInk::SmallButton(label);
     ActionButtonStyle::Record(label);
     DrawFocusRing();
     return clicked;
@@ -662,7 +670,11 @@ static bool FlatCombo(const char* label, int* currentIndex,
     draw->PushClipRect(min, max, true);
     const ImVec2 textMin(min.x + kPadXMd, min.y);
     const ImVec2 textMax(max.x - kHeightMd, max.y);
-    ImGui::RenderTextClippedEx(draw, textMin, textMax, preview, nullptr, nullptr, ImVec2(0, .5f));
+    if (preview && preview[0]) {
+        const ImVec4 clip(min.x, min.y, max.x, max.y);
+        const ImVec2 origin = TextInk::LabelOrigin(ImRect(textMin, textMax), preview, ImVec2(0.0f, 0.5f));
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), origin, ink, preview, nullptr, 0.0f, &clip);
+    }
     const ImVec2 center(max.x - kHeightMd * .5f, (min.y + max.y) * .5f);
     const ImVec2 chevron[] = {ImVec2(center.x - 4, center.y - 2),
                              ImVec2(center.x, center.y + 2), ImVec2(center.x + 4, center.y - 2)};
@@ -1264,8 +1276,10 @@ bool BeginStandaloneWindow(const char* title, const char* stableId,
             windowPos.y + titleHeight);
         drawList->AddText(
             ImGui::GetFont(), ImGui::GetFontSize(),
-            ImVec2(windowPos.x + kGap16,
-                   windowPos.y + (titleHeight - ImGui::GetFontSize()) * 0.5f),
+            TextInk::LabelOrigin(
+                ImRect(ImVec2(windowPos.x + kGap16, windowPos.y),
+                       ImVec2(windowPos.x + dragWidth - kGap8, windowPos.y + titleHeight)),
+                title, ImVec2(0.0f, 0.5f)),
             ImGui::ColorConvertFloat4ToU32(th.menuText),
             title, nullptr, 0.0f, &clipRect);
     }
@@ -1498,8 +1512,10 @@ bool BeginAlertDialog(const char* id, const char* title, ImGuiWindowFlags flags,
                 windowPos.x + kGap16 + dragWidth - kGap16 * 2.0f, windowPos.y + barHeight);
             drawList->AddText(
                 ImGui::GetFont(), ImGui::GetFontSize(),
-                ImVec2(windowPos.x + kGap16,
-                       windowPos.y + (barHeight - ImGui::GetFontSize()) * 0.5f),
+                TextInk::LabelOrigin(
+                    ImRect(ImVec2(windowPos.x + kGap16, windowPos.y),
+                           ImVec2(windowPos.x + kGap16 + dragWidth - kGap16 * 2.0f, windowPos.y + barHeight)),
+                    title, ImVec2(0.0f, 0.5f)),
                 ImGui::ColorConvertFloat4ToU32(th.menuText),
                 title, end, 0.0f, &clipRect);
         }
@@ -1606,7 +1622,8 @@ bool SectionHeader(const char* title, bool* expanded,
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton(buf, sz);
         if (ImGui::IsItemClicked()) *expanded = !*expanded;
-        const ImVec2 textPos(p0.x, p0.y + (kHeightMd - ImGui::GetFontSize()) * 0.5f);
+        const ImVec2 textPos = TextInk::LabelOrigin(
+            ImRect(p0, ImVec2(p0.x + sz.x, p0.y + sz.y)), buf, ImVec2(0.0f, 0.5f));
         ImGui::GetWindowDrawList()->AddText(textPos, ImGui::GetColorU32(ImGuiCol_Text), buf);
         const float prefixW = ImGui::CalcTextSize(arrow).x + ImGui::CalcTextSize("  ").x;
         const ImVec2 titleOrigin(textPos.x + prefixW, textPos.y);
@@ -1746,8 +1763,8 @@ void DrawUnifiedProgressBar(float fraction, const ImVec2& sizeArg,
     }
     dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), colBorder, rounding);
     if (overlayText && overlayText[0]) {
-        ImVec2 textSize = ImGui::CalcTextSize(overlayText);
-        ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
+        ImVec2 textPos = TextInk::LabelOrigin(
+            ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), overlayText, ImVec2(0.5f, 0.5f));
         if (splitTextContrast) {
             const float fillEnd = pos.x + size.x * fraction;
             const ImVec4 fillInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.controlAccent, 4.5);

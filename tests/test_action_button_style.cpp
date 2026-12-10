@@ -156,6 +156,86 @@ static void CheckCloseKeyboardInput() {
     Check(sawFocus && clicks == 1, "frameless close preserves keyboard focus and Space activation");
 }
 
+static ImRect VisibleQuad(const ImDrawVert& first, const ImDrawVert& opposite, ImTextureData* texture) {
+    const float u0 = first.uv.x * texture->Width, v0 = first.uv.y * texture->Height;
+    const float u1 = opposite.uv.x * texture->Width, v1 = opposite.uv.y * texture->Height;
+    const float uMin = ImMin(u0, u1), uMax = ImMax(u0, u1);
+    const float vMin = ImMin(v0, v1), vMax = ImMax(v0, v1);
+    int minX = texture->Width, minY = texture->Height, maxX = -1, maxY = -1;
+    for (int y = (int)std::ceil(vMin); y < (int)vMax; ++y)
+        for (int x = (int)std::ceil(uMin); x < (int)uMax; ++x) {
+            if (x < 0 || y < 0 || x >= texture->Width || y >= texture->Height) continue;
+            const auto* pixel = static_cast<const unsigned char*>(texture->GetPixelsAt(x, y));
+            const int alpha = texture->Format == ImTextureFormat_Alpha8 ? pixel[0] : pixel[3];
+            if (alpha >= 64) {
+                minX = ImMin(minX, x); minY = ImMin(minY, y);
+                maxX = ImMax(maxX, x); maxY = ImMax(maxY, y);
+            }
+        }
+    const float left = ImMin(first.pos.x, opposite.pos.x), right = ImMax(first.pos.x, opposite.pos.x);
+    const float top = ImMin(first.pos.y, opposite.pos.y), bottom = ImMax(first.pos.y, opposite.pos.y);
+    if (minX > maxX || uMax <= uMin || vMax <= vMin)
+        return ImRect(ImVec2(left, top), ImVec2(right, bottom));
+    const float scaleX = (right - left) / (uMax - uMin);
+    const float scaleY = (bottom - top) / (vMax - vMin);
+    return ImRect(ImVec2(left + (minX - uMin) * scaleX, top + (minY - vMin) * scaleY),
+                  ImVec2(left + (maxX + 1.0f - uMin) * scaleX, top + (maxY + 1.0f - vMin) * scaleY));
+}
+
+static void CheckCenteredLabelInk() {
+    auto* texture = ImGui::GetIO().Fonts->TexData;
+    const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+    const char* samples[] = {
+        "\xE6\xA3\x80\xE6\x9F\xA5\xE6\x9B\xB4\xE6\x96\xB0",
+        "Update",
+        "\xE6\xA3\x80\xE6\x9F\xA5 Update",
+    };
+    const char* names[] = {"cjk", "latin", "mixed"};
+    bool checkedCjk = false;
+    for (int sample = 0; sample < 3; ++sample) {
+        for (ImVec2 buttonSize : {ImVec2(160, 36), ImVec2(108, 24)}) {
+            ImGui::NewFrame();
+            if (!checkedCjk) {
+                unsigned int cjk = 0;
+                ImTextCharFromUtf8(&cjk, samples[0], nullptr);
+                Check(ImGui::GetFontBaked()->FindGlyphNoFallback((ImWchar)cjk) != nullptr,
+                      "mixed-script test has a real CJK glyph");
+                checkedCjk = true;
+            }
+            ImGui::SetNextWindowPos(ImVec2(10, 10));
+            ImGui::SetNextWindowSize(ImVec2(400, 200));
+            ImGui::Begin("##label-ink", nullptr,
+                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoBackground |
+                ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::SetCursorScreenPos(ImVec2(40, 50));
+            Style::Draw(samples[sample], buttonSize);
+            const ImRect button(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+            const auto& vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+            ImRect ink;
+            bool any = false;
+            for (int i = 0; i + 3 < vertices.Size; ) {
+                const bool text = !((std::fabs(vertices[i].uv.x - white.x) < 1e-4f &&
+                                     std::fabs(vertices[i].uv.y - white.y) < 1e-4f));
+                const bool opaque = (vertices[i].col & IM_COL32_A_MASK) != 0;
+                if (!text || !opaque) { ++i; continue; }
+                const ImRect quad = VisibleQuad(vertices[i], vertices[i + 2], texture);
+                if (!any) { ink = quad; any = true; }
+                else ink.Add(quad);
+                i += 4;
+            }
+            const ImVec2 delta(ink.GetCenter().x - button.GetCenter().x,
+                               ink.GetCenter().y - button.GetCenter().y);
+            std::printf("label %s %.0fx%.0f delta=(%.2f,%.2f)\n",
+                        names[sample], buttonSize.x, buttonSize.y, delta.x, delta.y);
+            Check(any, "button label drew visible glyphs");
+            Check(std::fabs(delta.x) <= 1.0f && std::fabs(delta.y) <= 1.0f,
+                  "visible label pixels are centered");
+            ImGui::End();
+            ImGui::Render();
+        }
+    }
+}
+
 int main() {
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
@@ -265,6 +345,7 @@ int main() {
         ImGui::End(); ImGui::Render();
     }
     Check(keyboardClicks == 1, "keyboard focus and Space activation");
+    CheckCenteredLabelInk();
     ImGui::DestroyContext();
     std::printf("action button failures: %d\n", failures);
     return failures ? 1 : 0;

@@ -2,6 +2,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <cstdio>
+#include "TextInk.h"
 #include "TransportValueText.h"
 
 namespace TransportBlendSlider {
@@ -17,8 +18,7 @@ inline bool Draw(const char* label, float* percent, ImU32 ink, ImU32 background)
     const ImVec2 minimum = ImGui::GetItemRectMin(), maximum = ImGui::GetItemRectMax();
     char text[16]; std::snprintf(text, sizeof(text), "%.0f%%", *percent);
     const ImVec2 size = ImGui::CalcTextSize(text);
-    const ImVec2 position((minimum.x + maximum.x - size.x) * .5f,
-        (minimum.y + maximum.y - size.y) * .5f);
+    const ImVec2 position = TextInk::LabelOrigin(ImRect(minimum, maximum), text, ImVec2(0.5f, 0.5f));
     const auto white=ImGui::GetFontTexUvWhitePixel();
     const auto grabColor=ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_SliderGrabActive : ImGuiCol_SliderGrab);
     float grabMin=maximum.x,grabMax=minimum.x;
