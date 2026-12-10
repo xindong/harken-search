@@ -42,6 +42,7 @@ struct AcousticAnalysis {
     std::vector<AcousticFrame> frames;
     bool IsValid(bool requireFrames = true) const;
     std::vector<uint8_t> Serialize(bool includeFrames = true) const;
+    static size_t SerializedSizeLimit();
     static bool Deserialize(const void* data, size_t size, AcousticAnalysis& out, bool requireFrames = true);
 };
 struct AcousticAnalysisResult {

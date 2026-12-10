@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <unordered_set>
@@ -115,11 +116,31 @@ bool ReadString(const json& object, const char* key, std::string& output,
     return output.size() <= kMaximumTextBytes;
 }
 
+bool IsBlankTranslation(std::string_view text) {
+    static constexpr std::string_view unicodeSpaces[] = {
+        u8"\u0085", u8"\u00a0", u8"\u1680", u8"\u2000", u8"\u2001", u8"\u2002", u8"\u2003",
+        u8"\u2004", u8"\u2005", u8"\u2006", u8"\u2007", u8"\u2008", u8"\u2009", u8"\u200a",
+        u8"\u2028", u8"\u2029", u8"\u202f", u8"\u205f", u8"\u3000",
+    };
+    while (!text.empty()) {
+        while (!text.empty() &&
+               (text.front() == ' ' || (text.front() >= '\t' && text.front() <= '\r'))) {
+            text.remove_prefix(1);
+        }
+        if (text.empty()) return true;
+        const auto match = std::find_if(std::begin(unicodeSpaces), std::end(unicodeSpaces),
+            [text](std::string_view space) { return text.substr(0, space.size()) == space; });
+        if (match == std::end(unicodeSpaces)) return false;
+        text.remove_prefix(match->size());
+    }
+    return true;
+}
+
 std::string ReadOptionalTranslation(const json& object, const std::string& key) {
     const auto found = object.find(key);
     if (found == object.end() || !found->is_string()) return {};
     const auto& value = found->get_ref<const std::string&>();
-    if (value.size() > kMaximumTextBytes || value.find_first_not_of(" \t\r\n") == std::string::npos) return {};
+    if (value.size() > kMaximumTextBytes || IsBlankTranslation(value)) return {};
     return value;
 }
 
@@ -221,8 +242,18 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
             return false;
         }
         const auto sectionTitleEn = ReadOptionalTranslation(sectionJson, "title_en");
+        std::vector<std::string> sectionContributors;
+        if (!ReadStringArray(sectionJson, "contributors", sectionContributors)) return false;
+        for (const auto& contributor : sectionContributors) {
+            if (std::find(release.contributors.begin(), release.contributors.end(), contributor) ==
+                release.contributors.end()) {
+                release.contributors.push_back(contributor);
+            }
+        }
         const auto groups = sectionJson.find("items");
         if (groups == sectionJson.end() || !groups->is_array()) return false;
+        bool objectHeadingEmitted = false;
+        bool sectionHeadingEmitted = false;
         for (const auto& groupJson : *groups) {
             if (!groupJson.is_object()) return false;
             std::string author;
@@ -238,6 +269,8 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
             for (const auto& itemJson : *list) {
                 ReleaseNoteEntry entry;
                 std::string sourceRef = "aris_release_notes.json";
+                bool isObjectEntry = false;
+                bool isStringGroupEntry = false;
                 if (itemJson.is_string()) {
                     entry.title = sectionTitle;
                     entry.description = itemJson.get<std::string>();
@@ -246,6 +279,9 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
                         entry.descriptionEn = ReadOptionalTranslation(*translations, entry.description);
                     if (author.empty() && !release.contributors.empty()) {
                         entry.group = sectionTitle;
+                        entry.groupTitleEn = sectionTitleEn;
+                        entry.groupContributors = sectionContributors;
+                        isStringGroupEntry = true;
                     }
                 } else if (itemJson.is_object()) {
                     if (!ReadString(itemJson, "title", entry.title) ||
@@ -260,10 +296,23 @@ bool ParseLegacySections(const json& releaseJson, ReleaseRecord& release,
                         if (entry.titleEn.empty()) entry.titleEn = sectionTitleEn;
                     }
                     if (sourceRef.empty()) sourceRef = "aris_release_notes.json";
+                    isObjectEntry = true;
                 } else {
                     return false;
                 }
                 if (entry.description.empty()) continue;
+                if (isStringGroupEntry) sectionHeadingEmitted = true;
+                if (isObjectEntry) {
+                    entry.group = sectionTitle;
+                    entry.groupTitleEn = sectionTitleEn;
+                    entry.groupContributors = sectionContributors;
+                    entry.objectItem = true;
+                    if (!objectHeadingEmitted && !sectionHeadingEmitted) {
+                        entry.opensObjectGroup = true;
+                        objectHeadingEmitted = true;
+                        sectionHeadingEmitted = true;
+                    }
+                }
                 if (!author.empty()) entry.contributors.push_back(author);
                 if (entry.contributors.empty() && entry.group.empty()) {
                     entry.contributors.push_back("Harken Search Team");

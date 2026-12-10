@@ -4,6 +4,7 @@
 // Runs headlessly against the vendored ImGui so the measured text sizes and
 // frame height are the real ones the dialog uses.
 
+#include "HarkenSearchWidgets.h"
 #include "ui/DatabaseSetupButtonLayout.h"
 
 #include "imgui.h"
@@ -55,6 +56,27 @@ void CheckScale(float scale, const char* label) {
     Check(height >= textHeight + framePaddingY * 2.0f - 0.01f, message);
     std::snprintf(message, sizeof(message), "%s: height equals the line box when it is taller", label);
     Check(height >= ImGui::GetFrameHeight() - 0.01f, message);
+}
+
+void CheckFittedActions() {
+    ScaleLikeTheApp(1.0f);
+    const ImVec2 normal = aura::ui::FittedActionButtonSize("Create", ImVec2(120.0f, 32.0f));
+    Check(NearlyEqual(normal.x, 120.0f) && NearlyEqual(normal.y, 32.0f),
+          "normal Create keeps its design size");
+
+    ScaleLikeTheApp(2.5f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(17.0f, 19.0f));
+    const ImVec2 ink = ImGui::CalcTextSize("Choose storage location");
+    const ImVec2 intrinsic = aura::ui::FittedActionButtonSize("Choose storage location##new-db-storage");
+    Check(NearlyEqual(intrinsic.x, ink.x + 34.0f) && NearlyEqual(intrinsic.y, ink.y + 38.0f),
+          "intrinsic size uses visible glyphs and live padding on both axes");
+    const ImVec2 fitted = aura::ui::FittedActionButtonSize("Choose storage location", ImVec2(140.0f, 0.0f));
+    Check(fitted.x > 140.0f && NearlyEqual(fitted.x, intrinsic.x),
+          "a wide translated label outgrows the old storage button");
+    const ImVec2 tall = aura::ui::FittedActionButtonSize("Done###scan-done", ImVec2(1000.0f, 16.0f));
+    Check(NearlyEqual(tall.x, 1000.0f) && NearlyEqual(tall.y, intrinsic.y),
+          "width and height are fitted independently");
+    ImGui::PopStyleVar();
 }
 
 } // namespace
@@ -140,6 +162,7 @@ int main() {
           "100%: height stays at the design value");
     Check(!baseline.stacked, "100%: the three buttons stay on one row");
 
+    CheckFittedActions();
     ImGui::EndFrame();
     ImGui::DestroyContext();
 

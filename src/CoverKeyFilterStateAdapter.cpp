@@ -22,11 +22,19 @@ public:
 }  // namespace
 
 void ApplyCoverKeyFilter(AppState& state) {
+    // Runs on every appended page. When the filter cannot change the result set
+    // (inactive filter, or a view the workflow returns identity for) skip the
+    // per-row snapshot entirely: it deep-copied every loaded row, which cost
+    // grew with the list and dominated the frame at a few hundred thousand rows.
+    const bool active = state.coverFilterActive && !state.coverFilterPath.empty();
+    if (!active || state.viewMode == ViewMode::Database ||
+        state.viewMode == ViewMode::Browser) {
+        return;
+    }
     Effects effects;
 
     CoverKeyFilterInput input;
-    input.active =
-        state.coverFilterActive && !state.coverFilterPath.empty();
+    input.active = active;
     input.databaseView = state.viewMode == ViewMode::Database;
     input.browserView = state.viewMode == ViewMode::Browser;
     input.key = state.coverFilterPath;

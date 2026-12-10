@@ -25,6 +25,7 @@
 #include <cstdarg>
 #include <cstdlib>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -174,6 +175,9 @@ uint64_t BuildSearchFilterSignature(const SearchFilter& filter, int viewMode, in
     hashCombine(filter.keyword);
     hashCombine(filter.folderPath);
     hashCombine(filter.category);
+    hashCombine(filter.ucsSubcategoryValue);
+    hashCombine(filter.ucsSubcategoryPrefix);
+    h ^= (uint64_t)filter.ucsSubcategoryEmptyOnly; h *= 0x100000001B3ull;
     hashCombine(filter.artist);
     hashCombine(filter.album);
     hashCombine(filter.format);
@@ -214,6 +218,9 @@ static std::string BuildFacetCacheKey(const AsyncSearchRequest& req, int64_t tot
         << req.selectedFolderPath << '|'
         << req.filter.keyword << '|'
         << req.filter.category << '|'
+        << req.filter.ucsSubcategoryValue << '|'
+        << req.filter.ucsSubcategoryPrefix << '|'
+        << req.filter.ucsSubcategoryEmptyOnly << '|'
         << req.filter.folderPath << '|'
         << req.filter.minDuration << '|'
         << req.filter.maxDuration << '|'
@@ -318,6 +325,15 @@ void WaveformWorker::stop() {
     m_generation.fetch_add(1, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lk(m_requestMutex);
+        // Backfill jobs already own a BackfillQueue in-flight ledger entry.
+        // Dropping them here would leave that entry behind forever, which is
+        // how repeated scans inflated the overlay to hundreds of "processing"
+        // items. Hand them to the owner instead of silently discarding them.
+        for (const auto& req : m_requestQueue) {
+            if (req.hasBackfillJob) {
+                m_stoppedBackfillJobs.push_back(req.backfillJob);
+            }
+        }
         m_requestQueue.clear();
         m_requestSet.clear();
         m_running.store(false);
@@ -498,6 +514,53 @@ int WaveformWorker::pendingCount() const {
     std::lock_guard<std::mutex> lk(m_requestMutex);
     return (int)m_requestQueue.size() +
            m_activeWorkers.load(std::memory_order_acquire);
+}
+
+int WaveformWorker::queuedBackfillCount() const {
+    std::lock_guard<std::mutex> lk(m_requestMutex);
+    int count = 0;
+    for (const auto& req : m_requestQueue) {
+        if (req.hasBackfillJob) ++count;
+    }
+    return count;
+}
+
+// Removes not-yet-started backfill requests from the queue and returns their
+// ledger jobs. Requests that are already being processed stay untouched: they
+// will report their own outcome when they finish.
+int WaveformWorker::reclaimQueuedBackfillJobs(std::vector<aura::BackfillJob>& outJobs) {
+    std::lock_guard<std::mutex> lk(m_requestMutex);
+    const bool hasBackfill = std::any_of(
+        m_requestQueue.begin(), m_requestQueue.end(),
+        [](const WaveformRequest& req) { return req.hasBackfillJob; });
+    if (!hasBackfill) return 0;
+    std::deque<WaveformRequest> kept;
+    std::unordered_set<std::string> keptPaths;
+    int reclaimed = 0;
+    for (auto& req : m_requestQueue) {
+        if (req.hasBackfillJob) {
+            outJobs.push_back(req.backfillJob);
+            ++reclaimed;
+            continue;
+        }
+        if (!req.meterOnly) keptPaths.insert(req.filePath);
+        kept.push_back(std::move(req));
+    }
+    if (reclaimed <= 0) return 0;
+    m_requestQueue.swap(kept);
+    m_requestSet.swap(keptPaths);
+    return reclaimed;
+}
+
+int WaveformWorker::takeStoppedBackfillJobs(std::vector<aura::BackfillJob>& outJobs) {
+    std::lock_guard<std::mutex> lk(m_requestMutex);
+    const int count = static_cast<int>(m_stoppedBackfillJobs.size());
+    if (count <= 0) return 0;
+    outJobs.insert(outJobs.end(),
+                   std::make_move_iterator(m_stoppedBackfillJobs.begin()),
+                   std::make_move_iterator(m_stoppedBackfillJobs.end()));
+    m_stoppedBackfillJobs.clear();
+    return count;
 }
 
 void WaveformWorker::bindFailureWriter(Database& db) {
@@ -1468,6 +1531,17 @@ void SearchWorker::workerThread() {
         int64_t totalCountLocal = 0;
         if (m_db) {
             try {
+                if (req.viewMode == 1) { // ViewMode::Database
+                    result.querySyntaxError = m_db->searchQuerySyntaxError(req.filter);
+                    if (!result.querySyntaxError.empty()) {
+                        std::lock_guard<std::mutex> lk(m_resultMutex);
+                        if (!isRequestStale())
+                            m_completedQueue.push_back(std::move(result));
+                        m_searching.store(false);
+                        continue;
+                    }
+                }
+
                 const bool hasKeywordFilter = !req.filter.keyword.empty();
                 const bool hasStructuralFilter =
                     req.folderFilterActive ||

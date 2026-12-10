@@ -30,6 +30,7 @@ struct CreateResult {
 };
 
 CreateResult CreateUpdatePersistencePort();
+aris::update::PersistedUpdateState ReadPersistedUpdateStateForDiagnostics();
 
 // Converts startup creation failures into a stable diagnostic consumed by the
 // update centre.  Kept beside the platform status so no caller has to guess

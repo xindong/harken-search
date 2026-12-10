@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -138,6 +139,12 @@ int RunCheck(const std::string& dbPath) {
     return 0;
 }
 int RunUnit() {
+    const char* backgroundBuild = "HARKEN_DISABLE_COVER_WALL_ORDER_BACKGROUND_BUILD";
+#ifdef _WIN32
+    if (_putenv_s(backgroundBuild, "1") != 0) return Fail("cannot disable automatic index rebuild");
+#else
+    if (setenv(backgroundBuild, "1", 1) != 0) return Fail("cannot disable automatic index rebuild");
+#endif
     const fs::path root = fs::temp_directory_path() / "harken-cover-wall-order-index-test";
     std::error_code removeError;
     fs::remove_all(root, removeError);
@@ -149,6 +156,7 @@ int RunUnit() {
 
     sqlite3* raw = nullptr;
     if (sqlite3_open(dbPath.string().c_str(), &raw) != SQLITE_OK) return Fail("raw open failed");
+    sqlite3_busy_timeout(raw, 5000);
     sqlite3_create_collation(raw, "AURA_NATURAL", SQLITE_UTF8, nullptr,
         [](void*, int lhsLen, const void* lhsData, int rhsLen, const void* rhsData) -> int {
             const std::string_view lhs(lhsData ? static_cast<const char*>(lhsData) : "",
@@ -247,7 +255,93 @@ int RunUnit() {
         sqlite3_finalize(stmt);
         if (orderName != "track002_00001.wav") return Fail("separate flush did not refresh tile: " + orderName);
     }
+
+    const auto indexedFirstPage = db.getGlobalCoverWallEntriesPage({}, 10, true);
+    if (!indexedFirstPage.hasMore || indexedFirstPage.nextCursor.rfind("cwi:", 0) != 0) {
+        return Fail("expected first page to use the cover order index");
+    }
+    const auto indexedNextPage = db.getGlobalCoverWallEntriesPage(indexedFirstPage.nextCursor, 10, true);
+    if (indexedNextPage.entries.size() != 10 || !indexedNextPage.hasMore) {
+        return Fail("expected second page before index was marked stale");
+    }
+    const auto indexedReference = db.getGlobalCoverWallEntriesPage({}, 1002, true);
+    if (indexedReference.entries.size() != 1001 || indexedReference.hasMore) {
+        return Fail("expected a complete reference order before legacy migration");
+    }
+    if (!Exec(raw, "UPDATE app_meta SET value = 'stale' WHERE key = 'cover_wall_order_index_state';")) return 1;
+    const auto fallbackPage = db.getGlobalCoverWallEntriesPage(indexedFirstPage.nextCursor, 10, true);
+    if (fallbackPage.entries.size() != indexedNextPage.entries.size() || !fallbackPage.hasMore) {
+        return Fail("pagination stopped after the cover order index became stale");
+    }
+    for (size_t index = 0; index < fallbackPage.entries.size(); ++index) {
+        if (fallbackPage.entries[index].key != indexedNextPage.entries[index].key) {
+            return Fail("fallback page skipped or repeated a cover");
+        }
+    }
+    std::cout << "index-to-fallback pagination=ok\n";
+
+    if (!Exec(raw, "DROP TRIGGER trg_cover_wall_order_dirty_ai;"
+                  "DROP TRIGGER trg_cover_wall_order_dirty_au;"
+                  "DROP TRIGGER trg_cover_wall_order_dirty_ad;"
+                  "DROP TRIGGER trg_cover_wall_order_registry_ai;"
+                  "DROP TRIGGER trg_cover_wall_order_registry_au;"
+                  "DROP TRIGGER trg_cover_wall_order_registry_ad;"
+                  "DROP TABLE cover_wall_order_dirty;"
+                  "DROP TABLE cover_wall_order_index;"
+                  "DELETE FROM app_meta WHERE key LIKE 'cover_wall_order_index_%';")) return 1;
     sqlite3_close(raw);
+    db.close();
+
+    if (!db.open(dbPath.string(), true)) return Fail("synthetic legacy library did not migrate");
+    constexpr int migrationPageSize = 257;
+    auto migrationPage = db.getGlobalCoverWallEntriesPage({}, migrationPageSize, true);
+    if (migrationPage.entries.size() != migrationPageSize || !migrationPage.hasMore ||
+        migrationPage.nextCursor.rfind("fl2:", 0) != 0) {
+        return Fail("legacy library did not return a fallback page before rebuilding the index");
+    }
+    if (db.getFileCount() != 50050 || !db.rebuildCoverWallOrderIndex(5000)) {
+        return Fail("migration did not preserve the rows or restore the cover index");
+    }
+    db.close();
+    if (!db.openReadOnly(dbPath.string()) || !db.isCoverWallOrderIndexReady()) {
+        return Fail("rebuilt index was not ready after read-only reopen");
+    }
+    size_t checkedTiles = 0;
+    for (;;) {
+        if (migrationPage.entries.empty()) return Fail("pagination stopped after the rebuilt index became ready");
+        for (const auto& entry : migrationPage.entries) {
+            if (checkedTiles >= indexedReference.entries.size() ||
+                entry.key != indexedReference.entries[checkedTiles].key) {
+                return Fail("migration pagination skipped, repeated or reordered a cover at " +
+                            std::to_string(checkedTiles));
+            }
+            ++checkedTiles;
+        }
+        if (!migrationPage.hasMore) break;
+        if (migrationPage.nextCursor.empty()) return Fail("migration page is missing a continuation cursor");
+        migrationPage = db.getGlobalCoverWallEntriesPage(migrationPage.nextCursor, migrationPageSize, true);
+        if (migrationPage.hasMore && migrationPage.nextCursor.rfind("cwi:", 0) != 0) {
+            return Fail("pagination did not switch to the rebuilt index");
+        }
+    }
+    if (checkedTiles != indexedReference.entries.size()) return Fail("migration pagination omitted covers");
+    std::cout << "legacy fallback-to-index pagination=ok tiles=" << checkedTiles << "\n";
+    const auto migratedPage = db.getGlobalCoverWallEntriesPage(indexedFirstPage.nextCursor, 10, true);
+    if (!migratedPage.hasMore || migratedPage.entries.size() != indexedNextPage.entries.size()) {
+        return Fail("reopened migrated library did not restore pagination");
+    }
+    for (size_t index = 0; index < migratedPage.entries.size(); ++index) {
+        if (migratedPage.entries[index].key != indexedNextPage.entries[index].key) {
+            return Fail("reopened migrated library changed the page order");
+        }
+    }
+    bool integrityOk = false;
+    db.execQuery("PRAGMA integrity_check;", [&](sqlite3_stmt* row) {
+        const auto* result = sqlite3_column_text(row, 0);
+        integrityOk = result && std::string_view(reinterpret_cast<const char*>(result)) == "ok";
+    });
+    if (!integrityOk) return Fail("SQLite integrity check failed after migrating the cover index");
+    std::cout << "legacy migration, reopen, SQLite integrity=ok\n";
     db.close();
     fs::remove_all(root, removeError);
     std::cout << "unit=ok\n";

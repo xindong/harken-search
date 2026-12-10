@@ -7,8 +7,20 @@ if (!editor.closePrompt && !editor.action.empty() && editor.action!="import-them
         editor.action.clear();editor.open=false;ImGui::CloseCurrentPopup();
     } else if (!ImGui::IsPopupOpen("###SettingsTool")) ImGui::OpenPopup("###SettingsTool");
 }
-ImGui::SetNextWindowSize(ImVec2(std::min(780.f,maxW-40),std::min(640.f,maxH-40)),ImGuiCond_Appearing);
-ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
+#ifdef __APPLE__
+if (editor.action == "maintenance") {
+    const float maintenanceWidth = std::clamp(viewport->WorkSize.x - 40.f, 1.f, 780.f);
+    const float maintenanceHeight = std::clamp(viewport->WorkSize.y - 40.f, 1.f, 640.f);
+    const ImVec2 maintenanceCenter(viewport->WorkPos.x + viewport->WorkSize.x * .5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * .5f);
+    ImGui::SetNextWindowSize(ImVec2(maintenanceWidth, maintenanceHeight), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(maintenanceCenter, ImGuiCond_Always, ImVec2(.5f, .5f));
+} else
+#endif
+{
+    ImGui::SetNextWindowSize(ImVec2(std::min(780.f,maxW-40),std::min(640.f,maxH-40)),ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
+}
 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(24,24));
 // One scroll surface only: the modal frame never scrolls, the body child does.
 if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {
@@ -18,7 +30,9 @@ if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar
     ImGui::PushFont(GetUIFontEmphasis(),settingsTitlePx);ImGui::TextUnformatted(title);ImGui::PopFont();
     ImGui::TextWrapped("%s",L(SetUX_ActionsHereSaveSeparately));
     ImGui::Separator();
-    ImGui::BeginChild("SettingsToolBody",ImVec2(0,-54),false);
+    const ImVec2 toolCloseSize = aura::ui::FittedActionButtonSize(L(Main_CloseBtn), ImVec2(100, 38));
+    const float toolFooterHeight = toolCloseSize.y + ImGui::GetStyle().ItemSpacing.y * 2.0f + 1.0f;
+    ImGui::BeginChild("SettingsToolBody",ImVec2(0,-toolFooterHeight),false);
     if(editor.action=="avatar") {
 #include "SettingsAvatarTools.inl"
     } else if(editor.action=="dictionary") {
@@ -89,7 +103,7 @@ if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar
     if(!editor.error.empty())ImGui::TextWrapped("%s",editor.error.c_str());
     ImGui::EndChild();
     ImGui::Separator();
-    if(aura::ui::ActionButton(L(Main_CloseBtn),ImVec2(100,38),aura::ui::ButtonVariant::Quiet)) {
+    if(aura::ui::ActionButton(L(Main_CloseBtn),toolCloseSize,aura::ui::ButtonVariant::Quiet)) {
         editor.action.clear();editor.error.clear();
         editor.clearSimilarTarget.clear();editor.clearSimilarConfirm=false;editor.clearSimilarResult=-2;
         if(!editor.resetAll)editor.Reset(state);

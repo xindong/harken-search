@@ -1,4 +1,5 @@
 #include "Database.h"
+#include "PathUtils.h"
 
 #include <filesystem>
 #include <fstream>
@@ -141,7 +142,7 @@ int main() {
     fs::create_directories(tmpDir, ec);
 
     const std::string dbPath = (tmpDir / "test.db").string();
-    const std::string folder = "e:\\facetlib";
+    const std::string folder = HarkenSearch::CanonicalFolderPath("e:\\facetlib");
 
     Database db;
     if (!db.open(dbPath)) {
@@ -304,6 +305,36 @@ int main() {
                "parenthesized instrument OR branch preserves normalized field union");
         expect(groupedFieldCount == static_cast<int64_t>(groupedFieldRows.size()),
                "parenthesized field OR count matches list");
+    }
+
+    {
+        const auto north = HarkenSearch::CanonicalFolderPath(folder + "/north/Shared");
+        const auto south = HarkenSearch::CanonicalFolderPath(folder + "/south/Shared");
+        expect(db.addFile(makeRec(north, "related_north_one.wav", "", "", "pathfacetprobe")),
+               "fixture adds the first north Shared result");
+        expect(db.addFile(makeRec(north, "related_north_two.wav", "", "", "pathfacetprobe")),
+               "fixture adds the second north Shared result");
+        expect(db.addFile(makeRec(south, "related_south.wav", "", "", "pathfacetprobe")),
+               "fixture adds the south Shared result");
+
+        SearchFilter filter;
+        filter.keyword = "pathfacetprobe";
+        const auto facets = db.getPathFacets(filter, 20);
+        expect(facets.size() == 2 &&
+                   facets[0].folderPath == north && facets[0].count == 2 &&
+                   facets[1].folderPath == south && facets[1].count == 1,
+               "related-path facets keep both Shared folders and their counts by full path");
+
+        filter.folderPath = north;
+        const auto northRows = db.searchFiles(filter, 20, 0);
+        expect(northRows.size() == 2 && hasFile(northRows, "related_north_one.wav") &&
+                   hasFile(northRows, "related_north_two.wav"),
+               "filtering by the north Shared path returns only its two results");
+
+        filter.folderPath = south;
+        const auto southRows = db.searchFiles(filter, 20, 0);
+        expect(southRows.size() == 1 && hasFile(southRows, "related_south.wav"),
+               "filtering by the south Shared path returns only its own result");
     }
 
     db.close();

@@ -21,6 +21,9 @@ void ResetDatabaseSessionViewState(AppState& state) {
     state.artistFilterAlternates.clear();
     state.albumFilterBuffer.clear();
     state.categoryFilterBuffer.clear();
+    state.subcategoryPrefixFilterBuffer.clear();
+    state.subcategoryFilterNormalized.clear();
+    state.subcategoryEmptyFilterActive = false;
     state.formatFilterIndex = 0;
     state.channelFilterIndex = 0;
     state.minDurationFilter = 0.0f;
@@ -73,12 +76,14 @@ void ResetDatabaseSessionViewState(AppState& state) {
     state.pendingSearchRequestId = 0;
     state.pendingFacetRequestId = 0;
     state.asyncSearchInProgress = false;
+    state.ucsStartupSearchDeferred = false;
     state.lastSearchSubmitted.clear();
     state.lastAppliedSearchText.clear();
     state.filterQueryGeneration++;
     state.filterQueryAppliedGeneration = 0;
     state.filterQueryState = FilterQueryState::Idle;
     state.filterQueryError.clear();
+    state.filterQuerySyntaxError = false;
 
     for (auto& tab : state.listTabs) {
         tab.searchResults.clear();

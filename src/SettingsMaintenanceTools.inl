@@ -13,7 +13,10 @@
                     // and the label slides to the bottom edge.
                     const float actionH = ImGui::GetFrameHeight();
                     const float availW = ImGui::GetContentRegionAvail().x;
-                    const float actionW = std::min(200.0f, std::max(120.0f, availW * 0.45f));
+                    const char* relinkLabel = L(Relink_OpenWindowBtn);
+                    const float relinkLabelW = ImGui::CalcTextSize(relinkLabel).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                    const float preferredActionW = std::min(200.0f, std::max(120.0f, availW * 0.45f));
+                    const float actionW = std::min(availW, std::max(preferredActionW, relinkLabelW));
                     // Progress + cancel share the reserved row: the bar keeps the
                     // width the cancel button leaves, and an idle run leaves the
                     // same row empty instead of collapsing the layout.
@@ -99,8 +102,30 @@
                         editor.clearSimilarTarget.clear();
                         editor.clearSimilarResult = -3;
                     }
+                    const auto fitClearAction = [](const char* label, const ImVec2& minimum,
+                                                   float available, std::string& wrapped) {
+                        const ImVec2 size = aura::ui::FittedActionButtonSize(label, minimum);
+                        if (size.x <= available) return size;
+                        const float wrapWidth = std::max(1.0f,
+                            std::floor(available - ImGui::GetStyle().FramePadding.x * 2.0f));
+                        const char* end = ImGui::FindRenderedTextEnd(label);
+                        for (const char* lineStart = label; lineStart < end;) {
+                            const char* lineEnd = ImGui::GetFont()->CalcWordWrapPosition(
+                                ImGui::GetFontSize(), lineStart, end, wrapWidth);
+                            wrapped.append(lineStart, lineEnd);
+                            lineStart = ImTextCalcWordWrapNextLineStart(lineEnd, end);
+                            if (lineStart < end) wrapped.push_back('\n');
+                        }
+                        wrapped += "###";
+                        wrapped += label;
+                        return aura::ui::FittedActionButtonSize(wrapped.c_str(),
+                            ImVec2(std::min(minimum.x, available), minimum.y));
+                    };
+                    std::string clearWrapped;
+                    const ImVec2 clearSize = fitClearAction(L(Set_ClearSimilarAnalysis), ImVec2(actionW, actionH),
+                        ImGui::GetContentRegionAvail().x, clearWrapped);
                     ImGui::BeginDisabled(!similarClearReady || editor.clearSimilarConfirm);
-                    if (aura::ui::ActionButton(L(Set_ClearSimilarAnalysis), ImVec2(actionW, actionH),
+                    if (aura::ui::ActionButton(clearWrapped.empty() ? L(Set_ClearSimilarAnalysis) : clearWrapped.c_str(), clearSize,
                                                aura::ui::ButtonVariant::Danger)) {
                         editor.clearSimilarTarget = state.currentDbPathUtf8;
                         editor.clearSimilarConfirm = true;
@@ -113,9 +138,13 @@
                         const auto libraryName = GetDatabaseDisplayNameUtf8(editor.clearSimilarTarget);
                         ImGui::TextWrapped(L(Set_ClearSimilarConfirmFmt), libraryName.c_str());
                         if (HoveredForHelp()) aura::ui::Tooltip(editor.clearSimilarTarget.c_str());
+                        const float actionsWidth = ImGui::GetContentRegionAvail().x;
+                        std::string confirmWrapped;
+                        const ImVec2 confirmSize = fitClearAction(L(Set_ConfirmClearSimilar), ImVec2(actionW, actionH),
+                            actionsWidth, confirmWrapped);
                         ImGui::BeginDisabled(!similarClearReady ||
                                              editor.clearSimilarTarget != state.currentDbPathUtf8);
-                        if (aura::ui::ActionButton(L(Set_ConfirmClearSimilar), ImVec2(actionW, actionH),
+                        if (aura::ui::ActionButton(confirmWrapped.empty() ? L(Set_ConfirmClearSimilar) : confirmWrapped.c_str(), confirmSize,
                                                    aura::ui::ButtonVariant::Danger)) {
                             HarkenSearch::SimilarityAnalysisStore store;
                             editor.clearSimilarResult = store.Open(editor.clearSimilarTarget)
@@ -147,8 +176,12 @@
                         }
                         su::Observe("similar-clear-confirm");
                         ImGui::EndDisabled();
-                        ImGui::SameLine();
-                        if (aura::ui::ActionButton(L(Set_CancelClearSimilar), ImVec2(cancelW, actionH),
+                        std::string cancelWrapped;
+                        const ImVec2 cancelSize = fitClearAction(L(Set_CancelClearSimilar), ImVec2(cancelW, actionH),
+                            actionsWidth, cancelWrapped);
+                        const bool actionsFit = confirmSize.x + ImGui::GetStyle().ItemSpacing.x + cancelSize.x <= actionsWidth;
+                        if (actionsFit) ImGui::SameLine();
+                        if (aura::ui::ActionButton(cancelWrapped.empty() ? L(Set_CancelClearSimilar) : cancelWrapped.c_str(), cancelSize,
                                                    aura::ui::ButtonVariant::Quiet)) {
                             editor.clearSimilarConfirm = false;
                             editor.clearSimilarTarget.clear();
@@ -164,6 +197,7 @@
                         ImGui::TextWrapped("%s", L(Set_ClearSimilarChanged));
                     ImGui::Dummy(ImVec2(0, 6));
 
+#ifdef _WIN32
                     heading(L(Set_GroupInvalidRecords));
                     su::Observe("maint-group-invalid");
                     ImGui::BeginDisabled(state.cleanupInvalidRecordsActive);
@@ -202,10 +236,45 @@
                                       "maint-clean-cancel");
                     }
                     ImGui::Dummy(ImVec2(0, 6));
+#endif
+
+#ifdef __APPLE__
+                    heading(L(Set_GroupInvalidRecords));
+                    su::Observe("maint-group-invalid");
+                    const bool cleaning = IsMissingRecordsCleanupActive(state);
+                    const bool canClean = state.database.isOpen() && !state.dbSwitchInProgress &&
+                        !state.isScanning.load() && !state.scanCompletionPending.load() &&
+                        !state.coverRebuildActive;
+                    ImGui::BeginDisabled(!canClean);
+                    if (aura::ui::ActionButton(L(Set_CleanInvalid2), ImVec2(actionW, actionH))) {
+                        BeginCleanMissingCountProbe(state);
+                        ImGui::OpenPopup(L(Misc_CleanGlobalMissingConfirmTitle));
+                    }
+                    su::Observe("maint-clean");
+                    ImGui::EndDisabled();
+                    RenderCleanMissingConfirmDialog(state, true);
+
+                    const int checked = state.scanProgress.load(std::memory_order_relaxed);
+                    const int total = state.scanTotal.load(std::memory_order_relaxed);
+                    const float fraction = total > 0
+                        ? std::clamp(static_cast<float>(checked) / total, 0.0f, 1.0f) : 0.0f;
+                    char progressLabel[128];
+                    snprintf(progressLabel, sizeof(progressLabel), L(Set_CleanProgressFmt),
+                             static_cast<int>(fraction * 100.0f), checked, total);
+                    bool cancelRequested = false;
+                    drawStatusRow(cleaning, fraction, progressLabel, L(Set_CancelClean),
+                                  cancelRequested, "maint-clean-cancel");
+                    if (cancelRequested) state.requestCancelScanTask();
+                    ImGui::Dummy(ImVec2(0, 6));
+#endif
 
                     heading(L(Set_GroupCoverIndex));
                     su::Observe("maint-group-cover");
-                    ImGui::BeginDisabled(state.coverRebuildActive);
+                    bool canRebuildCover = !state.coverRebuildActive;
+#ifdef __APPLE__
+                    canRebuildCover = canRebuildCover && !IsMissingRecordsCleanupActive(state);
+#endif
+                    ImGui::BeginDisabled(!canRebuildCover);
                     if (aura::ui::ActionButton(L(Set_RebuildCoverIndex), ImVec2(actionW, actionH))) {
                         state.audioEngine.stop();
                         ForceCoverWallReload(state);
@@ -215,13 +284,18 @@
                     ImGui::EndDisabled();
                     {
                         const bool rebuilding = state.coverRebuildActive;
-                        float progress = state.coverRebuildTotal > 0
-                            ? (float)state.coverRebuildProgress / (float)state.coverRebuildTotal : 0.0f;
-                        char buf[128];
-                        snprintf(buf, sizeof(buf), L(Scan_ProgressCountFmt),
-                                 (long long)state.coverRebuildProgress, (long long)state.coverRebuildTotal,
+                        const auto scanned = state.coverRebuildProgress;
+                        const auto total = state.coverRebuildTotal;
+                        const double progress = total > 0
+                            ? std::clamp(static_cast<double>(scanned) / total, 0.0, 1.0) : 0.0;
+                        char counts[128];
+                        snprintf(counts, sizeof(counts), L(Scan_ProgressCountFmt),
+                                 static_cast<long long>(scanned), static_cast<long long>(total),
                                  state.coverRebuildFound);
-                        drawStatusRow(rebuilding, progress, buf, L(Set_CancelRebuild),
+                        char label[144];
+                        snprintf(label, sizeof(label), "%d%%  %s",
+                                 static_cast<int>(progress * 100.0), counts);
+                        drawStatusRow(rebuilding, progress, label, L(Set_CancelRebuild),
                                       state.coverRebuildCancel, "maint-cover-cancel");
                     }
                     ImGui::Dummy(ImVec2(0, 6));
@@ -273,7 +347,7 @@
                     // themselves from this width instead of feeding a resizing loop.
                     ImGui::SetNextWindowSizeConstraints(ImVec2(historyWidth, 0.f),
                         ImVec2(historyWidth, FLT_MAX));
-                    PlaceScanDialogInMainViewport("###ScanFailureHistory", historyWidth,
+                    PlaceDialogInMainViewport("###ScanFailureHistory", historyWidth,
                         std::max(280.f, ImGui::GetMainViewport()->WorkSize.y - 96.f));
                     if (BeginTransientScrollbarPopupModal("###ScanFailureHistory", nullptr,
                             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
@@ -293,45 +367,47 @@
                             ImGui::PopTextWrapPos();
                         } else if (s_scanFailureReports.empty()) {
                             ImGui::TextDisabled("%s", L(Set_ScanFailureHistoryEmpty));
-                        } else if (BeginTransientScrollbarChild("##ScanFailureReportList", ImVec2(0, 136))) {
-                            for (size_t i = 0; i < s_scanFailureReports.size(); ++i) {
-                                const auto& summary = s_scanFailureReports[i];
-                                char failedCount[64];
-                                std::snprintf(failedCount, sizeof(failedCount), L(Main_FailedFmt), summary.failed);
-                                std::string row = HarkenSearch::FormatScanFailureReportTime(summary.finishedAtMs);
-                                const std::string tail = u8"  ·  " + std::string(failedCount);
-                                // Only the folder name is shown; the full path stays in the tooltip.
-                                std::string folderName;
-                                if (!summary.folder.empty()) {
-                                    folderName = std::filesystem::u8path(summary.folder).filename().u8string();
-                                    if (folderName.empty()) folderName = summary.folder;
-                                }
-                                const float folderWidth = ImGui::GetContentRegionAvail().x -
-                                    ImGui::CalcTextSize(row.c_str()).x - ImGui::CalcTextSize(tail.c_str()).x - ImGui::GetStyle().ScrollbarSize - 24.f;
-                                const auto folder = folderName.empty()
-                                    ? std::string{} : fitTextToWidth(folderName, folderWidth);
-                                if (!folder.empty()) row += u8"  ·  " + folder;
-                                row += tail;
-                                ImGui::PushID(static_cast<int>(i));
-                                if (ImGui::Selectable(row.c_str(), s_scanFailureSelected == static_cast<int>(i))) {
-                                    s_scanFailureSelected = static_cast<int>(i);
-                                    s_scanFailureReport = {};
-                                    if (!scanFailureStore.Load(summary.id, s_scanFailureReport)) {
-                                        s_scanFailureReport = {};
-                                        s_scanFailureError = L(Set_ScanFailureHistoryOpenFailed);
+                        } else {
+                            if (BeginTransientScrollbarChild("##ScanFailureReportList", ImVec2(0, 136))) {
+                                for (size_t i = 0; i < s_scanFailureReports.size(); ++i) {
+                                    const auto& summary = s_scanFailureReports[i];
+                                    char failedCount[64];
+                                    std::snprintf(failedCount, sizeof(failedCount), L(Main_FailedFmt), summary.failed);
+                                    std::string row = HarkenSearch::FormatScanFailureReportTime(summary.finishedAtMs);
+                                    const std::string tail = u8"  ·  " + std::string(failedCount);
+                                    // Only the folder name is shown; the full path stays in the tooltip.
+                                    std::string folderName;
+                                    if (!summary.folder.empty()) {
+                                        folderName = std::filesystem::u8path(summary.folder).filename().u8string();
+                                        if (folderName.empty()) folderName = summary.folder;
                                     }
+                                    const float folderWidth = ImGui::GetContentRegionAvail().x -
+                                        ImGui::CalcTextSize(row.c_str()).x - ImGui::CalcTextSize(tail.c_str()).x - ImGui::GetStyle().ScrollbarSize - 24.f;
+                                    const auto folder = folderName.empty()
+                                        ? std::string{} : fitTextToWidth(folderName, folderWidth);
+                                    if (!folder.empty()) row += u8"  ·  " + folder;
+                                    row += tail;
+                                    ImGui::PushID(static_cast<int>(i));
+                                    if (ImGui::Selectable(row.c_str(), s_scanFailureSelected == static_cast<int>(i))) {
+                                        s_scanFailureSelected = static_cast<int>(i);
+                                        s_scanFailureReport = {};
+                                        if (!scanFailureStore.Load(summary.id, s_scanFailureReport)) {
+                                            s_scanFailureReport = {};
+                                            s_scanFailureError = L(Set_ScanFailureHistoryOpenFailed);
+                                        }
+                                    }
+                                    if (!summary.folder.empty() && ImGui::IsItemHovered()) {
+                                        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f));
+                                        ImGui::BeginTooltip();
+                                        ImGui::PushTextWrapPos(520.f);
+                                        ImGui::TextUnformatted(summary.folder.c_str());
+                                        ImGui::PopTextWrapPos();
+                                        ImGui::EndTooltip();
+                                        ImGui::PopStyleVar();
+                                    }
+                                    if (i == 0) su::Observe("scan-failures-row-0");
+                                    ImGui::PopID();
                                 }
-                                if (!summary.folder.empty() && ImGui::IsItemHovered()) {
-                                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f));
-                                    ImGui::BeginTooltip();
-                                    ImGui::PushTextWrapPos(520.f);
-                                    ImGui::TextUnformatted(summary.folder.c_str());
-                                    ImGui::PopTextWrapPos();
-                                    ImGui::EndTooltip();
-                                    ImGui::PopStyleVar();
-                                }
-                                if (i == 0) su::Observe("scan-failures-row-0");
-                                ImGui::PopID();
                             }
                             ImGui::EndChild();
                         }
@@ -384,6 +460,9 @@
                                                 drawDetailLine("scan-failures-detail-reason", detail.reason);
                                                 if (!detail.advice.empty())
                                                     drawDetailLine("scan-failures-detail-advice", detail.advice);
+                                                if (!detail.condition.empty())
+                                                    drawDetailLine("scan-failures-detail-condition",
+                                                        HarkenSearch::ScanFailureConditionLine(detail));
                                                 if (!detail.path.empty())
                                                     drawDetailLine("scan-failures-detail-path",
                                                         std::string(L(Main_PathLabelSpace)) + detail.path);
@@ -398,8 +477,8 @@
                                     int listed = 0;
                                     for (const auto& entry : report.entries) listed += entry.count;
                                     if (report.failed > listed) ImGui::TextWrapped(L(Main_MoreErrorsOmittedFmt), report.failed - listed);
-                                    ImGui::EndChild();
                                 }
+                                ImGui::EndChild();
                             }
                         }
                         ImGui::Spacing();
@@ -482,6 +561,17 @@
                     if (s_miniPurged >= 0) {
                         ImGui::SameLine();
                         ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), L(Set_ClearedN), s_miniPurged);
+                    }
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    if (state.openRelinkMaintenanceSettings) {
+                        ImGui::SetScrollHereY(0.0f);
+                        state.openRelinkMaintenanceSettings = false;
+                    }
+                    ImGui::TextDisabled("%s", L(Relink_Title));
+                    if (aura::ui::ActionButton(relinkLabel, ImVec2(actionW, actionH))) {
+                        state.showRelinkDialog = true;
+                        state.panelRelink.visible = true;
                     }
                     }
 

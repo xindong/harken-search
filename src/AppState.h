@@ -10,6 +10,7 @@
 #endif
 #include "DockTabGroups.h"
 #include "DawSendFeedback.h"
+#include "FolderAutoplayWait.h"
 // SoundManager - 应用状态模块
 // AppState.h - 应用状态、设置、标签页结构
 // 注意：这是权威定义，main.cpp 中不再重复定义这些类型
@@ -49,6 +50,7 @@ typedef unsigned int GLuint;
 #include "AudioEngine.h"
 #include "BackfillQueue.h"
 #include "SpectrogramMath.h"
+#include "WaveformSpectralColor.h"
 #include "WaveformPresentationPolicy.h"
 #include "FolderTreePathModePolicy.h"
 #include "AIEngine.h"
@@ -615,6 +617,9 @@ struct ListTab {
     // Search/filter state
     char searchBuffer[256] = "";
     std::string lastAppliedSearchText;
+    FilterQueryState filterQueryState = FilterQueryState::Idle;
+    std::string filterQueryError;
+    bool filterQuerySyntaxError = false;
     bool focusSearchBar = false;
     std::string selectedFolderPath;
     bool folderFilterActive = false;
@@ -625,6 +630,9 @@ struct ListTab {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterText;
     std::string categoryFilterText;
+    std::string subcategoryPrefixFilterText;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int formatFilterIndex = 0;
     int channelFilterIndex = 0;
     float minDurationFilter = 0.0f;
@@ -647,6 +655,7 @@ struct ListTab {
     bool showWMA = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
+    bool showWv = true;
     
     // Pagination
     int64_t totalFileCount = 0;
@@ -748,6 +757,9 @@ struct TabPresetEntry {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterText;
     std::string categoryFilterText;
+    std::string subcategoryPrefixFilterText;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int         formatFilterIndex = 0;
     int         channelFilterIndex = 0;
     float       minDurationFilter = 0.0f;
@@ -770,6 +782,7 @@ struct TabPresetEntry {
     bool        showWMA = true;
     bool        showOther = true;
     bool        showLosslessWavPack = false;
+    bool        showWv = true;
     std::string findSameFilenameQuery;
     bool        findSameFilenameActive = false;
     int64_t     selectedPlaylistId = -1;
@@ -824,6 +837,7 @@ struct AppSettings {
     bool autoplayOnSelect = true;      // Both compatibility flags derive from listeningMode.
     bool continuousPlayback = false;
     bool shufflePlayback = false;
+    bool autoplayFolderOnClick = false; // REQ-20261209: 点击文件夹自动播放该目录下第一个音频（默认关，独立于 autoplayOnSelect）
 
     // Sync autoplayOnSelect/continuousPlayback from listeningMode
     void syncFromListeningMode() {
@@ -875,8 +889,14 @@ struct AppSettings {
     // Application-level interface scale (80-200). Multiplies the monitor DPI so the
     // whole UI can grow or shrink without changing Windows scaling.
     int uiScalePercent = 100;
+#ifdef __APPLE__
+    static constexpr float kMacSettingsDialogMinWidth = 760.f;
+    float settingsDialogWidth = 1120.0f;
+    float settingsDialogHeight = 800.0f;
+#else
     float settingsDialogWidth = 860.0f;
     float settingsDialogHeight = 560.0f;
+#endif
     float waveformPanelHeight = 200.0f;
     float sidebarRelatedPathsHeight = 104.0f;
     float meterWidth = 68.0f;  // Loudness meter width (px); user-draggable, clamp [40, 300]
@@ -1692,6 +1712,7 @@ struct AppState {
     std::string currentDbPathUtf8;
     std::vector<std::string> recentDbPathsUtf8;
     bool startupNeedsDatabaseSetup = false;
+    bool ucsStartupSearchDeferred = false;
     StartupDatabaseSetupReason startupDatabaseSetupReason =
         StartupDatabaseSetupReason::None;
 
@@ -2133,7 +2154,10 @@ struct AppState {
     std::mutex scanTaskMutex;
     std::shared_ptr<std::atomic<bool>> scanTaskCancelToken;
     std::atomic<uint64_t> scanTaskGeneration{0};
-    bool needsDatabaseRefresh = false;
+#ifdef __APPLE__
+    std::atomic<uint64_t> macMissingRecordsRefreshGeneration{0};
+#endif
+    std::atomic<bool> needsDatabaseRefresh{false};
     bool needsCoverWallReload = false;
     bool coverWallDisplayRefreshRequested = false;
     bool coverWallDatabaseInvalidationRequested = false;
@@ -2639,6 +2663,9 @@ struct AppState {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterBuffer;
     std::string categoryFilterBuffer;
+    std::string subcategoryPrefixFilterBuffer;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int formatFilterIndex = 0;
     int channelFilterIndex = 0;
     float minDurationFilter = 0.0f;
@@ -2670,6 +2697,7 @@ struct AppState {
     bool showWMA = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
+    bool showWv = true;
     
     bool shouldShowFile(const AudioRecord& record) const;
 
@@ -2810,14 +2838,11 @@ struct AppState {
     double waveformTaskDoneAt = 0.0;
     bool coverTaskWasActive = false;
     double coverTaskDoneAt = 0.0;
-    bool backfillTaskWasActive = false;
-    double backfillTaskDoneAt = 0.0;
     bool updateTaskWasActive = false;
     double updateTaskDoneAt = 0.0;
     bool updateTaskDismissed = false;
     HarkenSearch::LibraryTaskPhase waveformTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
     HarkenSearch::LibraryTaskPhase coverTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
-    HarkenSearch::LibraryTaskPhase backfillTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
     bool exportTaskWasActive = false;
     double exportTaskDoneAt = 0.0;
     bool pauseBackfillResumeDone = false;
@@ -2995,7 +3020,8 @@ struct AppState {
     std::unordered_set<std::string> meterFollowupPending;
 
     // Waveform visualization options
-    WaveformColorMode waveformColorMode = WaveformColorMode::FrequencyColored;
+    WaveformColorMode waveformColorMode = WaveformColorMode::Classic;
+    WaveformSpectralColor::PaletteRange waveformPalette;
     bool showLoudnessMeter = true;
     bool showSpectrogram = true;
     bool showLoudnessOverlay = false;
@@ -3051,6 +3077,10 @@ struct AppState {
     int64_t metadataEditFileId = -1;
     bool metadataBatchMode = false;
     std::vector<int64_t> metadataBatchIds;
+    bool showUcsCsvImportConfirm = false;
+    bool showUcsCsvResultPopup = false;
+    std::string ucsCsvImportPath;
+    std::string ucsCsvImportFeedback;
     char metadataDescBuffer[1024] = "";
     char metadataKeywordsBuffer[512] = "";
     char metadataCategoryBuffer[256] = "";
@@ -3093,6 +3123,14 @@ struct AppState {
     std::string browserLocateAnchorPath;               // file to highlight after DB->browser jump
     std::string browserLocateSourceLabel;              // e.g. "from database result: Kick_01.wav"
     double browserLocateSourceUntilMs = 0.0;           // auto-dismiss timestamp for source label
+    // REQ-20261209: folder click → audition the folder's first audio once the
+    // clicked view really lands (database filter results / browser dir scan).
+    // One slot for both views: newest click wins, stale generations are dropped.
+    aura::folder_autoplay::WaitSlot folderAutoplayPending;
+    // Click-scope epoch for folder autoplay: advances only on a new folder click
+    // or a scope change, so a same-scope refresh that supersedes the original
+    // search request can still satisfy the intent (distinct from requestId).
+    uint64_t folderAutoplayClickEpoch = 0;
 
     // Browser DB metadata cache — populated when current directory changes.
     // Reuse the complete database record so Browser follows new metadata fields
@@ -3327,6 +3365,7 @@ struct AppState {
     uint64_t filterQueryAppliedGeneration = 0;
     FilterQueryState filterQueryState = FilterQueryState::Idle;
     std::string filterQueryError;
+    bool filterQuerySyntaxError = false;
     double lastFilterQueryMs = 0.0;
 
     // 当前筛选结果对应的 Facet（封面/路径）
@@ -3548,6 +3587,7 @@ struct AppState {
         // driver; -1 means "nothing pending".
         float listPendingScrollX = -1.0f;
         int waveDrawFrame=-1, waveDrawStyle=-1, spectrumDrawFrame=-1;
+        int waveOriginalWhileColorFrames = 0, waveColoredDrawFrame = -1;
         int menuBarFrame = -1, workspaceTopFrame = -1;
         struct MenuBarItemProbe { std::string label; float x0, y0, x1, y1; };
         std::vector<MenuBarItemProbe> menuBarItems;

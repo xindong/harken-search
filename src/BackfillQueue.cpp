@@ -98,12 +98,21 @@ struct BackfillQueue::Impl {
     int inFlight          = 0;
     int scanStaleRejected = 0;
     int byKind[kBackfillJobKindCount]        = {};
+    int inFlightByKind[kBackfillJobKindCount] = {};
     int byPriority[kBackfillPriorityCount]   = {};
     int pendingTableRows  = -1;
 
     int64_t cursorEnqueuedAt = 0;
     int64_t cursorFileId = 0;
     int cursorKind = -1;
+
+    void finishInFlight(BackfillJobKind kind) {
+        if (inFlight > 0) --inFlight;
+        const int index = static_cast<int>(kind);
+        if (index >= 0 && index < kBackfillJobKindCount && inFlightByKind[index] > 0) {
+            --inFlightByKind[index];
+        }
+    }
 };
 
 BackfillQueue::BackfillQueue() : m_impl(std::make_unique<Impl>()) {}
@@ -126,6 +135,7 @@ void BackfillQueue::onDbOpened(std::string dbPath, int64_t newGeneration) {
         m_impl->pq.swap(empty);
         m_impl->index.clear();
         for (int i = 0; i < kBackfillJobKindCount; ++i)     m_impl->byKind[i]     = 0;
+        for (int i = 0; i < kBackfillJobKindCount; ++i)     m_impl->inFlightByKind[i] = 0;
         for (int i = 0; i < kBackfillPriorityCount; ++i)    m_impl->byPriority[i] = 0;
         m_impl->inFlight = 0;
     }
@@ -149,6 +159,7 @@ void BackfillQueue::onDbClosing(int64_t /*closingGeneration*/) {
     m_impl->pq.swap(empty);
     m_impl->index.clear();
     for (int i = 0; i < kBackfillJobKindCount; ++i)     m_impl->byKind[i]     = 0;
+    for (int i = 0; i < kBackfillJobKindCount; ++i)     m_impl->inFlightByKind[i] = 0;
     for (int i = 0; i < kBackfillPriorityCount; ++i)    m_impl->byPriority[i] = 0;
     m_impl->inFlight        = 0;
     m_impl->pendingTableRows = -1;
@@ -178,6 +189,7 @@ void BackfillQueue::rebuildFromDatabase(Database* db, int windowSize) {
     m_impl->pq.swap(empty);
     m_impl->index.clear();
     for (int i = 0; i < kBackfillJobKindCount; ++i)  m_impl->byKind[i] = 0;
+    for (int i = 0; i < kBackfillJobKindCount; ++i)  m_impl->inFlightByKind[i] = 0;
     for (int i = 0; i < kBackfillPriorityCount; ++i) m_impl->byPriority[i] = 0;
     m_impl->inFlight = 0;
     m_impl->pendingTableRows = pendingRows;
@@ -425,6 +437,7 @@ bool BackfillQueue::dequeue(BackfillJob& out) {
             --m_impl->byKind[static_cast<int>(out.kind)];
             --m_impl->byPriority[static_cast<int>(out.priority)];
             ++m_impl->inFlight;
+            ++m_impl->inFlightByKind[static_cast<int>(out.kind)];
             return true;
         }
 
@@ -457,6 +470,7 @@ bool BackfillQueue::tryDequeue(BackfillJob& out) {
         --m_impl->byKind[static_cast<int>(out.kind)];
         --m_impl->byPriority[static_cast<int>(out.priority)];
         ++m_impl->inFlight;
+        ++m_impl->inFlightByKind[static_cast<int>(out.kind)];
         return true;
     }
 
@@ -492,6 +506,7 @@ bool BackfillQueue::tryDequeueKind(BackfillJobKind kind, BackfillJob& out) {
         --m_impl->byKind[static_cast<int>(out.kind)];
         --m_impl->byPriority[static_cast<int>(out.priority)];
         ++m_impl->inFlight;
+        ++m_impl->inFlightByKind[static_cast<int>(out.kind)];
         for (const auto& item : deferred) {
             m_impl->pq.push(item);
         }
@@ -552,14 +567,14 @@ void BackfillQueue::reportOutcome(const BackfillJob&        job,
         case BackfillCompletionOutcome::Success:
             it->second.state = BackfillItemState::Cached;
             it->second.inFlightSinceMs = 0;
-            --m_impl->inFlight;
+            m_impl->finishInFlight(job.kind);
             ++m_impl->done;
             return;
 
         case BackfillCompletionOutcome::PermanentFailure:
             it->second.state = BackfillItemState::FailedPermanent;
             it->second.inFlightSinceMs = 0;
-            --m_impl->inFlight;
+            m_impl->finishInFlight(job.kind);
             ++m_impl->done;
             return;
 
@@ -569,7 +584,7 @@ void BackfillQueue::reportOutcome(const BackfillJob&        job,
                 // Auto-convert to permanent failure to bound the retry loop.
                 it->second.state = BackfillItemState::FailedPermanent;
                 it->second.inFlightSinceMs = 0;
-                --m_impl->inFlight;
+                m_impl->finishInFlight(job.kind);
                 ++m_impl->done;
                 return;
             }
@@ -578,7 +593,7 @@ void BackfillQueue::reportOutcome(const BackfillJob&        job,
             it->second.state    = BackfillItemState::Pending;
             it->second.priority = BackfillPriority::RecentScan;
             it->second.inFlightSinceMs = 0;
-            --m_impl->inFlight;
+            m_impl->finishInFlight(job.kind);
             ++m_impl->byPriority[static_cast<int>(BackfillPriority::RecentScan)];
             ++m_impl->byKind[static_cast<int>(job.kind)];
 
@@ -595,6 +610,41 @@ void BackfillQueue::reportOutcome(const BackfillJob&        job,
             m_impl->cv.notify_one();
             return;
     }
+}
+
+// Returns a dequeued job to the pending set without spending a retry.
+// Used when the consumer that dequeued the job is being stopped on purpose
+// (for example the scan waveform drain after "pause and keep").
+void BackfillQueue::releaseInFlight(const BackfillJob& job) {
+    std::lock_guard<std::mutex> lk(m_impl->mu);
+    if (m_impl->shutdownRequested) return;
+    // A stopped worker can hand back a job after the queue moved to another
+    // database. The same key may now belong to a new library's job; never
+    // touch that one.
+    if (job.dbGeneration != m_impl->dbGeneration) return;
+    const uint64_t key = makeKey(job.fileId, job.kind);
+    auto it = m_impl->index.find(key);
+    if (it == m_impl->index.end()) return;
+    if (it->second.state != BackfillItemState::InFlight) return;
+
+    it->second.state = BackfillItemState::Pending;
+    it->second.priority = job.priority;
+    it->second.inFlightSinceMs = 0;
+    m_impl->finishInFlight(job.kind);
+    ++m_impl->byKind[static_cast<int>(job.kind)];
+    ++m_impl->byPriority[static_cast<int>(job.priority)];
+
+    QueueItem resumed;
+    resumed.job.fileId       = job.fileId;
+    resumed.job.dbGeneration = m_impl->dbGeneration;
+    resumed.job.enqueuedAt   = nowMs();
+    resumed.job.scanSessionId = job.scanSessionId;
+    resumed.job.kind         = job.kind;
+    resumed.job.priority     = job.priority;
+    std::memset(resumed.job._padding, 0, sizeof(resumed.job._padding));
+    resumed.sequence         = m_impl->nextSequence++;
+    m_impl->pq.push(resumed);
+    m_impl->cv.notify_one();
 }
 
 BackfillItemState BackfillQueue::itemState(int64_t         fileId,
@@ -622,7 +672,7 @@ std::vector<BackfillJob> BackfillQueue::markStaleInFlightPermanent(int64_t stale
 
         info.state = BackfillItemState::FailedPermanent;
         info.inFlightSinceMs = 0;
-        --m_impl->inFlight;
+        m_impl->finishInFlight(static_cast<BackfillJobKind>(kv.first & 0xFFULL));
         ++m_impl->done;
 
         BackfillJob job{};
@@ -645,7 +695,10 @@ BackfillQueue::Snapshot BackfillQueue::snapshot() const {
     s.inFlight          = m_impl->inFlight;
     s.scanStaleRejected = m_impl->scanStaleRejected;
     s.pendingTableRows  = m_impl->pendingTableRows;
-    for (int i = 0; i < kBackfillJobKindCount; ++i)     s.byKind[i]     = m_impl->byKind[i];
+    for (int i = 0; i < kBackfillJobKindCount; ++i) {
+        s.byKind[i] = m_impl->byKind[i];
+        s.inFlightByKind[i] = m_impl->inFlightByKind[i];
+    }
     for (int i = 0; i < kBackfillPriorityCount; ++i)    s.byPriority[i] = m_impl->byPriority[i];
     return s;
 }

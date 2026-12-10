@@ -1,4 +1,6 @@
+#include <cstddef>
 #include <cstdint>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -6,6 +8,7 @@
 
 #include "../src/AppState.h"
 #include "../src/BackfillWorkerPool.h"
+#include "../src/CoverModule.h"
 #include "../src/PathUtils.h"
 #include "../src/platform/database_audio_probe.h"
 #include "../src/platform/filesystem.h"
@@ -14,8 +17,15 @@
 #ifndef AURO_TEST_WAV_DATABASE_AUDIO_PROBE
 namespace Platform::DatabaseAudioProbe {
 
-bool Probe(const std::filesystem::path&, Info& out)
+bool Probe(const std::filesystem::path&, Info& out);
+bool Probe(const std::filesystem::path& path, Info& out)
 {
+    const std::string name = path.filename().string();
+    if (name.find("corrupt") != std::string::npos || name.find("malformed") != std::string::npos) {
+        out = {};
+        out.status = Status::Failure;
+        return false;
+    }
     out = {};
     return false;
 }
@@ -188,12 +198,12 @@ std::string CanonicalCoverKey(std::string_view rawKey)
     return std::string();
 }
 
-std::uint64_t ComputePerceptualHash(const unsigned char* data, std::uint64_t size)
+std::uint64_t ComputePerceptualHash(const unsigned char* data, std::size_t size)
 {
     if (!data || size == 0) return 0;
     std::uint64_t h = 1469598103934665603ull;
-    for (std::uint64_t i = 0; i < size; ++i) {
-        h ^= static_cast<std::uint64_t>(data[i]);
+    for (std::size_t index = 0; index < size; ++index) {
+        h ^= static_cast<std::uint64_t>(data[index]);
         h *= 1099511628211ull;
     }
     return h == 0 ? 1 : h;

@@ -46,3 +46,13 @@ def test_shuffle_loop_and_listen_mode_keep_icon_buttons() -> None:
     assert "AddText" not in random_block
     assert "AddText" not in listen_block
     assert "AddText" not in loop_block
+
+
+def test_spectral_toggle_sits_immediately_left_of_loudness_with_or_without_a_region() -> None:
+    footer = MAIN[MAIN.index("UNIFIED WAVEFORM FOOTER") : MAIN.index('"##MNormalize"')]
+    assert "if (footerShowControls)" in footer
+    block = footer[footer.index('"##MSpectralColor"') :]
+    assert "DrawWaveformPalettePopup(" in block
+    assert "bx += mW + mGap;" in block
+    assert block.count("InvisibleButton(") == 1
+    assert "footerPairW" in footer

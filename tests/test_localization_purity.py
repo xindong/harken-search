@@ -777,8 +777,6 @@ class LocalizationPurityBaselineTests(unittest.TestCase):
             ("src/AudioEngine.h", "Streaming (Spotify/YT)", "流媒体 (Spotify/YT)"),
                                                                                                                                     ("src/main.cpp", "fix", "更新中心"),
             ("src/main.cpp", "fix", "安装"),
-                                                                                                                                                                                                                                                                                    ("src/update/HarkenSearchUpdateNoticeUi.cpp", "history", "更新历史"),
-            ("src/update/HarkenSearchUpdateNoticeUi.cpp", "history-dismiss", "知道了"),
         ])
         self.assertEqual(expected, actual)
 
@@ -1127,7 +1125,8 @@ class LocalizationPurityBaselineTests(unittest.TestCase):
         self.assertIsInstance(stored, set)
         # The nine QA-narrator strings remain frozen in stockKeys, but are no
         # longer present in the main-only product source or active baseline.
-        self.assertEqual(len(stored), 73)
+        # C-1 (TASK-20261127-35D3CA) removed four DBflow/FTS5 mixed entries.
+        self.assertEqual(len(stored), 69)
 
 
 if __name__ == "__main__":

@@ -50,8 +50,8 @@ def test_scan_shell_uses_content_title_without_native_title_strip():
     assert "DrawScanDialogHeader" in SCAN
     assert "L(Main_ScannerTitle)" not in SCAN
     assert "ImGui::SameLine(425.0f)" not in SCAN
-    assert "PlaceScanDialogInMainViewport" in SCAN
-    placement = MAIN.split("static void PlaceScanDialogInMainViewport",1)[1].split("static void DrawScanSimilarityDialogs",1)[0]
+    assert "PlaceDialogInMainViewport(L(Dlg_ScanFolder)," in SCAN
+    placement = MAIN.split("static void PlaceDialogInMainViewport", 1)[1].split("static void DrawScanSimilarityDialogs", 1)[0]
     assert "SetNextWindowViewport" in placement and "ImGui::GetMainViewport" in placement
     assert "ImGuiCond_Appearing" in placement and "std::clamp" in placement
 
@@ -77,16 +77,15 @@ def test_new_folder_request_discards_only_finished_result_and_preserves_autostar
 
 
 def test_stop_and_result_actions_measure_text_before_deciding_same_line():
-    helper = MAIN.split('static void ScanDialogNextAction', 1)[-1].split('static void PlaceScanDialogInMainViewport', 1)[0]
-    assert 'ImGui::CalcTextSize(label, nullptr, true).x' in helper
-    assert 'ImGui::GetStyle().FramePadding.x' in helper
+    helper = MAIN.split('static void ScanDialogNextAction(float width)', 1)[1].split('static void PlaceDialogInMainViewport', 1)[0]
     assert 'ImGui::GetWindowContentRegionMax().x' in helper
-    assert 'ImGui::GetItemRectMax().x' in helper
+    assert 'ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right' in helper
     assert 'const char* cancelActionLabel = keepCommittedOnCancel' in SCAN
-    assert 'ScanDialogNextAction(cancelActionLabel);' in SCAN
     assert 'const char* cancelReminder = keepCommittedOnCancel' in SCAN
-    assert 'ScanDialogNextAction(resume ? L(ScanUi_Rescan) : L(ScanUi_ChooseAgain));' in SCAN
-    assert 'ScanDialogNextAction(L(Done), 100.f);' in SCAN
+    for size, label in (('cancelActionSize', 'cancelActionLabel'), ('rescanSize', 'rescanLabel'), ('doneSize', 'L(Done)')):
+        assert f'{size} = aura::ui::FittedActionButtonSize({label},' in SCAN
+        assert f'ScanDialogNextAction({size}.x);' in SCAN
+        assert f'ActionButton({label}, {size},' in SCAN
 
 
 def test_advanced_disclosure_contains_original_scan_options():
@@ -152,6 +151,29 @@ def test_failure_details_have_a_separate_window():
     assert "##ScanFailureDetails" in SCAN
     assert "L(ScanUi_ViewFailures)" in SCAN
     assert "state.getScanErrorSnapshot()" in SCAN
+
+
+def test_failure_details_explain_when_no_records_can_be_read():
+    details = SCAN.split('BeginTransientScrollbarPopupModal("##ScanFailureDetails"', 1)[1]
+    assert "scanErrorSnapshot.empty()" in details
+    assert "L(ScanUi_FailureDetailsUnavailable)" in details
+    assert "L(ScanUi_ReturnResult)" in details
+
+
+def test_failure_details_state_the_condition_and_keep_the_path():
+    details = SCAN.split('BeginTransientScrollbarPopupModal("##ScanFailureDetails"', 1)[1]
+    assert "HarkenSearch::ScanFailureConditionLine(detail)" in details
+    assert "Main_PathLabelSpace" in details
+
+
+def test_failure_detail_copy_is_observable_for_the_isolation_qa():
+    details = SCAN.split('BeginTransientScrollbarPopupModal("##ScanFailureDetails"', 1)[1]
+    # The isolation run asserts the rendered text, not just a screenshot.
+    assert "scan.failures.unavailable" in details
+    assert 'std::string("scan.failures.") + name + ".0"' in details
+    for name in ('observeRow("reason"', 'observeRow("advice"', 'observeRow("condition"', 'observeRow("path"'):
+        assert name in details, name
+    assert "BeginScanDialogQaTexts" in details
 
 
 def test_paused_rescan_keeps_every_selected_folder():

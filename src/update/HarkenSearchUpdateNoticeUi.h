@@ -13,7 +13,7 @@
 
 namespace aris::update {
 
-#if AURA_BUILD_DIAGNOSTICS
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
 // Real renderer geometry for bounded CLI interaction, never OS mouse control.
 struct HarkenSearchUpdateNoticeQaSnapshot {
     bool visible = false;

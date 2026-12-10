@@ -57,6 +57,7 @@ void MetadataFieldManager::initialize() {
     registerField("UserComments",  "User Comments",     "用户备注", FieldType::String, 255,  true,  false, "Basic", "User comments");
     registerField("URL",           "URL",               "网址",     FieldType::String, 512,  false, false, "Basic", "Reference URL");
     registerField("UserCategory",  "User Category",     "用户分类", FieldType::String, 256,  false, false, "Basic", "User-defined category");
+    registerField("UserSubCategory", "User SubCategory", "用户子分类", FieldType::String, 64, false, false, "Basic", "User-defined subcategory");
     registerField("VendorCategory","Vendor Category",   "厂商分类", FieldType::String, 256,  false, false, "Basic", "Vendor-defined category");
     registerField("OpenTier",      "Open Tier",         "开放层级", FieldType::String, 256,  false, false, "Basic", "Open tier classification");
 
@@ -178,7 +179,7 @@ void MetadataFieldManager::buildTemplates() {
                         "ShowCategory","ShowSubCategory","FXName","Notes","Show","Library",
                         "RecType","ShortID","LongID","RecMedium","Keywords","Location",
                         "Microphone","MicPerspective","Manufacturer","Designer","Scene","Take","Tape",
-                        "TrackYear","Era","UserComments","UserCategory","VendorCategory","OpenTier",
+                        "TrackYear","Era","UserComments","UserCategory","UserSubCategory","VendorCategory","OpenTier",
                         "CDTitle","ShootDate","GPSLat","GPSLon","GPSAlt","URL"};
         t.indexedFields = {"Description","Category","SubCategory","Show","ShortID","Library",
                            "Notes","Keywords","Designer","FXName","UserComments","CDTitle"};
@@ -231,7 +232,7 @@ void MetadataFieldManager::buildTemplates() {
                         "Performer","Publisher","Show","SubCategory","TrackYear","Usage","Volume","Key",
                         "Microphone","MicPerspective","ShortID","Scene","Take",
                         "Location","CategoryFull","CatID","ShowCategory","ShowSubCategory",
-                        "UserCategory","VendorCategory","OpenTier"};
+                        "UserCategory","UserSubCategory","VendorCategory","OpenTier"};
         s_templates.push_back(std::move(t));
     }
 

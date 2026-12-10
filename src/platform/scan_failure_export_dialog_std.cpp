@@ -6,4 +6,8 @@ std::string SaveScanFailureCsvFileDialogUtf8(void*, const std::string&) {
     return "";
 }
 
+std::string SaveScanFailureDiagnosticsFileDialogUtf8(void*, const std::string&) {
+    return "";
+}
+
 }  // namespace Platform::ScanFailureDialogs

@@ -6,11 +6,29 @@
 
 namespace AudioStopReset {
 
-// A pending stop owns the cursor reset. seek(0) issued in the same tick as the
-// stop (the transport Stop shortcut) must not clear the scheduled stop time,
-// otherwise the fade is cancelled and playback resumes from zero.
-inline bool ShouldDeferSeekWhileStopPending(bool stopPending, float normalizedPos) {
-    return stopPending && normalizedPos <= 0.0f;
+// While a fade-out stop is pending, no seek may clear the scheduled stop time:
+// that would cancel the stop and bring the sound back (the seek(0) of the
+// transport Stop shortcut, but equally a click on the waveform in the same
+// ~12 ms window). The seek target is remembered and applied once the backend
+// has really stopped.
+inline bool ShouldDeferSeekWhileStopPending(bool stopPending, float /*normalizedPos*/) {
+    return stopPending;
+}
+
+// Sentinel: no user seek was recorded during the pending stop (reset goes to 0).
+constexpr unsigned long long kNoPendingSeekFrame = ~0ULL;
+
+// Frame the cursor lands on when the pending stop completes.
+inline unsigned long long ResolveStopResetFrame(unsigned long long pendingSeekFrame) {
+    return pendingSeekFrame == kNoPendingSeekFrame ? 0ULL : pendingSeekFrame;
+}
+
+// play() while the stop's fade-out is still audible: the sound is still
+// "playing" from the cursor the fade started at, so it must be restarted from
+// the stop-reset frame with a fresh fade-in instead of continuing from the
+// faded position (and with the fader left at the fade-out level).
+inline bool ShouldRestartDuringFade(bool stopPending, bool backendPlaying) {
+    return stopPending && backendPlaying;
 }
 
 // The cursor reset is only safe once the backend has actually stopped; while
