@@ -279,6 +279,16 @@ int main() {
     fs::create_directories(enumNested, ec);
     std::ofstream(enumRoot / "top.wav") << "top";
     std::ofstream(enumNested / "child.wav") << "child";
+#ifdef __APPLE__
+    const fs::path danglingLink = enumRoot / "dangling";
+    fs::create_symlink("missing-target", danglingLink, ec);
+    if (ec) {
+        std::cerr << "FAIL: could not create dangling link fixture: " << ec.message() << "\n";
+        fs::remove_all(root, ec);
+        return 1;
+    }
+    bool sawDanglingLink = false;
+#endif
     Platform::FileSystem::DirectoryIterator iterator;
     if (!iterator.Open(enumRoot.u8string(), true, true)) {
         std::cerr << "FAIL: directory iterator should open a recursive root\n";
@@ -301,8 +311,20 @@ int main() {
         sawTop = sawTop || entry.pathUtf8.find("top.wav") != std::string::npos;
         sawChild = sawChild || entry.pathUtf8.find("child.wav") != std::string::npos;
         sawNestedDirectory = sawNestedDirectory || entry.isDirectory;
+#ifdef __APPLE__
+        if (entry.pathUtf8 == danglingLink.u8string()) {
+            sawDanglingLink = !entry.isDirectory && !entry.isRegularFile;
+        }
+#endif
     }
     iterator.Close();
+#ifdef __APPLE__
+    if (!sawDanglingLink) {
+        std::cerr << "FAIL: iterator should report the dangling link as neither file nor folder\n";
+        fs::remove_all(root, ec);
+        return 1;
+    }
+#endif
     if (!sawTop || !sawChild || !sawNestedDirectory) {
         std::cerr << "FAIL: recursive directory iterator should expose files and directories\n";
         fs::remove_all(root, ec);
