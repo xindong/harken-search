@@ -8747,11 +8747,6 @@ bool IsChineseChar(wchar_t c) {
            (c >= 0x20000 && c <= 0x2A6DF);   // CJK Unified Ideographs Extension B
 }
 
-// Convert UTF-8 string to wide string for character analysis
-static std::wstring Utf8ToWideForNaming(const std::string& str) {
-    return Utf8ToWide(str);
-}
-
 // Validate file naming convention: [中文描述] 英文原名
 NamingInfo ValidateNamingConvention(const std::string& fileName) {
     NamingInfo info;
@@ -8789,7 +8784,7 @@ NamingInfo ValidateNamingConvention(const std::string& fileName) {
     }
 
     // Check if Chinese description contains Chinese characters
-    std::wstring wChineseDesc = Utf8ToWideForNaming(chineseDesc);
+    const std::wstring wChineseDesc = Platform::TextEncoding::Utf8ToWidePermissive(chineseDesc);
     bool hasChinese = false;
     for (wchar_t c : wChineseDesc) {
         if (IsChineseChar(c)) {
@@ -8920,7 +8915,9 @@ static void BuildFolderRenamePreview(AppState& state) {
         op.oldName = PathToUtf8Main(folder.filename());
 
         std::string guessed = GuessFolderNameByNamingTag(folder, state.folderRenameScanRecursive, state.folderRenameRule == 0);
-        guessed = SanitizeWindowsName(guessed);
+        if (!guessed.empty()) {
+            guessed = SanitizeWindowsName(guessed);
+        }
 
         if (guessed.empty() || guessed == op.oldName) {
             op.status = L(FolderExec_Skip);
