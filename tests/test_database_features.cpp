@@ -2248,6 +2248,130 @@ int testPureFolderSearchFastPathRespectsFolderBoundary() {
     return failures;
 }
 
+int testFolderPlainKeywordUsesFolderIndex() {
+    int failures = 0;
+    const std::string dbPath = "test_folder_plain_keyword_index.db";
+    removeDbFamily(dbPath);
+
+    Database db;
+    if (!db.open(dbPath)) {
+        std::cout << "FAIL: folder plain keyword setup opened temp database\n";
+        return failures + 1;
+    }
+
+    int64_t nextSize = 1000;
+    auto addFile = [&](const std::string& folder, const std::string& name, const std::string& description) {
+        AudioRecord r;
+        r.fileName = name;
+        r.filePath = folder + "/" + name;
+        r.folderPath = folder;
+        r.description = description;
+        r.extension = ".wav";
+        r.format = "wav";
+        r.sampleRate = 48000;
+        r.channels = 2;
+        r.bitDepth = 24;
+        r.durationSeconds = 1.0f;
+        r.fileSize = nextSize;
+        r.totalFrames = 48000 + nextSize;
+        ++nextSize;
+        return db.addFile(r);
+    };
+
+    const std::string root = HarkenSearch::CanonicalFolderPath("C:/lib/Witchcraft");
+    const std::string outside = HarkenSearch::CanonicalFolderPath("C:/lib/OtherLibrary");
+    if (!addFile(root, "noisezzwave.wav", "")) ++failures;
+    if (!addFile(root, "plain.wav", "tail conjure")) ++failures;
+    if (!addFile(root, "other.wav", "")) ++failures;
+    if (!addFile(outside, "noisezzextra.wav", "tail conjure")) ++failures;
+    if (!addFile(root, "hit only.wav", "")) ++failures;
+    if (!addFile(root, "hit speech.wav", "speech")) ++failures;
+
+    SearchFilter filter;
+    filter.folderPath = root;
+    filter.keyword = "zz";
+    auto rows = db.searchFiles(filter, 20, 0);
+    const int64_t count = db.searchFilesCount(filter);
+    const bool substringInsideOnly =
+        rows.size() == 1 &&
+        count == 1 &&
+        rows[0].fileName == "noisezzwave.wav" &&
+        HarkenSearch::CanonicalFolderPath(rows[0].folderPath) == root;
+    std::cout << (substringInsideOnly ? "PASS" : "FAIL")
+              << ": folder keyword matches a short substring inside the folder only\n";
+    if (!substringInsideOnly) {
+        std::cout << "  actual rows=" << rows.size() << " count=" << count
+                  << " err=" << db.getLastError() << "\n";
+        for (const auto& row : rows) {
+            std::cout << "  row " << row.fileName << " folder=" << row.folderPath << "\n";
+        }
+        ++failures;
+    }
+
+    filter.keyword = "conjure";
+    rows = db.searchFiles(filter, 20, 0);
+    const int64_t descriptionCount = db.searchFilesCount(filter);
+    const bool descriptionInsideOnly =
+        rows.size() == 1 &&
+        descriptionCount == 1 &&
+        rows[0].fileName == "plain.wav";
+    std::cout << (descriptionInsideOnly ? "PASS" : "FAIL")
+              << ": folder keyword still matches a visible description inside the folder\n";
+    if (!descriptionInsideOnly) ++failures;
+
+    filter.exactMode = true;
+    filter.keyword = "zz";
+    rows = db.searchFiles(filter, 20, 0);
+    const bool exactStaysToken =
+        rows.empty() && db.searchFilesCount(filter) == 0;
+    std::cout << (exactStaysToken ? "PASS" : "FAIL")
+              << ": exact folder keyword does not widen into a substring scan\n";
+    if (!exactStaysToken) ++failures;
+
+    filter.exactMode = false;
+    filter.keyword = "hit NOT speech";
+    rows = db.searchFiles(filter, 20, 0);
+    const bool exclusionKept =
+        rows.size() == 1 &&
+        rows[0].fileName == "hit only.wav" &&
+        db.searchFilesCount(filter) == 1;
+    std::cout << (exclusionKept ? "PASS" : "FAIL")
+              << ": folder keyword with NOT keeps the excluded term off the folder index\n";
+    if (!exclusionKept) {
+        std::cout << "  exclusion rows=" << rows.size() << " count=" << db.searchFilesCount(filter) << "\n";
+        for (const auto& row : rows) std::cout << "  row " << row.fileName << "\n";
+        ++failures;
+    }
+
+    SearchFilter global;
+    global.keyword = "conjure";
+    const auto globalRows = db.searchFiles(global, 20, 0);
+    const bool globalKeepsBothFolders =
+        globalRows.size() == 2 &&
+        std::any_of(globalRows.begin(), globalRows.end(), [&](const AudioRecord& row) {
+            return row.fileName == "noisezzextra.wav" &&
+                   HarkenSearch::CanonicalFolderPath(row.folderPath) == outside;
+        }) &&
+        std::any_of(globalRows.begin(), globalRows.end(), [&](const AudioRecord& row) {
+            return row.fileName == "plain.wav" &&
+                   HarkenSearch::CanonicalFolderPath(row.folderPath) == root;
+        });
+    std::cout << (globalKeepsBothFolders ? "PASS" : "FAIL")
+              << ": keyword without a folder still searches the whole library\n";
+    if (!globalKeepsBothFolders) {
+        std::cout << "  global rows=" << globalRows.size() << "\n";
+        for (const auto& row : globalRows) {
+            std::cout << "  row " << row.fileName << " folder=" << row.folderPath
+                      << " desc=" << row.description << "\n";
+        }
+        ++failures;
+    }
+
+    db.close();
+    removeDbFamily(dbPath);
+    return failures;
+}
+
 int testFilenameSortingUsesNaturalNumericOrder() {
     int failures = 0;
     const std::string dbPath = "test_filename_natural_sort.db";
@@ -6633,6 +6757,7 @@ int main(int argc, char* argv[]) {
     int coverThumbMaintenanceContractFailures = testCoverThumbMaintenanceSourceContract();
     int coverSamenessFailures = testCoverIdentitySamenessAcrossWallFacetAndPreview();
     int pureFolderFastPathFailures = testPureFolderSearchFastPathRespectsFolderBoundary();
+    int folderPlainKeywordFailures = testFolderPlainKeywordUsesFolderIndex();
     int naturalFilenameSortFailures = testFilenameSortingUsesNaturalNumericOrder();
     int playlistNaturalSortFailures = testPlaylistSortingUsesNaturalNumericOrder();
     int coverSparseRegistryFailures = testGlobalCoverFacetFallsBackWhenRegistrySparse();
@@ -6685,6 +6810,7 @@ int main(int argc, char* argv[]) {
         coverThumbTerminalFailureFailures == 0 &&
         coverThumbMaintenanceContractFailures == 0 &&
         coverSamenessFailures == 0 && pureFolderFastPathFailures == 0 &&
+        folderPlainKeywordFailures == 0 &&
         naturalFilenameSortFailures == 0 &&
         playlistNaturalSortFailures == 0 &&
         coverSparseRegistryFailures == 0 &&
@@ -6739,6 +6865,7 @@ int main(int argc, char* argv[]) {
     std::cerr << "CoverThumbMaintenanceContract: " << coverThumbMaintenanceContractFailures << " assertion(s) failed.\n";
     std::cerr << "CoverIdentitySameness: " << coverSamenessFailures << " assertion(s) failed.\n";
     std::cerr << "PureFolderFastPathBoundary: " << pureFolderFastPathFailures << " assertion(s) failed.\n";
+    std::cerr << "FolderPlainKeywordIndex: " << folderPlainKeywordFailures << " assertion(s) failed.\n";
     std::cerr << "NaturalFilenameSort: " << naturalFilenameSortFailures << " assertion(s) failed.\n";
     std::cerr << "PlaylistNaturalSort: " << playlistNaturalSortFailures << " assertion(s) failed.\n";
     std::cerr << "CoverSparseRegistryFallback: " << coverSparseRegistryFailures << " assertion(s) failed.\n";

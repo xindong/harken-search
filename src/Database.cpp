@@ -7640,6 +7640,67 @@ static std::string SearchFromClauseWithCoverIndex(const Database::BuiltSearchQue
     return bq.fromClause;
 }
 
+// A plain keyword inside a selected folder must not scan the global FTS/trigram
+// index first. Folders up to this size are cheaper to walk in name order.
+static constexpr int64_t kFolderPlainKeywordIndexMaxFiles = 150000;
+
+static bool PlainKeywordCanUseFolderIndex(const SearchFilter& filter) {
+    if (filter.folderPath.empty() || filter.exactMode) return false;
+    if (filter.synonyms && !filter.synonyms->empty()) return false;
+    if (!filter.specificCoverKey.empty()) return false;
+    if ((SortColumn)filter.sortColumn != SortColumn::FileName || !filter.sortAscending) return false;
+    if (!SplitTopLevelPowerFieldOr(filter.keyword).empty()) return false;
+
+    const NormalizedPowerFieldFilters power = ExtractNormalizedPowerFieldFilters(filter.keyword);
+    if (CollectExplainableKeywordTerms(power.keyword).empty()) return false;
+    const auto chips = BuildSearchQueryChips(power.keyword);
+    for (const auto& chip : chips) {
+        if (chip.kind != SearchQueryChipKind::Keyword) return false;
+        if (!chip.field.empty()) return false;
+        for (const auto& token : chip.sourceTokens) {
+            if (token.find('"') != std::string::npos || token.find('*') != std::string::npos) return false;
+        }
+    }
+    return true;
+}
+
+static bool StripGlobalTextIndexForFolder(Database::BuiltSearchQuery& bq) {
+    const bool isUnion = bq.fromClause.rfind("FROM (", 0) == 0;
+    const bool isFtsJoin = bq.fromClause.find("JOIN audio_files_fts") != std::string::npos;
+    const bool isTrigramOnly =
+        !isUnion && bq.fromClause.find("audio_files_name_trigram") != std::string::npos;
+    if (isUnion) {
+        if (bq.bindValues.size() < 2 || bq.whereClause.rfind("WHERE 1=1", 0) != 0) return false;
+        bq.bindValues.erase(bq.bindValues.begin(), bq.bindValues.begin() + 2);
+    } else if (isFtsJoin) {
+        const std::string match = "WHERE audio_files_fts MATCH ?";
+        if (bq.bindValues.empty() || bq.whereClause.rfind(match, 0) != 0) return false;
+        bq.whereClause.replace(0, match.size(), "WHERE 1=1");
+        bq.bindValues.erase(bq.bindValues.begin());
+    } else if (isTrigramOnly) {
+        const std::string match = "WHERE audio_files_name_trigram MATCH ?";
+        if (bq.bindValues.empty() || bq.whereClause.rfind(match, 0) != 0) return false;
+        bq.whereClause.replace(0, match.size(), "WHERE 1=1");
+        bq.bindValues.erase(bq.bindValues.begin());
+    } else {
+        return false;
+    }
+    bq.fromClause = "FROM audio_files af INDEXED BY idx_files_folder_name_natural";
+    bq.hasFtsJoin = false;
+    bq.canUseFtsSnippet = false;
+    return true;
+}
+
+static void MaybeDrivePlainKeywordFromFolderIndex(Database& db,
+                                                   const SearchFilter& filter,
+                                                   Database::BuiltSearchQuery& bq) {
+    if (!bq.hasFtsJoin || bq.parseError || !PlainKeywordCanUseFolderIndex(filter)) return;
+    const int64_t folderFiles = db.getFolderFileCount(filter.folderPath);
+    if (folderFiles <= 0 || folderFiles > kFolderPlainKeywordIndexMaxFiles) return;
+    if (!StripGlobalTextIndexForFolder(bq)) return;
+    DIAG_ACTION_FMT("Search", "FolderIndexPlainKeyword: files=%lld", (long long)folderFiles);
+}
+
 // ---------------------------------------------------------------------------
 // Returns the total rows for a filter without LIMIT or OFFSET.
 // ---------------------------------------------------------------------------
@@ -7770,6 +7831,7 @@ int64_t Database::searchFilesCount(const SearchFilter& filter) {
             bq.hasFtsJoin = false;
         }
     }
+    MaybeDrivePlainKeywordFromFolderIndex(*this, filter, bq);
 
     // Limit FTS5 counting to IDs returned by the cover-key index.
     const std::string coverInClause = bq.coverKeySubquery.empty() ? std::string()
@@ -7919,6 +7981,7 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         }
         ftsFallbackMs = MsSince(tFts);
     }
+    MaybeDrivePlainKeywordFromFolderIndex(*this, filter, bq);
 
     std::string orderClause;
     switch ((SortColumn)filter.sortColumn) {
