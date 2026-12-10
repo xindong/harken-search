@@ -13947,7 +13947,6 @@ Database::RelinkBatchResult Database::applyRelinkBatch(
             invalidateFacetQueryCache();
             invalidateFolderCoverFacetIndexForPaths(affectedPaths);
             bumpDataRevision();
-            CoverModule::InvalidateFileCoverCaches(affectedPaths);
         }
         if (handled) handled->store(index, std::memory_order_release);
     }

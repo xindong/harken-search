@@ -8632,6 +8632,7 @@ static void SyncCurrentFileIdToLoadedAudio(AppState& state) {
     }
 
     if (aura::ui::IsRelinkAudition(state)) {
+        state.currentFileId = -1;
         state.clearPendingAudioTarget();
         return;
     }

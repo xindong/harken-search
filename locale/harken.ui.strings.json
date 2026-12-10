@@ -1252,13 +1252,7 @@
       "en": "The DAW accepted the request but did not confirm delivery. Check the DAW before retrying.",
       "ja": "DAW は要求を受け付けましたが、音声の受信を確認できませんでした。再試行する前に DAW を確認してください。"
     },
-    {
-      "id": "DAW_Browse",
-      "type": "ui",
-      "zh": "浏览...",
-      "en": "Browse...",
-      "ja": "参照..."
-    },
+    
     {
       "id": "Set_ShowMs",
       "type": "ui",
@@ -3641,9 +3635,9 @@
       {
         "id": "Relink_AutoRelativeMatch",
         "type": "ui",
-        "zh": "唯一候选，相对路径和大小一致",
-        "en": "Unique candidate with the same relative path and size",
-        "ja": "相対パスとサイズが一致する唯一の候補"
+        "zh": "唯一同名同大小候选",
+        "en": "Unique candidate with the same name and size",
+        "ja": "名前とサイズが一致する唯一の候補"
       },
       {
         "id": "Relink_Audition",
@@ -3715,20 +3709,8 @@
       "en": "Auto Match",
       "ja": "自動マッチ"
     },
-    {
-      "id": "Relink_ScopeHint",
-      "type": "ui",
-      "zh": "自动匹配会搜索已监控目录；也可指定一个目录。",
-      "en": "Auto Match searches monitored directories. You can add one folder.",
-      "ja": "自動マッチでは監視対象を検索します。フォルダーを追加できます。"
-    },
-    {
-      "id": "Relink_MatchReasonExactNameSize",
-      "type": "ui",
-      "zh": "依据：文件名与大小一致",
-      "en": "Matched by identical file name and size",
-      "ja": "照合理由：ファイル名とサイズが一致"
-    },
+    
+    
     {
       "id": "Relink_UpdateSourceChanged",
       "type": "ui",
@@ -3778,13 +3760,7 @@
       "en": "No missing records · %llu items scanned",
       "ja": "欠損レコードなし · %llu 項目を確認"
     },
-    {
-      "id": "Relink_NoCandidatesFmt",
-      "type": "ui",
-      "zh": "没有找到候选文件 · 已扫描 %llu 项",
-      "en": "No candidate files found · %llu items scanned",
-      "ja": "候補ファイルなし · %llu 項目を確認"
-    },
+    
     {
       "id": "Relink_OpenWindowBtn",
       "type": "ui",
@@ -3792,48 +3768,12 @@
       "en": "Open batch relink window",
       "ja": "一括再リンクのウィンドウを開く"
     },
-    {
-      "id": "Relink_ProgressCollectingFmt",
-      "type": "ui",
-      "zh": "正在查找缺失记录 · 已找到 %llu 条",
-      "en": "Finding missing records · %llu found",
-      "ja": "欠損レコードを確認中 · %llu 件"
-    },
-    {
-      "id": "Relink_ProgressIndexingFmt",
-      "type": "ui",
-      "zh": "正在建立匹配索引 · %llu 条记录",
-      "en": "Building match index · %llu records",
-      "ja": "照合インデックスを作成中 · %llu 件"
-    },
-    {
-      "id": "Relink_ProgressScanningFmt",
-      "type": "ui",
-      "zh": "正在扫描 %u / %u 个目录",
-      "en": "Scanning folder %u of %u",
-      "ja": "%u / %u フォルダーをスキャン中"
-    },
-    {
-      "id": "Relink_ProgressRootLabelFmt",
-      "type": "ui",
-      "zh": "%u / %u 目录",
-      "en": "%u / %u folders",
-      "ja": "%u / %u フォルダー"
-    },
-    {
-      "id": "Relink_ProgressCountsFmt",
-      "type": "ui",
-      "zh": "已扫描 %llu 项 · 已匹配 %llu 条",
-      "en": "%llu items scanned · %llu matched",
-      "ja": "%llu 項目を確認 · %llu 件一致"
-    },
-    {
-      "id": "Relink_SearchCompletedRootsFmt",
-      "type": "ui",
-      "zh": "搜索完成 · %u 个目录 · 已扫描 %llu 项",
-      "en": "Search complete · %u folders · %llu items scanned",
-      "ja": "検索完了 · %u フォルダー · %llu 項目を確認"
-    },
+    
+    
+    
+    
+    
+    
     {
       "id": "Relink_SearchCancelledFmt",
       "type": "ui",
@@ -3862,13 +3802,7 @@
       "en": "View unreadable folders",
       "ja": "読み取れないフォルダーを表示"
     },
-    {
-      "id": "Relink_SearchFailedFmt",
-      "type": "ui",
-      "zh": "搜索未完成：%s",
-      "en": "Search did not complete: %s",
-      "ja": "検索が完了しませんでした：%s"
-    },
+    
     {
       "id": "Relink_SearchFailedFallback",
       "type": "ui",
@@ -3883,27 +3817,9 @@
       "en": "No candidate found",
       "ja": "候補が見つかりません"
     },
-    {
-      "id": "Relink_ReadyCount",
-      "type": "ui",
-      "zh": "可关联 %d",
-      "en": "Ready: %d",
-      "ja": "再リンク可能 %d"
-    },
-    {
-      "id": "Relink_NeedSelect",
-      "type": "ui",
-      "zh": "  需选择 %d",
-      "en": "  Need selection: %d",
-      "ja": "  要選択 %d"
-    },
-    {
-      "id": "Relink_NotFound",
-      "type": "ui",
-      "zh": "  未找到 %d",
-      "en": "  Not found: %d",
-      "ja": "  未検出 %d"
-    },
+    
+    
+    
     {
       "id": "Relink_MissingFiles",
       "type": "ui",
@@ -3911,34 +3827,10 @@
       "en": "Missing Files",
       "ja": "欠損ファイル"
     },
-    {
-      "id": "Relink_MatchResults",
-      "type": "ui",
-      "zh": "匹配结果",
-      "en": "Match Results",
-      "ja": "マッチ結果"
-    },
-    {
-      "id": "Relink_PreserveNote",
-      "type": "ui",
-      "zh": "确认后才更新路径；评级、标签和播放记录保留。",
-      "en": "Paths update after confirmation; ratings, tags, and play history are preserved.",
-      "ja": "確認後にパスを更新します。評価、タグ、再生履歴は保持されます。"
-    },
-    {
-      "id": "Relink_ConfirmBtn",
-      "type": "ui",
-      "zh": "关联 (%d 个)",
-      "en": "Relink (%d)",
-      "ja": "再リンク (%d 件)"
-    },
-    {
-      "id": "Relink_Complete",
-      "type": "ui",
-      "zh": "关联完成",
-      "en": "Relink complete",
-      "ja": "再リンク完了"
-    },
+    
+    
+    
+    
     {
       "id": "FolderVal_EmptyName",
       "type": "ui",

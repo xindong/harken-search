@@ -1,6 +1,7 @@
 #include "RelinkWorkflow.h"
 
 #include "AppState.h"
+#include "CoverModule.h"
 #include "HarkenSearchMetrics.h"
 #include "HarkenSearchWidgets.h"
 #include "Localization.h"
@@ -399,6 +400,16 @@ bool PumpRelinkWorkflow(AppState& state) {
                 for (const auto& failure : tool.updateFailures) {
                     tool.selectedByOrphanId.insert_or_assign(failure.first, -1);
                 }
+            }
+            if (refreshSearch) {
+                std::vector<std::string> coverPaths;
+                const auto& written = tool.undoing ? result.updated : tool.lastBatch;
+                coverPaths.reserve(written.size() * 2);
+                for (const auto& update : written) {
+                    coverPaths.push_back(update.source.dbPath);
+                    coverPaths.push_back(update.targetPath);
+                }
+                CoverModule::InvalidateFileCoverCaches(coverPaths);
             }
             RebuildRelinkRows(tool);
         }
