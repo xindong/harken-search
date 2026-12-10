@@ -208,6 +208,8 @@ void FileBrowser::navigateTo(const std::string& path) {
             m_currentPath = Platform::FileSystem::WeaklyCanonical(path);
             if (m_currentPath.empty()) return;
             m_selectedIndex = -1;
+            // A new directory invalidates anything waiting on the previous one.
+            m_navigationEpoch.fetch_add(1);
 
             // Notify immediately so the address bar updates without waiting for scan
             if (m_onDirectoryChanged) {

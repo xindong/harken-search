@@ -587,6 +587,7 @@ set(APP_SOURCES
     src/WaveformSpectralAnalysis.cpp
     src/NativeFloatReader.cpp
     src/FileBrowser.cpp
+    src/FolderAutoplayWait.cpp
     src/Database.cpp
     src/RecordRemovalWorkflow.cpp
     src/RecordRenameWorkflow.cpp
@@ -1366,6 +1367,8 @@ list(APPEND APP_SOURCES src/DiagnosticFileLifecycle.cpp
     src/DiagnosticLogBundle.cpp src/platform/diagnostic_log_bundle_file.cpp)
 # External AI authorization document: the settings page reads and writes it.
 list(APPEND APP_SOURCES src/ExternalAiAuthorization.cpp src/ExternalAiAuthorizationStore.cpp src/ExternalAiClientLink.cpp src/ExternalAiPlaylistBridge.cpp src/ExternalAiPlaylistService.cpp src/ExternalAiBridgeServer.cpp)
+# Folder-click autoplay wait slot (view + path + generation), shared by browser/database/playlist.
+list(APPEND APP_SOURCES src/FolderAutoplayWait.cpp)
 if(NOT WIN32)
     list(APPEND APP_SOURCES src/platform/protected_config_file_posix.cpp)
 endif()

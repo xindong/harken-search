@@ -57,6 +57,11 @@ public:
     bool isDirScanInProgress() const { return m_dirScanInProgress.load(); }
     bool tickDirScanResult();
 
+    // Monotonic directory-navigation epoch, bumped whenever the current
+    // directory changes. Folder-click autoplay binds its pending request to this
+    // value so navigating anywhere else drops the stale audition.
+    uint64_t navigationEpoch() const { return m_navigationEpoch.load(); }
+
     // Async recursive scan — buildRecursiveEntries() launches a background thread.
     // Call tickScanResult() each frame; it swaps results in and returns true when done.
     // isScanInProgress() is true while the thread is running.
@@ -125,6 +130,7 @@ private:
     std::shared_ptr<ScanState> m_dirActiveScan;
     std::thread m_dirScanThread;
     std::atomic<bool> m_dirScanInProgress{false};
+    std::atomic<uint64_t> m_navigationEpoch{0};
 
     // Async recursive scan state (m_recursiveEntries).
     std::shared_ptr<ScanState> m_activeScan;
