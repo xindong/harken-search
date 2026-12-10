@@ -1,6 +1,5 @@
 #pragma once
 
-#include "clippackage/ClipPackageFormat.h"
 #include <array>
 #include <cstddef>
 
@@ -9,8 +8,8 @@ struct SearchFilter;
 
 namespace aura::search {
 
-inline constexpr std::array<const char*, 9> kAudioFormatFilters = {
-    "", "WAV", "MP3", "FLAC", "OGG", "AIFF", "M4A", "WV", harken::clippackage::Format
+inline constexpr std::array<const char*, 8> kAudioFormatFilters = {
+    "", "WAV", "MP3", "FLAC", "OGG", "AIFF", "M4A", "WV"
 };
 
 constexpr const char* AudioFormatFilterAt(int index) {

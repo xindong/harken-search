@@ -15,6 +15,7 @@
 #include <stdexcept>
 
 #ifdef __APPLE__
+#include "platform/update_persistence_port.h"
 #include <unistd.h>
 #endif
 
@@ -141,7 +142,12 @@ void checkSupportExport(const fs::path& root) {
     const auto serialized = aris::update::UpdateStateStore::Serialize(record);
     check(serialized.ok(), "fixture is an actual updater record");
     const PersistedUpdateState saved{PersistedUpdateStateStatus::Present, serialized.bytes};
+#ifdef __APPLE__
+    const auto missing = Platform::UpdatePersistence::ReadPersistedUpdateStateForDiagnostics();
+    check(missing.bytes.empty(), "macOS has no persisted update state to export");
+#else
     const PersistedUpdateState missing{PersistedUpdateStateStatus::Missing, {}};
+#endif
     DiagLogSnapshot snapshot;
     snapshot.clickMs = kClick;
     snapshot.enabled = true;

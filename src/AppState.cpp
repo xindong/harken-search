@@ -325,6 +325,9 @@ int AppState::saveTabPresetFromCurrent(const std::string& name) {
         e.artistFilterAlternates  = t.artistFilterAlternates;
         e.albumFilterText         = t.albumFilterText;
         e.categoryFilterText      = t.categoryFilterText;
+        e.subcategoryPrefixFilterText = t.subcategoryPrefixFilterText;
+        e.subcategoryFilterNormalized = t.subcategoryFilterNormalized;
+        e.subcategoryEmptyFilterActive = t.subcategoryEmptyFilterActive;
         e.formatFilterIndex       = t.formatFilterIndex;
         e.channelFilterIndex      = t.channelFilterIndex;
         e.minDurationFilter       = t.minDurationFilter;
@@ -348,6 +351,7 @@ int AppState::saveTabPresetFromCurrent(const std::string& name) {
         e.showOther               = t.showOther;
         e.showLosslessWavPack      = t.showLosslessWavPack;
         e.showClipPackage         = t.showClipPackage;
+        e.showWv                  = t.showWv;
         e.findSameFilenameQuery   = t.findSameFilenameQuery;
         e.findSameFilenameActive  = t.findSameFilenameActive;
         e.selectedPlaylistId      = t.selectedPlaylistId;
@@ -402,6 +406,9 @@ bool AppState::loadTabPreset(int presetIdx) {
         t.artistFilterAlternates  = e.artistFilterAlternates;
         t.albumFilterText         = e.albumFilterText;
         t.categoryFilterText      = e.categoryFilterText;
+        t.subcategoryPrefixFilterText = e.subcategoryPrefixFilterText;
+        t.subcategoryFilterNormalized = e.subcategoryFilterNormalized;
+        t.subcategoryEmptyFilterActive = e.subcategoryEmptyFilterActive;
         t.formatFilterIndex       = e.formatFilterIndex;
         t.channelFilterIndex      = e.channelFilterIndex;
         t.minDurationFilter       = e.minDurationFilter;
@@ -425,6 +432,7 @@ bool AppState::loadTabPreset(int presetIdx) {
         t.showOther               = e.showOther;
         t.showLosslessWavPack      = e.showLosslessWavPack;
         t.showClipPackage         = e.showClipPackage;
+        t.showWv                  = e.showWv;
         t.findSameFilenameQuery   = e.findSameFilenameQuery;
         t.findSameFilenameActive  = e.findSameFilenameActive;
         t.selectedPlaylistId      = e.selectedPlaylistId;
@@ -591,6 +599,9 @@ void AppState::syncFromTab() {
     artistFilterAlternates = tab.artistFilterAlternates;
     albumFilterBuffer = tab.albumFilterText;
     categoryFilterBuffer = tab.categoryFilterText;
+    subcategoryPrefixFilterBuffer = tab.subcategoryPrefixFilterText;
+    subcategoryFilterNormalized = tab.subcategoryFilterNormalized;
+    subcategoryEmptyFilterActive = tab.subcategoryEmptyFilterActive;
     formatFilterIndex = tab.formatFilterIndex;
     channelFilterIndex = tab.channelFilterIndex;
     minDurationFilter = tab.minDurationFilter;
@@ -614,6 +625,7 @@ void AppState::syncFromTab() {
     showOther = tab.showOther;
     showLosslessWavPack = tab.showLosslessWavPack;
     showClipPackage = tab.showClipPackage;
+    showWv = tab.showWv;
     if (!coverFilterActive) {
         coverFilterPath.clear();
         coverFilterMatchSig = 0;
@@ -625,6 +637,9 @@ void AppState::syncFromTab() {
     hasMoreResults = tab.hasMoreResults;
     memcpy(searchBuffer, tab.searchBuffer, sizeof(searchBuffer));
     lastAppliedSearchText = tab.lastAppliedSearchText;
+    filterQueryState = tab.filterQueryState;
+    filterQueryError = tab.filterQueryError;
+    filterQuerySyntaxError = tab.filterQuerySyntaxError;
 }
 
 void AppState::syncToTab() {
@@ -662,6 +677,9 @@ void AppState::syncToTab() {
     tab.artistFilterAlternates = artistFilterAlternates;
     tab.albumFilterText = albumFilterBuffer;
     tab.categoryFilterText = categoryFilterBuffer;
+    tab.subcategoryPrefixFilterText = subcategoryPrefixFilterBuffer;
+    tab.subcategoryFilterNormalized = subcategoryFilterNormalized;
+    tab.subcategoryEmptyFilterActive = subcategoryEmptyFilterActive;
     tab.formatFilterIndex = formatFilterIndex;
     tab.channelFilterIndex = channelFilterIndex;
     tab.minDurationFilter = minDurationFilter;
@@ -685,11 +703,21 @@ void AppState::syncToTab() {
     tab.showOther = showOther;
     tab.showLosslessWavPack = showLosslessWavPack;
     tab.showClipPackage = showClipPackage;
+    tab.showWv = showWv;
     tab.totalFileCount = totalFileCount;
     tab.loadedCount = loadedCount;
     tab.hasMoreResults = hasMoreResults;
     memcpy(tab.searchBuffer, searchBuffer, sizeof(searchBuffer));
     tab.lastAppliedSearchText = lastAppliedSearchText;
+    // Active requests belong to the live view. Restore only settled feedback
+    // when a cached tab is activated.
+    tab.filterQueryState = filterQueryState == FilterQueryState::Running ||
+                           filterQueryState == FilterQueryState::Debouncing
+        ? FilterQueryState::Idle : filterQueryState;
+    tab.filterQuerySyntaxError = tab.filterQueryState == FilterQueryState::Error &&
+                                 filterQuerySyntaxError;
+    tab.filterQueryError = tab.filterQueryState == FilterQueryState::Error
+        ? filterQueryError : std::string();
 }
 
 void AppState::parkLiveResultsInCurrentTab() {
@@ -732,6 +760,7 @@ static bool AppStateHasActiveDbFilterForCoverWall(const AppState& state) {
     if (!(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
           state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
           state.showClipPackage)) return true;
+          state.showWv)) return true;
     return false;
 }
 
@@ -744,6 +773,9 @@ static bool ListTabHasActiveDbFilterForCoverWall(const ListTab& tab) {
     if (!tab.artistFilterAlternates.empty()) return true;
     if (!tab.albumFilterText.empty()) return true;
     if (!tab.categoryFilterText.empty()) return true;
+    if (!tab.subcategoryPrefixFilterText.empty() ||
+        !tab.subcategoryFilterNormalized.empty() ||
+        tab.subcategoryEmptyFilterActive) return true;
     if (tab.formatFilterIndex != 0) return true;
     if (tab.channelFilterIndex != 0) return true;
     if (tab.sampleRateFilterIndex != 0) return true;
@@ -761,6 +793,7 @@ static bool ListTabHasActiveDbFilterForCoverWall(const ListTab& tab) {
     if (!(tab.showWAV && tab.showMP3 && tab.showFLAC && tab.showOGG &&
           tab.showAIFF && tab.showM4A && tab.showWMA && tab.showOther &&
           tab.showClipPackage)) return true;
+          tab.showWv)) return true;
     return false;
 }
 
@@ -1298,7 +1331,7 @@ bool AppState::viewStateForward() {
 bool AppState::shouldShowFile(const AudioRecord& record) const {
     return aura::file_types::isVisible(
         {showWAV, showMP3, showFLAC, showOGG, showAIFF, showM4A, showWMA, showOther,
-         showLosslessWavPack, showClipPackage},
+         showLosslessWavPack, showClipPackage, showWv},
         record.extension, record.wavPackLossless.value_or(false));
 }
 

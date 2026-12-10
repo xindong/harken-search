@@ -32,3 +32,21 @@ def test_clip_packages_are_a_checkable_file_type() -> None:
     assert "Filter_ClipPackages" in main
     assert "&state.showClipPackage" in main
     assert "onlyClipPackages" not in main
+def test_wv_filter_ui_and_persistence_are_wired() -> None:
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    locale = (ROOT / "locale/harken.ui.strings.json").read_text(encoding="utf-8")
+    app_state_h = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
+    app_state_cpp = (ROOT / "src/AppState.cpp").read_text(encoding="utf-8")
+
+    # Show File Types renders a dedicated WV checkbox directly after Other.
+    assert "L(Main_ExtWvCheck), &state.showWv" in main
+    assert '"Main_ExtWvCheck"' in locale
+    # All / Lossless Only presets and the active-filter chip keep WV explicit.
+    assert main.count("state.showWv = true;") >= 3
+    assert main.count("state.showWv = false;") >= 1
+    assert "{state.showWv, \"WV\"}" in main
+    # Settings persistence plus per-tab and per-preset copies.
+    assert '"showWV"' in main
+    assert app_state_h.count("showWv = true;") == 3
+    assert "showWv = tab.showWv;" in app_state_cpp
+    assert "tab.showWv = showWv;" in app_state_cpp

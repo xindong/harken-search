@@ -2,6 +2,7 @@
 // 数据库拆分和路径索引功能测试程序
 
 #include "Database.h"
+#include "HarkenMeta.h"
 #include "MetadataReader.h"
 #include "AsyncWorker.h"
 #include "AudioEngine.h"
@@ -15,6 +16,7 @@
 #include <filesystem>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <fstream>
 #include <sstream>
 #include <chrono>
@@ -3102,6 +3104,10 @@ int testCoverWallAggregationPrewarmsTileMembershipForVisibleEntries() {
         return 1;
     }
 
+    // The fixture uses synthetic hashes and paths without audio files. The startup
+    // thumbnail repair worker can clear those hashes before the wall reads them.
+    db.stopCoverPhashBackfillWorker();
+
     int failures = 0;
     auto addEmbeddedFile = [&](const std::string& filePath, const std::string& key) {
         AudioRecord r;
@@ -5416,6 +5422,85 @@ int testFavoriteColumnMigrationReportsFailure() {
     return ok ? 0 : 1;
 }
 
+static int testLegacyMp3SearchMigration() {
+    const fs::path root = fs::temp_directory_path() /
+        ("harken-legacy-mp3-search-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root);
+    const int result = [&]() {
+        Database db;
+        const std::string dbPath = PathToUtf8(root / "library.db");
+        const auto check = [](bool condition, const char* message) {
+            std::cout << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+            return condition;
+        };
+        const auto scalar = [&db](const char* sql) {
+            const auto result = db.executeRawQuery(sql);
+            return result.success && result.rows.size() == 1 && result.rows.front().size() == 1
+                ? result.rows.front().front() : std::string{};
+        };
+        const auto execute = [&db](const char* sql) {
+            if (sqlite3_exec(db.db(), sql, nullptr, nullptr, nullptr) == SQLITE_OK) return true;
+            std::cerr << sqlite3_errmsg(db.db()) << '\n';
+            return false;
+        };
+        const auto marker = [&]() {
+            return scalar("SELECT value FROM app_meta WHERE key = 'search_data_migrated'");
+        };
+        const auto matchesOnly = [&db](const char* keyword, const char* name) {
+            SearchFilter filter;
+            filter.keyword = keyword;
+            const auto rows = db.searchFiles(filter, 10, 0);
+            return rows.size() == 1 && rows.front().fileName == name &&
+                sqlite3_errcode(db.db()) == SQLITE_OK;
+        };
+
+        if (!check(db.open(dbPath, false), "create isolated migration fixture")) return 1;
+        if (!check(
+                execute("ALTER TABLE audio_files DROP COLUMN id3_text_tags") &&
+                execute("INSERT OR REPLACE INTO app_meta(key, value) VALUES('search_data_migrated', '2')") &&
+                execute(
+                    "INSERT INTO audio_files(file_path, file_name, extension, keywords, search_data) VALUES"
+                    "('legacy.mp3', 'legacy.mp3', 'mp3', 'ambermp3keyword', 'oldmp3index'),"
+                    "('legacy.wav', 'legacy.wav', 'wav', 'cobaltstandardkeyword', 'oldwavindex')") &&
+                execute("CREATE TABLE migration_writes (file_id INTEGER)") &&
+                execute(
+                    "CREATE TRIGGER observe_search_migration AFTER UPDATE OF search_data ON audio_files "
+                    "BEGIN INSERT INTO migration_writes VALUES (new.id); END") &&
+                marker() == "2" &&
+                scalar("SELECT COUNT(*) FROM pragma_table_info('audio_files') WHERE name = 'id3_text_tags'") == "0",
+                "seed version 2 with MP3 and WAV rows and no ID3 column")) return 1;
+        db.close();
+
+        if (!check(db.open(dbPath, true), "open the old library through the primary writer")) return 1;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (marker() != "3" && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        bool passed = check(marker() == "3" &&
+            scalar("SELECT COUNT(*) FROM pragma_table_info('audio_files') WHERE name = 'id3_text_tags'") == "1" &&
+            scalar("SELECT COUNT(*) FROM migration_writes") == "2" &&
+            scalar("SELECT COUNT(DISTINCT file_id) FROM migration_writes") == "2" &&
+            scalar("SELECT COUNT(*) FROM audio_files WHERE search_data IN ('oldmp3index', 'oldwavindex')") == "0",
+            "version 3 adds the ID3 column and rebuilds each row once");
+        passed &= check(matchesOnly("ambermp3keyword", "legacy.mp3") &&
+            matchesOnly("cobaltstandardkeyword", "legacy.wav"),
+            "original MP3 and WAV keywords each find the correct row without SQL errors");
+        db.close();
+
+        if (!check(db.open(dbPath, true), "reopen the same writable library")) return 1;
+        db.stopCoverPhashBackfillWorker();
+        passed &= check(marker() == "3" &&
+            scalar("SELECT COUNT(*) FROM migration_writes") == "2" &&
+            matchesOnly("ambermp3keyword", "legacy.mp3") &&
+            matchesOnly("cobaltstandardkeyword", "legacy.wav"),
+            "reopen preserves the index and does not rewrite search data");
+        return passed ? 0 : 1;
+    }();
+    fs::remove_all(root);
+    return result;
+}
+
 int testLegacyDescriptionDisplay() {
     const auto qaRoot = readTestEnvironment("HARKEN_DESCRIPTION_QA_ROOT");
     const bool keepQaFixture = qaRoot && !qaRoot->empty();
@@ -6031,13 +6116,364 @@ int testLegacyWaveformMigrationFillsPartialSidecarRow() {
     return failures;
 }
 
+static bool writeLegacyVorbisFixture(const fs::path& path) {
+    std::string payload;
+    const auto appendLe32 = [&payload](std::uint32_t value) {
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            payload.push_back(static_cast<char>((value >> shift) & 0xff));
+    };
+    const auto appendField = [&](const std::string& value) {
+        appendLe32(static_cast<std::uint32_t>(value.size()));
+        payload += value;
+    };
+    appendField("Harken test");
+    appendLe32(7);
+    for (const char* field : {"TITLE=Embedded title", "DESCRIPTION=Embedded description",
+                             "COMPOSER=FileComposer", "BPM=145", "INITIALKEY=Dorian",
+                             "DATE=2034", "QA VENDOR LABEL=LegacyValue"})
+        appendField(field);
+
+    std::string bytes;
+    if (path.extension() == ".flac") {
+        bytes = "fLaC";
+        bytes.append("\0\0\0\x22", 4);
+        bytes.append(34, '\0');
+        bytes.append("\x84\0", 2);
+        bytes.push_back(static_cast<char>(payload.size() >> 8));
+        bytes.push_back(static_cast<char>(payload.size() & 0xff));
+    } else {
+        payload.insert(0, "\x03" "vorbis", 7);
+        if (payload.size() >= 255) return false;
+        bytes = "OggS";
+        bytes.append(22, '\0');
+        bytes.push_back(1);
+        bytes.push_back(static_cast<char>(payload.size()));
+    }
+    std::ofstream output(path, std::ios::binary);
+    output << bytes << payload;
+    output.close();
+    return static_cast<bool>(output);
+}
+
+static int testWritableLegacyHarkenMeta() {
+    const auto root = makeTempRoot("legacy_harken_meta_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto audioDir = root / "audio";
+    const auto audioPath = audioDir / "sampler.wav";
+    const auto dbPath = (root / "legacy.db").u8string();
+    writeSilentMonoWav(audioPath);
+
+    Database db;
+    const auto check = [](bool result, const std::string& message) {
+        std::cout << (result ? "PASS: " : "FAIL: ") << message << '\n';
+        return result;
+    };
+    const auto run = [&]() {
+        if (!check(db.open(dbPath), "create writable fixture")) return false;
+        db.stopCoverPhashBackfillWorker();
+        const auto scan = [&]() {
+            return db.scanDirectoryEx(audioDir.u8string(), false, true, false,
+                                      nullptr, nullptr, 1, false, false);
+        };
+        const auto initial = scan();
+        if (!check(initial.added == 1 && initial.failedFiles == 0, "index one PCM WAV")) return false;
+        const auto path = audioPath.u8string();
+        const auto id = db.getFileByPath(path).id;
+        if (!check(id > 0, "capture original record ID")) return false;
+
+        const auto drop = db.executeRawQuery("ALTER TABLE audio_files DROP COLUMN harken_meta");
+        if (!check(drop.success, "prepare old schema: " + drop.error)) return false;
+        const char* columnQuery = "SELECT name FROM pragma_table_info('audio_files') WHERE name='harken_meta'";
+        const auto before = db.executeRawQuery(columnQuery);
+        if (!check(before.success && before.rows.empty(), "old library lacks harken_meta")) return false;
+        db.close();
+        if (!check(db.open(dbPath), "reopen old library for writing")) return false;
+        db.stopCoverPhashBackfillWorker();
+        const auto after = db.executeRawQuery(columnQuery);
+        if (!check(after.success && after.rows.size() == 1, "writable open restores harken_meta")) return false;
+
+        MetadataEditPatch patch;
+        patch.set("harken_meta", R"({"category":"城市&交通","function":"回响&冲击","source":"manual"})");
+        if (!check(db.applyMetadataPatch(id, patch), "save both custom labels")) return false;
+        const auto checkLabels = [&](const std::string& phase) {
+            const auto row = db.getFileByPath(path);
+            const auto labels = HarkenMeta::Parse(row.getMeta("harken_meta"));
+            bool passed = check(row.id == id && labels.category == "城市&交通" &&
+                                labels.function == "回响&冲击" && labels.source == "manual",
+                                phase + ": original record holds both exact labels");
+            SearchFilter filter;
+            for (const auto* term : {"城市", "交通", "回响", "冲击"}) {
+                filter.keyword = term;
+                const auto rows = db.searchFiles(filter, 10);
+                passed &= check(rows.size() == 1 && rows.front().id == id,
+                                phase + ": " + term + " matches original record (hits=" +
+                                    std::to_string(rows.size()) + ")");
+            }
+            return passed;
+        };
+        const bool immediate = checkLabels("immediately after save");
+
+        fs::last_write_time(audioPath, fs::last_write_time(audioPath) - std::chrono::hours(2));
+        const auto rescan = scan();
+        const bool updated = check(rescan.updated == 1 && rescan.added == 0 && rescan.failedFiles == 0,
+                                   "rescan updates one existing WAV without adding a row");
+        const bool retained = checkLabels("after rescan");
+        return immediate && updated && retained;
+    };
+    const bool passed = run();
+    db.close();
+    std::error_code cleanupError;
+    fs::remove_all(root, cleanupError);
+    return check(!cleanupError, "remove test fixture: " + cleanupError.message()) && passed ? 0 : 1;
+}
+
+static int testLegacyVorbisRefresh() {
+    const auto root = makeTempRoot("legacy_vorbis_refresh_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto dbPath = (root / "legacy.db").u8string();
+    const auto flacPath = root / "legacy.flac";
+    const auto oggPath = root / "legacy.ogg";
+    const auto check = [](bool result, const char* message) {
+        std::cout << (result ? "PASS: " : "FAIL: ") << message << '\n';
+        return result;
+    };
+    Database db;
+    const auto scalar = [&db](const char* sql) {
+        const auto result = db.executeRawQuery(sql);
+        if (!result.success || result.rows.size() != 1 || result.rows.front().size() != 1)
+            return std::string{};
+        return result.rows.front().front();
+    };
+    const auto marker = [&]() {
+        return scalar("SELECT count(*) FROM app_meta "
+                      "WHERE key='legacy_vorbis_metadata_refresh' AND value='1'");
+    };
+    const auto updateCount = [&]() { return scalar("SELECT count(*) FROM refresh_audit"); };
+    const auto cursorCount = [&]() {
+        return scalar("SELECT count(*) FROM app_meta WHERE key='legacy_vorbis_metadata_refresh_cursor'");
+    };
+    if (!check(writeLegacyVorbisFixture(flacPath) && writeLegacyVorbisFixture(oggPath), "write FLAC and Ogg fixtures") ||
+        !check(db.open(dbPath, false), "create an isolated legacy library")) return 1;
+    for (const auto& path : {flacPath, oggPath}) {
+        AudioRecord row;
+        row.filePath = path.u8string();
+        row.fileName = path.filename().u8string();
+        row.extension = path.extension().u8string();
+        row.title = "Manual title";
+        row.description = "Manual description";
+        if (path == flacPath) row.meta["composer"] = "ManualComposer";
+        if (!check(db.addFile(row), "seed a legacy row")) return 1;
+        const auto seeded = db.getFileByPath(row.filePath);
+        if (!check(seeded.getMeta("bpm").empty() && seeded.getMeta("musical_key").empty() &&
+                   seeded.getMeta("track_year").empty() && seeded.id3TextTags.empty(),
+                   "seeded Vorbis columns are empty")) return 1;
+    }
+    if (!check(db.executeRawQuery("CREATE TABLE refresh_audit(row_id INTEGER NOT NULL)").success &&
+               db.executeRawQuery("CREATE TRIGGER audit_vorbis_refresh AFTER UPDATE OF "
+                   "composer,bpm,musical_key,track_year,id3_text_tags ON audio_files "
+                   "BEGIN INSERT INTO refresh_audit VALUES(new.id); END").success &&
+               marker() == "0" && updateCount() == "0", "refresh has not run")) return 1;
+    db.close();
+
+    if (!check(db.open(dbPath, true), "open legacy library on the primary connection")) return 1;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (marker() != "1" && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    db.stopCoverPhashBackfillWorker();
+    bool ok = check(marker() == "1" && cursorCount() == "0" && updateCount() == "2",
+                    "refresh updates each row once and records completion");
+    for (const auto& path : {flacPath, oggPath}) {
+        const auto row = db.getFileByPath(path.u8string());
+        const auto vendor = row.id3TextTags.find("QA VENDOR LABEL");
+        ok &= check(row.title == "Manual title" && row.description == "Manual description" &&
+                    row.getMeta("composer") == (path == flacPath ? "ManualComposer" : "FileComposer"),
+                    "preserve manual fields and fill only the empty composer");
+        ok &= check(row.getMeta("bpm") == "145.00" && row.getMeta("musical_key") == "Dorian" &&
+                    row.getMeta("track_year") == "2034" && vendor != row.id3TextTags.end() &&
+                    vendor->second == "LegacyValue", "fill the empty BPM, key, year and custom tag");
+    }
+    if (!ok || !check(db.executeRawQuery("UPDATE audio_files SET bpm='' WHERE file_name='legacy.ogg'").success &&
+                      db.executeRawQuery("DELETE FROM refresh_audit").success,
+                      "leave a qualifying empty BPM without removing the completion marker")) return 1;
+    db.close();
+
+    if (!check(db.open(dbPath, true), "reopen the completed library")) return 1;
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    db.stopCoverPhashBackfillWorker();
+    ok &= check(marker() == "1" && cursorCount() == "0" && updateCount() == "0" &&
+                db.getFileByPath(oggPath.u8string()).getMeta("bpm").empty(),
+                "reopening does not refresh or refill the qualifying row");
+    db.close();
+    if (ok) {
+        std::error_code error;
+        fs::remove_all(root, error);
+    }
+    return ok ? 0 : 1;
+}
+
+int testMusicOnlyFlacScan() {
+    constexpr char streamInfo[] =
+        "fLaC\x00\x00\x00\x22\x12\x00\x12\x00\x00\x00\x0b\x00"
+        "\x00\x0b\x0a\xc4\x40\xf0\x00\x00\x24\x00\xf9\xde\xbe\x3f\x07\xbe"
+        "\x68\x53\x3b\xf0\x29\x5e\x3d\x2b\xa6\x8a";
+    constexpr char musicComments[] =
+        "\x04\x00\x00\x44\x06\x00\x00\x00" "Harken\x03\x00\x00\x00"
+        "\x15\x00\x00\x00" "COMPOSER=FixtureScore"
+        "\x07\x00\x00\x00" "BPM=137"
+        "\x0e\x00\x00\x00" "INITIALKEY=C#m";
+    constexpr char emptyComments[] =
+        "\x04\x00\x00\x0e\x06\x00\x00\x00" "Harken\x00\x00\x00\x00";
+    constexpr char paddingHeader[] = "\x81\x00\x00\x40";
+    constexpr char padding[64] = {};
+    constexpr char silenceFrames[] =
+        "\xff\xf8\x59\x08\x00\x3c\x00\x00\x00\x0c\x8e"
+        "\xff\xf8\x59\x08\x01\x3b\x00\x00\x00\x60\xf6";
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("harken_music_only_flac_" + std::to_string(stamp));
+    const auto samples = root / "samples";
+    fs::create_directories(samples);
+    const auto tagged = samples / "music-only.flac";
+    const auto untagged = samples / "untagged.flac";
+    const auto makeFixture = [&](const fs::path& path, std::string_view comments) {
+        std::ofstream out(path, std::ios::binary);
+        out.write(streamInfo, sizeof(streamInfo) - 1);
+        out.write(comments.data(), comments.size());
+        out.write(paddingHeader, sizeof(paddingHeader) - 1);
+        out.write(padding, sizeof(padding));
+        out.write(silenceFrames, sizeof(silenceFrames) - 1);
+        out.close();
+        return out.good();
+    };
+
+    bool passed = false;
+    {
+        Database db;
+        if (makeFixture(tagged, {musicComments, sizeof(musicComments) - 1}) &&
+            makeFixture(untagged, {emptyComments, sizeof(emptyComments) - 1}) &&
+            db.open((root / "test.db").u8string())) {
+            const auto scan = db.scanDirectoryEx(samples.u8string(), false, false, false,
+                                                 nullptr, nullptr, 1, false, false);
+            const auto music = db.getFileByPath(tagged.u8string());
+            const auto control = db.getFileByPath(untagged.u8string());
+            passed = scan.total == 2 && scan.added == 2 && scan.errors == 0 &&
+                music.id > 0 && control.id > 0 && music.getMeta("composer") == "FixtureScore" &&
+                music.bpm == 137.0f && music.musicalKey == "C#m" &&
+                control.getMeta("composer").empty() && control.bpm == 0.0f &&
+                control.musicalKey.empty();
+            std::cout << "MusicOnlyFlacScan: total=" << scan.total << " added=" << scan.added
+                      << " errors=" << scan.errors << " tagged_id=" << music.id
+                      << " composer=" << music.getMeta("composer") << " bpm=" << music.bpm
+                      << " key=" << music.musicalKey << " control_id=" << control.id
+                      << " control_composer=" << control.getMeta("composer")
+                      << " control_bpm=" << control.bpm << " control_key=" << control.musicalKey << '\n';
+            for (const auto& message : scan.errorMessages)
+                std::cerr << "MusicOnlyFlacScan: " << message << '\n';
+        } else {
+            std::cerr << "MusicOnlyFlacScan: fixture setup failed: " << db.getLastError() << '\n';
+        }
+    }
+    std::error_code cleanupError;
+    fs::remove_all(root, cleanupError);
+    if (cleanupError)
+        std::cerr << "MusicOnlyFlacScan: fixture cleanup failed: " << cleanupError.message() << '\n';
+    return passed && !cleanupError ? 0 : 1;
+}
+
+static int testProbeFailureVsUnsupported() {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("harken_probe_diff_" + std::to_string(stamp));
+    const auto audioDir = root / "audio";
+    fs::create_directories(audioDir);
+    const auto dbPath = (root / "test.db").u8string();
+
+    // 1. Normal PCM WAV fixture
+    const auto normalWav = audioDir / "normal.wav";
+    writeSilentMonoWav(normalWav);
+
+    // 2. Normal FLAC fixture
+    constexpr char streamInfo[] =
+        "fLaC\x00\x00\x00\x22\x12\x00\x12\x00\x00\x00\x0b\x00"
+        "\x00\x0b\x0a\xc4\x40\xf0\x00\x00\x24\x00\xf9\xde\xbe\x3f\x07\xbe"
+        "\x68\x53\x3b\xf0\x29\x5e\x3d\x2b\xa6\x8a";
+    constexpr char emptyComments[] =
+        "\x04\x00\x00\x0e\x06\x00\x00\x00" "Harken\x00\x00\x00\x00";
+    constexpr char paddingHeader[] = "\x81\x00\x00\x40";
+    constexpr char padding[64] = {};
+    constexpr char silenceFrames[] =
+        "\xff\xf8\x59\x08\x00\x3c\x00\x00\x00\x0c\x8e"
+        "\xff\xf8\x59\x08\x01\x3b\x00\x00\x00\x60\xf6";
+    const auto normalFlac = audioDir / "normal.flac";
+    {
+        std::ofstream out(normalFlac, std::ios::binary);
+        out.write(streamInfo, sizeof(streamInfo) - 1);
+        out.write(emptyComments, sizeof(emptyComments) - 1);
+        out.write(paddingHeader, sizeof(paddingHeader) - 1);
+        out.write(padding, sizeof(padding));
+        out.write(silenceFrames, sizeof(silenceFrames) - 1);
+    }
+
+    // 3. Deliberately corrupt WAV fixture (size >= 128 bytes to pass min audio size check, but corrupted audio data)
+    const auto corruptWav = audioDir / "corrupt.wav";
+    {
+        std::ofstream out(corruptWav, std::ios::binary);
+        std::vector<char> badData(256, '\xff');
+        out.write(badData.data(), badData.size());
+    }
+
+    const auto check = [](bool result, const std::string& message) {
+        std::cout << (result ? "PASS: " : "FAIL: ") << message << '\n';
+        return result;
+    };
+
+    bool passed = false;
+    {
+        Database db;
+        if (check(db.open(dbPath), "open database for probe test")) {
+            const auto scan = db.scanDirectoryEx(audioDir.u8string(), false, false, false,
+                                                 nullptr, nullptr, 1, false, false);
+            const auto wavRow = db.getFileByPath(normalWav.u8string());
+            const auto flacRow = db.getFileByPath(normalFlac.u8string());
+            const auto corruptRow = db.getFileByPath(corruptWav.u8string());
+
+            bool ok = true;
+            ok &= check(scan.total == 3, "scan total is 3 (saw all 3 files)");
+            ok &= check(scan.added == 2, "scan added is 2 (normal WAV and FLAC added)");
+            ok &= check(scan.failedFiles == 1, "scan failedFiles is 1 (corrupt WAV failed)");
+            ok &= check(scan.errors == 1, "scan errors is 1");
+            ok &= check(wavRow.id > 0, "normal WAV stored in library");
+            ok &= check(flacRow.id > 0, "normal FLAC stored in library");
+            ok &= check(corruptRow.id == 0, "corrupt WAV has no row in library");
+            passed = ok;
+            db.close();
+        }
+    }
+
+    std::error_code cleanupError;
+    fs::remove_all(root, cleanupError);
+    return check(!cleanupError, "cleanup temp directory") && passed ? 0 : 1;
+}
+
 int testConcurrentFtsTriggerRefresh();
+int testUcsSubcategoryDatabase();
 
 int main(int argc, char* argv[]) {
+    if (argc == 2 && std::string(argv[1]) == "--probe-failure-vs-unsupported")
+        return testProbeFailureVsUnsupported();
+    if (argc == 2 && std::string(argv[1]) == "--legacy-mp3-search-migration")
+        return testLegacyMp3SearchMigration();
+    if (argc == 2 && std::string(argv[1]) == "--writable-legacy-harken-meta")
+        return testWritableLegacyHarkenMeta();
+    if (argc == 2 && std::string(argv[1]) == "--ucs-subcategory")
+        return testUcsSubcategoryDatabase();
+    if (argc == 2 && std::string(argv[1]) == "--music-only-flac-scan")
+        return testMusicOnlyFlacScan();
     if (argc == 2 && std::string(argv[1]) == "--watcher-search-count")
         return testSearchWorkerRecountsAfterWatcherRevision() == 0 ? 0 : 1;
     if (argc == 2 && std::string(argv[1]) == "--fts-trigger-concurrency")
         return testConcurrentFtsTriggerRefresh();
+    if (argc == 2 && std::string(argv[1]) == "--legacy-vorbis-refresh")
+        return testLegacyVorbisRefresh();
     if (readTestEnvironment("HARKEN_DESCRIPTION_DISPLAY_ONLY") == "1")
         return testLegacyDescriptionDisplay();
     if (readTestEnvironment("HARKEN_FAVORITES_MIGRATION_ONLY"))

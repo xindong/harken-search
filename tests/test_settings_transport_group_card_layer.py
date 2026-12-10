@@ -32,6 +32,20 @@ def _draw_entry() -> str:
 
 
 class SettingsTransportGroupCardLayerTests(unittest.TestCase):
+    def test_macos_keeps_a_compact_settings_popup_when_reopened(self) -> None:
+        app_state = (ROOT / "src" / "AppState.h").read_text(encoding="utf-8")
+        self.assertRegex(app_state, r"kMacSettingsDialogMinWidth\s*=\s*760\.f")
+        sizing = _between(SHELL, "const float maxW=", "ImGui::SetNextWindowPos")
+        self.assertIn("AppSettings::kMacSettingsDialogMinWidth", sizing)
+        self.assertIn("std::min(520.f,maxH)", sizing)
+        self.assertRegex(sizing, r"#else[\s\S]*savedW<=860 && savedH<=560[\s\S]*#endif")
+        loader = _between(
+            (ROOT / "src" / "main.cpp").read_text(encoding="utf-8"),
+            "constexpr float settingsDialogMinWidth", "state.settings.waveformPanelHeight = ParseFloat",
+        )
+        self.assertIn("AppSettings::kMacSettingsDialogMinWidth", loader)
+        self.assertIn("settingsDialogMinWidth, 1600.0f", loader)
+
     def test_card_keeps_its_padding_while_the_body_scrolls(self) -> None:
         group = _transport_group()
         self.assertIn("ScrollbarSizes.x>0.f", group)
@@ -56,6 +70,15 @@ class SettingsTransportGroupCardLayerTests(unittest.TestCase):
         group = _transport_group()
         self.assertIn("groupMin.x-cardBleed", group)
         self.assertIn("groupRight+cardRightBleed", group)
+
+    def test_inset_separator_keeps_the_scrolling_body_clip(self) -> None:
+        entry = _draw_entry()
+        separator = _between(entry, "if(trailingSeparator){", "ImGui::PopID();")
+        self.assertIn(
+            "ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),"
+            "ImVec2(line.x+rowW,line.y+3.f),true);",
+            separator,
+        )
 
     def test_card_keeps_the_body_vertical_clipping(self) -> None:
         group = _transport_group()

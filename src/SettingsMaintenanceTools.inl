@@ -13,7 +13,10 @@
                     // and the label slides to the bottom edge.
                     const float actionH = ImGui::GetFrameHeight();
                     const float availW = ImGui::GetContentRegionAvail().x;
-                    const float actionW = std::min(200.0f, std::max(120.0f, availW * 0.45f));
+                    const char* relinkLabel = L(Relink_OpenWindowBtn);
+                    const float relinkLabelW = ImGui::CalcTextSize(relinkLabel).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                    const float preferredActionW = std::min(200.0f, std::max(120.0f, availW * 0.45f));
+                    const float actionW = std::min(availW, std::max(preferredActionW, relinkLabelW));
                     // Progress + cancel share the reserved row: the bar keeps the
                     // width the cancel button leaves, and an idle run leaves the
                     // same row empty instead of collapsing the layout.
@@ -194,6 +197,7 @@
                         ImGui::TextWrapped("%s", L(Set_ClearSimilarChanged));
                     ImGui::Dummy(ImVec2(0, 6));
 
+#ifdef _WIN32
                     heading(L(Set_GroupInvalidRecords));
                     su::Observe("maint-group-invalid");
                     ImGui::BeginDisabled(state.cleanupInvalidRecordsActive);
@@ -232,10 +236,45 @@
                                       "maint-clean-cancel");
                     }
                     ImGui::Dummy(ImVec2(0, 6));
+#endif
+
+#ifdef __APPLE__
+                    heading(L(Set_GroupInvalidRecords));
+                    su::Observe("maint-group-invalid");
+                    const bool cleaning = IsMissingRecordsCleanupActive(state);
+                    const bool canClean = state.database.isOpen() && !state.dbSwitchInProgress &&
+                        !state.isScanning.load() && !state.scanCompletionPending.load() &&
+                        !state.coverRebuildActive;
+                    ImGui::BeginDisabled(!canClean);
+                    if (aura::ui::ActionButton(L(Set_CleanInvalid2), ImVec2(actionW, actionH))) {
+                        BeginCleanMissingCountProbe(state);
+                        ImGui::OpenPopup(L(Misc_CleanGlobalMissingConfirmTitle));
+                    }
+                    su::Observe("maint-clean");
+                    ImGui::EndDisabled();
+                    RenderCleanMissingConfirmDialog(state, true);
+
+                    const int checked = state.scanProgress.load(std::memory_order_relaxed);
+                    const int total = state.scanTotal.load(std::memory_order_relaxed);
+                    const float fraction = total > 0
+                        ? std::clamp(static_cast<float>(checked) / total, 0.0f, 1.0f) : 0.0f;
+                    char progressLabel[128];
+                    snprintf(progressLabel, sizeof(progressLabel), L(Set_CleanProgressFmt),
+                             static_cast<int>(fraction * 100.0f), checked, total);
+                    bool cancelRequested = false;
+                    drawStatusRow(cleaning, fraction, progressLabel, L(Set_CancelClean),
+                                  cancelRequested, "maint-clean-cancel");
+                    if (cancelRequested) state.requestCancelScanTask();
+                    ImGui::Dummy(ImVec2(0, 6));
+#endif
 
                     heading(L(Set_GroupCoverIndex));
                     su::Observe("maint-group-cover");
-                    ImGui::BeginDisabled(state.coverRebuildActive);
+                    bool canRebuildCover = !state.coverRebuildActive;
+#ifdef __APPLE__
+                    canRebuildCover = canRebuildCover && !IsMissingRecordsCleanupActive(state);
+#endif
+                    ImGui::BeginDisabled(!canRebuildCover);
                     if (aura::ui::ActionButton(L(Set_RebuildCoverIndex), ImVec2(actionW, actionH))) {
                         state.audioEngine.stop();
                         ForceCoverWallReload(state);
@@ -245,13 +284,18 @@
                     ImGui::EndDisabled();
                     {
                         const bool rebuilding = state.coverRebuildActive;
-                        float progress = state.coverRebuildTotal > 0
-                            ? (float)state.coverRebuildProgress / (float)state.coverRebuildTotal : 0.0f;
-                        char buf[128];
-                        snprintf(buf, sizeof(buf), L(Scan_ProgressCountFmt),
-                                 (long long)state.coverRebuildProgress, (long long)state.coverRebuildTotal,
+                        const auto scanned = state.coverRebuildProgress;
+                        const auto total = state.coverRebuildTotal;
+                        const double progress = total > 0
+                            ? std::clamp(static_cast<double>(scanned) / total, 0.0, 1.0) : 0.0;
+                        char counts[128];
+                        snprintf(counts, sizeof(counts), L(Scan_ProgressCountFmt),
+                                 static_cast<long long>(scanned), static_cast<long long>(total),
                                  state.coverRebuildFound);
-                        drawStatusRow(rebuilding, progress, buf, L(Set_CancelRebuild),
+                        char label[144];
+                        snprintf(label, sizeof(label), "%d%%  %s",
+                                 static_cast<int>(progress * 100.0), counts);
+                        drawStatusRow(rebuilding, progress, label, L(Set_CancelRebuild),
                                       state.coverRebuildCancel, "maint-cover-cancel");
                     }
                     ImGui::Dummy(ImVec2(0, 6));
@@ -323,45 +367,47 @@
                             ImGui::PopTextWrapPos();
                         } else if (s_scanFailureReports.empty()) {
                             ImGui::TextDisabled("%s", L(Set_ScanFailureHistoryEmpty));
-                        } else if (BeginTransientScrollbarChild("##ScanFailureReportList", ImVec2(0, 136))) {
-                            for (size_t i = 0; i < s_scanFailureReports.size(); ++i) {
-                                const auto& summary = s_scanFailureReports[i];
-                                char failedCount[64];
-                                std::snprintf(failedCount, sizeof(failedCount), L(Main_FailedFmt), summary.failed);
-                                std::string row = HarkenSearch::FormatScanFailureReportTime(summary.finishedAtMs);
-                                const std::string tail = u8"  ·  " + std::string(failedCount);
-                                // Only the folder name is shown; the full path stays in the tooltip.
-                                std::string folderName;
-                                if (!summary.folder.empty()) {
-                                    folderName = std::filesystem::u8path(summary.folder).filename().u8string();
-                                    if (folderName.empty()) folderName = summary.folder;
-                                }
-                                const float folderWidth = ImGui::GetContentRegionAvail().x -
-                                    ImGui::CalcTextSize(row.c_str()).x - ImGui::CalcTextSize(tail.c_str()).x - ImGui::GetStyle().ScrollbarSize - 24.f;
-                                const auto folder = folderName.empty()
-                                    ? std::string{} : fitTextToWidth(folderName, folderWidth);
-                                if (!folder.empty()) row += u8"  ·  " + folder;
-                                row += tail;
-                                ImGui::PushID(static_cast<int>(i));
-                                if (ImGui::Selectable(row.c_str(), s_scanFailureSelected == static_cast<int>(i))) {
-                                    s_scanFailureSelected = static_cast<int>(i);
-                                    s_scanFailureReport = {};
-                                    if (!scanFailureStore.Load(summary.id, s_scanFailureReport)) {
-                                        s_scanFailureReport = {};
-                                        s_scanFailureError = L(Set_ScanFailureHistoryOpenFailed);
+                        } else {
+                            if (BeginTransientScrollbarChild("##ScanFailureReportList", ImVec2(0, 136))) {
+                                for (size_t i = 0; i < s_scanFailureReports.size(); ++i) {
+                                    const auto& summary = s_scanFailureReports[i];
+                                    char failedCount[64];
+                                    std::snprintf(failedCount, sizeof(failedCount), L(Main_FailedFmt), summary.failed);
+                                    std::string row = HarkenSearch::FormatScanFailureReportTime(summary.finishedAtMs);
+                                    const std::string tail = u8"  ·  " + std::string(failedCount);
+                                    // Only the folder name is shown; the full path stays in the tooltip.
+                                    std::string folderName;
+                                    if (!summary.folder.empty()) {
+                                        folderName = std::filesystem::u8path(summary.folder).filename().u8string();
+                                        if (folderName.empty()) folderName = summary.folder;
                                     }
+                                    const float folderWidth = ImGui::GetContentRegionAvail().x -
+                                        ImGui::CalcTextSize(row.c_str()).x - ImGui::CalcTextSize(tail.c_str()).x - ImGui::GetStyle().ScrollbarSize - 24.f;
+                                    const auto folder = folderName.empty()
+                                        ? std::string{} : fitTextToWidth(folderName, folderWidth);
+                                    if (!folder.empty()) row += u8"  ·  " + folder;
+                                    row += tail;
+                                    ImGui::PushID(static_cast<int>(i));
+                                    if (ImGui::Selectable(row.c_str(), s_scanFailureSelected == static_cast<int>(i))) {
+                                        s_scanFailureSelected = static_cast<int>(i);
+                                        s_scanFailureReport = {};
+                                        if (!scanFailureStore.Load(summary.id, s_scanFailureReport)) {
+                                            s_scanFailureReport = {};
+                                            s_scanFailureError = L(Set_ScanFailureHistoryOpenFailed);
+                                        }
+                                    }
+                                    if (!summary.folder.empty() && ImGui::IsItemHovered()) {
+                                        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f));
+                                        ImGui::BeginTooltip();
+                                        ImGui::PushTextWrapPos(520.f);
+                                        ImGui::TextUnformatted(summary.folder.c_str());
+                                        ImGui::PopTextWrapPos();
+                                        ImGui::EndTooltip();
+                                        ImGui::PopStyleVar();
+                                    }
+                                    if (i == 0) su::Observe("scan-failures-row-0");
+                                    ImGui::PopID();
                                 }
-                                if (!summary.folder.empty() && ImGui::IsItemHovered()) {
-                                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f));
-                                    ImGui::BeginTooltip();
-                                    ImGui::PushTextWrapPos(520.f);
-                                    ImGui::TextUnformatted(summary.folder.c_str());
-                                    ImGui::PopTextWrapPos();
-                                    ImGui::EndTooltip();
-                                    ImGui::PopStyleVar();
-                                }
-                                if (i == 0) su::Observe("scan-failures-row-0");
-                                ImGui::PopID();
                             }
                             ImGui::EndChild();
                         }
@@ -431,8 +477,8 @@
                                     int listed = 0;
                                     for (const auto& entry : report.entries) listed += entry.count;
                                     if (report.failed > listed) ImGui::TextWrapped(L(Main_MoreErrorsOmittedFmt), report.failed - listed);
-                                    ImGui::EndChild();
                                 }
+                                ImGui::EndChild();
                             }
                         }
                         ImGui::Spacing();
@@ -515,6 +561,17 @@
                     if (s_miniPurged >= 0) {
                         ImGui::SameLine();
                         ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), L(Set_ClearedN), s_miniPurged);
+                    }
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    if (state.openRelinkMaintenanceSettings) {
+                        ImGui::SetScrollHereY(0.0f);
+                        state.openRelinkMaintenanceSettings = false;
+                    }
+                    ImGui::TextDisabled("%s", L(Relink_Title));
+                    if (aura::ui::ActionButton(relinkLabel, ImVec2(actionW, actionH))) {
+                        state.showRelinkDialog = true;
+                        state.panelRelink.visible = true;
                     }
                     }
 

@@ -59,7 +59,7 @@ AsyncSearchResultApplicationEffects BuildApplicationEffects(
                     advancedFilters(state),
                     !(state.showWAV && state.showMP3 && state.showFLAC &&
                       state.showOGG && state.showAIFF && state.showM4A &&
-                      state.showWMA && state.showOther));
+                      state.showWMA && state.showOther && state.showWv));
             },
             aura::cover_wall::RequestDisplayRefresh,
             aura::waveform::ScheduleDeferredDetail,

@@ -84,9 +84,10 @@ void OverlayLabelHighlight(const std::string& label, SettingsSearchLabelKind kin
         textX += ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
         textY += style.FramePadding.y;
     } else if (kind == SettingsSearchLabelKind::Button) {
-        const ImVec2 textSize = ImGui::CalcTextSize(label.c_str());
-        textX += (itemMax.x - itemMin.x - textSize.x) * 0.5f;
-        textY += (itemMax.y - itemMin.y - textSize.y) * 0.5f;
+        const ImVec2 origin = TextInk::LabelOrigin(ImRect(itemMin, itemMax), label.c_str(),
+            style.ButtonTextAlign, style.FramePadding);
+        textX = origin.x;
+        textY = origin.y;
     } else if (kind == SettingsSearchLabelKind::Separator) {
         textX += style.SeparatorTextPadding.x;
         // Mirror SeparatorTextEx's full horizontal formula (imgui_widgets.cpp label_pos)
@@ -250,46 +251,6 @@ ButtonPalette ResolveGraphicPalette(ButtonVariant variant) {
 
 // Button (Task 7)
 
-namespace {
-
-ImVec2 TextInkCenter(ImFont* font, float size, const char* begin, const char* end,
-                     bool visiblePixels = false) {
-    ImRect ink(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
-    float advance = 0.0f;
-    auto* baked = font->GetFontBaked(size);
-    const float scale = size / baked->Size;
-    for (const char* cursor = begin; cursor < end;) {
-        unsigned int codepoint = 0;
-        const int length = ImTextCharFromUtf8(&codepoint, cursor, end);
-        if (length <= 0) break;
-        cursor += length;
-        if (const auto* glyph = baked->FindGlyph(static_cast<ImWchar>(codepoint))) {
-            if (glyph->Visible) {
-                const ImRect bounds = visiblePixels
-                    ? CloseIconButton::VisibleGlyphBounds(*glyph, font->OwnerAtlas->TexData)
-                    : ImRect(glyph->X0, glyph->Y0, glyph->X1, glyph->Y1);
-                ink.Add(ImVec2(advance + bounds.Min.x, bounds.Min.y));
-                ink.Add(ImVec2(advance + bounds.Max.x, bounds.Max.y));
-            }
-            advance += glyph->AdvanceX;
-        }
-    }
-    const ImVec2 center = ink.GetCenter();
-    return ink.Min.y < ink.Max.y ? ImVec2(center.x * scale, center.y * scale)
-                                : ImVec2(advance * scale * .5f, size * .5f);
-}
-
-} // anonymous namespace
-
-float CenteredInkY(ImFont* font, float size, const char* begin, const char* end, float center) {
-    return std::round(center - TextInkCenter(font, size, begin, end).y);
-}
-
-ImVec2 CenteredInkPosition(ImFont* font, float size, const char* begin, const char* end, ImVec2 center) {
-    const ImVec2 inkCenter = TextInkCenter(font, size, begin, end);
-    return ImVec2(std::round(center.x - inkCenter.x), std::round(center.y - inkCenter.y));
-}
-
 bool Button(const char* label, const ButtonOptions& opts) {
     using namespace aura::ui::metrics;
     const float h = opts.centerInk ? ImMax(ButtonHeight(opts.size), ImGui::GetFontSize() + 2.0f)
@@ -351,7 +312,15 @@ bool Button(const char* label, const ButtonOptions& opts) {
             clicked = CloseIconButton::Draw(buf, ImVec2(0, h), theme.sidebarIconInactive,
                 TransportContrast::Over(ActionButtonStyle::CurrentSurface(), theme.mainWindowBG));
         } else {
-            clicked = drawButton(false);
+            if (opts.loading) {
+                clicked = ActionButtonStyle::Draw(buf, ImVec2(0, h), true);
+            } else {
+                const ImU32 labelColor = ImGui::GetColorU32(ImGuiCol_Text);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+                clicked = ImGui::Button(buf, ImVec2(0, h));
+                ImGui::PopStyleColor();
+                TextInk::PaintLastItem(buf, labelColor);
+            }
         }
         if (!closeIcon) DrawFocusRing();
         ImGui::PopStyleVar();
@@ -359,7 +328,7 @@ bool Button(const char* label, const ButtonOptions& opts) {
     } else {
         const ActionButtonStyle::Scope style(ActionButtonStyle::Make(
             ThemeColors::current(), ActionButtonStyle::CurrentSurface(), opts.variant));
-        clicked = drawButton(true);
+        clicked = ActionButtonStyle::Draw(buf, ImVec2(0, h), opts.loading);
         DrawFocusRing();
     }
     if (opts.disabled) ImGui::EndDisabled();
@@ -389,7 +358,7 @@ bool IconButton(const char* icon, const char* tooltip, ButtonSize size) {
 bool SmallActionButton(const char* label, ButtonVariant variant) {
     const ActionButtonStyle::Scope style(ActionButtonStyle::Make(
         ThemeColors::current(), ActionButtonStyle::CurrentSurface(), variant));
-    const bool clicked = ImGui::SmallButton(label);
+    const bool clicked = TextInk::SmallButton(label);
     ActionButtonStyle::Record(label);
     DrawFocusRing();
     return clicked;
@@ -468,9 +437,11 @@ bool TextInput(const char* label, std::string* value,
     ImGui::PushID(label ? label : "##txt");
     ImGui::BeginGroup();
 
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    if (opts.leadingIcon)
-        ImGui::SetCursorScreenPos(ImVec2(origin.x + leadingW, origin.y));
+    if (opts.leadingIcon) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(opts.leadingIcon);
+        ImGui::SameLine(0, kGap4);
+    }
 
     ImGuiInputTextFlags flags = 0;
     if (opts.readonly)                                    flags |= ImGuiInputTextFlags_ReadOnly;
@@ -509,16 +480,6 @@ bool TextInput(const char* label, std::string* value,
             buf, capacity, flags,
             longBuffer.empty() ? nullptr : ResizeLongInput,
             longBuffer.empty() ? nullptr : &longBuffer);
-    }
-    if (opts.leadingIcon && ImGui::IsItemVisible()) {
-        const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
-        const ImVec2 center(std::floor((origin.x + low.x - kGap4) * .5f), (low.y + high.y) * .5f);
-        auto* font = ImGui::GetFont();
-        const float size = ImGui::GetFontSize();
-        const char* end = opts.leadingIcon + std::strlen(opts.leadingIcon);
-        ImGui::GetWindowDrawList()->AddText(font, size,
-            CenteredInkPosition(font, size, opts.leadingIcon, end, center),
-            ImGui::GetColorU32(ImGuiCol_Text), opts.leadingIcon, end);
     }
     DrawFocusRing();
 
@@ -745,7 +706,11 @@ static bool FlatCombo(const char* label, int* currentIndex,
     draw->PushClipRect(min, max, true);
     const ImVec2 textMin(min.x + kPadXMd, min.y);
     const ImVec2 textMax(max.x - kHeightMd, max.y);
-    ImGui::RenderTextClippedEx(draw, textMin, textMax, preview, nullptr, nullptr, ImVec2(0, .5f));
+    if (preview && preview[0]) {
+        const ImVec4 clip(textMin.x, textMin.y, textMax.x, textMax.y);
+        const ImVec2 origin = TextInk::LabelOrigin(ImRect(textMin, textMax), preview, ImVec2(0.0f, 0.5f));
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), origin, ink, preview, nullptr, 0.0f, &clip);
+    }
     const ImVec2 center(max.x - kHeightMd * .5f, (min.y + max.y) * .5f);
     const ImVec2 chevron[] = {ImVec2(center.x - 4, center.y - 2),
                              ImVec2(center.x, center.y + 2), ImVec2(center.x + 4, center.y - 2)};
@@ -1347,8 +1312,10 @@ bool BeginStandaloneWindow(const char* title, const char* stableId,
             windowPos.y + titleHeight);
         drawList->AddText(
             ImGui::GetFont(), ImGui::GetFontSize(),
-            ImVec2(windowPos.x + kGap16,
-                   windowPos.y + (titleHeight - ImGui::GetFontSize()) * 0.5f),
+            TextInk::LabelOrigin(
+                ImRect(ImVec2(windowPos.x + kGap16, windowPos.y),
+                       ImVec2(windowPos.x + dragWidth - kGap8, windowPos.y + titleHeight)),
+                title, ImVec2(0.0f, 0.5f)),
             ImGui::ColorConvertFloat4ToU32(th.menuText),
             title, nullptr, 0.0f, &clipRect);
     }
@@ -1581,8 +1548,10 @@ bool BeginAlertDialog(const char* id, const char* title, ImGuiWindowFlags flags,
                 windowPos.x + kGap16 + dragWidth - kGap16 * 2.0f, windowPos.y + barHeight);
             drawList->AddText(
                 ImGui::GetFont(), ImGui::GetFontSize(),
-                ImVec2(windowPos.x + kGap16,
-                       windowPos.y + (barHeight - ImGui::GetFontSize()) * 0.5f),
+                TextInk::LabelOrigin(
+                    ImRect(ImVec2(windowPos.x + kGap16, windowPos.y),
+                           ImVec2(windowPos.x + kGap16 + dragWidth - kGap16 * 2.0f, windowPos.y + barHeight)),
+                    title, ImVec2(0.0f, 0.5f)),
                 ImGui::ColorConvertFloat4ToU32(th.menuText),
                 title, end, 0.0f, &clipRect);
         }
@@ -1689,7 +1658,8 @@ bool SectionHeader(const char* title, bool* expanded,
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton(buf, sz);
         if (ImGui::IsItemClicked()) *expanded = !*expanded;
-        const ImVec2 textPos(p0.x, p0.y + (kHeightMd - ImGui::GetFontSize()) * 0.5f);
+        const ImVec2 textPos = TextInk::LabelOrigin(
+            ImRect(p0, ImVec2(p0.x + sz.x, p0.y + sz.y)), buf, ImVec2(0.0f, 0.5f));
         ImGui::GetWindowDrawList()->AddText(textPos, ImGui::GetColorU32(ImGuiCol_Text), buf);
         const float prefixW = ImGui::CalcTextSize(arrow).x + ImGui::CalcTextSize("  ").x;
         const ImVec2 titleOrigin(textPos.x + prefixW, textPos.y);
@@ -1829,8 +1799,8 @@ void DrawUnifiedProgressBar(float fraction, const ImVec2& sizeArg,
     }
     dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), colBorder, rounding);
     if (overlayText && overlayText[0]) {
-        ImVec2 textSize = ImGui::CalcTextSize(overlayText);
-        ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
+        ImVec2 textPos = TextInk::LabelOrigin(
+            ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), overlayText, ImVec2(0.5f, 0.5f));
         if (splitTextContrast) {
             const float fillEnd = pos.x + size.x * fraction;
             const ImVec4 fillInk = TransportContrast::ForSurface(tcs.interfaceText, tcs.controlAccent, 4.5);

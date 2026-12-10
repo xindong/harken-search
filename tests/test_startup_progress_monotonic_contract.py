@@ -20,6 +20,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
+MAC_SOURCE = (ROOT / "src" / "platform" / "macos_app_host.mm").read_text(encoding="utf-8")
 LOADING_HTML = SOURCE.split("static std::wstring BuildFlashUiLoadingHtml(", 1)[1].split("\n}\n", 1)[0]
 LOADING_SCREEN = SOURCE.split("static void RunWebView2LoadingScreen(", 1)[1].split("\n}\n", 1)[0]
 JS_HARNESS = Path(__file__).with_name("startup_progress_behavior.js")
@@ -94,6 +95,13 @@ class StartupProgressSequenceContract(unittest.TestCase):
             self.assertNotIn("整合性", mount[language])
         slow = ENTRIES["Splash_StageSlowHint"]
         self.assertIn("仍在进行", slow["zh"])
+
+    def test_macos_open_phase_renders_the_shared_mount_copy(self) -> None:
+        phase_text = MAC_SOURCE.split("static LStr StartupPhaseText(", 1)[1].split("\n}\n", 1)[0]
+        render = MAC_SOURCE.split("static void RenderStartupProgress(", 1)[1].split("\n}\n", 1)[0]
+        self.assertRegex(
+            phase_text, r"case StartupPhase::OpenDatabase:\s*return LStr::Splash_StageMountIntegrity;")
+        self.assertIn("GetLocalizedString(StartupPhaseText(progress.phase(), hasCovers))", render)
 
     def test_every_stage_message_comes_from_the_ledger(self) -> None:
         # No literal UI copy on the startup progress call sites.

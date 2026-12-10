@@ -1,5 +1,4 @@
 #include "FileBrowser.h"
-#include "clippackage/ClipPackageFormat.h"
 #include "platform/filesystem.h"
 #include "platform/text_encoding.h"
 #include <algorithm>
@@ -26,7 +25,7 @@ static fs::path Utf8ToPath(const std::string& str) {
 
 // Supported audio extensions
 static const std::set<std::string> AUDIO_EXTENSIONS = {
-    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension
+    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv"
 };
 
 FileBrowser::FileBrowser() {
@@ -209,6 +208,8 @@ void FileBrowser::navigateTo(const std::string& path) {
             m_currentPath = Platform::FileSystem::WeaklyCanonical(path);
             if (m_currentPath.empty()) return;
             m_selectedIndex = -1;
+            // A new directory invalidates anything waiting on the previous one.
+            m_navigationEpoch.fetch_add(1);
 
             // Notify immediately so the address bar updates without waiting for scan
             if (m_onDirectoryChanged) {

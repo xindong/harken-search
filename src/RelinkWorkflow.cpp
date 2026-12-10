@@ -8,6 +8,7 @@
 #include "UiHostServices.h"
 #include "Utils.h"
 #include "imgui.h"
+#include "ui/TextInk.h"
 #include "platform/audio_file_dialog.h"
 #include "platform/filesystem.h"
 #include "platform/system.h"
@@ -550,7 +551,7 @@ bool RenderRelinkContent(AppState& state) {
             static_cast<unsigned long long>(searchReport.scannedEntries),
             searchReport.failedRoots.size());
         ImGui::SameLine();
-        if (ImGui::SmallButton(state.relinkTool.failedRootsExpanded
+        if (aura::ui::TextInk::SmallButton(state.relinkTool.failedRootsExpanded
                 ? L(Relink_HideFailedRoots) : L(Relink_ShowFailedRoots))) {
             state.relinkTool.failedRootsExpanded =
                 !state.relinkTool.failedRootsExpanded;

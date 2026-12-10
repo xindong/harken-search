@@ -92,6 +92,25 @@
 | TEST-TAG-SYSTEM | unit | `TestTagSystem` | tag behavior passes | active |
 | TEST-TAG-VOCAB | unit | `TestTagVocabularyMapper` | vocabulary mapping passes | active |
 | DIAG-METADATA | diagnostics | temporary evidence in `TestMultiTabSync`: this test drives the `MetadataEditPatch` path and asserts `PatchBatchComplete`, `PatchRejected`, and `PatchManyComplete` metadata diagnostics | patch success/rejection events observed | active |
+| TEST-UCS-SUBCATEGORY | unit | `UcsSubcategory` (`TestUcsSubcategory.exe`) | normalization, split/dedupe, and GLOB escaping pass | active |
+| TEST-UCS-CSV | unit | `UcsMetadataCsv` (`TestUcsMetadataCsv.exe`) | quoting, BOM, embedded newlines, and rejected unterminated quotes pass | active |
+| TEST-UCS-DATABASE | db | `TestUcsSubcategoryDatabase` (`TestDatabaseFeatures --ucs-subcategory`) | derived index, EQP, filters, facets, CSV round trip, 250-file scan/rescan/restart, and migration rollback pass | active |
+| QA-UCS-FACETS | qa | `python tools/qa_ucs_subcategory_facets.py --exe <isolated exe> --isolation-root <fixed root> --library <synthetic main.db> --output <dir>` | facet/exact/unassigned/prefix/no-match/restore states match the derived counts; popup capture shows source labels | active |
+| QA-UCS-RELIABILITY | qa | `python tools/qa_ucs_reliability.py <mode: migrate / interrupt / perf> --exe <isolated exe> --isolation-root <fixed root> --base-db <synthetic main.db> --output <dir>` | legacy copy migrates in place with hashes/times recorded, a killed scan and a half-built rebuild both recover, cold/hot p95 stay under 1800 ms | active |
+
+## UCS Subcategory (P1)
+
+**User promise:** UCS Category / SubCategory / CatID can be seen, filtered, and exchanged with a spreadsheet, and the user's own subcategory text is never overwritten by a rescan or by the vendor columns.
+**Primary workflow:** The user filters by a subcategory value, prefix, or the unset state from the sidebar, then exports the user columns to CSV, edits them in a spreadsheet, and imports them back into the same library.
+**Non-goals:** The full-text index, similarity search, vendor-column rewriting, and source-file tag writeback are out of scope for P1.
+
+- Vendor metadata: `subcategory` / `vendor_category`, read-only.
+- User metadata: `user_category` / `user_subcategory`, editable and exchangeable; CSV headers are `FilePath,user_category,user_subcategory`.
+- Derived index: `subcategory_index(file_id, normalized_value, source)` with `source IN ('vendor','user')`, plus `idx_subcategory_lookup(normalized_value, source, file_id)` for prefix queries.
+- Normalization is ASCII trim + uppercase; comma-separated values are split, blanks dropped, and duplicates folded per source while the first raw spelling is kept for display.
+- Prefix filtering uses escaped `GLOB` patterns, never `LIKE`.
+- Triggers maintain the index; bulk scans suppress them with `subcategory_index_dirty` and rebuild the whole table afterwards, verifying `index rows == raw split/dedupe count`. A rebuild transaction can be committed by leftover writers on the shared connection, so the rebuild retries when its transaction disappears instead of trusting one attempt.
+- CSV import only fills empty user columns: non-empty user values are reported as conflicts and left untouched, vendor columns are never written, no audio rows are inserted (`inserted` stays 0), and a second identical import reports zero changes.
 
 ## Missing Coverage
 
@@ -100,6 +119,7 @@
 - Residual gap: field editor UI ergonomics are still human-verified.
 - Suspected stale proof: unsupported-field UX is not yet asserted end-to-end.
 - Human-only verification: field editor UX.
+- UCS gap: the popup capture depends on a fixed window size and click point; a different DPI or layout needs a human click.
 
 ## Change Gate
 
