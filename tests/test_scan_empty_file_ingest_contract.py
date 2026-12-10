@@ -29,6 +29,23 @@ class ScanEmptyFileIngestContract(unittest.TestCase):
         # Exactly one place still queues a row, and it is the success path.
         self.assertEqual(1, consume.count("writeBuffer.push_back(std::move(wr));"))
 
+    def test_a_file_that_fails_decode_is_reported_not_stored(self) -> None:
+        source = self.source
+        self.assertIn("const bool audioInfoOk = readAudioFileInfo(", source)
+        self.assertIn("if (!audioInfoOk) {", source)
+        self.assertIn("if (probeStatus == Platform::DatabaseAudioProbe::Status::Failure) {", source)
+        # The decode failure must turn into a terminal failure before the row is built.
+        block = source.split("if (probeStatus == Platform::DatabaseAudioProbe::Status::Failure) {", 1)[1].split("}", 1)[0]
+        self.assertIn("wr.ok = false;", block)
+        self.assertIn("wr.scanTerminalFailure = true;", block)
+
+    def test_unsupported_probe_is_not_treated_as_decode_failure(self) -> None:
+        source = self.source
+        block = source.split("if (!audioInfoOk) {", 1)[1].split("// Metadata (ID3", 1)[0]
+        self.assertIn("wr.errorMessage = \"Audio format not supported: \"", block)
+        # Unsupported must NOT set wr.scanTerminalFailure or wr.ok = false
+        self.assertNotIn("wr.scanTerminalFailure = true;", block.split("return wr;", 1)[1])
+
     def test_unknown_file_size_is_not_treated_as_an_empty_file(self) -> None:
         source = self.source
         self.assertIn("const bool sizeKnown = fileInfo.sizeAvailable;", source)

@@ -17,8 +17,15 @@
 #ifndef AURO_TEST_WAV_DATABASE_AUDIO_PROBE
 namespace Platform::DatabaseAudioProbe {
 
-bool Probe(const std::filesystem::path&, Info& out)
+bool Probe(const std::filesystem::path&, Info& out);
+bool Probe(const std::filesystem::path& path, Info& out)
 {
+    const std::string name = path.filename().string();
+    if (name.find("corrupt") != std::string::npos || name.find("malformed") != std::string::npos) {
+        out = {};
+        out.status = Status::Failure;
+        return false;
+    }
     out = {};
     return false;
 }

@@ -221,6 +221,7 @@ bool TryWave(const std::filesystem::path& path, Info& out) {
 bool Probe(const std::filesystem::path& path, Info& out) {
     out = {};
     if (TryWave(path, out)) {
+        out.status = Status::Success;
         return true;
     }
 #if AURO_DATABASE_AUDIO_PROBE_WIN32_POLICY
@@ -229,6 +230,7 @@ bool Probe(const std::filesystem::path& path, Info& out) {
     if (Detail::CanDecodeExtension(utf8Path) && !isFlac) {
         std::string error;
         if (Detail::ProbeMediaFoundation(utf8Path, out, error)) {
+            out.status = Status::Success;
             DIAG_ACTION_FMT("Scan",
                 "MediaFoundationProbeOK: path=%s format=%s sr=%u ch=%u frames=%llu dur=%.4f",
                 utf8Path.c_str(),
@@ -244,15 +246,26 @@ bool Probe(const std::filesystem::path& path, Info& out) {
             utf8Path.c_str(),
             FormatName(utf8Path),
             error.c_str());
+        std::string lowerError = error;
+        std::transform(lowerError.begin(), lowerError.end(), lowerError.begin(), ::tolower);
+        if (lowerError.find("codec") != std::string::npos ||
+            lowerError.find("unsupported") != std::string::npos ||
+            lowerError.find("unavailable") != std::string::npos) {
+            out.status = Status::Unsupported;
+        } else {
+            out.status = Status::Failure;
+        }
         return false;
     }
 
     if (Detail::ProbeMiniaudio(path, out)) {
+        out.status = Status::Success;
         return true;
     }
     if (isFlac) {
         std::string error;
         if (Detail::ProbeMediaFoundation(utf8Path, out, error)) {
+            out.status = Status::Success;
             DIAG_ACTION_FMT("Scan",
                 "MediaFoundationProbeOK: path=%s format=%s sr=%u ch=%u frames=%llu dur=%.4f fallback=flac",
                 utf8Path.c_str(),
@@ -268,10 +281,40 @@ bool Probe(const std::filesystem::path& path, Info& out) {
             utf8Path.c_str(),
             FormatName(utf8Path),
             error.c_str());
+        std::string lowerError = error;
+        std::transform(lowerError.begin(), lowerError.end(), lowerError.begin(), ::tolower);
+        if (lowerError.find("codec") != std::string::npos ||
+            lowerError.find("unsupported") != std::string::npos ||
+            lowerError.find("unavailable") != std::string::npos) {
+            out.status = Status::Unsupported;
+        } else {
+            out.status = Status::Failure;
+        }
+        return false;
+    }
+    std::string ext = PathString(path.extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+    if (ext == ".wav" || ext == ".wave" || ext == ".mp3" ||
+        ext == ".ogg" || ext == ".wv" || ext == ".aiff" || ext == ".aif") {
+        out.status = Status::Failure;
+    } else {
+        out.status = Status::Unsupported;
     }
     return false;
 #else
-    return Detail::ProbeMiniaudio(path, out);
+    if (Detail::ProbeMiniaudio(path, out)) {
+        out.status = Status::Success;
+        return true;
+    }
+    std::string ext = PathString(path.extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+    if (ext == ".wav" || ext == ".wave" || ext == ".mp3" ||
+        ext == ".ogg" || ext == ".wv" || ext == ".aiff" || ext == ".aif" || ext == ".flac") {
+        out.status = Status::Failure;
+    } else {
+        out.status = Status::Unsupported;
+    }
+    return false;
 #endif
 }
 } // namespace Platform::DatabaseAudioProbe
