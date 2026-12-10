@@ -138,6 +138,7 @@ int main() {
 
     FileTypeVisibility wavOnly = lossless;
     wavOnly.showFlac = wavOnly.showAiff = wavOnly.showLosslessWavPack = false;
+    wavOnly.showWv = false;  // the WAV-only preset also turns WV off
     assert(isVisible(wavOnly, ".WAVE"));
     assert(!isVisible(wavOnly, ".WV", true));
     return 0;

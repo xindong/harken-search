@@ -759,8 +759,7 @@ static bool AppStateHasActiveDbFilterForCoverWall(const AppState& state) {
     if (HasActivePillFilterState(state.instrumentPillState)) return true;
     if (!(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
           state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-          state.showWv)) return true;
-          state.showClipPackage)) return true;
+          state.showWv && state.showClipPackage)) return true;
     return false;
 }
 
@@ -792,8 +791,7 @@ static bool ListTabHasActiveDbFilterForCoverWall(const ListTab& tab) {
     if (HasActivePillFilterState(tab.instrumentPillState)) return true;
     if (!(tab.showWAV && tab.showMP3 && tab.showFLAC && tab.showOGG &&
           tab.showAIFF && tab.showM4A && tab.showWMA && tab.showOther &&
-          tab.showWv)) return true;
-          tab.showClipPackage)) return true;
+          tab.showWv && tab.showClipPackage)) return true;
     return false;
 }
 
