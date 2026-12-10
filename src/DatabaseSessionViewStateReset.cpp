@@ -76,6 +76,7 @@ void ResetDatabaseSessionViewState(AppState& state) {
     state.pendingSearchRequestId = 0;
     state.pendingFacetRequestId = 0;
     state.asyncSearchInProgress = false;
+    state.ucsStartupSearchDeferred = false;
     state.lastSearchSubmitted.clear();
     state.lastAppliedSearchText.clear();
     state.filterQueryGeneration++;

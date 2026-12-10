@@ -3161,8 +3161,11 @@ static bool BeginFolderScan(
     state.scanThread = std::thread([&state, foldersToScan, recursive, updateExisting, removeMissing, workerThreads, precomputeWaveforms, buildSimilarityIndexAfterScan, waveformFolderScope, scanGeneration, scanCancelToken, scanDbPath, backfillDbPathSnapshot, backfillDbGenerationSnapshot]() {
       try {
         Database scanDb;
-        const bool scanDbOpen = !scanDbPath.empty() && scanDb.open(scanDbPath);
-        if (!scanDbOpen) {
+        const auto isOpenCancelled = [&] {
+            return state.isScanTaskCancelled(scanGeneration, scanCancelToken);
+        };
+        const bool scanDbOpen = scanDb.openForScan(scanDbPath, state.database, isOpenCancelled);
+        if (!scanDbOpen && !isOpenCancelled()) {
             const std::string err = scanDb.getLastError().empty()
                 ? std::string("open scan database failed")
                 : scanDb.getLastError();
@@ -3175,7 +3178,7 @@ static bool BeginFolderScan(
                 state.scanErrorCount = 1;
                 state.scanFatalFailure.store(true, std::memory_order_release);
             }
-        } else {
+        } else if (scanDbOpen) {
         scanDb.mergeLibraryRoots(foldersToScan);
          aura::GlobalBackfillWorkerPool().stop();
          scanDb.beginScanRollbackSession();
@@ -14688,6 +14691,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Initialize application state
     AppState state;
+    int64_t deferredUcsStartupGeneration = 0;
+    const auto startStartupBackfill = [&state] {
+        state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
+        aura::GlobalBackfillWorkerPool().start(
+            state.currentDbPathUtf8, state.backfillDbGeneration, &state.backfillQueue,
+            aura::RecommendedBackfillWorkerThreads());
+    };
     g_appState = &state;
     state.panelSimilarSounds.visible = false;
     if (startupBypassForDirectFilePlayback) {
@@ -14902,7 +14912,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 report(0, kStartupPhaseTotal, L(Splash_StageMountIntegrity));
                 bool opened = dataLayout.readOnly
                     ? state.database.openReadOnly(dbPathUtf8)
-                    : state.database.open(dbPathUtf8, true);
+                    : state.database.open(dbPathUtf8, true, s_isIngestMode
+                        ? Database::UcsIndexOpenPolicy::Synchronous
+                        : Database::UcsIndexOpenPolicy::DeferDirtyRepair);
                 std::string lastErr = opened ? "" : state.database.getLastError();
 
                 if (!opened) {
@@ -14935,10 +14947,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     }
                 }
 
-                state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
-                aura::GlobalBackfillWorkerPool().start(
-                    dbPathUtf8, state.backfillDbGeneration, &state.backfillQueue,
-                    aura::RecommendedBackfillWorkerThreads());
+                if (state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending) {
+                    deferredUcsStartupGeneration = state.backfillDbGeneration;
+                } else {
+                    startStartupBackfill();
+                }
 
 // 初始化内存预算管理器
                 if (!state.memoryBudget) {
@@ -14990,10 +15003,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     // T-296: 自动重扫 watched roots，捕获关闭期间发生的文件变化。
                     // 使用现有 watcher rescan worker 异步执行，不阻塞启动。
                     if (state.settings.autoReconcileOnStartup) {
-                        int n = state.database.enqueueStartupReconciliation();
-                        DIAG_SYSTEM_FMT("Startup",
-                                        "AutoReconcile: queued %d watched roots for rescan",
-                                        n);
+                        if (!deferredUcsStartupGeneration) {
+                            int n = state.database.enqueueStartupReconciliation();
+                            DIAG_SYSTEM_FMT("Startup",
+                                            "AutoReconcile: queued %d watched roots for rescan",
+                                            n);
+                        }
                     } else {
                         DIAG_SYSTEM("Startup",
                                     "AutoReconcile skipped: setting is opt-in and currently disabled");
@@ -16495,6 +16510,28 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         aura::diagnostics::FrameBudgetDiagnostics::endPresent();
         DevTools_EndFramePhase();
         aura::diagnostics::FrameBudgetDiagnostics::endFrame();
+        if (deferredUcsStartupGeneration) {
+            if (deferredUcsStartupGeneration != state.backfillDbGeneration || !state.database.isOpen()) {
+                deferredUcsStartupGeneration = 0;
+            } else if (!state.dbSwitchInProgress) {
+                const auto repair = state.database.ucsIndexStartupState();
+                if (repair == Database::UcsIndexStartupState::Pending) {
+                    if (framePresented && s_mainUiReady.load(std::memory_order_acquire) &&
+                        (!state.searchResults.empty() || !state.asyncSearchInProgress ||
+                         state.ucsStartupSearchDeferred)) {
+                        state.database.startDeferredUcsIndexRepair();
+                    }
+                } else {
+                    deferredUcsStartupGeneration = 0;
+                    if (repair == Database::UcsIndexStartupState::Ready) {
+                        startStartupBackfill();
+                        if (state.settings.autoReconcileOnStartup)
+                            state.database.enqueueStartupReconciliation();
+                    }
+                    if (state.ucsStartupSearchDeferred) RefreshSearchResults(state, true);
+                }
+            }
+        }
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
         const double dockTracePresentMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - dockTracePresentStart).count();
