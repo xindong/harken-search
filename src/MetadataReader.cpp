@@ -1071,7 +1071,7 @@ bool MetadataReader::readIXMLChunk(const std::string& filePath, std::string& xml
                 errorMessage = "iXML chunk too large";
                 return false;
             }
-            xmlData.assign(chunkSize, ' ');
+            xmlData.assign(chunkSize, char(0));
             if (chunkSize > 0 && file.Read(xmlData.data(), chunkSize) != chunkSize) {
                 xmlData.clear();
                 errorMessage = "Truncated iXML chunk";
