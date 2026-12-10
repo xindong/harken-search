@@ -119,7 +119,13 @@ void RequireCleanupDrainUnconditional(const std::string& windowsMain) {
 }
 
 void RequireWaveformStopWakesIdleWorkers(const std::string& asyncWorker) {
-    const std::string stop = SliceAfter(asyncWorker, "void WaveformWorker::stop()", 1000);
+    const auto stopStart = asyncWorker.find("void WaveformWorker::stop() {");
+    const auto stopEnd = asyncWorker.find("\n}", stopStart);
+    if (stopEnd == std::string::npos) {
+        std::cerr << "Missing WaveformWorker::stop definition\n";
+        std::exit(1);
+    }
+    const auto stop = std::string_view(asyncWorker).substr(stopStart, stopEnd - stopStart);
     const size_t lock = stop.find("std::lock_guard<std::mutex> lk(m_requestMutex);");
     const size_t publish = stop.find("m_running.store(false");
     const size_t unlock = stop.find("\n    }", lock);
@@ -129,6 +135,24 @@ void RequireWaveformStopWakesIdleWorkers(const std::string& asyncWorker) {
           notify < join && join != std::string::npos)) {
         std::cerr << "Waveform shutdown must publish stop under the request mutex "
                      "before notifying and joining the idle workers\n";
+        std::exit(1);
+    }
+}
+
+void RequireMacScanShutdownBeforeStateReset(const std::string& macHost) {
+    const auto shutdown = macHost.find("- (void)applicationWillTerminate:");
+    const auto stopTimer = macHost.find("[self.renderTimer invalidate];", shutdown);
+    const auto waitForSwitch = macHost.find("WaitForDatabaseSwitchThread();", stopTimer);
+    const auto cancelScan = macHost.find("_appState->requestCancelScanTask();", waitForSwitch);
+    const auto joinScan = macHost.find("_appState->scanThread.join();", cancelScan);
+    const auto joinRetired = macHost.find("_appState->joinRetiredScanThreads();", joinScan);
+    const auto stopBackfill = macHost.find("aura::GlobalBackfillWorkerPool().stop();", shutdown);
+    const auto destroy = macHost.find("_appState.reset();", shutdown);
+    if (!(shutdown < stopTimer && stopTimer < waitForSwitch && waitForSwitch < cancelScan &&
+          cancelScan < joinScan && joinScan < joinRetired && joinRetired < stopBackfill &&
+          stopBackfill < destroy && destroy != std::string::npos)) {
+        std::cerr << "macOS must cancel and join the active and retired scans before "
+                     "stopping backfill or releasing application state\n";
         std::exit(1);
     }
 }
@@ -189,6 +213,7 @@ int main() {
 
     RequireCleanupDrainUnconditional(windowsMain);
     RequireWaveformStopWakesIdleWorkers(ReadText(root / "src" / "AsyncWorker.cpp"));
+    RequireMacScanShutdownBeforeStateReset(ReadText(root / "src" / "platform" / "macos_app_host.mm"));
 
     std::cout << "Shutdown exit contract passed\n";
     return 0;

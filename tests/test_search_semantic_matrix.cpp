@@ -418,7 +418,10 @@ int main() {
         for (const char* term : {"城市", "交通", "回响", "冲击"}) {
             filter.keyword = term;
             const auto matches = db.searchFiles(filter, 10);
-            expect(matches.size() == 1 && matches.front().id == id,
+            const bool matchesComposer = filter.keyword == "回响";
+            expect(hasFile(matches, record.fileName) &&
+                       (matchesComposer ? matches.size() == 2 && hasFile(matches, "composer.flac")
+                                        : matches.size() == 1),
                    "Harken classification: updated term matches the saved record: " + filter.keyword);
         }
         for (const char* term : {"晨雾", "脚步"}) {

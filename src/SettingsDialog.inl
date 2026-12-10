@@ -245,9 +245,13 @@
 #endif
     const auto* viewport=ImGui::GetMainViewport();
     const float maxW=std::max(640.f,viewport->WorkSize.x-40.f), maxH=std::max(480.f,viewport->WorkSize.y-40.f);
-    const ImVec2 minimum(std::min(880.f,maxW),std::min(600.f,maxH));
     float savedW=state.settings.settingsDialogWidth, savedH=state.settings.settingsDialogHeight;
+#ifdef __APPLE__
+    const ImVec2 minimum(std::min(AppSettings::kMacSettingsDialogMinWidth,maxW),std::min(520.f,maxH));
+#else
+    const ImVec2 minimum(std::min(880.f,maxW),std::min(600.f,maxH));
     if (savedW<=860 && savedH<=560) {savedW=1120;savedH=800;}
+#endif
     ImGui::SetNextWindowSize(ImVec2(std::clamp(savedW,minimum.x,maxW),std::clamp(savedH,minimum.y,maxH)),ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
     ImGui::SetNextWindowSizeConstraints(minimum,ImVec2(maxW,maxH));

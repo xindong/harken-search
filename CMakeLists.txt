@@ -587,6 +587,7 @@ set(APP_SOURCES
     src/WaveformSpectralAnalysis.cpp
     src/NativeFloatReader.cpp
     src/FileBrowser.cpp
+    src/FolderAutoplayWait.cpp
     src/Database.cpp
     src/RecordRemovalWorkflow.cpp
     src/RecordRenameWorkflow.cpp
@@ -1285,12 +1286,17 @@ endif()
 if(WIN32)
     add_executable(HarkenSearchUpdateNoticeNativeQa WIN32 EXCLUDE_FROM_ALL
         tests/test_update_notice_presentation.cpp
+        src/Localization.cpp
+        src/HarkenSearchWidgets.cpp
+        src/HarkenSearchWidgetsFocus.cpp
         src/update/HarkenSearchUpdateNoticeUi.cpp
         src/update/HarkenSearchUpdateNoticeModel.cpp
         src/release_notes/ReleaseNotes.cpp
         src/update/HarkenSearchUpdateFailureExplanation.cpp
         src/Theme.cpp
         src/DiagnosticsLoggerStub.cpp
+        src/platform/animation_preferences_win32.cpp
+        src/platform/search_text_gb2312_win32.cpp
         src/platform/filesystem_std.cpp
         src/platform/system_win32.cpp
         src/platform/harken_user_data_layout.cpp
@@ -1308,8 +1314,12 @@ if(WIN32)
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${IMGUI_DIR} ${IMGUI_DIR}/backends)
     target_compile_definitions(HarkenSearchUpdateNoticeNativeQa PRIVATE
         ARIS_UPDATE_NOTICE_NATIVE_QA=1 AURA_BUILD_DIAGNOSTICS=0)
+    target_include_directories(HarkenSearchUpdateNoticeNativeQa PRIVATE thirdparty)
+    add_dependencies(HarkenSearchUpdateNoticeNativeQa ArisLocalizationGenerated)
     target_compile_options(HarkenSearchUpdateNoticeNativeQa PRIVATE /utf-8)
     target_link_libraries(HarkenSearchUpdateNoticeNativeQa PRIVATE opengl32 gdi32 user32)
+    add_test(NAME UpdateNoticeHistoryTextLayout
+        COMMAND HarkenSearchUpdateNoticeNativeQa --check-history-layout)
 endif()
 
 # GPL boundary (see AURO_ENABLE_AUBIO_BPM above): swap BPM impl for the no-op
@@ -1366,6 +1376,8 @@ list(APPEND APP_SOURCES src/DiagnosticFileLifecycle.cpp
     src/DiagnosticLogBundle.cpp src/platform/diagnostic_log_bundle_file.cpp)
 # External AI authorization document: the settings page reads and writes it.
 list(APPEND APP_SOURCES src/ExternalAiAuthorization.cpp src/ExternalAiAuthorizationStore.cpp src/ExternalAiClientLink.cpp src/ExternalAiPlaylistBridge.cpp src/ExternalAiPlaylistService.cpp src/ExternalAiBridgeServer.cpp)
+# Folder-click autoplay wait slot (view + path + generation), shared by browser/database/playlist.
+list(APPEND APP_SOURCES src/FolderAutoplayWait.cpp)
 if(NOT WIN32)
     list(APPEND APP_SOURCES src/platform/protected_config_file_posix.cpp)
 endif()
@@ -1877,6 +1889,17 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
     target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
     add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestPlatformMacOpenShortcutInput EXCLUDE_FROM_ALL
+        tests/test_platform_mac_open_shortcut_input.mm
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacOpenShortcutInput PRIVATE ${IMGUI_DIR})
+    target_compile_features(TestPlatformMacOpenShortcutInput PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacOpenShortcutInput PRIVATE IMGUI_USE_WCHAR32)
+    target_link_libraries(TestPlatformMacOpenShortcutInput PRIVATE "-framework Cocoa" "-framework GameController")
+    add_test(NAME TestPlatformMacOpenShortcutInput COMMAND TestPlatformMacOpenShortcutInput)
+    aura_set_test_labels(TestPlatformMacOpenShortcutInput core)
     add_executable(TestPlatformMacUiFonts EXCLUDE_FROM_ALL
         tests/test_platform_mac_ui_fonts.cpp
         src/platform/ui_fonts_macos.cpp

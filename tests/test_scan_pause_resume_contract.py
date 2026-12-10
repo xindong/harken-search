@@ -72,6 +72,28 @@ class ScanPauseResumeContract(unittest.TestCase):
         self.assertIn("原文件不动", LOCALIZED["ScanUi_RevokeReminder"]["zh"])
         self.assertIn("state.lastScannedPath", MAIN)
 
+    def test_only_paused_rescan_action_has_skip_imported_tooltip(self):
+        actions = MAIN.split("const bool showRescan =", 1)[1].split(
+            'ThemeInspector::RegisterLastItem("scan.result.rescan")', 1
+        )[0]
+        self.assertIn("const bool resume = scanView.phase == Phase::Paused;", actions)
+        self.assertIn("resume ? L(ScanUi_Rescan) : L(ScanUi_ChooseAgain)", actions)
+        self.assertRegex(
+            actions,
+            r'\}\s*if \(resume\) HarkenSearch::SetTooltip\("%s", L\(ScanUi_RescanSkipImportedHint\)\);\s*$',
+        )
+
+    def test_rescan_skip_imported_tooltip_matches_all_three_locales(self):
+        expected = {
+            "zh": "重跑上次扫描的文件夹；已在库中的会自动跳过。",
+            "en": "Re-scan the folders from last time; items already in the library are skipped automatically.",
+            "ja": "前回スキャンしたフォルダーを再実行します。ライブラリにある項目は自動でスキップされます。",
+        }
+        entry = LOCALIZED["ScanUi_RescanSkipImportedHint"]
+        for language, text in expected.items():
+            with self.subTest(language=language):
+                self.assertEqual(entry[language], text)
+
     def test_stop_choice_does_not_add_a_third_primary_scan_button(self):
         active_start = MAIN.index("const bool showBackgroundContinueButton")
         active_end = MAIN.index("if (BeginTransientScrollbarPopupModal(", active_start)

@@ -849,6 +849,25 @@ endif()
 add_test(NAME TestBrowserSearch COMMAND TestBrowserSearch)
 aura_set_test_labels(TestBrowserSearch core)
 
+# REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST: shared folder-click audition wait.
+add_executable(TestFolderAutoplay EXCLUDE_FROM_ALL
+    tests/test_folder_autoplay.cpp
+    src/FolderAutoplayWait.cpp
+)
+target_include_directories(TestFolderAutoplay PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+if(MSVC)
+    target_compile_options(TestFolderAutoplay PRIVATE /W3 /utf-8)
+    set_target_properties(TestFolderAutoplay PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestFolderAutoplay COMMAND TestFolderAutoplay)
+aura_set_test_labels(TestFolderAutoplay core)
+
 add_executable(TestFuzzySearchPrd EXCLUDE_FROM_ALL
     tests/test_fuzzy_search_prd.cpp
     tests/test_database_link_stubs.cpp
@@ -1216,6 +1235,46 @@ if(MSVC)
 endif()
 add_test(NAME TestWaveformSpectralOgg COMMAND TestWaveformSpectralOgg)
 aura_set_test_labels(TestWaveformSpectralOgg audio)
+
+# Evidence-only renderer: dumps the spectral color timeline for a WAV as light/dark PPM strips.
+# Not a test (no assertions); built on demand to show punch/transient coloring before and after.
+add_executable(RenderSpectralStrip EXCLUDE_FROM_ALL
+    tests/render_spectral_strip.cpp
+    src/WaveformSpectralAnalysis.cpp
+    src/DiagnosticsLogger.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    src/platform/media_foundation_audio_unsupported.cpp
+    tests/miniaudio_impl.cpp
+)
+target_include_directories(RenderSpectralStrip PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(RenderSpectralStrip PRIVATE cxx_std_17)
+if(WIN32)
+    target_sources(RenderSpectralStrip PRIVATE
+        src/platform/text_encoding_win32.cpp
+        src/platform/emergency_file_writer_win32.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/filesystem_win32.cpp
+        src/platform/thread_id_win32.cpp
+    )
+else()
+    target_sources(RenderSpectralStrip PRIVATE
+        src/platform/text_encoding_std.cpp
+        src/platform/emergency_file_writer_std.cpp
+        src/platform/filesystem_std.cpp
+        src/platform/thread_id_std.cpp
+    )
+endif()
+target_compile_definitions(RenderSpectralStrip PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+    target_compile_options(RenderSpectralStrip PRIVATE /W3 /utf-8)
+    set_target_properties(RenderSpectralStrip PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
 
 add_executable(TestImportPrecomputeWaveform EXCLUDE_FROM_ALL
     tests/test_import_precompute_waveform.cpp
@@ -6029,6 +6088,8 @@ set_tests_properties(TestDatabaseFeatures PROPERTIES
 aura_set_test_labels(TestDatabaseFeatures db)
 add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy-mp3-search-migration)
 aura_set_test_labels(TestLegacyMp3SearchMigration db)
+add_test(NAME TestWritableLegacyHarkenMeta COMMAND TestDatabaseFeatures --writable-legacy-harken-meta)
+aura_set_test_labels(TestWritableLegacyHarkenMeta db)
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
 add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)

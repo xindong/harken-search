@@ -49,6 +49,7 @@ static int totalChecks = 0;
 struct QuickScanDialogTestState {
     std::atomic<bool> isScanning{false};
     std::vector<std::string> pendingScanFolders;
+    bool pendingScanIsDirectDriveRootDrop = false;
     bool scanDialogAutoStart = false;
     bool showScanDialog = false;
 };
@@ -65,6 +66,7 @@ static void TestQuickScanDialogRejectsRetriggersWhileScanning() {
         QuickScanDialogTestState state;
         state.isScanning.store(true);
         state.pendingScanFolders = {activeFolder};
+        state.pendingScanIsDirectDriveRootDrop = true;
         state.scanDialogAutoStart = true;
         state.showScanDialog = false;
 
@@ -72,6 +74,8 @@ static void TestQuickScanDialogRejectsRetriggersWhileScanning() {
 
         CHECK(state.pendingScanFolders == std::vector<std::string>{activeFolder},
               "active scan keeps the existing folder request when the same resource retriggers");
+        CHECK(state.pendingScanIsDirectDriveRootDrop,
+              "active scan preserves the existing request's drive-root origin");
         CHECK(state.scanDialogAutoStart,
               "active scan does not change the existing request's start intent");
         CHECK(!state.showScanDialog,
@@ -128,9 +132,13 @@ int main() {
     CHECK(BrowserEntryMatchesQuery("kick_01.wav", "", SplitBrowserQuery("kick  01")), "double space between terms");
 
     const std::string mainCpp = readTextFile("src/main.cpp");
+    const std::string appStateHeader = readTextFile("src/AppState.h");
     const std::string browserPolicy = readTextFile("src/BrowserSystemFolderSearchPolicy.cpp");
     const std::string browserRuntime = readTextFile("src/BrowserSystemFolderSearchRuntime.cpp");
     CHECK(!mainCpp.empty(), "source contract can read main.cpp");
+    CHECK(appStateHeader.find("bool autoplayFolderOnClick = false;") != std::string::npos &&
+          appStateHeader.find("aura::folder_autoplay::WaitSlot folderAutoplayPending;") != std::string::npos,
+          "click-folder autoplay defaults to off and both views share one wait slot");
     CHECK(!browserPolicy.empty(), "source contract can read browser system folder search policy");
     CHECK(!browserRuntime.empty(), "source contract can read browser system folder search runtime");
     if (!mainCpp.empty() && !browserPolicy.empty() && !browserRuntime.empty()) {
@@ -245,7 +253,42 @@ int main() {
               "browser search tree keeps only hit chains; opened/clicked nodes populate Related Paths instead of inline real-subtree expansion");
         CHECK(mainCpp.find("fileNode.isFile = true") == std::string::npos &&
               mainCpp.find("BeginBrowserPathAudition(state, selectedFile, state.settings.autoplayOnSelect)") == std::string::npos,
-              "browser system folder tree clicks never audition paths; only the center file list auditions audio");
+              "browser system folder tree clicks never audition a selected path inline; the center file list owns inline audition");
+        CHECK(mainCpp.find("RequestBrowserFolderClickAutoplay(state);") != std::string::npos &&
+              mainCpp.find("static void MaybeAutoplayFirstBrowserAudio(AppState& state,") != std::string::npos,
+              "browser folder clicks defer first-audio audition to the shared folder-autoplay wait slot");
+        CHECK(mainCpp.find("state.folderAutoplayPending.Accept(aura::folder_autoplay::View::Browser,") != std::string::npos &&
+              mainCpp.find("const auto& filteredRows = *filteredRowsPtr;") != std::string::npos &&
+              mainCpp.find("state.browserPendingFolderAutoplay") == std::string::npos,
+              "browser folder-click audition waits on the sorted+filtered display list and a folder path+generation, not a bare bool");
+        CHECK(mainCpp.find("RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,") != std::string::npos &&
+              mainCpp.find("++state.folderAutoplayClickEpoch;") != std::string::npos &&
+              mainCpp.find("state.folderAutoplayPending.Accept(waitView, waitPath, state.folderAutoplayClickEpoch)") != std::string::npos,
+              "database folder-tree clicks arm the shared wait slot with the folder path and the click-scope epoch, not the search request id");
+        CHECK(mainCpp.find("waitView = aura::folder_autoplay::View::Database;") != std::string::npos &&
+              mainCpp.find("waitView = aura::folder_autoplay::View::Playlist;") != std::string::npos &&
+              mainCpp.find("PlayFirstAudioOfFilteredFolder(state);") != std::string::npos &&
+              mainCpp.find("FirstAudioRowPosition(") != std::string::npos,
+              "database and playlist folder-click auditions play only after the clicked folder's own filter results land, first audio row from searchResults");
+        {
+            const size_t facetFn = mainCpp.find("if (applyRelatedPathFacet && !relatedPathFacetToApply.empty())");
+            const std::string facetBody = facetFn != std::string::npos
+                ? mainCpp.substr(facetFn, 1400)
+                : std::string();
+            CHECK(facetFn != std::string::npos &&
+                  facetBody.find("RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,") != std::string::npos,
+                  "database related-path rows arm the same folder-click audition wait slot");
+        }
+        {
+            const size_t shortcutFn = mainCpp.find("void OpenFolderShortcut(AppState& state");
+            const std::string shortcutBody = shortcutFn != std::string::npos
+                ? mainCpp.substr(shortcutFn, 1600)
+                : std::string();
+            CHECK(shortcutFn != std::string::npos &&
+                  shortcutBody.find("RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,") != std::string::npos &&
+                  shortcutBody.find("RequestBrowserFolderClickAutoplay(state);") != std::string::npos,
+                  "folder shortcuts arm folder-click audition in both destination views");
+        }
         CHECK(mainCpp.find("aura::browser::BuildSystemFolderSearchTree(") != std::string::npos &&
               browserPolicy.find("BuildSystemFolderPathChain(hit.path)") != std::string::npos,
               "browser folder search renders folder hits as ancestor chains inside the system tree");
@@ -322,6 +365,12 @@ int main() {
               mainCpp.find("BeginBrowserFolderRow(node.displayName.c_str(), flags, rowMetrics)") != std::string::npos &&
               mainCpp.find("nodeOpen = TreeNodeFolderRow(labelBuf, flags, *modernRow, databaseRow);") != std::string::npos,
               "browser folder tree and search tree share the database tree row opener, row height and indent spacing");
+        CHECK(mainCpp.find("PaintBrowserFolderRow(rowMetrics, hasChildren, opened,") != std::string::npos &&
+              mainCpp.find("PaintBrowserFolderRow(rowMetrics, !node.children.empty(), opened,") != std::string::npos &&
+              mainCpp.find("MakeFolderTreeRowColors(selected, false, hovered, roseDatabaseStyle)") != std::string::npos &&
+              mainCpp.find("DrawFolderTreeRowModern(ImGui::GetWindowDrawList(), m,") != std::string::npos &&
+              mainCpp.find("DrawFolderTreeRowModern(treeDrawList, *modernRow,") != std::string::npos,
+              "normal browser rows, search hits and database rows share the folder row painter");
         CHECK(mainCpp.find("BeginTransientScrollbarChild(\"##SidebarContent\"") != std::string::npos &&
               mainCpp.find("ImGuiWindowFlags_NoScrollbar") != std::string::npos,
               "sidebar content does not keep an extra outer scrollbar over the folder Filter");
@@ -562,7 +611,7 @@ int main() {
               "browser sidebar does not add an extra horizontal three-dot seam between Related Paths and the system folder tree");
         CHECK(mainCpp.find("const bool hideLeftSplitterInBrowser = false;") != std::string::npos,
               "browser layout keeps the global left splitter visible so the audio list has the expected left drag handle");
-        CHECK(mainCpp.find("(leftDockSlotRequired && !hideLeftSplitterInBrowser) ? splitterWidth : 0.0f") != std::string::npos &&
+        CHECK(mainCpp.find("(leftDockSlotRequired && !hideLeftSplitterInBrowser) ? kWorkspaceColumnSplitterHitWidth : 0.0f") != std::string::npos &&
               mainCpp.find("VerticalSplitter(\"##LeftSplitter\"") != std::string::npos,
               "browser mode renders the left dock splitter between folder navigator and audio list");
         CHECK(mainCpp.find("g_browserSystemFolderSearchBuffer") != std::string::npos,
@@ -599,7 +648,8 @@ int main() {
               mainCpp.find("g_browserSystemFolderSearchFocusRoot.clear();") != std::string::npos,
               "browser refresh clears search text and clicked-path search scope like DB refresh clears folder search");
         CHECK(mainCpp.find("if (g_browserSystemFolderTreeCollapseAll)") != std::string::npos &&
-              mainCpp.find("tw->DC.StateStorage->Clear();") != std::string::npos,
+              mainCpp.find("ImGui::SetStateStorage(&expansionStorage);") != std::string::npos &&
+              mainCpp.find("if (collapseAll) {\n        expansionStorage.Clear();") != std::string::npos,
               "browser refresh clears ImGui tree storage so expanded nodes collapse like the database tree");
         CHECK(mainCpp.find("if (g_browserSystemFolderTreeCollapseAll) {") != std::string::npos &&
               mainCpp.find("ImGui::SetNextItemOpen(false);") != std::string::npos &&
@@ -681,7 +731,7 @@ int main() {
                   "browser view wires Up/Down into the shared audio-list selection helper");
         }
         {
-            const size_t browserMenu = mainCpp.find("if (ImGui::BeginPopupContextItem(\"##BrowserRowCtx\"))");
+            const size_t browserMenu = mainCpp.find("if (browserMenuShell.beginContextItem(\"##BrowserRowCtx\", !entry.isDirectory))");
             const size_t browserMenuEnd = mainCpp.find("ImGui::EndPopup();", browserMenu);
             const std::string browserMenuBody =
                 (browserMenu != std::string::npos && browserMenuEnd != std::string::npos)
@@ -763,7 +813,6 @@ int main() {
               "Database exposes an exact-folder query for Browser metadata preload");
     }
 
-    const std::string appStateHeader = readTextFile("src/AppState.h");
     CHECK(!appStateHeader.empty(), "source contract can read AppState.h");
     if (!appStateHeader.empty()) {
         CHECK(appStateHeader.find("std::unordered_map<std::string, AudioRecord> browserMetaCache") != std::string::npos &&

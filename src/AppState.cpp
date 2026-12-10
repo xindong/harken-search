@@ -634,6 +634,9 @@ void AppState::syncFromTab() {
     hasMoreResults = tab.hasMoreResults;
     memcpy(searchBuffer, tab.searchBuffer, sizeof(searchBuffer));
     lastAppliedSearchText = tab.lastAppliedSearchText;
+    filterQueryState = tab.filterQueryState;
+    filterQueryError = tab.filterQueryError;
+    filterQuerySyntaxError = tab.filterQuerySyntaxError;
 }
 
 void AppState::syncToTab() {
@@ -702,6 +705,15 @@ void AppState::syncToTab() {
     tab.hasMoreResults = hasMoreResults;
     memcpy(tab.searchBuffer, searchBuffer, sizeof(searchBuffer));
     tab.lastAppliedSearchText = lastAppliedSearchText;
+    // Active requests belong to the live view. Restore only settled feedback
+    // when a cached tab is activated.
+    tab.filterQueryState = filterQueryState == FilterQueryState::Running ||
+                           filterQueryState == FilterQueryState::Debouncing
+        ? FilterQueryState::Idle : filterQueryState;
+    tab.filterQuerySyntaxError = tab.filterQueryState == FilterQueryState::Error &&
+                                 filterQuerySyntaxError;
+    tab.filterQueryError = tab.filterQueryState == FilterQueryState::Error
+        ? filterQueryError : std::string();
 }
 
 void AppState::parkLiveResultsInCurrentTab() {

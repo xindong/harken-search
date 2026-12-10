@@ -94,6 +94,16 @@ const ReleaseNotesEntry* FindHarkenSearchReleaseNotes(
     return nullptr;
 }
 
+std::string_view HarkenSearchReleaseHistoryHeadline(const ReleaseNotesUiState& notes,
+    const ReleaseNotesEntry& release, bool useEnglish) {
+    if (!useEnglish) return release.headline;
+    if (!release.headlineEn.empty()) return release.headlineEn;
+    const auto* bundled = FindHarkenSearchReleaseNotes(notes.releases, release.version);
+    if (bundled && bundled->headline == release.headline)
+        return HarkenSearchReleaseNoteText(bundled->headline, bundled->headlineEn, true);
+    return release.headline;
+}
+
 void SyncHarkenSearchCandidateReleaseNotes(ReleaseNotesUiState& notes,
     std::string_view version, std::string_view json, bool readFailed) {
     if (notes.candidateNotesVersion == version && notes.candidateNotesSource == json &&
