@@ -1,5 +1,7 @@
 #include "AppState.h"
 #include "WindowsMain.h"
+#include "imgui_internal.h"
+#include "../thirdparty/lucide/IconsLucide.h"
 
 #include <cstdio>
 
@@ -14,6 +16,18 @@ bool Check(bool passed, const char* label) {
 
 bool HasGlyph(ImFont* font, ImWchar codepoint) {
     return font && font->GetFontBaked(font->LegacySize)->FindGlyphNoFallback(codepoint);
+}
+
+bool HasCaptionGlyphs(ImFont* font) {
+    const char* const icons[] = {ICON_LC_MINUS, ICON_LC_STOP, ICON_LC_COPY, ICON_LC_X};
+    for (const char* icon : icons) {
+        unsigned int codepoint = 0;
+        ImTextCharFromUtf8(&codepoint, icon, nullptr);
+        if (!HasGlyph(font, static_cast<ImWchar>(codepoint))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 }
@@ -37,6 +51,7 @@ int main() {
     auto* list = GetUIListFont();
     bool passed = Check(chrome && chrome == io.FontDefault &&
                         chrome->LegacySize == kChromeFontPx, "chrome is the default face");
+    passed &= Check(HasCaptionGlyphs(chrome), "chrome has all four standalone window caption glyphs");
     passed &= Check(reading && list && reading != chrome && list != reading &&
                     reading->LegacySize == 24.0f && list->LegacySize == 19.0f,
                     "reading and list keep independent sizes");
@@ -94,6 +109,7 @@ int main() {
                     GetUIListFont() && GetUIListFont()->LegacySize == kDefaultListFontPx,
                     "atlas rebuild restores default size and role bindings");
     ImGui::NewFrame();
+    passed &= Check(HasCaptionGlyphs(GetUIFontRegular()), "atlas rebuild preserves window caption glyphs");
     passed &= Check(HasGlyph(GetUIFontRegular(), 0x98CE) && HasGlyph(GetMenuUIFont(), 0x3042) &&
                     HasGlyph(GetUIListFont(), filenameGlyph) && HasGlyph(GetUIListEmphasis(), supplementaryVerb) &&
                     HasGlyph(GetUIListFont(), 'A') && HasGlyph(GetUIListFont(), '9'),
