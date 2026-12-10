@@ -1240,6 +1240,76 @@ void CloseStandaloneWindow(StandaloneWindowState* state) {
     state->requestMove = false;
 }
 
+float StandaloneCaptionHeight() {
+    return aura::ui::metrics::kHeightLg;
+}
+
+StandaloneWindowAction DrawStandaloneCaptionStrip(const char* title, bool maximized,
+                                                   bool* titleDragging) {
+    using namespace aura::ui::metrics;
+    const ThemeColorScheme& th = ThemeColors::current();
+    const ImVec2 windowPos = ImGui::GetWindowPos();
+    const ImVec2 windowSize = ImGui::GetWindowSize();
+    const float titleHeight = kHeightLg;
+    const float captionExtent = titleHeight;
+    const float actionStripWidth = captionExtent * 3.0f;
+    float dragWidth = windowSize.x - actionStripWidth;
+    if (dragWidth < kGap24) dragWidth = kGap24;
+
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    drawList->AddRectFilled(
+        windowPos,
+        ImVec2(windowPos.x + windowSize.x, windowPos.y + titleHeight),
+        ImGui::ColorConvertFloat4ToU32(th.menuBarBG));
+    drawList->AddLine(
+        ImVec2(windowPos.x, windowPos.y + titleHeight),
+        ImVec2(windowPos.x + windowSize.x, windowPos.y + titleHeight),
+        ImGui::ColorConvertFloat4ToU32(th.chromeBorder));
+
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::SetCursorScreenPos(windowPos);
+    ImGui::InvisibleButton("##TitleDrag", ImVec2(dragWidth, titleHeight));
+    if (titleDragging) {
+        *titleDragging = ImGui::IsItemActive() &&
+            ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+    }
+    ImGui::PopItemFlag();
+
+    if (title && title[0] != '\0') {
+        const ImVec4 clipRect(
+            windowPos.x + kGap16,
+            windowPos.y,
+            windowPos.x + dragWidth - kGap8,
+            windowPos.y + titleHeight);
+        drawList->AddText(
+            ImGui::GetFont(), ImGui::GetFontSize(),
+            TextInk::LabelOrigin(
+                ImRect(ImVec2(windowPos.x + kGap16, windowPos.y),
+                       ImVec2(windowPos.x + dragWidth - kGap8, windowPos.y + titleHeight)),
+                title, ImVec2(0.0f, 0.5f)),
+            ImGui::ColorConvertFloat4ToU32(th.menuText),
+            title, nullptr, 0.0f, &clipRect);
+    }
+
+    StandaloneWindowAction action = StandaloneWindowAction::None;
+    ImVec2 captionPos(windowPos.x + windowSize.x - actionStripWidth, windowPos.y);
+    if (DrawStandaloneCaptionButton("##Minimize", StandaloneWindowAction::Minimize,
+                                    captionPos, captionExtent, th, maximized)) {
+        action = StandaloneWindowAction::Minimize;
+    }
+    captionPos.x += captionExtent;
+    if (DrawStandaloneCaptionButton("##ToggleMaximize", StandaloneWindowAction::ToggleMaximize,
+                                    captionPos, captionExtent, th, maximized)) {
+        action = StandaloneWindowAction::ToggleMaximize;
+    }
+    captionPos.x += captionExtent;
+    if (DrawStandaloneCaptionButton("##Close", StandaloneWindowAction::Close,
+                                    captionPos, captionExtent, th, maximized)) {
+        action = StandaloneWindowAction::Close;
+    }
+    return action;
+}
+
 bool BeginStandaloneWindow(const char* title, const char* stableId,
                            StandaloneWindowState* state,
                            const StandaloneWindowOptions& options) {
@@ -1328,62 +1398,10 @@ bool BeginStandaloneWindow(const char* title, const char* stableId,
 
     const ImVec2 windowPos = ImGui::GetWindowPos();
     const ImVec2 windowSize = ImGui::GetWindowSize();
-    const float titleHeight = kHeightLg;
-    const float captionExtent = titleHeight;
-    const float actionStripWidth = captionExtent * 3.0f;
-    float dragWidth = windowSize.x - actionStripWidth;
-    if (dragWidth < kGap24) dragWidth = kGap24;
-
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-    drawList->AddRectFilled(
-        windowPos,
-        ImVec2(windowPos.x + windowSize.x, windowPos.y + titleHeight),
-        ImGui::ColorConvertFloat4ToU32(th.menuBarBG));
-    drawList->AddLine(
-        ImVec2(windowPos.x, windowPos.y + titleHeight),
-        ImVec2(windowPos.x + windowSize.x, windowPos.y + titleHeight),
-        ImGui::ColorConvertFloat4ToU32(th.chromeBorder));
-
     ImGui::PushID(normalizedId.c_str());
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    ImGui::SetCursorScreenPos(windowPos);
-    ImGui::InvisibleButton("##TitleDrag", ImVec2(dragWidth, titleHeight));
-    const bool draggingTitle = ImGui::IsItemActive() &&
-        ImGui::IsMouseDragging(ImGuiMouseButton_Left);
-    ImGui::PopItemFlag();
-
-    if (title && title[0] != '\0') {
-        const ImVec4 clipRect(
-            windowPos.x + kGap16,
-            windowPos.y,
-            windowPos.x + dragWidth - kGap8,
-            windowPos.y + titleHeight);
-        drawList->AddText(
-            ImGui::GetFont(), ImGui::GetFontSize(),
-            TextInk::LabelOrigin(
-                ImRect(ImVec2(windowPos.x + kGap16, windowPos.y),
-                       ImVec2(windowPos.x + dragWidth - kGap8, windowPos.y + titleHeight)),
-                title, ImVec2(0.0f, 0.5f)),
-            ImGui::ColorConvertFloat4ToU32(th.menuText),
-            title, nullptr, 0.0f, &clipRect);
-    }
-
-    StandaloneWindowAction action = StandaloneWindowAction::None;
-    ImVec2 captionPos(windowPos.x + windowSize.x - actionStripWidth, windowPos.y);
-    if (DrawStandaloneCaptionButton("##Minimize", StandaloneWindowAction::Minimize,
-                                    captionPos, captionExtent, th, state->maximized)) {
-        action = StandaloneWindowAction::Minimize;
-    }
-    captionPos.x += captionExtent;
-    if (DrawStandaloneCaptionButton("##ToggleMaximize", StandaloneWindowAction::ToggleMaximize,
-                                    captionPos, captionExtent, th, state->maximized)) {
-        action = StandaloneWindowAction::ToggleMaximize;
-    }
-    captionPos.x += captionExtent;
-    if (DrawStandaloneCaptionButton("##Close", StandaloneWindowAction::Close,
-                                    captionPos, captionExtent, th, state->maximized)) {
-        action = StandaloneWindowAction::Close;
-    }
+    bool draggingTitle = false;
+    StandaloneWindowAction action = DrawStandaloneCaptionStrip(
+        title, state->maximized, &draggingTitle);
     ImGui::PopID();
 
     if (draggingTitle && !state->maximized) {
@@ -1417,7 +1435,7 @@ bool BeginStandaloneWindow(const char* title, const char* stableId,
     }
 
     ImGui::SetCursorScreenPos(
-        ImVec2(windowPos.x + kGap16, windowPos.y + titleHeight + kGap16));
+        ImVec2(windowPos.x + kGap16, windowPos.y + kHeightLg + kGap16));
     return true;
 }
 
