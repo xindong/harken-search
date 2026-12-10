@@ -12,6 +12,7 @@
 #include "imgui.h"
 #include "HarkenSearchMetrics.h"
 #include "HarkenSearchWidgets.h"
+#include "ui/TextInk.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -293,10 +294,8 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
         dl->AddRect(leadHideP0, leadHideP1,
             ImGui::GetColorU32(uiWithAlpha(tcs.resultsOutline, leadHideHovered ? 0.44f : 0.20f)), 5.0f);
         const char* leadHideLabel = L(PLQ_LeadHide);
-        const ImVec2 leadHideText = ImGui::CalcTextSize(leadHideLabel);
         dl->AddText(
-            ImVec2(leadHideP0.x + (hideItemW - leadHideText.x) * 0.5f,
-                   leadHideP0.y + (itemH - leadHideText.y) * 0.5f),
+            aura::ui::TextInk::CenteredLabelPos(leadHideP0, leadHideP1, leadHideLabel),
             ImGui::GetColorU32(uiWithAlpha(tcs.resultsText, leadHideHovered ? 0.96f : 0.74f)),
             leadHideLabel);
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
@@ -459,7 +458,9 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
                 : (chip.kind == HarkenSearch::ChipKind::IndependentChild)
                     ? (p0.x + 38.0f)  // shift right: side-marker + small indent
                     : (p0.x + 34.0f); // standard
-            const ImVec2 namePos(nameTextX, p0.y + (itemH - ImGui::GetTextLineHeight()) * 0.5f);
+            const ImVec2 namePos = aura::ui::TextInk::LabelOrigin(
+                ImRect(ImVec2(nameTextX, p0.y), ImVec2(nameBadgeClipX, p1.y)),
+                safePlName.c_str(), ImVec2(0.0f, 0.5f));
             const ImVec2 nameClipMin(namePos.x, p0.y);
             const ImVec2 nameClipMax(nameBadgeClipX, p1.y);
             dl->PushClipRect(nameClipMin, nameClipMax, true);
@@ -689,7 +690,7 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
                         if (k > 0) ImGui::SameLine(0.0f, 4.0f);
                         ImGui::PushID(static_cast<int>(kids[k]->id));
                         const bool subChipPressed =
-                            ImGui::Button(kids[k]->name.c_str(), ImVec2(playlistItemW, itemH));
+                            aura::ui::TextInk::Button(kids[k]->name.c_str(), ImVec2(playlistItemW, itemH));
                         const bool subChipLeftClicked =
                             ImGui::IsItemClicked(ImGuiMouseButton_Left);
                         const bool subChipHovered = ImGui::IsItemHovered();
@@ -1247,7 +1248,9 @@ void RenderPlaylistQuickBarRestoreStrip(AppState& state, float height) {
             b0, ImVec2(b0.x + buttonW, b0.y + buttonH),
             ImGui::GetColorU32(uiWithAlpha(tcs.resultsSelection, hovered ? 0.42f : 0.26f)), 5.0f);
         dl->AddText(
-            ImVec2(b0.x + 14.0f, b0.y + (buttonH - textSize.y) * 0.5f),
+            aura::ui::TextInk::LabelOrigin(
+                ImRect(ImVec2(b0.x + 14.0f, b0.y), ImVec2(b0.x + buttonW, b0.y + buttonH)),
+                showLabel, ImVec2(0.0f, 0.5f)),
             ImGui::GetColorU32(uiWithAlpha(tcs.resultsText, hovered ? 0.98f : 0.88f)),
             showLabel);
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {

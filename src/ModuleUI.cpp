@@ -10,6 +10,7 @@
 #include "Database.h"
 #include "imgui.h"
 #include "HarkenSearchMetrics.h"
+#include "ui/TextInk.h"
 #include "HarkenSearchWidgets.h"
 
 #include "UCSCategory.h"
@@ -597,7 +598,7 @@ void RenderTagBrowserContent(AppState& state) {
 
             // 清除本维度
             if (facet.hasFilter()) {
-                if (ImGui::SmallButton(L(ModuleUI_Clear))) {
+                if (aura::ui::TextInk::SmallButton(L(ModuleUI_Clear))) {
                     facet.clear();
                 }
             }
@@ -910,7 +911,7 @@ static void RenderNamingDialog(AppState& state) {
             if (col > 0) ImGui::SameLine(0, 10);
             char btnLabel[128];
             snprintf(btnLabel, sizeof(btnLabel), "<%s>", f.c_str());
-            if (ImGui::SmallButton(btnLabel)) {
+            if (aura::ui::TextInk::SmallButton(btnLabel)) {
                 // 插入到模板末尾
                 std::string cur = state.namingPatternBuffer;
                 cur += "<" + f + ">";
@@ -1425,11 +1426,11 @@ void RenderWorkflowDialogContent(AppState& state) {
 
         // 上/下/删除按钮
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 80);
-        if (ImGui::SmallButton(u8"↑") && i > 0) moveUpIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"↑") && i > 0) moveUpIdx = i;
         ImGui::SameLine();
-        if (ImGui::SmallButton(u8"↓") && i < (int)s_currentWorkflow.nodes.size() - 1) moveDownIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"↓") && i < (int)s_currentWorkflow.nodes.size() - 1) moveDownIdx = i;
         ImGui::SameLine();
-        if (ImGui::SmallButton(u8"×")) deleteIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"×")) deleteIdx = i;
 
         if (nodeOpen) {
             // 根据节点类型显示不同参数 (使用临时 buffer 避免 std::string 直接操作)
