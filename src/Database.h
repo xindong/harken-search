@@ -1049,6 +1049,7 @@ public:
     int64_t countFilesEligibleForPersistentDetailCache();
     
     int64_t getFolderFileCount(const std::string& folderPath);
+    int64_t countFolderPathRange(const std::string& folderPath);
     int64_t getFolderFileCountById(int64_t folderId); // 使用DirectoryID查询，速度更快
 
     // Folder hierarchy
