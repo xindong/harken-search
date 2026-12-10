@@ -36701,9 +36701,18 @@ void RenderUI(AppState& state) {
                 }
             }
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+            // Export feedback belongs to one look at one failure list. Shared by the
+            // button that opens the popup and the popup itself, so it lives here.
+            static bool s_scanDiagnosticsExportOk = false;
+            static std::string s_scanDiagnosticsExportDetail;
             if (showFailures) {
                 const ImVec2 failuresSize = aura::ui::FittedActionButtonSize(L(ScanUi_ViewFailures), ImVec2(0.0f, 32.0f));
-                if (aura::ui::ActionButton(L(ScanUi_ViewFailures), failuresSize, aura::ui::ButtonVariant::Quiet)) ImGui::OpenPopup("##ScanFailureDetails");
+                if (aura::ui::ActionButton(L(ScanUi_ViewFailures), failuresSize, aura::ui::ButtonVariant::Quiet)) {
+                    // Opening the list starts a fresh look: never inherit the previous
+                    // scan's "exported to ..." line and never keep it after Escape.
+                    s_scanDiagnosticsExportDetail.clear();
+                    ImGui::OpenPopup("##ScanFailureDetails");
+                }
                 ThemeInspector::RegisterLastItem("scan.result.failures");
             }
             const bool showRescan = !scanIsCleanup && (scanView.phase == Phase::Paused || scanView.phase == Phase::Empty ||
@@ -36809,8 +36818,6 @@ void RenderUI(AppState& state) {
                 // One JSON a person can hand straight to an AI: the recorded rows are
                 // grouped and capped, so the bundle also carries the machine facts
                 // (version, OS, ANSI code page) that decide whether a path can be opened.
-                static bool s_scanDiagnosticsExportOk = false;
-                static std::string s_scanDiagnosticsExportDetail;
                 {
                     const ImVec2 diagLabelSize = aura::ui::FittedActionButtonSize(L(ScanUi_ExportDiagnostics), ImVec2(0.0f, 32.0f));
                     if (aura::ui::ActionButton(L(ScanUi_ExportDiagnostics), ImVec2(diagLabelSize.x, 32.f), aura::ui::ButtonVariant::Quiet)) {

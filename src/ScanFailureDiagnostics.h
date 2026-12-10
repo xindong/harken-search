@@ -113,6 +113,10 @@ inline std::string BuildScanFailureDiagnosticsJson(const ScanFailureDiagnosticsC
     json += "  },\n";
 
     int listed = 0;
+    // A diagnostic entry can represent zero files (a write failure recorded beside
+    // the file errors), so the separator cannot ride on the accumulated count: the
+    // first written object must never be preceded by a comma.
+    bool wroteEntry = false;
     json += "  \"failures\": [\n";
     for (size_t i = 0; i < context.messages.size(); ++i) {
         const std::string& message = context.messages[i];
@@ -127,7 +131,8 @@ inline std::string BuildScanFailureDiagnosticsJson(const ScanFailureDiagnosticsC
             folder = path.substr(0, path.size() - file.size());
             while (!folder.empty() && (folder.back() == '\\' || folder.back() == '/')) folder.pop_back();
         }
-        if (listed > 0) json += ",\n";
+        if (wroteEntry) json += ",\n";
+        wroteEntry = true;
         json += "    {\n";
         json += "      \"category\": \"" + std::string(ScanFailureCategoryKey(category)) + "\",\n";
         json += "      \"categoryLabel\": \"" +
@@ -141,7 +146,7 @@ inline std::string BuildScanFailureDiagnosticsJson(const ScanFailureDiagnosticsC
         json += "    }";
         listed += std::max(0, represented);
     }
-    if (listed > 0) json += "\n";
+    if (wroteEntry) json += "\n";
     json += "  ],\n";
     json += "  \"listedFailures\": " + std::to_string(listed) + ",\n";
     json += "  \"omittedFailures\": " + std::to_string(std::max(0, context.failed - listed)) + "\n";

@@ -100,6 +100,24 @@ int main() {
     }
 
     {
+        // A diagnostic entry carries zero files (a write failure recorded beside the
+        // file errors). Separators must follow "an object was written", not the
+        // accumulated file count, or the first real entry loses its comma.
+        ScanFailureDiagnosticsContext context;
+        context.failed = 2;
+        context.messages = {
+            "Database write failed during scan: forced failure",
+            "Cannot read file entry: D:/a.wav (no mapping)",
+        };
+        context.counts = {0, 2};
+        const std::string json = BuildScanFailureDiagnosticsJson(context, {});
+        ExpectContains(json, "},\n    {\n", "a zero-file entry still separates the next object");
+        Expect(json.find("}\n    {\n") == std::string::npos, "objects are never adjacent without a comma");
+        ExpectContains(json, "\"representedFiles\": 0", "the diagnostic entry keeps its zero count");
+        ExpectContains(json, "\"listedFailures\": 2", "zero-file entries do not inflate the listed total");
+    }
+
+    {
         // Quotes, backslashes and control characters must not break the JSON.
         ScanFailureDiagnosticsContext context;
         context.failed = 1;
