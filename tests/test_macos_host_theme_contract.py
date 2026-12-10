@@ -91,7 +91,7 @@ class MacosHostFinderDragContract(unittest.TestCase):
             with self.subTest(method=method):
                 self.assertRegex(text, method + r":[^\n]*\n\s+self\.finderDropHover = NO;")
 
-    def test_rejected_drops_show_the_reason_without_importing(self):
+    def test_finder_drop_routes_supported_items_and_explains_rejections(self):
         text = MACOS_HOST.read_text(encoding="utf-8")
         release = text.split("- (BOOL)performDragOperation:", 1)[1].split("\n}", 1)[0]
         self.assertIn("NSPasteboardURLReadingFileURLsOnlyKey", release)
@@ -99,8 +99,21 @@ class MacosHostFinderDragContract(unittest.TestCase):
         self.assertLess(release.index("ScanUi_FinderDropBusy"), release.index("NSURLIsDirectoryKey"))
         self.assertLess(release.index("FileBrowser::isAudioFile"), release.index("ScanUi_FinderDropUnsupported"))
         self.assertIn("beginSheetModalForWindow:self", text)
-        self.assertNotIn("return YES;", release)
-        self.assertNotIn("database.", release)
+        self.assertLess(release.index("ScanUi_FinderDropUnsupported"), release.index("ShowFinderDropScanConfirmation"))
+        self.assertIn("state.scanDialogAutoStart = false;", text)
+        self.assertIn("state.showScanDialog = true;", text)
+        self.assertIn("Database::readAudioRecordMetadataSnapshot", text)
+        self.assertIn("database.addFile(record)", text)
+        self.assertIn("state.showScanDropNotice = true;", text)
+        self.assertIn("return YES;", release)
+
+    def test_large_mixed_drop_queues_files_before_opening_scan_confirmation(self):
+        text = MACOS_HOST.read_text(encoding="utf-8")
+        release = text.split("- (BOOL)performDragOperation:", 1)[1].split("\n}", 1)[0]
+        self.assertRegex(release, r"if \(!folders\.empty\(\) && audioFiles\.size\(\) > kDirectFileDropLimit\)")
+        self.assertLess(release.index("std::launch::async"), release.index("ShowFinderDropScanConfirmation"))
+        frame = text.split("- (void)renderFrame {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("PumpFinderDropImport(state);", frame)
 
 
 if __name__ == "__main__":
