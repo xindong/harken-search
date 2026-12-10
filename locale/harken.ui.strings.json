@@ -1252,13 +1252,7 @@
       "en": "The DAW accepted the request but did not confirm delivery. Check the DAW before retrying.",
       "ja": "DAW は要求を受け付けましたが、音声の受信を確認できませんでした。再試行する前に DAW を確認してください。"
     },
-    {
-      "id": "DAW_Browse",
-      "type": "ui",
-      "zh": "浏览...",
-      "en": "Browse...",
-      "ja": "参照..."
-    },
+    
     {
       "id": "Set_ShowMs",
       "type": "ui",
@@ -2217,6 +2211,13 @@
       "zh": "仅无损",
       "en": "Lossless Only",
       "ja": "可逆のみ"
+    },
+    {
+      "id": "Filter_ClipPackages",
+      "type": "ui",
+      "zh": "剪辑包",
+      "en": "Clip packages",
+      "ja": "クリップパッケージ"
     },
     {
       "id": "Filter_OtherType",
@@ -3554,27 +3555,169 @@
       "en": "Batch Relink Missing Files",
       "ja": "欠損ファイルを一括再リンク"
     },
-    {
-      "id": "Relink_AutoMatch",
+      {
+        "id": "Relink_SelectNewFolder",
+        "type": "ui",
+        "zh": "选择新目录",
+        "en": "Choose New Folder",
+        "ja": "新しいフォルダーを選択"
+      },
+      {
+        "id": "Relink_ScanMissing",
+        "type": "ui",
+        "zh": "扫描缺失",
+        "en": "Scan Missing Files",
+        "ja": "欠損ファイルを確認"
+      },
+      {
+        "id": "Relink_OpenLibraryFirst",
+        "type": "ui",
+        "zh": "请先打开素材库",
+        "en": "Open a library first",
+        "ja": "先にライブラリを開いてください"
+      },
+      {
+        "id": "Relink_InspectingFmt",
+        "type": "ui",
+        "zh": "正在检查当前库 · %llu 条",
+        "en": "Checking current library · %llu records",
+        "ja": "現在のライブラリを確認中 · %llu 件"
+      },
+      {
+        "id": "Relink_InspectionResultFmt",
+        "type": "ui",
+        "zh": "缺失 %d 条 · 已检查 %llu 条",
+        "en": "%d missing · %llu checked",
+        "ja": "%d 件欠損 · %llu 件確認済み"
+      },
+      {
+        "id": "Relink_UnverifiedFmt",
+        "type": "ui",
+        "zh": "%llu 条路径无法检查",
+        "en": "%llu paths could not be checked",
+        "ja": "%llu 件のパスを確認できませんでした"
+      },
+      {
+        "id": "Relink_NewFolder",
+        "type": "ui",
+        "zh": "新目录",
+        "en": "New folder",
+        "ja": "新しいフォルダー"
+      },
+      {
+        "id": "Relink_OnlyPending",
+        "type": "ui",
+        "zh": "只看待选择",
+        "en": "Only Needs Review",
+        "ja": "要確認のみ"
+      },
+      {
+        "id": "Relink_ShowAll",
+        "type": "ui",
+        "zh": "查看全部",
+        "en": "Show All",
+        "ja": "すべて表示"
+      },
+      {
+        "id": "Relink_PendingFmt",
+        "type": "ui",
+        "zh": "%d 条待选择",
+        "en": "%d to review",
+        "ja": "%d 件要確認"
+      },
+      {
+        "id": "Relink_KeepFmt",
+        "type": "ui",
+        "zh": "保留 %d 条原路径",
+        "en": "Keep %d original paths",
+        "ja": "%d 件は元のパスを保持"
+      },
+      {
+        "id": "Relink_ChooseCandidate",
+        "type": "ui",
+        "zh": "选择候选",
+        "en": "Choose Candidate",
+        "ja": "候補を選択"
+      },
+      {
+        "id": "Relink_AutoRelativeMatch",
+        "type": "ui",
+        "zh": "唯一同名同大小候选",
+        "en": "Unique candidate with the same name and size",
+        "ja": "名前とサイズが一致する唯一の候補"
+      },
+      {
+        "id": "Relink_Audition",
+        "type": "ui",
+        "zh": "试听",
+        "en": "Audition",
+        "ja": "試聴"
+      },
+      {
+        "id": "Relink_StopAudition",
+        "type": "ui",
+        "zh": "停止试听",
+        "en": "Stop audition",
+        "ja": "試聴停止"
+      },
+      {
+        "id": "Relink_ManualMatch",
+        "type": "ui",
+        "zh": "文件名和大小一致，需确认目录位置",
+        "en": "Same name and size. Confirm the location.",
+        "ja": "名前とサイズが一致。場所の確認が必要です。"
+      },
+      {
+        "id": "Relink_ApplyCountFmt",
+        "type": "ui",
+        "zh": "关联 %d 条",
+        "en": "Relink %d",
+        "ja": "%d 件を再リンク"
+      },
+      {
+        "id": "Relink_UndoLatest",
+        "type": "ui",
+        "zh": "撤销本次",
+        "en": "Undo Last Batch",
+        "ja": "今回を取り消す"
+      },
+      {
+        "id": "Relink_StopWrite",
+        "type": "ui",
+        "zh": "停止",
+        "en": "Stop",
+        "ja": "停止"
+      },
+      {
+        "id": "Relink_WriteResultFmt",
+        "type": "ui",
+        "zh": "已关联 %d 条 · 未改动 %d 条",
+        "en": "%d relinked · %d unchanged",
+        "ja": "%d 件再リンク · %d 件変更なし"
+      },
+      {
+        "id": "Relink_UndoResultFmt",
+        "type": "ui",
+        "zh": "已撤销 %d 条 · 未改动 %d 条",
+        "en": "%d restored · %d unchanged",
+        "ja": "%d 件復元 · %d 件変更なし"
+      },
+      {
+        "id": "Relink_SearchingFmt",
+        "type": "ui",
+        "zh": "正在匹配 · 已扫描 %llu 项",
+        "en": "Matching · %llu items scanned",
+        "ja": "照合中 · %llu 項目を確認"
+      },
+      {
+        "id": "Relink_AutoMatch",
       "type": "ui",
       "zh": "自动匹配",
       "en": "Auto Match",
       "ja": "自動マッチ"
     },
-    {
-      "id": "Relink_ScopeHint",
-      "type": "ui",
-      "zh": "自动匹配会搜索已监控目录；也可指定一个目录。",
-      "en": "Auto Match searches monitored directories. You can add one folder.",
-      "ja": "自動マッチでは監視対象を検索します。フォルダーを追加できます。"
-    },
-    {
-      "id": "Relink_MatchReasonExactNameSize",
-      "type": "ui",
-      "zh": "依据：文件名与大小一致",
-      "en": "Matched by identical file name and size",
-      "ja": "照合理由：ファイル名とサイズが一致"
-    },
+    
+    
     {
       "id": "Relink_UpdateSourceChanged",
       "type": "ui",
@@ -3624,13 +3767,7 @@
       "en": "No missing records · %llu items scanned",
       "ja": "欠損レコードなし · %llu 項目を確認"
     },
-    {
-      "id": "Relink_NoCandidatesFmt",
-      "type": "ui",
-      "zh": "没有找到候选文件 · 已扫描 %llu 项",
-      "en": "No candidate files found · %llu items scanned",
-      "ja": "候補ファイルなし · %llu 項目を確認"
-    },
+    
     {
       "id": "Relink_OpenWindowBtn",
       "type": "ui",
@@ -3638,48 +3775,12 @@
       "en": "Open batch relink window",
       "ja": "一括再リンクのウィンドウを開く"
     },
-    {
-      "id": "Relink_ProgressCollectingFmt",
-      "type": "ui",
-      "zh": "正在查找缺失记录 · 已找到 %llu 条",
-      "en": "Finding missing records · %llu found",
-      "ja": "欠損レコードを確認中 · %llu 件"
-    },
-    {
-      "id": "Relink_ProgressIndexingFmt",
-      "type": "ui",
-      "zh": "正在建立匹配索引 · %llu 条记录",
-      "en": "Building match index · %llu records",
-      "ja": "照合インデックスを作成中 · %llu 件"
-    },
-    {
-      "id": "Relink_ProgressScanningFmt",
-      "type": "ui",
-      "zh": "正在扫描 %u / %u 个目录",
-      "en": "Scanning folder %u of %u",
-      "ja": "%u / %u フォルダーをスキャン中"
-    },
-    {
-      "id": "Relink_ProgressRootLabelFmt",
-      "type": "ui",
-      "zh": "%u / %u 目录",
-      "en": "%u / %u folders",
-      "ja": "%u / %u フォルダー"
-    },
-    {
-      "id": "Relink_ProgressCountsFmt",
-      "type": "ui",
-      "zh": "已扫描 %llu 项 · 已匹配 %llu 条",
-      "en": "%llu items scanned · %llu matched",
-      "ja": "%llu 項目を確認 · %llu 件一致"
-    },
-    {
-      "id": "Relink_SearchCompletedRootsFmt",
-      "type": "ui",
-      "zh": "搜索完成 · %u 个目录 · 已扫描 %llu 项",
-      "en": "Search complete · %u folders · %llu items scanned",
-      "ja": "検索完了 · %u フォルダー · %llu 項目を確認"
-    },
+    
+    
+    
+    
+    
+    
     {
       "id": "Relink_SearchCancelledFmt",
       "type": "ui",
@@ -3708,13 +3809,7 @@
       "en": "View unreadable folders",
       "ja": "読み取れないフォルダーを表示"
     },
-    {
-      "id": "Relink_SearchFailedFmt",
-      "type": "ui",
-      "zh": "搜索未完成：%s",
-      "en": "Search did not complete: %s",
-      "ja": "検索が完了しませんでした：%s"
-    },
+    
     {
       "id": "Relink_SearchFailedFallback",
       "type": "ui",
@@ -3729,27 +3824,9 @@
       "en": "No candidate found",
       "ja": "候補が見つかりません"
     },
-    {
-      "id": "Relink_ReadyCount",
-      "type": "ui",
-      "zh": "可关联 %d",
-      "en": "Ready: %d",
-      "ja": "再リンク可能 %d"
-    },
-    {
-      "id": "Relink_NeedSelect",
-      "type": "ui",
-      "zh": "  需选择 %d",
-      "en": "  Need selection: %d",
-      "ja": "  要選択 %d"
-    },
-    {
-      "id": "Relink_NotFound",
-      "type": "ui",
-      "zh": "  未找到 %d",
-      "en": "  Not found: %d",
-      "ja": "  未検出 %d"
-    },
+    
+    
+    
     {
       "id": "Relink_MissingFiles",
       "type": "ui",
@@ -3757,34 +3834,10 @@
       "en": "Missing Files",
       "ja": "欠損ファイル"
     },
-    {
-      "id": "Relink_MatchResults",
-      "type": "ui",
-      "zh": "匹配结果",
-      "en": "Match Results",
-      "ja": "マッチ結果"
-    },
-    {
-      "id": "Relink_PreserveNote",
-      "type": "ui",
-      "zh": "确认后才更新路径；评级、标签和播放记录保留。",
-      "en": "Paths update after confirmation; ratings, tags, and play history are preserved.",
-      "ja": "確認後にパスを更新します。評価、タグ、再生履歴は保持されます。"
-    },
-    {
-      "id": "Relink_ConfirmBtn",
-      "type": "ui",
-      "zh": "关联 (%d 个)",
-      "en": "Relink (%d)",
-      "ja": "再リンク (%d 件)"
-    },
-    {
-      "id": "Relink_Complete",
-      "type": "ui",
-      "zh": "关联完成",
-      "en": "Relink complete",
-      "ja": "再リンク完了"
-    },
+    
+    
+    
+    
     {
       "id": "FolderVal_EmptyName",
       "type": "ui",
@@ -15562,7 +15615,6 @@
     {"id":"ExtAi_LinkFailedFmt","type":"ui","zh":"未能修改配置：%s","en":"Could not update the config: %s","ja":"設定を変更できません: %s"},
     {"id":"ExtAi_LinkFailed","type":"ui","zh":"写入失败","en":"Write failed","ja":"書き込みに失敗しました"},
     {"id":"ExtAi_ConnectNoExe","type":"ui","zh":"缺少连接器程序，请重新安装本软件。","en":"HarkenExternalAiMcp.exe is missing. Reinstall Harken.","ja":"HarkenExternalAiMcp.exe が見つかりません。Harken を再インストールしてください。"},
-    {"id":"ExtAi_ConnectMultiVolume","type":"ui","zh":"勾选的目录不在同一个盘，暂时只能连接同一盘下的目录。","en":"Selected folders span more than one drive; connecting supports one drive for now.","ja":"選択したフォルダーが複数のドライブにまたがっています。接続は同じドライブ内のみ対応です。"},
     {"id":"ExtAi_ConnectNotReady","type":"ui","zh":"先开启外部 AI、添加授权目录并保存。","en":"Enable external AI, add a folder and save first.","ja":"先に外部 AI を有効にし、フォルダーを追加して保存してください。"},
     {"id":"ExtAi_EditNote","type":"ui","zh":"每项授权只影响对应能力；加入播放列表需要程序打开且这一项为可编辑。","en":"Each grant only covers its own action. Adding files to a Playlist needs Harken running and this row set to editable.","ja":"各項目の許可はその操作だけに効きます。プレイリストへの追加は Harken の起動中かつこの項目が編集可能な場合のみ実行されます。"},
     {"id":"ExtAi_Reload","type":"ui","zh":"重新读取","en":"Reload","ja":"再読み込み"},
@@ -15621,6 +15673,123 @@
     {"id":"Batch_RuleModeSetFixed","type":"ui","zh":"设为固定值","en":"Set fixed value","ja":"固定値に設定"},
     {"id":"Batch_RuleModeAppendBefore","type":"ui","zh":"追加到前面","en":"Append before","ja":"前に追加"},
     {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"},
+    {"id":"View_ClipPackageTracks","type":"ui","zh":"剪辑包轨道","en":"Clip Package Tracks","ja":"クリップパッケージのトラック"},
+    {"id":"ClipTracks_SelectPackage","type":"ui","zh":"选择一个剪辑包即可查看轨道。","en":"Select a clip package to see its tracks.","ja":"クリップパッケージを選択するとトラックを表示します。"},
+    {"id":"ClipTracks_Reading","type":"ui","zh":"正在读取轨道…","en":"Reading tracks…","ja":"トラックを読み込み中…"},
+    {"id":"ClipTracks_Unavailable","type":"ui","zh":"无法读取轨道编排","en":"Track layout unavailable","ja":"トラック構成を読み込めません"},
+    {"id":"ClipTracks_NoPreview","type":"ui","zh":"包内无混音试听","en":"No mix preview","ja":"ミックスプレビューがありません"},
+    {"id":"ClipTracks_Unsupported","type":"ui","zh":"部分事件暂不支持","en":"Some events are unsupported","ja":"一部のイベントには対応していません"},
+    {"id":"ClipTracks_NoWaveform","type":"ui","zh":"源波形未确认","en":"Source waveform unavailable","ja":"元の波形を確認できません"},
+    {"id":"ClipTracks_ColumnTrack","type":"ui","zh":"轨道","en":"Track","ja":"トラック"},
+    {"id":"ClipTracks_TrackCountFmt","type":"ui","zh":"%d 条轨道","en":"Tracks: %d","ja":"トラック数: %d"},
+    {"id":"ClipTracks_Solo","type":"ui","zh":"独听此轨，再点恢复混音","en":"Solo this track. Click again to return to the mix.","ja":"このトラックをソロ再生。再クリックでミックスに戻ります。"},
+    {"id":"ClipTracks_SoloUnavailable","type":"ui","zh":"此轨没有可独听的完整音频","en":"A complete solo is unavailable for this track.","ja":"このトラックのソロ音声は利用できません。"},
+    {"id":"ClipTracks_DragWave","type":"ui","zh":"拖出原始 WAV 文件","en":"Drag out the original WAV file","ja":"元の WAV ファイルをドラッグ"},
+    {"id":"ClipTracks_SoloButton","type":"ui","zh":"独听","en":"Solo","ja":"ソロ"},
+    {"id":"ClipDraft_Menu","type":"ui","zh":"分轨包","en":"Clip packages","ja":"クリップパッケージ"},
+    {"id":"ClipDraft_New","type":"ui","zh":"新建草稿","en":"New draft","ja":"新規下書き"},
+    {"id":"ClipDraft_Open","type":"ui","zh":"打开草稿…","en":"Open draft…","ja":"下書きを開く…"},
+    {"id":"ClipDraft_OpenPackage","type":"ui","zh":"打开剪辑包…","en":"Open clip package…","ja":"クリップパッケージを開く…"},
+    {"id":"ClipDraft_Resume","type":"ui","zh":"继续编辑草稿","en":"Resume draft","ja":"下書きを再開"},
+    {"id":"ClipDraft_Save","type":"ui","zh":"保存草稿…","en":"Save draft…","ja":"下書きを保存…"},
+    {"id":"ClipDraft_ViewPackage","type":"ui","zh":"查看剪辑包","en":"View clip package","ja":"クリップパッケージを表示"},
+    {"id":"ClipDraft_Untitled","type":"ui","zh":"未命名分轨包","en":"Untitled package","ja":"名称未設定のパッケージ"},
+    {"id":"ClipDraft_FileType","type":"ui","zh":"Harken 分轨草稿","en":"Harken clip draft","ja":"Harken クリップ下書き"},
+    {"id":"ClipDraft_OpenFailed","type":"ui","zh":"无法打开草稿","en":"Could not open draft","ja":"下書きを開けません"},
+    {"id":"ClipDraft_SaveFailed","type":"ui","zh":"无法保存草稿","en":"Could not save draft","ja":"下書きを保存できません"},
+    {"id":"ClipDraft_InvalidSource","type":"ui","zh":"无法读取素材","en":"Source could not be read","ja":"素材を読み込めません"},
+    {"id":"ClipDraft_InvalidEdit","type":"ui","zh":"超出素材范围或与同轨片段重叠","en":"Outside source bounds or overlaps another clip","ja":"素材範囲外、または同一トラックのクリップと重複"},
+    {"id":"ClipDraft_Missing","type":"ui","zh":"素材缺失","en":"Source missing","ja":"素材が見つかりません"},
+    {"id":"ClipDraft_Play","type":"ui","zh":"试听","en":"Play","ja":"試聴"},
+    {"id":"ClipDraft_Pause","type":"ui","zh":"暂停","en":"Pause","ja":"一時停止"},
+    {"id":"ClipDraft_SingleKey","type":"ui","zh":"单键","en":"single key","ja":"単キー"},
+    {"id":"ClipDraft_Undo","type":"ui","zh":"撤销","en":"Undo","ja":"元に戻す"},
+    {"id":"ClipDraft_Split","type":"ui","zh":"分割","en":"Split","ja":"分割"},
+    {"id":"ClipDraft_NewTrack","type":"ui","zh":"新建轨道","en":"New track","ja":"新規トラック"},
+    {"id":"ClipDraft_TrackName","type":"ui","zh":"轨道名称","en":"Track name","ja":"トラック名"},
+    {"id":"ClipDraft_Snap","type":"ui","zh":"吸附","en":"Snap","ja":"スナップ"},
+    {"id":"ClipDraft_TimelineIn","type":"ui","zh":"时间线入点（秒）","en":"Position (s)","ja":"位置（秒）"},
+    {"id":"ClipDraft_SourceIn","type":"ui","zh":"源裁入（秒）","en":"Source in (s)","ja":"素材イン点（秒）"},
+    {"id":"ClipDraft_Duration","type":"ui","zh":"时长（秒）","en":"Duration (s)","ja":"長さ（秒）"},
+    {"id":"ClipDraft_FadeIn","type":"ui","zh":"淡入（秒）","en":"Fade in (s)","ja":"フェードイン（秒）"},
+    {"id":"ClipDraft_FadeOut","type":"ui","zh":"淡出（秒）","en":"Fade out (s)","ja":"フェードアウト（秒）"},
+    {"id":"ClipDraft_Gain","type":"ui","zh":"增益（dB）","en":"Gain (dB)","ja":"ゲイン（dB）"},
+    {"id":"ClipDraft_Relink","type":"ui","zh":"重新关联素材…","en":"Relink source…","ja":"素材を再リンク…"},
+    {"id":"ClipDraft_NewFromSelection","type":"ui","zh":"用所选素材新建分轨包","en":"New clip package from selection","ja":"選択素材から新規クリップパッケージ"},
+    {"id":"ClipDraft_AddSelected","type":"ui","zh":"加入当前分轨包","en":"Add to current clip package","ja":"現在のクリップパッケージに追加"},
+    {"id":"ClipDraft_ExportNuendo","type":"ui","zh":"生成 Nuendo 剪辑包…","en":"Create Nuendo clip package…","ja":"Nuendo クリップパッケージを作成…"},
+    {"id":"ClipDraft_Exporting","type":"ui","zh":"正在生成剪辑包…","en":"Creating clip package…","ja":"パッケージを作成中…"},
+    {"id":"ClipDraft_CancelExport","type":"ui","zh":"取消生成","en":"Cancel export","ja":"書き出しをキャンセル"},
+    {"id":"ClipDraft_NoOverwrite","type":"ui","zh":"成品已存在，请另选文件名","en":"File already exists; choose another name","ja":"ファイルが既に存在します。別の名前を指定してください"},
+    {"id":"ClipDraft_TooLong","type":"ui","zh":"超过剪辑包时长或容量上限","en":"Clip package duration or size limit exceeded","ja":"クリップパッケージの長さまたは容量の上限を超えました"},
+    {"id":"ClipDraft_Reveal","type":"ui","zh":"定位剪辑包","en":"Show clip package","ja":"パッケージを表示"},
+    {"id":"ClipDraft_DragNuendo","type":"ui","zh":"拖入 Nuendo","en":"Drag to Nuendo","ja":"Nuendo にドラッグ"},
+    {"id":"ClipDraft_DragReaper","type":"ui","zh":"拖入 REAPER","en":"Drag to REAPER","ja":"REAPER にドラッグ"},
+    {"id":"ClipDraft_ReaperDropHint","type":"ui","zh":"拖到 REAPER 轨道区，松手处为起点","en":"Drop onto the REAPER track area; the drop point is the start","ja":"REAPER のトラック領域へドロップ。ドロップ位置が開始点"},
+    {"id":"ClipDraft_Library","type":"ui","zh":"播放列表","en":"Playlists","ja":"プレイリスト"},
+    {"id":"ClipDraft_LibrarySearch","type":"ui","zh":"搜索","en":"Search","ja":"検索"},
+    {"id":"ClipDraft_ActionSave","type":"ui","zh":"保存","en":"Save","ja":"保存"},
+    {"id":"ClipDraft_ActionExport","type":"ui","zh":"导出…","en":"Export…","ja":"書き出し…"},
+    {"id":"ClipDraft_Parameters","type":"ui","zh":"参数","en":"Clip settings","ja":"クリップ設定"},
+    {"id":"ClipDraft_NoClip","type":"ui","zh":"未选中片段","en":"No clip selected","ja":"クリップ未選択"},
+    {"id":"ClipDraft_EditMenu","type":"ui","zh":"编辑","en":"Edit","ja":"編集"},
+    {"id":"ClipDraft_Redo","type":"ui","zh":"重做","en":"Redo","ja":"やり直し"},
+    {"id":"ClipDraft_Rewind","type":"ui","zh":"回到开头","en":"Go to start","ja":"先頭に移動"},
+    {"id":"ClipDraft_Stop","type":"ui","zh":"停止","en":"Stop","ja":"停止"},
+    {"id":"ClipDraft_Shortcuts","type":"ui","zh":"快捷键","en":"Shortcuts","ja":"ショートカット"},
+    {"id":"ClipDraft_Action","type":"ui","zh":"操作","en":"Action","ja":"操作"},
+    {"id":"ClipDraft_SingleKeys","type":"ui","zh":"时间线单键剪辑","en":"Timeline single-key editing","ja":"タイムラインの単一キー編集"},
+    {"id":"ClipDraft_TrimLeft","type":"ui","zh":"裁去播放头左侧","en":"Trim start to playhead","ja":"開始位置を再生ヘッドまでトリム"},
+    {"id":"ClipDraft_TrimRight","type":"ui","zh":"裁去播放头右侧","en":"Trim end to playhead","ja":"終了位置を再生ヘッドまでトリム"},
+    {"id":"ClipDraft_DragTrimStart","type":"ui","zh":"拖动修剪开头","en":"Drag to trim start","ja":"ドラッグして開始位置をトリム"},
+    {"id":"ClipDraft_DragTrimEnd","type":"ui","zh":"拖动修剪结尾","en":"Drag to trim end","ja":"ドラッグして終了位置をトリム"},
+    {"id":"ClipDraft_FadeTo","type":"ui","zh":"淡入到播放头","en":"Fade in to playhead","ja":"再生ヘッドまでフェードイン"},
+    {"id":"ClipDraft_FadeFrom","type":"ui","zh":"从播放头淡出","en":"Fade out from playhead","ja":"再生ヘッドからフェードアウト"},
+    {"id":"ClipDraft_CutClip","type":"ui","zh":"剪切片段","en":"Cut clip","ja":"クリップを切り取り"},
+    {"id":"ClipDraft_CopyClip","type":"ui","zh":"复制片段","en":"Copy clip","ja":"クリップをコピー"},
+    {"id":"ClipDraft_PasteClip","type":"ui","zh":"粘贴片段","en":"Paste clip","ja":"クリップを貼り付け"},
+    {"id":"ClipDraft_DeleteClip","type":"ui","zh":"删除片段","en":"Delete clip","ja":"クリップを削除"},
+    {"id":"ClipDraft_NudgeLeft","type":"ui","zh":"片段左移","en":"Nudge clip left","ja":"クリップを左に移動"},
+    {"id":"ClipDraft_NudgeRight","type":"ui","zh":"片段右移","en":"Nudge clip right","ja":"クリップを右に移動"},
+    {"id":"ClipDraft_ZoomOut","type":"ui","zh":"缩小时间线","en":"Zoom timeline out","ja":"タイムラインを縮小"},
+    {"id":"ClipDraft_ZoomIn","type":"ui","zh":"放大时间线","en":"Zoom timeline in","ja":"タイムラインを拡大"},
+    {"id":"ClipDraft_MuteTrack","type":"ui","zh":"轨道静音","en":"Mute track","ja":"トラックをミュート"},
+    {"id":"ClipDraft_TrackColor","type":"ui","zh":"轨道颜色","en":"Track color","ja":"トラック色"},
+    {"id":"ClipDraft_MoveTrackUp","type":"ui","zh":"上移轨道","en":"Move track up","ja":"トラックを上に移動"},
+    {"id":"ClipDraft_MoveTrackDown","type":"ui","zh":"下移轨道","en":"Move track down","ja":"トラックを下に移動"},
+    {"id":"ClipDraft_DeleteTrack","type":"ui","zh":"删除轨道","en":"Delete track","ja":"トラックを削除"},
+    {"id":"ClipDraft_DeleteTrackFmt","type":"ui","zh":"移除「%s」及其中 %d 个片段？源文件不会删除。","en":"Remove “%s” and its %d clips? Source files will be kept.","ja":"「%s」と %d 個のクリップを削除しますか？素材ファイルは残ります。"},
+    {"id":"ClipDraft_ExportTarget","type":"ui","zh":"目标 DAW","en":"Target DAW","ja":"対象 DAW"},
+    {"id":"ClipDraft_TargetReaper","type":"ui","zh":"REAPER","en":"REAPER","ja":"REAPER"},
+    {"id":"ClipDraft_TargetNuendo","type":"ui","zh":"Nuendo","en":"Nuendo","ja":"Nuendo"},
+    {"id":"ClipDraft_Rate48k","type":"ui","zh":"48 kHz","en":"48 kHz","ja":"48 kHz"},
+    {"id":"ClipDraft_ShortcutSpace","type":"ui","zh":"（空格）","en":"(Space)","ja":"（スペース）"},
+    {"id":"ClipDraft_SampleRate","type":"ui","zh":"采样率","en":"Sample rate","ja":"サンプルレート"},
+    {"id":"ClipDraft_SourceRate","type":"ui","zh":"源素材最高采样率","en":"Highest source rate","ja":"素材の最高サンプルレート"},
+    {"id":"ClipDraft_FadeInShape","type":"ui","zh":"淡入曲线","en":"Fade-in curve","ja":"フェードインのカーブ"},
+    {"id":"ClipDraft_FadeOutShape","type":"ui","zh":"淡出曲线","en":"Fade-out curve","ja":"フェードアウトのカーブ"},
+    {"id":"ClipDraft_ShapeLinear","type":"ui","zh":"线性","en":"Linear","ja":"リニア"},
+    {"id":"ClipDraft_ShapeS","type":"ui","zh":"S 形","en":"S-curve","ja":"S 字"},
+    {"id":"ClipDraft_ShapeExponential","type":"ui","zh":"指数","en":"Exponential","ja":"指数"},
+    {"id":"ClipDraft_ShapeLogarithmic","type":"ui","zh":"对数","en":"Logarithmic","ja":"対数"},
+    {"id":"ClipDraft_ShapeRounded","type":"ui","zh":"圆弧","en":"Rounded","ja":"円弧"},
+    {"id":"ClipDraft_Group","type":"ui","zh":"素材组","en":"Group","ja":"グループ"},
+    {"id":"ClipDraft_WrapTrack","type":"ui","zh":"包为父轨道","en":"Wrap in folder track","ja":"フォルダートラックでまとめる"},
+    {"id":"ClipDraft_AddChild","type":"ui","zh":"新建子轨道","en":"New child track","ja":"子トラックを追加"},
+    {"id":"ClipDraft_MoveInto","type":"ui","zh":"移到父轨道","en":"Move to folder","ja":"フォルダーへ移動"},
+    {"id":"ClipDraft_TopLevel","type":"ui","zh":"顶层","en":"Top level","ja":"最上位"},
+    {"id":"ClipDraft_Fold","type":"ui","zh":"折叠","en":"Collapse","ja":"折りたたむ"},
+    {"id":"ClipDraft_Unfold","type":"ui","zh":"展开","en":"Expand","ja":"展開"},
+    {"id":"ClipDraft_TrackMenu","type":"ui","zh":"轨道操作","en":"Track actions","ja":"トラック操作"},
+    {"id":"ClipDraft_DeleteBranchFmt","type":"ui","zh":"移除「%s」及 %d 条子轨道中的 %d 个片段？源文件不会删除。","en":"Remove “%s”, its %d child tracks and %d clips? Source files will be kept.","ja":"「%s」と子トラック %d 本、クリップ %d 個を削除しますか？元ファイルは残ります。"},
+    {"id":"ClipDraft_ExportTitle","type":"ui","zh":"导出分轨包","en":"Export clip package","ja":"クリップパッケージを書き出し"},
+    {"id":"ClipDraft_PackageName","type":"ui","zh":"包名","en":"Package name","ja":"パッケージ名"},
+    {"id":"ClipDraft_NameEmpty","type":"ui","zh":"请输入包名","en":"Enter a package name","ja":"パッケージ名を入力してください"},
+    {"id":"ClipDraft_NameInvalid","type":"ui","zh":"包名不能用作文件名","en":"This name cannot be used as a file name","ja":"この名前はファイル名に使えません"},
+    {"id":"Tools_PackClipPackage","type":"ui","zh":"用所选素材新建剪辑包…","en":"New clip package from selection…","ja":"選択素材からクリップパッケージを作成…"},
+    {"id":"ClipPack_Failed","type":"ui","zh":"打包失败，没有写出文件","en":"Packing failed; no file was written","ja":"まとめられませんでした。ファイルは書き出されていません"},
+    {"id":"ClipPack_SaveTitle","type":"ui","zh":"保存剪辑包","en":"Save Clip Package","ja":"クリップパッケージを保存"},
+    {"id":"ClipPack_FileType","type":"ui","zh":"剪辑包","en":"Clip Package","ja":"クリップパッケージ"},
     {
       "id": "Main_MainAreaSelectHintMac",
       "type": "ui",

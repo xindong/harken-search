@@ -333,6 +333,7 @@ ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& root
 {
     using namespace aura::folder_tree;
     ExternalAiLinkRoot result;
+    std::string firstRoot;
     std::string volume;
     for (const auto& root : roots) {
         if (!root.enabled) continue;
@@ -345,10 +346,11 @@ ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& root
         const auto candidateVolume = normalized.substr(0, 2);
         if (volume.empty()) {
             volume = candidateVolume;
+            firstRoot = candidate;
             result.path = candidate;
         } else if (volume != candidateVolume) {
-            return {{}, true};
-        } else {
+            result.spansVolumes = true;
+        } else if (!result.spansVolumes) {
             while (result.path.size() > 3 &&
                    !PathIsInsideRoot(normalized, NormalizeFolderPathForCompare(result.path))) {
                 const auto parent = result.path.find_last_of('\\');
@@ -357,6 +359,7 @@ ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& root
             }
         }
     }
+    if (result.spansVolumes) result.path = firstRoot;
     return result;
 }
 
