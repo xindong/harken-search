@@ -1197,7 +1197,13 @@ static bool isSystemDirectoryName(const std::wstring& name) {
 // Returns true for paths that should not be scanned: hidden, system, temporary, or non-audio.
 static bool isHiddenPath(const fs::path& p) {
     // 1. Dot-prefixed names, excluding . and ...
-    std::string name = p.filename().string();
+    //
+    // 名字一律走 UTF-8（PathToUtf8 -> WideToUtf8），不碰 path::string()：
+    // Windows 上它是把 UTF-16 转系统 ANSI 代码页（GBK/936），文件名里只要有该代码页
+    // 表示不了的字符（emoji、韩文等）就抛 ERROR_NO_UNICODE_TRANSLATION。这个异常会
+    // 冒到扫描条目循环的 catch，让整条文件（乃至整个子目录）被当成读不出而丢弃，
+    // 素材静默缺失，失败明细还只能报到父目录。
+    std::string name = PathToUtf8(p.filename());
     if (!name.empty() && name[0] == '.' && name != "." && name != "..") {
         return true;
     }
@@ -1431,24 +1437,34 @@ static bool rebuildUcsSubcategoryIndexRows(sqlite3* db, std::string* error) {
     return true;
 }
 
-static bool ucsSubcategoryIndexSchemaMatches(sqlite3* db) {
+static bool ucsSubcategoryIndexStorageMatches(sqlite3* db) {
     return columnExists(db, "audio_files", "user_subcategory") &&
            tableExists(db, kUcsSubcategoryIndexTable) &&
-           sqliteObjectExists(db, "index", "idx_subcategory_lookup") &&
-           sqliteObjectExists(db, "trigger", "trg_subcategory_index_ai") &&
-           sqliteObjectExists(db, "trigger", "trg_subcategory_index_au") &&
-           sqliteObjectExists(db, "trigger", "trg_subcategory_index_ad");
+           sqliteObjectExists(db, "index", "idx_subcategory_lookup");
 }
 
 // Fresh databases and the primary connection may create the schema; a populated library that
 // still lacks it must be migrated by the primary connection first.
-static bool ensureUcsSubcategoryIndex(sqlite3* db, bool mayCreateSchema, std::string* error) {
+static bool ensureUcsSubcategoryIndex(sqlite3* db, bool mayCreateSchema, std::string* error,
+                                     bool* deferredDirtyRepair = nullptr,
+                                     const std::atomic<bool>* cancel = nullptr) {
     if (!db) return false;
-    const bool consistent = ucsSubcategoryIndexSchemaMatches(db) &&
+    const bool currentStorage = ucsSubcategoryIndexStorageMatches(db) &&
         ReadAppMetaInt(db, "subcategory_index_version") == kUcsSubcategoryIndexVersion &&
-        ReadAppMetaInt(db, "subcategory_normalizer_version") == kUcsSubcategoryNormalizerVersion &&
-        ReadAppMetaInt(db, "subcategory_index_dirty") == 0;
-    if (consistent) return true;
+        ReadAppMetaInt(db, "subcategory_normalizer_version") == kUcsSubcategoryNormalizerVersion;
+    const bool hasTriggers = currentStorage &&
+        sqliteObjectExists(db, "trigger", "trg_subcategory_index_ai") &&
+        sqliteObjectExists(db, "trigger", "trg_subcategory_index_au") &&
+        sqliteObjectExists(db, "trigger", "trg_subcategory_index_ad");
+    const int dirty = currentStorage ? ReadAppMetaInt(db, "subcategory_index_dirty") : -1;
+    const bool deferRepair = deferredDirtyRepair && currentStorage && dirty == 1;
+    if (hasTriggers) {
+        if (dirty == 0) return true;
+        if (deferRepair) {
+            *deferredDirtyRepair = true;
+            return true;
+        }
+    }
     if (!mayCreateSchema) {
         if (error) *error = "UCS subcategory schema is incomplete; primary startup migration is required before scan/read-write use";
         return false;
@@ -1504,6 +1520,13 @@ static bool ensureUcsSubcategoryIndex(sqlite3* db, bool mayCreateSchema, std::st
         !execSqlite(db, createDeleteTrigger.c_str(), error))
         return rollbackFailure(error ? *error : "failed to create subcategory index triggers");
 
+    if (deferRepair) {
+        if (!execSqlite(db, "COMMIT", error))
+            return rollbackFailure(error ? *error : "failed to commit subcategory trigger repair");
+        *deferredDirtyRepair = true;
+        return true;
+    }
+
     if (!WriteAppMetaInt(db, "subcategory_index_dirty", 1) ||
         !rebuildUcsSubcategoryIndexRows(db, error) ||
         !WriteAppMetaInt(db, "subcategory_index_version", kUcsSubcategoryIndexVersion) ||
@@ -1511,6 +1534,8 @@ static bool ensureUcsSubcategoryIndex(sqlite3* db, bool mayCreateSchema, std::st
         !WriteAppMetaInt(db, "subcategory_index_dirty", 0))
         return rollbackFailure(error && !error->empty() ? *error : "failed to finalize subcategory index migration");
 
+    if (cancel && cancel->load(std::memory_order_acquire))
+        return rollbackFailure("startup UCS index repair cancelled");
     if (!execSqlite(db, "COMMIT", error))
         return rollbackFailure(error ? *error : "failed to commit subcategory index migration");
     return true;
@@ -1974,7 +1999,7 @@ Database::~Database() {
     close();
 }
 
-bool Database::open(const std::string& dbPath, bool isPrimary) {
+bool Database::open(const std::string& dbPath, bool isPrimary, UcsIndexOpenPolicy ucsIndexPolicy) {
     if (m_db) close();
     if (dbPath.empty()) return false;
     if (!Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(dbPath)) {
@@ -2086,7 +2111,7 @@ bool Database::open(const std::string& dbPath, bool isPrimary) {
     }
 
     // 2. Create the schema; cleanup removes a new file if this step fails.
-    if (!createTables()) {
+    if (!createTables(ucsIndexPolicy)) {
         return cleanupOnFail("Create tables failed: " + m_lastError);
     }
 
@@ -3022,7 +3047,80 @@ void Database::clearQueryProgressHandler() {
     if (m_db) sqlite3_progress_handler(m_db, 0, nullptr, nullptr);
 }
 
+bool Database::openForScan(const std::string& dbPath, const Database& library,
+                           const std::function<bool()>& isCancelled) {
+    if (dbPath.empty()) return false;
+    while (!isCancelled()) {
+        if (library.ucsIndexStartupState() != UcsIndexStartupState::Pending) {
+            if (!open(dbPath)) return false;
+            if (!isCancelled()) return true;
+            close();
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
+void Database::startDeferredUcsIndexRepair() {
+    if (!m_db || ucsIndexStartupState() != UcsIndexStartupState::Pending ||
+        m_ucsStartupRepair.joinable()) return;
+
+    const char* path = sqlite3_db_filename(m_db, "main");
+    if (!path || !*path) {
+        m_ucsStartupState.store(UcsIndexStartupState::Failed, std::memory_order_release);
+        return;
+    }
+    try {
+        m_ucsStartupRepair = std::thread([this, path = std::string(path)] {
+            std::string error;
+            bool repaired = false;
+            try {
+                sqlite3* opened = nullptr;
+                const auto openResult = sqlite3_open_v2(path.c_str(), &opened,
+                    SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr);
+                std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> connection(opened, sqlite3_close_v2);
+                if (openResult == SQLITE_OK) {
+                    sqlite3_busy_handler(opened, [](void* context, int attempt) {
+                        const auto& stop = *static_cast<const std::atomic<bool>*>(context);
+                        if (stop.load(std::memory_order_acquire) || attempt >= 500) return 0;
+                        sqlite3_sleep(10);
+                        return stop.load(std::memory_order_acquire) ? 0 : 1;
+                    }, &m_cancelUcsStartupRepair);
+                    sqlite3_progress_handler(opened, 1000, [](void* context) {
+                        const auto& stop = *static_cast<const std::atomic<bool>*>(context);
+                        return stop.load(std::memory_order_acquire) ? 1 : 0;
+                    }, &m_cancelUcsStartupRepair);
+                    RegisterHarkenSearchSqliteFunctions(opened);
+                    repaired = !m_cancelUcsStartupRepair.load(std::memory_order_acquire) &&
+                        execSqlite(opened, "PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;", &error) &&
+                        ensureUcsSubcategoryIndex(opened, true, &error, nullptr, &m_cancelUcsStartupRepair);
+                } else {
+                    error = sqlite3_errstr(openResult);
+                }
+            } catch (const std::exception& exception) {
+                error = exception.what();
+            }
+            if (m_cancelUcsStartupRepair.load(std::memory_order_acquire)) return;
+            if (repaired) {
+                bumpDataRevision();
+            } else {
+                DIAG_ACTION_FMT("Database", "DeferredUcsIndexRepairFailed: %s", error.c_str());
+            }
+            m_ucsStartupState.store(repaired ? UcsIndexStartupState::Ready : UcsIndexStartupState::Failed,
+                                    std::memory_order_release);
+        });
+    } catch (const std::exception& exception) {
+        DIAG_ACTION_FMT("Database", "DeferredUcsIndexRepairStartFailed: %s", exception.what());
+        m_ucsStartupState.store(UcsIndexStartupState::Failed, std::memory_order_release);
+    }
+}
+
 void Database::close() {
+    m_cancelUcsStartupRepair.store(true, std::memory_order_release);
+    if (m_ucsStartupRepair.joinable()) m_ucsStartupRepair.join();
+    m_ucsStartupState.store(UcsIndexStartupState::Ready, std::memory_order_release);
+    m_cancelUcsStartupRepair.store(false, std::memory_order_release);
     m_waveformFailureWritesAllowed = false;
     m_postProcessCancel.store(true, std::memory_order_release);
     m_coverPhashBackfillCancel.store(true, std::memory_order_release);
@@ -3065,7 +3163,7 @@ void Database::close() {
     m_isPrimaryConnection = false;
 }
 
-bool Database::createTables() {
+bool Database::createTables(UcsIndexOpenPolicy ucsIndexPolicy) {
     // A database with no audio_files table yet is brand new. Only such fresh
     // databases adopt adaptive mini-waveform density; existing libraries keep the
     // fixed 128/160 budget so their cached waveform blobs stay valid. ("仅新建库")
@@ -3383,7 +3481,13 @@ bool Database::createTables() {
     ensureColumn(m_db, "audio_files", "vocal_type",         "TEXT DEFAULT ''");
     ensureColumn(m_db, "audio_files", "snoozed_until",      "INTEGER DEFAULT 0");
 
-    if (!ensureUcsSubcategoryIndex(m_db, m_isPrimaryConnection || freshDatabase, &m_lastError)) return false;
+    bool deferredDirtyRepair = false;
+    const bool mayDeferUcsRepair = m_isPrimaryConnection && !freshDatabase &&
+        ucsIndexPolicy == UcsIndexOpenPolicy::DeferDirtyRepair;
+    if (!ensureUcsSubcategoryIndex(m_db, m_isPrimaryConnection || freshDatabase, &m_lastError,
+                                  mayDeferUcsRepair ? &deferredDirtyRepair : nullptr)) return false;
+    if (deferredDirtyRepair)
+        m_ucsStartupState.store(UcsIndexStartupState::Pending, std::memory_order_release);
 
     // Each version recomputes every existing row. Version 1 only filled NULLs,
     // so bumping the marker alone left old pinyin tokens in place.
@@ -16657,6 +16761,12 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
 
                 // Audio properties (duration, sample rate, channels)
                 const auto t0_audioInfo = std::chrono::steady_clock::now();
+                // The probe result is deliberately not turned into a scan failure here.
+                // Probe() reports false both for a corrupt file and for a backend that
+                // cannot handle the format at all (the macOS CI fixtures hit the second
+                // case for plain PCM WAV and FLAC), so refusing to store on false would
+                // drop valid formats. Telling "undecodable" apart from "unsupported" is
+                // tracked separately; this card only covers files with no audio at all.
                 readAudioFileInfo(wi.path, record.sampleRate, record.channels, record.totalFrames,
                                   record.durationSeconds, &record.wavPackLossless);
                 phaseReadAudioInfoUs.fetch_add(
@@ -17527,18 +17637,10 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
 
             const std::string cbFileName = wr.record.fileName;
 
-            if (wr.ok || wr.scanTerminalFailure) {
-                if (wr.scanTerminalFailure) {
-                    std::string msg = wr.errorMessage.empty()
-                        ? ("Failed to scan file: " + wr.record.filePath)
-                        : wr.errorMessage;
-                    stats.addError(msg);
-                    ++stats.failedFiles;
-                    failedScanResultsInBatch++;
-                    DIAG_ACTION_FMT("Scan", "File failed: %s", msg.c_str());
-                }
-                writeBuffer.push_back(std::move(wr));
-            } else {
+            // A file the scan gave up on is reported, never stored: flushing it would
+            // create a library row with no audio behind it, so the same file would sit
+            // in the list and in the failure list at once. Only decoded rows are written.
+            if (!wr.ok || wr.scanTerminalFailure) {
                 std::string msg = wr.errorMessage.empty()
                     ? ("Failed to scan file: " + wr.record.filePath)
                     : wr.errorMessage;
@@ -17546,6 +17648,8 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 ++stats.failedFiles;
                 failedScanResultsInBatch++;
                 DIAG_ACTION_FMT("Scan", "File failed: %s", msg.c_str());
+            } else {
+                writeBuffer.push_back(std::move(wr));
             }
 
             int c = ++completed;
@@ -17667,13 +17771,18 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         wi.extension = PathToUtf8(path.extension());
         wi.folderPath = PathToUtf8(path.parent_path());
         const auto fileInfo = Platform::FileSystem::ProbeRegularFile(wi.filePath);
-        wi.fileSize = fileInfo.sizeAvailable ? fileInfo.sizeBytes : 0;
+        // An unknown size is not an empty file. Network drives, mapped drives, cloud
+        // placeholders and permission-restricted folders fail the size probe while the
+        // audio itself is fine, so those files go on to the decoder instead of being
+        // reported as "too small to decode".
+        const bool sizeKnown = fileInfo.sizeAvailable;
+        wi.fileSize = sizeKnown ? fileInfo.sizeBytes : 0;
         wi.fileMtime = Platform::FileSystem::LastWriteTimeUnixSeconds(wi.filePath);
 
         // Files below kMinAudioFileSize cannot contain valid audio and are skipped.
         // The recorded numbers let the failure list explain the skip instead of
         // repeating a bare "too small" note.
-        if (wi.fileSize < kMinAudioFileSize) {
+        if (sizeKnown && wi.fileSize < kMinAudioFileSize) {
             wi.scanTerminalFailure = true;
             wi.scanTerminalFailureMessage = "Audio file too small to decode (" +
                 std::to_string(wi.fileSize) + " bytes, minimum " +
@@ -18073,11 +18182,14 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                     }
                 }
                 } catch (const std::exception& e) {
-                    stats.addError("Cannot read entry under " + pathForScanError(currentDir) + ": " + e.what());
+                    // 单条失败就记这一条自己：带文件绝对路径，行标题才能显示文件名
+                    // 而不是退回到“其他错误 + 父目录”。
+                    stats.addError("Cannot read file entry: " + pathForScanError(rawPath) +
+                                   " (" + e.what() + ")");
                     m_lastError = e.what();
                     continue;
                 } catch (...) {
-                    stats.addError("Cannot read entry under " + pathForScanError(currentDir));
+                    stats.addError("Cannot read file entry: " + pathForScanError(rawPath));
                     continue;
                 }
 
@@ -18897,6 +19009,7 @@ ORDER BY normalized_value, source;
 } // namespace
 
 std::vector<Database::UcsSubcategoryFacet> Database::getUcsSubcategoryFacets(int limit) {
+    if (ucsIndexStartupState() != UcsIndexStartupState::Ready) return {};
     std::vector<UcsSubcategoryFacet> facets;
     if (!m_db || limit <= 0) return facets;
     if (!QueryUcsSubcategoryFacets(m_db, getFileCount(), limit, &facets)) return {};
@@ -18910,6 +19023,7 @@ std::vector<Database::UcsSubcategoryFacet> Database::getUcsSubcategoryFacets(int
 
 std::vector<Database::UcsSubcategoryFacetValue> Database::getUcsSubcategoryFacetValues(
         const std::string& normalizedValue) {
+    if (ucsIndexStartupState() != UcsIndexStartupState::Ready) return {};
     std::vector<UcsSubcategoryFacetValue> values;
     if (!m_db || normalizedValue.empty()) return values;
     const char* sql = R"(

@@ -5266,6 +5266,11 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         )[0]
 
         self.assertIn("struct PathAttributes", filesystem)
+        # The name check runs on UTF-8, never path::string(): on Windows that
+        # converts through the ANSI code page and throws for names outside it,
+        # which used to drop the whole entry from the scan.
+        self.assertIn("PathToUtf8(p.filename())", body)
+        self.assertNotIn("std::string name = p.filename().string()", body)
         self.assertIn("PathAttributes QueryPathAttributes(", filesystem)
         self.assertIn(
             "Platform::FileSystem::QueryPathAttributes(PathToUtf8(p))", body

@@ -152,15 +152,12 @@ def run(args):
         process = None
 
     try:
-        started_at = time.monotonic()
         process, pid = desktop.start(exe)
         identity = driver.command({'cmd': 'magic_eq_identity'}, timeout=60)
         require(identity['pid'] == pid, identity)
         require(Path(identity['isolation_root']).resolve() == root, identity)
         report['identity'] = identity
         wait_state(driver, lambda s: s['main_ui_ready'], 'startup', timeout=90)
-        # Font-atlas cost shows up here: adding glyph ranges lengthens startup.
-        report['startup_ms'] = round((time.monotonic() - started_at) * 1000)
         state = driver.command({'cmd': 'get_state'})
         if not state.get('db_path'):
             driver.command({'cmd': 'info_edit_input', 'action': 'new_db_name',

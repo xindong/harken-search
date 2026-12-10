@@ -1246,6 +1246,22 @@ endif()
 add_test(NAME SettingsFileAtomicSave COMMAND TestSettingsFileAtomicSave
     "${CMAKE_CURRENT_BINARY_DIR}/Testing/settings-file-atomic-save")
 
+# The scan failure diagnostics bundle is pure string/JSON work plus one PAL
+# write, so it links without the app or Localization.
+add_executable(TestScanFailureDiagnostics EXCLUDE_FROM_ALL
+    tests/test_scan_failure_diagnostics.cpp src/platform/filesystem_std.cpp)
+if(WIN32)
+    target_sources(TestScanFailureDiagnostics PRIVATE src/platform/filesystem_win32.cpp
+        src/platform/text_encoding_win32.cpp src/platform/text_encoding_ascii.cpp)
+    target_link_libraries(TestScanFailureDiagnostics PRIVATE shlwapi)
+endif()
+target_include_directories(TestScanFailureDiagnostics PRIVATE src)
+target_compile_features(TestScanFailureDiagnostics PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestScanFailureDiagnostics PRIVATE /utf-8)
+endif()
+add_test(NAME ScanFailureDiagnostics COMMAND TestScanFailureDiagnostics)
+
 add_executable(TestUpdateNoticeContent EXCLUDE_FROM_ALL
     tests/test_update_notice_content.cpp
     src/update/HarkenSearchUpdateNoticeModel.cpp
@@ -1871,6 +1887,14 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacSettingsShim PRIVATE cxx_std_17)
     add_test(NAME TestPlatformMacSettingsShim COMMAND TestPlatformMacSettingsShim)
     aura_set_test_labels(TestPlatformMacSettingsShim core)
+    add_executable(TestPlatformMacShimHeaders EXCLUDE_FROM_ALL
+        tests/test_platform_mac_shim_headers_ui.cpp
+        tests/test_platform_mac_shim_headers_settings.cpp
+    )
+    target_include_directories(TestPlatformMacShimHeaders PRIVATE src)
+    target_compile_features(TestPlatformMacShimHeaders PRIVATE cxx_std_17)
+    add_test(NAME TestPlatformMacShimHeaders COMMAND TestPlatformMacShimHeaders)
+    aura_set_test_labels(TestPlatformMacShimHeaders core)
     add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
         tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
         src/platform/system_macos.mm

@@ -74,9 +74,11 @@
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
 #include "ScanFailureDetailUi.h"
+#include "ScanFailureDiagnostics.h"
 #include "ScanDialogQaText.h"
 #include "ScanFailureExport.h"
 #include "ScanFailureHistory.h"
+#include "platform/system_environment.inl"
 #include "ScanFailureHistoryCapture.h"
 #include "PathUtils.h"  // Canonical folder filters and scroll targets.
 #include "FolderTreeContextActions.h"
@@ -129,6 +131,7 @@
 #include "ui/MistBlueChrome.h"
 #include "ui/EmptyStatePalette.h"
 #include "ui/ActionButtonStyle.h"
+#include "ui/TextInk.h"
 #include "ui/DatabaseSetupButtonLayout.h"
 #include "ui/EmptyStateVisualAudit.h"
 #include "ui/TransportBlendSlider.h"
@@ -9439,6 +9442,8 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
     auto& ui = ucsPickers[metadataScope];
     const uint64_t revision = state.database.dataRevision();
     const std::string& dbPath = state.currentDbPathUtf8;
+    const auto startupRepair = state.database.ucsIndexStartupState();
+    const bool indexReady = startupRepair == Database::UcsIndexStartupState::Ready;
     if (ui.databasePath != dbPath) {
         const int highlightedIndex = ui.highlightedIndex;
         ui = SidebarUcsSubcategoryUiState{};
@@ -9446,7 +9451,7 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
         ui.highlightedIndex = highlightedIndex;
     }
 
-    if (ui.pendingToken != 0) {
+    if (indexReady && ui.pendingToken != 0) {
         std::vector<Database::UcsSubcategoryFacet> loadedFacets;
         uint64_t loadedRevision = 0;
         const int loadState = PollUcsFacetLoad(ui.pendingToken, &loadedFacets, &loadedRevision);
@@ -9458,7 +9463,7 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
             if (loadState > 0) ui.facets = std::move(loadedFacets);
         }
     }
-    if (!ui.loaded && ui.pendingToken == 0) {
+    if (indexReady && !ui.loaded && ui.pendingToken == 0) {
         ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
     }
 
@@ -9472,7 +9477,9 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
     inputOptions.placeholder = L(UcsSubcategory_InputHint);
     inputOptions.width = fieldWidth;
     inputOptions.inheritContextColors = true;
+    ImGui::BeginDisabled(!indexReady);
     const bool changed = aura::ui::TextInput("##UcsSubcategoryPrefix", &visible, inputOptions);
+    ImGui::EndDisabled();
     ImGui::PopStyleColor(6);
     if (changed) {
         state.subcategoryPrefixFilterBuffer = visible;
@@ -9488,18 +9495,24 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
     const bool ucsPopupOpen = ImGui::IsPopupOpen("##UcsSubcategoryPopup");
     const bool ucsPopupOpened = ucsPopupOpen && !ui.popupWasOpen;
     ui.popupWasOpen = ucsPopupOpen;
-    if (ucsPopupOpened && ui.loaded && ui.pendingToken == 0) {
+    if (indexReady && ucsPopupOpened && ui.loaded && ui.pendingToken == 0) {
         // A scan commits through its own connection, so refresh once on every open instead of
         // relying only on the primary connection's revision.
         ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
     }
-    if (ucsPopupOpen && ui.loaded && ui.pendingToken == 0 &&
+    if (indexReady && ucsPopupOpen && ui.loaded && ui.pendingToken == 0 &&
         (ui.loadFailed || ui.databaseRevision != revision)) {
         ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
     }
 
     ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 180.0f), ImVec2(640.0f, 560.0f));
     if (!BeginTransientScrollbarPopup("##UcsSubcategoryPopup")) return;
+    if (!indexReady) {
+        ImGui::TextDisabled("%s", startupRepair == Database::UcsIndexStartupState::Pending
+            ? L(Msg_Loading) : L(RenStatus_UnknownError));
+        ImGui::EndPopup();
+        return;
+    }
     if (ImGui::Selectable(L(Filter_All), false)) {
         state.subcategoryPrefixFilterBuffer.clear();
         state.subcategoryFilterNormalized.clear();
@@ -10564,6 +10577,28 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
                                   bool deferCount = false, bool deferFacets = false,
                                   bool skipDeferredCountFollowUp = false,
                                   bool scanCoverRefresh = false) {
+    const auto startupRepair = state.database.ucsIndexStartupState();
+    if (startupRepair != Database::UcsIndexStartupState::Ready &&
+        (!filter.ucsSubcategoryValue.empty() || !filter.ucsSubcategoryPrefix.empty() ||
+         filter.ucsSubcategoryEmptyOnly)) {
+        state.searchWorker.cancelActiveSearch();
+        state.pendingSearchRequestId = 0;
+        state.pendingFacetRequestId = 0;
+        state.searchResults.clear();
+        state.loadedCount = 0;
+        state.totalFileCount = 0;
+        state.hasMoreResults = false;
+        state.loadingMore = false;
+        state.ucsStartupSearchDeferred = startupRepair == Database::UcsIndexStartupState::Pending;
+        state.asyncSearchInProgress = state.ucsStartupSearchDeferred;
+        state.lastSearchStartedAt = std::chrono::steady_clock::now();
+        state.filterQueryState = state.ucsStartupSearchDeferred
+            ? FilterQueryState::Running : FilterQueryState::Error;
+        if (!state.ucsStartupSearchDeferred)
+            state.filterQueryError = L(RenStatus_UnknownError);
+        return 0;
+    }
+    state.ucsStartupSearchDeferred = false;
     AsyncSearchRequest req;
     req.filter = filter;
     req.viewMode = (int)state.viewMode;
@@ -16149,20 +16184,11 @@ static void DrawFolderTreeRowModern(ImDrawList* dl,
 
     if (labelEnd > labelBegin && x < x1) {
         const ImVec4 clipRect(x, rowMin.y, x1, rowMax.y);
-        ImFontBaked* baked = ImGui::GetFontBaked();
-        float top = FLT_MAX, bottom = -FLT_MAX;
-        for (const char* cursor = labelBegin; cursor < labelEnd;) {
-            unsigned int codepoint;
-            cursor += ImTextCharFromUtf8(&codepoint, cursor, labelEnd);
-            const ImFontGlyph* ink = baked->FindGlyph((ImWchar)codepoint);
-            if (ink && ink->Visible) {
-                top = ImMin(top, ink->Y0);
-                bottom = ImMax(bottom, ink->Y1);
-            }
-        }
-        if (bottom < top) return;
-        dl->AddText(ImGui::GetFont(), m.fontSize,
-                    ImVec2(x, roundf(cy - (top + bottom) * 0.5f * m.fontSize / baked->Size)), textCol,
+        ImGui::PushFont(nullptr, m.fontSize);
+        const auto ink = aura::ui::TextInk::Measure(labelBegin, labelEnd);
+        const float mid = ink.visible ? (ink.minY + ink.maxY) * 0.5f : m.fontSize * 0.5f;
+        ImGui::PopFont();
+        dl->AddText(ImGui::GetFont(), m.fontSize, ImVec2(x, roundf(cy - mid)), textCol,
                     labelBegin, labelEnd, 0.0f, &clipRect);
     }
 }
@@ -18382,8 +18408,9 @@ static void DrawSidebarContentHeader(AppState& state, int sectionId) {
     // "header feels like a different font" vibe.
     const std::string& label = GetSidebarSectionLabel(sectionId);
     const ImVec4 labelColor = th.filterBrowserText;  // identical to body text color
-    const float textH = ImGui::GetTextLineHeight();
-    dl->AddText(ImVec2(start.x + 12.0f, start.y + (h - textH) * 0.5f),
+    dl->AddText(aura::ui::TextInk::LabelOrigin(
+        ImRect(ImVec2(start.x + 12.0f, start.y), ImVec2(start.x + availW, start.y + h)),
+        label.c_str(), ImVec2(0.0f, 0.5f)),
                 ImGui::GetColorU32(labelColor), label.c_str());
 
     // Reserve the 32px space with Dummy so the parent's content region grows
@@ -18716,7 +18743,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                         ImGui::SetNextItemWidth(100.0f);
                         ImGui::InputText("##Val", rule.value, sizeof(rule.value));
                         ImGui::SameLine();
-                        if (ImGui::SmallButton(u8"×")) {
+                        if (aura::ui::TextInk::SmallButton(u8"×")) {
                             col.rules.erase(col.rules.begin() + ri);
                             ImGui::PopID();
                             break;
@@ -19371,7 +19398,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 4.0f));
 
                 // 1. 绘制按钮与追加逻辑
-                if (ImGui::Button(tag.first.c_str())) {
+                if (aura::ui::TextInk::Button(tag.first.c_str())) {
                     // --- 核心修改：追加逻辑 (Append) ---
                     std::string currentSearch(state.searchBuffer);
 
@@ -19573,7 +19600,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 }
                 ImGui::SameLine();
                 if (curBpm <= 0.0f) ImGui::BeginDisabled();
-                if (ImGui::SmallButton(L(Nav_BPMPlusMinus5))) {
+                if (aura::ui::TextInk::SmallButton(L(Nav_BPMPlusMinus5))) {
                     state.minBpmFilter = curBpm - 5.0f;
                     state.maxBpmFilter = curBpm + 5.0f;
                     applyMetaFilters();
@@ -19592,7 +19619,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 if (pi > 0) ImGui::SameLine();
                 bool active = (state.minBpmFilter == bpmPresets[pi].lo && state.maxBpmFilter == bpmPresets[pi].hi);
                 if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
-                if (ImGui::SmallButton(bpmPresets[pi].label)) {
+                if (aura::ui::TextInk::SmallButton(bpmPresets[pi].label)) {
                     if (active) {
                         state.minBpmFilter = 0.0f;
                         state.maxBpmFilter = 0.0f;
@@ -19611,7 +19638,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             // Camelot / note-name toggle for the Key column display
             {
                 bool camelot = state.settings.showKeyCamelotCol;
-                if (ImGui::SmallButton(camelot ? "Camelot" : L(DAW_KeyNameLabel))) {
+                if (aura::ui::TextInk::SmallButton(camelot ? "Camelot" : L(DAW_KeyNameLabel))) {
                     state.settings.showKeyCamelotCol = !camelot;
                 }
                 if (HoveredForHelp())
@@ -19626,7 +19653,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             if (ImGui::IsItemDeactivatedAfterEdit()) applyMetaFilters();
             if (state.keyFilterBuffer[0] != '\0') {
                 ImGui::SameLine();
-                if (ImGui::SmallButton(L(Main_ClearKeyXBtn))) {
+                if (aura::ui::TextInk::SmallButton(L(Main_ClearKeyXBtn))) {
                     state.keyFilterBuffer[0] = '\0';
                     applyMetaFilters();
                 }
@@ -19642,7 +19669,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 if (ci > 0 && ci % 6 != 0) ImGui::SameLine();
                 bool active = (strcmp(state.keyFilterBuffer, camelotCodes[ci]) == 0);
                 if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
-                if (ImGui::SmallButton(camelotCodes[ci])) {
+                if (aura::ui::TextInk::SmallButton(camelotCodes[ci])) {
                     if (active) {
                         state.keyFilterBuffer[0] = '\0';
                     } else {
@@ -19719,7 +19746,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                         ImGui::PushStyleColor(ImGuiCol_ButtonActive,  withAlpha(ImVec4(0.5f,0.5f,0.5f,1.f),0.50f));
                         ImGui::PushStyleColor(ImGuiCol_Text,          withAlpha(tcs.filterBrowserText, 0.70f));
                         ImGui::SameLine();
-                        if (ImGui::SmallButton(L(Main_ClearXBtn))) {
+                        if (aura::ui::TextInk::SmallButton(L(Main_ClearXBtn))) {
                             pillState.clear();
                             rowChanged = true;
                         }
@@ -19747,7 +19774,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                         std::string displayTag = (cur == 2) ? (std::string(u8"✕ ") + fe.tag) : fe.tag;
                         snprintf(pillId, sizeof(pillId), "%s##pill_%s", displayTag.c_str(), fe.tag.c_str());
 
-                        if (ImGui::Button(pillId)) {
+                        if (aura::ui::TextInk::Button(pillId)) {
                             int next = (cur + 1) % 3;
                             if (next == 0) pillState.erase(fe.tag);
                             else           pillState[fe.tag] = next;
@@ -19856,7 +19883,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     min.x - origin.x, min.y - origin.y, max.x - origin.x, max.y - origin.y);
             };
 #endif
-            const bool allTypesPressed = ImGui::SmallButton(L(Filter_AllBtn));
+            const bool allTypesPressed = aura::ui::TextInk::SmallButton(L(Filter_AllBtn));
 #if ARIS_PREVIEW_ISOLATION
             recordTypePresetRect("filter.files.all");
 #endif
@@ -19868,7 +19895,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 typesChanged = true;
             }
             ImGui::SameLine();
-            const bool wavOnlyPressed = ImGui::SmallButton(L(Filter_WAVOnly));
+            const bool wavOnlyPressed = aura::ui::TextInk::SmallButton(L(Filter_WAVOnly));
 #if ARIS_PREVIEW_ISOLATION
             recordTypePresetRect("filter.files.wav");
 #endif
@@ -19881,7 +19908,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 typesChanged = true;
             }
             ImGui::SameLine();
-            const bool losslessOnlyPressed = ImGui::SmallButton(L(Filter_LosslessOnly));
+            const bool losslessOnlyPressed = aura::ui::TextInk::SmallButton(L(Filter_LosslessOnly));
 #if ARIS_PREVIEW_ISOLATION
             recordTypePresetRect("filter.files.lossless");
 #endif
@@ -20140,8 +20167,11 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     dl->AddRectFilled(ImVec2(fx, fy),         ImVec2(fx + 7.0f,  fy + 4.5f),  glyphCol, 1.5f);
                 }
 
-                ImGui::SetCursorScreenPos(ImVec2(p0.x + 12.0f + folderTextOffset, p0.y + (itemH - ImGui::GetFontSize()) * 0.5f));
                 const std::string safePlName = pl.name.empty() ? L(Nav_UnnamedList) : pl.name;
+                ImGui::SetCursorScreenPos(aura::ui::TextInk::LabelOrigin(
+                    ImRect(ImVec2(p0.x + 12.0f + folderTextOffset, p0.y),
+                           ImVec2(p0.x + itemW, p0.y + itemH)),
+                    safePlName.c_str(), ImVec2(0.0f, 0.5f)));
                 if (isChildRow) {
                     const ImVec4 childText = isLightSidebarTheme
                         ? mix(kSidebarTextMuted, kSidebarTextStrong, isSelected ? 0.90f : 0.82f)
@@ -20186,7 +20216,13 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     dl->AddText(
                         GetUIFontMono(),
                         ts.caption,
-                        ImVec2(countX, p0.y + (itemH - ts.caption) * 0.5f - 0.5f),
+                        ImVec2(countX, [&] {
+                            if (GetUIFontMono()) ImGui::PushFont(GetUIFontMono(), ts.caption);
+                            const float y = aura::ui::TextInk::LabelOrigin(
+                                ImRect(ImVec2(countX, p0.y), p1), countBuf, ImVec2(0.0f, 0.5f)).y;
+                            if (GetUIFontMono()) ImGui::PopFont();
+                            return y;
+                        }()),
                         ImGui::GetColorU32(uiWithAlpha(countColor, countPending ? (isLightSidebarTheme ? 0.84f : 0.72f) : (isLightSidebarTheme ? 0.94f : 0.88f))),
                         countBuf);
                     metaRightX = countX - 8.0f;
@@ -20434,8 +20470,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     dl->AddLine(ImVec2(zP1.x, zP0.y), ImVec2(zP1.x, zP1.y), borderCol, 1.2f);
 
                     const char* label = L(Drop_MoveToTop);
-                    const ImVec2 ts = ImGui::CalcTextSize(label);
-                    dl->AddText(ImVec2(zP0.x + (zW - ts.x) * 0.5f, zP0.y + (zH - ts.y) * 0.5f),
+                    dl->AddText(aura::ui::TextInk::CenteredLabelPos(zP0, zP1, label),
                                 ImGui::GetColorU32(themeScheme.controlAccent),
                                 label);
 
@@ -21051,7 +21086,7 @@ void RenderFileInfoPanelTabContents(
                     ImGui::PopID();
                 } else {
                     ImGui::PushStyleColor(ImGuiCol_Button, withAlpha(mix(chrome.kMutedButton, chrome.kPanelBase, 0.26f), 0.90f));
-                    ImGui::Button(infoLoading ? L(Info_LoadingCover) : L(Wave_NoCover), ImVec2(artSize, artSize));
+                    aura::ui::TextInk::Button(infoLoading ? L(Info_LoadingCover) : L(Wave_NoCover), ImVec2(artSize, artSize));
                     ImGui::PopStyleColor();
                 }
             }
@@ -21148,7 +21183,7 @@ void RenderFileInfoPanelTabContents(
                         ImGui::PushStyleColor(ImGuiCol_ButtonActive, chrome.kPathChipActive);
                         ImGui::PushStyleColor(ImGuiCol_Text, chrome.kPathChipText);
 
-                        if (ImGui::SmallButton(seg.first.c_str())) {
+                        if (aura::ui::TextInk::SmallButton(seg.first.c_str())) {
                             // Filter to this folder
                             state.folderFilterActive = true;
                             // T2.6: 面包屑入口 canonical
@@ -23035,7 +23070,11 @@ void RenderFileInfoPanelTabContents(
                                 const ImVec2 textSize = ImGui::CalcTextSize(
                                     FormatCoverWallBadgeCount(static_cast<int64_t>(cw.qaDisplayCount)).c_str());
                                 float textX = screenOrigin.x + ((float)lastItemCol + 1.0f) * (thumb + gap) + textGap;
-                                float textY = screenOrigin.y + (thumb - textSize.y) * 0.5f;
+                                float textY = aura::ui::TextInk::LabelOrigin(
+                                    ImRect(ImVec2(textX, screenOrigin.y),
+                                           ImVec2(textX + textSize.x, screenOrigin.y + thumb)),
+                                    FormatCoverWallBadgeCount(static_cast<int64_t>(cw.qaDisplayCount)).c_str(),
+                                    ImVec2(0.0f, 0.5f)).y;
                                 const float rowRight = screenOrigin.x + panelWidth;
                                 if (textX + textSize.x <= rowRight - 8.0f) {
                                     RenderCoverWallTailCount(
@@ -27450,12 +27489,9 @@ static bool LedButton(const char* id_str, bool* is_active, const char* label_act
 
     // 4. 文字
     const char* display_text = *is_active ? label_active : label_inactive;
-    ImVec2 text_size = ImGui::CalcTextSize(display_text);
-    ImVec2 text_pos = ImVec2(
-        bb.Min.x + 16.0f + (actual_w - 16.0f - text_size.x) * 0.5f,
-        bb.Min.y + (actual_h - text_size.y) * 0.5f
-    );
-    dl->AddText(text_pos, text_col, display_text);
+    const ImRect labelBounds(ImVec2(bb.Min.x + 16.0f, bb.Min.y), bb.Max);
+    dl->AddText(aura::ui::TextInk::CenteredLabelPos(labelBounds.Min, labelBounds.Max, display_text),
+                text_col, display_text);
 
     return pressed;
 }
@@ -27525,12 +27561,7 @@ static bool SquareLedButton(const char* id_str, bool* is_active, const char* lab
 
     // 4. 文字
     const char* display_text = *is_active ? label_active : label_inactive;
-    ImVec2 text_size = ImGui::CalcTextSize(display_text);
-    ImVec2 text_pos = ImVec2(
-        bb.Min.x + (size_arg.x - text_size.x) * 0.5f,
-        bb.Min.y + (size_arg.y - text_size.y) * 0.5f
-    );
-    dl->AddText(text_pos, text_col, display_text);
+    dl->AddText(aura::ui::TextInk::CenteredLabelPos(bb.Min, bb.Max, display_text), text_col, display_text);
 
     return pressed;
 }
@@ -27603,8 +27634,7 @@ static bool WaveformChannelSoloCapsule(const char* id_str,
     }
 
     const ImU32 textCol = ImGui::GetColorU32(withAlpha(mix(textBase, accent, isActive ? 0.20f : 0.08f), textAlpha));
-    const ImVec2 ts = ImGui::CalcTextSize(label);
-    const ImVec2 textPos(min.x + (size.x - ts.x) * 0.5f, min.y + (size.y - ts.y) * 0.5f - 0.5f);
+    const ImVec2 textPos = aura::ui::TextInk::CenteredLabelPos(min, max, label);
     const ImU32 textHalo = ImGui::GetColorU32(withAlpha(modules.waveform.background, 0.82f));
     dl->AddText(ImVec2(textPos.x - 1.0f, textPos.y), textHalo, label);
     dl->AddText(ImVec2(textPos.x + 1.0f, textPos.y), textHalo, label);
@@ -27702,12 +27732,7 @@ static bool SquareTextButton(const char* id_str, bool* is_active, const char* la
                      : ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, hovered ? 0.08f : 0.04f)), rounding);
 
     const char* display_text = *is_active ? label_active : label_inactive;
-    ImVec2 text_size = ImGui::CalcTextSize(display_text);
-    ImVec2 text_pos = ImVec2(
-        bb.Min.x + (size_arg.x - text_size.x) * 0.5f,
-        bb.Min.y + (size_arg.y - text_size.y) * 0.5f
-    );
-    dl->AddText(text_pos, text_col, display_text);
+    dl->AddText(aura::ui::TextInk::CenteredLabelPos(bb.Min, bb.Max, display_text), text_col, display_text);
 
     return pressed;
 }
@@ -28984,10 +29009,13 @@ static bool DrawMagicEQBar(const char* strId, MagicEQSettings& settings, int sam
                           ImVec2(iconX + eqPx(18.0f), (modeCapsuleTop + modeCapsuleBottom) * 0.5f),
                           modeShape, eqPx(1.5f));
     } else {
-        draw->AddText(ImVec2(modeLeft + std::max(eqPx(4.0f), (statusWidth - labelSize.x) * 0.5f), modeTextY),
-                      modeInk, modeLabel);
+        const float modeLabelY = aura::ui::TextInk::LabelOrigin(
+            ImRect(ImVec2(modeLeft, modeCapsuleTop), ImVec2(pos.x + width, modeCapsuleBottom)),
+            modeLabel, ImVec2(0.5f, 0.5f)).y;
+        const ImVec2 modeLabelPos(modeLeft + std::max(eqPx(4.0f), (statusWidth - labelSize.x) * 0.5f), modeLabelY);
+        draw->AddText(modeLabelPos, modeInk, modeLabel);
         TransportVisualAudit::RecordGlyphs("eq.mode", modeInk, ImGui::GetColorU32(modeBackground),
-            ImVec2(modeLeft + std::max(eqPx(4.0f), (statusWidth - labelSize.x) * 0.5f), modeTextY), modeLabel);
+            modeLabelPos, modeLabel);
     }
     draw->PopClipRect();
     draw->AddLine(ImVec2(pos.x + 1.5f, pos.y + 9.0f), ImVec2(pos.x + 1.5f, pos.y + 23.0f), status, 1.5f);
@@ -31885,12 +31913,13 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                          info.fileName.c_str(), info.sampleRate, info.format.c_str());
 
                 ImGui::PushFont(GetUIFontEmphasis());
-                ImVec2 ts = ImGui::CalcTextSize(hudText);
                 ImU32 textCol = kUseLightSoftWaveHud
                     ? ImGui::GetColorU32(kLightSoftHudText)
                     : IM_COL32(220, 235, 255, 255);
-                hudDl->AddText(ImVec2(waveformPos.x + (waveformWidth - ts.x) * 0.5f, hudY0 + (hudHeight - ts.y) * 0.5f),
-                               textCol, hudText);
+                hudDl->AddText(aura::ui::TextInk::LabelOrigin(
+                    ImRect(ImVec2(waveformPos.x, hudY0),
+                           ImVec2(waveformPos.x + waveformWidth, hudY0 + hudHeight)),
+                    hudText, ImVec2(0.5f, 0.5f)), textCol, hudText);
                 ImGui::PopFont();
 
 #if AURA_BUILD_DIAGNOSTICS
@@ -34572,8 +34601,10 @@ void RenderUI(AppState& state) {
             char version[32]{};
             snprintf(version, sizeof(version), L(Main_VersionFmt), SOUNDMANAGER_VERSION_STRING);
             const ImVec2 versionSize = ImGui::CalcTextSize(version);
-            draw->AddText(ImVec2(header.x + contentW - 40.0f - versionSize.x,
-                                 header.y + (58.0f - versionSize.y) * 0.5f),
+            const float versionY = aura::ui::TextInk::LabelOrigin(
+                ImRect(ImVec2(header.x, header.y), ImVec2(header.x + contentW, header.y + 58.0f)),
+                version, ImVec2(0.0f, 0.5f)).y;
+            draw->AddText(ImVec2(header.x + contentW - 40.0f - versionSize.x, versionY),
                 ImGui::GetColorU32(ImGuiCol_TextDisabled), version);
             ImGui::Separator();
 
@@ -34584,7 +34615,7 @@ void RenderUI(AppState& state) {
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 10.0f));
                 const float tabW = ImGui::CalcTextSize(title).x;
                 const float tabH = (std::max)(40.0f, ImGui::GetFrameHeight());
-                if (ImGui::Button(title, ImVec2(tabW, tabH))) s_aboutPage = page;
+                if (aura::ui::TextInk::Button(title, ImVec2(tabW, tabH))) s_aboutPage = page;
                 if (s_aboutPage == page) {
                     const ImVec2 min = ImGui::GetItemRectMin();
                     const ImVec2 max = ImGui::GetItemRectMax();
@@ -34635,8 +34666,11 @@ void RenderUI(AppState& state) {
                 if (cindyLogo.glId != 0 && cindyLogo.h > 0) {
                     ImGui::Image((ImTextureID)(intptr_t)cindyLogo.glId, ImVec2(96.0f, 96.0f));
                     ImGui::SameLine(0.0f, 18.0f);
-                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
-                        (96.0f - ImGui::GetTextLineHeight()) * 0.5f);
+                    const ImVec2 creditScreen = ImGui::GetCursorScreenPos();
+                    const float creditLocal = ImGui::GetCursorPosY();
+                    ImGui::SetCursorPosY(creditLocal + aura::ui::TextInk::LabelOrigin(
+                        ImRect(creditScreen, ImVec2(creditScreen.x + 1.0f, creditScreen.y + 96.0f)),
+                        L(Main_AboutCindyCredit), ImVec2(0.0f, 0.5f)).y - creditScreen.y);
                 }
                 ImGui::TextWrapped(L(Main_AboutCindyCredit));
                 ImGui::Dummy(ImVec2(0.0f, 14.0f));
@@ -34734,7 +34768,7 @@ void RenderUI(AppState& state) {
                     ImGui::PushStyleColor(ImGuiCol_Border, aboutAccent);
                     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,
                         s_aboutLegalDocument == index ? 1.0f : 0.0f);
-                    if (ImGui::Button(docLabels[index], ImVec2(buttonW, buttonH))) {
+                    if (aura::ui::TextInk::Button(docLabels[index], ImVec2(buttonW, buttonH))) {
                         s_aboutLegalDocument = index;
                         s_aboutResetLegalScroll = true;
                     }
@@ -35284,7 +35318,7 @@ void RenderUI(AppState& state) {
                                                 if (selected) {
                                                     ImGui::PushStyleColor(ImGuiCol_Text, aiInfoColor);
                                                 }
-                                                if (ImGui::SmallButton(L(Main_PlayBtn))) {
+                                                if (aura::ui::TextInk::SmallButton(L(Main_PlayBtn))) {
                                                     if (aiFileInfo.durationSeconds > 0.0f) {
                                                         const float pos = std::clamp(
                                                             (float)((double)seg.startMs / 1000.0 / (double)aiFileInfo.durationSeconds),
@@ -35745,8 +35779,11 @@ void RenderUI(AppState& state) {
                 state.scanThread = std::thread([&state, foldersToScan, recursive, updateExisting, removeMissing, workerThreads, precomputeWaveforms, buildSimilarityIndexAfterScan, waveformFolderScope, scanGeneration, scanCancelToken, scanDbPath, backfillDbPathSnapshot, backfillDbGenerationSnapshot]() {
                   try {
                     Database scanDb;
-                    const bool scanDbOpen = !scanDbPath.empty() && scanDb.open(scanDbPath);
-                    if (!scanDbOpen) {
+                    const auto isOpenCancelled = [&] {
+                        return state.isScanTaskCancelled(scanGeneration, scanCancelToken);
+                    };
+                    const bool scanDbOpen = scanDb.openForScan(scanDbPath, state.database, isOpenCancelled);
+                    if (!scanDbOpen && !isOpenCancelled()) {
                         std::string err = scanDb.getLastError();
                         if (err.empty()) err = "open scan database failed";
                         DIAG_SYSTEM("Scan", aura::FormatScanDatabaseOpenFailure(scanDbPath, err, foldersToScan).c_str());
@@ -35756,7 +35793,7 @@ void RenderUI(AppState& state) {
                             state.scanErrorCount = 1;
                             state.scanFatalFailure.store(true, std::memory_order_release);
                         }
-                    } else {
+                    } else if (scanDbOpen) {
                     int64_t resumeExistingCount = 0;
                     for (const auto& folder : foldersToScan) {
                         resumeExistingCount +=
@@ -36699,9 +36736,18 @@ void RenderUI(AppState& state) {
                 }
             }
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+            // Export feedback belongs to one look at one failure list. Shared by the
+            // button that opens the popup and the popup itself, so it lives here.
+            static bool s_scanDiagnosticsExportOk = false;
+            static std::string s_scanDiagnosticsExportDetail;
             if (showFailures) {
                 const ImVec2 failuresSize = aura::ui::FittedActionButtonSize(L(ScanUi_ViewFailures), ImVec2(0.0f, 32.0f));
-                if (aura::ui::ActionButton(L(ScanUi_ViewFailures), failuresSize, aura::ui::ButtonVariant::Quiet)) ImGui::OpenPopup("##ScanFailureDetails");
+                if (aura::ui::ActionButton(L(ScanUi_ViewFailures), failuresSize, aura::ui::ButtonVariant::Quiet)) {
+                    // Opening the list starts a fresh look: never inherit the previous
+                    // scan's "exported to ..." line and never keep it after Escape.
+                    s_scanDiagnosticsExportDetail.clear();
+                    ImGui::OpenPopup("##ScanFailureDetails");
+                }
                 ThemeInspector::RegisterLastItem("scan.result.failures");
             }
             const bool showRescan = !scanIsCleanup && (scanView.phase == Phase::Paused || scanView.phase == Phase::Empty ||
@@ -36738,6 +36784,8 @@ void RenderUI(AppState& state) {
                 char caption[128]; std::snprintf(caption, sizeof(caption), L(ScanUi_FailuresTitleFmt), scanView.failed);
                 if (DrawScanDialogHeader(caption, true) || (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape))) ImGui::CloseCurrentPopup();
                 const char* reasons[] = {L(ScanUi_FailedPath), L(ScanUi_FailedRead), L(ScanUi_FailedEmpty), L(ScanUi_FailedSave), L(ScanUi_FailedOther)};
+                // Same captions as std::string, for the diagnostics bundle which owns its text.
+                const std::vector<std::string> categoryLabelList(reasons, reasons + 5);
                 const float detailsHeight = std::min(300.f, scanDialogMaxHeight - 160.f);
                 BeginTransientScrollbarChild("ScanErrorDetails", ImVec2(0, detailsHeight), false);
                 if (scanErrorSnapshot.empty()) {
@@ -36749,7 +36797,13 @@ void RenderUI(AppState& state) {
                     const auto& error = scanErrorSnapshot[i];
                     const auto category = HarkenSearch::ClassifyScanFailure(error);
                     const int represented = i < scanErrorCounts.size() ? std::max(0, scanErrorCounts[i]) : 1;
-                    const auto row = HarkenSearch::ScanFailureRowLabel(error, reasons[static_cast<size_t>(category)], represented);
+                    // A single unreadable entry says what it is ("Unreadable"), not the
+                    // folder-level "not found or no access" caption it would inherit
+                    // from the path category.
+                    const char* rowCaption = HarkenSearch::IsScanFailureEntryRead(error)
+                                                 ? L(ScanUi_FailedEntry)
+                                                 : reasons[static_cast<size_t>(category)];
+                    const auto row = HarkenSearch::ScanFailureRowLabel(error, rowCaption, represented);
                     const bool rowExpanded = ImGui::TreeNodeEx("##error", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", row.c_str());
                     if (i == 0) ThemeInspector::RegisterLastItem("scan.failures.error.0");
                     if (rowExpanded) {
@@ -36796,7 +36850,57 @@ void RenderUI(AppState& state) {
                 if (omittedDetails > 0 && !scanErrorSnapshot.empty()) ImGui::TextWrapped(L(Main_MoreErrorsOmittedFmt), omittedDetails);
                 ImGui::EndChild();
                 ImGui::Separator();
-                if (aura::ui::ActionButton(L(ScanUi_ReturnResult), ImVec2(-1, 32.f), aura::ui::ButtonVariant::Quiet)) ImGui::CloseCurrentPopup();
+                // One JSON a person can hand straight to an AI: the recorded rows are
+                // grouped and capped, so the bundle also carries the machine facts
+                // (version, OS, ANSI code page) that decide whether a path can be opened.
+                {
+                    const ImVec2 diagLabelSize = aura::ui::FittedActionButtonSize(L(ScanUi_ExportDiagnostics), ImVec2(0.0f, 32.0f));
+                    if (aura::ui::ActionButton(L(ScanUi_ExportDiagnostics), ImVec2(diagLabelSize.x, 32.f), aura::ui::ButtonVariant::Quiet)) {
+                        const auto stamp = FeedbackUtcNow();
+                        std::string suggested = "scan-failures-";
+                        for (const char unit : stamp) {
+                            if (unit == 'T') suggested += '-';
+                            else if (unit == ':' || unit == 'Z') continue;
+                            else suggested += unit;
+                        }
+                        suggested += ".json";
+                        const std::string target = Platform::ScanFailureDialogs::SaveScanFailureDiagnosticsFileDialogUtf8(g_hwnd, suggested);
+                        if (!target.empty()) {
+                            std::vector<std::string> folders;
+                            if (!state.lastScannedFolders.empty()) folders = state.lastScannedFolders;
+                            else if (!state.lastScannedPath.empty()) folders.push_back(state.lastScannedPath);
+                            const auto context = HarkenSearch::MakeScanFailureDiagnosticsContext(
+                                folders, scanWorkflowSnapshot.discovered, scanView.succeeded,
+                                scanView.skipped, scanView.failed, scanErrorSnapshot, scanErrorCounts,
+                                FeedbackUtcNow());
+                            std::string error;
+                            s_scanDiagnosticsExportOk = HarkenSearch::WriteScanFailureDiagnosticsFile(
+                                target, context, categoryLabelList, &error);
+                            if (!s_scanDiagnosticsExportOk) {
+                                s_scanDiagnosticsExportDetail = error.empty() ? L(Set_ScanFailureExportFailed) : error;
+                            } else {
+                                char line[1024];
+                                std::snprintf(line, sizeof(line), L(Set_ScanFailureExportedFmt), target.c_str());
+                                s_scanDiagnosticsExportDetail = line;
+                            }
+                        }
+                    }
+                    ThemeInspector::RegisterLastItem("scan.failures.exportDiagnostics");
+                    if (ImGui::IsItemHovered()) HarkenSearch::SetTooltip("%s", L(ScanUi_ExportDiagnosticsHint));
+                }
+                if (!s_scanDiagnosticsExportDetail.empty()) {
+                    const ImVec4 ink = s_scanDiagnosticsExportOk ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
+                                                                : ImVec4(0.90f, 0.45f, 0.35f, 1.0f);
+                    ImGui::PushStyleColor(ImGuiCol_Text, ink);
+                    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+                    ImGui::TextWrapped("%s", s_scanDiagnosticsExportDetail.c_str());
+                    ImGui::PopTextWrapPos();
+                    ImGui::PopStyleColor();
+                }
+                if (aura::ui::ActionButton(L(ScanUi_ReturnResult), ImVec2(-1, 32.f), aura::ui::ButtonVariant::Quiet)) {
+                    s_scanDiagnosticsExportDetail.clear();
+                    ImGui::CloseCurrentPopup();
+                }
                 ThemeInspector::RegisterLastItem("scan.failures.back");
                 ImGui::EndPopup();
             }
@@ -37759,7 +37863,7 @@ void RenderUI(AppState& state) {
             ImGui::SetCursorScreenPos({cardPos.x + cardW - 110, cardPos.y + cardH * 0.5f - 10});
             ImGui::Checkbox(u8"##en", &dt.enabled);
             ImGui::SameLine();
-            if (ImGui::SmallButton("X")) removeIdx = i;
+            if (aura::ui::TextInk::SmallButton("X")) removeIdx = i;
 
             ImGui::SetCursorScreenPos({cardPos.x, cardPos.y + cardH + cardPad});
             ImGui::PopID();
@@ -38284,7 +38388,7 @@ void RenderUI(AppState& state) {
                         bool on = s <= sMeRating;
                         if (on) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.85f, 0.20f, 1.0f));
                         char sid[16]; snprintf(sid, sizeof(sid), "%s##mr%d", on ? u8"★" : u8"☆", s);
-                        if (ImGui::SmallButton(sid)) sMeRating = (sMeRating == s) ? 0 : s;
+                        if (aura::ui::TextInk::SmallButton(sid)) sMeRating = (sMeRating == s) ? 0 : s;
                         if (on) ImGui::PopStyleColor();
                     }
                     break;
@@ -38658,7 +38762,7 @@ void RenderUI(AppState& state) {
             ImGui::PushID(i + 1000);
             if (shortcutsEditable) {
                 if (g_shortcuts[i].customKey.key != ImGuiKey_None) {
-                    if (ImGui::SmallButton("X")) {
+                    if (aura::ui::TextInk::SmallButton("X")) {
                         g_shortcuts[i].customKey = KeyBinding();  // Clear custom
                         SaveAppSettings(state);
                     }
@@ -40840,10 +40944,10 @@ void RenderUI(AppState& state) {
 
                 if (!iconOnly) {
                     const ImU32 textCol = isActive ? navActiveTextCol : (navHovered[i] ? navInactiveTextHoverCol : navInactiveTextCol);
-                    const ImVec2 ts = ImGui::CalcTextSize(navItems[i].label);
-                    float textX = itemMin.x + itemPadX + iconW + iconGap;
-                    float textY = itemMin.y + (innerH - ts.y) * 0.5f;
-                    dl->AddText(ImVec2(textX, textY), textCol, navItems[i].label);
+                    const float textX = itemMin.x + itemPadX + iconW + iconGap;
+                    const ImRect navLabel(ImVec2(textX, itemMin.y), ImVec2(textX + 1.0f, itemMin.y + innerH));
+                    dl->AddText(aura::ui::TextInk::LabelOrigin(navLabel, navItems[i].label, ImVec2(0.0f, 0.5f)),
+                                textCol, navItems[i].label);
                 }
             }
 
@@ -41510,12 +41614,13 @@ void RenderUI(AppState& state) {
                     // Overlay: name | description | syntax hint
                     ImVec2 itemMin = ImGui::GetItemRectMin();
                     ImVec2 itemMax = ImGui::GetItemRectMax();
+                    std::string nameStr = "/" + std::string(cmd->name);
                     float x = itemMin.x + 6.0f;
-                    float y = itemMin.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f;
+                    float y = aura::ui::TextInk::LabelOrigin(
+                        ImRect(itemMin, itemMax), nameStr.c_str(), ImVec2(0.0f, 0.5f)).y;
                     ImDrawList* dl = ImGui::GetWindowDrawList();
 
                     // Command name in accent color
-                    std::string nameStr = "/" + std::string(cmd->name);
                     ImVec4 accentVec = ImGui::GetStyleColorVec4(ImGuiCol_CheckMark);
                     dl->AddText(ImVec2(x, y), ImGui::ColorConvertFloat4ToU32(accentVec), nameStr.c_str());
 
@@ -42151,7 +42256,7 @@ void RenderUI(AppState& state) {
         ImFont* emph = GetUIFontEmphasis();
         if (emph) ImGui::PushFont(emph);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-            ImVec2(8.0f, (std::max)(0.0f, (shell.titleHeight - ImGui::GetFontSize()) * 0.5f)));
+            ImVec2(8.0f, (std::max)(0.0f, (shell.titleHeight - ImGui::GetFontSize()) * 0.5f + aura::ui::TextInk::SlotShift())));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.0f, 0.5f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
             independentSimilar ? ImVec2(0.0f, 0.0f) :
@@ -42820,7 +42925,7 @@ void RenderUI(AppState& state) {
         const auto start = ImVec2(shell.insetL + 2.0f, shell.insetT);
         ImGui::SetCursorPos(start);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f,
-            std::max(0.0f, (shell.titleHeight - ImGui::GetFontSize()) * 0.5f)));
+            std::max(0.0f, (shell.titleHeight - ImGui::GetFontSize()) * 0.5f + aura::ui::TextInk::SlotShift())));
         ImGui::PushStyleVar(ImGuiStyleVar_TabBarBorderSize, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kTitleText));
         auto active = renderDockTabStrip(group, selected, true, shell.shellWidth - 4.0f);
@@ -43220,7 +43325,7 @@ void RenderUI(AppState& state) {
                         // (albumTabActive stays false so the full file list shows with all interactions)
                         const auto& selAlbum = state.albumGrid.albums[state.albumGrid.selectedIdx];
                         ImGui::Dummy(ImVec2(0.0f, 2.0f)); // top padding for breadcrumb row
-                        if (ImGui::Button(L(Main_AllAlbumsBackBtn))) {
+                        if (aura::ui::TextInk::Button(L(Main_AllAlbumsBackBtn))) {
                             state.albumGrid.showTrackList = false;
                             // Restore normal search results
                             RefreshSearchResults(state, true);
@@ -43306,7 +43411,7 @@ void RenderUI(AppState& state) {
                                     bool isActive = (state.albumGrid.sortMode == si);
                                     if (isActive) ImGui::PushStyleColor(ImGuiCol_Button,
                                         ImVec4(0.25f,0.28f,0.5f,1.f));
-                                    if (ImGui::SmallButton(sortLabels[si])) {
+                                    if (aura::ui::TextInk::SmallButton(sortLabels[si])) {
                                         if (state.albumGrid.sortMode != si) {
                                             state.albumGrid.sortMode = si;
                                             state.albumGrid.needsReload = true;
@@ -43503,7 +43608,7 @@ void RenderUI(AppState& state) {
                                 if (!alb_.topKey.empty()) {
                                     ImGui::PushStyleColor(ImGuiCol_Text,
                                         ImVec4(0.53f,0.73f,1.f,1.f));
-                                    ImGui::SmallButton(alb_.topKey.c_str());
+                                    aura::ui::TextInk::SmallButton(alb_.topKey.c_str());
                                     ImGui::PopStyleColor();
                                     ImGui::SameLine(0.f,3.f);
                                 }
@@ -43512,14 +43617,14 @@ void RenderUI(AppState& state) {
                                         ImVec4(0.53f,0.87f,0.67f,1.f));
                                     snprintf(pillBuf_, sizeof(pillBuf_),
                                         "%.0f BPM", alb_.avgBpm);
-                                    ImGui::SmallButton(pillBuf_);
+                                    aura::ui::TextInk::SmallButton(pillBuf_);
                                     ImGui::PopStyleColor();
                                     ImGui::SameLine(0.f,3.f);
                                 }
                                 if (alb_.trackCount > 0) {
                                     snprintf(pillBuf_, sizeof(pillBuf_),
                                         "%d trk", alb_.trackCount);
-                                    ImGui::SmallButton(pillBuf_);
+                                    aura::ui::TextInk::SmallButton(pillBuf_);
                                 }
                                 ImGui::PopStyleColor(3);
                                 ImGui::SetWindowFontScale(1.0f);
@@ -43582,7 +43687,7 @@ void RenderUI(AppState& state) {
             // Minimal style: just the glyph, color shifts on hover. No fill, no border.
             const auto& tpTheme = ThemeColors::current();
             ImU32 tpTxtCol = ImGui::GetColorU32(uiWithAlpha(tpTheme.resultsText, tpHov ? 1.0f : 0.55f));
-            tpDl->AddText(ImVec2(tpMin.x + 5.0f, tpMin.y + (tpH - tpTs.y) * 0.5f), tpTxtCol, tpTxt);
+            tpDl->AddText(aura::ui::TextInk::CenteredLabelPos(tpMin, tpMax, tpTxt), tpTxtCol, tpTxt);
 
             if (tpClk) ImGui::OpenPopup("##TabPresets");
             if (tpHov) HarkenSearch::SetTooltip(L(Main_TabPresetTip));
@@ -43832,7 +43937,9 @@ void RenderUI(AppState& state) {
                         ImVec4 mutedCol = ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
                         mutedCol.w *= 0.82f;
                         ImGui::GetWindowDrawList()->AddText(
-                            ImVec2(metaStartX, rowMin.y + (rowMax.y - rowMin.y - nameSize.y) * 0.5f),
+                            aura::ui::TextInk::LabelOrigin(
+                                ImRect(ImVec2(metaStartX, rowMin.y), ImVec2(rowMax.x, rowMax.y)),
+                                metaStr.c_str(), ImVec2(0.0f, 0.5f)),
                             ImGui::GetColorU32(mutedCol), metaStr.c_str());
                     }
                     if (rowHovered && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
@@ -44754,7 +44861,7 @@ void RenderUI(AppState& state) {
                         activeFilters[i].type == FilterChipType::Album;
                     const std::string& chipDisplay = filterChipDisplays[i];
                     std::string chipLabel = chipDisplay + u8" ×";
-                    bool chipClicked = ImGui::Button(chipLabel.c_str());
+                    bool chipClicked = aura::ui::TextInk::Button(chipLabel.c_str());
 #if ARIS_PREVIEW_ISOLATION
                     const char* qaChipKey = activeFilters[i].type == FilterChipType::CoverKey ? "chip_cover_key" :
                         activeFilters[i].type == FilterChipType::CoverMode ? "chip_cover_mode" :
@@ -44913,7 +45020,7 @@ void RenderUI(AppState& state) {
                 ImGui::PushStyleColor(ImGuiCol_Button, useLightThemeFilterChips ? ImVec4(0.62f, 0.60f, 0.50f, 0.92f) : ImVec4(0.44f, 0.36f, 0.23f, 0.28f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, useLightThemeFilterChips ? ImVec4(0.56f, 0.54f, 0.44f, 0.98f) : ImVec4(0.56f, 0.44f, 0.28f, 0.44f));
                 ImGui::PushStyleColor(ImGuiCol_Text, useLightThemeFilterChips ? ImVec4(1.0f, 1.0f, 1.0f, 0.98f) : ImVec4(0.98f, 0.90f, 0.74f, 0.86f));
-                if (ImGui::Button(L(Main_ClearAllBtn2))) {
+                if (aura::ui::TextInk::Button(L(Main_ClearAllBtn2))) {
                     ClearAllFiltersForShowAll(state);
                     RefreshSearchResults(state, true);
                     state.syncToTab();
@@ -45003,7 +45110,7 @@ void RenderUI(AppState& state) {
             constexpr double kSearchFeedbackDelaySeconds = 0.4;
             const bool searching =
                 !emptyLibrary && state.asyncSearchInProgress &&
-                searchElapsed >= kSearchFeedbackDelaySeconds;
+                (state.ucsStartupSearchDeferred || searchElapsed >= kSearchFeedbackDelaySeconds);
             const bool noResults =
                 state.viewMode == ViewMode::Database &&
                 !emptyLibrary &&
@@ -49504,7 +49611,8 @@ void RenderUI(AppState& state) {
             barDl->AddLine(ImVec2(rMin.x + 6.0f, rMax.y - 1.0f), ImVec2(rMax.x - 6.0f, rMax.y - 1.0f),
                            modeBorder, isMusicMode ? 2.0f : 1.0f);
 
-            ImVec2 textPos(curX + 8.0f, modeBtnY + (modeBtnH - ImGui::GetTextLineHeight()) * 0.5f);
+            ImVec2 textPos(curX + 8.0f, aura::ui::TextInk::LabelOrigin(
+                ImRect(rMin, rMax), modeLabel, ImVec2(0.0f, 0.5f)).y);
             barDl->AddText(textPos, modeText, modeLabel);
 
             ImGui::SetCursorScreenPos(rMin);
@@ -49572,10 +49680,12 @@ void RenderUI(AppState& state) {
             ImFont* mono = GetUIWaveformTimecodeFont();
             const float tcFontSize = workspacePx((float)kChromeFontPx * 1.57f);
             ImVec2 tcTextSize = mono ? mono->CalcTextSizeA(tcFontSize, FLT_MAX, 0.0f, tcText) : ImGui::CalcTextSize(tcText);
-            ImVec2 tcTextPos(
-                tcPos.x + (tcWidth - tcTextSize.x) * 0.5f,
-                tcPos.y + (tcHeight - tcTextSize.y) * 0.5f - 1.0f
-            );
+            if (mono) ImGui::PushFont(mono, tcFontSize);
+            const float tcTextY = aura::ui::TextInk::LabelOrigin(
+                ImRect(ImVec2(tcPos.x, tcPos.y), ImVec2(tcPos.x + tcWidth, tcPos.y + tcHeight)),
+                tcText, ImVec2(0.5f, 0.5f)).y;
+            if (mono) ImGui::PopFont();
+            ImVec2 tcTextPos(tcPos.x + (tcWidth - tcTextSize.x) * 0.5f, tcTextY);
             ImU32 tcColor = tcHovered
                 ? kThemeTimecodeTextHover
                 : ImGui::GetColorU32(transportBarIsDark
@@ -50011,7 +50121,8 @@ void RenderUI(AppState& state) {
 
             const ImVec2 kbBadgeMax(kbBadgePos.x + kKeyBpmWidth, kbBadgePos.y + kKeyBpmHeight);
             const ImU32 kbBadgeBgU32 = ImGui::GetColorU32(kbBadgeBg);
-            const float textY = kbBadgePos.y + (kKeyBpmHeight - ImGui::GetTextLineHeight()) * 0.5f;
+            const float textY = aura::ui::TextInk::LabelOrigin(
+                ImRect(kbBadgePos, kbBadgeMax), keyStr.c_str(), ImVec2(0.0f, 0.5f)).y;
             const ImVec4 kbClipRect(kbBadgePos.x + 6.0f, kbBadgePos.y,
                                     kbBadgeMax.x - 6.0f, kbBadgeMax.y);
 
@@ -50193,10 +50304,10 @@ void RenderUI(AppState& state) {
             const ImVec4 volumeShellSurface = TransportContrast::Over(
                 ImGui::ColorConvertU32ToFloat4(kThemeControlShell), transportBarBg);
             float jitter = isOverdriven ? (signalLevel * 1.5f * sinf(time * 40.0f)) : 0.0f;
-            ImVec2 textDrawPos(
-                volPos.x + (volWidth - textSize.x) / 2,
-                volPos.y + (volHeight - textSize.y) / 2 + jitter
-            );
+            ImVec2 textDrawPos = aura::ui::TextInk::LabelOrigin(
+                ImRect(volPos, ImVec2(volPos.x + volWidth, volPos.y + volHeight)),
+                volText, ImVec2(0.5f, 0.5f));
+            textDrawPos.y += jitter;
             auto volumeSurfaceAt = [&](float x) {
                 const float offset=x-(volPos.x+2);
                 // Match the existing rectangles and their paint order, including
@@ -50587,12 +50698,12 @@ void RenderUI(AppState& state) {
                         }
                         ImGui::SameLine();
                         if (bmCur > 0.0f) {
-                            if (ImGui::SmallButton(L(Main_SwitchOff))) {
+                            if (aura::ui::TextInk::SmallButton(L(Main_SwitchOff))) {
                                 state.audioEngine.setBassMonoFreq(0.0f);
                                 ImGui::CloseCurrentPopup();
                             }
                         } else {
-                            if (ImGui::SmallButton(L(Main_SwitchOn))) {
+                            if (aura::ui::TextInk::SmallButton(L(Main_SwitchOn))) {
                                 float val = (float)atof(bmInputBuf);
                                 if (val >= 20.0f && val <= 500.0f)
                                     state.audioEngine.setBassMonoFreq(val);
@@ -50692,10 +50803,10 @@ void RenderUI(AppState& state) {
 
                 if (state.pendingBpm.isAnalyzing) {
                     ImGui::BeginDisabled();
-                    ImGui::Button(L(Main_BpmMenuBtn), ImVec2(58.0f, bpmBtnH));
+                    aura::ui::TextInk::Button(L(Main_BpmMenuBtn), ImVec2(58.0f, bpmBtnH));
                     ImGui::EndDisabled();
                 } else {
-                    if (ImGui::Button(L(Main_BpmDetectBtn), ImVec2(58.0f, bpmBtnH))) {
+                    if (aura::ui::TextInk::Button(L(Main_BpmDetectBtn), ImVec2(58.0f, bpmBtnH))) {
                         DIAG_ACTION("Music", "DetectBpmShortcut");
                         SubmitBpmDetect();
                     }
@@ -50705,7 +50816,7 @@ void RenderUI(AppState& state) {
                 curX = ImGui::GetItemRectMax().x + 4.0f;
 
                 ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                if (ImGui::Button(L(Main_TapTempoBtn), ImVec2(50.0f, bpmBtnH))) {
+                if (aura::ui::TextInk::Button(L(Main_TapTempoBtn), ImVec2(50.0f, bpmBtnH))) {
                     DIAG_ACTION("Music", "TapTempoShortcut");
                     state.tapTempo.tap();
                     if (state.tapTempo.hasResult()) {
@@ -50733,7 +50844,7 @@ void RenderUI(AppState& state) {
                             HarkenSearch::SetTooltip(L(Main_NoTempoTooltip));
                         curX = ImGui::GetItemRectMax().x + 4.0f;
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                        if (ImGui::SmallButton(L(Main_IconCross))) {
+                        if (aura::ui::TextInk::SmallButton(L(Main_IconCross))) {
                             state.pendingBpm.isReady = false;
                             state.pendingBpm.failed  = false;
                         }
@@ -50746,7 +50857,7 @@ void RenderUI(AppState& state) {
                         curX = ImGui::GetItemRectMax().x + 4.0f;
 
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                        if (ImGui::SmallButton("/2")) {
+                        if (aura::ui::TextInk::SmallButton("/2")) {
                             state.pendingBpm.bpm *= 0.5f;
                             state.pendingBpm.bubbleTimer = 0.0;
                         }
@@ -50754,7 +50865,7 @@ void RenderUI(AppState& state) {
                         curX = ImGui::GetItemRectMax().x + 2.0f;
 
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                        if (ImGui::SmallButton(L(Main_HalfSpeedBtn))) {
+                        if (aura::ui::TextInk::SmallButton(L(Main_HalfSpeedBtn))) {
                             state.pendingBpm.bpm *= 2.0f;
                             state.pendingBpm.bubbleTimer = 0.0;
                         }
@@ -50762,7 +50873,7 @@ void RenderUI(AppState& state) {
                         curX = ImGui::GetItemRectMax().x + 6.0f;
 
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                        if (ImGui::SmallButton(L(Main_IconCheck))) {
+                        if (aura::ui::TextInk::SmallButton(L(Main_IconCheck))) {
                             if (state.currentFileId >= 0) {
                                 state.database.setMusicBpm(
                                     state.currentFileId,
@@ -50791,7 +50902,7 @@ void RenderUI(AppState& state) {
                         curX = ImGui::GetItemRectMax().x + 2.0f;
 
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                        if (ImGui::SmallButton(L(Main_IconCross))) {
+                        if (aura::ui::TextInk::SmallButton(L(Main_IconCross))) {
                             state.pendingBpm.isReady = false;
                             state.pendingBpm.failed  = false;
                             state.tapTempo.reset();
@@ -50820,7 +50931,7 @@ void RenderUI(AppState& state) {
                             state.beatGridVisible
                                 ? ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]
                                 : ImGui::GetStyle().Colors[ImGuiCol_Button]);
-                        if (ImGui::Button(L(Main_GridToggleBtn), ImVec2(38.0f, bpmBtnH))) {
+                        if (aura::ui::TextInk::Button(L(Main_GridToggleBtn), ImVec2(38.0f, bpmBtnH))) {
                             state.beatGridVisible = !state.beatGridVisible;
                             if (state.beatGridVisible && availBpm > 0.0f)
                                 state.beatGridBpm = availBpm;
@@ -50840,7 +50951,7 @@ void RenderUI(AppState& state) {
                         state.beatGridSnapEnabled
                             ? ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]
                             : ImGui::GetStyle().Colors[ImGuiCol_Button]);
-                    if (ImGui::Button(L(Main_BeatSnapBtn), ImVec2(26.0f, bpmBtnH))) // ⊞
+                    if (aura::ui::TextInk::Button(L(Main_BeatSnapBtn), ImVec2(26.0f, bpmBtnH))) // ⊞
                         state.beatGridSnapEnabled = !state.beatGridSnapEnabled;
                     ImGui::PopStyleColor();
                     if (HoveredForHelp())
@@ -50849,7 +50960,7 @@ void RenderUI(AppState& state) {
                     curX = ImGui::GetItemRectMax().x + 4.0f;
 
                     ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                    if (ImGui::SmallButton("<<")) {
+                    if (aura::ui::TextInk::SmallButton("<<")) {
                         state.beatGridOffset -= 0.010f;
                         if (state.beatGridOffset < 0.0f) state.beatGridOffset = 0.0f;
                     }
@@ -50858,7 +50969,7 @@ void RenderUI(AppState& state) {
                     curX = ImGui::GetItemRectMax().x + 2.0f;
 
                     ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                    if (ImGui::SmallButton(">>"))
+                    if (aura::ui::TextInk::SmallButton(">>"))
                         state.beatGridOffset += 0.010f;
                     if (HoveredForHelp())
                         HarkenSearch::SetTooltip(L(Main_GridNudgePlusTooltip));
@@ -50879,7 +50990,7 @@ void RenderUI(AppState& state) {
                         HarkenSearch::SetTooltip(L(Main_BpmBatchScanningTooltip), frac * 100.f, done, total);
                     curX = ImGui::GetItemRectMax().x + 4.0f;
                     ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                    if (ImGui::SmallButton(L(Main_BatchStopCancelBtn)))
+                    if (aura::ui::TextInk::SmallButton(L(Main_BatchStopCancelBtn)))
                         state.musicAnalyzer.batchCancel();
                     curX = ImGui::GetItemRectMax().x + 6.0f;
                 } else {
@@ -50920,7 +51031,7 @@ void RenderUI(AppState& state) {
                         curX = ImGui::GetItemRectMax().x + 4.0f;
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
                     }
-                    if (ImGui::SmallButton(L(Main_ScanBpmBtn))) {
+                    if (aura::ui::TextInk::SmallButton(L(Main_ScanBpmBtn))) {
                         DIAG_ACTION("Music", "ScanBpmButton");
                         s_lastBatchDone  = 0;
                         s_lastBatchFound = 0;
@@ -50968,7 +51079,7 @@ void RenderUI(AppState& state) {
             const ImVec4 exportSurface = TransportContrast::Over(ImGui::GetStyleColorVec4(ImGuiCol_Button), transportBarBg);
             ImGui::PushStyleColor(ImGuiCol_Text, TransportContrast::ForSurface(
                 ImGui::GetStyleColorVec4(ImGuiCol_Text), exportSurface, 4.7));
-            const bool exportRegionClicked = ImGui::Button(L(Main_ExportRegionBtn), exportSize);
+            const bool exportRegionClicked = aura::ui::TextInk::Button(L(Main_ExportRegionBtn), exportSize);
             TransportVisualAudit::Item("selection.export", true, ImGui::GetColorU32(ImGuiCol_Text), ImGui::GetColorU32(exportSurface));
             ImGui::PopStyleColor();
             if (exportRegionClicked) {
@@ -51241,7 +51352,7 @@ void RenderUI(AppState& state) {
         ImGui::PopStyleVar();
         if (m5HasOverflow) {
             ImGui::SameLine(0, 4.0f);
-            if (ImGui::Button(L(Main_M5OverflowBtn), ImVec2(26, 0))) {
+            if (aura::ui::TextInk::Button(L(Main_M5OverflowBtn), ImVec2(26, 0))) {
                 ImGui::OpenPopup("##M5OverflowPopup");
             }
             TransportVisualAudit::Item("spectrum.overflow", true, ImGui::GetColorU32(ImGuiCol_Text), ImGui::GetColorU32(ImGuiCol_Button));
@@ -51291,10 +51402,12 @@ void RenderUI(AppState& state) {
         if (!topBarStatusText.empty() && topBarStatusMaxX > topBarStatusMinX + 48.0f) {
             ImFont* statusFont = GetUIFontRegular();
             const float statusFontSize = statusFont ? statusFont->LegacySize : ImGui::GetFontSize();
-            const ImVec2 statusTextSize = statusFont
-                ? statusFont->CalcTextSizeA(statusFontSize, FLT_MAX, 0.0f, topBarStatusText.c_str())
-                : ImGui::CalcTextSize(topBarStatusText.c_str());
-            const float statusTextY = barOrigin.y + std::floor((kBarH - statusTextSize.y) * 0.5f);
+            if (statusFont) ImGui::PushFont(statusFont, statusFontSize);
+            const float statusTextY = aura::ui::TextInk::LabelOrigin(
+                ImRect(ImVec2(topBarStatusMinX, barOrigin.y),
+                       ImVec2(topBarStatusMaxX, barOrigin.y + kBarH)),
+                topBarStatusText.c_str(), ImVec2(0.0f, 0.5f)).y;
+            if (statusFont) ImGui::PopFont();
             const float statusTextX = topBarStatusMinX + 8.0f;
             const ImVec4 statusTone = uiWithAlpha(
                 uiMix(transportColors.text, transportColors.waveform, transportBarIsDark ? 0.10f : 0.18f),
@@ -51712,11 +51825,11 @@ void RenderUI(AppState& state) {
             pwDl->AddRect(segTL, segBR, pitchWheelBorder, 2.0f, 0, 1.0f);
             const char* segLblL = "ST";
             const char* segLblR = "Hz";
-            ImVec2 segLSz = ImGui::CalcTextSize(segLblL);
-            ImVec2 segRSz = ImGui::CalcTextSize(segLblR);
-            pwDl->AddText(ImVec2(pwX + 2 + (segHalfW - segLSz.x) * 0.5f, segY + (segH - segLSz.y) * 0.5f),
+            pwDl->AddText(aura::ui::TextInk::CenteredLabelPos(
+                              ImVec2(pwX + 2, segY), ImVec2(pwX + 2 + segHalfW, segY + segH), segLblL),
                           freqShiftMode ? segInactiveTxt : segActiveTxt, segLblL);
-            pwDl->AddText(ImVec2(pwX + 2 + segHalfW + (segHalfW - segRSz.x) * 0.5f, segY + (segH - segRSz.y) * 0.5f),
+            pwDl->AddText(aura::ui::TextInk::CenteredLabelPos(
+                              ImVec2(pwX + 2 + segHalfW, segY), ImVec2(pwX + 2 + segTotalW, segY + segH), segLblR),
                           freqShiftMode ? segActiveTxt : segInactiveTxt, segLblR);
 
 // INTERACTION
@@ -52313,8 +52426,9 @@ void RenderUI(AppState& state) {
                 ImVec2 textSize = ImGui::CalcTextSize(zoomText);
                 // Avoid clipped text: only render inside the bar when there is enough vertical room.
                 if (scrollBarHeight >= textSize.y + 4.0f) {
-                    scrollDl->AddText(ImVec2(scrollPos.x + (scrollWidth - textSize.x) / 2,
-                                            scrollPos.y + (scrollBarHeight - textSize.y) / 2),
+                    scrollDl->AddText(aura::ui::TextInk::LabelOrigin(
+                        ImRect(scrollPos, ImVec2(scrollPos.x + scrollWidth, scrollPos.y + scrollBarHeight)),
+                        zoomText, ImVec2(0.5f, 0.5f)),
                                       isLightWaveTheme && wsc ? wsc->wZoomLabel : IM_COL32(126, 154, 194, 196), zoomText);
                 }
 
@@ -52481,8 +52595,9 @@ void RenderUI(AppState& state) {
 
             // 4. Left filename lane ? clipped so it never collides with center / DAW lanes.
             footerDl->PushClipRect(p0, p1, true);
-            ImVec2 nameTextSize = ImGui::CalcTextSize(footerLeadingText.c_str());
-            float nameY = p0.y + std::floor(std::max(3.0f, (waveFileNameBarHeight - nameTextSize.y) * 0.5f));
+            float nameY = aura::ui::TextInk::LabelOrigin(
+                ImRect(ImVec2(p0.x, p0.y), ImVec2(p0.x + waveformWidth, p0.y + waveFileNameBarHeight)),
+                footerLeadingText.c_str(), ImVec2(0.0f, 0.5f)).y;
             ImU32 textCol = ImGui::GetColorU32(uiWithAlpha(
                 uiMix(footerModules.transport.text, footerBase, footerIsLight ? 0.22f : 0.28f),
                 footerIsLight ? 0.84f : 0.92f));
@@ -52855,11 +52970,9 @@ void RenderUI(AppState& state) {
                         normalizeOn ? cModeActiveGlow : (normalizeHov ? cFlatHov : cModeDefaultBg),
                         flatR);
                     const ImU32 normalizeCol = normalizeOn ? cActiveOn : (normalizeHov ? cIconHov : cIcon);
-                    const ImVec2 loudnessTextSize = ImGui::CalcTextSize("Loudness");
                     miniDl->AddText(
-                        ImVec2(
-                            std::floor(normalizeP.x + (footerLoudnessBtnW - loudnessTextSize.x) * 0.5f),
-                            std::floor(normalizeP.y + (btnH - loudnessTextSize.y) * 0.5f)),
+                        aura::ui::TextInk::CenteredLabelPos(
+                            normalizeP, ImVec2(normalizeP.x + footerLoudnessBtnW, normalizeP.y + btnH), "Loudness"),
                         normalizeCol,
                         "Loudness");
                     bx += footerLoudnessBtnW + mGap;
@@ -53646,12 +53759,13 @@ void RenderUI(AppState& state) {
                          info.fileName.c_str(), info.sampleRate, info.format.c_str());
 
                 ImGui::PushFont(GetUIFontEmphasis());
-                ImVec2 ts = ImGui::CalcTextSize(hudText);
                 ImU32 textCol = kUseLightSoftWaveHud
                     ? ImGui::GetColorU32(kLightSoftHudText)
                     : IM_COL32(220, 235, 255, 255);
-                hudDl->AddText(ImVec2(waveformPos.x + (waveformWidth - ts.x) * 0.5f, hudY0 + (hudHeight - ts.y) * 0.5f),
-                               textCol, hudText);
+                hudDl->AddText(aura::ui::TextInk::LabelOrigin(
+                    ImRect(ImVec2(waveformPos.x, hudY0),
+                           ImVec2(waveformPos.x + waveformWidth, hudY0 + hudHeight)),
+                    hudText, ImVec2(0.5f, 0.5f)), textCol, hudText);
                 ImGui::PopFont();
             }
         }
@@ -54240,7 +54354,8 @@ void RenderUI(AppState& state) {
                 hit.side == aura::ui::dock::DockSide::Right ? L(Dock_UxDropRight) :
                 hit.side == aura::ui::dock::DockSide::Top ? L(Dock_UxDropTop) : L(Dock_UxDropBottom);
             const ImVec2 textSize = ImGui::CalcTextSize(hint);
-            const ImVec2 at(box.x + (box.width - textSize.x) * .5f, box.y + (box.height - textSize.y) * .5f);
+            const ImVec2 at = aura::ui::TextInk::LabelOrigin(
+                ImRect(low, high), hint, ImVec2(0.5f, 0.5f));
             if (!resultsHome) {
                 overlay->AddRectFilled(ImVec2(at.x - 10, at.y - 6),
                     ImVec2(at.x + textSize.x + 10, at.y + textSize.y + 6),
@@ -55268,27 +55383,27 @@ void RenderUI(AppState& state) {
             ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings;
         beginSharedDockWindowHost(
             L(Tools_DockTestWindow), &g_dockTestWindowOpen, dockTestControlFlags);
-        if (ImGui::Button(L(Tools_ResetDockTestLayout))) {
+        if (aura::ui::TextInk::Button(L(Tools_ResetDockTestLayout))) {
             ResetDockTestLayout();
         }
-        if (ImGui::Button(L(DockTest_Filter))) {
+        if (aura::ui::TextInk::Button(L(DockTest_Filter))) {
             OpenDockTestModule(kDockTestModuleIds[0], aura::ui::dock::DockSide::Left, 0.24f);
         }
-        if (ImGui::Button(L(DockTest_Info))) {
+        if (aura::ui::TextInk::Button(L(DockTest_Info))) {
             OpenDockTestModule(kDockTestModuleIds[1], aura::ui::dock::DockSide::Right, 0.24f);
         }
-        if (ImGui::Button(L(DockTest_AddNext))) {
+        if (aura::ui::TextInk::Button(L(DockTest_AddNext))) {
             OpenNextDockTestModule();
         }
         ImGui::SameLine();
-        if (ImGui::Button(L(DockTest_AddAll))) {
+        if (aura::ui::TextInk::Button(L(DockTest_AddAll))) {
             OpenAllDockTestModules();
         }
         ImGui::Text("%s: %d/%d; %d/%d",
                     L(DockTest_Capacity), DockTestActiveCount(),
                     kDockTestPanelCapacity, dockedLeafCount,
                     aura::ui::dock::kDockFrameModuleCapacity);
-        if (ImGui::Button(L(DockTest_Band))) {
+        if (aura::ui::TextInk::Button(L(DockTest_Band))) {
             g_dockTestBandHintsVisible = !g_dockTestBandHintsVisible;
         }
         ImGui::End();

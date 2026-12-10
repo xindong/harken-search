@@ -12,6 +12,7 @@
 #include "Theme.h"
 #include "ThemeInspector.h"
 #include "UIRenderer.h"
+#include "ui/TextInk.h"
 #include "ui/TransportContrast.h"
 
 #include <algorithm>
@@ -412,21 +413,29 @@ static void DrawSimilarSoundsResultsTable(
                     state.audioEngine.seekToPosition(seekPos);
                 }
             }
-            const auto alignRowText = [&]() {
-                if (sharedPanelLayout) ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
-                    std::max(0.0f, (similarRowHeight - ImGui::GetTextLineHeight()) * 0.5f));
+            const auto alignRowText = [&](const char* text) {
+                if (!sharedPanelLayout || !text) return;
+                const ImVec2 screen = ImGui::GetCursorScreenPos();
+                const float local = ImGui::GetCursorPosY();
+                const float target = TextInk::LabelOrigin(
+                    ImRect(screen, ImVec2(screen.x + 1.0f, screen.y + similarRowHeight)),
+                    text, ImVec2(0.0f, 0.5f)).y;
+                ImGui::SetCursorPosY(local + (target - screen.y));
             };
+            const std::string durationText = FormatTime(row.durationSeconds);
+            const char* formatText = row.format.empty() ? "-" : row.format.c_str();
+            char scoreText[16];
+            std::snprintf(scoreText, sizeof(scoreText), "%d", static_cast<int>(
+                std::clamp(row.similarity, 0.0f, 1.0f) * 100.0f + 0.5f));
             ImGui::TableSetColumnIndex(2);
-            alignRowText();
-            ImGui::TextUnformatted(FormatTime(row.durationSeconds).c_str());
+            alignRowText(durationText.c_str());
+            ImGui::TextUnformatted(durationText.c_str());
             ImGui::TableSetColumnIndex(3);
-            alignRowText();
-            ImGui::TextUnformatted(row.format.empty() ? "-" : row.format.c_str());
+            alignRowText(formatText);
+            ImGui::TextUnformatted(formatText);
             ImGui::TableSetColumnIndex(4);
-            alignRowText();
-            const int score = static_cast<int>(
-                std::clamp(row.similarity, 0.0f, 1.0f) * 100.0f + 0.5f);
-            ImGui::Text("%d", score);
+            alignRowText(scoreText);
+            ImGui::TextUnformatted(scoreText);
             if (!sharedPanelStyle) ImGui::PopStyleColor();
             if (ImGui::IsItemHovered() && row.breakdown.valid && HarkenSearch::BeginTooltip()) {
                 ImGui::TextUnformatted(L(Similar_ScoreTooltip));
@@ -656,7 +665,10 @@ static void DrawSimilarSoundsBody(AppState& state, bool windowFocused, bool inde
     if (headingVisible) {
         if (!sharedPanelLayout) {
             const float rowY = ImGui::GetCursorPosY();
-            ImGui::SetCursorPosY(rowY + (36.0f - ImGui::GetTextLineHeight()) * 0.5f);
+            const ImVec2 headingScreen = ImGui::GetCursorScreenPos();
+            ImGui::SetCursorPosY(rowY + TextInk::LabelOrigin(
+                ImRect(headingScreen, ImVec2(headingScreen.x + 1.0f, headingScreen.y + 36.0f)),
+                L(Similar_Results), ImVec2(0.0f, 0.5f)).y - headingScreen.y);
         }
         ImGui::TextUnformatted(L(Similar_Results));
         ImGui::SameLine();
