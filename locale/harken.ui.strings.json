@@ -5048,6 +5048,13 @@
       "ja": "連続（自動で次へ）"
     },
     {
+      "id": "Set_AutoplayFolderOnClick",
+      "type": "ui",
+      "zh": "点击文件夹自动播放",
+      "en": "Autoplay on folder click",
+      "ja": "フォルダークリックで自動再生"
+    },
+    {
       "id": "Set_EnableFadeOnJump",
       "type": "ui",
       "zh": "启用跳转时的淡入淡出",
@@ -9239,6 +9246,13 @@
       "zh": "%d 个筛选生效",
       "en": "%d filters active",
       "ja": "%d 件のフィルタが有効"
+    },
+    {
+      "id": "Results_SearchSyntaxError",
+      "type": "ui",
+      "zh": "搜索语法有误，请检查引号、括号和运算符。",
+      "en": "Check your search syntax for unmatched quotes or parentheses, or misplaced operators.",
+      "ja": "検索の構文に誤りがあります。引用符、括弧、演算子を確認してください。"
     },
     {
       "id": "Results_SearchingFmt",

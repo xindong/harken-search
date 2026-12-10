@@ -3104,6 +3104,10 @@ int testCoverWallAggregationPrewarmsTileMembershipForVisibleEntries() {
         return 1;
     }
 
+    // The fixture uses synthetic hashes and paths without audio files. The startup
+    // thumbnail repair worker can clear those hashes before the wall reads them.
+    db.stopCoverPhashBackfillWorker();
+
     int failures = 0;
     auto addEmbeddedFile = [&](const std::string& filePath, const std::string& key) {
         AudioRecord r;

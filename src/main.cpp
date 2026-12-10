@@ -5948,6 +5948,7 @@ void LoadAppSettings(AppState& state) {
     // Playback/UI behavior
     state.settings.playbackMode = (PlaybackMode)ParseInt(kv["playbackMode"], (int)state.settings.playbackMode);
     state.settings.autoplayOnSelect = ParseBool(kv["autoplayOnSelect"], state.settings.autoplayOnSelect);
+    state.settings.autoplayFolderOnClick = ParseBool(kv["autoplayFolderOnClick"], state.settings.autoplayFolderOnClick);
     state.settings.showMilliseconds = ParseBool(kv["showMilliseconds"], state.settings.showMilliseconds);
     state.settings.showFrameNumber = ParseBool(kv["showFrameNumber"], state.settings.showFrameNumber);
     state.settings.hideWindowOnDrag = ParseBool(kv["hideWindowOnDrag"], state.settings.hideWindowOnDrag);
@@ -6910,6 +6911,7 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     // Playback/UI behavior
     items.push_back({"playbackMode", std::to_string((int)state.settings.playbackMode)});
     items.push_back({"autoplayOnSelect", state.settings.autoplayOnSelect ? "1" : "0"});
+    items.push_back({"autoplayFolderOnClick", state.settings.autoplayFolderOnClick ? "1" : "0"});
     items.push_back({"showMilliseconds", state.settings.showMilliseconds ? "1" : "0"});
     items.push_back({"showFrameNumber", state.settings.showFrameNumber ? "1" : "0"});
     items.push_back({"hideWindowOnDrag", state.settings.hideWindowOnDrag ? "1" : "0"});
@@ -10616,6 +10618,7 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     }
     state.pendingSearchRequestId = id;
     state.asyncSearchInProgress = true;
+    state.filterQuerySyntaxError = false;
     state.lastSearchStartedAt = std::chrono::steady_clock::now();
     // The same follow-up channel carries either facets or a deferred count.
     // Navigation can suppress facets while still deferring the total count.
@@ -11450,15 +11453,81 @@ inline void MarkPlaylistOpenFrame() {}
 } // namespace
 #endif
 
+static void PlayFirstAudioOfFilteredFolder(AppState& state);
+
+// A pending folder-click audition belongs to the view it was requested in.
+static bool FolderAutoplayViewMatches(const AppState& state,
+                                      aura::folder_autoplay::View view) {
+    switch (view) {
+        case aura::folder_autoplay::View::Database:
+            return state.viewMode == ViewMode::Database;
+        case aura::folder_autoplay::View::Browser:
+            return state.viewMode == ViewMode::Browser;
+        case aura::folder_autoplay::View::Playlist:
+            return state.viewMode == ViewMode::Playlist;
+        default:
+            return false;
+    }
+}
+
+// Arm the shared wait slot for a new folder-click intent. The epoch is a
+// click-scope counter (distinct from any search request id): it only advances
+// when the user clicks again or the scope changes, so a same-scope refresh that
+// supersedes the original request can still satisfy the intent.
+static void RequestFolderAutoplay(AppState& state,
+                                  aura::folder_autoplay::View view,
+                                  const std::string& path) {
+    ++state.folderAutoplayClickEpoch;
+    state.folderAutoplayPending.Request(view, path, state.folderAutoplayClickEpoch);
+}
+
+// REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+// Every async search delivery goes through this one place, so a folder-click
+// audition is checked exactly once per applied result against the shared wait
+// slot (view + folder + request generation) instead of per call site.
+static void ApplyAsyncSearchDelivery(AppState& state, AsyncSearchResult& result) {
+    const bool refreshDelivery = result.kind == AsyncSearchKind::Refresh && result.success;
+
+    aura::search::Apply(
+        state, result, g_loadAllBatchRuntime, g_searchQueryTiming,
+        kLoadAllThreshold, g_resultsMiniWaveColumnVisible,
+        BuildAsyncSearchResultApplicationEffects());
+    MarkPlaylistOpenApplied();
+
+    if (!refreshDelivery) {
+        return;
+    }
+
+    // Which folder-click audition can this delivery satisfy: a database folder
+    // filter, a playlist folder filter, or a folder-type playlist's aggregated
+    // (sub-playlist union) view. The wait slot matches on view + path + request
+    // generation, so anything already superseded is dropped.
+    aura::folder_autoplay::View waitView = aura::folder_autoplay::View::None;
+    std::string waitPath;
+    if (result.folderFilterActive && state.viewMode == ViewMode::Database) {
+        waitView = aura::folder_autoplay::View::Database;
+        waitPath = result.selectedFolderPath;
+    } else if (result.folderFilterActive && state.viewMode == ViewMode::Playlist) {
+        waitView = aura::folder_autoplay::View::Playlist;
+        waitPath = result.selectedFolderPath;
+    } else if (result.playlistAggregatedView && state.viewMode == ViewMode::Playlist) {
+        waitView = aura::folder_autoplay::View::Playlist;
+        waitPath = "playlist:" + std::to_string(result.playlistId);
+    } else {
+        return;
+    }
+
+    if (!state.folderAutoplayPending.Accept(waitView, waitPath, state.folderAutoplayClickEpoch)) {
+        return;
+    }
+    PlayFirstAudioOfFilteredFolder(state);
+}
+
 bool PumpOneAsyncSearchResult(AppState& state) {
     return aura::search::PumpOne(
         state,
         [](AppState& appState, AsyncSearchResult& result) {
-            aura::search::Apply(
-                appState, result, g_loadAllBatchRuntime, g_searchQueryTiming,
-                kLoadAllThreshold, g_resultsMiniWaveColumnVisible,
-                BuildAsyncSearchResultApplicationEffects());
-            MarkPlaylistOpenApplied();
+            ApplyAsyncSearchDelivery(appState, result);
         });
 }
 
@@ -12660,6 +12729,16 @@ static void NavigateBrowserToFolder(AppState& state,
     SyncBrowserPathBuffer(state);
 }
 
+// REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+// A folder click in the browser view arms the shared wait slot with the directory
+// it just entered and that navigation's epoch, so only the scan of that same
+// directory may audition anything.
+static void RequestBrowserFolderClickAutoplay(AppState& state) {
+    state.folderAutoplayPending.Request(aura::folder_autoplay::View::Browser,
+                                        state.fileBrowser.getCurrentPath(),
+                                        state.fileBrowser.navigationEpoch());
+}
+
 static std::string ResolveBrowserEntryFolderPath(const FileEntry& entry) {
     if (entry.isDirectory) {
         return entry.fullPath;
@@ -12691,12 +12770,25 @@ void OpenFolderShortcut(AppState& state, const FolderShortcut& shortcut) {
     if (shortcut.openInBrowser) {
         state.viewMode = ViewMode::Browser;
         NavigateBrowserToFolder(state, shortcut.path, state.fileBrowser.getScope());
+        if (state.settings.autoplayFolderOnClick) {
+            RequestBrowserFolderClickAutoplay(state);
+        } else {
+            state.folderAutoplayPending.Clear();
+        }
     } else {
         state.selectedFolderPath = HarkenSearch::CanonicalFolderPath(shortcut.path);
         state.folderFilterActive = true;
         state.viewMode = ViewMode::Database;
         state.preferDeferredCountForNextRefresh = true;
         RefreshSearchResults(state, true);
+        // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST: a database folder shortcut is a
+        // folder click on the left panel too, so it arms the same shared wait slot.
+        if (state.settings.autoplayFolderOnClick) {
+            RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,
+                                  state.selectedFolderPath);
+        } else {
+            state.folderAutoplayPending.Clear();
+        }
     }
     state.syncToTab();
 }
@@ -12734,6 +12826,74 @@ static void BeginBrowserPathAudition(AppState& state,
     state.currentFileId = -1;
     ScheduleDeferredWaveformDetail(state, entry.fullPath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
     ResetWaveformZoom(state);
+}
+
+// REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+// Folder clicks on either surface route their "audition the first audio" wish
+// through one wait slot (view + path + generation). The newest click wins and a
+// delivery from an older generation is dropped, so rapid clicking cannot play a
+// stale folder. Below are only the two consumers of that slot.
+
+// Database view: the folder row is played from the applied search results, in the
+// list's own order, because that is the list the user is looking at.
+static bool IsAuditionableAudioRecord(const AudioRecord& record) {
+    if (record.filePath.empty()) {
+        return false;
+    }
+    return FileBrowser::isAudioFile(aura::folder_autoplay::NormalizeExtension(record.extension));
+}
+
+static void PlayFirstAudioOfFilteredFolder(AppState& state) {
+    const int position = aura::folder_autoplay::FirstAudioRowPosition(
+        state.searchResults.size(),
+        [&state](std::size_t i) -> const AudioRecord& { return state.searchResults[i]; },
+        IsAuditionableAudioRecord);
+    if (position < 0) {
+        // Empty folder, no audio rows, or a filter that matched nothing: play nothing.
+        return;
+    }
+    const AudioRecord& record = state.searchResults[(size_t)position];
+    if (state.audioEngine.isLoaded()) {
+        state.audioEngine.stop();
+    }
+    state.audioEngine.loadFileAsync(record.filePath, true);
+    ScheduleDeferredWaveformDetail(state, record.filePath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
+    ResetWaveformZoom(state);
+    MarkFilePlayed(state, record.filePath, record.id, false);
+    // Audition only: the click still filters and keeps the list selection where it
+    // was, so the deferred load target is set without moving selectedResultIndex.
+    state.pendingAudioTargetFileId = (record.id > 0) ? record.id : -1;
+    state.pendingAudioTargetPath = record.filePath;
+}
+
+// REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+// Browser view consumer: audition the first audio row the user actually sees,
+// i.e. first in the sorted + filtered display order of the browser list.
+static void MaybeAutoplayFirstBrowserAudio(AppState& state,
+                                           const std::vector<FileEntry>& entries,
+                                           const std::vector<int>& visibleRows) {
+    if (!state.settings.autoplayFolderOnClick) {
+        return;
+    }
+    const int position = aura::folder_autoplay::FirstAudioRowPosition(
+        visibleRows.size(),
+        [&entries, &visibleRows](std::size_t i) -> const FileEntry& {
+            return entries[(size_t)visibleRows[i]];
+        },
+        [](const FileEntry& entry) {
+            return !entry.isDirectory && !entry.fullPath.empty() &&
+                   FileBrowser::isAudioFile(entry.extension);
+        });
+    if (position < 0) {
+        return;
+    }
+    const int entryIndex = visibleRows[(size_t)position];
+    if (entryIndex < 0 || entryIndex >= (int)entries.size()) {
+        return;
+    }
+    const FileEntry& entry = entries[(size_t)entryIndex];
+    BeginBrowserPathAudition(state, entry, true);
+    MarkFilePlayed(state, entry.fullPath, 0, false);
 }
 
 static std::string BuildBrowserSelectedAudioPaths(AppState& state) {
@@ -16170,6 +16330,7 @@ static void RenderBrowserSystemFolderNode(AppState& state,
         SetBrowserSystemFolderSearchFocusRoot(folderPath);
         g_browserSystemFolderRelatedPath = folderPath;
         NavigateBrowserToFolder(state, folderPath, state.fileBrowser.getScope());
+        RequestBrowserFolderClickAutoplay(state);
     }
     if (HoveredForHelp()) {
         HarkenSearch::SetTooltip("%s", folderPath.c_str());
@@ -16236,6 +16397,7 @@ static void RenderBrowserSystemFolderSearchNode(AppState& state,
     if (ImGui::IsItemClicked() && !node.path.empty()) {
         g_browserSystemFolderRelatedPath = node.path;
         NavigateBrowserToFolder(state, node.path, state.fileBrowser.getScope());
+        RequestBrowserFolderClickAutoplay(state);
     }
     if (HoveredForHelp()) {
         HarkenSearch::SetTooltip("%s", node.path.c_str());
@@ -16565,6 +16727,7 @@ static void RenderBrowserFolderTreeSidebarPanel(
                         if (ImGui::Selectable(child.second.c_str(), false, ImGuiSelectableFlags_SpanAvailWidth)) {
                             g_browserSystemFolderRelatedPath = child.first;
                             NavigateBrowserToFolder(state, child.first, state.fileBrowser.getScope());
+                            RequestBrowserFolderClickAutoplay(state);
                         }
                         if (HoveredForHelp()) {
                             HarkenSearch::SetTooltip("%s", child.first.c_str());
@@ -17491,6 +17654,20 @@ void ActivatePlaylistView(AppState& state,
     if (expandedFolderId > 0) {
         state.expandedPlaylistFolderTreePlaylistId = expandedFolderId;
     }
+    if (aggregatedView) {
+        // Folder-type playlist: a click on the "folder" playlist shows the union
+        // of its sub-playlists; audition the first row of that union in display
+        // order, gated by the same independent setting.
+        if (state.settings.autoplayFolderOnClick) {
+            RequestFolderAutoplay(state, aura::folder_autoplay::View::Playlist,
+                                  "playlist:" + std::to_string(playlistId));
+        } else {
+            state.folderAutoplayPending.Clear();
+        }
+    } else {
+        // A regular playlist switch supersedes any pending folder audition.
+        state.folderAutoplayPending.Clear();
+    }
     state.syncToTab();
 }
 
@@ -18225,6 +18402,11 @@ static void SelectPlaylistFolderFilter(AppState& state, const std::string& folde
     state.folderFilterActive = true;
     state.clearPendingWaveforms();
     LoadPlaylistFiltered(state, state.selectedPlaylistId, false);
+    if (state.settings.autoplayFolderOnClick) {
+        RequestFolderAutoplay(state, aura::folder_autoplay::View::Playlist, canonical);
+    } else {
+        state.folderAutoplayPending.Clear();
+    }
     state.syncToTab();
 }
 
@@ -18767,6 +18949,16 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                                 state.suppressFacetsForNextRefresh = true;
                                 state.preservePathFacetsForNextRefresh = true;
                                 RefreshSearchResults(state, true);
+                                // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+                                // Related-path rows are folder clicks too: they filter the
+                                // database list directly instead of going through the debounced
+                                // tree handshake, so they arm the same shared wait slot.
+                                if (state.settings.autoplayFolderOnClick) {
+                                    RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,
+                                                          canonPathFacet);
+                                } else {
+                                    state.folderAutoplayPending.Clear();
+                                }
                                 state.syncToTab();
                             }
                         }
@@ -39688,6 +39880,28 @@ void RenderUI(AppState& state) {
             state.clearPendingWaveforms();
             RefreshSearchResults(state, true);
             state.uiState.pendingFolderPath.clear();
+
+            // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+            // A folder-tree click filters first. The audition waits for this
+            // folder's results to land, keyed by the click-scope epoch rather
+            // than the search request id: a same-scope refresh that supersedes
+            // the original request still satisfies the intent, while a newer
+            // click (different folder/scope) has already replaced it.
+            if (state.settings.autoplayFolderOnClick) {
+                RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,
+                                      state.selectedFolderPath);
+            } else {
+                state.folderAutoplayPending.Clear();
+            }
+        }
+    }
+
+    // A pending folder-click audition belongs to the view the user clicked in;
+    // leaving that view drops it instead of playing when the view comes back.
+    if (state.folderAutoplayPending.Pending()) {
+        const auto pendingView = state.folderAutoplayPending.Current().view;
+        if (!FolderAutoplayViewMatches(state, pendingView)) {
+            state.folderAutoplayPending.Clear();
         }
     }
 
@@ -39710,11 +39924,7 @@ void RenderUI(AppState& state) {
     aura::search::Pump(
         state,
         [](AppState& appState, AsyncSearchResult& result) {
-            aura::search::Apply(
-                appState, result, g_loadAllBatchRuntime, g_searchQueryTiming,
-                kLoadAllThreshold, g_resultsMiniWaveColumnVisible,
-                BuildAsyncSearchResultApplicationEffects());
-            MarkPlaylistOpenApplied();
+            ApplyAsyncSearchDelivery(appState, result);
         },
         [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
 #ifdef _WIN32
@@ -42857,8 +43067,14 @@ void RenderUI(AppState& state) {
                         ? (int64_t)state.loadedCount
                         : (int64_t)state.searchResults.size());
                 const int64_t displayCount = std::max<int64_t>(0, isActiveTab ? liveCount : tabSnapshotCount);
-                const std::string label = std::string(prefix) + tabName + " (" +
-                    std::to_string(displayCount) + ")###Tab" + std::to_string(tab.id);
+                const bool tabHasSyntaxError = isActiveTab
+                    ? state.filterQueryState == FilterQueryState::Error && state.filterQuerySyntaxError
+                    : tab.filterQuerySyntaxError;
+                std::string label = std::string(prefix) + tabName;
+                if (!tabHasSyntaxError) {
+                    label += " (" + std::to_string(displayCount) + ")";
+                }
+                label += "###Tab" + std::to_string(tab.id);
 
                 // Tab color palette
                 static const ImU32 kTabPalette[8] = {
@@ -44175,6 +44391,12 @@ void RenderUI(AppState& state) {
         }
         }
         ImGui::Separator();
+
+        if (state.viewMode == ViewMode::Database &&
+            state.filterQueryState == FilterQueryState::Error &&
+            state.filterQuerySyntaxError) {
+            ImGui::TextWrapped("%s", L(Results_SearchSyntaxError));
+        }
 
         // Show active filter info bar (when filters are active)
         const bool showSearchQueryChips =
@@ -45570,6 +45792,20 @@ void RenderUI(AppState& state) {
                 }
                 const auto& filteredRows = *filteredRowsPtr;
 
+                // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+                // The click's audition waits here: only after the directory scan and
+                // the sorted/filtered display list for the same directory are in place
+                // may the first visible audio row play. A superseded navigation or
+                // generation just leaves the request stale, so nothing plays.
+                if (state.folderAutoplayPending.Pending() &&
+                    !state.fileBrowser.isDirScanInProgress() &&
+                    !state.fileBrowser.isScanInProgress() &&
+                    state.folderAutoplayPending.Accept(aura::folder_autoplay::View::Browser,
+                                                       state.fileBrowser.getCurrentPath(),
+                                                       state.fileBrowser.navigationEpoch())) {
+                    MaybeAutoplayFirstBrowserAudio(state, entries, filteredRows);
+                }
+
                 if (!ImGui::GetIO().WantTextInput &&
                     !ImGui::GetIO().KeyCtrl &&
                     !ImGui::GetIO().KeyShift &&
@@ -45767,6 +46003,7 @@ void RenderUI(AppState& state) {
                                     if (ImGui::IsMouseDoubleClicked(0)) {
                                         if (entry.isDirectory) {
                                             NavigateBrowserToFolder(state, entry.fullPath, state.fileBrowser.getScope());
+                                            RequestBrowserFolderClickAutoplay(state);
                                         } else {
                                             BeginBrowserPathAudition(state, entry, true);
                                             PlaybackAction action = GetPlaybackAction(state.settings, wasPlaying, selectionChanged, true);
@@ -45789,6 +46026,7 @@ void RenderUI(AppState& state) {
                                     // 就算点在波形列，双击文件夹依然要能进入
                                     if (ImGui::IsMouseDoubleClicked(0) && entry.isDirectory) {
                                         NavigateBrowserToFolder(state, entry.fullPath, state.fileBrowser.getScope());
+                                        RequestBrowserFolderClickAutoplay(state);
                                     }
                                 }
                             }
@@ -48433,11 +48671,7 @@ void RenderUI(AppState& state) {
     aura::search::Pump(
         state,
         [](AppState& appState, AsyncSearchResult& result) {
-            aura::search::Apply(
-                appState, result, g_loadAllBatchRuntime, g_searchQueryTiming,
-                kLoadAllThreshold, g_resultsMiniWaveColumnVisible,
-                BuildAsyncSearchResultApplicationEffects());
-            MarkPlaylistOpenApplied();
+            ApplyAsyncSearchDelivery(appState, result);
         },
         [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
 #ifdef _WIN32
@@ -48880,7 +49114,12 @@ void RenderUI(AppState& state) {
     }
     s_bottomStatusWasScanning = bottomStatusScanningNow;
 
+    const bool showSearchSyntaxError =
+        state.viewMode == ViewMode::Database &&
+        state.filterQueryState == FilterQueryState::Error &&
+        state.filterQuerySyntaxError;
     auto BuildInlineBottomStatusText = [&]() -> std::string {
+        if (showSearchSyntaxError) return std::string();
         std::string status;
         if (bottomStatusScanningNow) {
             int scanProgress = state.scanProgress.load();
@@ -48980,6 +49219,7 @@ void RenderUI(AppState& state) {
         return status;
     };
     auto BuildTransportItemCountText = [&]() -> std::string {
+        if (showSearchSyntaxError) return std::string();
         if (bottomStatusScanningNow ||
             (state.scanCompletionPending.load(std::memory_order_acquire) && state.scanTotal.load() > 0) ||
             (state.scanSummaryToastUntil > ImGui::GetTime() && state.scanTotal.load() > 0) ||
