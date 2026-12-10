@@ -8,6 +8,7 @@
 #include "DAWPanel.h"
 #include "AppState.h"
 #include "HarkenSearchWidgets.h"
+#include "ui/TextInk.h"
 #include "Localization.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -273,7 +274,9 @@ bool DrawSendToDAWWidget(AppState& state) {
         }
         cx += 14;
         // Label
-        dl->AddText({cx, rc.Min.y+(btnH-labelSz.y)*.5f}, pal.txt, label.c_str());
+        dl->AddText(aura::ui::TextInk::LabelOrigin(
+                        ImRect(ImVec2(cx, rc.Min.y), rc.Max), label.c_str(), ImVec2(0.0f, 0.5f)),
+                    pal.txt, label.c_str());
         cx += labelSz.x + 8;
         // Status dot
         ImU32 dotCol = GetStatusDotColor(selTarget);
@@ -389,7 +392,10 @@ bool DrawSendToDAWWidget(AppState& state) {
                 char hint[20]; snprintf(hint, sizeof(hint), "Ctrl+Shift+%d", i+1);
                 ImVec2 hsz = ImGui::CalcTextSize(hint);
                 float hx = ip.x + isz.x - 34 - hsz.x;  // leave room for the checkmark
-                pdl->AddText({hx, ip.y+(itemH-hsz.y)*.5f}, pal.txtSub, hint);
+                pdl->AddText(aura::ui::TextInk::LabelOrigin(
+                                 ImRect(ImVec2(hx, ip.y), ImVec2(hx + hsz.x, ip.y + itemH)),
+                                 hint, ImVec2(0.0f, 0.5f)),
+                             pal.txtSub, hint);
             }
 
             // Checkmark
@@ -414,8 +420,10 @@ bool DrawSendToDAWWidget(AppState& state) {
             bool ah, aheld;
             if (ImGui::ButtonBehavior(arc,aid,&ah,&aheld)) *clicked = true;
             if (ah) pdl->AddRectFilled(ap,{ap.x+asz.x,ap.y+asz.y},pal.hovBg,menuRowRounding);
-            ImVec2 tsz = ImGui::CalcTextSize(label);
-            pdl->AddText({ap.x+12,ap.y+(menuActionH-tsz.y)*.5f}, pal.txtD, label);
+            pdl->AddText(aura::ui::TextInk::LabelOrigin(
+                             ImRect(ImVec2(ap.x + 12.0f, ap.y), ImVec2(ap.x + asz.x, ap.y + asz.y)),
+                             label, ImVec2(0.0f, 0.5f)),
+                         pal.txtD, label);
             ImGui::ItemSize(asz);
         };
 

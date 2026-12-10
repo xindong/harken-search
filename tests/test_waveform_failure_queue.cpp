@@ -137,10 +137,65 @@ static int testWaveformFailureQueueFollowsWorkerBindingAndStop() {
     return failures;
 }
 
+static int testStoppedWorkerReturnsBackfillOwnership() {
+    using namespace std::chrono_literals;
+    int failures = 0;
+    const auto waveformKind = aura::BackfillJobKind::WaveformL1Overview;
+    const int waveformIndex = static_cast<int>(waveformKind);
+
+    aura::BackfillQueue queue;
+    queue.onDbOpened("backfill-ownership.db", 77);
+    queue.enqueue(901, waveformKind, aura::BackfillPriority::RecentScan);
+
+    WaveformWorker worker;
+    // Repeated scan starts used to stop the worker and silently drop queued
+    // backfill requests, leaving one in-flight ledger entry per scan. Return the
+    // ownership every time and prove the ledger does not accumulate.
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        aura::BackfillJob job{};
+        check(queue.tryDequeueKind(waveformKind, job),
+              "scan drain dequeues the waveform job", failures);
+        const auto running = queue.snapshot();
+        check(running.inFlight == 1 && running.inFlightByKind[waveformIndex] == 1,
+              "dequeued waveform job is in flight", failures);
+
+        worker.start(nullptr, 1);
+        worker.setThrottleMode(true);
+        check(worker.submitBackfillDetailRequest("ownership-return.wav", job),
+              "throttled worker queues a backfill request", failures);
+        check(worker.queuedBackfillCount() == 1,
+              "queued backfill request is visible to its owner", failures);
+
+        worker.stop();
+        std::vector<aura::BackfillJob> stopped;
+        check(worker.takeStoppedBackfillJobs(stopped) == 1,
+              "stop hands the queued backfill request back", failures);
+        check(stopped.size() == 1 && stopped[0].fileId == 901 &&
+                  stopped[0].kind == waveformKind,
+              "handed-back job keeps its identity", failures);
+        for (const auto& stoppedJob : stopped) {
+            queue.releaseInFlight(stoppedJob);
+        }
+
+        const auto released = queue.snapshot();
+        check(released.inFlight == 0 &&
+                  released.inFlightByKind[waveformIndex] == 0 &&
+                  released.byKind[waveformIndex] == 1,
+              "released job clears in-flight and returns to pending", failures);
+        check(queue.itemState(901, waveformKind) == aura::BackfillItemState::Pending,
+              "stopped job is claimable again", failures);
+    }
+
+    queue.shutdown();
+    return failures;
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "=== Waveform Failure Queue Tests ===\n";
-    const int failures = testWaveformFailureQueueFollowsWorkerBindingAndStop();
+    const int failures =
+        testWaveformFailureQueueFollowsWorkerBindingAndStop() +
+        testStoppedWorkerReturnsBackfillOwnership();
     std::cout << "\n=== Waveform Failure Queue: " << failures << " failure(s) ===\n";
     return failures == 0 ? 0 : 1;
 }

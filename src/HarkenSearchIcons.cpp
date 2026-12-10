@@ -10,6 +10,7 @@
 #include "platform/system.h"
 #include "../thirdparty/stb_image_full.h"
 #include "imgui.h"
+#include "ui/TextInk.h"
 #include <unordered_map>
 #include <string>
 
@@ -87,10 +88,20 @@ const char* BrandWordmarkFilename(BrandWordmark mark) {
 }
 
 std::string ResolveLogoPath(const char* filename) {
+    // Try exe-adjacent assets/ first on every platform. Packaged builds put the
+    // artwork next to the executable (macOS: Contents/MacOS/assets/...), while
+    // the working directory is not reliable there - launching from Finder or
+    // `open -a` leaves cwd at "/", so a cwd-relative lookup misses the file.
+    const std::string exeDir = Platform::GetExeDir();
+    if (!exeDir.empty()) {
 #ifdef _WIN32
-    std::string p1 = Platform::GetExeDir() + "\\assets\\logos\\brand\\" + filename;
-    if (Platform::FileSystem::CanOpenFileForRead(p1)) return p1;
+        const std::string sep = "\\";
+#else
+        const std::string sep = "/";
 #endif
+        std::string p1 = exeDir + sep + "assets" + sep + "logos" + sep + "brand" + sep + filename;
+        if (Platform::FileSystem::CanOpenFileForRead(p1)) return p1;
+    }
     std::string p2 = std::string("assets/logos/brand/") + filename;
     if (Platform::FileSystem::CanOpenFileForRead(p2)) return p2;
     return {};
@@ -120,12 +131,20 @@ PackagedAssetTex LoadPackagedAsset(const char* relativePath) {
     if (cached != g_packagedAssetTex.end())
         return {cached->second.glId, cached->second.w, cached->second.h};
     std::string path;
+    // Exe-adjacent candidate on every platform; same packaging reason as
+    // ResolveLogoPath - macOS bundles live under Contents/MacOS with cwd="/".
+    const std::string exeDir = Platform::GetExeDir();
+    if (!exeDir.empty()) {
 #ifdef _WIN32
-    std::string candidate = Platform::GetExeDir() + "\\";
-    for (const char* c = relativePath; *c; ++c)
-        candidate += (*c == '/') ? '\\' : *c;
-    if (Platform::FileSystem::CanOpenFileForRead(candidate)) path = candidate;
+        std::string candidate = exeDir + "\\";
+        for (const char* c = relativePath; *c; ++c)
+            candidate += (*c == '/') ? '\\' : *c;
+#else
+        std::string candidate = exeDir + "/";
+        candidate += relativePath;
 #endif
+        if (Platform::FileSystem::CanOpenFileForRead(candidate)) path = candidate;
+    }
     if (path.empty() && Platform::FileSystem::CanOpenFileForRead(relativePath))
         path = relativePath;
     BrandTex tex;
@@ -155,9 +174,10 @@ float DrawMenuBarBrandWordmark(float x0, float y0, float x1, float y1,
         ImGui::PushFont(fallbackFont);
         const float fontSize = ImGui::GetFontSize();
         const ImVec2 textSize = ImGui::CalcTextSize(fallbackText);
+        const ImVec2 pos = TextInk::LabelOrigin(
+            ImRect(ImVec2(x0, y0), ImVec2(x1, y1)), fallbackText, ImVec2(0.0f, 0.5f));
         ImGui::PopFont();
         if (fontSize <= 0.0f || textSize.x <= 0.0f || x0 + textSize.x > x1) return x0;
-        const ImVec2 pos(x0, y0 + (y1 - y0 - textSize.y) * 0.5f);
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddText(fallbackFont, fontSize, pos,
                     ImGui::GetColorU32(ThemeColors::current().menuText), fallbackText);

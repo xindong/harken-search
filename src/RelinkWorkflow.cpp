@@ -1,12 +1,14 @@
 #include "RelinkWorkflow.h"
 
 #include "AppState.h"
+#include "HarkenSearchMetrics.h"
 #include "HarkenSearchWidgets.h"
 #include "Localization.h"
 #include "Theme.h"
 #include "UiHostServices.h"
 #include "Utils.h"
 #include "imgui.h"
+#include "ui/TextInk.h"
 #include "platform/audio_file_dialog.h"
 #include "platform/filesystem.h"
 #include "platform/system.h"
@@ -294,40 +296,39 @@ bool RenderRelinkBanner(AppState& state) {
         ImGui::TextWrapped(L(Relink_ChooseActionHint));
         ImGui::Spacing();
 
-        ButtonOptions secondary;
-        secondary.variant = ButtonVariant::Secondary;
-        secondary.size = ButtonSize::Sm;
-        if (Button(L(Relink_RemindLaterBtn), secondary)) {
+        const float buttonHeight = metrics::kHeightSm;
+        const float buttonPadY = std::max(0.0f, (buttonHeight - ImGui::GetFontSize()) * 0.5f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(metrics::kPadXSm, buttonPadY));
+        const ImVec2 buttonMinimum(0.0f, buttonHeight);
+        const ImVec2 laterSize = FittedActionButtonSize(L(Relink_RemindLaterBtn), buttonMinimum);
+        const ImVec2 settingsSize = FittedActionButtonSize(L(Relink_OpenSettingsBtn), buttonMinimum);
+        const ImVec2 skipSize = FittedActionButtonSize(L(Relink_SkipThisBtn), buttonMinimum);
+        const float actionsRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        if (ActionButton(L(Relink_RemindLaterBtn), laterSize, ButtonVariant::Secondary)) {
             RequestRelinkSearchCancel(state.relinkBannerSearchCancel);
             state.relinkBannerSearchGeneration.fetch_add(1, std::memory_order_acq_rel);
             state.relinkDeferredThisSession = true;
             state.relinkBanner.visible = false;
             ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-
-        ButtonOptions primary;
-        primary.variant = ButtonVariant::PrimarySearch;
-        primary.size = ButtonSize::Sm;
-        if (Button(L(Relink_OpenSettingsBtn), primary)) {
+        if (ImGui::GetItemRectMax().x + gap + settingsSize.x <= actionsRight) ImGui::SameLine();
+        if (ActionButton(L(Relink_OpenSettingsBtn), settingsSize, ButtonVariant::PrimarySearch)) {
             RequestRelinkSearchCancel(state.relinkBannerSearchCancel);
             state.relinkBanner.visible = false;
             state.openRelinkMaintenanceSettings = true;
             state.showSettingsDialog = true;
             ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-
-        ButtonOptions quiet;
-        quiet.variant = ButtonVariant::Quiet;
-        quiet.size = ButtonSize::Sm;
-        if (Button(L(Relink_SkipThisBtn), quiet)) {
+        if (ImGui::GetItemRectMax().x + gap + skipSize.x <= actionsRight) ImGui::SameLine();
+        if (ActionButton(L(Relink_SkipThisBtn), skipSize, ButtonVariant::Quiet)) {
             RequestRelinkSearchCancel(state.relinkBannerSearchCancel);
             state.relinkBannerSearchGeneration.fetch_add(1, std::memory_order_acq_rel);
             state.relinkIgnoredThisSession.insert(state.relinkBanner.missingPath);
             state.relinkBanner.visible = false;
             ImGui::CloseCurrentPopup();
         }
+        ImGui::PopStyleVar();
         aura::ui::EndAlertDialog();
     }
     return refreshSearch;
@@ -550,7 +551,7 @@ bool RenderRelinkContent(AppState& state) {
             static_cast<unsigned long long>(searchReport.scannedEntries),
             searchReport.failedRoots.size());
         ImGui::SameLine();
-        if (ImGui::SmallButton(state.relinkTool.failedRootsExpanded
+        if (aura::ui::TextInk::SmallButton(state.relinkTool.failedRootsExpanded
                 ? L(Relink_HideFailedRoots) : L(Relink_ShowFailedRoots))) {
             state.relinkTool.failedRootsExpanded =
                 !state.relinkTool.failedRootsExpanded;

@@ -74,6 +74,27 @@ int main() {
     check(resumed.ok && resumed.progress.total==3 && resumed.progress.saved==2 && resumed.progress.skipped==0 &&
           store.Load(1,entry) && entry.identity==completedIdentity,
         "interrupted batch resumes only unfinished files and keeps completed analysis");
+    bool reportedDuringRecheck = false;
+    bool sawPhaseStart = false;
+    const auto rechecked = BuildSimilarityIndex(dbPath,"missing-model",{},[&](const SimilarityIndexProgress& progress) {
+        if (!progress.checking) return;
+        sawPhaseStart |= *progress.checking == 0;
+        reportedDuringRecheck |= *progress.checking > 0 && *progress.checking < progress.total &&
+                                 progress.completed == progress.skipped &&
+                                 progress.saved == 0 && progress.failed == 0;
+    },SimilarityIndexScope::ValidateAll,4);
+    check(rechecked.ok && rechecked.progress.skipped == 3 && !rechecked.progress.checking &&
+          sawPhaseStart && reportedDuringRecheck,
+        "parallel recheck reports progress before checking every file");
+    std::atomic<bool> stopDuringRecheck{false};
+    const auto recheckInterrupted = BuildSimilarityIndex(dbPath,"missing-model",[&]{return stopDuringRecheck.load();},
+        [&](const SimilarityIndexProgress& progress) {
+            if (progress.checking && *progress.checking > 0) stopDuringRecheck=true;
+        },SimilarityIndexScope::ValidateAll,4);
+    check(recheckInterrupted.cancelled && !recheckInterrupted.ok && !recheckInterrupted.progress.checking &&
+          recheckInterrupted.progress.saved == 0 && recheckInterrupted.progress.failed == 0 &&
+          store.Load(1,entry) && entry.identity==completedIdentity,
+        "cancelling during recheck neither saves nor invalidates analysis");
     for (int64_t id = 1; id <= 4; ++id) store.Invalidate(id);
     const auto serialRun = BuildSimilarityIndex(dbPath,"missing-model",{},{},SimilarityIndexScope::ValidateAll,1);
     SimilarityAnalysisEntry serialEntry;
@@ -106,7 +127,6 @@ int main() {
         std::atomic<bool> callerWaiting{false};
         std::atomic<bool> cancelDuringAnalysis{false};
         bool workerPhase = false;
-        int initialCallbacks = 0;
         std::atomic<int> workerChecks{0};
         const auto stopped = BuildSimilarityIndex(dbPath,"missing-model",[&] {
             if (std::this_thread::get_id() == caller) {
@@ -118,7 +138,7 @@ int main() {
             while (!callerWaiting) std::this_thread::yield();
             cancelDuringAnalysis = true;
             return true;
-        },[&](const SimilarityIndexProgress&) { workerPhase = ++initialCallbacks >= 2; },
+        },[&](const SimilarityIndexProgress& progress) { workerPhase = !progress.checking; },
             SimilarityIndexScope::ValidateAll,4);
         check(oldLoaded && stopped.cancelled && stopped.progress.failed == 0 &&
               store.Load(1,entry) && entry.identity == oldEntry.identity,

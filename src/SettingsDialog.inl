@@ -90,15 +90,23 @@
         }
         const auto previousDay=schedule::Palette(schedule::Period::Day);
         const auto previousNight=schedule::Palette(schedule::Period::Night);
+        const auto previousDayName=schedule::ImportedThemeName(schedule::Period::Day);
+        const auto previousNightName=schedule::ImportedThemeName(schedule::Period::Night);
         bool dayWritten=false,nightWritten=false;
         std::string paletteError;
         bool saved=true;
-        if (nextRuntime.day!=oldRuntime.day && nextRuntime.day>=0) {
-            saved=schedule::SavePalette(schedule::Period::Day,MakeBuiltinScheme(su::StockThemes[nextRuntime.day]),paletteError); dayWritten=saved;
-        }
-        if (saved && nextRuntime.night!=oldRuntime.night && nextRuntime.night>=0) {
-            saved=schedule::SavePalette(schedule::Period::Night,MakeBuiltinScheme(su::StockThemes[nextRuntime.night]),paletteError); nightWritten=saved;
-        }
+        auto savePaletteIfChanged=[&](schedule::Period period,int nextIndex,int oldIndex,
+                                     const std::string& nextImported,const std::string& oldImported,bool& written) {
+            if (nextIndex==oldIndex && nextImported==oldImported) return true;
+            ThemeColorScheme scheme;
+            if (!su::ResolveSchedulePalette(nextIndex,nextImported,scheme)) return false;
+            written=schedule::SavePalette(period,scheme,paletteError,nextImported);
+            return written;
+        };
+        saved=savePaletteIfChanged(schedule::Period::Day,nextRuntime.day,oldRuntime.day,
+            nextRuntime.dayImported,oldRuntime.dayImported,dayWritten);
+        if (saved) saved=savePaletteIfChanged(schedule::Period::Night,nextRuntime.night,oldRuntime.night,
+            nextRuntime.nightImported,oldRuntime.nightImported,nightWritten);
         const auto nextMode=next.themeScheduleMode;
         const auto liveTheme=state.settings.theme;
         const bool liveUseCustomColors=state.settings.useCustomColors;
@@ -141,8 +149,8 @@
             state.pendingReverseRestore=oldPendingReverseRestore;
             std::string rollbackError;
             bool restored=true;
-            if (dayWritten) restored &= schedule::SavePalette(schedule::Period::Day,previousDay,rollbackError);
-            if (nightWritten) restored &= schedule::SavePalette(schedule::Period::Night,previousNight,rollbackError);
+            if (dayWritten) restored &= schedule::SavePalette(schedule::Period::Day,previousDay,rollbackError,previousDayName);
+            if (nightWritten) restored &= schedule::SavePalette(schedule::Period::Night,previousNight,rollbackError,previousNightName);
             if (themePreferencesChanged) schedule::SetMode(state,schedule::Mode::Off);
             state.settings=oldSettings;
             if (themePreferencesChanged) {
@@ -237,9 +245,13 @@
 #endif
     const auto* viewport=ImGui::GetMainViewport();
     const float maxW=std::max(640.f,viewport->WorkSize.x-40.f), maxH=std::max(480.f,viewport->WorkSize.y-40.f);
-    const ImVec2 minimum(std::min(880.f,maxW),std::min(600.f,maxH));
     float savedW=state.settings.settingsDialogWidth, savedH=state.settings.settingsDialogHeight;
+#ifdef __APPLE__
+    const ImVec2 minimum(std::min(AppSettings::kMacSettingsDialogMinWidth,maxW),std::min(520.f,maxH));
+#else
+    const ImVec2 minimum(std::min(880.f,maxW),std::min(600.f,maxH));
     if (savedW<=860 && savedH<=560) {savedW=1120;savedH=800;}
+#endif
     ImGui::SetNextWindowSize(ImVec2(std::clamp(savedW,minimum.x,maxW),std::clamp(savedH,minimum.y,maxH)),ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
     ImGui::SetNextWindowSizeConstraints(minimum,ImVec2(maxW,maxH));
@@ -273,12 +285,42 @@
         float navTextW=0;for(int i=0;i<=8;++i)navTextW=std::max(navTextW,ImGui::CalcTextSize(su::PageLabel((su::Page)i)).x);
         const float navW=std::min(winSize.x*.34f,std::max(212.f,navTextW+60.f));
         const float contentX=navW+28.f,contentW=winSize.x-contentX-28.f;
-        const float errorHeight=editor.error.empty()?0.f:ImGui::CalcTextSize(editor.error.c_str(),nullptr,false,contentW).y;
         const float settingsScale=aura::ui::dpi::UiScale();
         const float headerH=std::max(aura::ui::dpi::ScalePx(68.f,settingsScale),ImGui::GetFrameHeight()+aura::ui::dpi::ScalePx(30.f,settingsScale));
-        const float footerH=editor.error.empty()
-            ? aura::ui::dpi::ScalePx(72.f,settingsScale)
-            : std::max(aura::ui::dpi::ScalePx(106.f,settingsScale), errorHeight+aura::ui::dpi::ScalePx(82.f,settingsScale));
+        const auto pendingChanges = editor.ChangedCount();
+        const bool footerHasError = !editor.error.empty();
+        char pendingText[128]{};
+        if (pendingChanges) {
+            std::snprintf(pendingText, sizeof(pendingText), L(SetUX_DChangesPending), static_cast<int>(pendingChanges));
+        }
+        const std::string footerStatus = footerHasError ? editor.error :
+            (pendingChanges ? pendingText : L(SetUX_NoPendingChanges));
+        const float footerMinButtonH = aura::ui::dpi::ScalePx(38.0f, settingsScale);
+        const auto footerMinimum = [&](float logicalWidth) {
+            return ImVec2(std::min(contentW, aura::ui::dpi::ScalePx(logicalWidth, settingsScale)), footerMinButtonH);
+        };
+        const ImVec2 footerRevertSize = pendingChanges
+            ? aura::ui::FittedActionButtonSize(L(SetUX_Revert), footerMinimum(140.0f))
+            : ImVec2(0, 0);
+        const ImVec2 footerPrimarySize = pendingChanges
+            ? aura::ui::FittedActionButtonSize(L(SetUX_Apply), footerMinimum(168.0f))
+            : aura::ui::FittedActionButtonSize(L(Done), footerMinimum(100.0f));
+        const ImVec2 footerSpacing = ImGui::GetStyle().ItemSpacing;
+        const float footerCombinedW = footerRevertSize.x + footerSpacing.x + footerPrimarySize.x;
+        const bool footerActionsInline = pendingChanges && footerCombinedW <= contentW;
+        const float footerActionsW = footerActionsInline ? footerCombinedW : std::max(footerRevertSize.x, footerPrimarySize.x);
+        const float footerActionsH = pendingChanges && !footerActionsInline
+            ? footerRevertSize.y + footerSpacing.y + footerPrimarySize.y
+            : std::max(footerRevertSize.y, footerPrimarySize.y);
+        const bool footerStatusBesideActions = !footerHasError && (!pendingChanges || footerActionsInline) &&
+            ImGui::CalcTextSize(footerStatus.c_str()).x + footerSpacing.x + footerActionsW <= contentW;
+        const float footerStatusH = ImGui::CalcTextSize(footerStatus.c_str(), nullptr, false, contentW).y;
+        const float footerContentH = footerStatusBesideActions
+            ? std::max(footerStatusH, footerActionsH)
+            : footerStatusH + footerSpacing.y + footerActionsH;
+        const float footerBottomInset = aura::ui::dpi::ScalePx(18.0f, settingsScale);
+        const float footerH = std::max(aura::ui::dpi::ScalePx(72.0f, settingsScale),
+            footerContentH + footerBottomInset + aura::ui::dpi::ScalePx(14.0f, settingsScale));
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
         su::observation.open=true; su::observation.page=(int)editor.page; su::observation.pending=editor.ChangedCount();
         su::observation.draftVolume=draft.defaultVolume; su::observation.draftRealtime=draft.searchRealtime; su::observation.draftTheme=(int)draft.theme;
@@ -298,6 +340,10 @@
         ImGui::PushStyleColor(ImGuiCol_HeaderActive,ImVec4(0,0,0,0));
         ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(0,0,0,0));
         const float navigationRowH=std::max(44.f,ImGui::GetTextLineHeight()+20.f);
+        constexpr float labelInsetLeft=24.f,labelInsetRight=12.f;
+        const float fontSize=ImGui::GetFontSize();
+        auto* const regularFont=ImGui::GetFont();
+        auto* const emphasisFont=GetUIFontEmphasis();
         auto navTint=[&](float amount){
             return ImVec4(preview.dialogPanelBG.x+(preview.controlAccent.x-preview.dialogPanelBG.x)*amount,
                 preview.dialogPanelBG.y+(preview.controlAccent.y-preview.dialogPanelBG.y)*amount,
@@ -309,13 +355,16 @@
             su::Page::Diagnostics, su::Page::ExternalAi,
         };
         for (const auto page : navigationPages) {
-#if !AURA_BUILD_DIAGNOSTICS
-            if (page==su::Page::Diagnostics) continue;
-#endif
             const auto i=static_cast<int>(page);
             ImGui::PushID(i);
+            const char* label=su::PageLabel(page);
+            const float rowWidth=ImGui::GetContentRegionAvail().x;
+            const float labelWrapWidth=std::max(1.f,rowWidth-labelInsetLeft-labelInsetRight);
+            const ImVec2 labelSize=regularFont->CalcTextSizeA(fontSize,FLT_MAX,labelWrapWidth,label);
+            const ImVec2 emphasisSize=emphasisFont->CalcTextSizeA(fontSize,FLT_MAX,labelWrapWidth,label);
+            const float rowHeight=navigationRowH+std::max(0.f,std::max(labelSize.y,emphasisSize.y)-fontSize);
             // Keep the painted row, text alignment and hit rectangle together.
-            if (ImGui::Selectable(su::PageLabel(page),editor.page==page,ImGuiSelectableFlags_NoPadWithHalfSpacing,ImVec2(ImGui::GetContentRegionAvail().x,navigationRowH))) {editor.page=page;editor.query[0]=0;editor.focusId.clear();editor.highlightId.clear();editor.scrollToTop=true;}
+            if (ImGui::Selectable(label,editor.page==page,ImGuiSelectableFlags_NoPadWithHalfSpacing,ImVec2(rowWidth,rowHeight))) {editor.page=page;editor.query[0]=0;editor.focusId.clear();editor.highlightId.clear();editor.scrollToTop=true;}
             su::Observe(("nav-"+std::to_string(i)).c_str());
             const auto rowMin=ImGui::GetItemRectMin(),rowMax=ImGui::GetItemRectMax();
             const bool selected=editor.page==page,hovered=ImGui::IsItemHovered();
@@ -329,10 +378,12 @@
             }
             if(ImGui::IsItemFocused()&&ImGui::GetIO().NavVisible)
                 navDraw->AddRect(rowMin,rowMax,ImGui::GetColorU32(preview.controlAccent),6.f,0,1.f);
-            const ImVec2 labelPos(rowMin.x+24,rowMin.y+(navigationRowH-ImGui::GetTextLineHeight())*.5f);
-            const ImVec4 labelClip(rowMin.x+24,rowMin.y,rowMax.x-12,rowMax.y);
-            navDraw->AddText(selected?GetUIFontEmphasis():ImGui::GetFont(),ImGui::GetFontSize(),labelPos,ImGui::GetColorU32(preview.interfaceText),su::PageLabel(page),nullptr,0,&labelClip);
-            su::ObserveText(("nav-text-"+std::to_string((int)page)).c_str(),su::PageLabel(page),labelPos,labelClip,selected?GetUIFontEmphasis():ImGui::GetFont(),ImGui::GetFontSize());
+            auto* const labelFont=selected?emphasisFont:regularFont;
+            const ImVec2 labelExtent=selected?emphasisSize:labelSize;
+            const ImVec2 labelPos(rowMin.x+labelInsetLeft,rowMin.y+(rowHeight-labelExtent.y)*.5f);
+            const ImVec4 labelClip(labelPos.x,rowMin.y,rowMax.x-labelInsetRight,rowMax.y);
+            navDraw->AddText(labelFont,fontSize,labelPos,ImGui::GetColorU32(preview.interfaceText),label,nullptr,labelWrapWidth,&labelClip);
+            su::ObserveText(("nav-text-"+std::to_string(i)).c_str(),label,labelPos,labelClip,labelExtent);
             ImGui::PopID();
         }
         ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);ImGui::EndChild();
@@ -359,7 +410,7 @@
         ImGui::SetCursorPos(ImVec2(contentX,headerH));
         // The modal already paints this surface. Painting its translucent
         // background again makes a dark rectangle during theme previews.
-        ImGui::BeginChild("SettingsBody",ImVec2(contentW,winSize.y-headerH-footerH),false,ImGuiWindowFlags_NoBackground);
+        ImGui::BeginChild("SettingsBody",ImVec2(contentW,std::max(1.0f,winSize.y-headerH-footerH)),false,ImGuiWindowFlags_NoBackground);
         if(editor.previousPage!=editor.page || editor.previousSearching!=(editor.query[0]!=0) || editor.scrollToTop)ImGui::SetScrollY(0);
         editor.scrollToTop=false;
         editor.previousPage=editor.page;editor.previousSearching=editor.query[0]!=0;
@@ -395,12 +446,38 @@
             return changed;
         };
         auto stringInput=[&](std::string& value){char buffer[2048]{};std::snprintf(buffer,sizeof(buffer),"%s",value.c_str());if(ImGui::InputText("##value",buffer,sizeof(buffer)))value=buffer;};
-        auto themedSelector=[&](int& value,const char* editAction=nullptr){
-            const char* preview=su::StockLabel(value);
+        auto themedSelector=[&](int& value,std::string& importedName,const char* editAction=nullptr){
+            const std::string preview=importedName.empty()?su::StockLabel(value):importedName;
+            auto fitLabel=[](const std::string& text,float maxWidth) {
+                if (maxWidth<=0.f || ImGui::CalcTextSize(text.c_str()).x<=maxWidth) return text;
+                const char* ellipsis="\xE2\x80\xA6";
+                size_t end=text.size();
+                while (end>0) {
+                    do { --end; } while (end>0 && (static_cast<unsigned char>(text[end]) & 0xC0)==0x80);
+                    std::string candidate=text.substr(0,end)+ellipsis;
+                    if (ImGui::CalcTextSize(candidate.c_str()).x<=maxWidth) return candidate;
+                }
+                return std::string(ellipsis);
+            };
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12,8));
             const bool open=ImGui::BeginCombo("##value","");
             if(open){
-                for(int i=0;i<5;++i){if(ImGui::Selectable(su::StockLabel(i),value==i))value=i;su::Observe(("theme-option-"+std::to_string(i)).c_str());}
+                for(int i=0;i<5;++i){if(ImGui::Selectable(su::StockLabel(i),value==i && importedName.empty())){value=i;importedName.clear();}su::Observe(("theme-option-"+std::to_string(i)).c_str());}
+                const auto& imported=su::ImportedThemes();
+                if(!imported.empty()){
+                    ImGui::Separator();
+                    const float labelMax=ImGui::GetContentRegionAvail().x;
+                    for(int i=0;i<(int)imported.size();++i){
+                        const std::string& name=imported[i].name;
+                        const bool selected=value==5+i && importedName==name;
+                        const std::string label=fitLabel(name,labelMax);
+                        ImGui::PushID(1000+i);
+                        if(ImGui::Selectable(label.c_str(),selected)){value=5+i;importedName=name;}
+                        if(ImGui::IsItemHovered() && label!=name)ImGui::SetTooltip("%s",name.c_str());
+                        ImGui::PopID();
+                        su::Observe(("theme-imported-"+std::to_string(i)).c_str());
+                    }
+                }
 #if AURA_BUILD_DIAGNOSTICS
                 if(editAction && ProductEdition::hasFeature("theme_editor")){
                     ImGui::Separator();
@@ -411,7 +488,7 @@
                 if(ImGui::IsKeyPressed(ImGuiKey_Escape))ImGui::CloseCurrentPopup();
                 ImGui::EndCombo();
             }
-            centeredComboText(preview);
+            centeredComboText(preview.c_str());
             ImGui::PopStyleVar();
         };
         auto transportSwitch=[&](bool& visible,float width){
@@ -433,6 +510,7 @@
                 dl->AddRect(ImVec2(p.x-2,p.y-2),ImVec2(end.x+2,end.y+2),ImGui::GetColorU32(preview.controlAccent),14.f,0,2.f);
         };
 #include "SettingsDawFields.inl"
+#include "SettingsDiagnosticExport.inl"
         auto drawEntry=[&](const su::Entry& entry,bool trailingSeparator=true,float rightInset=0.f){
             const auto& id=entry.id;
             if (!su::Available(entry,AURA_BUILD_DIAGNOSTICS!=0,draft.themeScheduleMode!=schedule::Mode::Off,kEnableLufsUiAndDetection)) return;
@@ -481,11 +559,12 @@
             su::Observe(id.c_str());
             const float bottom=std::max(labelBottom,ImGui::GetCursorPosY());
             ImGui::SetCursorPos(ImVec2(rowX,std::max(rowY+42.f,bottom)));
+            if(id=="diagnosticExport") drawDiagnosticExportStatus(rowX+rowW-2);
             if(trailingSeparator){
                 // An inset row keeps its separator inside the same column as the text,
                 // otherwise the line would run under the card's right padding.
                 const ImVec2 line=ImGui::GetCursorScreenPos();
-                if(rightInset>0.f)ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),ImVec2(line.x+rowW,line.y+3.f),false);
+                if(rightInset>0.f)ImGui::PushClipRect(ImVec2(line.x-1.f,line.y-1.f),ImVec2(line.x+rowW,line.y+3.f),true);
                 ImGui::Separator();
                 if(rightInset>0.f)ImGui::PopClipRect();
             }
@@ -583,22 +662,34 @@
         }
         ImGui::Dummy(ImVec2(0,20));ImGui::EndChild();
         ImGui::SetCursorPos(ImVec2(contentX,winSize.y-footerH));ImGui::Separator();
-        const float settingsUiScale=aura::ui::dpi::UiScale();
-        const float buttonsW=aura::ui::dpi::ScalePx(editor.ChangedCount()?320.f:100.f,settingsUiScale);
-        ImGui::SetCursorPos(ImVec2(contentX,winSize.y-50));
-        if(!editor.error.empty()){ImGui::SetCursorPosY(winSize.y-footerH+10);ImGui::PushTextWrapPos(winSize.x-28);ImGui::TextWrapped("%s",editor.error.c_str());su::Observe("save-error");ImGui::PopTextWrapPos();}
-        else if(editor.ChangedCount())ImGui::Text(L(SetUX_DChangesPending),(int)editor.ChangedCount());
-        else ImGui::TextDisabled("%s",L(SetUX_NoPendingChanges));
-        // Footer buttons are logical sizes: at a large interface scale the body text
-        // grows, and a fixed 38 px button would clip the label it was sized for.
-        const float footerButtonH = std::max(aura::ui::dpi::ScalePx(38.0f, settingsUiScale), ImGui::GetFrameHeight());
-        ImGui::SetCursorPos(ImVec2(winSize.x-buttonsW-aura::ui::dpi::ScalePx(28.0f,settingsUiScale),
-                                   winSize.y-aura::ui::dpi::ScalePx(56.0f,settingsUiScale)));
-        if(editor.ChangedCount()){
-            if(aura::ui::ActionButton(L(SetUX_Revert),ImVec2(aura::ui::dpi::ScalePx(140.0f,settingsUiScale),footerButtonH),aura::ui::ButtonVariant::Quiet))editor.Reset(state);su::Observe("revert");
-            ImGui::SameLine();
-            if(aura::ui::ActionButton(L(SetUX_Apply),ImVec2(aura::ui::dpi::ScalePx(168.0f,settingsUiScale),footerButtonH),aura::ui::ButtonVariant::PrimarySearch))apply();su::Observe("apply");
-        }else{if(aura::ui::ActionButton(L(Done),ImVec2(aura::ui::dpi::ScalePx(100.0f,settingsUiScale),footerButtonH)))requestClose();su::Observe("done");}
+        const float footerTop = winSize.y - footerBottomInset - footerContentH;
+        const float statusY = footerTop +
+            (footerStatusBesideActions ? (footerContentH - footerStatusH) * 0.5f : 0.0f);
+        ImGui::SetCursorPos(ImVec2(contentX, statusY));
+        ImGui::PushTextWrapPos(contentX + contentW);
+        if (footerHasError || pendingChanges) ImGui::TextUnformatted(footerStatus.c_str());
+        else ImGui::TextDisabled("%s", footerStatus.c_str());
+        su::Observe("footer-status");
+        if (footerHasError) su::Observe("save-error");
+        ImGui::PopTextWrapPos();
+
+        const auto footerActionX = [&](float width) { return contentX + std::max(0.0f, contentW - width); };
+        const float actionsY = footerTop + (footerStatusBesideActions
+            ? (footerContentH - footerActionsH) * 0.5f
+            : footerStatusH + footerSpacing.y);
+        if (pendingChanges) {
+            ImGui::SetCursorPos(ImVec2(footerActionX(footerActionsInline ? footerActionsW : footerRevertSize.x), actionsY));
+            if (aura::ui::ActionButton(L(SetUX_Revert), footerRevertSize, aura::ui::ButtonVariant::Quiet)) editor.Reset(state);
+            su::Observe("revert");
+            if (footerActionsInline) ImGui::SameLine();
+            else ImGui::SetCursorPosX(footerActionX(footerPrimarySize.x));
+            if (aura::ui::ActionButton(L(SetUX_Apply), footerPrimarySize, aura::ui::ButtonVariant::PrimarySearch)) apply();
+            su::Observe("apply");
+        } else {
+            ImGui::SetCursorPos(ImVec2(footerActionX(footerPrimarySize.x), actionsY));
+            if (aura::ui::ActionButton(L(Done), footerPrimarySize)) requestClose();
+            su::Observe("done");
+        }
         if(editor.closePrompt)ImGui::OpenPopup("###SettingsUnsaved");
         ImGui::SetNextWindowSize(ImVec2(520,0),ImGuiCond_Appearing);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(24,24));

@@ -73,17 +73,36 @@ SimilarityIndexResult BuildSimilarityIndex(const std::string& path, const std::s
     const bool selected = scope == SimilarityIndexScope::ValidateAll
         ? store.Files(files) : store.PendingFiles(files,model.IsReady());
     if (!selected) { result.error = "library_read_failed"; result.cancelled = cancelled(); return result; }
-    result.progress.total = int(files.size()); if (progress) progress(result.progress);
-    if (workers > 1 && files.size() > 1) {
+    const bool parallel = workers > 1 && files.size() > 1;
+    result.progress.total = int(files.size());
+    if (parallel) result.progress.checking = 0;
+    if (progress) progress(result.progress);
+    if (parallel) {
         std::vector<SimilarityFile> tasks; tasks.reserve(files.size());
+        using Clock = std::chrono::steady_clock;
+        auto nextProgress = Clock::now();
         for (const auto& file : files) {
-            if (cancelled()) { result.cancelled = true; return result; }
+            if (cancelled()) {
+                result.cancelled = true;
+                result.progress.checking.reset();
+                return result;
+            }
             SimilarityAnalysisEntry previous; SimilarityFileIdentity identity;
             if (store.Load(file.id,previous,false) && (!model.IsReady() || previous.hasSemantic) &&
                 ReadSimilarityFileIdentity(file.path,identity,cancel) && identity == previous.identity) {
                 ++result.progress.skipped; ++result.progress.completed;
             } else tasks.push_back(file);
+            ++*result.progress.checking;
+            if (progress) {
+                const auto now = Clock::now();
+                if (now >= nextProgress) {
+                    progress(result.progress);
+                    nextProgress = now + std::chrono::milliseconds(200);
+                }
+            }
         }
+        result.progress.checking.reset();
+        if (cancelled()) { result.cancelled = true; return result; }
         if (progress) progress(result.progress);
         if (!tasks.empty()) {
             // Each worker owns its ONNX session: no shared model state, and the

@@ -54,6 +54,17 @@ class BatchDialogContract(unittest.TestCase):
         self.assertRegex(queue, r"#ifdef __APPLE__\s+queueChildFlags \|= ImGuiChildFlags_NavFlattened;")
         self.assertIn("BatchEditQueueHeight(ImGui::GetFrameHeightWithSpacing())), queueChildFlags);", queue)
 
+    def test_macos_editor_identifies_the_only_column_to_change(self) -> None:
+        start = self.main.index("static void DrawBatchEditPanel(AppState& state) {")
+        panel = self.main[start:self.main.index("ValidateBatchEditPreview(state);", start)]
+        self.assertRegex(
+            panel,
+            r'#(?:ifdef __APPLE__|if defined\(__APPLE__\))\s+'
+            r'if \(state\.batchEditTarget >= 0 && state\.batchEditTarget < IM_ARRAYSIZE\(targets\)\) \{\s+'
+            r'ImGui::TextWrapped\(L\(Batch_EditScopeFmt\), targets\[state\.batchEditTarget\]\);',
+        )
+        self.assertLess(panel.index('ImGui::Combo("##BatchEditTarget"'), panel.index("Batch_EditScopeFmt"))
+
     def test_tools_and_selection_open_one_dock_panel(self) -> None:
         start = self.main.index("if (toolsMenuOpen)")
         tools = self.main[start:self.main.index("ImGui::EndMenu()", start)]
@@ -151,13 +162,14 @@ class LocaleContract(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)), "duplicate locale ids")
         required = [
             "Batch_EditTarget", "Batch_EditTargetFileName", "Batch_EditTargetTitle",
-            "Batch_EditTargetDescription", "Batch_EditTargetKeywords", "Batch_EditTargetCategory",
+            "Batch_EditTargetDescription", "Batch_EditTargetKeywords", "Batch_EditTargetCategory", "Batch_EditScopeFmt",
             "Batch_EditRules", "Batch_RuleEditApplyBtn", "Batch_RuleEditStale",
             "Batch_RuleEditAppliedFmt", "Batch_RuleEditFailedFmt",
             "Batch_RuleEditNoChanges", "Batch_RuleEditBlocked",
             "Batch_RuleEditOldValue", "Batch_RuleEditNewValue",
             "Batch_RuleEditValue", "Batch_RuleEditFixedValue", "Batch_RuleEditSeparator",
             "Batch_RuleModeSetFixed", "Batch_RuleModeAppendBefore", "Batch_RuleModeAppendAfter",
+            "Batch_RuleKeywordTerm", "Batch_RuleKeywordField",
         ]
         for key in required:
             with self.subTest(key=key):

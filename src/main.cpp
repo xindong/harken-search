@@ -69,12 +69,16 @@
 #include "FileBrowser.h"
 #include "CoverReplacementFoundation.h"
 #include "Database.h"
+#include "LibraryBackfillNotice.h"
 #include "sqlite3.h"
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
 #include "ScanFailureDetailUi.h"
+#include "ScanFailureDiagnostics.h"
+#include "ScanDialogQaText.h"
 #include "ScanFailureExport.h"
 #include "ScanFailureHistory.h"
+#include "platform/system_environment.inl"
 #include "ScanFailureHistoryCapture.h"
 #include "PathUtils.h"  // Canonical folder filters and scroll targets.
 #include "FolderTreeContextActions.h"
@@ -87,6 +91,8 @@
 #include "MetadataReader.h"
 #include "MiniWaveformRender.h"
 #include "SpectrogramMath.h"
+#include "SpectrumFft.h"
+#include "WaveformSpectralAnalysis.h"
 #include "FloatingPanelLayout.h"
 #include "DockDragSession.h"
 #include "DockHitTest.h"
@@ -125,6 +131,7 @@
 #include "ui/MistBlueChrome.h"
 #include "ui/EmptyStatePalette.h"
 #include "ui/ActionButtonStyle.h"
+#include "ui/TextInk.h"
 #include "ui/DatabaseSetupButtonLayout.h"
 #include "ui/EmptyStateVisualAudit.h"
 #include "ui/TransportBlendSlider.h"
@@ -169,6 +176,7 @@
 #include "ui/CoreWorkspaceStyle.h"
 #include "ui/DatabaseBreadcrumbScroll.h"
 #include "ui/ResultsPanelLayout.h"
+#include "ui/ResultsRowMetrics.h"
 #include "ui/AuditionHeat.h"
 #include "ui/ResultRowFilenameLayout.h"
 #include "ui/ToolbarSearchControls.h"
@@ -335,6 +343,8 @@ static std::string FeedbackErrorText(const CueviFeedback::Result& result) {
 #include "UIRenderer.h"
 #include "ModuleUI.h"
 #include "DiagnosticsLogger.h"
+#include "DiagnosticLogBundle.h"
+#include "platform/update_persistence_port.h"
 #if AURA_BUILD_DIAGNOSTICS
 #include "ui/DiagnosticOverlay.h"
 #endif
@@ -1012,6 +1022,9 @@ static uint64_t BuildSearchFilterSignature(const AppState& state, const SearchFi
     h = HashCombine64(h, state.playlistAggregatedView ? 1ull : 0ull);
     h = HashCombine64(h, HashString64Local(filter.keyword));
     h = HashCombine64(h, HashString64Local(filter.category));
+    h = HashCombine64(h, HashString64Local(filter.ucsSubcategoryValue));
+    h = HashCombine64(h, HashString64Local(filter.ucsSubcategoryPrefix));
+    h = HashCombine64(h, (uint64_t)filter.ucsSubcategoryEmptyOnly);
     h = HashCombine64(h, HashString64Local(filter.folderPath));
     h = HashCombine64(h, HashString64Local(filter.artist));
     h = HashCombine64(h, HashString64Local(filter.album));
@@ -1257,6 +1270,66 @@ int g_sidebarPickerInitialFrame = -1;
 
 // SECTION 2 - Keybindings and Shortcuts
 
+static constexpr KeyBinding kOpenDatabaseBinding{ImGuiKey_O, true, false, false};
+static constexpr KeyBinding kNewDatabaseBinding{ImGuiKey_N, true, false, false};
+static constexpr KeyBinding kOpenFolderBinding{ImGuiKey_O, true, true, false};
+static int recordingShortcutIndex = -1;
+static bool s_shortcutsWindowOpen = false;
+
+static constexpr bool ShortcutBindingsMatch(const KeyBinding& left, const KeyBinding& right) {
+    return left.key == right.key && left.ctrl == right.ctrl &&
+           left.shift == right.shift && left.alt == right.alt;
+}
+
+static std::optional<LStr> ReservedOpenShortcutLabel(const KeyBinding& binding) {
+    if (ShortcutBindingsMatch(binding, kOpenFolderBinding)) return LStr::File_OpenFolder;
+    if (ShortcutBindingsMatch(binding, kOpenDatabaseBinding)) return LStr::File_OpenDB;
+    return std::nullopt;
+}
+
+static std::string FixedOpenShortcutText(const KeyBinding& binding) {
+    std::string text = binding.toString();
+#ifdef __APPLE__
+    if (ReservedOpenShortcutLabel(binding)) {
+        text.replace(0, sizeof("Ctrl") - 1, "Cmd");
+    }
+#endif
+    return text;
+}
+
+struct FixedShortcutEntry {
+    LStr label;
+    KeyBinding binding;
+};
+
+static constexpr FixedShortcutEntry kFixedShortcuts[] = {
+    {LStr::File_OpenDB, kOpenDatabaseBinding},
+    {LStr::File_NewDB, kNewDatabaseBinding},
+    {LStr::File_OpenFolder, kOpenFolderBinding},
+    {LStr::Undo_UndoBtn, {ImGuiKey_Z, true, false, false}},
+    {LStr::Undo_RedoBtn, {ImGuiKey_Y, true, false, false}},
+    {LStr::ScDesc_ReopenTab, {ImGuiKey_T, true, true, false}},
+    {LStr::Ctx_CopyFilePath, {ImGuiKey_C, true, false, true}},
+    {LStr::Ctx_CopyCover, {ImGuiKey_C, true, true, false}},
+    {LStr::Ctx_PasteCover, {ImGuiKey_V, true, true, false}},
+};
+
+static void OpenFolderInBrowser(AppState& state) {
+    const std::string folder = OpenFolderDialog(g_hwnd);
+    if (!folder.empty()) {
+        state.fileBrowser.navigateTo(folder);
+        state.viewMode = ViewMode::Browser;
+    }
+}
+
+static void OpenDatabaseInDefaultDirectory(AppState& state) {
+    const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
+        g_hwnd, GetDefaultDbDirWide());
+    if (!databasePath.empty()) {
+        SwitchDatabase(state, databasePath);
+    }
+}
+
 static void ProcessKeybindings(AppState& state) {
     // The first-library modal must also block shortcuts handled outside ImGui.
     if (state.startupNeedsDatabaseSetup) return;
@@ -1336,7 +1409,7 @@ static void ProcessKeybindings(AppState& state) {
             const KeyBinding& kb = (g_shortcuts[i].customKey.key != ImGuiKey_None)
                                    ? g_shortcuts[i].customKey
                                    : g_shortcuts[i].defaultKey;
-            if (kb.key == ImGuiKey_None) return false;
+            if (kb.key == ImGuiKey_None || ReservedOpenShortcutLabel(kb)) return false;
             if (!IsKeyJustPressed(ks, kb.key)) return false;
             if (kb.ctrl != ks.keyCtrl) return false;
             if (kb.shift != ks.keyShift) return false;
@@ -1364,8 +1437,13 @@ static void ProcessKeybindings(AppState& state) {
         return false;
     };
 
-    bool playPauseHandled = false;
-    if (!io.WantTextInput && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
+    auto ToggleShortcutPlayback = [&]() -> bool {
+#ifdef __APPLE__
+        if (state.audioEngine.hasPendingStopReset()) {
+            state.audioEngine.play();
+            return false;
+        }
+#endif
         const bool wasPlaying = state.audioEngine.isPlaying();
         if (wasPlaying) {
             state.audioEngine.pause();
@@ -1380,6 +1458,12 @@ static void ProcessKeybindings(AppState& state) {
                 state.audioEngine.play();
             }
         }
+        return wasPlaying;
+    };
+
+    bool playPauseHandled = false;
+    if (!io.WantTextInput && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
+        const bool wasPlaying = ToggleShortcutPlayback();
         UA_LOG(UACategory::Play, wasPlaying ? "Pause (Space)" : "Play (Space)");
         playPauseHandled = true;
     }
@@ -1501,19 +1585,7 @@ static void ProcessKeybindings(AppState& state) {
     if (allowUiShortcuts) {
         // Transport
         if (!playPauseHandled && IsShortcutPressedSnapshot(ShortcutAction::PlayPause, ks)) {
-            if (state.audioEngine.isPlaying()) {
-                state.audioEngine.pause();
-            } else {
-                const float inPt = state.audioEngine.getInPoint();
-                const float outPt = state.audioEngine.getOutPoint();
-                const bool hasRegion = (inPt < outPt) && (inPt > 0.0f || outPt < 1.0f);
-                if (hasRegion) {
-                    state.audioEngine.playRegion(state.uiState.regionLoopEnabled,
-                        state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm);
-                } else {
-                    state.audioEngine.play();
-                }
-            }
+            ToggleShortcutPlayback();
         }
         if (IsShortcutPressedSnapshot(ShortcutAction::Stop, ks)) {
             state.audioEngine.stop();
@@ -1712,23 +1784,31 @@ static void ProcessKeybindings(AppState& state) {
                     RefreshSearchResults(state, true);
                 }
             }
-            // Ctrl+N: New Database
-            if (!io.WantTextInput &&
-                io.KeyCtrl && !io.KeyShift && !io.KeyAlt &&
-                ImGui::IsKeyPressed(ImGuiKey_N, false)) {
+            const auto isFixedShortcutPressed = [&io](const KeyBinding& binding) {
+                if (s_shortcutsWindowOpen && recordingShortcutIndex >= 0 &&
+                    ReservedOpenShortcutLabel(binding)) return false;
+                return !io.WantTextInput &&
+                    io.KeyCtrl == binding.ctrl && io.KeyShift == binding.shift &&
+                    io.KeyAlt == binding.alt && ImGui::IsKeyPressed(binding.key, false);
+            };
+            if (isFixedShortcutPressed(kNewDatabaseBinding)) {
                 state.showNewDbDialog = true;
             }
-#ifdef _WIN32
-            // Ctrl+O: Open Database
-            if (!io.WantTextInput &&
-                io.KeyCtrl && !io.KeyShift && !io.KeyAlt &&
-                ImGui::IsKeyPressed(ImGuiKey_O, false)) {
-                std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8(g_hwnd);
-                if (!p.empty()) {
-                    SwitchDatabase(state, p);
-                }
+            if (isFixedShortcutPressed(kOpenFolderBinding)) {
+                OpenFolderInBrowser(state);
             }
+            if (isFixedShortcutPressed(kOpenDatabaseBinding)) {
+#ifdef _WIN32
+                const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8(g_hwnd);
+                if (!databasePath.empty()) {
+                    SwitchDatabase(state, databasePath);
+                }
+#else
+                if (!io.KeySuper) {
+                    OpenDatabaseInDefaultDirectory(state);
+                }
 #endif
+            }
             // Ctrl+Shift+T: Reopen closed Tab (moved from Ctrl+Z)
             if (!io.WantTextInput &&
                 io.KeyCtrl && io.KeyShift && !io.KeyAlt &&
@@ -1895,7 +1975,88 @@ static void ProcessKeybindings(AppState& state) {
 
 static aura::same_folder::SameFolderScanRuntime g_sameFolderScanner;
 
+static void DrawUcsCsvWriteResultPopup(AppState& state);
+static void RunUcsCsvImport(AppState& state);
+
 // Database file management helpers
+
+static void RunUcsCsvImport(AppState& state) {
+    if (state.ucsCsvImportPath.empty()) return;
+    state.ucsCsvImportFeedback.clear();
+    state.showUcsCsvResultPopup = false;
+    std::string csv;
+    if (!Platform::FileSystem::ReadFileBinaryText(state.ucsCsvImportPath, csv)) {
+        state.ucsCsvImportFeedback = L(UcsCsv_ReadFailed);
+        state.showUcsCsvResultPopup = true;
+        return;
+    }
+    const auto result = state.database.importUcsMetadataCsv(csv);
+    if (!result.success) {
+        char failure[512];
+        std::snprintf(failure, sizeof(failure), L(UcsCsv_ImportFailedFmt), result.error.c_str());
+        state.ucsCsvImportFeedback = failure;
+        state.showUcsCsvResultPopup = true;
+        return;
+    }
+    char summary[256];
+    std::snprintf(summary, sizeof(summary), L(UcsCsv_ResultSummaryFmt),
+                  result.written, result.skipped, result.conflicts, result.inserted);
+    state.ucsCsvImportFeedback = summary;
+    state.showUcsCsvResultPopup = true;
+    if (result.written > 0) {
+        RefreshSearchResults(state, true);
+        state.syncToTab();
+    }
+}
+
+static void DrawUcsCsvImportConfirmPopup(AppState& state) {
+    if (state.showUcsCsvImportConfirm) {
+        ImGui::OpenPopup(L(UcsCsv_ImportTitle));
+        state.showUcsCsvImportConfirm = false;
+    }
+    if (aura::ui::BeginAlertDialog(L(UcsCsv_ImportTitle), L(UcsCsv_ImportTitle))) {
+        { ReadingTextScope _readingPopup;
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+        ImGui::TextUnformatted(L(UcsCsv_ImportConfirm));
+        ImGui::Spacing();
+        ImGui::TextUnformatted(state.ucsCsvImportPath.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (aura::ui::ActionButton(L(UcsCsv_ImportRun), ImVec2(120, 0), aura::ui::ButtonVariant::PrimarySearch)) {
+            RunUcsCsvImport(state);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (aura::ui::ActionButton(L(UcsCsv_ImportCancel), ImVec2(120, 0))) {
+            state.ucsCsvImportPath.clear();
+            state.ucsCsvImportFeedback.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        }
+        aura::ui::EndAlertDialog();
+    }
+}
+
+static void DrawUcsCsvWriteResultPopup(AppState& state) {
+    if (state.showUcsCsvResultPopup) {
+        ImGui::OpenPopup(L(UcsCsv_ResultTitle));
+        state.showUcsCsvResultPopup = false;
+    }
+    if (aura::ui::BeginAlertDialog(L(UcsCsv_ResultTitle), L(UcsCsv_ResultTitle))) {
+        { ReadingTextScope _readingPopup;
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+        ImGui::TextUnformatted(state.ucsCsvImportFeedback.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (aura::ui::ActionButton(L(OK), ImVec2(120, 0))) {
+            state.ucsCsvImportFeedback.clear();
+            state.ucsCsvImportPath.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        }
+        aura::ui::EndAlertDialog();
+    }
+}
 
 #ifdef _WIN32
 static std::string SaveDatabaseFileDialogUtf8(HWND owner) {
@@ -5703,9 +5864,14 @@ void LoadAppSettings(AppState& state) {
     state.settings.rowHeight = ParseInt(kv["rowHeight"], state.settings.rowHeight);
     state.settings.listDensity = static_cast<ListDensity>(ParseInt(kv["listDensity"], (int)state.settings.listDensity));
     state.settings.rowHeight = state.settings.getEffectiveRowHeight(); // legacy density or explicit custom height
+#ifdef __APPLE__
+    constexpr float settingsDialogMinWidth = AppSettings::kMacSettingsDialogMinWidth;
+#else
+    constexpr float settingsDialogMinWidth = 820.0f;
+#endif
     state.settings.settingsDialogWidth = std::clamp(
         ParseFloat(kv["settingsDialogWidth"], state.settings.settingsDialogWidth),
-        820.0f, 1600.0f);
+        settingsDialogMinWidth, 1600.0f);
     state.settings.settingsDialogHeight = std::clamp(
         ParseFloat(kv["settingsDialogHeight"], state.settings.settingsDialogHeight),
         520.0f, 1200.0f);
@@ -5785,6 +5951,7 @@ void LoadAppSettings(AppState& state) {
     // Playback/UI behavior
     state.settings.playbackMode = (PlaybackMode)ParseInt(kv["playbackMode"], (int)state.settings.playbackMode);
     state.settings.autoplayOnSelect = ParseBool(kv["autoplayOnSelect"], state.settings.autoplayOnSelect);
+    state.settings.autoplayFolderOnClick = ParseBool(kv["autoplayFolderOnClick"], state.settings.autoplayFolderOnClick);
     state.settings.showMilliseconds = ParseBool(kv["showMilliseconds"], state.settings.showMilliseconds);
     state.settings.showFrameNumber = ParseBool(kv["showFrameNumber"], state.settings.showFrameNumber);
     state.settings.hideWindowOnDrag = ParseBool(kv["hideWindowOnDrag"], state.settings.hideWindowOnDrag);
@@ -6174,7 +6341,17 @@ void LoadAppSettings(AppState& state) {
     }
 
     // Waveform visualization options
-    state.waveformColorMode = (AppState::WaveformColorMode)ParseInt(kv["waveformColorMode"], (int)state.waveformColorMode);
+    // Older builds stored this switch as waveformColorMode (0 classic / 1 colored); honor it until
+    // the new key has been written once.
+    const bool legacySpectralColor =
+        ParseInt(kv["waveformColorMode"], static_cast<int>(state.waveformColorMode)) ==
+        static_cast<int>(WaveformColorMode::FrequencyColored);
+    state.waveformColorMode = ParseBool(kv["waveformSpectralColorEnabled"], legacySpectralColor)
+        ? WaveformColorMode::FrequencyColored : WaveformColorMode::Classic;
+    state.waveformPalette = WaveformSpectralColor::NormalizePalette({
+        ParseInt(kv["waveformPaletteStart"], state.waveformPalette.start),
+        ParseInt(kv["waveformPaletteEnd"], state.waveformPalette.end),
+        ParseInt(kv["waveformPaletteSteps"], state.waveformPalette.steps)});
     state.showLoudnessMeter = kEnableLufsUiAndDetection
         ? ParseBool(kv["showLoudnessMeter"], state.showLoudnessMeter)
         : false;
@@ -6208,6 +6385,16 @@ void LoadAppSettings(AppState& state) {
     state.showWMA = ParseBool(kv["showWMA"], state.showWMA);
     state.showOther = ParseBool(kv["showOther"], state.showOther);
     state.showLosslessWavPack = ParseBool(kv["showLosslessWavPack"], state.showLosslessWavPack);
+    // WV used to be grouped under "Other"; when the new key is absent derive the
+    // legacy visibility so upgrading does not reveal or hide WavPack unexpectedly.
+    {
+        auto itShowWv = kv.find("showWV");
+        if (itShowWv != kv.end()) {
+            state.showWv = ParseBool(itShowWv->second, state.showWv);
+        } else {
+            state.showWv = state.showOther || state.showLosslessWavPack;
+        }
+    }
 
     // Personal preferences
     auto itUserName = kv.find("userName");
@@ -6727,6 +6914,7 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     // Playback/UI behavior
     items.push_back({"playbackMode", std::to_string((int)state.settings.playbackMode)});
     items.push_back({"autoplayOnSelect", state.settings.autoplayOnSelect ? "1" : "0"});
+    items.push_back({"autoplayFolderOnClick", state.settings.autoplayFolderOnClick ? "1" : "0"});
     items.push_back({"showMilliseconds", state.settings.showMilliseconds ? "1" : "0"});
     items.push_back({"showFrameNumber", state.settings.showFrameNumber ? "1" : "0"});
     items.push_back({"hideWindowOnDrag", state.settings.hideWindowOnDrag ? "1" : "0"});
@@ -6882,7 +7070,11 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     items.push_back({"fadeInOutMs", std::to_string(state.settings.fadeInOutMs)});
 
     // Waveform visualization options
-    items.push_back({"waveformColorMode", std::to_string((int)state.waveformColorMode)});
+    items.push_back({"waveformSpectralColorEnabled",
+        state.waveformColorMode == WaveformColorMode::FrequencyColored ? "1" : "0"});
+    items.push_back({"waveformPaletteStart", std::to_string(state.waveformPalette.start)});
+    items.push_back({"waveformPaletteEnd", std::to_string(state.waveformPalette.end)});
+    items.push_back({"waveformPaletteSteps", std::to_string(state.waveformPalette.steps)});
     items.push_back({"showLoudnessMeter", state.showLoudnessMeter ? "1" : "0"});
     items.push_back({"showSpectrogram", state.showSpectrogram ? "1" : "0"});
     items.push_back({"showLoudnessOverlay", state.showLoudnessOverlay ? "1" : "0"});
@@ -6902,6 +7094,7 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     items.push_back({"showWMA", state.showWMA ? "1" : "0"});
     items.push_back({"showOther", state.showOther ? "1" : "0"});
     items.push_back({"showLosslessWavPack", state.showLosslessWavPack ? "1" : "0"});
+    items.push_back({"showWV", state.showWv ? "1" : "0"});
 
     // Personal preferences
     items.push_back({"userName", state.settings.userName});
@@ -9145,6 +9338,248 @@ static void DrawSidebarMetadataPickerField(
     }
 }
 
+// One merged UCS subcategory facet list. Rows group by normalized value, but keep the
+// original spelling and whether a value came from the vendor or the user column.
+struct SidebarUcsSubcategoryUiState {
+    uint64_t databaseRevision = UINT64_MAX;
+    std::string databasePath;
+    std::vector<Database::UcsSubcategoryFacet> facets;
+    bool loaded = false;
+    bool loadFailed = false;
+    bool popupWasOpen = false;
+    uint64_t pendingToken = 0;
+    int highlightedIndex = -1;
+};
+
+// Facet loading runs on one background worker with its own read-only connection, so the first
+// sidebar frame never waits for the aggregation query. Results are handed back under a mutex and
+// only accepted by the picker that requested them.
+namespace {
+struct UcsFacetAsyncResult {
+    uint64_t revision = 0;
+    bool ok = false;
+    std::vector<Database::UcsSubcategoryFacet> facets;
+};
+
+struct UcsFacetAsyncState {
+    std::mutex mutex;
+    bool running = false;
+    uint64_t nextToken = 1;
+    std::unordered_map<uint64_t, UcsFacetAsyncResult> results;
+};
+
+UcsFacetAsyncState& UcsFacetAsync() {
+    // Intentionally leaked: a detached worker may still be finishing while the app shuts down.
+    static UcsFacetAsyncState* state = new UcsFacetAsyncState();
+    return *state;
+}
+
+uint64_t StartUcsFacetLoad(const std::string& dbPath, uint64_t revision) {
+    if (dbPath.empty()) return 0;
+    auto& async = UcsFacetAsync();
+    std::lock_guard<std::mutex> lock(async.mutex);
+    if (async.running) return 0;
+    const uint64_t token = async.nextToken++;
+    async.running = true;
+    std::thread([dbPath, revision, token]() {
+        std::vector<Database::UcsSubcategoryFacet> facets;
+        std::string error;
+        const bool ok = Database::loadUcsSubcategoryFacetSummaryFromFile(dbPath, 2000, &facets, &error);
+        auto& async = UcsFacetAsync();
+        std::lock_guard<std::mutex> lock(async.mutex);
+        async.results[token] = {revision, ok, std::move(facets)};
+        for (auto it = async.results.begin(); it != async.results.end();) {
+            if (it->first + 8 < token) it = async.results.erase(it);
+            else ++it;
+        }
+        async.running = false;
+    }).detach();
+    return token;
+}
+
+// 0 = still loading (or not this token), 1 = loaded, -1 = failed.
+int PollUcsFacetLoad(uint64_t token, std::vector<Database::UcsSubcategoryFacet>* facets,
+                     uint64_t* revision) {
+    if (token == 0) return 0;
+    auto& async = UcsFacetAsync();
+    std::lock_guard<std::mutex> lock(async.mutex);
+    auto it = async.results.find(token);
+    if (it == async.results.end()) return 0;
+    const bool ok = it->second.ok;
+    if (facets) *facets = std::move(it->second.facets);
+    if (revision) *revision = it->second.revision;
+    async.results.erase(it);
+    return ok ? 1 : -1;
+}
+} // namespace
+
+static std::vector<std::string> UcsSubcategorySourceLabels(const Database::UcsSubcategoryFacet& facet) {
+    std::vector<std::string> labels;
+    for (const auto& source : facet.sources) {
+        labels.push_back(source == "vendor" ? L(UcsSubcategory_VendorSource)
+                                            : L(UcsSubcategory_UserSource));
+    }
+    return labels;
+}
+
+static std::string UcsSubcategoryValueDetail(const Database::UcsSubcategoryFacet& facet) {
+    std::string detail;
+    std::unordered_set<std::string> seen;
+    for (const auto& value : facet.values) {
+        const std::string key = value.source + "\n" + value.rawValue;
+        if (!seen.insert(key).second) continue;
+        if (!detail.empty()) detail += " · ";
+        detail += std::string(value.source == "vendor" ? L(UcsSubcategory_VendorSource)
+                                                       : L(UcsSubcategory_UserSource));
+        detail += ": ";
+        detail += harken::sidebar::PickerDisplayName(value.rawValue, L(Filter_DamagedMetadataName));
+    }
+    return detail;
+}
+
+static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadataScope, const std::function<void()>& applyMetaFilters) {
+    static std::unordered_map<std::string, SidebarUcsSubcategoryUiState> ucsPickers;
+    auto& ui = ucsPickers[metadataScope];
+    const uint64_t revision = state.database.dataRevision();
+    const std::string& dbPath = state.currentDbPathUtf8;
+    const auto startupRepair = state.database.ucsIndexStartupState();
+    const bool indexReady = startupRepair == Database::UcsIndexStartupState::Ready;
+    if (ui.databasePath != dbPath) {
+        const int highlightedIndex = ui.highlightedIndex;
+        ui = SidebarUcsSubcategoryUiState{};
+        ui.databasePath = dbPath;
+        ui.highlightedIndex = highlightedIndex;
+    }
+
+    if (indexReady && ui.pendingToken != 0) {
+        std::vector<Database::UcsSubcategoryFacet> loadedFacets;
+        uint64_t loadedRevision = 0;
+        const int loadState = PollUcsFacetLoad(ui.pendingToken, &loadedFacets, &loadedRevision);
+        if (loadState != 0) {
+            ui.pendingToken = 0;
+            ui.databaseRevision = loadedRevision;
+            ui.loaded = true;
+            ui.loadFailed = loadState < 0;
+            if (loadState > 0) ui.facets = std::move(loadedFacets);
+        }
+    }
+    if (indexReady && !ui.loaded && ui.pendingToken == 0) {
+        ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
+    }
+
+    std::string visible = state.subcategoryFilterNormalized;
+    if (visible.empty() && state.subcategoryEmptyFilterActive) visible = L(UcsSubcategory_Unassigned);
+    if (visible.empty()) visible = state.subcategoryPrefixFilterBuffer;
+    const float arrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+    const float fieldWidth = std::max(80.0f, ImGui::GetContentRegionAvail().x - arrowWidth);
+    PushSidebarMetadataInputColors();
+    aura::ui::TextInputOptions inputOptions;
+    inputOptions.placeholder = L(UcsSubcategory_InputHint);
+    inputOptions.width = fieldWidth;
+    inputOptions.inheritContextColors = true;
+    ImGui::BeginDisabled(!indexReady);
+    const bool changed = aura::ui::TextInput("##UcsSubcategoryPrefix", &visible, inputOptions);
+    ImGui::EndDisabled();
+    ImGui::PopStyleColor(6);
+    if (changed) {
+        state.subcategoryPrefixFilterBuffer = visible;
+        state.subcategoryFilterNormalized.clear();
+        state.subcategoryEmptyFilterActive = false;
+        applyMetaFilters();
+    }
+    ImGui::SameLine();
+    if (ImGui::ArrowButton("##PickUcsSubcategory", ImGuiDir_Down)) {
+        ImGui::OpenPopup("##UcsSubcategoryPopup");
+    }
+
+    const bool ucsPopupOpen = ImGui::IsPopupOpen("##UcsSubcategoryPopup");
+    const bool ucsPopupOpened = ucsPopupOpen && !ui.popupWasOpen;
+    ui.popupWasOpen = ucsPopupOpen;
+    if (indexReady && ucsPopupOpened && ui.loaded && ui.pendingToken == 0) {
+        // A scan commits through its own connection, so refresh once on every open instead of
+        // relying only on the primary connection's revision.
+        ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
+    }
+    if (indexReady && ucsPopupOpen && ui.loaded && ui.pendingToken == 0 &&
+        (ui.loadFailed || ui.databaseRevision != revision)) {
+        ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
+    }
+
+    ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 180.0f), ImVec2(640.0f, 560.0f));
+    if (!BeginTransientScrollbarPopup("##UcsSubcategoryPopup")) return;
+    if (!indexReady) {
+        ImGui::TextDisabled("%s", startupRepair == Database::UcsIndexStartupState::Pending
+            ? L(Msg_Loading) : L(RenStatus_UnknownError));
+        ImGui::EndPopup();
+        return;
+    }
+    if (ImGui::Selectable(L(Filter_All), false)) {
+        state.subcategoryPrefixFilterBuffer.clear();
+        state.subcategoryFilterNormalized.clear();
+        state.subcategoryEmptyFilterActive = false;
+        applyMetaFilters();
+        ImGui::CloseCurrentPopup();
+    }
+    if (!ui.loaded || ui.pendingToken != 0) {
+        ImGui::TextDisabled("%s", L(Msg_Loading));
+        }
+    BeginTransientScrollbarChild("##UcsSubcategoryFacetList", ImVec2(0.0f, 320.0f), true);
+    const std::string query = NormalizeSuggestText(state.subcategoryPrefixFilterBuffer);
+    bool hasUnassigned = false;
+    for (int i = 0; i < static_cast<int>(ui.facets.size()); ++i) {
+        auto& facet = ui.facets[i];
+        if (facet.unassigned) {
+            hasUnassigned = true;
+            continue;
+        }
+        if (!query.empty() && NormalizeSuggestText(facet.normalizedValue).find(query) == std::string::npos) {
+            bool rawMatches = false;
+            for (const auto& value : facet.values)
+                rawMatches = rawMatches || NormalizeSuggestText(value.rawValue).find(query) != std::string::npos;
+            if (!rawMatches) continue;
+        }
+        const auto sourceLabels = UcsSubcategorySourceLabels(facet);
+        std::string line = facet.normalizedValue + "  (" + std::to_string(facet.fileCount) + ")";
+        if (!sourceLabels.empty()) {
+            line += "  ";
+            for (size_t labelIndex = 0; labelIndex < sourceLabels.size(); ++labelIndex) {
+                if (labelIndex > 0) line += "/";
+                line += "[" + sourceLabels[labelIndex] + "]";
+            }
+        }
+        ImGui::PushID(i);
+        const bool selected = state.subcategoryFilterNormalized == facet.normalizedValue &&
+                              !state.subcategoryEmptyFilterActive;
+        const bool picked = ImGui::Selectable(line.c_str(), selected, 0, ImVec2(0.0f, 0.0f));
+        if (ImGui::IsItemHovered()) {
+            if (facet.values.empty()) {
+                facet.values = state.database.getUcsSubcategoryFacetValues(facet.normalizedValue);
+            }
+            const std::string detail = UcsSubcategoryValueDetail(facet);
+            if (!detail.empty()) HarkenSearch::SetTooltip("%s", detail.c_str());
+        }
+        if (picked) {
+            state.subcategoryPrefixFilterBuffer.clear();
+            state.subcategoryFilterNormalized = facet.normalizedValue;
+            state.subcategoryEmptyFilterActive = false;
+            applyMetaFilters();
+        }
+        ImGui::PopID();
+    }
+    if (hasUnassigned) {
+        const bool unassignedSelected = state.subcategoryEmptyFilterActive;
+        if (ImGui::Selectable(std::string(L(UcsSubcategory_Unassigned)).c_str(), unassignedSelected)) {
+            state.subcategoryPrefixFilterBuffer.clear();
+            state.subcategoryFilterNormalized.clear();
+            state.subcategoryEmptyFilterActive = true;
+            applyMetaFilters();
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::EndChild();
+    ImGui::EndPopup();
+}
+
 // Renders [optional search field][optional synthetic 全部 row][scrollable list].
 // - Call inside an already-open popup (BeginPopup or BeginCombo).
 // - Auto-hides the search field when items.size() <= searchThreshold.
@@ -9496,7 +9931,8 @@ static bool UseReplacementCoverWallIntegratedMode(const AppState& state) {
 
 static bool HasFileTypeFilter(const AppState& state) {
     return !(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-             state.showAIFF && state.showM4A && state.showWMA && state.showOther);
+             state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+             state.showWv);
 }
 
 // Unified popup typography / hierarchy helpers
@@ -10141,6 +10577,28 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
                                   bool deferCount = false, bool deferFacets = false,
                                   bool skipDeferredCountFollowUp = false,
                                   bool scanCoverRefresh = false) {
+    const auto startupRepair = state.database.ucsIndexStartupState();
+    if (startupRepair != Database::UcsIndexStartupState::Ready &&
+        (!filter.ucsSubcategoryValue.empty() || !filter.ucsSubcategoryPrefix.empty() ||
+         filter.ucsSubcategoryEmptyOnly)) {
+        state.searchWorker.cancelActiveSearch();
+        state.pendingSearchRequestId = 0;
+        state.pendingFacetRequestId = 0;
+        state.searchResults.clear();
+        state.loadedCount = 0;
+        state.totalFileCount = 0;
+        state.hasMoreResults = false;
+        state.loadingMore = false;
+        state.ucsStartupSearchDeferred = startupRepair == Database::UcsIndexStartupState::Pending;
+        state.asyncSearchInProgress = state.ucsStartupSearchDeferred;
+        state.lastSearchStartedAt = std::chrono::steady_clock::now();
+        state.filterQueryState = state.ucsStartupSearchDeferred
+            ? FilterQueryState::Running : FilterQueryState::Error;
+        if (!state.ucsStartupSearchDeferred)
+            state.filterQueryError = L(RenStatus_UnknownError);
+        return 0;
+    }
+    state.ucsStartupSearchDeferred = false;
     AsyncSearchRequest req;
     req.filter = filter;
     req.viewMode = (int)state.viewMode;
@@ -10161,7 +10619,8 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     req.selectedFolderPath = state.selectedFolderPath;
     req.hasAdvancedFilters = HasAdvancedDbFilters(state);
     req.hasFileTypeFilter = !(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-                              state.showAIFF && state.showM4A && state.showWMA && state.showOther);
+                              state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+                              state.showWv);
     req.playlistAggregatedView = state.playlistAggregatedView;
     // Capture the database revision when the request is submitted.
     // Carry it with the result so the apply site records the revision
@@ -10194,6 +10653,7 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     }
     state.pendingSearchRequestId = id;
     state.asyncSearchInProgress = true;
+    state.filterQuerySyntaxError = false;
     state.lastSearchStartedAt = std::chrono::steady_clock::now();
     // The same follow-up channel carries either facets or a deferred count.
     // Navigation can suppress facets while still deferring the total count.
@@ -11028,15 +11488,81 @@ inline void MarkPlaylistOpenFrame() {}
 } // namespace
 #endif
 
+static void PlayFirstAudioOfFilteredFolder(AppState& state);
+
+// A pending folder-click audition belongs to the view it was requested in.
+static bool FolderAutoplayViewMatches(const AppState& state,
+                                      aura::folder_autoplay::View view) {
+    switch (view) {
+        case aura::folder_autoplay::View::Database:
+            return state.viewMode == ViewMode::Database;
+        case aura::folder_autoplay::View::Browser:
+            return state.viewMode == ViewMode::Browser;
+        case aura::folder_autoplay::View::Playlist:
+            return state.viewMode == ViewMode::Playlist;
+        default:
+            return false;
+    }
+}
+
+// Arm the shared wait slot for a new folder-click intent. The epoch is a
+// click-scope counter (distinct from any search request id): it only advances
+// when the user clicks again or the scope changes, so a same-scope refresh that
+// supersedes the original request can still satisfy the intent.
+static void RequestFolderAutoplay(AppState& state,
+                                  aura::folder_autoplay::View view,
+                                  const std::string& path) {
+    ++state.folderAutoplayClickEpoch;
+    state.folderAutoplayPending.Request(view, path, state.folderAutoplayClickEpoch);
+}
+
+// REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+// Every async search delivery goes through this one place, so a folder-click
+// audition is checked exactly once per applied result against the shared wait
+// slot (view + folder + request generation) instead of per call site.
+static void ApplyAsyncSearchDelivery(AppState& state, AsyncSearchResult& result) {
+    const bool refreshDelivery = result.kind == AsyncSearchKind::Refresh && result.success;
+
+    aura::search::Apply(
+        state, result, g_loadAllBatchRuntime, g_searchQueryTiming,
+        kLoadAllThreshold, g_resultsMiniWaveColumnVisible,
+        BuildAsyncSearchResultApplicationEffects());
+    MarkPlaylistOpenApplied();
+
+    if (!refreshDelivery) {
+        return;
+    }
+
+    // Which folder-click audition can this delivery satisfy: a database folder
+    // filter, a playlist folder filter, or a folder-type playlist's aggregated
+    // (sub-playlist union) view. The wait slot matches on view + path + request
+    // generation, so anything already superseded is dropped.
+    aura::folder_autoplay::View waitView = aura::folder_autoplay::View::None;
+    std::string waitPath;
+    if (result.folderFilterActive && state.viewMode == ViewMode::Database) {
+        waitView = aura::folder_autoplay::View::Database;
+        waitPath = result.selectedFolderPath;
+    } else if (result.folderFilterActive && state.viewMode == ViewMode::Playlist) {
+        waitView = aura::folder_autoplay::View::Playlist;
+        waitPath = result.selectedFolderPath;
+    } else if (result.playlistAggregatedView && state.viewMode == ViewMode::Playlist) {
+        waitView = aura::folder_autoplay::View::Playlist;
+        waitPath = "playlist:" + std::to_string(result.playlistId);
+    } else {
+        return;
+    }
+
+    if (!state.folderAutoplayPending.Accept(waitView, waitPath, state.folderAutoplayClickEpoch)) {
+        return;
+    }
+    PlayFirstAudioOfFilteredFolder(state);
+}
+
 bool PumpOneAsyncSearchResult(AppState& state) {
     return aura::search::PumpOne(
         state,
         [](AppState& appState, AsyncSearchResult& result) {
-            aura::search::Apply(
-                appState, result, g_loadAllBatchRuntime, g_searchQueryTiming,
-                kLoadAllThreshold, g_resultsMiniWaveColumnVisible,
-                BuildAsyncSearchResultApplicationEffects());
-            MarkPlaylistOpenApplied();
+            ApplyAsyncSearchDelivery(appState, result);
         });
 }
 
@@ -11505,6 +12031,27 @@ void LoadMoreResults(AppState& state) {
         // ── 统一路径：所有筛选条件（关键词、路径、封面、文件类型等）
         //    全部通过 BuildCurrentDbFilter → SQL 分页，确保 OFFSET 准确 ──
         filter = BuildCurrentDbFilter(state);
+        // Pagination must continue in the order the rows are shown: the refresh
+        // path copies the settings sort, and LoadMore used to skip that, so a
+        // list sorted by anything else paged by name. Mirror it here; a cursor
+        // is only offered for the natural-name order.
+        if (state.activeSmartCollection == SmartCollection::None) {
+            filter.sortColumn = (int)state.settings.sortColumn;
+            filter.sortAscending = state.settings.sortAscending;
+        }
+        // Sequential scrolling continues after the last row on screen: the
+        // LIMIT/OFFSET page walk re-reads every skipped row, which is what made
+        // deep scrolling in large libraries stall. Offset is still passed for
+        // the hasMore bookkeeping; searchFiles ignores it when the cursor is set.
+        if (!state.searchResults.empty() && filter.folderPath.empty() &&
+            filter.sortColumn == (int)SortColumn::FileName) {
+            const AudioRecord& lastRow = state.searchResults.back();
+            if (!lastRow.fileName.empty()) {
+                filter.useAfterCursor = true;
+                filter.afterFileName = lastRow.fileName;
+                filter.afterId = lastRow.id;
+            }
+        }
         SubmitAsyncSearch(state, filter, AsyncSearchKind::LoadMore, AppState::PAGE_SIZE, state.loadedCount, false, false);
     } else if (state.viewMode == ViewMode::Playlist ||
                state.viewMode == ViewMode::PlaylistLibrary) {
@@ -11694,15 +12241,24 @@ void PumpDatabaseSwitchIfPending(AppState& state) {
         state.backfillQueue.onDbOpened(pendingPath, ++state.backfillDbGeneration);
         PushRecentDbPath(state, pendingPath);
         ResetDatabaseState(state);
-        state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
-        aura::GlobalBackfillWorkerPool().start(
-            pendingPath, state.backfillDbGeneration, &state.backfillQueue,
-            aura::RecommendedBackfillWorkerThreads());
+#ifdef __APPLE__
+        const bool writable = sqlite3_db_readonly(state.database.db(), "main") == 0;
+#else
+        constexpr bool writable = true;
+#endif
+        if (writable) {
+            state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
+            aura::GlobalBackfillWorkerPool().start(
+                pendingPath, state.backfillDbGeneration, &state.backfillQueue,
+                aura::RecommendedBackfillWorkerThreads());
+        }
         // Restart async workers against the new DB handle. The teardown lambda
         // stopped them so they wouldn't hold stmts during sqlite3_close().
         state.searchWorker.start(&state.database);
-        state.waveformWorker.start(&state.database, aura::RecommendedWaveformWorkerThreads());
-        SyncAdaptiveMiniWaveformFormatUpgradeStateOnOpen(state);
+        if (writable) {
+            state.waveformWorker.start(&state.database, aura::RecommendedWaveformWorkerThreads());
+            SyncAdaptiveMiniWaveformFormatUpgradeStateOnOpen(state);
+        }
         // Defer RefreshSearchResults to next frame — avoids synchronous SQL
         // query (50-200ms on large DBs) stacking onto the same frame as
         // ResetDatabaseState, keeping each frame under 16ms.
@@ -11958,8 +12514,15 @@ bool BeginSwitchDatabase(AppState& state, const std::string& newDbPathUtf8) {
     return SwitchDatabase(state, newDbPathUtf8);
 }
 
-static bool StartGlobalMissingRecordsCleanup(AppState& state) {
-    if (!state.database.isOpen() || state.isScanning.load() || state.database.getFileCount() <= 0) return false;
+#ifdef __APPLE__
+static bool IsMissingRecordsCleanupActive(const AppState& state) {
+    return state.isScanning.load() && state.scanPhase.load() == AppState::ScanPhase::RemoveMissing;
+}
+#endif
+
+static bool StartGlobalMissingRecordsCleanup(AppState& state, bool fromMaintenance = false) {
+    if (state.dbSwitchInProgress || !state.database.isOpen() || state.isScanning.load() ||
+        (fromMaintenance && state.coverRebuildActive) || state.database.getFileCount() <= 0) return false;
     state.audioEngine.stop();
     state.scanPhase.store(AppState::ScanPhase::RemoveMissing);
     state.isScanning = true;
@@ -11984,18 +12547,20 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
     state.needsDatabaseRefresh = false;
     const uint64_t scanGeneration = state.beginNewScanTask();
     std::shared_ptr<std::atomic<bool>> scanCancelToken = state.getActiveScanCancelToken();
-    state.scanThread = std::thread([&state, scanGeneration, scanCancelToken]() {
+    state.scanThread = std::thread([&state, scanGeneration, scanCancelToken, fromMaintenance]() {
         int removed = 0;
         bool hadException = false;
         try {
-            removed = state.database.removeMissingFilesDatabaseWide(
-                [&state, scanGeneration](int current, int total, const std::string& msg, bool /*dataCommitted*/) {
-                    if (!state.isScanTaskCurrent(scanGeneration)) return;
-                    state.scanProgress = current;
-                    state.scanTotal = total;
-                    state.setScanFile(msg);
-                },
-                scanCancelToken.get());
+            const auto reportProgress = [&state, scanGeneration](int current, int total,
+                                                                  const std::string& msg, bool) {
+                if (!state.isScanTaskCurrent(scanGeneration)) return;
+                state.scanProgress = current;
+                state.scanTotal = total;
+                state.setScanFile(msg);
+            };
+            removed = fromMaintenance
+                ? state.database.cleanupMissingFiles(reportProgress, scanCancelToken.get())
+                : state.database.removeMissingFilesDatabaseWide(reportProgress, scanCancelToken.get());
         } catch (...) {
             hadException = true;
             if (state.isScanTaskCurrent(scanGeneration)) {
@@ -12007,8 +12572,15 @@ static bool StartGlobalMissingRecordsCleanup(AppState& state) {
             state.scanRemovedCount = removed;
             state.scanPhase.store(AppState::ScanPhase::Idle);
             state.scanFinishedAtMs.store(AppState::nowSteadyMs(), std::memory_order_release);
+#ifdef __APPLE__
+            if (removed > 0) {
+                state.macMissingRecordsRefreshGeneration.store(scanGeneration, std::memory_order_release);
+            }
+#endif
             state.isScanning = false;
+#ifndef __APPLE__
             state.needsDatabaseRefresh = true;
+#endif
             if (!hadException)
                 if (removed > 0) state.setScanFileKeyStr(LStr::SCAN_CleanupDoneFmt, std::to_string(removed));
                 else state.setScanFileKey(LStr::SCAN_CleanupNone);
@@ -12025,11 +12597,11 @@ void StopCleanMissingCountProbe(AppState& state) {
     if (state.cleanMissingCountThread.joinable()) state.cleanMissingCountThread.join();
     state.cleanMissingCountCancel.store(false, std::memory_order_release);
     state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
+    state.cleanMissingCandidateCount.store(-1, std::memory_order_relaxed);
 }
 
 static void BeginCleanMissingCountProbe(AppState& state) {
     StopCleanMissingCountProbe(state);   // 复用前先收掉上一轮
-    state.cleanMissingCandidateCount.store(-1, std::memory_order_relaxed);
     state.cleanMissingCountActive.store(true, std::memory_order_relaxed);
     state.cleanMissingCountThread = std::thread([&state]() {
         const int count = state.database.countMissingFilesOnDisk(
@@ -12038,6 +12610,35 @@ static void BeginCleanMissingCountProbe(AppState& state) {
             state.cleanMissingCandidateCount.store(count, std::memory_order_relaxed);
         state.cleanMissingCountActive.store(false, std::memory_order_relaxed);
     });
+}
+
+static void RenderCleanMissingConfirmDialog(AppState& state, bool fromMaintenance = false) {
+    if (aura::ui::BeginAlertDialog(L(Misc_CleanGlobalMissingConfirmTitle), L(Misc_CleanGlobalMissingConfirmTitle))) {
+        {
+            ReadingTextScope readingScope;
+            const int candidateCount = state.cleanMissingCandidateCount.load(std::memory_order_relaxed);
+            if (candidateCount >= 0) {
+                ImGui::TextWrapped(L(Misc_CleanGlobalMissingConfirmFmt), candidateCount);
+            } else {
+                ImGui::TextUnformatted(L(Misc_CleanGlobalMissingCounting));
+            }
+            ImGui::Spacing();
+            ImGui::BeginDisabled(candidateCount < 0 || state.dbSwitchInProgress || state.isScanning.load() ||
+                                 (fromMaintenance && state.coverRebuildActive));
+            if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+                StartGlobalMissingRecordsCleanup(state, fromMaintenance);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
+                ImGui::CloseCurrentPopup();
+                StopCleanMissingCountProbe(state);
+            }
+        }
+        aura::ui::EndAlertDialog();
+    }
 }
 
 #if ARIS_PREVIEW_ISOLATION
@@ -12163,6 +12764,16 @@ static void NavigateBrowserToFolder(AppState& state,
     SyncBrowserPathBuffer(state);
 }
 
+// REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+// A folder click in the browser view arms the shared wait slot with the directory
+// it just entered and that navigation's epoch, so only the scan of that same
+// directory may audition anything.
+static void RequestBrowserFolderClickAutoplay(AppState& state) {
+    state.folderAutoplayPending.Request(aura::folder_autoplay::View::Browser,
+                                        state.fileBrowser.getCurrentPath(),
+                                        state.fileBrowser.navigationEpoch());
+}
+
 static std::string ResolveBrowserEntryFolderPath(const FileEntry& entry) {
     if (entry.isDirectory) {
         return entry.fullPath;
@@ -12194,12 +12805,25 @@ void OpenFolderShortcut(AppState& state, const FolderShortcut& shortcut) {
     if (shortcut.openInBrowser) {
         state.viewMode = ViewMode::Browser;
         NavigateBrowserToFolder(state, shortcut.path, state.fileBrowser.getScope());
+        if (state.settings.autoplayFolderOnClick) {
+            RequestBrowserFolderClickAutoplay(state);
+        } else {
+            state.folderAutoplayPending.Clear();
+        }
     } else {
         state.selectedFolderPath = HarkenSearch::CanonicalFolderPath(shortcut.path);
         state.folderFilterActive = true;
         state.viewMode = ViewMode::Database;
         state.preferDeferredCountForNextRefresh = true;
         RefreshSearchResults(state, true);
+        // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST: a database folder shortcut is a
+        // folder click on the left panel too, so it arms the same shared wait slot.
+        if (state.settings.autoplayFolderOnClick) {
+            RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,
+                                  state.selectedFolderPath);
+        } else {
+            state.folderAutoplayPending.Clear();
+        }
     }
     state.syncToTab();
 }
@@ -12237,6 +12861,74 @@ static void BeginBrowserPathAudition(AppState& state,
     state.currentFileId = -1;
     ScheduleDeferredWaveformDetail(state, entry.fullPath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
     ResetWaveformZoom(state);
+}
+
+// REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+// Folder clicks on either surface route their "audition the first audio" wish
+// through one wait slot (view + path + generation). The newest click wins and a
+// delivery from an older generation is dropped, so rapid clicking cannot play a
+// stale folder. Below are only the two consumers of that slot.
+
+// Database view: the folder row is played from the applied search results, in the
+// list's own order, because that is the list the user is looking at.
+static bool IsAuditionableAudioRecord(const AudioRecord& record) {
+    if (record.filePath.empty()) {
+        return false;
+    }
+    return FileBrowser::isAudioFile(aura::folder_autoplay::NormalizeExtension(record.extension));
+}
+
+static void PlayFirstAudioOfFilteredFolder(AppState& state) {
+    const int position = aura::folder_autoplay::FirstAudioRowPosition(
+        state.searchResults.size(),
+        [&state](std::size_t i) -> const AudioRecord& { return state.searchResults[i]; },
+        IsAuditionableAudioRecord);
+    if (position < 0) {
+        // Empty folder, no audio rows, or a filter that matched nothing: play nothing.
+        return;
+    }
+    const AudioRecord& record = state.searchResults[(size_t)position];
+    if (state.audioEngine.isLoaded()) {
+        state.audioEngine.stop();
+    }
+    state.audioEngine.loadFileAsync(record.filePath, true);
+    ScheduleDeferredWaveformDetail(state, record.filePath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
+    ResetWaveformZoom(state);
+    MarkFilePlayed(state, record.filePath, record.id, false);
+    // Audition only: the click still filters and keeps the list selection where it
+    // was, so the deferred load target is set without moving selectedResultIndex.
+    state.pendingAudioTargetFileId = (record.id > 0) ? record.id : -1;
+    state.pendingAudioTargetPath = record.filePath;
+}
+
+// REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+// Browser view consumer: audition the first audio row the user actually sees,
+// i.e. first in the sorted + filtered display order of the browser list.
+static void MaybeAutoplayFirstBrowserAudio(AppState& state,
+                                           const std::vector<FileEntry>& entries,
+                                           const std::vector<int>& visibleRows) {
+    if (!state.settings.autoplayFolderOnClick) {
+        return;
+    }
+    const int position = aura::folder_autoplay::FirstAudioRowPosition(
+        visibleRows.size(),
+        [&entries, &visibleRows](std::size_t i) -> const FileEntry& {
+            return entries[(size_t)visibleRows[i]];
+        },
+        [](const FileEntry& entry) {
+            return !entry.isDirectory && !entry.fullPath.empty() &&
+                   FileBrowser::isAudioFile(entry.extension);
+        });
+    if (position < 0) {
+        return;
+    }
+    const int entryIndex = visibleRows[(size_t)position];
+    if (entryIndex < 0 || entryIndex >= (int)entries.size()) {
+        return;
+    }
+    const FileEntry& entry = entries[(size_t)entryIndex];
+    BeginBrowserPathAudition(state, entry, true);
+    MarkFilePlayed(state, entry.fullPath, 0, false);
 }
 
 static std::string BuildBrowserSelectedAudioPaths(AppState& state) {
@@ -12631,6 +13323,9 @@ static const int COVER_REBUILD_PER_FRAME = 2000;   // 每帧处理 2000 条（�
 
 void StartCoverRebuild(AppState& state) {
     if (state.coverRebuildActive) return;
+#ifdef __APPLE__
+    if (IsMissingRecordsCleanupActive(state)) return;
+#endif
 
     // 只获取总数，不加载数据
     state.coverRebuildTotal = state.database.getFileCount();
@@ -13564,11 +14259,57 @@ private:
     AppState& state_;
 };
 
+// Scan drain ownership is split in two places:
+// - The scan drain dequeues BackfillQueue jobs and submits them to the
+//   waveform worker. Jobs waiting in the worker request queue are still
+//   counted as in-flight by BackfillQueue.
+// - The waveform worker is stopped at every scan start / DB switch. Before
+//   this card it silently dropped those queued backfill requests, so their
+//   in-flight entries survived forever and the next scans preserved them.
+// These helpers return such jobs to the durable pending set. Only a stopped
+// scan reclaims ordinary queued requests; active background scanning keeps
+// its queue.
+static void ReleaseReclaimedBackfillJobs(AppState& state,
+                                         std::vector<aura::BackfillJob>& jobs,
+                                         const char* reason) {
+    if (jobs.empty()) return;
+    for (const auto& job : jobs) {
+        state.backfillQueue.releaseInFlight(job);
+    }
+    DIAG_SYSTEM_FMT("Backfill",
+                    "BackfillOwnershipReturned: reason=%s count=%zu",
+                    reason, jobs.size());
+}
+
+static void ReclaimStoppedBackfillRequests(AppState& state) {
+    std::vector<aura::BackfillJob> reclaimed;
+    if (state.waveformWorker.takeStoppedBackfillJobs(reclaimed) <= 0) return;
+    ReleaseReclaimedBackfillJobs(state, reclaimed, "worker_stopped");
+}
+
+static void ReclaimIdleScanDrainBackfillRequests(AppState& state) {
+    std::vector<aura::BackfillJob> reclaimed;
+    if (state.waveformWorker.reclaimQueuedBackfillJobs(reclaimed) <= 0) return;
+    ReleaseReclaimedBackfillJobs(state, reclaimed, "scan_stopped");
+}
+
 static void PumpScanWaveformBackfillQueue(AppState& state) {
+    // The worker may have been stopped while this frame was queued; take its
+    // dropped backfill jobs before any early return so nothing remains in the
+    // ledger without an owner.
+    ReclaimStoppedBackfillRequests(state);
     if (!state.database.isOpen()) return;
     if (state.waveformRebuildActive) return;
     const bool foregroundCompletionActive =
         state.scanCompletionPending.load(std::memory_order_acquire);
+    // 暂停/取消后不再从扫描排空里取新任务；先把已取出、尚未开始的任务交回队列，
+    // 让「在途」只反映真正在执行的任务。
+    const bool scanStopped = state.scanStopDisposition.load(
+        std::memory_order_acquire) != HarkenSearch::ScanStopDisposition::None;
+    if (scanStopped) {
+        ReclaimIdleScanDrainBackfillRequests(state);
+        return;
+    }
     // Automatic L1 waveform backfill is disabled by default. Product
     // semantics: only current-file playback, explicit rebuild, or scan-time
     // cache actions may decode uncached source audio.
@@ -14195,6 +14936,15 @@ static aura::metadata::RuleEditColumn BatchRuleEditColumnOf(const AppState& stat
     }
 }
 
+static bool UsesKeywordRuleModes(const AppState& state) {
+#if defined(__APPLE__)
+    return BatchRuleEditColumnOf(state) == aura::metadata::RuleEditColumn::Keywords;
+#else
+    (void)state;
+    return false;
+#endif
+}
+
 static std::vector<aura::metadata::RuleEditRecord> CollectRuleEditRecords(
     const std::vector<AudioRecord>& selectedRecords) {
     std::vector<aura::metadata::RuleEditRecord> records;
@@ -14384,11 +15134,22 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     using Mode = aura::metadata::RuleEditMode;
     const char* modes[] = {L(RenMode_Replace), L(RenMode_AddPrefix), L(RenMode_AddSuffix),
                            L(Batch_RuleModeSetFixed), L(Batch_RuleModeAppendBefore),
-                           L(Batch_RuleModeAppendAfter)};
+                           L(Batch_RuleModeAppendAfter), L(Batch_RuleKeywordField)};
+    const bool keywordTarget = UsesKeywordRuleModes(state);
+    const int wholeFieldIndex = IM_ARRAYSIZE(modes) - 1;
+    if (keywordTarget) {
+        modes[0] = L(Batch_RuleKeywordTerm);
+    } else if (state.batchRuleEditModeIndex == wholeFieldIndex) {
+        state.batchRuleEditModeIndex = 0;
+    }
     ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::Combo("##RuleEditMode", &state.batchRuleEditModeIndex, modes, IM_ARRAYSIZE(modes));
+    ImGui::Combo("##RuleEditMode", &state.batchRuleEditModeIndex, modes,
+                 keywordTarget ? IM_ARRAYSIZE(modes) : wholeFieldIndex);
 
-    const auto mode = static_cast<Mode>(state.batchRuleEditModeIndex);
+    const int index = state.batchRuleEditModeIndex;
+    const auto mode = index == wholeFieldIndex ? Mode::ReplaceKeywordField
+        : keywordTarget && index == 0 ? Mode::ReplaceKeywordTerm : static_cast<Mode>(index);
+    const bool replace = mode == Mode::Replace || mode == Mode::ReplaceKeywordTerm || mode == Mode::ReplaceKeywordField;
     const char* hint = mode == Mode::Replace ? GetRenameModeDescription(AppState::RenameMode::TextReplace)
         : mode == Mode::AddPrefix ? GetRenameModeDescription(AppState::RenameMode::AddPrefix)
         : mode == Mode::AddSuffix ? GetRenameModeDescription(AppState::RenameMode::AddSuffix)
@@ -14396,7 +15157,7 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     DrawBatchEditRuleHint(hint);
 
     if (mode != Mode::SetFixed) {
-        const char* valueLabel = mode == Mode::Replace ? L(RenField_Search)
+        const char* valueLabel = replace ? L(RenField_Search)
             : mode == Mode::AddPrefix ? L(RenField_Prefix)
             : mode == Mode::AddSuffix ? L(RenField_Suffix)
             : L(Batch_RuleEditValue);
@@ -14404,8 +15165,8 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputText("##RuleEditSearch", state.batchRuleEditSearch, sizeof(state.batchRuleEditSearch));
     }
-    if (mode == Mode::Replace || mode == Mode::SetFixed) {
-        ImGui::TextUnformatted(mode == Mode::Replace ? L(RenField_ReplaceWith) : L(Batch_RuleEditFixedValue));
+    if (replace || mode == Mode::SetFixed) {
+        ImGui::TextUnformatted(replace ? L(RenField_ReplaceWith) : L(Batch_RuleEditFixedValue));
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputText("##RuleEditReplace", state.batchRuleEditReplace, sizeof(state.batchRuleEditReplace));
     }
@@ -14426,11 +15187,15 @@ static void DrawBatchMetadataRuleForm(AppState& state) {
     }
 }
 
-static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rule) {
+static std::string DescribeBatchEditRule(const aura::metadata::RuleEditRule& rule, bool keywordTarget) {
     using Mode = aura::metadata::RuleEditMode;
     switch (rule.mode) {
         case Mode::Replace:
-            return std::string(L(RenMode_Replace)) + ": '" + rule.value + "' -> '" + rule.replacement + "'";
+        case Mode::ReplaceKeywordTerm:
+        case Mode::ReplaceKeywordField:
+            return std::string(!keywordTarget ? L(RenMode_Replace)
+                : rule.mode == Mode::ReplaceKeywordField ? L(Batch_RuleKeywordField) : L(Batch_RuleKeywordTerm))
+                + ": '" + rule.value + "' -> '" + rule.replacement + "'";
         case Mode::AddPrefix:
             return std::string(L(RenMode_AddPrefix)) + ": '" + rule.value + "'";
         case Mode::AddSuffix:
@@ -14933,6 +15698,11 @@ static void DrawBatchEditPanel(AppState& state) {
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::Text(L(Dlg_SelectedNFiles), static_cast<int>(selectedCount));
+#ifdef __APPLE__
+    if (state.batchEditTarget >= 0 && state.batchEditTarget < IM_ARRAYSIZE(targets)) {
+        ImGui::TextWrapped(L(Batch_EditScopeFmt), targets[state.batchEditTarget]);
+    }
+#endif
     ImGui::Separator();
 
     ValidateBatchEditPreview(state);
@@ -14951,12 +15721,12 @@ static void DrawBatchEditPanel(AppState& state) {
     } else {
         DrawBatchMetadataRuleForm(state);
         if (DrawBatchEditQueue(state.batchRuleEditRules, state.batchRuleEditSelectedIndex,
-                [](aura::metadata::RuleEditRule& rule, bool& changed) {
+                [&state](aura::metadata::RuleEditRule& rule, bool& changed) {
                     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 0.0f));
                     changed = ImGui::Checkbox("##RuleEnabled", &rule.enabled) || changed;
                     ImGui::PopStyleVar();
                     ImGui::SameLine();
-                    return DescribeBatchEditRule(rule);
+                    return DescribeBatchEditRule(rule, UsesKeywordRuleModes(state));
                 })) {
             InvalidateBatchMetadataPreview(state);
         }
@@ -15303,6 +16073,218 @@ static void QueueBrowserSystemFolderTreeLocate(const std::string& folderPath) {
     LocateBrowserSystemFolderPath(folderPath);
 }
 
+// --- macOS-style folder-tree rows (REQ-20261118-FOLDER-TREE-SPEC) -----------
+// ImGui keeps owning the tree node itself (open/close state, hit testing,
+// keyboard navigation). Its label is pushed transparent and the visible row is
+// drawn here, so the disclosure chevron, the folder glyph and the label share
+// one baseline grid across leaves and branches.
+struct FolderTreeRowMetrics {
+    float fontSize    = 14.0f;
+    float rowHeight   = 26.0f;
+    int rowIndex = 0;
+    float NextHeight() {
+        const float top = roundf(rowIndex * rowHeight);
+        return roundf(++rowIndex * rowHeight) - top;
+    }
+    float chevronZone = 9.0f;
+    float iconWidth   = 14.0f;
+    float textGap     = 5.0f;
+    float sideInset   = 5.0f;
+};
+
+static FolderTreeRowMetrics MakeFolderTreeRowMetrics(float fontSize) {
+    FolderTreeRowMetrics m;
+    m.fontSize    = fontSize;
+    m.iconWidth   = 17.0f * fontSize / kDefaultReadingFontPx;
+    m.rowHeight   = m.iconWidth * (29.5f / 17.0f);
+    m.chevronZone = roundf(fontSize * 0.62f);
+    m.textGap     = roundf(fontSize * 0.34f);
+    m.sideInset   = roundf(fontSize * 0.34f);
+    return m;
+}
+
+static void DrawFolderTreeChevron(ImDrawList* dl, const ImVec2& center, float halfSize,
+                                  float thickness, bool open, ImU32 col) {
+    ImVec2 pts[3];
+    if (open) {
+        pts[0] = ImVec2(center.x - halfSize, center.y - halfSize * 0.55f);
+        pts[1] = ImVec2(center.x, center.y + halfSize * 0.62f);
+        pts[2] = ImVec2(center.x + halfSize, center.y - halfSize * 0.55f);
+    } else {
+        pts[0] = ImVec2(center.x - halfSize * 0.55f, center.y - halfSize);
+        pts[1] = ImVec2(center.x + halfSize * 0.62f, center.y);
+        pts[2] = ImVec2(center.x - halfSize * 0.55f, center.y + halfSize);
+    }
+    dl->AddPolyline(pts, 3, col, ImDrawFlags_None, thickness);
+}
+
+// Shared by every row inside the database folder-tree panel: folder nodes
+// (showIcon = true) and text-only rows such as "All files (N)".
+static void DrawFolderTreeRowModern(ImDrawList* dl,
+                                    const FolderTreeRowMetrics& m,
+                                    const ImVec2& rowMin, const ImVec2& rowMax,
+                                    bool hasChildren, bool nodeOpen, bool showIcon, bool databaseRow,
+                                    bool searchFill, ImU32 searchFillCol,
+                                    bool stateFill, ImU32 stateFillCol,
+                                    ImU32 chevronCol, ImU32 iconCol, ImU32 textCol,
+                                    const char* labelBegin, const char* labelEnd,
+                                    ImU32 locateFillCol = 0) {
+    const float x0 = rowMin.x + m.sideInset;
+    const float x1 = rowMax.x - m.sideInset;
+    if (x1 <= x0 || !ImGui::IsRectVisible(rowMin, rowMax)) return;
+
+    const float cy = rowMin.y + (rowMax.y - rowMin.y) * 0.5f;
+    const float radius = ImClamp(m.fontSize * 0.34f, 4.0f, 8.0f);
+    if (searchFill) {
+        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), searchFillCol, radius);
+    }
+    if (stateFill) {
+        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), stateFillCol, radius);
+    }
+    if (locateFillCol != 0) {
+        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), locateFillCol, radius);
+    }
+
+    const float chevronLeft = x0 + roundf(m.chevronZone * 0.30f);
+    if (hasChildren) {
+        DrawFolderTreeChevron(dl, ImVec2(chevronLeft + m.chevronZone * 0.36f, cy),
+                              m.chevronZone * 0.30f,
+                              ImMax(1.0f, roundf(m.fontSize * 0.085f)),
+                              nodeOpen, chevronCol);
+    }
+
+    float x = chevronLeft + m.chevronZone;
+    if (showIcon && databaseRow) {
+        HugeFolderIcons::Draw(dl, ImVec2(x + m.iconWidth * 0.5f, cy),
+                              18.0f * m.fontSize / kDefaultReadingFontPx, nodeOpen && hasChildren, iconCol);
+    } else if (showIcon) {
+        constexpr float stroke = 1.7f;
+        const float center = x + m.iconWidth * 0.5f;
+        const float left = center - (18.0f - stroke) * 0.5f;
+        const float right = 2.0f * center - left;
+        const bool open = nodeOpen && hasChildren;
+        const float hinge = open ? 2.5f : 0.0f;
+        const ImVec2 front[] = {
+            {left + hinge, cy - 1.0f}, {right, cy - (open ? 2.0f : 1.0f)},
+            {right - hinge, cy + 6.0f}, {left, cy + 6.0f}
+        };
+        const ImVec2 back[] = {
+            {left, open ? front[3].y : front[0].y}, {left, cy - 6.0f},
+            {left + 5.0f, cy - 6.0f}, {left + 7.0f, cy - 4.0f},
+            {right - hinge, cy - 4.0f}, {right - hinge, front[1].y +
+                (front[0].y - front[1].y) * hinge / (right - front[0].x)}
+        };
+        ImVec4 tint = ImGui::ColorConvertU32ToFloat4(iconCol);
+        tint.w *= 0.14f;
+        dl->AddConvexPolyFilled(front, IM_ARRAYSIZE(front), ImGui::ColorConvertFloat4ToU32(tint));
+        dl->AddPolyline(back, IM_ARRAYSIZE(back), iconCol, ImDrawFlags_None, stroke);
+        dl->AddPolyline(front, IM_ARRAYSIZE(front), iconCol, ImDrawFlags_Closed, stroke);
+    }
+    x += m.iconWidth + m.textGap;
+
+    if (labelEnd > labelBegin && x < x1) {
+        const ImVec4 clipRect(x, rowMin.y, x1, rowMax.y);
+        ImGui::PushFont(nullptr, m.fontSize);
+        const auto ink = aura::ui::TextInk::Measure(labelBegin, labelEnd);
+        const float mid = ink.visible ? (ink.minY + ink.maxY) * 0.5f : m.fontSize * 0.5f;
+        ImGui::PopFont();
+        dl->AddText(ImGui::GetFont(), m.fontSize, ImVec2(x, roundf(cy - mid)), textCol,
+                    labelBegin, labelEnd, 0.0f, &clipRect);
+    }
+}
+
+// Thin shared row layer: the database folder tree and the Browser disk/folder
+// tree both open their nodes and paint state fills through these helpers, so the
+// row height, indent, chevron, hover / selection fill and folder glyph come from
+// one implementation. Navigation and data logic stay with each tree.
+struct FolderTreeRowColors {
+    ImVec4 search;
+    ImVec4 selected;
+    ImVec4 pending;
+    ImVec4 hover;
+    ImVec4 state;
+    ImU32 chevron;
+    ImU32 icon;
+};
+
+static FolderTreeRowColors MakeFolderTreeRowColors(bool isSelected, bool isPending, bool rowHovered,
+                                                   bool roseDatabaseRow) {
+    const auto& tcs = ThemeColors::current();
+    const auto mixColor = [](const ImVec4& a, const ImVec4& b, float t) {
+        return ImVec4(
+            a.x + (b.x - a.x) * t,
+            a.y + (b.y - a.y) * t,
+            a.z + (b.z - a.z) * t,
+            a.w + (b.w - a.w) * t);
+    };
+    const auto withAlpha = [](const ImVec4& c, float alpha) {
+        return ImVec4(c.x, c.y, c.z, alpha);
+    };
+    const bool isLightTreeTheme = (tcs.filterBrowserBG.x + tcs.filterBrowserBG.y + tcs.filterBrowserBG.z) > 2.15f;
+    FolderTreeRowColors c;
+    c.search = withAlpha(
+        mixColor(tcs.filterBrowserSearchHitText, tcs.filterBrowserBG, isLightTreeTheme ? 0.64f : 0.78f),
+        isLightTreeTheme ? 0.34f : 0.26f);
+    c.selected = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.60f), 0.28f);
+    c.pending = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.52f), 0.22f);
+    c.hover = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.78f), 0.14f);
+    c.state = roseDatabaseRow && isSelected ? ImColor(223, 160, 183).Value
+              : roseDatabaseRow && rowHovered && !isPending ? ImColor(244, 220, 230).Value
+              : isSelected ? c.selected
+              : isPending  ? c.pending
+              : c.hover;
+    c.chevron = ImGui::GetColorU32(
+        withAlpha(mixColor(tcs.filterBrowserTreeText, tcs.filterBrowserBG, 0.42f), 0.78f));
+    c.icon = ImGui::GetColorU32(
+        withAlpha(mixColor(tcs.filterBrowserTreeText, tcs.filterBrowserBG, 0.26f), 0.92f));
+    return c;
+}
+
+// Opens one tree node on the shared row grid. databaseInput keeps the chevron
+// zone as the only toggle zone (name clicks select), as in the database tree.
+static bool TreeNodeFolderRow(const char* label, ImGuiTreeNodeFlags flags,
+                              FolderTreeRowMetrics& m, bool databaseInput) {
+    const float arrowWidth = m.sideInset + m.chevronZone;
+    const float padding = (m.NextHeight() - m.fontSize) * 0.5f;
+    if (databaseInput) {
+        return DatabaseFolderRowInput::TreeNode(label, flags, arrowWidth, padding);
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, padding));
+    const bool open = ImGui::TreeNodeEx(label, flags);
+    ImGui::PopStyleVar();
+    return open;
+}
+
+// Browser tree rows: same opener and painter as the database tree, driven by Browser state.
+static bool BeginBrowserFolderRow(const char* label, ImGuiTreeNodeFlags flags, FolderTreeRowMetrics& m) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+    const bool open = TreeNodeFolderRow(label, flags | ImGuiTreeNodeFlags_FramePadding, m, true);
+    ImGui::PopStyleColor(4);
+    return open;
+}
+
+static void PaintBrowserFolderRow(const FolderTreeRowMetrics& m, bool hasChildren, bool nodeOpen,
+                                  bool selected, bool searchHit, float locateStrength,
+                                  bool roseDatabaseStyle, const char* label) {
+    const auto& tcs = ThemeColors::current();
+    const bool hovered = ImGui::IsItemHovered();
+    const FolderTreeRowColors colors = MakeFolderTreeRowColors(selected, false, hovered, roseDatabaseStyle);
+    const ImU32 locateFill = locateStrength > 0.0f
+        ? ImGui::GetColorU32(ImVec4(tcs.filterBrowserLocateTint.x, tcs.filterBrowserLocateTint.y,
+                                    tcs.filterBrowserLocateTint.z, 0.44f * locateStrength))
+        : 0;
+    DrawFolderTreeRowModern(ImGui::GetWindowDrawList(), m, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                            hasChildren, nodeOpen, true, true,
+                            searchHit, ImGui::GetColorU32(colors.search),
+                            selected || hovered, ImGui::GetColorU32(colors.state),
+                            colors.chevron, colors.icon,
+                            ImGui::GetColorU32(searchHit ? tcs.filterBrowserSearchHitText : tcs.filterBrowserTreeText),
+                            label, label + strlen(label), locateFill);
+}
+
 static void RenderBrowserSystemFolderContextMenu(AppState& state, const std::string& folderPath) {
     if (ImGui::MenuItem(L(Edit_RevealInExplorer))) {
         Platform::OpenInFileManager(folderPath);
@@ -15353,21 +16335,14 @@ static void RenderBrowserSystemFolderNode(AppState& state,
 
     const double now = ImGui::GetTime();
     const float flash = exactCurrentPath ? locate.Strength(canonicalFolder, now) : 0.0f;
-    if (flash > 0.0f) {
-        const ThemeModuleColors modules = ResolveThemeModuleColors(ThemeColors::current());
-        const ImVec4 tint = modules.filterBrowser.locate;
-        for (ImGuiCol color : {ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive}) {
-            ImGui::PushStyleColor(color, ImLerp(ImGui::GetStyleColorVec4(color), tint, 0.44f * flash));
-        }
-    }
+    FolderTreeRowMetrics rowMetrics = MakeFolderTreeRowMetrics(ImGui::GetFontSize());
     ImGui::PushID(folderPath.c_str());
     if (hasChildren) {
         ImGui::SetNextItemStorageID(ImHashStr(canonicalFolder.c_str(), 0, ImHashStr("SidebarBrowserFolders")));
     }
-    const bool opened = ImGui::TreeNodeEx(displayName.c_str(), flags);
-    if (flash > 0.0f) {
-        ImGui::PopStyleColor(3);
-    }
+    const bool opened = BeginBrowserFolderRow(displayName.c_str(), flags, rowMetrics);
+    PaintBrowserFolderRow(rowMetrics, hasChildren, opened, exactCurrentPath, false, flash,
+                          state.settings.theme == AppTheme::RoseCedar, displayName.c_str());
     if (ImGui::IsItemToggledOpen() && opened && !folderPath.empty()) {
         g_browserSystemFolderRelatedPath = folderPath;
     }
@@ -15381,6 +16356,7 @@ static void RenderBrowserSystemFolderNode(AppState& state,
         SetBrowserSystemFolderSearchFocusRoot(folderPath);
         g_browserSystemFolderRelatedPath = folderPath;
         NavigateBrowserToFolder(state, folderPath, state.fileBrowser.getScope());
+        RequestBrowserFolderClickAutoplay(state);
     }
     if (HoveredForHelp()) {
         HarkenSearch::SetTooltip("%s", folderPath.c_str());
@@ -15430,29 +16406,14 @@ static void RenderBrowserSystemFolderSearchNode(AppState& state,
         ImGui::SetNextItemOpen(true);
     }
 
-    const ThemeColorScheme& theme = ThemeColors::current();
-    const ThemeModuleColors modules = ResolveThemeModuleColors(theme);
-    if (node.directHit) {
-        ImGui::PushStyleColor(ImGuiCol_Text, modules.filterBrowser.searchHitText);
-    }
+    FolderTreeRowMetrics rowMetrics = MakeFolderTreeRowMetrics(ImGui::GetFontSize());
     ImGui::PushID(node.path.c_str());
     if (!node.children.empty()) {
         ImGui::SetNextItemStorageID(ImHashStr(canonicalFolder.c_str(), 0, ImHashStr("SidebarBrowserSearchResults")));
     }
-    const bool opened = ImGui::TreeNodeEx(node.displayName.c_str(), flags);
-    if (node.directHit && ImGui::IsItemVisible()) {
-        ImVec2 rMin = ImGui::GetItemRectMin();
-        ImVec2 rMax = ImGui::GetItemRectMax();
-        rMin.x += ImGui::GetTreeNodeToLabelSpacing();
-        const ImVec4 hitBg(modules.filterBrowser.searchHitText.x,
-                           modules.filterBrowser.searchHitText.y,
-                           modules.filterBrowser.searchHitText.z,
-                           0.16f);
-        ImGui::GetWindowDrawList()->AddRectFilled(rMin, rMax, ImGui::GetColorU32(hitBg), 3.0f);
-    }
-    if (node.directHit) {
-        ImGui::PopStyleColor();
-    }
+    const bool opened = BeginBrowserFolderRow(node.displayName.c_str(), flags, rowMetrics);
+    PaintBrowserFolderRow(rowMetrics, !node.children.empty(), opened, exactCurrentPath, node.directHit, 0.0f,
+                          state.settings.theme == AppTheme::RoseCedar, node.displayName.c_str());
 
     if (!g_browserSystemFolderTreeScrollTarget.empty() &&
         g_browserSystemFolderTreeScrollTarget == canonicalFolder) {
@@ -15462,6 +16423,7 @@ static void RenderBrowserSystemFolderSearchNode(AppState& state,
     if (ImGui::IsItemClicked() && !node.path.empty()) {
         g_browserSystemFolderRelatedPath = node.path;
         NavigateBrowserToFolder(state, node.path, state.fileBrowser.getScope());
+        RequestBrowserFolderClickAutoplay(state);
     }
     if (HoveredForHelp()) {
         HarkenSearch::SetTooltip("%s", node.path.c_str());
@@ -15791,6 +16753,7 @@ static void RenderBrowserFolderTreeSidebarPanel(
                         if (ImGui::Selectable(child.second.c_str(), false, ImGuiSelectableFlags_SpanAvailWidth)) {
                             g_browserSystemFolderRelatedPath = child.first;
                             NavigateBrowserToFolder(state, child.first, state.fileBrowser.getScope());
+                            RequestBrowserFolderClickAutoplay(state);
                         }
                         if (HoveredForHelp()) {
                             HarkenSearch::SetTooltip("%s", child.first.c_str());
@@ -15850,15 +16813,9 @@ static void RenderBrowserFolderTreeSidebarPanel(
                                     BrowserSystemFolderSearchVisitedCount());
             }
             ReadingTextScope _readingTree;
-            const ImVec2 previousFramePadding = ImGui::GetStyle().FramePadding;
-            const ImVec2 previousItemSpacing = ImGui::GetStyle().ItemSpacing;
-            const float previousIndentSpacing = ImGui::GetStyle().IndentSpacing;
-            const float compactTreePadY = ImClamp(previousFramePadding.y * 0.45f, 1.0f, 2.0f);
-            const float compactTreeSpacingY = ImClamp(previousItemSpacing.y * 0.35f, 1.0f, 3.0f);
-            const float compactTreeIndentSpacing = ImClamp(previousIndentSpacing, 12.0f, 16.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(previousFramePadding.x, compactTreePadY));
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(previousItemSpacing.x, compactTreeSpacingY));
-            ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, compactTreeIndentSpacing);
+            const FolderTreeRowMetrics browserRowMetrics = MakeFolderTreeRowMetrics(ImGui::GetFontSize());
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, browserRowMetrics.iconWidth * (11.25f / 17.0f));
             static ImGuiStorage browserExpansion;
             RenderFolderTreeExplorerList(
                 browserSource.treeListChildId,
@@ -15873,7 +16830,7 @@ static void RenderBrowserFolderTreeSidebarPanel(
                         RenderBrowserSystemFolderTree(state, controls.locate);
                     }
                 });
-            ImGui::PopStyleVar(3);
+            ImGui::PopStyleVar(2);
             g_browserSystemFolderTreeCollapseAll = false;
             if (g_browserSystemFolderTreeScrollTarget == controls.locate.PendingPath()) {
                 g_browserSystemFolderTreeScrollTarget.clear();
@@ -15956,44 +16913,6 @@ static void RefreshFolderTreeAfterDbRemoval(AppState& state, const std::string& 
     state.folderTreeCollapseAll = true;
 }
 
-static void ScheduleDatabasePackageCompactAfterFolderRemoval(const std::string& dbPathUtf8) {
-    if (dbPathUtf8.empty()) return;
-    std::thread([dbPathUtf8]() {
-        auto isRetryableLockError = [](const std::string& error) {
-            std::string lower = error;
-            std::transform(lower.begin(), lower.end(), lower.begin(),
-                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-            return lower.find("locked") != std::string::npos ||
-                   lower.find("busy") != std::string::npos;
-        };
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        for (int attempt = 0; attempt < 12; ++attempt) {
-            Database compactDb;
-            if (!compactDb.open(dbPathUtf8)) {
-                return;
-            }
-            std::string error;
-            const bool ok = compactDb.compactCachePackage(error);
-            compactDb.close();
-            if (ok) {
-                DIAG_ACTION_FMT("Database",
-                                "AutoCompactCachePackage: reason=remove_folder_subtree_async ok=1 attempt=%d",
-                                attempt + 1);
-                return;
-            }
-            DIAG_ACTION_FMT("Database",
-                            "AutoCompactCachePackage: reason=remove_folder_subtree_async ok=0 attempt=%d error=%s",
-                            attempt + 1,
-                            error.c_str());
-            if (!isRetryableLockError(error) || attempt == 11) {
-                return;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        }
-    }).detach();
-}
-
 void FinalizeFolderSubtreeDbRemoval(AppState& state,
                                     const std::string& targetPath,
                                     const FolderSubtreeRemovalResult& result) {
@@ -16042,9 +16961,6 @@ void FinalizeFolderSubtreeDbRemoval(AppState& state,
     state.bumpFacetsGen();
     ForceCoverWallReload(state);
     RefreshSearchResults(state, true);
-    if (result.removedFiles > 0) {
-        ScheduleDatabasePackageCompactAfterFolderRemoval(state.currentDbPathUtf8);
-    }
 }
 
 static void StartFolderSubtreeRemoval(AppState& state, const std::string& path, int64_t generation) {
@@ -16131,135 +17047,6 @@ enum class FolderTreeSelectionMode {
     DatabaseFilter,
     PlaylistFilter,
 };
-
-// --- macOS-style folder-tree rows (REQ-20261118-FOLDER-TREE-SPEC) -----------
-// ImGui keeps owning the tree node itself (open/close state, hit testing,
-// keyboard navigation). Its label is pushed transparent and the visible row is
-// drawn here, so the disclosure chevron, the folder glyph and the label share
-// one baseline grid across leaves and branches.
-struct FolderTreeRowMetrics {
-    float fontSize    = 14.0f;
-    float rowHeight   = 26.0f;
-    int rowIndex = 0;
-    float NextHeight() {
-        const float top = roundf(rowIndex * rowHeight);
-        return roundf(++rowIndex * rowHeight) - top;
-    }
-    float chevronZone = 9.0f;
-    float iconWidth   = 14.0f;
-    float textGap     = 5.0f;
-    float sideInset   = 5.0f;
-};
-
-static FolderTreeRowMetrics MakeFolderTreeRowMetrics(float fontSize) {
-    FolderTreeRowMetrics m;
-    m.fontSize    = fontSize;
-    m.iconWidth   = 17.0f * fontSize / kDefaultReadingFontPx;
-    m.rowHeight   = m.iconWidth * (29.5f / 17.0f);
-    m.chevronZone = roundf(fontSize * 0.62f);
-    m.textGap     = roundf(fontSize * 0.34f);
-    m.sideInset   = roundf(fontSize * 0.34f);
-    return m;
-}
-
-static void DrawFolderTreeChevron(ImDrawList* dl, const ImVec2& center, float halfSize,
-                                  float thickness, bool open, ImU32 col) {
-    ImVec2 pts[3];
-    if (open) {
-        pts[0] = ImVec2(center.x - halfSize, center.y - halfSize * 0.55f);
-        pts[1] = ImVec2(center.x, center.y + halfSize * 0.62f);
-        pts[2] = ImVec2(center.x + halfSize, center.y - halfSize * 0.55f);
-    } else {
-        pts[0] = ImVec2(center.x - halfSize * 0.55f, center.y - halfSize);
-        pts[1] = ImVec2(center.x + halfSize * 0.62f, center.y);
-        pts[2] = ImVec2(center.x - halfSize * 0.55f, center.y + halfSize);
-    }
-    dl->AddPolyline(pts, 3, col, ImDrawFlags_None, thickness);
-}
-
-// Shared by every row inside the database folder-tree panel: folder nodes
-// (showIcon = true) and text-only rows such as "All files (N)".
-static void DrawFolderTreeRowModern(ImDrawList* dl,
-                                    const FolderTreeRowMetrics& m,
-                                    const ImVec2& rowMin, const ImVec2& rowMax,
-                                    bool hasChildren, bool nodeOpen, bool showIcon, bool databaseRow,
-                                    bool searchFill, ImU32 searchFillCol,
-                                    bool stateFill, ImU32 stateFillCol,
-                                    ImU32 chevronCol, ImU32 iconCol, ImU32 textCol,
-                                    const char* labelBegin, const char* labelEnd,
-                                    ImU32 locateFillCol = 0) {
-    const float x0 = rowMin.x + m.sideInset;
-    const float x1 = rowMax.x - m.sideInset;
-    if (x1 <= x0 || !ImGui::IsRectVisible(rowMin, rowMax)) return;
-
-    const float cy = rowMin.y + (rowMax.y - rowMin.y) * 0.5f;
-    const float radius = ImClamp(m.fontSize * 0.34f, 4.0f, 8.0f);
-    if (searchFill) {
-        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), searchFillCol, radius);
-    }
-    if (stateFill) {
-        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), stateFillCol, radius);
-    }
-    if (locateFillCol != 0) {
-        dl->AddRectFilled(ImVec2(x0, rowMin.y), ImVec2(x1, rowMax.y), locateFillCol, radius);
-    }
-
-    const float chevronLeft = x0 + roundf(m.chevronZone * 0.30f);
-    if (hasChildren) {
-        DrawFolderTreeChevron(dl, ImVec2(chevronLeft + m.chevronZone * 0.36f, cy),
-                              m.chevronZone * 0.30f,
-                              ImMax(1.0f, roundf(m.fontSize * 0.085f)),
-                              nodeOpen, chevronCol);
-    }
-
-    float x = chevronLeft + m.chevronZone;
-    if (showIcon && databaseRow) {
-        HugeFolderIcons::Draw(dl, ImVec2(x + m.iconWidth * 0.5f, cy),
-                              18.0f * m.fontSize / kDefaultReadingFontPx, nodeOpen && hasChildren, iconCol);
-    } else if (showIcon) {
-        constexpr float stroke = 1.7f;
-        const float center = x + m.iconWidth * 0.5f;
-        const float left = center - (18.0f - stroke) * 0.5f;
-        const float right = 2.0f * center - left;
-        const bool open = nodeOpen && hasChildren;
-        const float hinge = open ? 2.5f : 0.0f;
-        const ImVec2 front[] = {
-            {left + hinge, cy - 1.0f}, {right, cy - (open ? 2.0f : 1.0f)},
-            {right - hinge, cy + 6.0f}, {left, cy + 6.0f}
-        };
-        const ImVec2 back[] = {
-            {left, open ? front[3].y : front[0].y}, {left, cy - 6.0f},
-            {left + 5.0f, cy - 6.0f}, {left + 7.0f, cy - 4.0f},
-            {right - hinge, cy - 4.0f}, {right - hinge, front[1].y +
-                (front[0].y - front[1].y) * hinge / (right - front[0].x)}
-        };
-        ImVec4 tint = ImGui::ColorConvertU32ToFloat4(iconCol);
-        tint.w *= 0.14f;
-        dl->AddConvexPolyFilled(front, IM_ARRAYSIZE(front), ImGui::ColorConvertFloat4ToU32(tint));
-        dl->AddPolyline(back, IM_ARRAYSIZE(back), iconCol, ImDrawFlags_None, stroke);
-        dl->AddPolyline(front, IM_ARRAYSIZE(front), iconCol, ImDrawFlags_Closed, stroke);
-    }
-    x += m.iconWidth + m.textGap;
-
-    if (labelEnd > labelBegin && x < x1) {
-        const ImVec4 clipRect(x, rowMin.y, x1, rowMax.y);
-        ImFontBaked* baked = ImGui::GetFontBaked();
-        float top = FLT_MAX, bottom = -FLT_MAX;
-        for (const char* cursor = labelBegin; cursor < labelEnd;) {
-            unsigned int codepoint;
-            cursor += ImTextCharFromUtf8(&codepoint, cursor, labelEnd);
-            const ImFontGlyph* ink = baked->FindGlyph((ImWchar)codepoint);
-            if (ink && ink->Visible) {
-                top = ImMin(top, ink->Y0);
-                bottom = ImMax(bottom, ink->Y1);
-            }
-        }
-        if (bottom < top) return;
-        dl->AddText(ImGui::GetFont(), m.fontSize,
-                    ImVec2(x, roundf(cy - (top + bottom) * 0.5f * m.fontSize / baked->Size)), textCol,
-                    labelBegin, labelEnd, 0.0f, &clipRect);
-    }
-}
 
 static const FolderInfo* FindFolderTreeLocateTarget(
     const FolderInfo& parent, std::string_view target,
@@ -16364,16 +17151,6 @@ static void RenderFolderTreeNode(AppState& state,
     }
 
     const auto& tcs = ThemeColors::current();
-    const auto mixColor = [](const ImVec4& a, const ImVec4& b, float t) {
-        return ImVec4(
-            a.x + (b.x - a.x) * t,
-            a.y + (b.y - a.y) * t,
-            a.z + (b.z - a.z) * t,
-            a.w + (b.w - a.w) * t);
-    };
-    const auto withAlpha = [](const ImVec4& c, float alpha) {
-        return ImVec4(c.x, c.y, c.z, alpha);
-    };
     ImVec4 treeTextColor = tcs.filterBrowserTreeText;
     if (matchesSearch) {
         treeTextColor = tcs.filterBrowserSearchHitText;
@@ -16393,14 +17170,8 @@ static void RenderFolderTreeNode(AppState& state,
     const bool databaseRow = modernRow && mode == FolderTreeSelectionMode::DatabaseFilter;
     const float arrowWidth = modernRow ? modernRow->sideInset + modernRow->chevronZone : ImGui::GetTreeNodeToLabelSpacing();
     bool nodeOpen;
-    if (databaseRow) {
-        const float padding = (modernRow->NextHeight() - modernRow->fontSize) * 0.5f;
-        nodeOpen = DatabaseFolderRowInput::TreeNode(labelBuf, flags, arrowWidth, padding);
-    } else if (modernRow) {
-        const float padding = (modernRow->NextHeight() - modernRow->fontSize) * 0.5f;
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, padding));
-        nodeOpen = ImGui::TreeNodeEx(labelBuf, flags);
-        ImGui::PopStyleVar();
+    if (modernRow) {
+        nodeOpen = TreeNodeFolderRow(labelBuf, flags, *modernRow, databaseRow);
     } else {
         nodeOpen = ImGui::TreeNodeEx(labelBuf, flags);
     }
@@ -16423,34 +17194,22 @@ static void RenderFolderTreeNode(AppState& state,
 #endif
     const bool rowHovered = ImGui::IsItemHovered();
     const bool hasStateFill = isSelected || isPending || rowHovered;
-    const bool isLightTreeTheme = (tcs.filterBrowserBG.x + tcs.filterBrowserBG.y + tcs.filterBrowserBG.z) > 2.15f;
-    const ImVec4 searchCol = withAlpha(
-        mixColor(tcs.filterBrowserSearchHitText, tcs.filterBrowserBG, isLightTreeTheme ? 0.64f : 0.78f),
-        isLightTreeTheme ? 0.34f : 0.26f);
-    const ImVec4 selectedCol = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.60f), 0.28f);
-    const ImVec4 pendingCol = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.52f), 0.22f);
-    const ImVec4 hoverCol = withAlpha(mixColor(tcs.filterBrowserTreeSelection, tcs.filterBrowserBG, 0.78f), 0.14f);
     const bool roseDatabaseRow = modernRow && mode == FolderTreeSelectionMode::DatabaseFilter &&
                                  state.settings.theme == AppTheme::RoseCedar;
-    const ImVec4 stateCol = roseDatabaseRow && isSelected ? ImColor(223, 160, 183).Value
-                           : roseDatabaseRow && rowHovered && !isPending ? ImColor(244, 220, 230).Value
-                          : isSelected ? selectedCol
-                          : isPending  ? pendingCol
-                          : hoverCol;
+    const FolderTreeRowColors rowColors = MakeFolderTreeRowColors(isSelected, isPending, rowHovered, roseDatabaseRow);
+    const ImVec4& searchCol = rowColors.search;
+    const ImVec4& stateCol = rowColors.state;
 
     if (modernRow) {
         const ImU32 locateFillCol = locateStrength > 0.0f
-            ? ImGui::GetColorU32(withAlpha(tcs.filterBrowserLocateTint, 0.44f * locateStrength))
+            ? ImGui::GetColorU32(ImVec4(tcs.filterBrowserLocateTint.x, tcs.filterBrowserLocateTint.y,
+                                        tcs.filterBrowserLocateTint.z, 0.44f * locateStrength))
             : 0;
-        const ImU32 chevronCol = ImGui::GetColorU32(
-            withAlpha(mixColor(tcs.filterBrowserTreeText, tcs.filterBrowserBG, 0.42f), 0.78f));
-        const ImU32 iconCol = ImGui::GetColorU32(
-            withAlpha(mixColor(tcs.filterBrowserTreeText, tcs.filterBrowserBG, 0.26f), 0.92f));
         DrawFolderTreeRowModern(treeDrawList, *modernRow, rowMin, rowMax,
                                 hasChildren, nodeOpen, true, mode == FolderTreeSelectionMode::DatabaseFilter,
                                 matchesSearch, ImGui::GetColorU32(searchCol),
                                 hasStateFill, ImGui::GetColorU32(stateCol),
-                                chevronCol, iconCol, ImGui::GetColorU32(treeTextColor),
+                                rowColors.chevron, rowColors.icon, ImGui::GetColorU32(treeTextColor),
                                 labelTextBegin, labelTextEnd, locateFillCol);
     } else if (matchesSearch || hasStateFill) {
         const float arrowWidth = ImGui::GetTreeNodeToLabelSpacing();
@@ -16578,7 +17337,8 @@ static void RenderFolderTreeNode(AppState& state,
 // Filter results by file type visibility settings
 void FilterResultsByFileType(AppState& state) {
     if (state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-        state.showAIFF && state.showM4A && state.showWMA && state.showOther) {
+        state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+        state.showWv) {
         return;  // All types visible, no filtering needed
     }
 
@@ -16735,6 +17495,9 @@ static void ShuffleCurrentResultsAndPlayFirst(AppState& state) {
     DIAG_ACTION("Search", "Async Random Shuffle Triggered");
 }
 
+// QA seam: lets the harness trigger the real dice path without synthetic input.
+void ShuffleRandomForQa(AppState& state) { ShuffleCurrentResultsAndPlayFirst(state); }
+
 // Load next random batch - one page (50 items) [kept for scrolling]
 static void LoadRandomSampleBatch(AppState& state) {
     state.searchResults.clear();
@@ -16810,6 +17573,9 @@ static void ClearAllFiltersForShowAll(AppState& state, bool explicitRefresh) {
     state.coverWall.pinnedCoverFilterItem = CoverModule::CoverItem{};
     state.coverFilterIndex = 0;
     state.categoryFilterBuffer.clear();
+    state.subcategoryPrefixFilterBuffer.clear();
+    state.subcategoryFilterNormalized.clear();
+    state.subcategoryEmptyFilterActive = false;
     state.artistFilterBuffer.clear();
     state.artistFilterAlternates.clear();
     state.albumFilterBuffer.clear();
@@ -16825,6 +17591,7 @@ static void ClearAllFiltersForShowAll(AppState& state, bool explicitRefresh) {
     state.instrumentPillState.clear();
     state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
     state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+    state.showWv = true;
     state.showLosslessWavPack = false;
     state.suppressNextRealtimeSearchCommit = true;
 
@@ -16912,6 +17679,20 @@ void ActivatePlaylistView(AppState& state,
     LoadPlaylistFiltered(state, playlistId, resetFolderFilter);
     if (expandedFolderId > 0) {
         state.expandedPlaylistFolderTreePlaylistId = expandedFolderId;
+    }
+    if (aggregatedView) {
+        // Folder-type playlist: a click on the "folder" playlist shows the union
+        // of its sub-playlists; audition the first row of that union in display
+        // order, gated by the same independent setting.
+        if (state.settings.autoplayFolderOnClick) {
+            RequestFolderAutoplay(state, aura::folder_autoplay::View::Playlist,
+                                  "playlist:" + std::to_string(playlistId));
+        } else {
+            state.folderAutoplayPending.Clear();
+        }
+    } else {
+        // A regular playlist switch supersedes any pending folder audition.
+        state.folderAutoplayPending.Clear();
     }
     state.syncToTab();
 }
@@ -17627,8 +18408,9 @@ static void DrawSidebarContentHeader(AppState& state, int sectionId) {
     // "header feels like a different font" vibe.
     const std::string& label = GetSidebarSectionLabel(sectionId);
     const ImVec4 labelColor = th.filterBrowserText;  // identical to body text color
-    const float textH = ImGui::GetTextLineHeight();
-    dl->AddText(ImVec2(start.x + 12.0f, start.y + (h - textH) * 0.5f),
+    dl->AddText(aura::ui::TextInk::LabelOrigin(
+        ImRect(ImVec2(start.x + 12.0f, start.y), ImVec2(start.x + availW, start.y + h)),
+        label.c_str(), ImVec2(0.0f, 0.5f)),
                 ImGui::GetColorU32(labelColor), label.c_str());
 
     // Reserve the 32px space with Dummy so the parent's content region grows
@@ -17647,6 +18429,11 @@ static void SelectPlaylistFolderFilter(AppState& state, const std::string& folde
     state.folderFilterActive = true;
     state.clearPendingWaveforms();
     LoadPlaylistFiltered(state, state.selectedPlaylistId, false);
+    if (state.settings.autoplayFolderOnClick) {
+        RequestFolderAutoplay(state, aura::folder_autoplay::View::Playlist, canonical);
+    } else {
+        state.folderAutoplayPending.Clear();
+    }
     state.syncToTab();
 }
 
@@ -17708,7 +18495,7 @@ static void RenderActivePlaylistFolderTree(AppState& state, const Playlist& play
     }
 
     if (state.playlistFolderHierarchy.subfolders.empty() && state.asyncSearchInProgress) {
-        ImGui::TextDisabled(L(Main_LoadingText));
+        ImGui::TextDisabled(L(Main_LoadingZhText));
     } else {
         for (const FolderInfo& child : state.playlistFolderHierarchy.subfolders) {
             RenderFolderTreeNode(state, child, std::string(), FolderTreeSelectionMode::PlaylistFilter);
@@ -17956,7 +18743,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                         ImGui::SetNextItemWidth(100.0f);
                         ImGui::InputText("##Val", rule.value, sizeof(rule.value));
                         ImGui::SameLine();
-                        if (ImGui::SmallButton(u8"×")) {
+                        if (aura::ui::TextInk::SmallButton(u8"×")) {
                             col.rules.erase(col.rules.begin() + ri);
                             ImGui::PopID();
                             break;
@@ -18189,6 +18976,16 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                                 state.suppressFacetsForNextRefresh = true;
                                 state.preservePathFacetsForNextRefresh = true;
                                 RefreshSearchResults(state, true);
+                                // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+                                // Related-path rows are folder clicks too: they filter the
+                                // database list directly instead of going through the debounced
+                                // tree handshake, so they arm the same shared wait slot.
+                                if (state.settings.autoplayFolderOnClick) {
+                                    RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,
+                                                          canonPathFacet);
+                                } else {
+                                    state.folderAutoplayPending.Clear();
+                                }
                                 state.syncToTab();
                             }
                         }
@@ -18601,7 +19398,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 4.0f));
 
                 // 1. 绘制按钮与追加逻辑
-                if (ImGui::Button(tag.first.c_str())) {
+                if (aura::ui::TextInk::Button(tag.first.c_str())) {
                     // --- 核心修改：追加逻辑 (Append) ---
                     std::string currentSearch(state.searchBuffer);
 
@@ -18727,6 +19524,9 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             [&]() { return state.database.getUniqueCategories(std::numeric_limits<int>::max()); },
             [&]() { applyMetaFilters(); });
 
+        drawSidebarFilterLabel(L(UcsSubcategory_Label));
+        DrawUcsSubcategoryFilter(state, metadataScope, applyMetaFilters);
+
         // --- Enum filters: single combo trigger, unified popup body ---
         drawSidebarFilterLabel(L(Filter_Format));
         {
@@ -18800,7 +19600,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 }
                 ImGui::SameLine();
                 if (curBpm <= 0.0f) ImGui::BeginDisabled();
-                if (ImGui::SmallButton(L(Nav_BPMPlusMinus5))) {
+                if (aura::ui::TextInk::SmallButton(L(Nav_BPMPlusMinus5))) {
                     state.minBpmFilter = curBpm - 5.0f;
                     state.maxBpmFilter = curBpm + 5.0f;
                     applyMetaFilters();
@@ -18819,7 +19619,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 if (pi > 0) ImGui::SameLine();
                 bool active = (state.minBpmFilter == bpmPresets[pi].lo && state.maxBpmFilter == bpmPresets[pi].hi);
                 if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
-                if (ImGui::SmallButton(bpmPresets[pi].label)) {
+                if (aura::ui::TextInk::SmallButton(bpmPresets[pi].label)) {
                     if (active) {
                         state.minBpmFilter = 0.0f;
                         state.maxBpmFilter = 0.0f;
@@ -18838,7 +19638,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             // Camelot / note-name toggle for the Key column display
             {
                 bool camelot = state.settings.showKeyCamelotCol;
-                if (ImGui::SmallButton(camelot ? "Camelot" : L(DAW_KeyNameLabel))) {
+                if (aura::ui::TextInk::SmallButton(camelot ? "Camelot" : L(DAW_KeyNameLabel))) {
                     state.settings.showKeyCamelotCol = !camelot;
                 }
                 if (HoveredForHelp())
@@ -18853,7 +19653,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             if (ImGui::IsItemDeactivatedAfterEdit()) applyMetaFilters();
             if (state.keyFilterBuffer[0] != '\0') {
                 ImGui::SameLine();
-                if (ImGui::SmallButton(L(Main_ClearKeyXBtn))) {
+                if (aura::ui::TextInk::SmallButton(L(Main_ClearKeyXBtn))) {
                     state.keyFilterBuffer[0] = '\0';
                     applyMetaFilters();
                 }
@@ -18869,7 +19669,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 if (ci > 0 && ci % 6 != 0) ImGui::SameLine();
                 bool active = (strcmp(state.keyFilterBuffer, camelotCodes[ci]) == 0);
                 if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
-                if (ImGui::SmallButton(camelotCodes[ci])) {
+                if (aura::ui::TextInk::SmallButton(camelotCodes[ci])) {
                     if (active) {
                         state.keyFilterBuffer[0] = '\0';
                     } else {
@@ -18946,7 +19746,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                         ImGui::PushStyleColor(ImGuiCol_ButtonActive,  withAlpha(ImVec4(0.5f,0.5f,0.5f,1.f),0.50f));
                         ImGui::PushStyleColor(ImGuiCol_Text,          withAlpha(tcs.filterBrowserText, 0.70f));
                         ImGui::SameLine();
-                        if (ImGui::SmallButton(L(Main_ClearXBtn))) {
+                        if (aura::ui::TextInk::SmallButton(L(Main_ClearXBtn))) {
                             pillState.clear();
                             rowChanged = true;
                         }
@@ -18974,7 +19774,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                         std::string displayTag = (cur == 2) ? (std::string(u8"✕ ") + fe.tag) : fe.tag;
                         snprintf(pillId, sizeof(pillId), "%s##pill_%s", displayTag.c_str(), fe.tag.c_str());
 
-                        if (ImGui::Button(pillId)) {
+                        if (aura::ui::TextInk::Button(pillId)) {
                             int next = (cur + 1) % 3;
                             if (next == 0) pillState.erase(fe.tag);
                             else           pillState[fe.tag] = next;
@@ -19067,6 +19867,11 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
+            ImGui::SameLine(160);
+            if (ImGui::Checkbox(L(Main_ExtWvCheck), &state.showWv)) {
+                state.showLosslessWavPack = false;
+                typesChanged = true;
+            }
 
             // Quick buttons
 #if ARIS_PREVIEW_ISOLATION
@@ -19078,18 +19883,19 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     min.x - origin.x, min.y - origin.y, max.x - origin.x, max.y - origin.y);
             };
 #endif
-            const bool allTypesPressed = ImGui::SmallButton(L(Filter_AllBtn));
+            const bool allTypesPressed = aura::ui::TextInk::SmallButton(L(Filter_AllBtn));
 #if ARIS_PREVIEW_ISOLATION
             recordTypePresetRect("filter.files.all");
 #endif
             if (allTypesPressed) {
                 state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                state.showWv = true;
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
             ImGui::SameLine();
-            const bool wavOnlyPressed = ImGui::SmallButton(L(Filter_WAVOnly));
+            const bool wavOnlyPressed = aura::ui::TextInk::SmallButton(L(Filter_WAVOnly));
 #if ARIS_PREVIEW_ISOLATION
             recordTypePresetRect("filter.files.wav");
 #endif
@@ -19097,17 +19903,19 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 state.showWAV = true;
                 state.showMP3 = state.showFLAC = state.showOGG = false;
                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = false;
+                state.showWv = false;
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
             ImGui::SameLine();
-            const bool losslessOnlyPressed = ImGui::SmallButton(L(Filter_LosslessOnly));
+            const bool losslessOnlyPressed = aura::ui::TextInk::SmallButton(L(Filter_LosslessOnly));
 #if ARIS_PREVIEW_ISOLATION
             recordTypePresetRect("filter.files.lossless");
 #endif
             if (losslessOnlyPressed) {
                 state.showWAV = state.showFLAC = state.showAIFF = true;
                 state.showMP3 = state.showOGG = state.showM4A = state.showWMA = state.showOther = false;
+                state.showWv = true;
                 state.showLosslessWavPack = true;
                 typesChanged = true;
             }
@@ -19359,8 +20167,11 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     dl->AddRectFilled(ImVec2(fx, fy),         ImVec2(fx + 7.0f,  fy + 4.5f),  glyphCol, 1.5f);
                 }
 
-                ImGui::SetCursorScreenPos(ImVec2(p0.x + 12.0f + folderTextOffset, p0.y + (itemH - ImGui::GetFontSize()) * 0.5f));
                 const std::string safePlName = pl.name.empty() ? L(Nav_UnnamedList) : pl.name;
+                ImGui::SetCursorScreenPos(aura::ui::TextInk::LabelOrigin(
+                    ImRect(ImVec2(p0.x + 12.0f + folderTextOffset, p0.y),
+                           ImVec2(p0.x + itemW, p0.y + itemH)),
+                    safePlName.c_str(), ImVec2(0.0f, 0.5f)));
                 if (isChildRow) {
                     const ImVec4 childText = isLightSidebarTheme
                         ? mix(kSidebarTextMuted, kSidebarTextStrong, isSelected ? 0.90f : 0.82f)
@@ -19405,7 +20216,13 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     dl->AddText(
                         GetUIFontMono(),
                         ts.caption,
-                        ImVec2(countX, p0.y + (itemH - ts.caption) * 0.5f - 0.5f),
+                        ImVec2(countX, [&] {
+                            if (GetUIFontMono()) ImGui::PushFont(GetUIFontMono(), ts.caption);
+                            const float y = aura::ui::TextInk::LabelOrigin(
+                                ImRect(ImVec2(countX, p0.y), p1), countBuf, ImVec2(0.0f, 0.5f)).y;
+                            if (GetUIFontMono()) ImGui::PopFont();
+                            return y;
+                        }()),
                         ImGui::GetColorU32(uiWithAlpha(countColor, countPending ? (isLightSidebarTheme ? 0.84f : 0.72f) : (isLightSidebarTheme ? 0.94f : 0.88f))),
                         countBuf);
                     metaRightX = countX - 8.0f;
@@ -19653,8 +20470,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     dl->AddLine(ImVec2(zP1.x, zP0.y), ImVec2(zP1.x, zP1.y), borderCol, 1.2f);
 
                     const char* label = L(Drop_MoveToTop);
-                    const ImVec2 ts = ImGui::CalcTextSize(label);
-                    dl->AddText(ImVec2(zP0.x + (zW - ts.x) * 0.5f, zP0.y + (zH - ts.y) * 0.5f),
+                    dl->AddText(aura::ui::TextInk::CenteredLabelPos(zP0, zP1, label),
                                 ImGui::GetColorU32(themeScheme.controlAccent),
                                 label);
 
@@ -20270,7 +21086,7 @@ void RenderFileInfoPanelTabContents(
                     ImGui::PopID();
                 } else {
                     ImGui::PushStyleColor(ImGuiCol_Button, withAlpha(mix(chrome.kMutedButton, chrome.kPanelBase, 0.26f), 0.90f));
-                    ImGui::Button(infoLoading ? L(Info_LoadingCover) : L(Wave_NoCover), ImVec2(artSize, artSize));
+                    aura::ui::TextInk::Button(infoLoading ? L(Info_LoadingCover) : L(Wave_NoCover), ImVec2(artSize, artSize));
                     ImGui::PopStyleColor();
                 }
             }
@@ -20367,7 +21183,7 @@ void RenderFileInfoPanelTabContents(
                         ImGui::PushStyleColor(ImGuiCol_ButtonActive, chrome.kPathChipActive);
                         ImGui::PushStyleColor(ImGuiCol_Text, chrome.kPathChipText);
 
-                        if (ImGui::SmallButton(seg.first.c_str())) {
+                        if (aura::ui::TextInk::SmallButton(seg.first.c_str())) {
                             // Filter to this folder
                             state.folderFilterActive = true;
                             // T2.6: 面包屑入口 canonical
@@ -22254,7 +23070,11 @@ void RenderFileInfoPanelTabContents(
                                 const ImVec2 textSize = ImGui::CalcTextSize(
                                     FormatCoverWallBadgeCount(static_cast<int64_t>(cw.qaDisplayCount)).c_str());
                                 float textX = screenOrigin.x + ((float)lastItemCol + 1.0f) * (thumb + gap) + textGap;
-                                float textY = screenOrigin.y + (thumb - textSize.y) * 0.5f;
+                                float textY = aura::ui::TextInk::LabelOrigin(
+                                    ImRect(ImVec2(textX, screenOrigin.y),
+                                           ImVec2(textX + textSize.x, screenOrigin.y + thumb)),
+                                    FormatCoverWallBadgeCount(static_cast<int64_t>(cw.qaDisplayCount)).c_str(),
+                                    ImVec2(0.0f, 0.5f)).y;
                                 const float rowRight = screenOrigin.x + panelWidth;
                                 if (textX + textSize.x <= rowRight - 8.0f) {
                                     RenderCoverWallTailCount(
@@ -23729,36 +24549,6 @@ void ApplyThemeForSettings(const AppState& state, float scale) {
 
 // FFT and spectrogram generation
 
-// Simple radix-2 FFT (Cooley-Tukey algorithm)
-static void FFT(std::vector<std::complex<float>>& x) {
-    size_t N = x.size();
-    if (N <= 1) return;
-
-    // Bit-reversal permutation
-    for (size_t i = 1, j = 0; i < N; i++) {
-        size_t bit = N >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(x[i], x[j]);
-    }
-
-    // Cooley-Tukey iterative FFT
-    for (size_t len = 2; len <= N; len <<= 1) {
-        float angle = -2.0f * 3.14159265358979f / (float)len;
-        std::complex<float> wlen(cosf(angle), sinf(angle));
-        for (size_t i = 0; i < N; i += len) {
-            std::complex<float> w(1.0f, 0.0f);
-            for (size_t j = 0; j < len / 2; j++) {
-                std::complex<float> u = x[i + j];
-                std::complex<float> t = w * x[i + j + len / 2];
-                x[i + j] = u + t;
-                x[i + j + len / 2] = u - t;
-                w *= wlen;
-            }
-        }
-    }
-}
-
 // Readable spectrogram heat color mapping.
 static ImU32 SpectrogramColor(float magnitude, float freqRatio) {
     (void)freqRatio;
@@ -24660,7 +25450,7 @@ static bool GenerateSpectrogramPixels(const std::string& filePath, std::vector<u
                 const float sample = (idx >= 0 && idx < (int)framesRead) ? samples[(size_t)idx] : 0.0f;
                 runtime.fftData[(size_t)i] = std::complex<float>(sample * runtime.window[(size_t)i], 0.0f);
             }
-            FFT(runtime.fftData);
+            ForwardSpectrumFft(runtime.fftData);
         }
 
         // Extract magnitude and map to texture using log-frequency placement.
@@ -25069,27 +25859,202 @@ static void PumpSpectrogramAsync(AppState& state, const AudioFileInfo& fileInfo,
     }
 }
 
-// Frequency-to-color mapping (Reaper style: low freq warm, high freq cool)
-static ImU32 FrequencyToColor(float freqRatio, float intensity) {
-    // freqRatio: 0.0 = low freq (warm: red/orange), 1.0 = high freq (cool: cyan/blue)
-    // Use HSV-like mapping: low=30° (orange), high=200° (cyan)
-    float hue = 30.0f + freqRatio * 170.0f;  // 30-200 degrees
-    float sat = 0.7f + intensity * 0.3f;
-    float val = 0.5f + intensity * 0.5f;
+static WaveformSpectralColor::Paint CurrentWaveformSpectralPaint(AppState& state,
+                                                               const AudioFileInfo& file,
+                                                               bool waveformReady)
+{
+    static WaveformSpectralColor::AnalysisCache cache;
+    const bool enabled = state.waveformColorMode == WaveformColorMode::FrequencyColored;
+    // Start as soon as the load request names the file, so analysis overlaps decoding and
+    // waveform generation instead of running after the waveform is already showable.
+    const bool loadPending = state.audioEngine.isLoadFilePending();
+    const std::string path = loadPending ? state.audioEngine.requestedLoadPath() : file.filePath;
+    const bool analyze = (loadPending || waveformReady) && !path.empty();
+    const auto* timeline = cache.Update(analyze ? path : std::string{},
+        state.audioEngine.fileLoadGeneration(), state.audioEngine.isMono(),
+        state.audioEngine.getChannelSolo());
+    const bool hold = enabled && analyze && !timeline && cache.IsPending();
+    if (!enabled || !timeline) return {nullptr, nullptr, hold};
 
-    // Simple HSV to RGB
-    float c = val * sat;
-    float x = c * (1.0f - fabsf(fmodf(hue / 60.0f, 2.0f) - 1.0f));
-    float m = val - c;
-    float r, g, b;
-    if (hue < 60) { r = c; g = x; b = 0; }
-    else if (hue < 120) { r = x; g = c; b = 0; }
-    else if (hue < 180) { r = 0; g = c; b = x; }
-    else if (hue < 240) { r = 0; g = x; b = c; }
-    else if (hue < 300) { r = x; g = 0; b = c; }
-    else { r = c; g = 0; b = x; }
+    const bool lightSurface = ThemeColors::isLightChromeTheme(ThemeColors::current());
+    return {timeline, &cache.Colors(state.waveformPalette, g_waveformColor & ~IM_COL32_A_MASK, lightSurface), false};
+}
 
-    return IM_COL32((int)((r + m) * 255), (int)((g + m) * 255), (int)((b + m) * 255), 255);
+static void SetWaveformSpectralColorMode(AppState& state, bool colored)
+{
+    const auto mode = colored ? WaveformColorMode::FrequencyColored : WaveformColorMode::Classic;
+    if (state.waveformColorMode == mode) return;
+    state.waveformColorMode = mode;
+    MarkSettingsDirty(state);
+}
+
+static void DrawWaveformPalettePopup(AppState& state)
+{
+    using namespace WaveformSpectralColor;
+    constexpr const char* popupId = "##WaveformPalette";
+    const ImVec2 anchorMin = ImGui::GetItemRectMin();
+    const ImVec2 anchorMax = ImGui::GetItemRectMax();
+    const ImGuiID anchorId = ImGui::GetItemID();
+    const bool focused = ImGui::IsItemFocused() && ImGui::IsWindowFocused();
+    const bool touchHold = ImGui::GetIO().MouseSource != ImGuiMouseSource_Mouse &&
+        ImGui::IsItemActive() && ImGui::GetIO().MouseDownDuration[ImGuiMouseButton_Left] >= 0.45f &&
+        !ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+    if ((ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) ||
+        (focused && (ImGui::IsKeyPressed(ImGuiKey_DownArrow, ImGuiInputFlags_None, anchorId) ||
+                     ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_F10))) || touchHold) {
+        if (touchHold) ImGui::ClearActiveID();
+        ImGui::OpenPopup(popupId);
+    }
+    if (!ImGui::IsPopupOpen(popupId)) return;
+
+    const float scale = aura::ui::dpi::UiScale();
+    const ImGuiViewport* viewport = ImGui::GetWindowViewport();
+    const float gap = 6.0f * scale;
+    const float width = std::min(288.0f * scale, viewport->WorkSize.x - 2.0f * gap);
+    if (width < 32.0f) return;
+    const float left = std::clamp((anchorMin.x + anchorMax.x - width) * 0.5f,
+        viewport->WorkPos.x + gap, viewport->WorkPos.x + viewport->WorkSize.x - width - gap);
+    const float roomAbove = anchorMin.y - viewport->WorkPos.y;
+    const float roomBelow = viewport->WorkPos.y + viewport->WorkSize.y - anchorMax.y;
+    const bool above = roomAbove >= 130.0f * scale || roomAbove >= roomBelow;
+    ImGui::SetNextWindowPos({left, above ? anchorMin.y - gap : anchorMax.y + gap},
+        ImGuiCond_Always, {0.0f, above ? 1.0f : 0.0f});
+    ImGui::SetNextWindowSize({width, 0.0f});
+    const auto& scheme = ThemeColors::current();
+    const bool light = ThemeColors::isLightChromeTheme(scheme);
+    ImGui::PushStyleColor(ImGuiCol_Border, ThemeColors::popupBorder(scheme));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {9.0f * scale, 11.0f * scale});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.0f * scale, 4.0f * scale});
+    if (BeginTransientScrollbarPopup(popupId, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+        auto& palette = state.waveformPalette;
+        const auto prior = palette;
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const float textRight = origin.x + ImGui::GetContentRegionAvail().x;
+        ImGui::TextUnformatted(L(Waveform_Palette));
+        char rangeText[24];
+        std::snprintf(rangeText, sizeof(rangeText), "%d%% - %d%%", palette.start, palette.end);
+        ImGui::SameLine();
+        ImGui::SetCursorScreenPos({textRight - ImGui::CalcTextSize(rangeText).x, origin.y});
+        ImGui::TextDisabled("%s", rangeText);
+
+        const ImVec2 row = ImGui::GetCursorScreenPos();
+        const float rowWidth = ImGui::GetContentRegionAvail().x;
+        const float rowHeight = 40.0f * scale;
+        const float inset = 6.0f * scale;
+        const float trackLeft = row.x + inset;
+        const float trackWidth = std::max(1.0f, rowWidth - 2.0f * inset);
+        const auto pos = [&](float percent) { return trackLeft + trackWidth * percent / 100.0f; };
+        const float start = pos(static_cast<float>(palette.start));
+        const float end = pos(static_cast<float>(palette.end));
+        const float grip = std::min(inset, (end - start) * 0.30f);
+        const auto dragPart = [&](const char* id, const char* zone, DragPart part, float from, float to) {
+            ImGui::SetCursorScreenPos({from, row.y});
+            ImGui::InvisibleButton(id, {to - from, rowHeight}, ImGuiButtonFlags_EnableNav);
+            ThemeInspector::RegisterLastItem(zone, L(Waveform_Palette), "src/main.cpp");
+            const ImGuiID itemId = ImGui::GetItemID();
+            ImGuiStorage* storage = ImGui::GetStateStorage();
+            const ImGuiID startKey = itemId ^ 0x5899u;
+            const ImGuiID endKey = itemId ^ 0x5A23u;
+            if (ImGui::IsItemActivated()) {
+                storage->SetInt(startKey, palette.start);
+                storage->SetInt(endKey, palette.end);
+            }
+            if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                const int delta = static_cast<int>(std::lround(
+                    100.0f * ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f).x / trackWidth));
+                palette = MovePalette({storage->GetInt(startKey), storage->GetInt(endKey), palette.steps}, part, delta);
+            }
+            if (ImGui::IsItemFocused() && ImGui::IsWindowFocused() && !ImGui::IsItemActive()) {
+                const int step = ImGui::GetIO().KeyShift ? 5 : 1;
+                for (ImGuiKey key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow}) {
+                    ImGui::SetKeyOwner(key, itemId);
+                    if (ImGui::IsKeyPressed(key, ImGuiInputFlags_Repeat, itemId))
+                        palette = MovePalette(palette, part, key == ImGuiKey_LeftArrow ? -step : step);
+                }
+            }
+            if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+                ImGui::SetMouseCursor(part == DragPart::Selection ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeEW);
+            aura::ui::DrawFocusRing();
+        };
+        dragPart("##PaletteStart", "waveform.palette.start", DragPart::Start, start - inset, start + grip);
+        dragPart("##PaletteSelection", "waveform.palette.selection", DragPart::Selection, start + grip, end - grip);
+        dragPart("##PaletteEnd", "waveform.palette.end", DragPart::End, end - grip, end + inset);
+
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float center = row.y + rowHeight * 0.5f;
+        const float top = center - 7.0f * scale;
+        const float bottom = center + 7.0f * scale;
+        const auto colorAt = [&](float value) {
+            return PaletteDataColor(value, light) | IM_COL32_A_MASK;
+        };
+        for (int stop = 0; stop < 5; ++stop) {
+            const float startPercent = stop * 20.0f;
+            const float endPercent = startPercent + 20.0f;
+            const auto cold = colorAt(startPercent);
+            const auto warm = colorAt(endPercent);
+            draw->AddRectFilledMultiColor({pos(startPercent), top}, {pos(endPercent), bottom}, cold, warm, warm, cold);
+        }
+        const float from = pos(static_cast<float>(palette.start));
+        const float to = pos(static_cast<float>(palette.end));
+        const auto dim = ImGui::GetColorU32(ImGuiCol_PopupBg, 0.64f);
+        draw->AddRectFilled({trackLeft, top}, {from, bottom}, dim);
+        draw->AddRectFilled({to, top}, {pos(100.0f), bottom}, dim);
+        for (int step = 0; step < palette.steps; ++step) {
+            const float begin = static_cast<float>(step) / palette.steps;
+            const float finish = static_cast<float>(step + 1) / palette.steps;
+            const float sample = PaletteSamplePosition(palette, (begin + finish) * 0.5f);
+            draw->AddRectFilled({from + (to - from) * begin, top}, {from + (to - from) * finish, bottom}, colorAt(sample));
+        }
+        const ImU32 outline = ImGui::GetColorU32(ImGuiCol_Text);
+        draw->AddRect({from, top}, {to, bottom}, outline, 0.0f, 0, scale);
+        for (const float handle : {from, to}) {
+            draw->AddRectFilled({handle - 2.0f * scale, top - 3.0f * scale},
+                {handle + 2.0f * scale, bottom + 3.0f * scale}, outline, 2.0f * scale);
+        }
+
+        ImGui::SetCursorScreenPos({row.x, row.y + rowHeight + ImGui::GetStyle().ItemSpacing.y});
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(L(Waveform_PaletteSteps));
+        ImGui::SameLine();
+        const float resetWidth = ImGui::CalcTextSize(L(Waveform_PaletteReset)).x
+            + 2.0f * ImGui::GetStyle().FramePadding.x;
+        ImGui::SetNextItemWidth(std::max(45.0f * scale,
+            ImGui::GetContentRegionAvail().x - resetWidth - ImGui::GetStyle().ItemSpacing.x));
+        char stepText[32];
+        const auto stepLabel = [&](int steps) {
+            if (steps == 0) return L(Waveform_PaletteSmooth);
+            std::snprintf(stepText, sizeof(stepText), L(Waveform_PaletteCountFmt), steps);
+            return static_cast<const char*>(stepText);
+        };
+        if (BeginTransientScrollbarCombo("##PaletteSteps", stepLabel(palette.steps), ImGuiComboFlags_HeightRegular)) {
+            const ImGuiWindow* menu = ImGui::GetCurrentWindow();
+            ThemeInspector::RegisterZone(menu->Pos,
+                {menu->Pos.x + menu->Size.x, menu->Pos.y + menu->Size.y},
+                "waveform.palette.stepsMenu", L(Waveform_PaletteSteps), "src/main.cpp");
+            for (int steps = 0; steps <= kMaxPaletteSteps; steps += steps == 0 ? 2 : 1) {
+                ImGui::PushID(steps);
+                if (ImGui::Selectable(stepLabel(steps), steps == palette.steps)) palette.steps = steps;
+                if (ThemeInspector::IsCollecting()) {
+                    char zone[48];
+                    std::snprintf(zone, sizeof(zone), "waveform.palette.steps.%d", steps);
+                    ThemeInspector::RegisterLastItem(zone, L(Waveform_PaletteSteps), "src/main.cpp");
+                }
+                if (steps == palette.steps) ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ThemeInspector::RegisterLastItem("waveform.palette.steps", L(Waveform_PaletteSteps), "src/main.cpp");
+        ImGui::SameLine();
+        if (ImGui::Button(L(Waveform_PaletteReset))) palette = {};
+        ThemeInspector::RegisterLastItem("waveform.palette.reset", L(Waveform_PaletteReset), "src/main.cpp");
+        if (!(palette == prior)) MarkSettingsDirty(state);
+        if (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
 }
 
 struct WaveOnsetCacheEntry {
@@ -25781,7 +26746,8 @@ static void DrawWaveformLoadingPlaceholder(ImVec2 pos, float width, float height
 void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float width, float height,
                              float inPoint = 0.0f, float outPoint = 1.0f,
                              float zoom = 1.0f, double viewCenter = 0.5,  // Double precision for long, highly zoomed timelines.
-                             float durationSeconds = 0.0f, int colorMode = 0, bool transparentBg = false,
+                             float durationSeconds = 0.0f,
+                             WaveformSpectralColor::Paint spectralPaint = {}, bool transparentBg = false,
                              float waveformAlpha = 1.0f, float volumeScale = 1.0f, bool isReversed = false,
                              int waveformStyle = 0, float regionFadeInNorm = 0.0f,
                              float regionFadeOutNorm = 0.0f, float amplitudeFocusBoost = 1.0f) {
@@ -25815,11 +26781,6 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
     float zoomClamped = std::clamp(zoom, 1.0f, 20.0f);
     bool zoomCleanMode = (zoomClamped >= 2.0f);
-    if (zoomCleanMode && colorMode == 1) {
-        // At high zoom, disable rainbow freq coloring to reduce visual clutter.
-        colorMode = 0;
-    }
-
     // Keep viewport mapping in double precision through the full calculation.
     double windowSize = 1.0 / (double)zoomClamped;
     double startNorm = 0.0;
@@ -25917,7 +26878,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
     float centerY = waveTop + waveHeight / 2;
 
-    if (waveform.isReady && !waveform.peaks.empty()) {
+    if (waveform.isReady && !waveform.peaks.empty() && !spectralPaint.pending) {
         const int numPeaks = (int)waveform.peaks.size();
         int nCh = waveform.numChannels;
         if (nCh < 1) nCh = waveform.isStereo ? 2 : 1; // backward compat
@@ -25975,24 +26936,19 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
         const float focusBoost = std::clamp(amplitudeFocusBoost, 1.0f, 3.0f);
         float volScale = std::clamp(volumeScale * focusBoost, 0.0f, 14.0f);
 
-        // Helper to estimate frequency content by comparing adjacent frames
-        // 所有索引必须严格校验 [0, numPeaks)，防止越界读取音频 buffer
-        auto estimateFreqRatio = [&](int frameIdx, int channel = 0) -> float {
-            if (frameIdx <= 0 || frameIdx >= frameCount - 1) return 0.5f;
-            int step = nCh;
-            int idx = frameIdx * step + channel;
-            int prevIdx = (frameIdx - 1) * step + channel;
-            int nextIdx = (frameIdx + 1) * step + channel;
-            // 严格边界校验：三个索引都必须在合法范围内
-            if (idx < 0 || idx >= numPeaks ||
-                prevIdx < 0 || prevIdx >= numPeaks ||
-                nextIdx < 0 || nextIdx >= numPeaks) return 0.5f;
-
-            // Use derivative of peak values as frequency estimate
-            float diff = fabsf(waveform.peaks[nextIdx] - waveform.peaks[prevIdx]);
-            float avgLevel = (waveform.peaks[idx] + 0.01f);  // +0.01 防除零
-            float ratio = diff / avgLevel;
-            return std::clamp(ratio * 2.0f, 0.0f, 1.0f);  // Normalize
+        const bool useSpectral = spectralPaint.timeline && spectralPaint.colors && spectralPaint.timeline->channels == nCh;
+#if ARIS_PREVIEW_ISOLATION
+        if (g_appState && g_appState->waveformColorMode == WaveformColorMode::FrequencyColored && !useSpectral)
+            ++g_appState->qaRegions.waveOriginalWhileColorFrames;
+        if (g_appState && useSpectral) g_appState->qaRegions.waveColoredDrawFrame = ImGui::GetFrameCount();
+#endif
+        const double normPerPixel = windowSize / width;
+        auto spectralColorAt = [&](float screenX, int channel, ImU32 original) -> ImU32 {
+            if (!useSpectral) return original;
+            const double time = startNorm + (screenX - pos.x) * normPerPixel;
+            const auto code = spectralPaint.timeline->CodeAt(time, channel, nCh, isReversed);
+            if (code == 0) return original;
+            return (*spectralPaint.colors)[code] | (original & IM_COL32_A_MASK);
         };
 
         // Smooth waveform drawing using filled polygons for continuous appearance
@@ -26004,21 +26960,16 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
             // Build upper and lower envelope points (reuse thread-local buffers to avoid per-frame churn)
             thread_local std::vector<ImVec2> upperPeak, lowerPeak, upperRms, lowerRms;
-            thread_local std::vector<ImU32> peakColors, rmsColors;
             upperPeak.clear();
             lowerPeak.clear();
             upperRms.clear();
             lowerRms.clear();
-            peakColors.clear();
-            rmsColors.clear();
 
             int estimatedPoints = std::max(2, (visibleFrames + sampleStep - 1) / sampleStep);
             upperPeak.reserve(estimatedPoints);
             lowerPeak.reserve(estimatedPoints);
             upperRms.reserve(estimatedPoints);
             lowerRms.reserve(estimatedPoints);
-            peakColors.reserve(estimatedPoints);
-            rmsColors.reserve(estimatedPoints);
 
             for (int f = 0; f < visibleFrames; f += sampleStep) {
                 int srcFrame = startFrame + f;
@@ -26093,30 +27044,13 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                     lowerRms.push_back(ImVec2(x, std::clamp(baseY + rms * 0.5f, yTop, yBot)));
                 }
 
-                // Get color for this frame (with alpha blending)
-                ImU32 col, peakC;
-                if (colorMode == 1) {
-                    float freqRatio = estimateFreqRatio(srcFrame, channel);
-                    ImU32 baseCol = FrequencyToColor(freqRatio, waveform.peaks[idx] * 0.7f);
-                    ImU32 basePeak = FrequencyToColor(freqRatio, waveform.peaks[idx]);
-                    // Apply alpha
-                    col = (baseCol & 0x00FFFFFF) | ((alpha) << 24);
-                    peakC = (basePeak & 0x00FFFFFF) | ((alpha) << 24);
-                } else {
-                    // Distinguish left and right channels with separate lane colors.
-                    col = isRight
-                        ? IM_COL32((uint8_t)(wR * 0.82f), (uint8_t)(wG * 0.82f), (uint8_t)(wB * 0.82f), alpha)
-                        : classicWaveColor;
-                    peakC = isRight
-                        ? IM_COL32((uint8_t)(wR * 0.68f), (uint8_t)(wG * 0.68f), (uint8_t)(wB * 0.68f), alpha)
-                        : classicPeakColor;
-                }
-                rmsColors.push_back(col);
-                peakColors.push_back(peakC);
             }
 
             int n = (int)upperPeak.size();
             if (n < 2) return;
+            const ImU32 laneColor = isRight
+                ? IM_COL32((uint8_t)(wR * 0.82f), (uint8_t)(wG * 0.82f), (uint8_t)(wB * 0.82f), alpha)
+                : classicWaveColor;
 
             // Draw RMS silhouette.
             // Style 2 (Wwise-like): aggregate samples into 1-pixel columns and draw
@@ -26125,9 +27059,6 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
             // continuous filled band.
             if (waveformStyle == 2 && n >= 1) {
                 // RMS 实体填充色跟随当前主题实体波形色 (g_waveformColor)，与 style 0/1 语义一致
-                const ImU32 rmsFillCol = isRight
-                    ? IM_COL32((uint8_t)(wR * 0.82f), (uint8_t)(wG * 0.82f), (uint8_t)(wB * 0.82f), alpha)
-                    : classicWaveColor;
                 const float laneBottomY = std::clamp(baseY + hRange * 0.5f, waveClipMin.y, waveClipMax.y);
                 int i = 0;
                 while (i < n) {
@@ -26142,7 +27073,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                         drawList->AddRectFilled(
                             ImVec2(colX, colMinY),
                             ImVec2(colX + 1.0f, laneBottomY),
-                            rmsFillCol);
+                            spectralColorAt(colX + 0.5f, channel, laneColor));
                     }
                     i = j;
                 }
@@ -26150,7 +27081,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                 int quadCount = n - 1;
                 drawList->PrimReserve(quadCount * 6, quadCount * 4);
                 for (int k = 0; k < quadCount; k++) {
-                    ImU32 c1 = rmsColors[k];
+                    const ImU32 c1 = spectralColorAt(upperRms[k].x, channel, laneColor);
                     ImVec2 a = upperRms[k], b = upperRms[k + 1];
                     ImVec2 c = lowerRms[k + 1], d = lowerRms[k];
                     drawList->PrimQuadUV(a, b, c, d, ImVec2(0,0), ImVec2(1,0), ImVec2(1,1), ImVec2(0,1), c1);
@@ -26159,7 +27090,9 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
             // Draw peak envelope as polylines (Wwise-style RMS mode suppresses peak outline)
             if (n >= 2 && waveformStyle != 2) {
-                ImU32 peakCol = peakColors.empty() ? classicPeakColor : peakColors[0];
+                const ImU32 peakCol = isRight
+                    ? IM_COL32((uint8_t)(wR * 0.68f), (uint8_t)(wG * 0.68f), (uint8_t)(wB * 0.68f), alpha)
+                    : classicPeakColor;
                 ImU32 glowCol = (peakCol & 0x00FFFFFF) | ((std::max)(26, alpha / 3) << 24);
                 float glowW = 2.4f;
                 float coreW = 1.25f;
@@ -26177,9 +27110,6 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
             ImU32 lineCol = isRight
                 ? IM_COL32((uint8_t)(wR * 0.82f), (uint8_t)(wG * 0.82f), (uint8_t)(wB * 0.82f), alpha)
                 : IM_COL32(wR, wG, wB, alpha);
-            if (colorMode == 1) {
-                lineCol = IM_COL32(156, 186, 218, alpha);
-            }
 
             // Build upper and lower envelope point arrays first (reuse thread-local buffers)
             thread_local std::vector<ImVec2> upperPoints;
@@ -26214,8 +27144,15 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 
             // Submit as two polylines (2 draw calls instead of N*2 AddLine calls)
             if (upperPoints.size() >= 2) {
+                const int firstVertex = drawList->VtxBuffer.Size;
                 drawList->AddPolyline(upperPoints.data(), (int)upperPoints.size(), lineCol, ImDrawFlags_None, 1.0f);
                 drawList->AddPolyline(lowerPoints.data(), (int)lowerPoints.size(), lineCol, ImDrawFlags_None, 1.0f);
+                if (useSpectral) {
+                    for (int index = firstVertex; index < drawList->VtxBuffer.Size; ++index) {
+                        auto& vertex = drawList->VtxBuffer[index];
+                        vertex.col = spectralColorAt(vertex.pos.x, channel, vertex.col);
+                    }
+                }
             }
         };
 
@@ -26226,9 +27163,6 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
             ImU32 blockCol = isRight
                 ? IM_COL32((uint8_t)(wR * 0.82f), (uint8_t)(wG * 0.82f), (uint8_t)(wB * 0.82f), alpha)
                 : IM_COL32(wR, wG, wB, alpha);
-            if (colorMode == 1) {
-                blockCol = IM_COL32(128, 154, 184, alpha);
-            }
 
             float barWidth = std::max(1.0f, pixelsPerFrame * (float)sampleStep - 1.0f);
 
@@ -26297,7 +27231,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                 drawList->PrimRect(
                     ImVec2(x - halfBarW, yMin),
                     ImVec2(x + halfBarW, yMax),
-                    blockCol
+                    spectralColorAt(x, channel, blockCol)
                 );
             }
         };
@@ -26396,18 +27330,20 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                 yBot = std::clamp(yBot, waveClipMin.y, waveClipMax.y);
                 if (yTop >= yBot) continue;
 
+                const ImU32 fillColor = spectralColorAt(x + 0.5f, channel, solidFillCol);
+                const ImU32 edgeColor = (fillColor & ~IM_COL32_A_MASK) | (solidEdgeCol & IM_COL32_A_MASK);
                 drawList->AddRectFilled(
                     ImVec2(x, yTop),
                     ImVec2(x + 1.0f, yBot),
-                    solidFillCol);
+                    fillColor);
                 drawList->AddLine(
                     ImVec2(x, yTop),
                     ImVec2(x + 1.0f, yTop),
-                    solidEdgeCol, 1.0f);
+                    fillColor != solidFillCol ? edgeColor : solidEdgeCol, 1.0f);
                 drawList->AddLine(
                     ImVec2(x, yBot),
                     ImVec2(x + 1.0f, yBot),
-                    solidEdgeCol, 1.0f);
+                    fillColor != solidFillCol ? edgeColor : solidEdgeCol, 1.0f);
             }
         };
 
@@ -26478,7 +27414,7 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
                 : IM_COL32(210, 220, 230, 160);
             drawList->AddLine(ImVec2(playheadX, pos.y), ImVec2(playheadX, pos.y + height), subtleCol, 1.2f);
         }
-    } else {
+    } else if (!spectralPaint.pending) {
         const char* text = L(Wave_NoAudioLoaded);
         ImVec2 textSize = ImGui::CalcTextSize(text);
         drawList->AddText(ImVec2(pos.x + (width - textSize.x) / 2, centerY - textSize.y / 2),
@@ -26553,12 +27489,9 @@ static bool LedButton(const char* id_str, bool* is_active, const char* label_act
 
     // 4. 文字
     const char* display_text = *is_active ? label_active : label_inactive;
-    ImVec2 text_size = ImGui::CalcTextSize(display_text);
-    ImVec2 text_pos = ImVec2(
-        bb.Min.x + 16.0f + (actual_w - 16.0f - text_size.x) * 0.5f,
-        bb.Min.y + (actual_h - text_size.y) * 0.5f
-    );
-    dl->AddText(text_pos, text_col, display_text);
+    const ImRect labelBounds(ImVec2(bb.Min.x + 16.0f, bb.Min.y), bb.Max);
+    dl->AddText(aura::ui::TextInk::CenteredLabelPos(labelBounds.Min, labelBounds.Max, display_text),
+                text_col, display_text);
 
     return pressed;
 }
@@ -26628,12 +27561,7 @@ static bool SquareLedButton(const char* id_str, bool* is_active, const char* lab
 
     // 4. 文字
     const char* display_text = *is_active ? label_active : label_inactive;
-    ImVec2 text_size = ImGui::CalcTextSize(display_text);
-    ImVec2 text_pos = ImVec2(
-        bb.Min.x + (size_arg.x - text_size.x) * 0.5f,
-        bb.Min.y + (size_arg.y - text_size.y) * 0.5f
-    );
-    dl->AddText(text_pos, text_col, display_text);
+    dl->AddText(aura::ui::TextInk::CenteredLabelPos(bb.Min, bb.Max, display_text), text_col, display_text);
 
     return pressed;
 }
@@ -26706,8 +27634,7 @@ static bool WaveformChannelSoloCapsule(const char* id_str,
     }
 
     const ImU32 textCol = ImGui::GetColorU32(withAlpha(mix(textBase, accent, isActive ? 0.20f : 0.08f), textAlpha));
-    const ImVec2 ts = ImGui::CalcTextSize(label);
-    const ImVec2 textPos(min.x + (size.x - ts.x) * 0.5f, min.y + (size.y - ts.y) * 0.5f - 0.5f);
+    const ImVec2 textPos = aura::ui::TextInk::CenteredLabelPos(min, max, label);
     const ImU32 textHalo = ImGui::GetColorU32(withAlpha(modules.waveform.background, 0.82f));
     dl->AddText(ImVec2(textPos.x - 1.0f, textPos.y), textHalo, label);
     dl->AddText(ImVec2(textPos.x + 1.0f, textPos.y), textHalo, label);
@@ -26805,12 +27732,7 @@ static bool SquareTextButton(const char* id_str, bool* is_active, const char* la
                      : ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, hovered ? 0.08f : 0.04f)), rounding);
 
     const char* display_text = *is_active ? label_active : label_inactive;
-    ImVec2 text_size = ImGui::CalcTextSize(display_text);
-    ImVec2 text_pos = ImVec2(
-        bb.Min.x + (size_arg.x - text_size.x) * 0.5f,
-        bb.Min.y + (size_arg.y - text_size.y) * 0.5f
-    );
-    dl->AddText(text_pos, text_col, display_text);
+    dl->AddText(aura::ui::TextInk::CenteredLabelPos(bb.Min, bb.Max, display_text), text_col, display_text);
 
     return pressed;
 }
@@ -28087,10 +29009,13 @@ static bool DrawMagicEQBar(const char* strId, MagicEQSettings& settings, int sam
                           ImVec2(iconX + eqPx(18.0f), (modeCapsuleTop + modeCapsuleBottom) * 0.5f),
                           modeShape, eqPx(1.5f));
     } else {
-        draw->AddText(ImVec2(modeLeft + std::max(eqPx(4.0f), (statusWidth - labelSize.x) * 0.5f), modeTextY),
-                      modeInk, modeLabel);
+        const float modeLabelY = aura::ui::TextInk::LabelOrigin(
+            ImRect(ImVec2(modeLeft, modeCapsuleTop), ImVec2(pos.x + width, modeCapsuleBottom)),
+            modeLabel, ImVec2(0.5f, 0.5f)).y;
+        const ImVec2 modeLabelPos(modeLeft + std::max(eqPx(4.0f), (statusWidth - labelSize.x) * 0.5f), modeLabelY);
+        draw->AddText(modeLabelPos, modeInk, modeLabel);
         TransportVisualAudit::RecordGlyphs("eq.mode", modeInk, ImGui::GetColorU32(modeBackground),
-            ImVec2(modeLeft + std::max(eqPx(4.0f), (statusWidth - labelSize.x) * 0.5f), modeTextY), modeLabel);
+            modeLabelPos, modeLabel);
     }
     draw->PopClipRect();
     draw->AddLine(ImVec2(pos.x + 1.5f, pos.y + 9.0f), ImVec2(pos.x + 1.5f, pos.y + 23.0f), status, 1.5f);
@@ -30028,13 +30953,12 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
         {
             bool isFreqColored = (state.waveformColorMode == WaveformColorMode::FrequencyColored);
             if (ImGui::Checkbox(L(Main_LightSpectrumCheck), &isFreqColored)) {
-                state.waveformColorMode = isFreqColored
-                    ? WaveformColorMode::FrequencyColored
-                    : WaveformColorMode::Classic;
+                SetWaveformSpectralColorMode(state, isFreqColored);
             }
             if (HoveredForHelp()) {
                 HarkenSearch::SetTooltip(L(Main_FreqColorModeTip));
             }
+            DrawWaveformPalettePopup(state);
         }
         ImGui::SameLine();
         bool toggledSpec = ImGui::Checkbox(L(Main_SpectrumCheck), &state.showSpectrogram);
@@ -30133,6 +31057,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
         // Sticky gate: 首次等 detail 精度，一旦显示 live 就保留（避免 zoom 闪回 placeholder）。
         bool hasLiveWaveform = HasShowableMainWaveform(state, fileInfo, wfPtr);
         bool waveformValid = hasLiveWaveform; // 诊断与兼容
+        const auto spectralPaint = CurrentWaveformSpectralPaint(state, fileInfo, isAudioLoaded && hasLiveWaveform);
         {
             static bool s_hybridMainWaveContextUsable = false;
             const bool hybridContextUsable = isAudioLoaded && waveformValid;
@@ -30299,7 +31224,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                     if (hasLiveWaveform) {
                         DrawMainWaveform(*wfPtr, playPos, waveformWidth, waveHeight,
                             inPt, outPt, state.waveformDisplayZoom, state.waveformDisplayViewCenter,
-                            fileInfo.durationSeconds, (int)state.waveformColorMode,
+                            fileInfo.durationSeconds, spectralPaint,
                             false, 1.0f, volScale, isReversed, drawStyle,
                             state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                             state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -30364,7 +31289,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                     if (hasLiveWaveform) {
                         DrawMainWaveform(*wfPtr, playPos, waveformWidth, waveformHeight,
                             inPt, outPt, state.waveformDisplayZoom, state.waveformDisplayViewCenter,
-                            fileInfo.durationSeconds, (int)state.waveformColorMode,
+                            fileInfo.durationSeconds, spectralPaint,
                             useTransparentBg, waveAlpha, volScale, isReversed, drawStyle,
                             state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                             state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -30403,7 +31328,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                     DrawMainWaveform(*wfPtr, livePlayPos, waveformWidth, waveformHeight,
                         state.audioEngine.getInPoint(), state.audioEngine.getOutPoint(),
                         state.waveformDisplayZoom, (double)state.waveformDisplayViewCenter,
-                        fileInfo.durationSeconds, (int)state.waveformColorMode,
+                        fileInfo.durationSeconds, spectralPaint,
                         false, 1.0f, currentVolume * state.waveformAmplitudeScale, isReversed, drawStyle,
                         state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                         state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -30988,12 +31913,13 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
                          info.fileName.c_str(), info.sampleRate, info.format.c_str());
 
                 ImGui::PushFont(GetUIFontEmphasis());
-                ImVec2 ts = ImGui::CalcTextSize(hudText);
                 ImU32 textCol = kUseLightSoftWaveHud
                     ? ImGui::GetColorU32(kLightSoftHudText)
                     : IM_COL32(220, 235, 255, 255);
-                hudDl->AddText(ImVec2(waveformPos.x + (waveformWidth - ts.x) * 0.5f, hudY0 + (hudHeight - ts.y) * 0.5f),
-                               textCol, hudText);
+                hudDl->AddText(aura::ui::TextInk::LabelOrigin(
+                    ImRect(ImVec2(waveformPos.x, hudY0),
+                           ImVec2(waveformPos.x + waveformWidth, hudY0 + hudHeight)),
+                    hudText, ImVec2(0.5f, 0.5f)), textCol, hudText);
                 ImGui::PopFont();
 
 #if AURA_BUILD_DIAGNOSTICS
@@ -31433,6 +32359,27 @@ static void RenderDatabaseSetupSeparator() {
     ImGui::PopStyleColor();
 }
 
+static std::string NewDbOverwriteCheckLabel(float availableWidth) {
+    const char* lineStart = L(Main_ConfirmOverwriteCheck);
+    const char* textEnd = lineStart + std::strlen(lineStart);
+    const auto& style = ImGui::GetStyle();
+    const float width = std::max(1.0f, availableWidth - ImGui::GetFrameHeight() - style.ItemInnerSpacing.x);
+    std::string label;
+    while (lineStart < textEnd) {
+        const char* lineEnd = ImGui::GetFont()->CalcWordWrapPosition(
+            ImGui::GetFontSize(), lineStart, textEnd, width);
+        if (lineEnd <= lineStart) lineEnd = NextUtf8Codepoint(lineStart, textEnd);
+        const char* visibleEnd = lineEnd;
+        while (visibleEnd > lineStart && visibleEnd[-1] == ' ') --visibleEnd;
+        label.append(lineStart, visibleEnd);
+        lineStart = lineEnd;
+        while (lineStart < textEnd && *lineStart == ' ') ++lineStart;
+        if (lineStart < textEnd) label += '\n';
+    }
+    label += "###NewDbConfirmOverwrite";
+    return label;
+}
+
 enum class DatabaseSetupAction { Create, Open, Exit };
 
 // Scoped to the three first-run actions: keep native button input/navigation,
@@ -31585,6 +32532,7 @@ static void PublishBatchSimilarityOutcome(AppState& state,
     HarkenSearch::BatchFeatureResultSnapshot snapshot;
     snapshot.available = true; snapshot.running = result == nullptr;
     snapshot.total = progress.total;
+    snapshot.checking = progress.checking.value_or(-1);
     // A semantic failure may still have saved acoustic features. Count the
     // file once, using completed/failed rather than saved + failed.
     snapshot.succeeded = std::max(0, progress.completed - progress.failed);
@@ -31660,6 +32608,12 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual) 
     });
 }
 
+static std::string FormatSimilarityCheckingProgress(const HarkenSearch::BatchFeatureResultSnapshot& progress) {
+    char detail[96];
+    std::snprintf(detail, sizeof(detail), L(Main_SimIndexCheckingFmt), progress.VisibleProgress(), progress.total);
+    return detail;
+}
+
 void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     const bool sharedSimilarStyle = state.settings.theme != AppTheme::Custom &&
         !state.settings.useCustomColors && !ThemeColors::customized();
@@ -31723,14 +32677,19 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     }
     ThemeInspector::RegisterLastItem("similar.index.count");
     if (extracting) {
-        const int progress = state.batchFeatureProgress.load();
-        const int total = std::max(state.batchFeatureTotal.load(), 1);
+        const auto batchProgress = state.batchFeatureResults.Snapshot();
+        const int progress = batchProgress.VisibleProgress();
+        const int total = std::max(batchProgress.total, 1);
         const int reused = state.batchFeatureSkipped.load();
         const int saved = state.batchFeatureSaved.load();
         const float fraction = std::clamp(static_cast<float>(progress) / total, 0.0f, 1.0f);
         char progressLabel[48];
         snprintf(progressLabel, sizeof(progressLabel), "%d / %d", progress, total);
-        ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+        if (batchProgress.IsChecking()) {
+            ImGui::TextUnformatted(FormatSimilarityCheckingProgress(batchProgress).c_str());
+        } else {
+            ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+        }
         DrawUnifiedProgressBar(fraction, ImVec2(-1, 18), progressLabel, true);
         if (state.manualSimilarityTask && ImGui::IsItemVisible())
             state.manualSimilarityProgressVisibleFrame = ImGui::GetFrameCount();
@@ -31902,15 +32861,13 @@ static void ResetScanDialogResult(AppState& state) {
 
 }
 
-static void ScanDialogNextAction(const char* label, float minimumWidth = 0.f) {
-    const float width = std::max(minimumWidth,
-        ImGui::CalcTextSize(label, nullptr, true).x + 2.f * ImGui::GetStyle().FramePadding.x);
+static void ScanDialogNextAction(float width) {
     const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
     if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right)
         ImGui::SameLine();
 }
 
-static void PlaceScanDialogInMainViewport(const char* name, float width, float maxHeight) {
+static void PlaceDialogInMainViewport(const char* name, float width, float maxHeight) {
     const auto* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowViewport(viewport->ID);
     const auto* previous = ImGui::FindWindowByName(name);
@@ -31958,7 +32915,7 @@ static void DrawScanSimilarityDialogs(AppState& state) {
         state.showScanSimilarityDialog = false;
     }
     bool openResult = false;
-    PlaceScanDialogInMainViewport(progressId, width, maxHeight);
+    PlaceDialogInMainViewport(progressId, width, maxHeight);
     if (BeginTransientScrollbarPopupModal(progressId, nullptr, flags)) {
         { ReadingTextScope reading;
         if (!result.running) {
@@ -31972,9 +32929,11 @@ static void DrawScanSimilarityDialogs(AppState& state) {
             ImGui::PopFont();
             if (!state.manualSimilarityTask) ImGui::TextDisabled("%s", L(ScanUi_ImportComplete));
             if (result.total > 0 && !stopping) {
-                const float fraction = std::clamp(float(result.Processed()) / result.total, 0.f, 1.f);
+                const int progress = result.VisibleProgress();
+                const float fraction = std::clamp(static_cast<float>(progress) / result.total, 0.f, 1.f);
                 DrawUnifiedProgressBar(fraction, ImVec2(-1, 8.f));
-                ImGui::Text("%d / %d", result.Processed(), result.total);
+                if (result.IsChecking()) ImGui::TextUnformatted(FormatSimilarityCheckingProgress(result).c_str());
+                else ImGui::Text("%d / %d", progress, result.total);
                 ImGui::SameLine(); ImGui::TextDisabled("%.0f%%", fraction * 100.f);
                 if (!result.currentFile.empty()) ImGui::TextWrapped("%s", ScanDialogLeafName(result.currentFile).c_str());
             } else DrawScanWaitingBar();
@@ -31991,7 +32950,7 @@ static void DrawScanSimilarityDialogs(AppState& state) {
         ImGui::EndPopup();
     }
     if (openResult) ImGui::OpenPopup(resultId);
-    PlaceScanDialogInMainViewport(resultId, width, maxHeight);
+    PlaceDialogInMainViewport(resultId, width, maxHeight);
     if (BeginTransientScrollbarPopupModal(resultId, nullptr, flags)) {
         if (state.manualSimilarityTask) state.manualSimilarityResultVisibleFrame = ImGui::GetFrameCount();
         { ReadingTextScope reading;
@@ -32099,10 +33058,13 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
         std::string detail;
         float fraction = -1.0f;
         if (similar.running) {
-            detail = state.batchFeatureCancelRequested.load() ? L(ScanUi_StoppingAnalysis) : L(ScanUi_Analyzing);
+            const bool stopping = state.batchFeatureCancelRequested.load();
+            detail = stopping ? L(ScanUi_StoppingAnalysis) : L(ScanUi_Analyzing);
             if (similar.total > 0) {
-                detail += "  " + std::to_string(similar.Processed()) + " / " + std::to_string(similar.total);
-                fraction = std::clamp(static_cast<float>(similar.Processed()) / similar.total, 0.0f, 1.0f);
+                const int progress = similar.VisibleProgress();
+                if (similar.IsChecking() && !stopping) detail = FormatSimilarityCheckingProgress(similar);
+                else detail += "  " + std::to_string(progress) + " / " + std::to_string(similar.total);
+                fraction = std::clamp(static_cast<float>(progress) / similar.total, 0.0f, 1.0f);
             }
         } else {
             detail = similarPhase == Phase::Stopped ? L(Task_Stopped) :
@@ -32111,7 +33073,7 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
         rows.push_back({LibraryTaskKind::Similarity, similarPhase, L(ScanUi_SimilarTitle), std::move(detail), fraction});
     }
 
-    // 波形重建 / 封面重建 / 补波形封面：没有独立提示生成器，用状态边沿做 3 秒成功短报。
+    // 波形重建 / 封面重建：没有独立提示生成器，用状态边沿做 3 秒成功短报。
     const auto pushDerivedRow = [&](LibraryTaskKind kind, bool active, int64_t done, int64_t total,
                                     const char* title, bool* wasActive, double* doneAt,
                                     HarkenSearch::LibraryTaskPhase* lastPhase,
@@ -32152,45 +33114,26 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
                    L(Set_RebuildCoverIndex), &state.coverTaskWasActive, &state.coverTaskDoneAt,
                    &state.coverTaskLastPhase, state.coverRebuildCancel && !state.coverRebuildActive);
 
-    int pendingAssets = 0;
-    int inFlightAssets = 0;
-    int queuedCovers = 0;
-    int queuedWaveforms = 0;
-    int queuedMetadata = 0;
+    aura::ui::BackfillNotice backfillNotice;
     try {
-        const auto backfill = state.backfillQueue.snapshot();
-        for (int i = 0; i < aura::kBackfillJobKindCount; ++i) pendingAssets += std::max(0, backfill.byKind[i]);
-        queuedCovers = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::CoverResolveAndThumb)]);
-        queuedWaveforms = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::WaveformL1Overview)]);
-        queuedMetadata = std::max(0, backfill.byKind[static_cast<int>(aura::BackfillJobKind::MetadataRefresh)]);
-        inFlightAssets = std::max(0, backfill.inFlight);
-        pendingAssets += inFlightAssets;
+        backfillNotice = aura::ui::BuildBackfillNotice(state.backfillQueue.snapshot());
     } catch (...) {
-        pendingAssets = 0;
-        inFlightAssets = 0;
+        backfillNotice = {};
     }
-    const bool backfillActive = pendingAssets > 0 && !state.isScanning.load();
-    // 标题按队列里真实存在的活来写，避免只补封面时也写「波形与封面」。
-    const char* backfillTitle = L(Task_BackfillAssets);
-    if (queuedWaveforms <= 0 && queuedCovers > 0 && queuedMetadata <= 0) backfillTitle = L(Task_BackfillCovers);
-    else if (queuedCovers <= 0 && queuedWaveforms > 0 && queuedMetadata <= 0) backfillTitle = L(Task_BackfillWaveforms);
-    else if (queuedCovers <= 0 && queuedWaveforms <= 0 && queuedMetadata > 0) backfillTitle = L(Task_BackfillMetadata);
-    if (backfillActive) {
-        // 只有真的有任务在跑才叫「处理中」；队列里躺着没动就是排队。
-        char detail[96];
-        if (inFlightAssets > 0) {
-            std::snprintf(detail, sizeof(detail), L(Task_BackfillRunningFmt), pendingAssets);
-        } else {
-            std::snprintf(detail, sizeof(detail), L(Task_BackfillQueuedFmt), pendingAssets);
+    // 标题按真实排队/在途的 kind 写，数字写剩余（排队 + 在途）：
+    // 暂停保留后不再用瞬时在途数冒充某一类任务的数量。
+    if (backfillNotice.visible && !state.isScanning.load()) {
+        const char* backfillTitle = L(Task_BackfillAssets);
+        switch (backfillNotice.title) {
+            case aura::ui::BackfillNoticeTitle::Covers: backfillTitle = L(Task_BackfillCovers); break;
+            case aura::ui::BackfillNoticeTitle::Waveforms: backfillTitle = L(Task_BackfillWaveforms); break;
+            case aura::ui::BackfillNoticeTitle::Metadata: backfillTitle = L(Task_BackfillMetadata); break;
+            default: break;
         }
-        state.backfillTaskWasActive = true;
-        state.backfillTaskDoneAt = 0.0;
+        char detail[96];
+        std::snprintf(detail, sizeof(detail), L(Task_BackfillRemainingFmt), backfillNotice.remaining);
         rows.push_back({LibraryTaskKind::Backfill, Phase::Running, backfillTitle,
                         detail, -1.0f});
-    } else {
-        pushDerivedRow(LibraryTaskKind::Backfill, false, 0, 0,
-                       backfillTitle, &state.backfillTaskWasActive, &state.backfillTaskDoneAt,
-                       &state.backfillTaskLastPhase);
     }
 
     // Wwise 传输：后台线程执行，这里只读进度快照。
@@ -32681,6 +33624,16 @@ static std::string RenderUndoMenuLabel(LStr emptyLabel, LStr actionFormat, std::
 }
 
 void RenderUI(AppState& state) {
+#ifdef __APPLE__
+    if (!state.isScanning.load(std::memory_order_acquire)) {
+        const auto cleanupGeneration =
+            state.macMissingRecordsRefreshGeneration.exchange(0, std::memory_order_acq_rel);
+        if (cleanupGeneration != 0 && state.isScanTaskCurrent(cleanupGeneration) &&
+            !state.dbSwitchInProgress && state.database.isOpen()) {
+            RefreshSearchResults(state, true);
+        }
+    }
+#endif
     PumpExternalAiWriteBridge(state);
     // 批量改元数据是后台会话：每帧开头取一次结果，回填必须发生在界面线程。
     state.PumpMetadataBatch();
@@ -33648,8 +34601,10 @@ void RenderUI(AppState& state) {
             char version[32]{};
             snprintf(version, sizeof(version), L(Main_VersionFmt), SOUNDMANAGER_VERSION_STRING);
             const ImVec2 versionSize = ImGui::CalcTextSize(version);
-            draw->AddText(ImVec2(header.x + contentW - 40.0f - versionSize.x,
-                                 header.y + (58.0f - versionSize.y) * 0.5f),
+            const float versionY = aura::ui::TextInk::LabelOrigin(
+                ImRect(ImVec2(header.x, header.y), ImVec2(header.x + contentW, header.y + 58.0f)),
+                version, ImVec2(0.0f, 0.5f)).y;
+            draw->AddText(ImVec2(header.x + contentW - 40.0f - versionSize.x, versionY),
                 ImGui::GetColorU32(ImGuiCol_TextDisabled), version);
             ImGui::Separator();
 
@@ -33659,21 +34614,45 @@ void RenderUI(AppState& state) {
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.5f, 0.5f, 0.5f, 0.18f));
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 10.0f));
                 const float tabW = ImGui::CalcTextSize(title).x;
-                if (ImGui::Button(title, ImVec2(tabW, 40.0f))) s_aboutPage = page;
+                const float tabH = (std::max)(40.0f, ImGui::GetFrameHeight());
+                if (aura::ui::TextInk::Button(title, ImVec2(tabW, tabH))) s_aboutPage = page;
                 if (s_aboutPage == page) {
                     const ImVec2 min = ImGui::GetItemRectMin();
-                    draw->AddLine(ImVec2(min.x, min.y + 39.0f),
-                                  ImVec2(min.x + tabW, min.y + 39.0f),
+                    const ImVec2 max = ImGui::GetItemRectMax();
+                    const float underlineY = max.y - 1.0f;
+                    draw->AddLine(ImVec2(min.x, underlineY),
+                                  ImVec2(max.x, underlineY),
                                   ImGui::GetColorU32(aboutAccent), 3.0f);
                 }
                 ImGui::PopStyleVar();
                 ImGui::PopStyleColor(3);
             };
-            pageTab(L(Help_About), 0);
-            ImGui::SameLine(0.0f, 40.0f);
-            pageTab(L(Main_AboutLegalTab), 1);
+            const char* aboutTab = L(Help_About);
+            const char* legalTab = L(Main_AboutLegalTab);
+            constexpr float tabGap = 40.0f;
+            pageTab(aboutTab, 0);
+            if (ImGui::CalcTextSize(aboutTab).x + tabGap + ImGui::CalcTextSize(legalTab).x <= contentW)
+                ImGui::SameLine(0.0f, tabGap);
+            pageTab(legalTab, 1);
             ImGui::Separator();
             ImGui::Dummy(ImVec2(0.0f, 14.0f));
+
+            const char* footerAction = s_aboutPage == 0 ? L(Main_AboutNextLegal) : L(Main_AboutBack);
+            const auto& style = ImGui::GetStyle();
+            char pageLabel[64]{};
+            std::snprintf(pageLabel, sizeof(pageLabel), L(Main_AboutPageFmt), s_aboutPage + 1);
+            const ImVec2 pageLabelSize = ImGui::CalcTextSize(pageLabel);
+            const float actionWidth = (std::min)(contentW, (std::max)(170.0f,
+                ImGui::CalcTextSize(footerAction).x + 2.0f * style.FramePadding.x));
+            const float actionHeight = (std::max)(40.0f, ImGui::GetFrameHeight());
+            const bool footerInline = pageLabelSize.x + style.ItemSpacing.x + actionWidth <= contentW;
+            const float footerRowsHeight = footerInline
+                ? (std::max)(pageLabelSize.y, actionHeight)
+                : pageLabelSize.y + style.ItemSpacing.y + actionHeight;
+            constexpr float footerGap = 12.0f;
+            const float footerHeight = 1.0f + style.ItemSpacing.y + footerRowsHeight;
+            const float footerY = ImGui::GetWindowSize().y -
+                style.WindowPadding.y - (std::max)(58.0f, footerHeight);
 
             if (s_aboutPage == 0) {
                 ImGui::TextUnformatted(L(Main_AboutHeading));
@@ -33687,21 +34666,28 @@ void RenderUI(AppState& state) {
                 if (cindyLogo.glId != 0 && cindyLogo.h > 0) {
                     ImGui::Image((ImTextureID)(intptr_t)cindyLogo.glId, ImVec2(96.0f, 96.0f));
                     ImGui::SameLine(0.0f, 18.0f);
-                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
-                        (96.0f - ImGui::GetTextLineHeight()) * 0.5f);
+                    const ImVec2 creditScreen = ImGui::GetCursorScreenPos();
+                    const float creditLocal = ImGui::GetCursorPosY();
+                    ImGui::SetCursorPosY(creditLocal + aura::ui::TextInk::LabelOrigin(
+                        ImRect(creditScreen, ImVec2(creditScreen.x + 1.0f, creditScreen.y + 96.0f)),
+                        L(Main_AboutCindyCredit), ImVec2(0.0f, 0.5f)).y - creditScreen.y);
                 }
                 ImGui::TextWrapped(L(Main_AboutCindyCredit));
                 ImGui::Dummy(ImVec2(0.0f, 14.0f));
                 ImGui::Separator();
                 ImGui::Dummy(ImVec2(0.0f, 10.0f));
                 const auto urlLine = [](const char* label, const char* url) {
-                    const float startX = ImGui::GetCursorPosX();
+                    const float availableWidth = ImGui::GetContentRegionAvail().x;
+                    const float labelWidth = ImGui::CalcTextSize(label).x;
+                    const float indent = (std::max)(75.0f, labelWidth + ImGui::GetStyle().ItemSpacing.x);
                     ImGui::TextDisabled("%s", label);
-                    ImGui::SameLine();
-                    ImGui::SetCursorPosX(startX + 75.0f);
+                    if (indent + ImGui::CalcTextSize(url).x <= availableWidth)
+                        ImGui::SameLine(0.0f, indent - labelWidth);
                     const ThemeModuleColors modules = ResolveThemeModuleColors(ThemeColors::current());
                     ImGui::PushStyleColor(ImGuiCol_Text, modules.controls.accent);
+                    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
                     ImGui::TextUnformatted(url);
+                    ImGui::PopTextWrapPos();
                     ImGui::PopStyleColor();
                     if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                     if (ImGui::IsItemClicked()) Platform::OpenUrl(url);
@@ -33760,26 +34746,40 @@ void RenderUI(AppState& state) {
                 ImGui::TextWrapped("%s", communityNote);
             } else {
                 ImGui::TextUnformatted(L(Main_AboutLegalTab));
-                ImGui::TextDisabled("%s", L(Main_AboutLegalPrompt));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                ImGui::TextWrapped("%s", L(Main_AboutLegalPrompt));
+                ImGui::PopStyleColor();
                 ImGui::Dummy(ImVec2(0.0f, 8.0f));
                 const char* docLabels[] = {L(Main_AboutEula), L(Main_AboutPrivacy),
                                            L(Main_AboutOpenSource), L(Main_AboutApache)};
-                const float buttonW = (contentW - 24.0f) / 4.0f;
-                for (int i = 0; i < 4; ++i) {
-                    if (i > 0) ImGui::SameLine(0.0f, 8.0f);
+                constexpr float buttonGap = 8.0f;
+                float labelWidth = 0.0f;
+                for (const char* label : docLabels)
+                    labelWidth = (std::max)(labelWidth, ImGui::CalcTextSize(label).x);
+                const float minButtonWidth = labelWidth + 2.0f * ImGui::GetStyle().FramePadding.x;
+                int columnCount = 4;
+                while (columnCount > 1 &&
+                       minButtonWidth * columnCount + buttonGap * (columnCount - 1) > contentW)
+                    columnCount /= 2;
+                const float buttonW = (contentW - buttonGap * (columnCount - 1)) / columnCount;
+                const float buttonH = (std::max)(42.0f, ImGui::GetFrameHeight());
+                for (int index = 0; index < 4; ++index) {
+                    if (index % columnCount != 0) ImGui::SameLine(0.0f, buttonGap);
                     ImGui::PushStyleColor(ImGuiCol_Border, aboutAccent);
                     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,
-                        s_aboutLegalDocument == i ? 1.0f : 0.0f);
-                    if (ImGui::Button(docLabels[i], ImVec2(buttonW, 42.0f))) {
-                        s_aboutLegalDocument = i;
+                        s_aboutLegalDocument == index ? 1.0f : 0.0f);
+                    if (aura::ui::TextInk::Button(docLabels[index], ImVec2(buttonW, buttonH))) {
+                        s_aboutLegalDocument = index;
                         s_aboutResetLegalScroll = true;
                     }
                     ImGui::PopStyleVar();
                     ImGui::PopStyleColor();
                 }
                 ImGui::Dummy(ImVec2(0.0f, 8.0f));
-                const float legalH = (std::max)(140.0f,
-                    ImGui::GetWindowSize().y - ImGui::GetCursorPosY() - 120.0f);
+                const float legalY = ImGui::GetCursorPosY();
+                const float preferredLegalH = ImGui::GetWindowSize().y - legalY - 120.0f;
+                const float legalH = (std::max)(140.0f, (std::min)(preferredLegalH,
+                    footerY - legalY - footerGap - style.ItemSpacing.y));
                 if (BeginTransientScrollbarChild("##AboutLegalText", ImVec2(0.0f, legalH), true)) {
                     ImGui::SetWindowFontScale(1.55f);
                     if (s_aboutResetLegalScroll) {
@@ -33796,15 +34796,12 @@ void RenderUI(AppState& state) {
                 }
                 ImGui::EndChild();
             }
-            const float footerY = ImGui::GetWindowSize().y -
-                ImGui::GetStyle().WindowPadding.y - 58.0f;
-            ImGui::SetCursorPosY((std::max)(ImGui::GetCursorPosY() + 12.0f, footerY));
+            ImGui::SetCursorPosY((std::max)(ImGui::GetCursorPosY() + footerGap, footerY));
             ImGui::Separator();
-            ImGui::TextDisabled(L(Main_AboutPageFmt), s_aboutPage + 1);
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x + contentW - 170.0f);
-            if (aura::ui::ActionButton(s_aboutPage == 0 ? L(Main_AboutNextLegal) : L(Main_AboutBack),
-                              ImVec2(170.0f, 40.0f))) {
+            ImGui::TextDisabled("%s", pageLabel);
+            if (footerInline) ImGui::SameLine();
+            ImGui::SetCursorPosX(style.WindowPadding.x + contentW - actionWidth);
+            if (aura::ui::ActionButton(footerAction, ImVec2(actionWidth, actionHeight))) {
                 s_aboutPage = s_aboutPage == 0 ? 1 : 0;
                 s_aboutResetLegalScroll = true;
             }
@@ -34321,7 +35318,7 @@ void RenderUI(AppState& state) {
                                                 if (selected) {
                                                     ImGui::PushStyleColor(ImGuiCol_Text, aiInfoColor);
                                                 }
-                                                if (ImGui::SmallButton(L(Main_PlayBtn))) {
+                                                if (aura::ui::TextInk::SmallButton(L(Main_PlayBtn))) {
                                                     if (aiFileInfo.durationSeconds > 0.0f) {
                                                         const float pos = std::clamp(
                                                             (float)((double)seg.startMs / 1000.0 / (double)aiFileInfo.durationSeconds),
@@ -34557,7 +35554,7 @@ void RenderUI(AppState& state) {
     const float scanDialogMaxHeight = std::max(240.f, ImGui::GetMainViewport()->WorkSize.y - 32.f);
     const ImGuiWindowFlags scanDialogFlags = ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings;
-    PlaceScanDialogInMainViewport(L(Dlg_ScanFolder), scanDialogWidth, scanDialogMaxHeight);
+    PlaceDialogInMainViewport(L(Dlg_ScanFolder), scanDialogWidth, scanDialogMaxHeight);
     bool openScanResult = false;
     bool scanOriginalVisible = false;
     if (BeginTransientScrollbarPopupModal(L(Dlg_ScanFolder), nullptr, scanDialogFlags)) {
@@ -34635,7 +35632,7 @@ void RenderUI(AppState& state) {
                 else ImGui::OpenPopup((std::string(L(Scan_StopScan)) + "##ScanStopChoice").c_str());
                 state.scanUiRequestStopChoice = false;
             }
-            PlaceScanDialogInMainViewport((std::string(L(Scan_StopScan)) + "##ScanStopChoice").c_str(), scanDialogWidth, scanDialogMaxHeight);
+            PlaceDialogInMainViewport((std::string(L(Scan_StopScan)) + "##ScanStopChoice").c_str(), scanDialogWidth, scanDialogMaxHeight);
             if (BeginTransientScrollbarPopupModal(
                     (std::string(L(Scan_StopScan)) + "##ScanStopChoice").c_str(), nullptr, scanDialogFlags)) {
                 const bool close = DrawScanDialogHeader(L(Scan_StopScan), true);
@@ -34654,8 +35651,9 @@ void RenderUI(AppState& state) {
                 const char* cancelReminder = keepCommittedOnCancel
                     ? L(ScanUi_CancelKeepCommittedReminder)
                     : L(ScanUi_RevokeReminder);
-                ScanDialogNextAction(cancelActionLabel);
-                if (aura::ui::ActionButton(cancelActionLabel, ImVec2(0, 32.f), aura::ui::ButtonVariant::Danger)) {
+                const ImVec2 cancelActionSize = aura::ui::FittedActionButtonSize(cancelActionLabel, ImVec2(0.0f, 32.0f));
+                ScanDialogNextAction(cancelActionSize.x);
+                if (aura::ui::ActionButton(cancelActionLabel, cancelActionSize, aura::ui::ButtonVariant::Danger)) {
                     DIAG_ACTION("Scan", keepCommittedOnCancel
                         ? "ScanCancelKeepCommittedRequested"
                         : "ScanCancelRollbackRequested");
@@ -34682,8 +35680,6 @@ void RenderUI(AppState& state) {
                 " · " + (state.scanRecursive ? L(Main_IncludeSubfolders) : L(ScanUi_CurrentFolderOnly)) +
                 (state.scanWorkerThreads > 0 ? std::string(" · ") + L(ScanUi_CustomThreads) : "");
             ImGui::TextWrapped("%s", modeSummary.c_str());
-            const bool pendingHasNetwork = std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
-                [](const std::string& path) { return Platform::FileSystem::IsNetworkPath(path); });
             if (state.scanRemoveMissing) ImGui::TextWrapped("%s", L(ScanUi_RemoveReminder));
             if (state.scanBuildSimilarityIndexAfterScan) ImGui::TextDisabled("%s", L(ScanUi_SimilarEnabled));
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
@@ -34712,7 +35708,8 @@ void RenderUI(AppState& state) {
                 // share is touched and an unreachable or denied root cleans nothing.
                 ImGui::Checkbox(L(ScanUi_RemoveInvalid), &state.scanRemoveMissing);
                 ThemeInspector::RegisterLastItem("scan.option.removeMissing");
-                if (pendingHasNetwork) {
+                if (std::any_of(state.pendingScanFolders.begin(), state.pendingScanFolders.end(),
+                                Platform::FileSystem::IsNetworkScanPath)) {
                     if (HoveredForHelp()) HarkenSearch::SetTooltip("%s", L(Scan_NetworkLibraryReadonlyHint));
                     ImGui::TextWrapped("%s", L(ScanUi_ReadonlyCleanMissingHint));
                 }
@@ -34782,8 +35779,11 @@ void RenderUI(AppState& state) {
                 state.scanThread = std::thread([&state, foldersToScan, recursive, updateExisting, removeMissing, workerThreads, precomputeWaveforms, buildSimilarityIndexAfterScan, waveformFolderScope, scanGeneration, scanCancelToken, scanDbPath, backfillDbPathSnapshot, backfillDbGenerationSnapshot]() {
                   try {
                     Database scanDb;
-                    const bool scanDbOpen = !scanDbPath.empty() && scanDb.open(scanDbPath);
-                    if (!scanDbOpen) {
+                    const auto isOpenCancelled = [&] {
+                        return state.isScanTaskCancelled(scanGeneration, scanCancelToken);
+                    };
+                    const bool scanDbOpen = scanDb.openForScan(scanDbPath, state.database, isOpenCancelled);
+                    if (!scanDbOpen && !isOpenCancelled()) {
                         std::string err = scanDb.getLastError();
                         if (err.empty()) err = "open scan database failed";
                         DIAG_SYSTEM("Scan", aura::FormatScanDatabaseOpenFailure(scanDbPath, err, foldersToScan).c_str());
@@ -34793,7 +35793,7 @@ void RenderUI(AppState& state) {
                             state.scanErrorCount = 1;
                             state.scanFatalFailure.store(true, std::memory_order_release);
                         }
-                    } else {
+                    } else if (scanDbOpen) {
                     int64_t resumeExistingCount = 0;
                     for (const auto& folder : foldersToScan) {
                         resumeExistingCount +=
@@ -35624,11 +36624,16 @@ void RenderUI(AppState& state) {
             }
             if (!quickAutoStarted) {
                 const bool selected = !state.pendingScanFolders.empty();
-                const float primaryWidth = selected ? 160.f : 220.f;
-                const bool stackFooter = ImGui::GetContentRegionAvail().x < primaryWidth + 112.f;
+                const char* primaryLabel = selected ? L(Scan_StartScan) : L(Scan_SelectAndScan);
+                ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(Cancel), ImVec2(100.0f, 32.0f));
+                ImVec2 primarySize = aura::ui::FittedActionButtonSize(primaryLabel, ImVec2(selected ? 160.0f : 220.0f, 32.0f));
+                const float actionSpacing = ImGui::GetStyle().ItemSpacing.x;
+                const float footerWidth = cancelSize.x + actionSpacing + primarySize.x;
+                const bool stackFooter = ImGui::GetContentRegionAvail().x < footerWidth;
                 if (!stackFooter) ImGui::SetCursorPosX(std::max(ImGui::GetStyle().WindowPadding.x,
-                    ImGui::GetWindowContentRegionMax().x - primaryWidth - 112.f));
-                if (aura::ui::ActionButton(L(Cancel), ImVec2(stackFooter ? -1.f : 100.f, 32.f), aura::ui::ButtonVariant::Quiet)) {
+                    ImGui::GetWindowContentRegionMax().x - footerWidth));
+                else cancelSize.x = primarySize.x = -1.0f;
+                if (aura::ui::ActionButton(L(Cancel), cancelSize, aura::ui::ButtonVariant::Quiet)) {
                     state.pendingScanFolders.clear();
                     state.pendingScanIsDirectDriveRootDrop = false;
                     state.scanDialogAutoStart = false;
@@ -35638,9 +36643,8 @@ void RenderUI(AppState& state) {
 #if ARIS_PREVIEW_ISOLATION
                 ThemeInspector::RegisterLastItem("info.qaScanCancel", L(Cancel), "src/main.cpp");
 #endif
-                if (!stackFooter) ImGui::SameLine(0.f, 12.f);
-                if (aura::ui::ActionButton(selected ? L(Scan_StartScan) : L(Scan_SelectAndScan),
-                        ImVec2(stackFooter ? -1.f : primaryWidth, 32.f), aura::ui::ButtonVariant::PrimarySearch)) {
+                if (!stackFooter) ImGui::SameLine(0.0f, actionSpacing);
+                if (aura::ui::ActionButton(primaryLabel, primarySize, aura::ui::ButtonVariant::PrimarySearch)) {
                     state.scanDialogAutoStart = false;
                     if (selected) {
                         startScanForFolders(state.pendingScanFolders, false);
@@ -35657,7 +36661,7 @@ void RenderUI(AppState& state) {
         ImGui::EndPopup();
     }
     if (openScanResult) ImGui::OpenPopup(scanResultPopup);
-    PlaceScanDialogInMainViewport(scanResultPopup, scanDialogWidth, scanDialogMaxHeight);
+    PlaceDialogInMainViewport(scanResultPopup, scanDialogWidth, scanDialogMaxHeight);
     if (BeginTransientScrollbarPopupModal(scanResultPopup, nullptr, scanDialogFlags)) {
         scanOriginalVisible = true;
         { ReadingTextScope readingResult;
@@ -35732,16 +36736,28 @@ void RenderUI(AppState& state) {
                 }
             }
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+            // Export feedback belongs to one look at one failure list. Shared by the
+            // button that opens the popup and the popup itself, so it lives here.
+            static bool s_scanDiagnosticsExportOk = false;
+            static std::string s_scanDiagnosticsExportDetail;
             if (showFailures) {
-                if (aura::ui::ActionButton(L(ScanUi_ViewFailures), ImVec2(0, 32.f), aura::ui::ButtonVariant::Quiet)) ImGui::OpenPopup("##ScanFailureDetails");
+                const ImVec2 failuresSize = aura::ui::FittedActionButtonSize(L(ScanUi_ViewFailures), ImVec2(0.0f, 32.0f));
+                if (aura::ui::ActionButton(L(ScanUi_ViewFailures), failuresSize, aura::ui::ButtonVariant::Quiet)) {
+                    // Opening the list starts a fresh look: never inherit the previous
+                    // scan's "exported to ..." line and never keep it after Escape.
+                    s_scanDiagnosticsExportDetail.clear();
+                    ImGui::OpenPopup("##ScanFailureDetails");
+                }
                 ThemeInspector::RegisterLastItem("scan.result.failures");
             }
             const bool showRescan = !scanIsCleanup && (scanView.phase == Phase::Paused || scanView.phase == Phase::Empty ||
                 (networkUnreachable && scanWorkflowSnapshot.discovered == 0));
             if (showRescan) {
                 const bool resume = scanView.phase == Phase::Paused;
-                if (showFailures) ScanDialogNextAction(resume ? L(ScanUi_Rescan) : L(ScanUi_ChooseAgain));
-                if (aura::ui::ActionButton(resume ? L(ScanUi_Rescan) : L(ScanUi_ChooseAgain), ImVec2(0, 32.f), aura::ui::ButtonVariant::Quiet)) {
+                const char* rescanLabel = resume ? L(ScanUi_Rescan) : L(ScanUi_ChooseAgain);
+                const ImVec2 rescanSize = aura::ui::FittedActionButtonSize(rescanLabel, ImVec2(0.0f, 32.0f));
+                if (showFailures) ScanDialogNextAction(rescanSize.x);
+                if (aura::ui::ActionButton(rescanLabel, rescanSize, aura::ui::ButtonVariant::Quiet)) {
                     const auto folders = resume ? state.lastScannedFolders : std::vector<std::string>{};
                     ResetScanDialogResult(state);
                     state.pendingScanFolders = folders;
@@ -35749,10 +36765,12 @@ void RenderUI(AppState& state) {
                     state.showScanDialog = true;
                     ImGui::CloseCurrentPopup();
                 }
+                if (resume) HarkenSearch::SetTooltip("%s", L(ScanUi_RescanSkipImportedHint));
                 ThemeInspector::RegisterLastItem("scan.result.rescan");
             }
-            if (showFailures || showRescan) ScanDialogNextAction(L(Done), 100.f);
-            if (aura::ui::ActionButton(L(Done), ImVec2(100.f, 32.f), aura::ui::ButtonVariant::PrimarySearch)) {
+            const ImVec2 doneSize = aura::ui::FittedActionButtonSize(L(Done), ImVec2(100.0f, 32.0f));
+            if (showFailures || showRescan) ScanDialogNextAction(doneSize.x);
+            if (aura::ui::ActionButton(L(Done), doneSize, aura::ui::ButtonVariant::PrimarySearch)) {
                 ResetScanDialogResult(state);
                 ImGui::CloseCurrentPopup();
             }
@@ -35760,22 +36778,39 @@ void RenderUI(AppState& state) {
 #if ARIS_PREVIEW_ISOLATION
             ThemeInspector::RegisterLastItem("info.qaScanDone", L(Done), "src/main.cpp");
 #endif
-            PlaceScanDialogInMainViewport("##ScanFailureDetails", scanDialogWidth, scanDialogMaxHeight);
+            PlaceDialogInMainViewport("##ScanFailureDetails", scanDialogWidth, scanDialogMaxHeight);
             if (BeginTransientScrollbarPopupModal("##ScanFailureDetails", nullptr, scanDialogFlags)) {
+                HarkenSearch::BeginScanDialogQaTexts(ImGui::GetFrameCount());
                 char caption[128]; std::snprintf(caption, sizeof(caption), L(ScanUi_FailuresTitleFmt), scanView.failed);
                 if (DrawScanDialogHeader(caption, true) || (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape))) ImGui::CloseCurrentPopup();
                 const char* reasons[] = {L(ScanUi_FailedPath), L(ScanUi_FailedRead), L(ScanUi_FailedEmpty), L(ScanUi_FailedSave), L(ScanUi_FailedOther)};
+                // Same captions as std::string, for the diagnostics bundle which owns its text.
+                const std::vector<std::string> categoryLabelList(reasons, reasons + 5);
                 const float detailsHeight = std::min(300.f, scanDialogMaxHeight - 160.f);
                 BeginTransientScrollbarChild("ScanErrorDetails", ImVec2(0, detailsHeight), false);
+                if (scanErrorSnapshot.empty()) {
+                    ImGui::TextWrapped("%s", L(ScanUi_FailureDetailsUnavailable));
+                    HarkenSearch::ObserveScanDialogQaText("scan.failures.unavailable", L(ScanUi_FailureDetailsUnavailable));
+                }
                 for (size_t i = 0; i < scanErrorSnapshot.size(); ++i) {
                     ImGui::PushID(int(i));
                     const auto& error = scanErrorSnapshot[i];
                     const auto category = HarkenSearch::ClassifyScanFailure(error);
                     const int represented = i < scanErrorCounts.size() ? std::max(0, scanErrorCounts[i]) : 1;
-                    const auto row = HarkenSearch::ScanFailureRowLabel(error, reasons[static_cast<size_t>(category)], represented);
+                    // A single unreadable entry says what it is ("Unreadable"), not the
+                    // folder-level "not found or no access" caption it would inherit
+                    // from the path category.
+                    const char* rowCaption = HarkenSearch::IsScanFailureEntryRead(error)
+                                                 ? L(ScanUi_FailedEntry)
+                                                 : reasons[static_cast<size_t>(category)];
+                    const auto row = HarkenSearch::ScanFailureRowLabel(error, rowCaption, represented);
                     const bool rowExpanded = ImGui::TreeNodeEx("##error", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", row.c_str());
                     if (i == 0) ThemeInspector::RegisterLastItem("scan.failures.error.0");
                     if (rowExpanded) {
+                        const auto observeRow = [i](const char* name, const std::string& text) {
+                            if (i == 0)
+                                HarkenSearch::ObserveScanDialogQaText(std::string("scan.failures.") + name + ".0", text);
+                        };
                         if (represented > 1)
                             ImGui::TextWrapped(L(ScanUi_GroupedFailureCountFmt), represented);
                         const auto networkKey = error.find("Scan_NetworkLibraryUnreachable");
@@ -35787,11 +36822,24 @@ void RenderUI(AppState& state) {
                             const auto detail = HarkenSearch::DescribeScanFailure(error);
                             if (HarkenSearch::ScanFailureHasExplanation(detail)) {
                                 ImGui::TextWrapped("%s", detail.reason.c_str());
-                                if (!detail.advice.empty()) ImGui::TextWrapped("%s", detail.advice.c_str());
-                                if (!detail.path.empty())
-                                    ImGui::TextWrapped("%s%s", L(Main_PathLabelSpace), detail.path.c_str());
+                                observeRow("reason", detail.reason);
+                                if (!detail.advice.empty()) {
+                                    ImGui::TextWrapped("%s", detail.advice.c_str());
+                                    observeRow("advice", detail.advice);
+                                }
+                                if (!detail.condition.empty()) {
+                                    const auto condition = HarkenSearch::ScanFailureConditionLine(detail);
+                                    ImGui::TextWrapped("%s", condition.c_str());
+                                    observeRow("condition", condition);
+                                }
+                                if (!detail.path.empty()) {
+                                    const std::string path = std::string(L(Main_PathLabelSpace)) + detail.path;
+                                    ImGui::TextWrapped("%s", path.c_str());
+                                    observeRow("path", path);
+                                }
                             } else {
                                 ImGui::TextWrapped("%s", detail.raw.c_str());
+                                observeRow("raw", detail.raw);
                             }
                         }
                         ImGui::TreePop();
@@ -35799,10 +36847,60 @@ void RenderUI(AppState& state) {
                     ImGui::PopID();
                 }
                 const int omittedDetails = HarkenSearch::ScanFailureDetailsOmitted(scanErrorSnapshot, scanView.failed, scanErrorCounts);
-                if (omittedDetails > 0) ImGui::TextWrapped(L(Main_MoreErrorsOmittedFmt), omittedDetails);
+                if (omittedDetails > 0 && !scanErrorSnapshot.empty()) ImGui::TextWrapped(L(Main_MoreErrorsOmittedFmt), omittedDetails);
                 ImGui::EndChild();
                 ImGui::Separator();
-                if (aura::ui::ActionButton(L(ScanUi_ReturnResult), ImVec2(-1, 32.f), aura::ui::ButtonVariant::Quiet)) ImGui::CloseCurrentPopup();
+                // One JSON a person can hand straight to an AI: the recorded rows are
+                // grouped and capped, so the bundle also carries the machine facts
+                // (version, OS, ANSI code page) that decide whether a path can be opened.
+                {
+                    const ImVec2 diagLabelSize = aura::ui::FittedActionButtonSize(L(ScanUi_ExportDiagnostics), ImVec2(0.0f, 32.0f));
+                    if (aura::ui::ActionButton(L(ScanUi_ExportDiagnostics), ImVec2(diagLabelSize.x, 32.f), aura::ui::ButtonVariant::Quiet)) {
+                        const auto stamp = FeedbackUtcNow();
+                        std::string suggested = "scan-failures-";
+                        for (const char unit : stamp) {
+                            if (unit == 'T') suggested += '-';
+                            else if (unit == ':' || unit == 'Z') continue;
+                            else suggested += unit;
+                        }
+                        suggested += ".json";
+                        const std::string target = Platform::ScanFailureDialogs::SaveScanFailureDiagnosticsFileDialogUtf8(g_hwnd, suggested);
+                        if (!target.empty()) {
+                            std::vector<std::string> folders;
+                            if (!state.lastScannedFolders.empty()) folders = state.lastScannedFolders;
+                            else if (!state.lastScannedPath.empty()) folders.push_back(state.lastScannedPath);
+                            const auto context = HarkenSearch::MakeScanFailureDiagnosticsContext(
+                                folders, scanWorkflowSnapshot.discovered, scanView.succeeded,
+                                scanView.skipped, scanView.failed, scanErrorSnapshot, scanErrorCounts,
+                                FeedbackUtcNow());
+                            std::string error;
+                            s_scanDiagnosticsExportOk = HarkenSearch::WriteScanFailureDiagnosticsFile(
+                                target, context, categoryLabelList, &error);
+                            if (!s_scanDiagnosticsExportOk) {
+                                s_scanDiagnosticsExportDetail = error.empty() ? L(Set_ScanFailureExportFailed) : error;
+                            } else {
+                                char line[1024];
+                                std::snprintf(line, sizeof(line), L(Set_ScanFailureExportedFmt), target.c_str());
+                                s_scanDiagnosticsExportDetail = line;
+                            }
+                        }
+                    }
+                    ThemeInspector::RegisterLastItem("scan.failures.exportDiagnostics");
+                    if (ImGui::IsItemHovered()) HarkenSearch::SetTooltip("%s", L(ScanUi_ExportDiagnosticsHint));
+                }
+                if (!s_scanDiagnosticsExportDetail.empty()) {
+                    const ImVec4 ink = s_scanDiagnosticsExportOk ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
+                                                                : ImVec4(0.90f, 0.45f, 0.35f, 1.0f);
+                    ImGui::PushStyleColor(ImGuiCol_Text, ink);
+                    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+                    ImGui::TextWrapped("%s", s_scanDiagnosticsExportDetail.c_str());
+                    ImGui::PopTextWrapPos();
+                    ImGui::PopStyleColor();
+                }
+                if (aura::ui::ActionButton(L(ScanUi_ReturnResult), ImVec2(-1, 32.f), aura::ui::ButtonVariant::Quiet)) {
+                    s_scanDiagnosticsExportDetail.clear();
+                    ImGui::CloseCurrentPopup();
+                }
                 ThemeInspector::RegisterLastItem("scan.failures.back");
                 ImGui::EndPopup();
             }
@@ -35814,7 +36912,7 @@ void RenderUI(AppState& state) {
         ImGui::OpenPopup("##ScanDropBusy");
         state.showScanBusyNotice = false;
     }
-    PlaceScanDialogInMainViewport("##ScanDropBusy", scanDialogWidth, scanDialogMaxHeight);
+    PlaceDialogInMainViewport("##ScanDropBusy", scanDialogWidth, scanDialogMaxHeight);
     if (BeginTransientScrollbarPopupModal("##ScanDropBusy", nullptr, scanDialogFlags)) {
         { ReadingTextScope readingBusy;
         if (DrawScanDialogHeader(L(ScanUi_BusyTitle), true) ||
@@ -35859,11 +36957,21 @@ void RenderUI(AppState& state) {
         ImGui::OpenPopup(L(Dlg_NewPlaylist));
         state.showPlaylistDialog = false;
     }
+    if (ImGui::IsPopupOpen(L(Dlg_NewPlaylist))) {
+        ReadingTextScope reading;
+        const auto& style = ImGui::GetStyle();
+        const float workWidth = ImGui::GetMainViewport()->WorkSize.x - 2.0f * style.DisplaySafeAreaPadding.x;
+        const float actionsWidth = aura::ui::FittedActionButtonSize(L(Main_CreateBtn), ImVec2(100, 0)).x +
+            aura::ui::metrics::kGap12 + aura::ui::FittedActionButtonSize(L(Cancel), ImVec2(100, 0)).x;
+        const float dialogWidth = std::clamp(std::max(250.0f, actionsWidth) + 2.0f * aura::ui::metrics::kGap24,
+            style.WindowMinSize.x, std::max(style.WindowMinSize.x, workWidth));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(dialogWidth, 0), ImVec2(FLT_MAX, FLT_MAX));
+    }
     if (aura::ui::BeginAlertDialog(L(Dlg_NewPlaylist), L(Dlg_NewPlaylist))) {
         { ReadingTextScope _readingPopup;  // dialog body is a reading surface
         EscClosePopup();
-        ImGui::Text("%s", L(PL_PlaylistName));
-        ImGui::SetNextItemWidth(250);
+        ImGui::TextWrapped("%s", L(PL_PlaylistName));
+        ImGui::SetNextItemWidth(std::min(250.0f, ImGui::GetContentRegionAvail().x));
 
         // 增加 Enter 键回车提交支持
         bool enterPressed = ImGui::InputText("##PlaylistName", state.playlistNameBuffer, sizeof(state.playlistNameBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -35885,10 +36993,16 @@ void RenderUI(AppState& state) {
             if (isDuplicateName) canCreate = false;
         }
         if (isDuplicateName) {
+            ImGui::PushTextWrapPos(0.0f);
             ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), L(Main_DupNameWarn));
+            ImGui::PopTextWrapPos();
         }
+        const ImVec2 createSize = aura::ui::FittedActionButtonSize(L(Main_CreateBtn), ImVec2(100, 0));
+        const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(Cancel), ImVec2(100, 0));
+        const bool actionsFit = createSize.x + ImGui::GetStyle().ItemSpacing.x + cancelSize.x <=
+            ImGui::GetContentRegionAvail().x;
         ImGui::BeginDisabled(!canCreate);
-        if (aura::ui::ActionButton(L(Main_CreateBtn), ImVec2(100, 0), aura::ui::ButtonVariant::PrimarySearch) || (canCreate && enterPressed)) {
+        if (aura::ui::ActionButton(L(Main_CreateBtn), createSize, aura::ui::ButtonVariant::PrimarySearch) || (canCreate && enterPressed)) {
             int64_t newId = state.database.createPlaylist(state.playlistNameBuffer);
             if (newId > 0) {
                 state.playlists = state.database.getAllPlaylists();
@@ -35909,8 +37023,8 @@ void RenderUI(AppState& state) {
         }
         ImGui::EndDisabled();
 
-        ImGui::SameLine();
-        if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 0), aura::ui::ButtonVariant::Quiet)) {
+        if (actionsFit) ImGui::SameLine();
+        if (aura::ui::ActionButton(L(Cancel), cancelSize, aura::ui::ButtonVariant::Quiet)) {
             ImGui::CloseCurrentPopup();
         }
         }
@@ -36321,30 +37435,7 @@ void RenderUI(AppState& state) {
             ImGui::OpenPopup(L(Misc_CleanGlobalMissingConfirmTitle));
             state.showCleanMissingConfirmDialog = false;
         }
-        if (aura::ui::BeginAlertDialog(L(Misc_CleanGlobalMissingConfirmTitle), L(Misc_CleanGlobalMissingConfirmTitle))) {
-            { ReadingTextScope _readingPopup;  // dialog body is a reading surface
-            const int candidateCount = state.cleanMissingCandidateCount.load(std::memory_order_relaxed);
-            if (candidateCount >= 0) {
-                ImGui::TextWrapped(L(Misc_CleanGlobalMissingConfirmFmt), candidateCount);
-            } else {
-                ImGui::TextUnformatted(L(Misc_CleanGlobalMissingCounting));
-            }
-            ImGui::Spacing();
-            ImGui::BeginDisabled(candidateCount < 0);
-            if (aura::ui::ActionButton(L(Main_ConfirmBtn), ImVec2(120, 35), aura::ui::ButtonVariant::Danger)) {
-                ImGui::CloseCurrentPopup();
-                StopCleanMissingCountProbe(state);
-                StartGlobalMissingRecordsCleanup(state);
-            }
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
-                ImGui::CloseCurrentPopup();
-                StopCleanMissingCountProbe(state);
-            }
-            }
-            aura::ui::EndAlertDialog();
-        }
+        RenderCleanMissingConfirmDialog(state);
 
         ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 38.0f);
         }
@@ -36388,21 +37479,33 @@ void RenderUI(AppState& state) {
     setupPalette.panelBg.w = 1.0f;
     std::array<ImVec4, 4> setupSurfaces;
     setupSurfaces.fill(setupPalette.panelBg);
-    ImGuiWindowFlags newDbFlags = ImGuiWindowFlags_AlwaysAutoResize;
+    ImGuiWindowFlags newDbFlags = ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    const auto* newDbViewport = ImGui::GetMainViewport();
+    float newDbWidth = requireDatabaseSetup ? aura::ui::dpi::Px(560.0f) : aura::ui::dpi::Px(420.0f);
+    if (ImGui::IsPopupOpen(L(Dlg_NewDB))) {
+        ReadingTextScope readingNewDb;
+        const auto& style = ImGui::GetStyle();
+        const float actionWidth = std::max({
+            aura::ui::FittedActionButtonSize(L(Main_ChooseStorageLocation)).x + style.ScrollbarSize,
+            aura::ui::FittedActionButtonSize(L(Create)).x,
+            aura::ui::FittedActionButtonSize(L(NewDB_OverwriteCreate)).x,
+            requireDatabaseSetup ? aura::ui::FittedActionButtonSize(L(File_OpenDB)).x : 0.0f,
+            aura::ui::FittedActionButtonSize(requireDatabaseSetup ? L(File_Exit) : L(Cancel)).x});
+        newDbWidth = std::max(newDbWidth, actionWidth + style.WindowPadding.x * 2.0f);
+    }
+    const float horizontalInset = requireDatabaseSetup ? aura::ui::dpi::Px(32.0f) : 32.0f;
+    newDbWidth = std::max(1.0f, std::min(newDbWidth, newDbViewport->WorkSize.x - horizontalInset));
+    float newDbMaxHeight = std::max(1.0f, newDbViewport->WorkSize.y - 32.0f);
     if (requireDatabaseSetup) {
-        const auto* viewport = ImGui::GetMainViewport();
-        // The dialog is a logical layout, so its own box has to follow the same
-        // interface factor as the fonts inside it. Otherwise every text line
-        // wraps into a ~560 px ribbon on a 4K screen at 200%.
         const float topInset =
-            (std::min)(aura::ui::dpi::Px(106.0f), viewport->WorkSize.y * 0.10f);
-        const float width = (std::min)(aura::ui::dpi::Px(560.0f),
-            viewport->WorkSize.x - aura::ui::dpi::Px(32.0f));
-        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
-            viewport->WorkPos.y + topInset), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(width, 0), ImGuiCond_Always);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0),
-            ImVec2(width, viewport->WorkSize.y - topInset - aura::ui::dpi::Px(16.0f)));
+            (std::min)(aura::ui::dpi::Px(106.0f), newDbViewport->WorkSize.y * 0.10f);
+        newDbMaxHeight = std::max(1.0f, newDbViewport->WorkSize.y - topInset - aura::ui::dpi::Px(16.0f));
+        ImGui::SetNextWindowViewport(newDbViewport->ID);
+        ImGui::SetNextWindowPos(ImVec2(newDbViewport->WorkPos.x + newDbViewport->WorkSize.x * 0.5f,
+            newDbViewport->WorkPos.y + topInset), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(newDbWidth, 0),
+            ImVec2(newDbWidth, newDbMaxHeight));
         ImGui::PushStyleColor(ImGuiCol_PopupBg, setupPalette.panelBg);
         ImGui::PushStyleColor(ImGuiCol_Border, setupPalette.panelBorder);
         ImGui::PushStyleColor(ImGuiCol_Separator, setupPalette.separatorColor);
@@ -36410,7 +37513,7 @@ void RenderUI(AppState& state) {
         ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0, 0, 0, 0.64f));
         newDbFlags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
     } else {
-        ImGui::SetNextWindowSize(ImVec2(aura::ui::dpi::Px(420.0f), 0), ImGuiCond_Always);
+        PlaceDialogInMainViewport(L(Dlg_NewDB), newDbWidth, newDbMaxHeight);
     }
     if (BeginTransientScrollbarPopupModal(L(Dlg_NewDB), nullptr, newDbFlags)) {
         { ReadingTextScope _readingPopup;  // dialog body is a reading surface
@@ -36440,6 +37543,44 @@ void RenderUI(AppState& state) {
         }
         if (!newDbPending && !requireDatabaseSetup) EscClosePopup();
         ImGui::BeginDisabled(newDbPending);
+
+        const ImGuiStyle& setupButtonStyle = ImGui::GetStyle();
+        const float contentWidth = ImGui::GetContentRegionAvail().x;
+        const float gap = setupButtonStyle.ItemSpacing.y;
+        const float buttonSpacing = setupButtonStyle.ItemSpacing.x;
+        const float uiScale = aura::ui::dpi::UiScale();
+        const float frameHeight = ImGui::GetFrameHeight();
+        const float setupButtonHeight = aura::ui::setup::ButtonHeight(uiScale, frameHeight);
+        const ImVec2 ordinaryMinimum(aura::ui::dpi::Px(aura::ui::setup::kCancelWidth), setupButtonHeight);
+        const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(Cancel), ordinaryMinimum);
+        const char* openDbLabel = L(File_OpenDB);
+        const char* exitLabel = L(File_Exit);
+        const auto resolveSetupRow = [&](ImVec2 createText) {
+            return aura::ui::setup::ResolveRow(contentWidth, buttonSpacing, createText,
+                ImGui::CalcTextSize(openDbLabel, nullptr, true),
+                ImGui::CalcTextSize(exitLabel, nullptr, true), setupButtonStyle.FramePadding.x, uiScale, frameHeight);
+        };
+        const auto ordinaryActionsFit = [&](float createWidth) {
+            return createWidth + buttonSpacing + cancelSize.x <= contentWidth;
+        };
+        const ImVec2 regularCreateText = ImGui::CalcTextSize(L(Create), nullptr, true);
+        const ImVec2 overwriteCreateText = ImGui::CalcTextSize(L(NewDB_OverwriteCreate), nullptr, true);
+        const ImVec2 widestCreateText = regularCreateText.x > overwriteCreateText.x ? regularCreateText : overwriteCreateText;
+        const float buttonRows = requireDatabaseSetup
+            ? (resolveSetupRow(widestCreateText).stacked ? 3.0f : 1.0f)
+            : (ordinaryActionsFit(std::max(ordinaryMinimum.x,
+                    widestCreateText.x + setupButtonStyle.FramePadding.x * 2.0f)) ? 1.0f : 2.0f);
+        float footerHeight = buttonRows * (setupButtonHeight + gap) + gap * 3.0f + 1.0f;
+        if (newDbPending) footerHeight += ImGui::GetTextLineHeight() + gap;
+        if (requireDatabaseSetup) {
+            footerHeight += ImGui::CalcTextSize(StartupNoDatabaseSetupHint(state), nullptr, false, contentWidth).y + gap;
+        }
+        const float bodyMaxHeight = std::max(1.0f, newDbMaxHeight - ImGui::GetCursorPosY() -
+            ImGui::GetCurrentWindowRead()->WindowPadding.y - footerHeight);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 1.0f), ImVec2(FLT_MAX, bodyMaxHeight));
+        BeginTransientScrollbarChild("##NewDbBody", ImVec2(0.0f, 0.0f),
+            ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize | ImGuiChildFlags_NavFlattened,
+            ImGuiWindowFlags_NoBackground);
         if (requireDatabaseSetup) {
             EmptyStateVisualAudit::Begin(static_cast<int>(state.settings.theme));
             ImFont* emphasisFont = GetUIFontEmphasis();
@@ -36460,7 +37601,9 @@ void RenderUI(AppState& state) {
             ImGui::TextColored(ImVec4(0.6f, 0.8f, 1.0f, 1.0f), "%s", L(NewDB_StoragePath));
             ImGui::TextWrapped("%s", dbDir.c_str());
         }
-        if (aura::ui::ActionButton(L(Main_ChooseStorageLocation), ImVec2(aura::ui::dpi::Px(140.0f), 0))) {
+        const ImVec2 storageSize = aura::ui::FittedActionButtonSize(L(Main_ChooseStorageLocation),
+            ImVec2(aura::ui::dpi::Px(140.0f), 0.0f));
+        if (aura::ui::ActionButton(L(Main_ChooseStorageLocation), storageSize)) {
             std::string folder = OpenFolderDialog(g_hwnd);
             if (!folder.empty()) {
                 if (Platform::FileSystem::IsNetworkPath(folder)) {
@@ -36487,13 +37630,10 @@ void RenderUI(AppState& state) {
             if (ext != ".db") fullName += ".db";
         }
         std::string fullPath = BuildDatabasePackageMainPathUtf8(dbDir + "\\" + fullName);
-        if (requireDatabaseSetup) {
-            ImGui::PushStyleColor(ImGuiCol_Text, setupPalette.hintColor);
-            ImGui::TextWrapped("%s %s", L(Meta_FullPath), fullPath.c_str());
-            ImGui::PopStyleColor();
-        } else {
-            ImGui::TextDisabled("%s %s", L(Meta_FullPath), fullPath.c_str());
-        }
+        ImGui::PushStyleColor(ImGuiCol_Text, requireDatabaseSetup ? setupPalette.hintColor :
+            ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s %s", L(Meta_FullPath), fullPath.c_str());
+        ImGui::PopStyleColor();
 
         // 检查是否已存在
         const std::string packageRoot = GetDatabasePackageRootUtf8(fullPath);
@@ -36502,7 +37642,8 @@ void RenderUI(AppState& state) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.2f, 1.0f));
             ImGui::TextWrapped(L(Main_OverwriteExistingWarn));
             ImGui::PopStyleColor();
-            ImGui::Checkbox(L(Main_ConfirmOverwriteCheck), &confirmOverwrite);
+            const std::string label = NewDbOverwriteCheckLabel(ImGui::GetContentRegionAvail().x);
+            ImGui::Checkbox(label.c_str(), &confirmOverwrite);
         } else {
             confirmOverwrite = false;
         }
@@ -36513,40 +37654,29 @@ void RenderUI(AppState& state) {
             ImGui::PopStyleColor();
         }
 
+        bool nameValid = !nameStr.empty() && nameStr.find_first_of("\\/:*?\"<>|") == std::string::npos;
+        bool canCreate = nameValid && (!exists || confirmOverwrite);
+        if (!nameValid && !nameStr.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.2f, 1));
+            ImGui::TextWrapped("%s", L(Main_IllegalCharsMsg));
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+
         ImGui::Spacing();
         if (requireDatabaseSetup) RenderDatabaseSetupSeparator();
         else ImGui::Separator();
         ImGui::Spacing();
 
-        bool nameValid = !nameStr.empty() && nameStr.find_first_of("\\/:*?\"<>|") == std::string::npos;
-        bool canCreate = nameValid && (!exists || confirmOverwrite);
-
         ImGui::BeginDisabled(!canCreate);
-        const ImGuiStyle& setupButtonStyle = ImGui::GetStyle();
         const char* createLabel = exists ? L(NewDB_OverwriteCreate) : L(Create);
-        const char* openDbLabel = L(File_OpenDB);
-        const char* exitLabel = L(File_Exit);
-        // Height follows the real line box (font + frame padding) with the
-        // design's 32 px as a floor, and the row splits into one button per
-        // line when three measured labels no longer fit side by side.
-        const aura::ui::setup::ButtonRow setupRow = aura::ui::setup::ResolveRow(
-            ImGui::GetContentRegionAvail().x,
-            setupButtonStyle.ItemSpacing.x,
-            ImGui::CalcTextSize(createLabel, nullptr, true),
-            ImGui::CalcTextSize(openDbLabel, nullptr, true),
-            ImGui::CalcTextSize(exitLabel, nullptr, true),
-            setupButtonStyle.FramePadding.x,
-            aura::ui::dpi::UiScale(),
-            ImGui::GetFrameHeight());
-        const float setupButtonHeight = aura::ui::setup::ButtonHeight(
-            aura::ui::dpi::UiScale(), ImGui::GetFrameHeight());
+        const auto setupRow = resolveSetupRow(exists ? overwriteCreateText : regularCreateText);
         const bool stackSetupButtons = requireDatabaseSetup && setupRow.stacked;
-        const float createWidth = requireDatabaseSetup
-            ? setupRow.create.x
-            : aura::ui::dpi::Px(aura::ui::setup::kCancelWidth);
+        const ImVec2 createSize = aura::ui::FittedActionButtonSize(createLabel, ordinaryMinimum);
+        const bool stackNewDbButtons = !ordinaryActionsFit(createSize.x);
         bool createClicked = requireDatabaseSetup
             ? DatabaseSetupButton(createLabel, setupRow.create, setupPalette, DatabaseSetupAction::Create)
-            : aura::ui::ActionButton(createLabel, ImVec2(createWidth, setupButtonHeight), aura::ui::ButtonVariant::PrimarySearch);
+            : aura::ui::ActionButton(createLabel, createSize, aura::ui::ButtonVariant::PrimarySearch);
 #ifdef ARIS_PREVIEW_ISOLATION
         const bool qaCreateClicked = std::exchange(state.qaCreateNewDbNow, false);
         createClicked = createClicked || (qaCreateClicked && canCreate);
@@ -36607,19 +37737,13 @@ void RenderUI(AppState& state) {
                 RequestHarkenSearchExit(g_hwnd, L"first-library-setup-exit");
             }
         } else {
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(Cancel), ImVec2(aura::ui::dpi::Px(120.0f), setupButtonHeight), aura::ui::ButtonVariant::Quiet)) {
+            if (!stackNewDbButtons) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(Cancel), cancelSize, aura::ui::ButtonVariant::Quiet)) {
                 newDbError.clear();
                 ImGui::CloseCurrentPopup();
             }
         }
 
-        if (!nameValid && !nameStr.empty()) {
-            if (!requireDatabaseSetup) ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.2f, 1));
-            ImGui::TextWrapped("%s", L(Main_IllegalCharsMsg));
-            ImGui::PopStyleColor();
-        }
         ImGui::EndDisabled();
         if (newDbPending) ImGui::TextUnformatted(requireDatabaseSetup ? L(NewDB_SetupPending) : L(Db_Creating));
         if (requireDatabaseSetup) {
@@ -36739,7 +37863,7 @@ void RenderUI(AppState& state) {
             ImGui::SetCursorScreenPos({cardPos.x + cardW - 110, cardPos.y + cardH * 0.5f - 10});
             ImGui::Checkbox(u8"##en", &dt.enabled);
             ImGui::SameLine();
-            if (ImGui::SmallButton("X")) removeIdx = i;
+            if (aura::ui::TextInk::SmallButton("X")) removeIdx = i;
 
             ImGui::SetCursorScreenPos({cardPos.x, cardPos.y + cardH + cardPad});
             ImGui::PopID();
@@ -37264,7 +38388,7 @@ void RenderUI(AppState& state) {
                         bool on = s <= sMeRating;
                         if (on) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.85f, 0.20f, 1.0f));
                         char sid[16]; snprintf(sid, sizeof(sid), "%s##mr%d", on ? u8"★" : u8"☆", s);
-                        if (ImGui::SmallButton(sid)) sMeRating = (sMeRating == s) ? 0 : s;
+                        if (aura::ui::TextInk::SmallButton(sid)) sMeRating = (sMeRating == s) ? 0 : s;
                         if (on) ImGui::PopStyleColor();
                     }
                     break;
@@ -37483,9 +38607,6 @@ void RenderUI(AppState& state) {
     }
 
     // Shortcuts dialog
-    static int recordingShortcutIndex = -1;  // Index of shortcut being recorded, -1 = none
-
-    static bool s_shortcutsWindowOpen = false;
     if (state.showShortcutsDialog) {
         s_shortcutsWindowOpen = true;
         state.showShortcutsDialog = false;
@@ -37535,6 +38656,9 @@ void RenderUI(AppState& state) {
                         key == ImGuiKey_LeftShift || key == ImGuiKey_RightShift ||
                         key == ImGuiKey_LeftAlt || key == ImGuiKey_RightAlt ||
                         key == ImGuiKey_LeftSuper || key == ImGuiKey_RightSuper) continue;
+#ifdef __APPLE__
+                    if (key >= ImGuiKey_ReservedForModCtrl && key <= ImGuiKey_ReservedForModSuper) continue;
+#endif
 
                     if (ImGui::IsKeyPressed(key)) {
                         // Tab (no modifiers) advances to the next shortcut slot
@@ -37550,22 +38674,23 @@ void RenderUI(AppState& state) {
                         newBinding.shift = io.KeyShift;
                         newBinding.alt   = io.KeyAlt;
 
-                        int conflictIdx = -1;
-                        for (int j = 0; j < SHORTCUT_COUNT; j++) {
-                            if (j == recordingShortcutIndex) continue;
-                            const KeyBinding& eff = (g_shortcuts[j].customKey.key != ImGuiKey_None)
-                                                    ? g_shortcuts[j].customKey
-                                                    : g_shortcuts[j].defaultKey;
-                            if (eff.key == newBinding.key && eff.ctrl == newBinding.ctrl &&
-                                eff.shift == newBinding.shift && eff.alt == newBinding.alt) {
-                                conflictIdx = j;
-                                break;
+                        std::optional<LStr> conflictLabel = ReservedOpenShortcutLabel(newBinding);
+                        if (!conflictLabel) {
+                            for (int shortcutIndex = 0; shortcutIndex < SHORTCUT_COUNT; ++shortcutIndex) {
+                                if (shortcutIndex == recordingShortcutIndex) continue;
+                                const ShortcutEntry& entry = g_shortcuts[shortcutIndex];
+                                const KeyBinding& binding = entry.customKey.key != ImGuiKey_None
+                                    ? entry.customKey : entry.defaultKey;
+                                if (ShortcutBindingsMatch(binding, newBinding)) {
+                                    conflictLabel = entry.name;
+                                    break;
+                                }
                             }
                         }
 
-                        if (conflictIdx >= 0) {
+                        if (conflictLabel) {
                             state.loadErrorToast = std::string(L(Main_ConflictHitA)) +
-                                                   GetLocalizedString(g_shortcuts[conflictIdx].name) + L(Main_ConflictHitB);
+                                                   GetLocalizedString(*conflictLabel) + L(Main_ConflictHitB);
                             state.loadErrorToastUntil = ImGui::GetTime() + 4.0;
                             // Stay in recording mode — don't assign
                         } else {
@@ -37637,7 +38762,7 @@ void RenderUI(AppState& state) {
             ImGui::PushID(i + 1000);
             if (shortcutsEditable) {
                 if (g_shortcuts[i].customKey.key != ImGuiKey_None) {
-                    if (ImGui::SmallButton("X")) {
+                    if (aura::ui::TextInk::SmallButton("X")) {
                         g_shortcuts[i].customKey = KeyBinding();  // Clear custom
                         SaveAppSettings(state);
                     }
@@ -37721,6 +38846,24 @@ void RenderUI(AppState& state) {
                 if (g_shortcuts[i].action >= ShortcutAction::Refresh) {
                     renderShortcutRow(i);
                 }
+            }
+
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::PushStyleColor(ImGuiCol_Text, ThemeColors::current().interfaceText);
+            ImGui::TextWrapped("%s", L(Set_ShortcutGroupFixed));
+            ImGui::PopStyleColor();
+
+            for (const auto& shortcut : kFixedShortcuts) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextWrapped("%s", GetLocalizedString(shortcut.label));
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(FixedOpenShortcutText(shortcut.binding).c_str());
+                ImGui::TableSetColumnIndex(2);
+                ImGui::TextDisabled("%s", L(Set_ShortcutFixedBadge));
+                ImGui::TableSetColumnIndex(3);
+                ImGui::TextDisabled("-");
             }
 
             ImGui::EndTable();
@@ -37995,12 +39138,8 @@ void RenderUI(AppState& state) {
         if (fileMenuOpen) {
             ThemeMenuPopupStyleScope menuChromeFile(GetUIFontRegular());
             { ChromeTextScope _readingMenuFile; // menu dropdowns share the chrome face.
-            if (ImGui::MenuItem(L(File_OpenFolder), "Ctrl+O")) {
-                std::string folder = OpenFolderDialog(g_hwnd);
-                if (!folder.empty()) {
-                    state.fileBrowser.navigateTo(folder);
-                    state.viewMode = ViewMode::Browser;
-                }
+            if (ImGui::MenuItem(L(File_OpenFolder), FixedOpenShortcutText(kOpenFolderBinding).c_str())) {
+                OpenFolderInBrowser(state);
             }
             if (ImGui::MenuItem(L(File_ScanFolderToDB), "Ctrl+Shift+S")) {
                 state.scanDialogAutoStart = false;
@@ -38066,84 +39205,6 @@ void RenderUI(AppState& state) {
                     DrawUnifiedProgressBar(prog, ImVec2(-1, 0), buf);
                     if (aura::ui::SmallActionButton(L(Main_CancelRebuildBtn), aura::ui::ButtonVariant::Quiet)) state.waveformRebuildCancel = true;
                 }
-            }
-
-            ImGui::Separator();
-
-            // Database management submenu
-            if (ImGui::BeginMenu(L(Menu_Database))) {
-                ThemeMenuPopupStyleScope menuChromeFileDb(GetUIFontRegular());
-                // Current database info
-                if (!state.currentDbPathUtf8.empty()) {
-                    std::string dbName = GetDatabaseDisplayNameUtf8(state.currentDbPathUtf8);
-                    ImGui::TextColored(ImVec4(0.5f, 0.8f, 0.3f, 1.0f), "%s %s", L(DB_CurrentDB), dbName.c_str());
-                    ImGui::Separator();
-                }
-
-                if (ImGui::MenuItem(L(File_NewDB))) {
-                    state.showNewDbDialog = true;
-                }
-
-                if (ImGui::MenuItem(L(File_OpenDB))) {
-                    std::string openPath = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
-                        g_hwnd,
-                        GetDefaultDbDirWide());
-                    if (!openPath.empty()) {
-                        // 新数据库 → 重启程序走 splash 加载
-                        SwitchDatabase(state, openPath);
-                    }
-                }
-
-                // 波形重建已移至外层 Database 菜单
-
-                // Recent databases
-                if (!state.recentDbPathsUtf8.empty()) {
-                    ImGui::Separator();
-                    ImGui::TextDisabled(L(Main_RecentlyUsedLabel));
-
-                    int removeIdx = -1;
-                    for (int i = 0; i < (int)state.recentDbPathsUtf8.size(); ++i) {
-                        const std::string& path = state.recentDbPathsUtf8[i];
-                        std::string displayName = GetDatabaseDisplayNameUtf8(path);
-
-                        // Mark current database
-                        bool isCurrent = (path == state.currentDbPathUtf8);
-                        if (isCurrent) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.8f, 0.3f, 1.0f));
-                            displayName = u8"[OK] " + displayName;
-                        }
-
-                        ImGui::PushID(i);
-                        if (ImGui::MenuItem(displayName.c_str())) {
-                            if (!isCurrent) {
-                                SwitchDatabase(state, path);
-                            }
-                        }
-                        if (HoveredForHelp()) {
-                            HarkenSearch::SetTooltip("%s", path.c_str());
-                        }
-
-                        // Right-click to remove from recent list
-                        if (ImGui::BeginPopupContextItem("##RemoveRecent")) {
-                            if (ImGui::MenuItem(L(File_RemoveFromList))) {
-                                removeIdx = i;
-                            }
-                            ImGui::EndPopup();
-                        }
-                        ImGui::PopID();
-
-                        if (isCurrent) ImGui::PopStyleColor();
-                    }
-
-                    // Remove from recent list if requested
-                    if (removeIdx >= 0 && removeIdx < (int)state.recentDbPathsUtf8.size()) {
-                        state.recentDbPathsUtf8.erase(state.recentDbPathsUtf8.begin() + removeIdx);
-                        MarkSettingsDirty(state);
-                    }
-                }
-
-                menuChromeFileDb.reset();
-                ImGui::EndMenu();
             }
 
             ImGui::Separator();
@@ -38345,10 +39406,10 @@ void RenderUI(AppState& state) {
                 bool classicMode = (state.waveformColorMode == AppState::WaveformColorMode::Classic);
                 bool freqMode = (state.waveformColorMode == AppState::WaveformColorMode::FrequencyColored);
                 if (ImGui::MenuItem(L(View_ClassicGreen), nullptr, classicMode)) {
-                    state.waveformColorMode = AppState::WaveformColorMode::Classic;
+                    SetWaveformSpectralColorMode(state, false);
                 }
                 if (ImGui::MenuItem(L(View_FreqColor), nullptr, freqMode)) {
-                    state.waveformColorMode = AppState::WaveformColorMode::FrequencyColored;
+                    SetWaveformSpectralColorMode(state, true);
                 }
                 menuChromeWaveform.reset();
                 ImGui::EndMenu();
@@ -38448,22 +39509,17 @@ void RenderUI(AppState& state) {
             ImGui::Separator();
 
             ImGui::BeginDisabled(state.isScanning.load());
-#ifdef _WIN32
-            if (ImGui::MenuItem(L(File_OpenDB), "Ctrl+O")) {
-                std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
-                    g_hwnd,
-                    GetDefaultDbDirWide());
-                if (!p.empty()) {
-                    // 新数据库 → 重启程序走 splash 加载
-                    SwitchDatabase(state, p);
-                }
+            if (ImGui::MenuItem(L(File_OpenDB), FixedOpenShortcutText(kOpenDatabaseBinding).c_str())) {
+                OpenDatabaseInDefaultDirectory(state);
             }
-            if (ImGui::MenuItem(L(File_NewDB), "Ctrl+N")) {
+#ifdef _WIN32
+            if (ImGui::MenuItem(L(File_NewDB), kNewDatabaseBinding.toString().c_str())) {
                 state.showNewDbDialog = true;
             }
 #endif
             if (!state.recentDbPathsUtf8.empty() && ImGui::BeginMenu(L(Menu_RecentDB))) {
                 ThemeMenuPopupStyleScope menuChromeRecentDb(GetUIFontRegular());
+                std::optional<size_t> removeIndex;
                 for (size_t i = 0; i < state.recentDbPathsUtf8.size(); ++i) {
                     const std::string& p = state.recentDbPathsUtf8[i];
                     bool isCurrent = (!state.currentDbPathUtf8.empty() && p == state.currentDbPathUtf8);
@@ -38471,7 +39527,17 @@ void RenderUI(AppState& state) {
                     if (ImGui::MenuItem(p.c_str(), nullptr, isCurrent)) {
                         SwitchDatabase(state, p);
                     }
+                    if (ImGui::BeginPopupContextItem("##RemoveRecent")) {
+                        if (ImGui::MenuItem(L(File_RemoveFromList))) {
+                            removeIndex = i;
+                        }
+                        ImGui::EndPopup();
+                    }
                     ImGui::PopID();
+                }
+                if (removeIndex) {
+                    state.recentDbPathsUtf8.erase(state.recentDbPathsUtf8.begin() + *removeIndex);
+                    MarkSettingsDirty(state);
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem(L(DB_ClearRecent))) {
@@ -38482,6 +39548,64 @@ void RenderUI(AppState& state) {
                 ImGui::EndMenu();
             }
             ImGui::EndDisabled();
+
+            if (ImGui::MenuItem(L(UcsCsv_Export))) {
+
+                std::filesystem::path suggested = std::filesystem::path(Utf8ToPath(state.currentDbPathUtf8)).parent_path() /
+
+                    "ucs-user-metadata.csv";
+
+                const std::string outputPath = Platform::SaveFileDialog(
+
+                    g_hwnd, L(UcsCsv_Export), suggested.u8string());
+
+                if (!outputPath.empty()) {
+
+                    const std::string csv = state.database.exportUcsMetadataCsv();
+
+                    Platform::FileSystem::StreamWriter writer;
+
+                    const bool exported = writer.Open(outputPath, false, true) &&
+
+                        writer.Write(csv) && writer.CloseChecked();
+
+                    state.ucsCsvImportFeedback = exported ? L(UcsCsv_Exported) : L(UcsCsv_ExportFailed);
+
+                    state.showUcsCsvResultPopup = true;
+
+                }
+
+            }
+
+
+
+            if (ImGui::MenuItem(L(UcsCsv_Import))) {
+
+                const std::string inputPath = Platform::OpenFileDialog(
+
+                    g_hwnd, L(UcsCsv_ImportTitle), "CSV files (*.csv)\0*.csv\0All files (*.*)\0*.*\0");
+
+                if (!inputPath.empty()) {
+
+                    std::string csv;
+
+                    if (!Platform::FileSystem::ReadFileBinaryText(inputPath, csv)) {
+
+                        state.ucsCsvImportFeedback = L(UcsCsv_ReadFailed);
+
+                        state.showUcsCsvResultPopup = true;
+
+                    } else {
+
+                        state.ucsCsvImportPath = inputPath;
+
+                        state.showUcsCsvImportConfirm = true;
+
+                    }
+
+                }
+
+            }
 
             if (ImGui::MenuItem(L(DB_ScanFolder))) {
                 state.scanDialogAutoStart = false;
@@ -38709,12 +39833,12 @@ void RenderUI(AppState& state) {
                 }
             }
 
+            ImGui::Separator();
+            RenderToolsMenuItems(state);
             }
             menuChromeTools.reset();
             ImGui::EndMenu();
         }
-        // 工具菜单 (UCS/标签/嵌入/命名/传输/工作流/主题)
-        RenderToolsMenu(state);
 
         const bool settingsMenuOpen = ImGui::BeginMenu(L(Menu_Settings));
 #if ARIS_PREVIEW_ISOLATION
@@ -38794,6 +39918,8 @@ void RenderUI(AppState& state) {
         ImGui::EndMainMenuBar();
     }
     ImGui::PopFont();
+    DrawUcsCsvImportConfirmPopup(state);
+    DrawUcsCsvWriteResultPopup(state);
 
 
     // MAIN LAYOUT - classic library layout
@@ -38858,6 +39984,28 @@ void RenderUI(AppState& state) {
             state.clearPendingWaveforms();
             RefreshSearchResults(state, true);
             state.uiState.pendingFolderPath.clear();
+
+            // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+            // A folder-tree click filters first. The audition waits for this
+            // folder's results to land, keyed by the click-scope epoch rather
+            // than the search request id: a same-scope refresh that supersedes
+            // the original request still satisfies the intent, while a newer
+            // click (different folder/scope) has already replaced it.
+            if (state.settings.autoplayFolderOnClick) {
+                RequestFolderAutoplay(state, aura::folder_autoplay::View::Database,
+                                      state.selectedFolderPath);
+            } else {
+                state.folderAutoplayPending.Clear();
+            }
+        }
+    }
+
+    // A pending folder-click audition belongs to the view the user clicked in;
+    // leaving that view drops it instead of playing when the view comes back.
+    if (state.folderAutoplayPending.Pending()) {
+        const auto pendingView = state.folderAutoplayPending.Current().view;
+        if (!FolderAutoplayViewMatches(state, pendingView)) {
+            state.folderAutoplayPending.Clear();
         }
     }
 
@@ -38880,11 +40028,7 @@ void RenderUI(AppState& state) {
     aura::search::Pump(
         state,
         [](AppState& appState, AsyncSearchResult& result) {
-            aura::search::Apply(
-                appState, result, g_loadAllBatchRuntime, g_searchQueryTiming,
-                kLoadAllThreshold, g_resultsMiniWaveColumnVisible,
-                BuildAsyncSearchResultApplicationEffects());
-            MarkPlaylistOpenApplied();
+            ApplyAsyncSearchDelivery(appState, result);
         },
         [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
 #ifdef _WIN32
@@ -39800,10 +40944,10 @@ void RenderUI(AppState& state) {
 
                 if (!iconOnly) {
                     const ImU32 textCol = isActive ? navActiveTextCol : (navHovered[i] ? navInactiveTextHoverCol : navInactiveTextCol);
-                    const ImVec2 ts = ImGui::CalcTextSize(navItems[i].label);
-                    float textX = itemMin.x + itemPadX + iconW + iconGap;
-                    float textY = itemMin.y + (innerH - ts.y) * 0.5f;
-                    dl->AddText(ImVec2(textX, textY), textCol, navItems[i].label);
+                    const float textX = itemMin.x + itemPadX + iconW + iconGap;
+                    const ImRect navLabel(ImVec2(textX, itemMin.y), ImVec2(textX + 1.0f, itemMin.y + innerH));
+                    dl->AddText(aura::ui::TextInk::LabelOrigin(navLabel, navItems[i].label, ImVec2(0.0f, 0.5f)),
+                                textCol, navItems[i].label);
                 }
             }
 
@@ -40341,9 +41485,25 @@ void RenderUI(AppState& state) {
                 // 非路径输入：不做搜索也不切模式，保持浏览器
             } else {
                 if (!rejectInvalidSlashSearch(textToSearch)) {
-                    state.lastAppliedSearchText = textToSearch;
-                    KeepPlaylistSearchScopeOrEnterDatabase(state);
-                    RefreshSearchResults(state, true);
+#if defined(__APPLE__)
+                    if (!forceCommit &&
+                        state.viewMode == ViewMode::Database &&
+                        !state.dbSwitchInProgress &&
+                        !state.randomSampleMode &&
+                        !state.loadingMore &&
+                        !g_loadAllBatchRuntime.active() &&
+                        !state.searchResults.empty() &&
+                        textToSearch == state.lastAppliedSearchText) {
+                        const int resultLimit = state.loadedCount > AppState::PAGE_SIZE
+                            ? state.loadedCount : AppState::PAGE_SIZE;
+                        RefreshSearchResultsWithRowLimit(state, false, resultLimit);
+                    } else
+#endif
+                    {
+                        state.lastAppliedSearchText = textToSearch;
+                        KeepPlaylistSearchScopeOrEnterDatabase(state);
+                        RefreshSearchResults(state, true);
+                    }
                 }
             }
             state.syncToTab();
@@ -40454,12 +41614,13 @@ void RenderUI(AppState& state) {
                     // Overlay: name | description | syntax hint
                     ImVec2 itemMin = ImGui::GetItemRectMin();
                     ImVec2 itemMax = ImGui::GetItemRectMax();
+                    std::string nameStr = "/" + std::string(cmd->name);
                     float x = itemMin.x + 6.0f;
-                    float y = itemMin.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f;
+                    float y = aura::ui::TextInk::LabelOrigin(
+                        ImRect(itemMin, itemMax), nameStr.c_str(), ImVec2(0.0f, 0.5f)).y;
                     ImDrawList* dl = ImGui::GetWindowDrawList();
 
                     // Command name in accent color
-                    std::string nameStr = "/" + std::string(cmd->name);
                     ImVec4 accentVec = ImGui::GetStyleColorVec4(ImGuiCol_CheckMark);
                     dl->AddText(ImVec2(x, y), ImGui::ColorConvertFloat4ToU32(accentVec), nameStr.c_str());
 
@@ -41095,7 +42256,7 @@ void RenderUI(AppState& state) {
         ImFont* emph = GetUIFontEmphasis();
         if (emph) ImGui::PushFont(emph);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-            ImVec2(8.0f, (std::max)(0.0f, (shell.titleHeight - ImGui::GetFontSize()) * 0.5f)));
+            ImVec2(8.0f, (std::max)(0.0f, (shell.titleHeight - ImGui::GetFontSize()) * 0.5f + aura::ui::TextInk::SlotShift())));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.0f, 0.5f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
             independentSimilar ? ImVec2(0.0f, 0.0f) :
@@ -41764,7 +42925,7 @@ void RenderUI(AppState& state) {
         const auto start = ImVec2(shell.insetL + 2.0f, shell.insetT);
         ImGui::SetCursorPos(start);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f,
-            std::max(0.0f, (shell.titleHeight - ImGui::GetFontSize()) * 0.5f)));
+            std::max(0.0f, (shell.titleHeight - ImGui::GetFontSize()) * 0.5f + aura::ui::TextInk::SlotShift())));
         ImGui::PushStyleVar(ImGuiStyleVar_TabBarBorderSize, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kTitleText));
         auto active = renderDockTabStrip(group, selected, true, shell.shellWidth - 4.0f);
@@ -42011,8 +43172,14 @@ void RenderUI(AppState& state) {
                         ? (int64_t)state.loadedCount
                         : (int64_t)state.searchResults.size());
                 const int64_t displayCount = std::max<int64_t>(0, isActiveTab ? liveCount : tabSnapshotCount);
-                const std::string label = std::string(prefix) + tabName + " (" +
-                    std::to_string(displayCount) + ")###Tab" + std::to_string(tab.id);
+                const bool tabHasSyntaxError = isActiveTab
+                    ? state.filterQueryState == FilterQueryState::Error && state.filterQuerySyntaxError
+                    : tab.filterQuerySyntaxError;
+                std::string label = std::string(prefix) + tabName;
+                if (!tabHasSyntaxError) {
+                    label += " (" + std::to_string(displayCount) + ")";
+                }
+                label += "###Tab" + std::to_string(tab.id);
 
                 // Tab color palette
                 static const ImU32 kTabPalette[8] = {
@@ -42158,7 +43325,7 @@ void RenderUI(AppState& state) {
                         // (albumTabActive stays false so the full file list shows with all interactions)
                         const auto& selAlbum = state.albumGrid.albums[state.albumGrid.selectedIdx];
                         ImGui::Dummy(ImVec2(0.0f, 2.0f)); // top padding for breadcrumb row
-                        if (ImGui::Button(L(Main_AllAlbumsBackBtn))) {
+                        if (aura::ui::TextInk::Button(L(Main_AllAlbumsBackBtn))) {
                             state.albumGrid.showTrackList = false;
                             // Restore normal search results
                             RefreshSearchResults(state, true);
@@ -42244,7 +43411,7 @@ void RenderUI(AppState& state) {
                                     bool isActive = (state.albumGrid.sortMode == si);
                                     if (isActive) ImGui::PushStyleColor(ImGuiCol_Button,
                                         ImVec4(0.25f,0.28f,0.5f,1.f));
-                                    if (ImGui::SmallButton(sortLabels[si])) {
+                                    if (aura::ui::TextInk::SmallButton(sortLabels[si])) {
                                         if (state.albumGrid.sortMode != si) {
                                             state.albumGrid.sortMode = si;
                                             state.albumGrid.needsReload = true;
@@ -42441,7 +43608,7 @@ void RenderUI(AppState& state) {
                                 if (!alb_.topKey.empty()) {
                                     ImGui::PushStyleColor(ImGuiCol_Text,
                                         ImVec4(0.53f,0.73f,1.f,1.f));
-                                    ImGui::SmallButton(alb_.topKey.c_str());
+                                    aura::ui::TextInk::SmallButton(alb_.topKey.c_str());
                                     ImGui::PopStyleColor();
                                     ImGui::SameLine(0.f,3.f);
                                 }
@@ -42450,14 +43617,14 @@ void RenderUI(AppState& state) {
                                         ImVec4(0.53f,0.87f,0.67f,1.f));
                                     snprintf(pillBuf_, sizeof(pillBuf_),
                                         "%.0f BPM", alb_.avgBpm);
-                                    ImGui::SmallButton(pillBuf_);
+                                    aura::ui::TextInk::SmallButton(pillBuf_);
                                     ImGui::PopStyleColor();
                                     ImGui::SameLine(0.f,3.f);
                                 }
                                 if (alb_.trackCount > 0) {
                                     snprintf(pillBuf_, sizeof(pillBuf_),
                                         "%d trk", alb_.trackCount);
-                                    ImGui::SmallButton(pillBuf_);
+                                    aura::ui::TextInk::SmallButton(pillBuf_);
                                 }
                                 ImGui::PopStyleColor(3);
                                 ImGui::SetWindowFontScale(1.0f);
@@ -42520,7 +43687,7 @@ void RenderUI(AppState& state) {
             // Minimal style: just the glyph, color shifts on hover. No fill, no border.
             const auto& tpTheme = ThemeColors::current();
             ImU32 tpTxtCol = ImGui::GetColorU32(uiWithAlpha(tpTheme.resultsText, tpHov ? 1.0f : 0.55f));
-            tpDl->AddText(ImVec2(tpMin.x + 5.0f, tpMin.y + (tpH - tpTs.y) * 0.5f), tpTxtCol, tpTxt);
+            tpDl->AddText(aura::ui::TextInk::CenteredLabelPos(tpMin, tpMax, tpTxt), tpTxtCol, tpTxt);
 
             if (tpClk) ImGui::OpenPopup("##TabPresets");
             if (tpHov) HarkenSearch::SetTooltip(L(Main_TabPresetTip));
@@ -42770,7 +43937,9 @@ void RenderUI(AppState& state) {
                         ImVec4 mutedCol = ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
                         mutedCol.w *= 0.82f;
                         ImGui::GetWindowDrawList()->AddText(
-                            ImVec2(metaStartX, rowMin.y + (rowMax.y - rowMin.y - nameSize.y) * 0.5f),
+                            aura::ui::TextInk::LabelOrigin(
+                                ImRect(ImVec2(metaStartX, rowMin.y), ImVec2(rowMax.x, rowMax.y)),
+                                metaStr.c_str(), ImVec2(0.0f, 0.5f)),
                             ImGui::GetColorU32(mutedCol), metaStr.c_str());
                     }
                     if (rowHovered && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
@@ -43330,6 +44499,12 @@ void RenderUI(AppState& state) {
         }
         ImGui::Separator();
 
+        if (state.viewMode == ViewMode::Database &&
+            state.filterQueryState == FilterQueryState::Error &&
+            state.filterQuerySyntaxError) {
+            ImGui::TextWrapped("%s", L(Results_SearchSyntaxError));
+        }
+
         // Show active filter info bar (when filters are active)
         const bool showSearchQueryChips =
             state.viewMode == ViewMode::Database ||
@@ -43347,6 +44522,7 @@ void RenderUI(AppState& state) {
                 CoverKey,
                 CoverMode,
                 Category,
+                Subcategory,
                 Artist,
                 Album,
                 Format,
@@ -43414,6 +44590,17 @@ void RenderUI(AppState& state) {
                 activeFilters.push_back({FilterChipType::Category, u8"分类: " +
                     harken::sidebar::PickerDisplayName(state.categoryFilterBuffer, L(Filter_DamagedMetadataName))});
             }
+            if (!state.subcategoryFilterNormalized.empty() || state.subcategoryEmptyFilterActive ||
+                !state.subcategoryPrefixFilterBuffer.empty()) {
+                std::string label = u8"子分类: ";
+                if (state.subcategoryEmptyFilterActive) label += L(UcsSubcategory_Unassigned);
+                else if (!state.subcategoryFilterNormalized.empty()) label += state.subcategoryFilterNormalized;
+                if (!state.subcategoryPrefixFilterBuffer.empty()) {
+                    if (!state.subcategoryFilterNormalized.empty()) label += " / ";
+                    label += u8"前缀 " + state.subcategoryPrefixFilterBuffer;
+                }
+                activeFilters.push_back({FilterChipType::Subcategory, std::move(label)});
+            }
             if (!state.artistFilterBuffer.empty()) {
                 activeFilters.push_back({FilterChipType::Artist, u8"艺术家: " +
                     harken::sidebar::PickerDisplayName(state.artistFilterBuffer, L(Filter_DamagedMetadataName))});
@@ -43437,7 +44624,8 @@ void RenderUI(AppState& state) {
             {
                 const bool allFileTypesVisible =
                     state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-                    state.showAIFF && state.showM4A && state.showWMA && state.showOther;
+                    state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+                    state.showWv;
                 if (!allFileTypesVisible) {
                     struct FileTypeVisibilityLabel {
                         bool visible;
@@ -43451,6 +44639,7 @@ void RenderUI(AppState& state) {
                         {state.showAIFF, "AIFF"},
                         {state.showM4A, "M4A"},
                         {state.showWMA, "WMA"},
+                        {state.showWv, "WV"},
                         {state.showOther, L(Filter_OtherType)},
                     };
                     std::vector<std::string> enabledTypes;
@@ -43459,7 +44648,6 @@ void RenderUI(AppState& state) {
                         if (ft.visible) enabledTypes.emplace_back(ft.label);
                         else ++hiddenCount;
                     }
-                    if (state.showLosslessWavPack && !state.showOther) enabledTypes.emplace_back("WV");
 
                     std::string label;
                     if (enabledTypes.empty()) {
@@ -43673,7 +44861,7 @@ void RenderUI(AppState& state) {
                         activeFilters[i].type == FilterChipType::Album;
                     const std::string& chipDisplay = filterChipDisplays[i];
                     std::string chipLabel = chipDisplay + u8" ×";
-                    bool chipClicked = ImGui::Button(chipLabel.c_str());
+                    bool chipClicked = aura::ui::TextInk::Button(chipLabel.c_str());
 #if ARIS_PREVIEW_ISOLATION
                     const char* qaChipKey = activeFilters[i].type == FilterChipType::CoverKey ? "chip_cover_key" :
                         activeFilters[i].type == FilterChipType::CoverMode ? "chip_cover_mode" :
@@ -43783,6 +44971,11 @@ void RenderUI(AppState& state) {
                             case FilterChipType::Category:
                                 state.categoryFilterBuffer.clear();
                                 break;
+                            case FilterChipType::Subcategory:
+                                state.subcategoryPrefixFilterBuffer.clear();
+                                state.subcategoryFilterNormalized.clear();
+                                state.subcategoryEmptyFilterActive = false;
+                                break;
                             case FilterChipType::Artist:
                                 state.artistFilterBuffer.clear();
                                 state.artistFilterAlternates.clear();
@@ -43796,6 +44989,7 @@ void RenderUI(AppState& state) {
                             case FilterChipType::FileTypes:
                                 state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
                                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                                state.showWv = true;
                                 state.showLosslessWavPack = false;
                                 break;
                             case FilterChipType::Channels:
@@ -43826,7 +45020,7 @@ void RenderUI(AppState& state) {
                 ImGui::PushStyleColor(ImGuiCol_Button, useLightThemeFilterChips ? ImVec4(0.62f, 0.60f, 0.50f, 0.92f) : ImVec4(0.44f, 0.36f, 0.23f, 0.28f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, useLightThemeFilterChips ? ImVec4(0.56f, 0.54f, 0.44f, 0.98f) : ImVec4(0.56f, 0.44f, 0.28f, 0.44f));
                 ImGui::PushStyleColor(ImGuiCol_Text, useLightThemeFilterChips ? ImVec4(1.0f, 1.0f, 1.0f, 0.98f) : ImVec4(0.98f, 0.90f, 0.74f, 0.86f));
-                if (ImGui::Button(L(Main_ClearAllBtn2))) {
+                if (aura::ui::TextInk::Button(L(Main_ClearAllBtn2))) {
                     ClearAllFiltersForShowAll(state);
                     RefreshSearchResults(state, true);
                     state.syncToTab();
@@ -43865,7 +45059,7 @@ void RenderUI(AppState& state) {
             state.qaRegions.resultsFeedbackEmptyVisible = false;
             state.qaRegions.resultsFeedbackSearchingVisible = false;
 #endif
-            if (state.viewMode == ViewMode::Browser || !state.database.isOpen() ||
+            if (state.viewMode == ViewMode::Browser ||
                 state.startupNeedsDatabaseSetup || state.dbSwitchAwaitingResults ||
                 bodyRect.GetWidth() < 80.0f || bodyRect.GetHeight() < 60.0f) {
                 return;
@@ -43878,6 +45072,23 @@ void RenderUI(AppState& state) {
                 ResultsFeedbackFontScope() { if (font) ImGui::PushFont(font); }
                 ~ResultsFeedbackFontScope() { if (font) ImGui::PopFont(); }
             } feedbackFontScope;
+
+#if defined(__APPLE__)
+            if (!state.database.isOpen()) {
+                const ImVec2 hintPosition(bodyRect.Min.x + workspacePx(18.0f),
+                                          bodyRect.Min.y + workspacePx(26.0f));
+                const float wrapWidth = bodyRect.Max.x - hintPosition.x - workspacePx(18.0f);
+                ImDrawList* hintDrawList = ImGui::GetWindowDrawList();
+                hintDrawList->PushClipRect(bodyRect.Min, bodyRect.Max, true);
+                hintDrawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), hintPosition,
+                    ImGui::GetColorU32(results.secondaryText),
+                    L(MacStartup_OpenLibraryHint), nullptr, wrapWidth);
+                hintDrawList->PopClipRect();
+                return;
+            }
+#else
+            if (!state.database.isOpen()) return;
+#endif
 
             const auto searchElapsed = std::max(0.0, std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - state.lastSearchStartedAt).count());
@@ -43899,7 +45110,7 @@ void RenderUI(AppState& state) {
             constexpr double kSearchFeedbackDelaySeconds = 0.4;
             const bool searching =
                 !emptyLibrary && state.asyncSearchInProgress &&
-                searchElapsed >= kSearchFeedbackDelaySeconds;
+                (state.ucsStartupSearchDeferred || searchElapsed >= kSearchFeedbackDelaySeconds);
             const bool noResults =
                 state.viewMode == ViewMode::Database &&
                 !emptyLibrary &&
@@ -43920,6 +45131,19 @@ void RenderUI(AppState& state) {
             if (searching) {
                 char status[256] = {};
                 snprintf(status, sizeof(status), L(Results_SearchingFmt), searchElapsed);
+#if defined(__APPLE__)
+                const ImVec2 textPos(bodyPos.x + workspacePx(18.0f),
+                                     bodyPos.y + workspacePx(26.0f));
+                const float wrapWidth = bodyRect.Max.x - textPos.x - workspacePx(18.0f);
+                if (wrapWidth <= 0.0f) return;
+                const ImVec4 clipRect(bodyRect.Min.x, bodyRect.Min.y, bodyRect.Max.x, bodyRect.Max.y);
+                drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), textPos,
+                                  ImGui::GetColorU32(results.secondaryText),
+                                  status, nullptr, wrapWidth, &clipRect);
+#if ARIS_PREVIEW_ISOLATION
+                const ImVec2 textSize = ImGui::CalcTextSize(status, nullptr, false, wrapWidth);
+#endif
+#else
                 const ImVec2 textSize = ImGui::CalcTextSize(status);
                 const ImVec2 overlaySize((std::max)(120.0f, textSize.x + 24.0f),
                                          textSize.y + 12.0f);
@@ -43936,6 +45160,7 @@ void RenderUI(AppState& state) {
                     ImGui::GetColorU32(uiWithAlpha(results.outline, 0.72f)), 6.0f);
                 const ImVec2 textPos(overlayPos.x + 12.0f, overlayPos.y + 6.0f);
                 drawList->AddText(textPos, ImGui::GetColorU32(results.text), status);
+#endif
 #if ARIS_PREVIEW_ISOLATION
                 state.qaRegions.resultsFeedbackFrame = ImGui::GetFrameCount();
                 state.qaRegions.resultsFeedbackSearchingVisible = true;
@@ -44200,10 +45425,12 @@ void RenderUI(AppState& state) {
         ImFont* numericFont = GetUIListMono();
         const float numericFontPx = numericFont ? workspacePx(numericFont->LegacySize) : listFontPx;
         const float minimumTextHeight = (std::max)(listFontPx, numericFontPx);
-        const float targetRowHeight = (std::max)(workspacePx(static_cast<float>(state.settings.rowHeight)),
-                                                minimumTextHeight + workspacePx(4.0f));
-        const float idealListCellPadY = (std::max)(0.0f, floorf((targetRowHeight - listFontPx) * 0.5f));
-        const float listCellPadY = (std::min)(idealListCellPadY, workspacePx(2.0f));
+        // One source for the row pitch the clipper assumes, the height TableNextRow
+        // enforces and the height every cell must fit inside.
+        const harken::results::RowMetrics rowMetrics = harken::results::ComputeRowMetrics(
+            static_cast<float>(state.settings.rowHeight), listFontPx, minimumTextHeight, workspaceScale);
+        const float targetRowHeight = rowMetrics.targetRowHeight;
+        const float listCellPadY = rowMetrics.cellPaddingY;
         ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, listCellPadY));
         if (listFont) ImGui::PushFont(listFont);
         auto DrawListFontText = [&](const char* text) {
@@ -44378,7 +45605,7 @@ void RenderUI(AppState& state) {
                 // keeps its index in saved layouts. It sorts like the waveform
                 // column (no sort id) and behaves like any other column.
                 if (showAuditionHeat) {
-                    ImGui::TableSetupColumn(L(Col_AuditionHeat), ImGuiTableColumnFlags_WidthFixed,
+                    ImGui::TableSetupColumn(L(Col_AuditionHeat), harken::results::kAuditionHeatColumnFlags,
                                             auditionHeatWidth, 0);
                 }
                 ImGui::GetCurrentTable()->DisableDefaultContextMenu = true;
@@ -44672,6 +45899,20 @@ void RenderUI(AppState& state) {
                 }
                 const auto& filteredRows = *filteredRowsPtr;
 
+                // REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST
+                // The click's audition waits here: only after the directory scan and
+                // the sorted/filtered display list for the same directory are in place
+                // may the first visible audio row play. A superseded navigation or
+                // generation just leaves the request stale, so nothing plays.
+                if (state.folderAutoplayPending.Pending() &&
+                    !state.fileBrowser.isDirScanInProgress() &&
+                    !state.fileBrowser.isScanInProgress() &&
+                    state.folderAutoplayPending.Accept(aura::folder_autoplay::View::Browser,
+                                                       state.fileBrowser.getCurrentPath(),
+                                                       state.fileBrowser.navigationEpoch())) {
+                    MaybeAutoplayFirstBrowserAudio(state, entries, filteredRows);
+                }
+
                 if (!ImGui::GetIO().WantTextInput &&
                     !ImGui::GetIO().KeyCtrl &&
                     !ImGui::GetIO().KeyShift &&
@@ -44869,6 +46110,7 @@ void RenderUI(AppState& state) {
                                     if (ImGui::IsMouseDoubleClicked(0)) {
                                         if (entry.isDirectory) {
                                             NavigateBrowserToFolder(state, entry.fullPath, state.fileBrowser.getScope());
+                                            RequestBrowserFolderClickAutoplay(state);
                                         } else {
                                             BeginBrowserPathAudition(state, entry, true);
                                             PlaybackAction action = GetPlaybackAction(state.settings, wasPlaying, selectionChanged, true);
@@ -44891,6 +46133,7 @@ void RenderUI(AppState& state) {
                                     // 就算点在波形列，双击文件夹依然要能进入
                                     if (ImGui::IsMouseDoubleClicked(0) && entry.isDirectory) {
                                         NavigateBrowserToFolder(state, entry.fullPath, state.fileBrowser.getScope());
+                                        RequestBrowserFolderClickAutoplay(state);
                                     }
                                 }
                             }
@@ -45651,8 +46894,8 @@ void RenderUI(AppState& state) {
                 // 行高 = 设定行高 + CellPadding.y*2，像素取整避免滚动抖动。
                 // 名称换行时文字用满整行高度（含上下留白），三行文字在设定行高内完整显示，
                 // 行高本身不因换行额外增加。
-                const float fixedRowHeight = floorf(targetRowHeight) - listCellPadY * 2.0f;
-                const float actualRowHeight = fixedRowHeight + listCellPadY * 2.0f; // Row height including cell padding.
+                const float fixedRowHeight = rowMetrics.rowContentHeight;
+                const float actualRowHeight = rowMetrics.rowHeight; // Row height including cell padding.
                 const std::string activePlaybackPath =
                     kUseIndustrialGrayPlayedFilename && state.audioEngine.isPlaying()
                         ? state.audioEngine.getLoadedFilePath() : std::string{};
@@ -47416,10 +48659,12 @@ void RenderUI(AppState& state) {
                         const float heatColumnWidth = resultsTable->Columns[auditionHeatColumnIndex].WidthGiven;
                         const float heatCellWidth = (std::max)((std::min)(ImGui::GetContentRegionAvail().x,
                                                                          heatColumnWidth), 0.0f);
-                        // Cover the whole row so hovering anywhere in the cell shows the
-                        // hint, not just the text line.
-                        const float heatCellHeight = (std::max)(
-                            resultsTable->RowPosY2 - resultsTable->RowPosY1, ImGui::GetTextLineHeight());
+                        // Fill exactly the row's content box. The table adds CellPadding.y
+                        // above and below every cell on its own, so a cell as tall as the
+                        // whole row would grow the row past the RowMinHeight the list
+                        // clipper was given and the list would jump on every scroll step.
+                        const float heatCellHeight = harken::results::AuditionHeatCellHeight(
+                            actualRowHeight, listCellPadY);
                         const ImVec2 heatCellMin = ImGui::GetCursorScreenPos();
                         ImGui::Dummy(ImVec2(heatCellWidth, heatCellHeight));
                         char heatTooltip[96];
@@ -47533,11 +48778,7 @@ void RenderUI(AppState& state) {
     aura::search::Pump(
         state,
         [](AppState& appState, AsyncSearchResult& result) {
-            aura::search::Apply(
-                appState, result, g_loadAllBatchRuntime, g_searchQueryTiming,
-                kLoadAllThreshold, g_resultsMiniWaveColumnVisible,
-                BuildAsyncSearchResultApplicationEffects());
-            MarkPlaylistOpenApplied();
+            ApplyAsyncSearchDelivery(appState, result);
         },
         [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
 #ifdef _WIN32
@@ -47980,7 +49221,12 @@ void RenderUI(AppState& state) {
     }
     s_bottomStatusWasScanning = bottomStatusScanningNow;
 
+    const bool showSearchSyntaxError =
+        state.viewMode == ViewMode::Database &&
+        state.filterQueryState == FilterQueryState::Error &&
+        state.filterQuerySyntaxError;
     auto BuildInlineBottomStatusText = [&]() -> std::string {
+        if (showSearchSyntaxError) return std::string();
         std::string status;
         if (bottomStatusScanningNow) {
             int scanProgress = state.scanProgress.load();
@@ -48080,6 +49326,7 @@ void RenderUI(AppState& state) {
         return status;
     };
     auto BuildTransportItemCountText = [&]() -> std::string {
+        if (showSearchSyntaxError) return std::string();
         if (bottomStatusScanningNow ||
             (state.scanCompletionPending.load(std::memory_order_acquire) && state.scanTotal.load() > 0) ||
             (state.scanSummaryToastUntil > ImGui::GetTime() && state.scanTotal.load() > 0) ||
@@ -48269,6 +49516,13 @@ void RenderUI(AppState& state) {
         const float kBarH = waveTransportH; // 底板总高度；控件尺寸不变，只收紧上下留白
         const float kBarPadX = workspacePx(8.0f);      // 左右内边距
         const float kModGap  = workspacePx(16.0f);     // 模块间统一间距
+        constexpr float kExportMinWidth = 90.0f;
+        const bool showRegionExport = hasRegion && state.audioEngine.isLoaded();
+        const ImVec2 exportSize = showRegionExport
+            ? aura::ui::FittedActionButtonSize(L(Main_ExportRegionBtn), ImVec2(kExportMinWidth, 24.0f))
+            : ImVec2(0.0f, 0.0f);
+        const float exportExtraWidth = std::max(0.0f, exportSize.x - kExportMinWidth);
+        const float exportModuleGap = std::max(workspacePx(4.0f), kModGap - exportExtraWidth * 0.5f - std::min(2.0f, exportExtraWidth));
         const bool kDockTransportModeInWaveFooter = true; // Low-priority playback/mode controls live mini + centered in footer.
         ImDrawList* barDl    = ImGui::GetWindowDrawList();
         ImVec2 barOrigin     = ImGui::GetCursorScreenPos();
@@ -48357,7 +49611,8 @@ void RenderUI(AppState& state) {
             barDl->AddLine(ImVec2(rMin.x + 6.0f, rMax.y - 1.0f), ImVec2(rMax.x - 6.0f, rMax.y - 1.0f),
                            modeBorder, isMusicMode ? 2.0f : 1.0f);
 
-            ImVec2 textPos(curX + 8.0f, modeBtnY + (modeBtnH - ImGui::GetTextLineHeight()) * 0.5f);
+            ImVec2 textPos(curX + 8.0f, aura::ui::TextInk::LabelOrigin(
+                ImRect(rMin, rMax), modeLabel, ImVec2(0.0f, 0.5f)).y);
             barDl->AddText(textPos, modeText, modeLabel);
 
             ImGui::SetCursorScreenPos(rMin);
@@ -48425,10 +49680,12 @@ void RenderUI(AppState& state) {
             ImFont* mono = GetUIWaveformTimecodeFont();
             const float tcFontSize = workspacePx((float)kChromeFontPx * 1.57f);
             ImVec2 tcTextSize = mono ? mono->CalcTextSizeA(tcFontSize, FLT_MAX, 0.0f, tcText) : ImGui::CalcTextSize(tcText);
-            ImVec2 tcTextPos(
-                tcPos.x + (tcWidth - tcTextSize.x) * 0.5f,
-                tcPos.y + (tcHeight - tcTextSize.y) * 0.5f - 1.0f
-            );
+            if (mono) ImGui::PushFont(mono, tcFontSize);
+            const float tcTextY = aura::ui::TextInk::LabelOrigin(
+                ImRect(ImVec2(tcPos.x, tcPos.y), ImVec2(tcPos.x + tcWidth, tcPos.y + tcHeight)),
+                tcText, ImVec2(0.5f, 0.5f)).y;
+            if (mono) ImGui::PopFont();
+            ImVec2 tcTextPos(tcPos.x + (tcWidth - tcTextSize.x) * 0.5f, tcTextY);
             ImU32 tcColor = tcHovered
                 ? kThemeTimecodeTextHover
                 : ImGui::GetColorU32(transportBarIsDark
@@ -48864,7 +50121,8 @@ void RenderUI(AppState& state) {
 
             const ImVec2 kbBadgeMax(kbBadgePos.x + kKeyBpmWidth, kbBadgePos.y + kKeyBpmHeight);
             const ImU32 kbBadgeBgU32 = ImGui::GetColorU32(kbBadgeBg);
-            const float textY = kbBadgePos.y + (kKeyBpmHeight - ImGui::GetTextLineHeight()) * 0.5f;
+            const float textY = aura::ui::TextInk::LabelOrigin(
+                ImRect(kbBadgePos, kbBadgeMax), keyStr.c_str(), ImVec2(0.0f, 0.5f)).y;
             const ImVec4 kbClipRect(kbBadgePos.x + 6.0f, kbBadgePos.y,
                                     kbBadgeMax.x - 6.0f, kbBadgeMax.y);
 
@@ -49046,10 +50304,10 @@ void RenderUI(AppState& state) {
             const ImVec4 volumeShellSurface = TransportContrast::Over(
                 ImGui::ColorConvertU32ToFloat4(kThemeControlShell), transportBarBg);
             float jitter = isOverdriven ? (signalLevel * 1.5f * sinf(time * 40.0f)) : 0.0f;
-            ImVec2 textDrawPos(
-                volPos.x + (volWidth - textSize.x) / 2,
-                volPos.y + (volHeight - textSize.y) / 2 + jitter
-            );
+            ImVec2 textDrawPos = aura::ui::TextInk::LabelOrigin(
+                ImRect(volPos, ImVec2(volPos.x + volWidth, volPos.y + volHeight)),
+                volText, ImVec2(0.5f, 0.5f));
+            textDrawPos.y += jitter;
             auto volumeSurfaceAt = [&](float x) {
                 const float offset=x-(volPos.x+2);
                 // Match the existing rectangles and their paint order, including
@@ -49440,12 +50698,12 @@ void RenderUI(AppState& state) {
                         }
                         ImGui::SameLine();
                         if (bmCur > 0.0f) {
-                            if (ImGui::SmallButton(L(Main_SwitchOff))) {
+                            if (aura::ui::TextInk::SmallButton(L(Main_SwitchOff))) {
                                 state.audioEngine.setBassMonoFreq(0.0f);
                                 ImGui::CloseCurrentPopup();
                             }
                         } else {
-                            if (ImGui::SmallButton(L(Main_SwitchOn))) {
+                            if (aura::ui::TextInk::SmallButton(L(Main_SwitchOn))) {
                                 float val = (float)atof(bmInputBuf);
                                 if (val >= 20.0f && val <= 500.0f)
                                     state.audioEngine.setBassMonoFreq(val);
@@ -49499,9 +50757,9 @@ void RenderUI(AppState& state) {
         }
 
         // [原则4] 分割线 — volume 组与选区之间
-        curX += kModGap * 0.5f;
+        curX += exportModuleGap * 0.5f;
         DrawTBDivider(curX);
-        curX += kModGap * 0.5f;
+        curX += exportModuleGap * 0.5f;
 
         //  MODULE 3.5: BPM Detection (music mode only, F-033)
 
@@ -49545,10 +50803,10 @@ void RenderUI(AppState& state) {
 
                 if (state.pendingBpm.isAnalyzing) {
                     ImGui::BeginDisabled();
-                    ImGui::Button(L(Main_BpmMenuBtn), ImVec2(58.0f, bpmBtnH));
+                    aura::ui::TextInk::Button(L(Main_BpmMenuBtn), ImVec2(58.0f, bpmBtnH));
                     ImGui::EndDisabled();
                 } else {
-                    if (ImGui::Button(L(Main_BpmDetectBtn), ImVec2(58.0f, bpmBtnH))) {
+                    if (aura::ui::TextInk::Button(L(Main_BpmDetectBtn), ImVec2(58.0f, bpmBtnH))) {
                         DIAG_ACTION("Music", "DetectBpmShortcut");
                         SubmitBpmDetect();
                     }
@@ -49558,7 +50816,7 @@ void RenderUI(AppState& state) {
                 curX = ImGui::GetItemRectMax().x + 4.0f;
 
                 ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                if (ImGui::Button(L(Main_TapTempoBtn), ImVec2(50.0f, bpmBtnH))) {
+                if (aura::ui::TextInk::Button(L(Main_TapTempoBtn), ImVec2(50.0f, bpmBtnH))) {
                     DIAG_ACTION("Music", "TapTempoShortcut");
                     state.tapTempo.tap();
                     if (state.tapTempo.hasResult()) {
@@ -49586,7 +50844,7 @@ void RenderUI(AppState& state) {
                             HarkenSearch::SetTooltip(L(Main_NoTempoTooltip));
                         curX = ImGui::GetItemRectMax().x + 4.0f;
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                        if (ImGui::SmallButton(L(Main_IconCross))) {
+                        if (aura::ui::TextInk::SmallButton(L(Main_IconCross))) {
                             state.pendingBpm.isReady = false;
                             state.pendingBpm.failed  = false;
                         }
@@ -49599,7 +50857,7 @@ void RenderUI(AppState& state) {
                         curX = ImGui::GetItemRectMax().x + 4.0f;
 
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                        if (ImGui::SmallButton("/2")) {
+                        if (aura::ui::TextInk::SmallButton("/2")) {
                             state.pendingBpm.bpm *= 0.5f;
                             state.pendingBpm.bubbleTimer = 0.0;
                         }
@@ -49607,7 +50865,7 @@ void RenderUI(AppState& state) {
                         curX = ImGui::GetItemRectMax().x + 2.0f;
 
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                        if (ImGui::SmallButton(L(Main_HalfSpeedBtn))) {
+                        if (aura::ui::TextInk::SmallButton(L(Main_HalfSpeedBtn))) {
                             state.pendingBpm.bpm *= 2.0f;
                             state.pendingBpm.bubbleTimer = 0.0;
                         }
@@ -49615,7 +50873,7 @@ void RenderUI(AppState& state) {
                         curX = ImGui::GetItemRectMax().x + 6.0f;
 
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                        if (ImGui::SmallButton(L(Main_IconCheck))) {
+                        if (aura::ui::TextInk::SmallButton(L(Main_IconCheck))) {
                             if (state.currentFileId >= 0) {
                                 state.database.setMusicBpm(
                                     state.currentFileId,
@@ -49644,7 +50902,7 @@ void RenderUI(AppState& state) {
                         curX = ImGui::GetItemRectMax().x + 2.0f;
 
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                        if (ImGui::SmallButton(L(Main_IconCross))) {
+                        if (aura::ui::TextInk::SmallButton(L(Main_IconCross))) {
                             state.pendingBpm.isReady = false;
                             state.pendingBpm.failed  = false;
                             state.tapTempo.reset();
@@ -49673,7 +50931,7 @@ void RenderUI(AppState& state) {
                             state.beatGridVisible
                                 ? ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]
                                 : ImGui::GetStyle().Colors[ImGuiCol_Button]);
-                        if (ImGui::Button(L(Main_GridToggleBtn), ImVec2(38.0f, bpmBtnH))) {
+                        if (aura::ui::TextInk::Button(L(Main_GridToggleBtn), ImVec2(38.0f, bpmBtnH))) {
                             state.beatGridVisible = !state.beatGridVisible;
                             if (state.beatGridVisible && availBpm > 0.0f)
                                 state.beatGridBpm = availBpm;
@@ -49693,7 +50951,7 @@ void RenderUI(AppState& state) {
                         state.beatGridSnapEnabled
                             ? ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]
                             : ImGui::GetStyle().Colors[ImGuiCol_Button]);
-                    if (ImGui::Button(L(Main_BeatSnapBtn), ImVec2(26.0f, bpmBtnH))) // ⊞
+                    if (aura::ui::TextInk::Button(L(Main_BeatSnapBtn), ImVec2(26.0f, bpmBtnH))) // ⊞
                         state.beatGridSnapEnabled = !state.beatGridSnapEnabled;
                     ImGui::PopStyleColor();
                     if (HoveredForHelp())
@@ -49702,7 +50960,7 @@ void RenderUI(AppState& state) {
                     curX = ImGui::GetItemRectMax().x + 4.0f;
 
                     ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                    if (ImGui::SmallButton("<<")) {
+                    if (aura::ui::TextInk::SmallButton("<<")) {
                         state.beatGridOffset -= 0.010f;
                         if (state.beatGridOffset < 0.0f) state.beatGridOffset = 0.0f;
                     }
@@ -49711,7 +50969,7 @@ void RenderUI(AppState& state) {
                     curX = ImGui::GetItemRectMax().x + 2.0f;
 
                     ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                    if (ImGui::SmallButton(">>"))
+                    if (aura::ui::TextInk::SmallButton(">>"))
                         state.beatGridOffset += 0.010f;
                     if (HoveredForHelp())
                         HarkenSearch::SetTooltip(L(Main_GridNudgePlusTooltip));
@@ -49732,7 +50990,7 @@ void RenderUI(AppState& state) {
                         HarkenSearch::SetTooltip(L(Main_BpmBatchScanningTooltip), frac * 100.f, done, total);
                     curX = ImGui::GetItemRectMax().x + 4.0f;
                     ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
-                    if (ImGui::SmallButton(L(Main_BatchStopCancelBtn)))
+                    if (aura::ui::TextInk::SmallButton(L(Main_BatchStopCancelBtn)))
                         state.musicAnalyzer.batchCancel();
                     curX = ImGui::GetItemRectMax().x + 6.0f;
                 } else {
@@ -49773,7 +51031,7 @@ void RenderUI(AppState& state) {
                         curX = ImGui::GetItemRectMax().x + 4.0f;
                         ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(bpmBtnH)));
                     }
-                    if (ImGui::SmallButton(L(Main_ScanBpmBtn))) {
+                    if (aura::ui::TextInk::SmallButton(L(Main_ScanBpmBtn))) {
                         DIAG_ACTION("Music", "ScanBpmButton");
                         s_lastBatchDone  = 0;
                         s_lastBatchFound = 0;
@@ -49815,14 +51073,13 @@ void RenderUI(AppState& state) {
         //  注：选区时间文字已下移至底部文件名栏居中低调显示
         //      (见 waveFileNameBar 绘制段)
 
-        if (hasRegion && state.audioEngine.isLoaded()) {
-            const float expH = 24.0f;
+        if (showRegionExport) {
             // Export region button
-            ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(expH)));
+            ImGui::SetCursorScreenPos(ImVec2(curX, TB_CENTER_Y(exportSize.y)));
             const ImVec4 exportSurface = TransportContrast::Over(ImGui::GetStyleColorVec4(ImGuiCol_Button), transportBarBg);
             ImGui::PushStyleColor(ImGuiCol_Text, TransportContrast::ForSurface(
                 ImGui::GetStyleColorVec4(ImGuiCol_Text), exportSurface, 4.7));
-            const bool exportRegionClicked = ImGui::Button(L(Main_ExportRegionBtn), ImVec2(90, expH));
+            const bool exportRegionClicked = aura::ui::TextInk::Button(L(Main_ExportRegionBtn), exportSize);
             TransportVisualAudit::Item("selection.export", true, ImGui::GetColorU32(ImGuiCol_Text), ImGui::GetColorU32(exportSurface));
             ImGui::PopStyleColor();
             if (exportRegionClicked) {
@@ -49842,7 +51099,7 @@ void RenderUI(AppState& state) {
                     }
                 }
             }
-            curX = ImGui::GetItemRectMax().x + 8.0f;
+            curX = ImGui::GetItemRectMax().x + (exportExtraWidth > 0.0f ? 4.0f : 8.0f);
         }
 
         const std::string transportItemCountText =
@@ -49856,7 +51113,7 @@ void RenderUI(AppState& state) {
 // 响应式折叠等级计算
         // 可用宽度 = 工具栏右边界 - 左侧已占用位置
         float m5RightEdge = barOrigin.x + barW - kBarPadX;
-        float m5LeftBound = curX + kModGap;
+        float m5LeftBound = curX + exportModuleGap;
         float m5Avail = m5RightEdge - m5LeftBound;
         if (m5Avail < 0) m5Avail = 0;
 
@@ -50095,7 +51352,7 @@ void RenderUI(AppState& state) {
         ImGui::PopStyleVar();
         if (m5HasOverflow) {
             ImGui::SameLine(0, 4.0f);
-            if (ImGui::Button(L(Main_M5OverflowBtn), ImVec2(26, 0))) {
+            if (aura::ui::TextInk::Button(L(Main_M5OverflowBtn), ImVec2(26, 0))) {
                 ImGui::OpenPopup("##M5OverflowPopup");
             }
             TransportVisualAudit::Item("spectrum.overflow", true, ImGui::GetColorU32(ImGuiCol_Text), ImGui::GetColorU32(ImGuiCol_Button));
@@ -50145,10 +51402,12 @@ void RenderUI(AppState& state) {
         if (!topBarStatusText.empty() && topBarStatusMaxX > topBarStatusMinX + 48.0f) {
             ImFont* statusFont = GetUIFontRegular();
             const float statusFontSize = statusFont ? statusFont->LegacySize : ImGui::GetFontSize();
-            const ImVec2 statusTextSize = statusFont
-                ? statusFont->CalcTextSizeA(statusFontSize, FLT_MAX, 0.0f, topBarStatusText.c_str())
-                : ImGui::CalcTextSize(topBarStatusText.c_str());
-            const float statusTextY = barOrigin.y + std::floor((kBarH - statusTextSize.y) * 0.5f);
+            if (statusFont) ImGui::PushFont(statusFont, statusFontSize);
+            const float statusTextY = aura::ui::TextInk::LabelOrigin(
+                ImRect(ImVec2(topBarStatusMinX, barOrigin.y),
+                       ImVec2(topBarStatusMaxX, barOrigin.y + kBarH)),
+                topBarStatusText.c_str(), ImVec2(0.0f, 0.5f)).y;
+            if (statusFont) ImGui::PopFont();
             const float statusTextX = topBarStatusMinX + 8.0f;
             const ImVec4 statusTone = uiWithAlpha(
                 uiMix(transportColors.text, transportColors.waveform, transportBarIsDark ? 0.10f : 0.18f),
@@ -50566,11 +51825,11 @@ void RenderUI(AppState& state) {
             pwDl->AddRect(segTL, segBR, pitchWheelBorder, 2.0f, 0, 1.0f);
             const char* segLblL = "ST";
             const char* segLblR = "Hz";
-            ImVec2 segLSz = ImGui::CalcTextSize(segLblL);
-            ImVec2 segRSz = ImGui::CalcTextSize(segLblR);
-            pwDl->AddText(ImVec2(pwX + 2 + (segHalfW - segLSz.x) * 0.5f, segY + (segH - segLSz.y) * 0.5f),
+            pwDl->AddText(aura::ui::TextInk::CenteredLabelPos(
+                              ImVec2(pwX + 2, segY), ImVec2(pwX + 2 + segHalfW, segY + segH), segLblL),
                           freqShiftMode ? segInactiveTxt : segActiveTxt, segLblL);
-            pwDl->AddText(ImVec2(pwX + 2 + segHalfW + (segHalfW - segRSz.x) * 0.5f, segY + (segH - segRSz.y) * 0.5f),
+            pwDl->AddText(aura::ui::TextInk::CenteredLabelPos(
+                              ImVec2(pwX + 2 + segHalfW, segY), ImVec2(pwX + 2 + segTotalW, segY + segH), segLblR),
                           freqShiftMode ? segActiveTxt : segInactiveTxt, segLblR);
 
 // INTERACTION
@@ -50692,6 +51951,7 @@ void RenderUI(AppState& state) {
         // Sticky gate: 首次等 detail 精度，避免 mini→detail 水平位移；同文件内保留 live。
         bool hasLiveWaveform = HasShowableMainWaveform(state, fileInfo, wfPtr);
         bool waveformValid = hasLiveWaveform;
+        const auto spectralPaint = CurrentWaveformSpectralPaint(state, fileInfo, isAudioLoaded && hasLiveWaveform);
         {
             static bool s_mainPanelMainWaveContextUsable = false;
             const bool mainPanelContextUsable = isAudioLoaded && waveformValid;
@@ -50813,7 +52073,7 @@ void RenderUI(AppState& state) {
                     if (hasLiveWaveform) {
                         DrawMainWaveform(*wfPtr, playPos, waveformWidth, waveHeight,
                             inPt, outPt, state.waveformDisplayZoom, state.waveformDisplayViewCenter,
-                            fileInfo.durationSeconds, (int)state.waveformColorMode,
+                            fileInfo.durationSeconds, spectralPaint,
                             false, 1.0f, volScale, isReversed, drawStyle,
                             state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                             state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -50880,7 +52140,7 @@ void RenderUI(AppState& state) {
                     if (hasLiveWaveform) {
                         DrawMainWaveform(*wfPtr, playPos, waveformWidth, waveformHeight,
                             inPt, outPt, state.waveformDisplayZoom, state.waveformDisplayViewCenter,
-                            fileInfo.durationSeconds, (int)state.waveformColorMode,
+                            fileInfo.durationSeconds, spectralPaint,
                             useTransparentBg, waveAlpha, volScale, isReversed, drawStyle,
                             state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                             state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -50948,7 +52208,7 @@ void RenderUI(AppState& state) {
                 if (hasLiveWaveform) {
                     DrawMainWaveform(*wfPtr, playPos, waveformWidth, waveformHeight,
                         inPt, outPt, state.waveformDisplayZoom, state.waveformDisplayViewCenter,
-                        fileInfo.durationSeconds, (int)state.waveformColorMode,
+                        fileInfo.durationSeconds, spectralPaint,
                         false, 1.0f, volScale, isReversed, drawStyle,
                         state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                         state.uiState.waveformTrimRefineActive ? 1.45f : 1.0f);
@@ -50970,6 +52230,7 @@ void RenderUI(AppState& state) {
         // Allow overlap so zoom and scrollbar controls can remain above the overlay.
         const ImGuiHoveredFlags wfHoverBase = ImGuiHoveredFlags_AllowWhenOverlappedByItem;
         const bool waveformHovered = ImGui::IsItemHovered(wfHoverBase);
+        ThemeInspector::RegisterLastItem("waveform.mainArea", "Main waveform", "src/main.cpp");
         const bool waveformHelpHovered = ImGui::IsItemHovered(
             wfHoverBase | ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_NoSharedDelay);
         bool waveformSoloCapsuleHovered = false;
@@ -51165,8 +52426,9 @@ void RenderUI(AppState& state) {
                 ImVec2 textSize = ImGui::CalcTextSize(zoomText);
                 // Avoid clipped text: only render inside the bar when there is enough vertical room.
                 if (scrollBarHeight >= textSize.y + 4.0f) {
-                    scrollDl->AddText(ImVec2(scrollPos.x + (scrollWidth - textSize.x) / 2,
-                                            scrollPos.y + (scrollBarHeight - textSize.y) / 2),
+                    scrollDl->AddText(aura::ui::TextInk::LabelOrigin(
+                        ImRect(scrollPos, ImVec2(scrollPos.x + scrollWidth, scrollPos.y + scrollBarHeight)),
+                        zoomText, ImVec2(0.5f, 0.5f)),
                                       isLightWaveTheme && wsc ? wsc->wZoomLabel : IM_COL32(126, 154, 194, 196), zoomText);
                 }
 
@@ -51256,9 +52518,10 @@ void RenderUI(AppState& state) {
             const char* footerLoudnessLabel = "Loudness";
             const ImVec2 footerLoudnessTextSize = ImGui::CalcTextSize(footerLoudnessLabel);
             const float footerLoudnessBtnW = std::ceil(footerLoudnessTextSize.x + 10.0f);
+            const float footerPairW = footerMiniModeW + footerMiniModeGap + footerLoudnessBtnW;
             const float footerMiniTotalW =
                 footerMiniPrevW + footerMiniStepGap + footerMiniPlayW + footerMiniStepGap + footerMiniPrevW +
-                footerMiniClusterGap + footerMiniModeW * 3.0f + footerLoudnessBtnW + footerMiniModeGap * 3.0f;
+                footerMiniClusterGap + 3.0f * (footerMiniModeW + footerMiniModeGap) + footerPairW;
             const bool hasDawWidget = !state.settings.dawTargets.empty();
             const float dawW = hasDawWidget ? 250.0f : 0.0f;
             const float dawH = 24.0f;
@@ -51295,12 +52558,20 @@ void RenderUI(AppState& state) {
             float inP = state.audioEngine.getInPoint();
             float outP = state.audioEngine.getOutPoint();
             const bool footerHasRegionSelection = isAudioLoaded && (inP > 0.0f || outP < 1.0f);
+            const float leftEdge = p0.x + footerPadX;
+            const float rightEdge = p1.x - dawReservedW - footerPadX;
+            const bool footerShowControls = kDockTransportModeInWaveFooter && rightEdge - leftEdge >= footerPairW;
+            const bool fullTransportFits = rightEdge - leftEdge >= footerMiniTotalW;
+            const bool footerShowFullTransport = footerShowControls && fullTransportFits && !footerHasRegionSelection;
+            const float layoutWidth = fullTransportFits ? footerMiniTotalW : footerPairW;
+            const float layoutStart = std::clamp(p0.x + (waveformWidth - layoutWidth) * 0.5f, leftEdge,
+                std::max(leftEdge, rightEdge - layoutWidth));
+            const float footerControlStart = footerShowFullTransport ? layoutStart :
+                layoutStart + layoutWidth - footerPairW;
             char regionBuf[128] = {};
             ImVec2 regionTextSize(0.0f, 0.0f);
             ImVec2 regionCapsuleMin(0.0f, 0.0f);
             ImVec2 regionCapsuleMax(0.0f, 0.0f);
-            float footerCenterReserveW =
-                footerHasRegionSelection ? 0.0f : (kDockTransportModeInWaveFooter ? footerMiniTotalW + 18.0f : 0.0f);
             if (footerHasRegionSelection) {
                 if (outP < inP) std::swap(inP, outP);
                 float inSec = inP * fileInfo.durationSeconds;
@@ -51312,35 +52583,27 @@ void RenderUI(AppState& state) {
                 const float capPadX = 12.0f;
                 const float capPadY = 4.0f;
                 const float capH = std::min(waveFileNameBarHeight - 4.0f, regionTextSize.y + capPadY * 2.0f);
-                const float capW = std::min(
-                    std::max(regionTextSize.x + capPadX * 2.0f, 160.0f),
-                    std::max(180.0f, waveformWidth - dawReservedW - 140.0f));
-                float capX = p0.x + waveformWidth * 0.5f - capW * 0.5f;
-                capX = std::clamp(
-                    capX,
-                    p0.x + 120.0f,
-                    std::max(p0.x + 120.0f, p0.x + waveformWidth - dawReservedW - capW - 10.0f));
+                const float capRight = footerShowControls ? footerControlStart - 10.0f : rightEdge;
+                const float capW = std::min(std::max(regionTextSize.x + capPadX * 2.0f, 160.0f),
+                    std::max(0.0f, capRight - leftEdge));
+                const float capX = std::clamp(p0.x + (waveformWidth - capW) * 0.5f,
+                    leftEdge, std::max(leftEdge, capRight - capW));
                 const float capY = p0.y + std::floor((waveFileNameBarHeight - capH) * 0.5f);
                 regionCapsuleMin = ImVec2(std::floor(capX), capY);
                 regionCapsuleMax = ImVec2(std::floor(capX + capW), capY + capH);
-                footerCenterReserveW = capW + 20.0f;
             }
 
             // 4. Left filename lane ? clipped so it never collides with center / DAW lanes.
             footerDl->PushClipRect(p0, p1, true);
-            ImVec2 nameTextSize = ImGui::CalcTextSize(footerLeadingText.c_str());
-            float nameY = p0.y + std::floor(std::max(3.0f, (waveFileNameBarHeight - nameTextSize.y) * 0.5f));
+            float nameY = aura::ui::TextInk::LabelOrigin(
+                ImRect(ImVec2(p0.x, p0.y), ImVec2(p0.x + waveformWidth, p0.y + waveFileNameBarHeight)),
+                footerLeadingText.c_str(), ImVec2(0.0f, 0.5f)).y;
             ImU32 textCol = ImGui::GetColorU32(uiWithAlpha(
                 uiMix(footerModules.transport.text, footerBase, footerIsLight ? 0.22f : 0.28f),
                 footerIsLight ? 0.84f : 0.92f));
-            float nameClipRight = p0.x + waveformWidth - footerPadX - dawReservedW;
-            if (footerCenterReserveW > 0.0f) {
-                nameClipRight = std::min(
-                    nameClipRight,
-                    p0.x + waveformWidth * 0.5f - footerCenterReserveW * 0.5f - 10.0f);
-            }
-            nameClipRight = std::max(nameClipRight, p0.x + footerPadX + 24.0f);
-            if (!footerLeadingText.empty()) {
+            float nameClipRight = footerShowControls ? footerControlStart - 10.0f : rightEdge;
+            if (footerHasRegionSelection) nameClipRight = std::min(nameClipRight, regionCapsuleMin.x - 8.0f);
+            if (!footerLeadingText.empty() && nameClipRight > leftEdge) {
                 footerDl->PushClipRect(
                     ImVec2(p0.x + footerPadX, p0.y),
                     ImVec2(nameClipRight, p1.y),
@@ -51350,7 +52613,7 @@ void RenderUI(AppState& state) {
             }
 
             // 5. Region readout: convert center text into a restrained status capsule.
-            if (footerHasRegionSelection) {
+            if (footerHasRegionSelection && regionCapsuleMax.x > regionCapsuleMin.x) {
                 const float regionR = 6.0f;
                 const ImVec4 regionFill = uiWithAlpha(
                     uiMix(footerModules.controls.accent, footerBase, footerIsLight ? 0.84f : 0.88f),
@@ -51407,9 +52670,7 @@ void RenderUI(AppState& state) {
             ImGui::SetCursorScreenPos(p0);
             ImGui::Dummy(ImVec2(waveformWidth, waveFileNameBarHeight));
 
-            // Low-priority transport/mode cluster: mini + centered in footer.
-            // If a waveform region exists, selection text owns the center lane, so hide this cluster.
-            if (kDockTransportModeInWaveFooter && !footerHasRegionSelection) {
+            if (footerShowControls) {
                 ImDrawList* miniDl = ImGui::GetWindowDrawList();
                 const bool footerPlaying = auditionSnapshot.playing;
                 const float btnH = footerMiniBtnH;
@@ -51419,10 +52680,8 @@ void RenderUI(AppState& state) {
                 const float clusterGap = footerMiniClusterGap;
                 const float mW = footerMiniModeW;
                 const float mGap = footerMiniModeGap;
-                const float totalW = footerMiniTotalW;
-                const float maxX = p0.x + waveformWidth - dawReservedW - totalW - 8.0f;
-                float bx = p0.x + waveformWidth * 0.5f - totalW * 0.5f;
-                bx = std::clamp(bx, p0.x + 8.0f, std::max(p0.x + 8.0f, maxX));
+                const float totalW = footerShowFullTransport ? footerMiniTotalW : footerPairW;
+                float bx = footerControlStart;
                 const float by = p0.y + std::floor((waveFileNameBarHeight - btnH) * 0.5f);
                 const ThemeColorScheme& miniSch = ThemeColors::current();
                 const ThemeModuleColors miniModules = ResolveThemeModuleColors(miniSch);
@@ -51469,6 +52728,7 @@ void RenderUI(AppState& state) {
                     0,
                     1.0f);
 
+                if (footerShowFullTransport) {
                 {
                     ImGui::SetCursorScreenPos(ImVec2(bx, by));
                     ImGui::InvisibleButton("##TPrev", ImVec2(ibW, btnH));
@@ -51527,9 +52787,11 @@ void RenderUI(AppState& state) {
                     if (hov) HarkenSearch::SetTooltip("%s", L(Player_TooltipNextHistory));
                 }
                 bx += ibW + clusterGap;
+                }
 
                 const ImVec2 modeRailMin(bx - 2.0f, by + 2.0f);
-                const ImVec2 modeRailMax(bx + mW * 3.0f + footerLoudnessBtnW + mGap * 3.0f + 2.0f, by + btnH - 2.0f);
+                const ImVec2 modeRailMax(bx + footerPairW +
+                    (footerShowFullTransport ? 3.0f * (mW + mGap) : 0.0f) + 2.0f, by + btnH - 2.0f);
                 miniDl->AddRectFilled(modeRailMin, modeRailMax, cModeRail, flatR);
                 miniDl->AddRect(modeRailMin, modeRailMax, cModeRailBorder, flatR, 0, 1.0f);
 
@@ -51554,6 +52816,7 @@ void RenderUI(AppState& state) {
                     return clk;
                 };
 
+                if (footerShowFullTransport) {
                 {
                     static float s_footerShuffleT = state.settings.shufflePlayback ? 1.0f : 0.0f;
                     float speed = ImGui::GetIO().DeltaTime * 5.0f;
@@ -51656,6 +52919,41 @@ void RenderUI(AppState& state) {
                         HarkenSearch::SetTooltip("%s", loopOn ? L(Loop_On) : L(Loop_Off));
                     }
                 }
+                }
+
+                {
+                    ImGui::SetCursorScreenPos({bx, by});
+                    const bool click = ImGui::InvisibleButton("##MSpectralColor", {mW, btnH}, ImGuiButtonFlags_EnableNav);
+                    ThemeInspector::RegisterLastItem(
+                        "waveform.footer.spectralColor", "Spectral color", "src/main.cpp");
+                    const bool hover = ImGui::IsItemHovered();
+                    const bool active = ImGui::IsItemActive();
+                    const bool keyActivate = ImGui::IsItemFocused() && ImGui::IsWindowFocused() &&
+                        !(ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) &&
+                        ImGui::Shortcut(ImGuiKey_Enter, ImGuiInputFlags_RouteFocused);
+                    bool colored = state.waveformColorMode == WaveformColorMode::FrequencyColored;
+                    if (click || keyActivate) {
+                        colored = !colored;
+                        SetWaveformSpectralColorMode(state, colored);
+                    }
+                    miniDl->AddRectFilled({bx, by}, {bx + mW, by + btnH},
+                        active ? cFlatAct : (hover ? cFlatHov : (colored ? cModeActiveGlow : cModeDefaultBg)), flatR);
+                    const ImVec2 center(bx + mW * 0.5f, by + btnH * 0.5f);
+                    constexpr float halfHeights[] = {1.5f, 3.0f, 5.0f, 3.5f, 1.5f};
+                    for (int bar = 0; bar < 5; ++bar) {
+                        const float barX = center.x + (bar - 2) * 2.5f;
+                        const ImU32 ink = colored
+                            ? WaveformSpectralColor::PaletteDataColor(15.0f + bar * 17.5f, miniIsLight) | IM_COL32_A_MASK
+                            : (hover ? cIconHov : cIcon);
+                        miniDl->AddRectFilled({barX - 0.75f, center.y - halfHeights[bar]},
+                            {barX + 0.75f, center.y + halfHeights[bar]}, ink, 0.65f);
+                    }
+                    aura::ui::DrawFocusRing();
+                    if (HoveredForLabel()) HarkenSearch::SetTooltip(L(Waveform_PaletteToggleTip),
+                        colored ? L(View_FreqColor) : L(View_ClassicGreen));
+                    DrawWaveformPalettePopup(state);
+                    bx += mW + mGap;
+                }
 
                 {
                     const bool normalizeOn = state.settings.loudnessNormEnabled;
@@ -51672,11 +52970,9 @@ void RenderUI(AppState& state) {
                         normalizeOn ? cModeActiveGlow : (normalizeHov ? cFlatHov : cModeDefaultBg),
                         flatR);
                     const ImU32 normalizeCol = normalizeOn ? cActiveOn : (normalizeHov ? cIconHov : cIcon);
-                    const ImVec2 loudnessTextSize = ImGui::CalcTextSize("Loudness");
                     miniDl->AddText(
-                        ImVec2(
-                            std::floor(normalizeP.x + (footerLoudnessBtnW - loudnessTextSize.x) * 0.5f),
-                            std::floor(normalizeP.y + (btnH - loudnessTextSize.y) * 0.5f)),
+                        aura::ui::TextInk::CenteredLabelPos(
+                            normalizeP, ImVec2(normalizeP.x + footerLoudnessBtnW, normalizeP.y + btnH), "Loudness"),
                         normalizeCol,
                         "Loudness");
                     bx += footerLoudnessBtnW + mGap;
@@ -52287,7 +53583,11 @@ void RenderUI(AppState& state) {
                     ImGui::Separator();
                     ImGui::TextUnformatted(L(Main_ClickAnySeekHint));
                 } else {
+#if defined(__APPLE__)
+                    ImGui::TextUnformatted(L(Main_MainAreaSelectHintMac));
+#else
                     ImGui::TextUnformatted(L(Main_MainAreaSelectHint));
+#endif
                     ImGui::Separator();
                     ImGui::TextUnformatted(L(Main_FadeHandlesHint));
                 }
@@ -52459,12 +53759,13 @@ void RenderUI(AppState& state) {
                          info.fileName.c_str(), info.sampleRate, info.format.c_str());
 
                 ImGui::PushFont(GetUIFontEmphasis());
-                ImVec2 ts = ImGui::CalcTextSize(hudText);
                 ImU32 textCol = kUseLightSoftWaveHud
                     ? ImGui::GetColorU32(kLightSoftHudText)
                     : IM_COL32(220, 235, 255, 255);
-                hudDl->AddText(ImVec2(waveformPos.x + (waveformWidth - ts.x) * 0.5f, hudY0 + (hudHeight - ts.y) * 0.5f),
-                               textCol, hudText);
+                hudDl->AddText(aura::ui::TextInk::LabelOrigin(
+                    ImRect(ImVec2(waveformPos.x, hudY0),
+                           ImVec2(waveformPos.x + waveformWidth, hudY0 + hudHeight)),
+                    hudText, ImVec2(0.5f, 0.5f)), textCol, hudText);
                 ImGui::PopFont();
             }
         }
@@ -53053,7 +54354,8 @@ void RenderUI(AppState& state) {
                 hit.side == aura::ui::dock::DockSide::Right ? L(Dock_UxDropRight) :
                 hit.side == aura::ui::dock::DockSide::Top ? L(Dock_UxDropTop) : L(Dock_UxDropBottom);
             const ImVec2 textSize = ImGui::CalcTextSize(hint);
-            const ImVec2 at(box.x + (box.width - textSize.x) * .5f, box.y + (box.height - textSize.y) * .5f);
+            const ImVec2 at = aura::ui::TextInk::LabelOrigin(
+                ImRect(low, high), hint, ImVec2(0.5f, 0.5f));
             if (!resultsHome) {
                 overlay->AddRectFilled(ImVec2(at.x - 10, at.y - 6),
                     ImVec2(at.x + textSize.x + 10, at.y + textSize.y + 6),
@@ -54081,27 +55383,27 @@ void RenderUI(AppState& state) {
             ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings;
         beginSharedDockWindowHost(
             L(Tools_DockTestWindow), &g_dockTestWindowOpen, dockTestControlFlags);
-        if (ImGui::Button(L(Tools_ResetDockTestLayout))) {
+        if (aura::ui::TextInk::Button(L(Tools_ResetDockTestLayout))) {
             ResetDockTestLayout();
         }
-        if (ImGui::Button(L(DockTest_Filter))) {
+        if (aura::ui::TextInk::Button(L(DockTest_Filter))) {
             OpenDockTestModule(kDockTestModuleIds[0], aura::ui::dock::DockSide::Left, 0.24f);
         }
-        if (ImGui::Button(L(DockTest_Info))) {
+        if (aura::ui::TextInk::Button(L(DockTest_Info))) {
             OpenDockTestModule(kDockTestModuleIds[1], aura::ui::dock::DockSide::Right, 0.24f);
         }
-        if (ImGui::Button(L(DockTest_AddNext))) {
+        if (aura::ui::TextInk::Button(L(DockTest_AddNext))) {
             OpenNextDockTestModule();
         }
         ImGui::SameLine();
-        if (ImGui::Button(L(DockTest_AddAll))) {
+        if (aura::ui::TextInk::Button(L(DockTest_AddAll))) {
             OpenAllDockTestModules();
         }
         ImGui::Text("%s: %d/%d; %d/%d",
                     L(DockTest_Capacity), DockTestActiveCount(),
                     kDockTestPanelCapacity, dockedLeafCount,
                     aura::ui::dock::kDockFrameModuleCapacity);
-        if (ImGui::Button(L(DockTest_Band))) {
+        if (aura::ui::TextInk::Button(L(DockTest_Band))) {
             g_dockTestBandHintsVisible = !g_dockTestBandHintsVisible;
         }
         ImGui::End();
@@ -54314,7 +55616,11 @@ void RenderUI(AppState& state) {
             const auto result = state.batchFeatureResults.Snapshot();
             ImGui::TextUnformatted(result.running ? L(ScanUi_SimilarTitle) :
                 result.stopped ? L(ScanUi_AnalysisStopped) : L(ScanUi_AnalysisComplete));
-            if (result.running && result.total > 0) { ImGui::SameLine(0, 12); ImGui::Text("%d / %d", result.Processed(), result.total); }
+            if (result.running && result.total > 0) {
+                ImGui::SameLine(0, 12);
+                if (result.IsChecking()) ImGui::TextUnformatted(FormatSimilarityCheckingProgress(result).c_str());
+                else ImGui::Text("%d / %d", result.VisibleProgress(), result.total);
+            }
             ImGui::SameLine(0, 16);
             if (aura::ui::SmallActionButton(result.running ? L(ScanUi_ViewProgress) : L(ScanUi_ViewResult), aura::ui::ButtonVariant::Quiet)) state.showScanSimilarityDialog = true;
             ThemeInspector::RegisterLastItem("scan.similar.show");

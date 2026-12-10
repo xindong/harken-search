@@ -551,6 +551,7 @@ void AudioEngine::resetState(bool clearVisualWaveform) {
     // No sound survives a reset, so a pending stop must not leak into the next
     // file and force it back to 0 when its first position query runs.
     m_stopResetPending.store(false, std::memory_order_release);
+    m_stopResetSeekFrame.store(AudioStopReset::kNoPendingSeekFrame, std::memory_order_release);
     m_reverseBuffer.clear();
     m_reverseBufferValid = false;
     m_reverse = false;
@@ -3697,15 +3698,20 @@ void AudioEngine::play() {
     MarkPlaybackStartWorkGuardActive();
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_sound && m_isLoaded) {
+        bool restartedDuringStopFade = false;
         if (m_stopResetPending.load(std::memory_order_acquire)) {
-            // Stop 的淡出已结束但尚未归零：从 0 秒重新开始，别从淡出位置续播。
+            // Stop 的淡出尚未归零：从停止归零位置（默认 0 秒，淡出期间用户 seek 过则为该位置）
+            // 重新开始，别从淡出位置续播。
             auto sound = m_sound->Borrow();
-            if (!Platform::AudioPlayback::IsPlaying(sound)) {
-                (void)Platform::AudioPlayback::SeekToFrame(sound, 0);
-                // 淡出把 fader 停在了 0；不还原的话，关掉淡入时下一次 play 是静音的。
-                Platform::AudioPlayback::SetFadeInMilliseconds(sound, 1.0f, 1.0f, 0);
-            }
+            const bool stillFading = Platform::AudioPlayback::IsPlaying(sound);
+            const std::uint64_t resetFrame = AudioStopReset::ResolveStopResetFrame(
+                m_stopResetSeekFrame.load(std::memory_order_acquire));
+            (void)Platform::AudioPlayback::SeekToFrame(sound, resetFrame);
+            // 淡出把 fader 压到了 0（或正压向 0）；还原，否则关掉淡入时下一次 play 是静音的。
+            Platform::AudioPlayback::SetFadeInMilliseconds(sound, 1.0f, 1.0f, 0);
+            restartedDuringStopFade = AudioStopReset::ShouldRestartDuringFade(true, stillFading);
             m_stopResetPending.store(false, std::memory_order_release);
+            m_stopResetSeekFrame.store(AudioStopReset::kNoPendingSeekFrame, std::memory_order_release);
         }
         // Capture playing state BEFORE any stop_time modifications.
         // pause() uses a scheduled stop (not the immediate stop API), so after it fires,
@@ -3770,7 +3776,7 @@ void AudioEngine::play() {
         int fadeMs = m_seekFadeMs.load();
         if (fadeMs < 0) fadeMs = 0;
         if (fadeMs > 60) fadeMs = 60;
-        if (fadeEnabled && fadeMs > 0 && !soundWasPlaying) {
+        if (fadeEnabled && fadeMs > 0 && (!soundWasPlaying || restartedDuringStopFade)) {
             // Fade from silence only for a fresh start. Applying a fade to a
             // playing sound resets its gain and produces a double-start artifact.
             // Capture soundWasPlaying before clearing stop_time; the cleared value
@@ -3806,7 +3812,12 @@ void AudioEngine::pause() {
     if (!m_sound || !m_isLoaded) return;
     m_playIntent = false;
     // Pause keeps the cursor; a pending stop reset belongs to stop(), not here.
-    m_stopResetPending.store(false, std::memory_order_release);
+    // A seek the user made inside the stop window must still land, and only after
+    // the backend has really stopped: keep the pending reset (its completion
+    // applies the recorded frame). Without a recorded seek pause just drops it.
+    if (m_stopResetSeekFrame.load(std::memory_order_acquire) == AudioStopReset::kNoPendingSeekFrame) {
+        m_stopResetPending.store(false, std::memory_order_release);
+    }
 
     const bool fadeEnabled = m_fadeEnabled.load();
     int fadeMs = m_seekFadeMs.load();
@@ -3850,6 +3861,7 @@ void AudioEngine::stop() {
         Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), engineNow + fadeSamples);
         // 淡出期间还不能归零：先等后端真正停下，再由 getPlaybackPosition()
         // 或 play() 完成归零，避免随后的 seek 清掉停止时间后继续出声。
+        m_stopResetSeekFrame.store(AudioStopReset::kNoPendingSeekFrame, std::memory_order_release);
         m_stopResetPending.store(true, std::memory_order_release);
         return;
     }
@@ -4582,7 +4594,11 @@ void AudioEngine::clearInOutPoints() {
     }
     if (m_sound) {
         Platform::AudioPlayback::SetVolume(m_sound->Borrow(), std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)));
-        Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        // The waveform clears region state before seeking. Let an active Stop
+        // finish its fade so the deferred seek can land at the clicked position.
+        if (!m_stopResetPending.load(std::memory_order_relaxed)) {
+            Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        }
     }
 }
 
@@ -4839,7 +4855,11 @@ void AudioEngine::stopRegionPlaybackMode() {
     }
     if (m_sound) {
         Platform::AudioPlayback::SetVolume(m_sound->Borrow(), std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)));
-        Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        // The waveform clears region state before seeking. Let an active Stop
+        // finish its fade so the deferred seek can land at the clicked position.
+        if (!m_stopResetPending.load(std::memory_order_relaxed)) {
+            Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        }
     }
 }
 
@@ -5482,20 +5502,31 @@ void AudioEngine::seekWorkerLoop() {
 void AudioEngine::seekToPosition(float normalizedPos) {
     normalizedPos = std::clamp(normalizedPos, 0.0f, 1.0f);
 
-    // stop() 安排淡出停机后，归零必须等后端真正停止；此刻的 seek(0) 不能
-    // 清除停止时间，否则淡出会被取消并从 0 秒继续播放。用户主动跳到其它
-    // 位置时视为取消这次停止归零。
-    if (m_stopResetPending.load(std::memory_order_acquire)) {
-        if (AudioStopReset::ShouldDeferSeekWhileStopPending(true, normalizedPos)) return;
-        m_stopResetPending.store(false, std::memory_order_release);
-    }
-
     // 只要当前有"新文件正在加载"，seek 就一律预约给新文件，
     // 不要错误地先去跳旧文件。
     if (isLoadFilePending()) {
         m_pendingNormalizedSeek.store(normalizedPos, std::memory_order_relaxed);
         return;
     }
+
+    // stop() 安排淡出停机后，归零必须等后端真正停止；此刻的任何 seek 都不能
+    // 清除停止时间（新文件加载中的 seek 已在上面预约给新文件）。
+    if (m_stopResetPending.load(std::memory_order_acquire)) {
+        // 淡出窗口内的任何 seek 都不能清掉停止时间（否则停止被取消、重新出声）：
+        // 只记下目标，等后端真正停下后再落到该位置。
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_stopResetPending.load(std::memory_order_relaxed) &&
+            AudioStopReset::ShouldDeferSeekWhileStopPending(true, normalizedPos)) {
+            if (m_fileInfo.totalFrames > 0) {
+                const std::uint64_t maxFrame = m_fileInfo.totalFrames - 1;
+                m_stopResetSeekFrame.store(
+                    (std::uint64_t)std::llround((double)normalizedPos * (double)maxFrame),
+                    std::memory_order_release);
+            }
+            return;
+        }
+    }
+
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -5592,13 +5623,16 @@ float AudioEngine::getPlaybackPosition() const {
                 m_stopResetPending.load(std::memory_order_acquire),
                 Platform::AudioPlayback::IsPlaying(sound))) {
             std::lock_guard<std::mutex> lock(m_mutex);
+            std::uint64_t resetFrame = 0;
             // Re-validate under the lock: the sound seen above may have been
             // replaced by a load since then, and the reset must not be applied
             // to a different file (or to a null unique_ptr).
             if (m_stopResetPending.load(std::memory_order_relaxed) && m_sound && m_isLoaded) {
                 auto current = m_sound->Borrow();
                 if (!Platform::AudioPlayback::IsPlaying(current)) {
-                    (void)Platform::AudioPlayback::SeekToFrame(current, 0);
+                    resetFrame = AudioStopReset::ResolveStopResetFrame(
+                        m_stopResetSeekFrame.load(std::memory_order_acquire));
+                    (void)Platform::AudioPlayback::SeekToFrame(current, resetFrame);
                     // The fade-out stopped at 0 gain; set_volume alone does not
                     // clear that fader, so restore it or the next play is silent
                     // (notably when the click-protection fade is disabled).
@@ -5607,8 +5641,9 @@ float AudioEngine::getPlaybackPosition() const {
                         current, std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)));
                 }
                 m_stopResetPending.store(false, std::memory_order_release);
+                m_stopResetSeekFrame.store(AudioStopReset::kNoPendingSeekFrame, std::memory_order_release);
             }
-            return 0.0f;
+            return (float)resetFrame / (float)totalFrames;
         }
         uint64_t cursor = 0;
         cursor = Platform::AudioPlayback::QueryCursor(sound);

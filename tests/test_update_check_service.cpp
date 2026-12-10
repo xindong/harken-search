@@ -410,6 +410,78 @@ void test_successful_preferred_pair_never_touches_the_legacy_pair() {
           "a successful preferred pair never mixes in the legacy pair");
 }
 
+void test_arm64_dual_track_manifest_and_signature_pairs() {
+    auto legacyManifest = kManifest;
+    legacyManifest.replace(legacyManifest.find("windows"), 7, "macos");
+    legacyManifest.replace(legacyManifest.find("x64"), 3, "arm64");
+    legacyManifest.replace(legacyManifest.find("win-x64"), 7, "macos-arm64");
+    auto preferredManifest = legacyManifest;
+    preferredManifest.replace(preferredManifest.find("\"aris\""), 6,
+                              "\"harken-search\"");
+    const std::string legacySignature =
+        "62c922d1e66d7f828807f0862cd96ead241f749426607a371ffe2e17560b8d0108"
+        "64c76667f1c30b28fbb462340e314c2f975dd64183a77976646a02085ac90d";
+    const std::string preferredSignature =
+        "3cefae396e8b300f2d77fcdde209e1d8977e93f9c0987164ff7c2e2b045e8cda"
+        "f083bf01e820382a76f3b93595a4e75a5646408c2117223ec3124be02d28e300";
+
+    for (bool preferredMissing : {false, true}) {
+        for (bool crossedSignature : {false, true}) {
+            NullDownloadTransport downloadTransport;
+            FakePersistence persistence;
+            UpdateRuntime runtime(downloadTransport, persistence, {});
+            ScriptedCheckTransport transport;
+            auto trusted = config();
+            trusted.policy.platform = "macos";
+            trusted.policy.architecture = "arm64";
+            trusted.fallbackManifestUrl = "https://updates.example.invalid/legacy.json";
+            if (preferredMissing) {
+                UpdateCheckFetchResult missing;
+                missing.error = UpdateCheckFetchError::Http4xx;
+                missing.httpStatus = 404;
+                transport.responses.push_back(missing);
+            }
+            transport.responses.push_back(fetched(preferredMissing ? legacyManifest
+                                                                   : preferredManifest));
+            transport.responses.push_back(fetched(preferredMissing != crossedSignature
+                                                      ? legacySignature
+                                                      : preferredSignature));
+            UpdateCheckService service(transport, runtime, trusted);
+            MutableCancellation cancellation;
+
+            const auto result = service.CheckNow(cancellation);
+            std::vector<std::string> actualUrls;
+            for (const auto& request : transport.requests) {
+                actualUrls.push_back(request.url);
+            }
+            std::vector<std::string> expectedUrls{trusted.manifestUrl};
+            if (preferredMissing) {
+                expectedUrls.push_back(trusted.fallbackManifestUrl);
+                expectedUrls.push_back(trusted.fallbackManifestUrl + ".sig");
+            } else {
+                expectedUrls.push_back(trusted.signatureUrl);
+            }
+            check(actualUrls == expectedUrls,
+                  "arm64 double-track fetches only the ordered URLs for the chosen pair");
+            if (crossedSignature) {
+                check(result.disposition == UpdateCheckServiceDisposition::Failed &&
+                          !result.candidateHandoff &&
+                          result.manifestError == ManifestError::SignatureInvalid,
+                      "arm64 verification rejects the other track's valid signature");
+            } else {
+                check(result.disposition == UpdateCheckServiceDisposition::UpdateAvailable &&
+                          result.candidateHandoff.has_value(),
+                      "arm64 verification accepts the correct track's signed manifest");
+            }
+            std::printf("arm64 fixture, v2 %s, %s signature: %zu requests",
+                        preferredMissing ? "404" : "200",
+                        crossedSignature ? "crossed" : "paired", actualUrls.size());
+            for (const auto& url : actualUrls) std::printf(" -> %s", url.c_str());
+            std::printf("; %s\n", result.candidateHandoff ? "candidate" : "no candidate");
+        }
+    }
+}
+
 void test_manual_no_update_runs_immediately_and_supersedes_startup_intent() {
     NullDownloadTransport downloadTransport;
     FakePersistence persistence;
@@ -1466,6 +1538,7 @@ int main() {
     test_scheduled_valid_newer_manifest_returns_owned_handoff_and_periodic_intent();
     test_scheduled_valid_newer_manifest_returns_owned_handoff_and_periodic_intent(true);
     test_successful_preferred_pair_never_touches_the_legacy_pair();
+    test_arm64_dual_track_manifest_and_signature_pairs();
     test_manual_no_update_runs_immediately_and_supersedes_startup_intent();
     test_runtime_owns_check_through_fetch_and_final_cancellation();
     test_response_body_caps_and_lowercase_signature_are_enforced();

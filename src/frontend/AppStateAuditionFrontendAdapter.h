@@ -23,6 +23,7 @@ public:
 
 private:
     bool isPlaying() const override;
+    bool hasPendingStopReset() const override;
     bool isLoaded() const override;
     bool isReversed() const override;
     bool regionLoopEnabled() const override;

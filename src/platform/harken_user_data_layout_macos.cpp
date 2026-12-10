@@ -81,6 +81,13 @@ std::wstring AppSupportRootWide() {
     return Utf8ToWidePath(std::string(home) + "/Library/Application Support");
 }
 
+std::wstring NormalizeRoot(const std::wstring& root) {
+    if (root.empty()) return {};
+    std::error_code error;
+    const fs::path normalized = fs::weakly_canonical(fs::path(WideToUtf8Path(root)), error);
+    return (error ? fs::path(WideToUtf8Path(root)) : normalized).wstring();
+}
+
 }  // namespace
 
 bool PreviewIsolationActive() {
@@ -133,7 +140,7 @@ Roots ResolveRoots() {
 
 std::wstring CanonicalRoot(const Roots& roots) {
     if (roots.localAppData.empty()) return {};
-    return roots.localAppData + L"/ArisAudio";
+    return NormalizeRoot(roots.localAppData) + L"/ArisAudio";
 }
 
 std::wstring CanonicalDatabaseDir(const Roots& roots) {
@@ -215,7 +222,9 @@ Layout EnsureLayout() {
         EnsureDirectory(fs::path(WideToUtf8Path(layout.activeSettingsDir)));
     }
     if (!layout.activeDatabaseDir.empty()) {
-        EnsureDirectory(fs::path(WideToUtf8Path(layout.activeDatabaseDir)));
+        const fs::path databaseDir(WideToUtf8Path(layout.activeDatabaseDir));
+        // Create the layout's cache directory along with its database parent.
+        EnsureDirectory(databaseDir / "Cache");
     }
     g_layoutCached = layout;
     return layout;

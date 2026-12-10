@@ -486,6 +486,12 @@
     [
       "src/MetadataFields.cpp",
       "registerField[1]",
+      "User SubCategory",
+      1
+    ],
+    [
+      "src/MetadataFields.cpp",
+      "registerField[1]",
       "Vendor Category",
       1
     ],
@@ -960,6 +966,12 @@
     [
       "src/MetadataFields.cpp",
       "registerField[2]",
+      "用户子分类",
+      1
+    ],
+    [
+      "src/MetadataFields.cpp",
+      "registerField[2]",
       "用途",
       1
     ],
@@ -1201,12 +1213,6 @@
       "src/main.cpp",
       "assignment:sendToEditorLabel",
       "发送到宿主",
-      1
-    ],
-    [
-      "src/main.cpp",
-      "displayName",
-      "[OK]",
       1
     ],
     [

@@ -8,6 +8,8 @@
 #include "PathUtils.h"  // Canonical folder filtering.
 #include "ScanFailureHistoryCapture.h"
 #include "ScanFailureExport.h"
+#include "ScanFailureDiagnostics.h"
+#include "ScanDialogQaText.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
 #endif
@@ -456,6 +458,9 @@ static uint64_t BuildCoverPrefetchSignature(const AppState& state) {
     mix(HashString64(state.artistFilterBuffer));
     mix(HashString64(state.albumFilterBuffer));
     mix(HashString64(state.categoryFilterBuffer));
+    mix(HashString64(state.subcategoryPrefixFilterBuffer));
+    mix(HashString64(state.subcategoryFilterNormalized));
+    mix((uint64_t)state.subcategoryEmptyFilterActive);
     mix((uint64_t)state.coverFilterActive);
     mix(HashString64(state.coverFilterPath));
     mix((uint64_t)state.searchResults.size());
@@ -1427,6 +1432,9 @@ static std::atomic<bool> g_explicitExitRequested{ false };
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
 static std::atomic<bool> s_qaUpdateExitRequested{ false };
 #endif
+#if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
+static std::atomic<int> s_qaStallProbeMs{ 0 };  // QA-only: pending stall-trace probe duration
+#endif
 static NOTIFYICONDATAW g_trayNid = {};
 static bool g_trayIconAdded = false;
 static const UINT TRAY_CMD_TOGGLE_SHOW = 0x1101;
@@ -1982,6 +1990,46 @@ static LONG WINAPI HarkenSearchCrashHandler(EXCEPTION_POINTERS* pExceptionInfo) 
 }
 
 namespace fs = std::filesystem;
+
+#if ARIS_PREVIEW_ISOLATION
+// QA seam for the scan failure diagnostics bundle: same builder and writer the
+// dialog button uses, but a caller-supplied path, so a capture script can check
+// the real JSON without the blocking native save dialog.
+bool ExportScanFailureDiagnosticsForQa(const std::string& targetUtf8, std::string& error) {
+    if (targetUtf8.empty() || !Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(targetUtf8)) {
+        error = "no target path or path rejected";
+        return false;
+    }
+    HarkenSearch::ScanFailureHistoryStore store(
+        HarkenSearch::DefaultScanFailureHistoryDirectory(Platform::GetAppDataDir()));
+    std::vector<HarkenSearch::ScanFailureReportSummary> summaries;
+    HarkenSearch::ScanFailureReport report;
+    if (!store.Enabled() || !store.List(summaries) || summaries.empty() ||
+        !store.Load(summaries.front().id, report)) {
+        error = store.Enabled() ? "no stored scan failure report" : store.Error();
+        return false;
+    }
+    std::vector<std::string> messages;
+    std::vector<int> counts;
+    for (const auto& entry : report.entries) {
+        messages.push_back(entry.message);
+        counts.push_back(entry.count);
+    }
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+    struct tm utc = {};
+    gmtime_s(&utc, &seconds);
+    char stamp[32] = {};
+    std::strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    const auto context = HarkenSearch::MakeScanFailureDiagnosticsContext(
+        report.folders, report.discovered, report.succeeded, report.skipped, report.failed,
+        messages, counts, stamp);
+    const char* labels[] = {L(ScanUi_FailedPath), L(ScanUi_FailedRead), L(ScanUi_FailedEmpty),
+                            L(ScanUi_FailedSave), L(ScanUi_FailedOther)};
+    const std::vector<std::string> categoryLabels(labels, labels + 5);
+    return HarkenSearch::WriteScanFailureDiagnosticsFile(targetUtf8, context, categoryLabels, &error);
+}
+#endif
 
 // Diagnostic Logging
 
@@ -3154,8 +3202,11 @@ static bool BeginFolderScan(
     state.scanThread = std::thread([&state, foldersToScan, recursive, updateExisting, removeMissing, workerThreads, precomputeWaveforms, buildSimilarityIndexAfterScan, waveformFolderScope, scanGeneration, scanCancelToken, scanDbPath, backfillDbPathSnapshot, backfillDbGenerationSnapshot]() {
       try {
         Database scanDb;
-        const bool scanDbOpen = !scanDbPath.empty() && scanDb.open(scanDbPath);
-        if (!scanDbOpen) {
+        const auto isOpenCancelled = [&] {
+            return state.isScanTaskCancelled(scanGeneration, scanCancelToken);
+        };
+        const bool scanDbOpen = scanDb.openForScan(scanDbPath, state.database, isOpenCancelled);
+        if (!scanDbOpen && !isOpenCancelled()) {
             const std::string err = scanDb.getLastError().empty()
                 ? std::string("open scan database failed")
                 : scanDb.getLastError();
@@ -3168,7 +3219,7 @@ static bool BeginFolderScan(
                 state.scanErrorCount = 1;
                 state.scanFatalFailure.store(true, std::memory_order_release);
             }
-        } else {
+        } else if (scanDbOpen) {
         scanDb.mergeLibraryRoots(foldersToScan);
          aura::GlobalBackfillWorkerPool().stop();
          scanDb.beginScanRollbackSession();
@@ -3877,6 +3928,36 @@ struct MagicEqQaPointer {
     ImGuiMouseButton button = ImGuiMouseButton_Left;
 };
 static MagicEqQaPointer s_magicEqQaPointer;
+#if ARIS_PREVIEW_ISOLATION
+// Injected pointer for the filter "clear all" control. Kept out of the command
+// dispatch chain, which sits at the MSVC block-nesting limit.
+static std::string HandleQaFilterClearPointer(AppState& state, const std::string& raw) {
+    static std::string heldKey;
+    const auto payload = nlohmann::json::parse(raw, nullptr, false);
+    const std::string phase = payload.is_object() && payload.contains("phase") && payload["phase"].is_string()
+                                  ? payload["phase"].get<std::string>()
+                                  : std::string();
+    const auto it = state.qaFilterUiRects.find("clear_all");
+    const bool validTarget = it != state.qaFilterUiRects.end() &&
+        state.searchBuffer[0] != '\0' &&
+        it->second.z > it->second.x && it->second.w > it->second.y;
+    if (!validTarget || s_magicEqQaPointer.pending ||
+        (phase != "hover" && phase != "down" && phase != "up") ||
+        ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
+        (phase == "up" && (!s_magicEqQaPointer.held || heldKey != "clear_all"))) {
+        return R"({"ok":false,"error":"invalid_filter_clear_pointer_transition"})";
+    }
+    // QA rects are client-relative while ImGui mouse events use absolute screen
+    // coordinates under multi-viewport.
+    const float x = (it->second.x + it->second.z) * 0.5f + ImGui::GetMainViewport()->Pos.x;
+    const float y = (it->second.y + it->second.w) * 0.5f + ImGui::GetMainViewport()->Pos.y;
+    s_magicEqQaPointer = {true, phase != "hover", phase == "down", x, y,
+                          ImGui::GetMainViewport()->ID};
+    if (phase == "up") { s_magicEqQaPointer.held = false; heldKey.clear(); }
+    if (phase == "down") heldKey = "clear_all";
+    return R"({"ok":true})";
+}
+#endif
 // Drives a real edge drag on the open modal by feeding ImGui's own mouse queue.
 // SetWindowSize() would prove nothing about the grip the user actually grabs.
 struct QaDialogResizeDrag {
@@ -4032,6 +4113,71 @@ extern std::string ControlUpdateNoticeForQa(AppState&, const std::string&);
 extern std::string ControlAboutWindowForQa(AppState&, const std::string&);
 #if ARIS_PREVIEW_ISOLATION
 extern std::string ControlDawSendFeedbackPreview(const nlohmann::json&);
+#endif
+
+#if ARIS_PREVIEW_ISOLATION
+static std::string GetWaveformPaletteQaState(const AppState& state) {
+    s_magicEqQaCollectUntilMs.store(Platform::MonotonicMilliseconds() + 5000, std::memory_order_release);
+    const auto snapshot = ThemeInspector::CopyLatestSnapshot();
+    auto zones = nlohmann::json::object();
+    for (const auto& zone : snapshot.zones) {
+        if (zone.key.rfind("waveform.", 0) != 0) continue;
+        zones[zone.key] = {zone.minX, zone.minY, zone.maxX, zone.maxY};
+    }
+    const auto& palette = state.waveformPalette;
+    const auto& audio = state.audioEngine;
+    const ImVec2 viewportPos = ImGui::GetMainViewport()->Pos;
+    const ImGuiContext& context = *ImGui::GetCurrentContext();
+    return nlohmann::json({
+        {"ok", true}, {"frame", snapshot.frameNumber}, {"zones", zones},
+        {"viewport", {viewportPos.x, viewportPos.y}}, {"region", {audio.getInPoint(), audio.getOutPoint()}},
+        {"mouse", {context.IO.MousePos.x, context.IO.MousePos.y}},
+        {"left_down", context.IO.MouseDown[0]}, {"active_id", context.ActiveId},
+        {"hovered_id", context.HoveredId}, {"hovered_window", context.HoveredWindow ? context.HoveredWindow->Name : ""},
+        {"playing", audio.isPlaying()}, {"position", audio.getPlaybackPosition()},
+        {"frame_intervals", std::vector<float>(s_magicEqQaFrameIntervalsMs,
+            s_magicEqQaFrameIntervalsMs + s_magicEqQaFrameCount)},
+        {"color", state.waveformColorMode == WaveformColorMode::FrequencyColored},
+        {"original_while_color_frames", state.qaRegions.waveOriginalWhileColorFrames},
+        {"colored_draw_frame", state.qaRegions.waveColoredDrawFrame},
+        {"palette", {palette.start, palette.end, palette.steps}},
+        {"language", static_cast<int>(state.settings.language)}, {"scale", state.settings.uiScalePercent}
+    }).dump();
+}
+
+static std::string HandleQaUiPointerPhase(const AppState& state, const std::string& phase,
+                                          ImGuiMouseButton button, float x, float y) {
+    if (!MagicEqQaIsolationReady()) return R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+    if (phase == "waveform_state") return GetWaveformPaletteQaState(state);
+    if (!std::isfinite(x) || !std::isfinite(y) || x < 0.0f || y < 0.0f)
+        return R"({"ok":false,"error":"invalid_pointer_position"})";
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    if (const ImGuiWindow* modal = ImGui::GetTopMostPopupModal()) viewport = modal->Viewport;
+    const unsigned int viewportId = viewport ? viewport->ID : 0;
+    if (phase == "reset") {
+        s_magicEqQaPointer = {};
+        s_magicEqQaFrameCount = 0;
+        return R"({"ok":true,"phase":"reset"})";
+    }
+    if (phase == "hover" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer = {true, false, false, x, y, viewportId, ImGuiMouseButton_Left};
+        return R"({"ok":true,"phase":"hover"})";
+    }
+    if (phase == "down" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer = {true, true, true, x, y, viewportId, button};
+        return R"({"ok":true,"phase":"down"})";
+    }
+    if (phase == "move" && s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer.x = x;
+        s_magicEqQaPointer.y = y;
+        return R"({"ok":true,"phase":"move"})";
+    }
+    if (phase == "up" && s_magicEqQaPointer.active && !s_magicEqQaPointer.pending) {
+        s_magicEqQaPointer = {true, true, false, x, y, viewportId, s_magicEqQaPointer.button};
+        return R"({"ok":true,"phase":"up"})";
+    }
+    return R"({"ok":false,"error":"invalid_pointer_transition"})";
+}
 #endif
 
 static void PollQaCommandFile(AppState& state) {
@@ -5059,6 +5205,15 @@ static void PollQaCommandFile(AppState& state) {
                 if (!ok && error.empty()) error = "report or path rejected";
                 result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
             }
+            if (action == "scan_failure_diagnostics_export") {
+                // QA helper: write the newest stored report as the diagnostics bundle
+                // with the same builder and writer the failure-dialog button uses, so a
+                // script can read the real JSON without the native save dialog.
+                const std::string target = getStr(raw, "path");
+                std::string error;
+                const bool ok = ExportScanFailureDiagnosticsForQa(target, error);
+                result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
+            }
             if (action == "key") {
                 const auto name=getStr(raw,"key");
                 const bool down=getBool(raw,"down",false);
@@ -5070,11 +5225,12 @@ static void PollQaCommandFile(AppState& state) {
                 // capture script can reach controls below the fold. The tool body
                 // is named explicitly; otherwise only the settings page scrolls.
                 const float target=(float)getInt(raw,"y",0);
-                const std::string scrollWindow=getStr(raw,"window");
-                const std::string needle=scrollWindow.empty()?"SettingsBody":scrollWindow;
+                const std::string scrollWindow = getStr(raw,"window");
+                const char* body = getStr(raw, "scope") == "tool" ? "SettingsToolBody" : "SettingsBody";
+                const std::string needle = scrollWindow.empty() ? body : scrollWindow;
                 for(auto* window:ImGui::GetCurrentContext()->Windows)
                     if(window->WasActive && std::string(window->Name).find(needle)!=std::string::npos)
-                        window->Scroll.y=target;
+                        ImGui::SetScrollY(window, target);
             }
             if (action == "resize") {
                 if(auto* window=ImGui::FindWindowByName("###HarkenSettings")) ImGui::SetWindowSize(window,ImVec2((float)std::clamp(getInt(raw,"width",1000),640,1500),(float)std::clamp(getInt(raw,"height",760),480,1100)),ImGuiCond_Always);
@@ -5154,6 +5310,7 @@ static void PollQaCommandFile(AppState& state) {
                 {"effective_row_height",state.settings.getEffectiveRowHeight()},{"live_scan_threads",state.scanWorkerThreads},
                 {"draft_monitor",editor.app.Value().monitorLayout},{"live_monitor",state.settings.monitorLayout},
                 {"draft_day",editor.runtime.Value().day},{"draft_night",editor.runtime.Value().night},
+                {"draft_day_imported",editor.runtime.Value().dayImported},{"draft_night_imported",editor.runtime.Value().nightImported},
                 {"draft_fft",editor.runtime.Value().fft},{"live_fft",state.spectrogramFFTSize},{"default_fft",GetReadableSpectrogramPreset().fftSize},
                 {"schedule",(int)editor.app.Value().themeScheduleMode},{"tool",editor.action},{"recording",editor.recording},
                 {"error",su::SettingsEditor().error},{"imgui_errors",ImGui::GetCurrentContext()->ErrorCountCurrentFrame},
@@ -5482,6 +5639,8 @@ static void PollQaCommandFile(AppState& state) {
             for (const auto& item : paint::observations) {
                 checks.push_back({{"label", item.label}, {"window", item.window},
                     {"bounds", {item.min.x, item.min.y, item.max.x, item.max.y}},
+                    {"text_size", {item.textSize.x, item.textSize.y}},
+                    {"frame_padding", {item.framePadding.x, item.framePadding.y}},
                     {"clip", {item.clip.x, item.clip.y, item.clip.z, item.clip.w}},
                     {"fg", rgba(item.text)}, {"fill", rgba(item.fill)}, {"disabled", item.disabled}});
             }
@@ -5765,6 +5924,8 @@ static void PollQaCommandFile(AppState& state) {
             }
             batchSummary["progress"] = state.batchFeatureProgress.load();
             batchSummary["progress_total"] = state.batchFeatureTotal.load();
+            const auto batchProgress = state.batchFeatureResults.Snapshot();
+            batchSummary["checking"] = batchProgress.IsChecking() ? batchProgress.checking : -1;
             batchSummary["reused"] = state.batchFeatureSkipped.load();
             batchSummary["analyzed"] = state.batchFeatureSaved.load();
             const bool completionNotice = state.panelSimilarSounds.visible &&
@@ -6329,6 +6490,9 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"artist\":\"" + jsonEscape(state.artistFilterBuffer) + "\",";
         result += "\"album\":\"" + jsonEscape(state.albumFilterBuffer) + "\",";
         result += "\"category\":\"" + jsonEscape(state.categoryFilterBuffer) + "\",";
+        result += "\"subcategory_prefix\":\"" + jsonEscape(state.subcategoryPrefixFilterBuffer) + "\",";
+        result += "\"subcategory_value\":\"" + jsonEscape(state.subcategoryFilterNormalized) + "\",";
+        result += "\"subcategory_empty\":" + std::string(state.subcategoryEmptyFilterActive ? "true" : "false") + ",";
         result += "\"format\":\"" + jsonEscape(formatFilterValue(state.formatFilterIndex)) + "\"},";
 #if ARIS_PREVIEW_ISOLATION
         result += "\"qa_filter_extras\":{";
@@ -6337,7 +6501,8 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"instrument_count\":" + std::to_string(state.instrumentPillState.size()) + ",";
         result += "\"all_file_types\":" + std::string(
             state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-            state.showAIFF && state.showM4A && state.showWMA && state.showOther ? "true" : "false") + "},";
+            state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+            state.showWv ? "true" : "false") + "},";
 #endif
         result += "\"history_panel_visible\":" + std::string(state.showHistoryPanel ? "true" : "false") + ",";
         result += "\"metadata_dialog_visible\":" + std::string((state.showMetadataEditDialog || state.metadataEditMode) ? "true" : "false") + ",";
@@ -6616,6 +6781,12 @@ static void PollQaCommandFile(AppState& state) {
             for (int i = 0; i < aura::kBackfillJobKindCount; ++i) queued += std::max(0, backfill.byKind[i]);
             result += "\"backfill_queued\":" + std::to_string(queued) + ",";
             result += "\"backfill_inflight\":" + std::to_string(std::max(0, backfill.inFlight)) + ",";
+            result += "\"backfill_pending_rows\":" + std::to_string(backfill.pendingTableRows) + ",";
+            for (int kind = 0; kind < aura::kBackfillJobKindCount; ++kind) {
+                static const char* const kKindNames[aura::kBackfillJobKindCount] = {"cover", "waveform", "metadata"};
+                result += "\"backfill_inflight_" + std::string(kKindNames[kind]) + "\":" +
+                    std::to_string(std::max(0, backfill.inFlightByKind[kind])) + ",";
+            }
             result += "\"backfill_pool_running\":" + std::string(aura::GlobalBackfillWorkerPool().running() ? "true" : "false") + ",";
             result += "\"backfill_watchdog_attempts\":" + std::to_string(state.backfillWatchdogAttempts) + ",";
             result += "\"backfill_watchdog_starts\":" + std::to_string(state.backfillWatchdogStarts) + ",";
@@ -6669,6 +6840,12 @@ static void PollQaCommandFile(AppState& state) {
         result = "{\"ok\":true,\"cmd\":\"focus_window\"}";
 
     } else if (cmd == "search") {
+        if (getBool(raw, "shuffle", false)) {
+            // QA seam: run the real dice path (async random refresh + play first).
+            extern void ShuffleRandomForQa(AppState&);
+            ShuffleRandomForQa(state);
+            result = "{\"ok\":true,\"cmd\":\"search\",\"shuffle\":true}";
+        } else {
         std::string query = getStr(raw, "query");
         if (query.size() < sizeof(state.searchBuffer) - 1) {
             strncpy_s(state.searchBuffer, sizeof(state.searchBuffer), query.c_str(), _TRUNCATE);
@@ -6698,6 +6875,7 @@ static void PollQaCommandFile(AppState& state) {
                     (state.filterQueryState == FilterQueryState::Idle || state.filterQueryState == FilterQueryState::Ready)
                     ? "true" : "false")
                + "}";
+        }
 
     } else if (cmd == "select_row") {
         int row = getInt(raw, "row", -1);
@@ -6926,6 +7104,7 @@ static void PollQaCommandFile(AppState& state) {
             if (!enabled) {
                 state.showMP3 = state.showFLAC = state.showOGG =
                     state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                state.showWv = true;
                 state.showLosslessWavPack = false;
             }
             cancelPendingSearchForQaMutation();
@@ -6985,6 +7164,54 @@ static void PollQaCommandFile(AppState& state) {
         }
 #else
         result = "{\"ok\":false,\"error\":\"preview only\"}";
+#endif
+
+    } else if (cmd == "ucs_subcategory") {
+#if ARIS_PREVIEW_ISOLATION
+        // UCS subcategory facet/prefix/unassigned states through the same filter
+        // fields the sidebar writes; no OS input is injected.
+        const std::string actionRaw = getStr(raw, "action");
+        const std::string action = actionRaw.empty() ? "state" : actionRaw;
+        if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire)) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else if (action != "state" && action != "filter") {
+            result = R"({"ok":false,"error":"invalid_ucs_subcategory_action"})";
+        } else {
+            if (action == "filter") {
+                state.viewMode = ViewMode::Database;
+                state.subcategoryFilterNormalized = getStr(raw, "value");
+                state.subcategoryPrefixFilterBuffer = getStr(raw, "prefix");
+                state.subcategoryEmptyFilterActive = getBool(raw, "unassigned", false);
+                cancelPendingSearchForQaMutation();
+                RefreshSearchResults(state, true);
+                pumpImmediateSearchForQa();
+            }
+            nlohmann::json facets = nlohmann::json::array();
+            for (const auto& facet : state.database.getUcsSubcategoryFacets(2000)) {
+                nlohmann::json sources = nlohmann::json::array();
+                for (const auto& value : facet.values) {
+                    sources.push_back({{"raw", value.rawValue},
+                                       {"source", value.source},
+                                       {"count", value.fileCount}});
+                }
+                facets.push_back({{"normalized", facet.normalizedValue},
+                                  {"count", facet.fileCount},
+                                  {"unassigned", facet.unassigned},
+                                  {"sources", sources}});
+            }
+            nlohmann::json payload;
+            payload["ok"] = true;
+            payload["cmd"] = "ucs_subcategory";
+            payload["value"] = state.subcategoryFilterNormalized;
+            payload["prefix"] = state.subcategoryPrefixFilterBuffer;
+            payload["unassigned"] = state.subcategoryEmptyFilterActive;
+            payload["result_count"] = static_cast<int64_t>(state.searchResults.size());
+            payload["total_count"] = state.totalFileCount;
+            payload["facets"] = facets;
+            result = payload.dump();
+        }
+#else
+        result = R"({"ok":false,"error":"preview only"})";
 #endif
 
     } else if (cmd == "folder_search_pointer") {
@@ -7760,6 +7987,28 @@ static void PollQaCommandFile(AppState& state) {
             result = "{\"ok\":true,\"cmd\":\"set_theme\",\"theme\":" + std::to_string(theme) + "}";
         }
 
+    } else if (cmd == "diagnostic_mode") {
+#if AURA_BUILD_DIAGNOSTICS
+        // QA-only: turn the real diagnostic mode on so the stall trace and the
+        // bundle export can be exercised without the F10 overlay.
+        const bool enabled = getBool(raw, "enabled", true);
+        state.settings.diagnosticMode = enabled;
+        SetDiagnosticFileEnabled(enabled);
+        result = std::string("{\"ok\":true,\"cmd\":\"diagnostic_mode\",\"enabled\":") +
+                 (enabled ? "true" : "false") + "}";
+#else
+        result = "{\"ok\":false,\"cmd\":\"diagnostic_mode\",\"error\":\"diagnostics_disabled\"}";
+#endif
+    } else if (cmd == "stall_trace_probe") {
+#if AURA_BUILD_DIAGNOSTICS
+        // QA-only: proves the stall trace names the phase that held the UI thread.
+        const int requested = getInt(raw, "ms", 250);
+        const int probeMs = (std::max)(100, (std::min)(2000, requested));
+        s_qaStallProbeMs.store(probeMs, std::memory_order_release);
+        result = "{\"ok\":true,\"cmd\":\"stall_trace_probe\",\"ms\":" + std::to_string(probeMs) + "}";
+#else
+        result = "{\"ok\":false,\"cmd\":\"stall_trace_probe\",\"error\":\"diagnostics_disabled\"}";
+#endif
     } else if (cmd == "diagnostic_export") {
 #if AURA_BUILD_DIAGNOSTICS
         const bool started = harken::diagnostic_overlay::StartExportForQa();
@@ -7872,6 +8121,12 @@ static void PollQaCommandFile(AppState& state) {
         s_magicEqQaCollectUntilMs.store(Platform::MonotonicMilliseconds() + 10000, std::memory_order_release);
         if (!isolated || state.dbSwitchInProgress || !s_mainUiReady.load()) {
             result = R"({"ok":false,"error":"isolated_ready_library_required"})";
+        } else if (action == "drop_failure_details") {
+            // Simulates an unreadable per-file record list; failure counters stay intact.
+            std::lock_guard<std::mutex> lk(state.scanErrorMutex);
+            state.scanErrorMessages_.clear();
+            state.scanErrorMessageCounts_.clear();
+            result = R"({"ok":true})";
         } else if (action == "cleanup") {
             extern bool StartGlobalMissingRecordsCleanupForQa(AppState&);
             const bool idle = !state.isScanning.load() && !state.scanCompletionPending.load() &&
@@ -7984,7 +8239,12 @@ static void PollQaCommandFile(AppState& state) {
                 {"removal", {{"active", state.folderRemoval.Active()}, {"phase", static_cast<int>(state.folderRemovalPhase)},
                     {"count", state.folderRemovalCount}, {"details", state.folderRemovalDetails},
                     {"error", state.folderRemovalError}}},
-                {"manual_similarity", state.manualSimilarityTask}}).dump();
+                {"manual_similarity", state.manualSimilarityTask},
+                {"scan_dialog_texts", [&] { auto rows = nlohmann::json::array();
+                    for (const auto& text : HarkenSearch::g_scanDialogQaTexts)
+                        rows.push_back({{"id", text.id}, {"text", text.text}});
+                    return rows; }()},
+                {"scan_dialog_texts_frame", HarkenSearch::g_scanDialogQaFrame}}).dump();
         } else result = R"({"ok":false,"error":"unknown_scan_ui_action"})";
 #else
         result = R"({"ok":false,"error":"preview_isolation_disabled"})";
@@ -8065,6 +8325,9 @@ static void PollQaCommandFile(AppState& state) {
         const std::string artist = getStr(raw, "artist");
         const std::string album = getStr(raw, "album");
         const std::string category = getStr(raw, "category");
+        const std::string subcategoryPrefix = getStr(raw, "subcategory_prefix");
+        const std::string subcategoryValue = getStr(raw, "subcategory_value");
+        const bool subcategoryEmpty = getBool(raw, "subcategory_empty", false);
         const std::string format = getStr(raw, "format");
         std::string appliedKind;
         std::string appliedValue;
@@ -8083,6 +8346,14 @@ static void PollQaCommandFile(AppState& state) {
             state.categoryFilterBuffer = category;
             appliedKind = "category";
             appliedValue = category;
+        }
+        if (!subcategoryPrefix.empty() || !subcategoryValue.empty() || subcategoryEmpty) {
+            state.subcategoryPrefixFilterBuffer = subcategoryPrefix;
+            state.subcategoryFilterNormalized = subcategoryValue;
+            state.subcategoryEmptyFilterActive = subcategoryEmpty;
+            appliedKind = "subcategory";
+            appliedValue = subcategoryEmpty ? "unassigned"
+                : !subcategoryValue.empty() ? subcategoryValue : subcategoryPrefix;
         }
         if (!format.empty()) {
             state.formatFilterIndex = formatFilterIndexFromValue(format);
@@ -8106,6 +8377,9 @@ static void PollQaCommandFile(AppState& state) {
         state.artistFilterAlternates.clear();
         state.albumFilterBuffer.clear();
         state.categoryFilterBuffer.clear();
+        state.subcategoryPrefixFilterBuffer.clear();
+        state.subcategoryFilterNormalized.clear();
+        state.subcategoryEmptyFilterActive = false;
         state.formatFilterIndex = 0;
         cancelPendingSearchForQaMutation();
         state.preferDeferredCountForNextRefresh = !ShouldUseHarnessImmediateFilterRefresh();
@@ -9177,30 +9451,8 @@ static void PollQaCommandFile(AppState& state) {
         const std::string phase = getStr(raw, "phase");
         const float x = static_cast<float>(getDouble(raw, "x", -1.0));
         const float y = static_cast<float>(getDouble(raw, "y", -1.0));
-        if (!MagicEqQaIsolationReady() || x < 0.0f || y < 0.0f) {
-            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
-        } else {
-            // A modal lives in its own ImGui viewport, so the pointer must carry that
-            // viewport ID or the click never reaches the dialog.
-            const ImGuiViewport* viewport = ImGui::GetMainViewport();
-            if (const ImGuiWindow* modal = ImGui::GetTopMostPopupModal()) viewport = modal->Viewport;
-            const unsigned int viewportId = viewport ? viewport->ID : 0;
-        if (phase == "reset") {
-            s_magicEqQaPointer = {};
-            result = R"({"ok":true,"phase":"reset"})";
-        } else if (phase == "hover" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
-            s_magicEqQaPointer = {true, false, false, x, y, viewportId, ImGuiMouseButton_Left};
-            result = R"({"ok":true,"phase":"hover"})";
-        } else if (phase == "down" && !s_magicEqQaPointer.held && !s_magicEqQaPointer.pending) {
-            s_magicEqQaPointer = {true, true, true, x, y, viewportId, ImGuiMouseButton_Left};
-            result = R"({"ok":true,"phase":"down"})";
-        } else if (phase == "up" && s_magicEqQaPointer.active && !s_magicEqQaPointer.pending) {
-            s_magicEqQaPointer = {true, false, true, x, y, viewportId, ImGuiMouseButton_Left};
-            result = R"({"ok":true,"phase":"up"})";
-        } else {
-            result = R"({"ok":false,"error":"invalid_pointer_transition"})";
-        }
-        }
+        const ImGuiMouseButton button = getStr(raw, "button") == "right" ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+        result = HandleQaUiPointerPhase(state, phase, button, x, y);
 #else
         result = R"({"ok":false,"error":"preview_isolation_disabled"})";
 #endif
@@ -9279,30 +9531,9 @@ static void PollQaCommandFile(AppState& state) {
         result = buf;
 
     } else if (cmd == "filter_clear_pointer") {
-        static std::string heldKey;
-        const std::string phase = getStr(raw, "phase");
-        const auto it = state.qaFilterUiRects.find("clear_all");
-        const bool validTarget = it != state.qaFilterUiRects.end() &&
-            state.searchBuffer[0] != '\0' &&
-            it->second.z > it->second.x && it->second.w > it->second.y;
-        if (!validTarget || s_magicEqQaPointer.pending ||
-            (phase != "hover" && phase != "down" && phase != "up") ||
-            ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
-            (phase == "up" && (!s_magicEqQaPointer.held || heldKey != "clear_all"))) {
-            result = R"({"ok":false,"error":"invalid_filter_clear_pointer_transition"})";
-        } else {
-            // QA rects are client-relative while ImGui mouse events use
-            // absolute screen coordinates under multi-viewport.
-            const float x = (it->second.x + it->second.z) * 0.5f +
-                ImGui::GetMainViewport()->Pos.x;
-            const float y = (it->second.y + it->second.w) * 0.5f +
-                ImGui::GetMainViewport()->Pos.y;
-            s_magicEqQaPointer = {true, phase != "hover", phase == "down", x, y,
-                                  ImGui::GetMainViewport()->ID};
-            if (phase == "up") { s_magicEqQaPointer.held = false; heldKey.clear(); }
-            if (phase == "down") heldKey = "clear_all";
-            result = R"({"ok":true})";
-        }
+        // Body lives in a helper: this dispatch chain sits at the MSVC block-nesting
+        // limit and one more level here would not compile.
+        result = HandleQaFilterClearPointer(state, raw);
 #endif
 
     } else if (cmd == "ping") {        result = "{\"ok\":true,\"cmd\":\"ping\"}";
@@ -9893,6 +10124,19 @@ static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSi
         0,
     };
 
+    // Emoji and pictographs live above U+FFFF, so they only work because the build
+    // defines IMGUI_USE_WCHAR32 for every target (see CMakeLists). Both faces carry
+    // real outlines on Windows and neither is shipped in the repo; a missing file
+    // just leaves the character unrendered as before.
+    const char* uiSymbolMergePaths[] = {
+        "C:\\Windows\\Fonts\\seguiemj.ttf", // Widest coverage of the blocks below.
+        "C:\\Windows\\Fonts\\seguisym.ttf", // Fills in codepoints whose emoji glyph has no outline.
+    };
+    static const ImWchar kSymbolRanges[] = {
+        0x1F300, 0x1F5FF, 0x1F600, 0x1F64F, 0x1F680, 0x1F6FF,
+        0x1F900, 0x1F9FF, 0x1FA70, 0x1FAFF,
+        0,
+    };
     auto preferred = [&](float pixels, const ImFontConfig& config) {
         ImFont* font = nullptr;
         if (families.numerals)
@@ -9922,6 +10166,19 @@ static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSi
         if (auto* added = AddFontFromCandidates(io, cjkPaths, static_cast<int>(std::size(cjkPaths)),
                                                 pixels, cjk, io.Fonts->GetGlyphRangesChineseFull()))
             font = added;
+
+        // Merged last so it only fills codepoints nothing else covers. Both are
+        // system faces with real outlines (no file is shipped in the repo); a
+        // missing font simply keeps the character unrendered as before.
+        if (font != nullptr) {
+            for (const char* symbolPath : uiSymbolMergePaths) {
+                if (!PathExistsUtf8(symbolPath)) continue;
+                ImFontConfig symbols = uiConfig;
+                symbols.MergeMode = true;
+                symbols.RasterizerMultiply = 1.0f;
+                io.Fonts->AddFontFromFileTTF(symbolPath, pixels, &symbols, kSymbolRanges);
+            }
+        }
         return font;
     };
 
@@ -14519,6 +14776,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Initialize application state
     AppState state;
+    int64_t deferredUcsStartupGeneration = 0;
+    const auto startStartupBackfill = [&state] {
+        state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
+        aura::GlobalBackfillWorkerPool().start(
+            state.currentDbPathUtf8, state.backfillDbGeneration, &state.backfillQueue,
+            aura::RecommendedBackfillWorkerThreads());
+    };
     g_appState = &state;
     state.panelSimilarSounds.visible = false;
     if (startupBypassForDirectFilePlayback) {
@@ -14733,7 +14997,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 report(0, kStartupPhaseTotal, L(Splash_StageMountIntegrity));
                 bool opened = dataLayout.readOnly
                     ? state.database.openReadOnly(dbPathUtf8)
-                    : state.database.open(dbPathUtf8, true);
+                    : state.database.open(dbPathUtf8, true, s_isIngestMode
+                        ? Database::UcsIndexOpenPolicy::Synchronous
+                        : Database::UcsIndexOpenPolicy::DeferDirtyRepair);
                 std::string lastErr = opened ? "" : state.database.getLastError();
 
                 if (!opened) {
@@ -14766,10 +15032,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     }
                 }
 
-                state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
-                aura::GlobalBackfillWorkerPool().start(
-                    dbPathUtf8, state.backfillDbGeneration, &state.backfillQueue,
-                    aura::RecommendedBackfillWorkerThreads());
+                if (state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending) {
+                    deferredUcsStartupGeneration = state.backfillDbGeneration;
+                } else {
+                    startStartupBackfill();
+                }
 
 // 初始化内存预算管理器
                 if (!state.memoryBudget) {
@@ -14821,10 +15088,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     // T-296: 自动重扫 watched roots，捕获关闭期间发生的文件变化。
                     // 使用现有 watcher rescan worker 异步执行，不阻塞启动。
                     if (state.settings.autoReconcileOnStartup) {
-                        int n = state.database.enqueueStartupReconciliation();
-                        DIAG_SYSTEM_FMT("Startup",
-                                        "AutoReconcile: queued %d watched roots for rescan",
-                                        n);
+                        if (!deferredUcsStartupGeneration) {
+                            int n = state.database.enqueueStartupReconciliation();
+                            DIAG_SYSTEM_FMT("Startup",
+                                            "AutoReconcile: queued %d watched roots for rescan",
+                                            n);
+                        }
                     } else {
                         DIAG_SYSTEM("Startup",
                                     "AutoReconcile skipped: setting is opt-in and currently disabled");
@@ -15092,6 +15361,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Main loop
     bool running = true;
+    // A hidden/minimized window stops presenting while its wall clock keeps
+    // running; the restore frame must not be judged as a UI stall.
+    bool windowHiddenLastFrame = false;
     MSG msg = {};
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
     struct DockTraceSample {
@@ -15221,6 +15493,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // 窗口最小化或隐藏时不进行主窗口 OpenGL 呈现，避免 NVIDIA 驱动在 DrvPresentBuffers 内空指针崩溃 (ACCESS_VIOLATION 0x4)
         // 已拖出的平台视口仍要继续刷新，否则副屏面板会跟着主窗口一起冻住。
         const bool mainWindowHidden = IsIconic(hwnd) || !Platform::WindowIsVisible(hwnd);
+        const bool intervalSpannedHiddenWindow = mainWindowHidden || windowHiddenLastFrame;
+        windowHiddenLastFrame = mainWindowHidden;
 #if AURA_BUILD_DIAGNOSTICS
         if (mainWindowHidden && state.diagnosticOverlayMonitor.IsOpen()) state.diagnosticOverlayMonitor.Pause();
 #endif
@@ -15241,6 +15515,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         //   3. 前台空闲    → ~15fps (Sleep 66)    无输入无播放时自动降速
         //   4. 前台活跃    → fpsLimit (默认 60)   正常交互
         bool intentionalFrameThrottleSleep = false;
+        float intentionalThrottleSleepMs = 0.0f;
+        auto intentionalSleep = [&](int ms) {
+            intentionalFrameThrottleSleep = true;
+            intentionalThrottleSleepMs += (float)ms;
+            Platform::SleepMilliseconds(ms);
+        };
         if (!ShouldDisableHarnessBgThrottle()) {
             // Any foreground window owned by this process counts as active.
             // This includes WebView2 child windows and auxiliary application windows.
@@ -15284,37 +15564,30 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 // settings or child windows move focus between process-owned HWNDs.
                 if (interactIdleSec < 0.5) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_interact_wake sleep=16 interactIdle=%.2f", interactIdleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(16);
+                    intentionalSleep(16);
                 } else if (visibleNotMinimized && idleSec < 2.0) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_visible_recent_input sleep=16 idle=%.2f", idleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(16);
+                    intentionalSleep(16);
                 } else if (scanForegroundPending) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_scan_completion_pending sleep=16 scanForegroundPending=%d", (int)scanForegroundPending);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(16);
+                    intentionalSleep(16);
                 } else if (hasPendingWork) {
                     // 后台有活（封面去重/预加载/扫描）时跑 ~30fps 让准备工作尽快完成
                     DIAG_ACTION_FMT("FrameThrottle", "BG_pending sleep=33 playing=%d scanForegroundPending=%d", (int)audioPlaying, (int)scanForegroundPending);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(33);
+                    intentionalSleep(33);
                 } else if (visibleNotMinimized) {
                     DIAG_ACTION_FMT("FrameThrottle", "BG_visible_idle sleep=66 idle=%.1f", idleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(66);
+                    intentionalSleep(66);
                 } else {
                     // 真正空闲：~4fps 省电
                     int ms = audioPlaying ? 66 : 250;
                     DIAG_ACTION_FMT("FrameThrottle", "BG sleep=%d playing=%d idle=%.1f", ms, (int)audioPlaying, idleSec);
-                    intentionalFrameThrottleSleep = true;
-                    Platform::SleepMilliseconds(ms);
+                    intentionalSleep(ms);
                 }
             } else if (foregroundIdle) {
                 // 前台但完全空闲：降到 ~15fps，肉眼无感但 CPU/GPU 降 75%
                 DIAG_ACTION_FMT("FrameThrottle", "FG_idle sleep=66 idle=%.1f pending=%d scanForegroundPending=%d", idleSec, (int)hasPendingWork, (int)scanForegroundPending);
-                intentionalFrameThrottleSleep = true;
-                Platform::SleepMilliseconds(66);
+                intentionalSleep(66);
             }
             // else: 前台活跃，不额外 Sleep，由 fpsLimit 控制
         }
@@ -15372,8 +15645,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // ── DevTools：诊断心跳（上线构建 AURA_BUILD_DIAGNOSTICS=0 时为空）
         {
             DevTools_TickFrame(state.settings.diagnosticMode);
-            DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalFrameThrottleSleep);
+            DevTools_LogFrameSpike(ImGui::GetIO().DeltaTime, intentionalThrottleSleepMs,
+                                   intervalSpannedHiddenWindow);
             DevTools_ResetFramePhases();
+#if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
+            const int stallProbeMs = s_qaStallProbeMs.exchange(0, std::memory_order_acq_rel);
+            if (stallProbeMs > 0) DevTools_RunStallTraceProbe(stallProbeMs);
+#endif
             static int s_diagFrameCounterMain = 0;
             if (state.settings.diagnosticMode && (++s_diagFrameCounterMain % 300 == 0)) {
                 DevTools_LogFrameFps(DiagnosticsLogger::instance().currentFps());
@@ -16317,6 +16595,28 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         aura::diagnostics::FrameBudgetDiagnostics::endPresent();
         DevTools_EndFramePhase();
         aura::diagnostics::FrameBudgetDiagnostics::endFrame();
+        if (deferredUcsStartupGeneration) {
+            if (deferredUcsStartupGeneration != state.backfillDbGeneration || !state.database.isOpen()) {
+                deferredUcsStartupGeneration = 0;
+            } else if (!state.dbSwitchInProgress) {
+                const auto repair = state.database.ucsIndexStartupState();
+                if (repair == Database::UcsIndexStartupState::Pending) {
+                    if (framePresented && s_mainUiReady.load(std::memory_order_acquire) &&
+                        (!state.searchResults.empty() || !state.asyncSearchInProgress ||
+                         state.ucsStartupSearchDeferred)) {
+                        state.database.startDeferredUcsIndexRepair();
+                    }
+                } else {
+                    deferredUcsStartupGeneration = 0;
+                    if (repair == Database::UcsIndexStartupState::Ready) {
+                        startStartupBackfill();
+                        if (state.settings.autoReconcileOnStartup)
+                            state.database.enqueueStartupReconciliation();
+                    }
+                    if (state.ucsStartupSearchDeferred) RefreshSearchResults(state, true);
+                }
+            }
+        }
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
         const double dockTracePresentMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - dockTracePresentStart).count();
