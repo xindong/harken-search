@@ -94,9 +94,22 @@ static constexpr const char* kLegacyAuroAudioFileAssociation = "Auro.AudioFile";
 #include <fstream>
 #include <iomanip>
 
-#if ARIS_PREVIEW_ISOLATION
 static std::string s_previewFrameCapturePath;
-#endif
+static bool ButtonAuditEnabled() {
+    char* value = nullptr;
+    size_t length = 0;
+    const bool enabled = _dupenv_s(&value, &length, "HARKEN_BUTTON_AUDIT") == 0 &&
+        value && value[0] == '1' && value[1] == '\0';
+    if (value) free(value);
+    return enabled;
+}
+static bool ButtonAuditCapturePath(const std::string& path) {
+    std::string normalized = path;
+    std::replace(normalized.begin(), normalized.end(), '/', '\\');
+    for (char& c : normalized) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return normalized.rfind("d:\\harken-qa\\", 0) == 0 ||
+        normalized.rfind("e:\\tmp\\", 0) == 0;
+}
 
 #if AURA_BUILD_DIAGNOSTICS
 // Forward-declare the diagnostic widget smoke window.
@@ -6208,20 +6221,61 @@ static void PollQaCommandFile(AppState& state) {
         result = R"({"ok":false,"error":"preview_isolation_disabled"})";
 #endif
 
+    } else if (cmd == "button_clip_shot") {
+        if (!ButtonAuditEnabled() || !s_mainUiReady.load(std::memory_order_acquire)) {
+            result = R"({"ok":false,"error":"button_audit_disabled"})";
+        } else {
+            static bool settingsOpenedForAudit = false;
+            if (!settingsOpenedForAudit) {
+                state.showSettingsDialog = true;
+                settingsOpenedForAudit = true;
+            }
+            const std::string page = getStr(raw, "page");
+            int requested = static_cast<int>(harken::settings::Page::Appearance);
+            if (page == "interaction") requested = static_cast<int>(harken::settings::Page::Interaction);
+            else if (page == "library") requested = static_cast<int>(harken::settings::Page::Library);
+            harken::settings::QaRequestedSettingsPage().store(requested);
+            const int width = getInt(raw, "width", 0);
+            const int height = getInt(raw, "height", 0);
+            if (auto* window = ImGui::FindWindowByName("###HarkenSettings")) {
+                if (width > 0 && height > 0)
+                    ImGui::SetWindowSize(window, ImVec2(static_cast<float>(width), static_cast<float>(height)), ImGuiCond_Always);
+            }
+#if AURA_BUILD_DIAGNOSTICS
+            aura::ui::ActionButtonStyle::RequestAudit();
+            auto checks = nlohmann::json::array();
+            for (const auto& item : aura::ui::ActionButtonStyle::observations) {
+                const float buttonW = item.max.x - item.min.x;
+                const float buttonH = item.max.y - item.min.y;
+                const float needW = item.textSize.x + item.framePadding.x * 2.0f;
+                const float needH = item.textSize.y + item.framePadding.y * 2.0f;
+                checks.push_back(nlohmann::json{
+                    {"label", item.label}, {"window", item.window},
+                    {"x", item.min.x}, {"y", item.min.y},
+                    {"w", buttonW}, {"h", buttonH}, {"need_w", needW}, {"need_h", needH},
+                    {"clips", buttonH + 0.5f < needH || buttonW + 0.5f < needW}});
+            }
+            result = nlohmann::json{{"ok", true}, {"checks", checks}}.dump();
+#else
+            result = R"({"ok":true,"checks":[]})";
+#endif
+        }
     } else if (cmd == "capture_preview_frame") {
-#if ARIS_PREVIEW_ISOLATION
         const std::string path = getStr(raw, "path");
-        if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire) ||
-            !s_previewFrameCapturePath.empty() || path.empty() || PathExistsUtf8(path) ||
-            !Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(path)) {
-            result = R"({"ok":false,"error":"isolated_capture_path_required"})";
+        const bool isolation = 
+#if ARIS_PREVIEW_ISOLATION
+            MagicEqQaIsolationReady() && Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(path);
+#else
+            false;
+#endif
+        const bool audit = ButtonAuditEnabled() && ButtonAuditCapturePath(path);
+        if ((!isolation && !audit) || !s_mainUiReady.load(std::memory_order_acquire) ||
+            !s_previewFrameCapturePath.empty() || path.empty() || PathExistsUtf8(path)) {
+            result = R"({"ok":false,"error":"capture_path_rejected"})";
         } else {
             s_previewFrameCapturePath = path;
             result = R"({"ok":true,"pending":true})";
         }
-#else
-        result = R"({"ok":false,"error":"preview_isolation_disabled"})";
-#endif
     } else if (cmd == "get_state") {
         // Return current app state snapshot
         int resultCount = (int)state.searchResults.size();
@@ -16540,9 +16594,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             glClearColor(clearBg.x, clearBg.y, clearBg.z, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-#if ARIS_PREVIEW_ISOLATION
-            // Capture the actual rendered client frame on an inactive desktop,
-            // where Windows PrintWindow cannot capture this OpenGL surface.
+#if 1
+            // Capture the actual rendered client frame. Isolation builds and a
+            // button-audit session both use this; the path is only set by those
+            // commands, so a normal launch never writes a frame.
             if (!s_previewFrameCapturePath.empty()) {
                 const int width = rect.right - rect.left, height = rect.bottom - rect.top;
                 if (width > 0 && height > 0 && width <= 8192 && height <= 8192) {

@@ -38886,7 +38886,9 @@ void RenderUI(AppState& state) {
             ImGui::TableSetupColumn(L(Set_ColFunction), ImGuiTableColumnFlags_WidthFixed, 140.0f);
             ImGui::TableSetupColumn(L(Set_ColShortcut), ImGuiTableColumnFlags_WidthFixed, 130.0f);
             ImGui::TableSetupColumn(L(Set_ColDescription), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn(L(Set_ColClear), ImGuiTableColumnFlags_WidthFixed, 40.0f);
+            const float clearColumn = std::max(40.0f,
+                ImGui::CalcTextSize(L(Set_ColClear), nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+            ImGui::TableSetupColumn(L(Set_ColClear), ImGuiTableColumnFlags_WidthFixed, clearColumn);
             ImGui::TableHeadersRow();
 
             // Group: Transport
@@ -49554,7 +49556,8 @@ void RenderUI(AppState& state) {
         const float waveShellInset = aura::ui::workspace::kCoreWorkspaceMetrics.space4;
         const float waveQuickBarH = state.settings.showPlaylistQuickBar ? playlistQuickBarHeight : 0.0f;
         const float waveQuickBarGap = waveQuickBarH > 0.0f ? workspacePx(4.0f) : 0.0f;
-        const float waveTransportH = workspacePx(36.0f);
+        const float waveTransportH = std::max(workspacePx(36.0f),
+            ImGui::GetFrameHeight() + workspacePx(8.0f));
         const float waveShellShelfH = waveQuickBarH + waveQuickBarGap + waveTransportH;
         const ImVec2 waveShellMin(winPos.x + waveShellPad, winPos.y + waveShellPad);
         const ImVec2 waveShellMax(winPos.x + panelWidth - waveShellPad, winPos.y + panelHeight - waveShellPad);
