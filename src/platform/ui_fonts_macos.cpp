@@ -81,8 +81,13 @@ const ImFontLoader& EmojiLoader() {
         result.Name = "Apple Color Emoji";
         result.FontSrcInit = [](ImFontAtlas*, ImFontConfig* source) {
             const auto font = CTFontCreateWithName(CFSTR("AppleColorEmoji"), 16, nullptr);
+            if (!font) return false;
+            if ((CTFontGetSymbolicTraits(font) & kCTFontTraitColorGlyphs) == 0) {
+                CFRelease(font);
+                return false;
+            }
             source->FontLoaderData = const_cast<void*>(static_cast<const void*>(font));
-            return font && (CTFontGetSymbolicTraits(font) & kCTFontTraitColorGlyphs) != 0;
+            return true;
         };
         result.FontSrcDestroy = [](ImFontAtlas*, ImFontConfig* source) {
             if (source->FontLoaderData) CFRelease(source->FontLoaderData);
