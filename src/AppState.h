@@ -655,11 +655,8 @@ struct ListTab {
     bool showWMA = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
-<<<<<<< HEAD
     bool showWv = true;
-=======
     bool showClipPackage = true;
->>>>>>> 4bb9db0e
     
     // Pagination
     int64_t totalFileCount = 0;
@@ -786,11 +783,8 @@ struct TabPresetEntry {
     bool        showWMA = true;
     bool        showOther = true;
     bool        showLosslessWavPack = false;
-<<<<<<< HEAD
     bool        showWv = true;
-=======
     bool        showClipPackage = true;
->>>>>>> 4bb9db0e
     std::string findSameFilenameQuery;
     bool        findSameFilenameActive = false;
     int64_t     selectedPlaylistId = -1;
@@ -2682,11 +2676,8 @@ struct AppState {
     bool showWMA = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
-<<<<<<< HEAD
     bool showWv = true;
-=======
     bool showClipPackage = true;
->>>>>>> 4bb9db0e
     
     bool shouldShowFile(const AudioRecord& record) const;
 
