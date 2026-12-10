@@ -33,6 +33,7 @@
 #include "UIRenderer.h"
 #include "Utils.h"
 #include "WindowsMain.h"
+#include "clippackage/ReaperDropPlan.h"
 #include "platform/harken_user_data_layout.h"
 #include "macos_startup_progress.h"
 #include "platform/shim_window.h"
@@ -141,7 +142,12 @@ static void ProbeTheme(const AppState& state) {
 }
 
 // NSOpenGLView with vsync, so the frame timer never runs ahead of the display.
-@interface HarkenAppOpenGLView : NSOpenGLView
+@interface HarkenAppOpenGLView : NSOpenGLView <NSDraggingSource> {
+    std::shared_ptr<const void> _clipPackageTransfer;
+    BOOL _draggingClipPackage;
+}
+- (BOOL)startClipPackageDrag:(NSURL*)url forReaper:(BOOL)forReaper
+                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer;
 @end
 
 @implementation HarkenAppOpenGLView
@@ -160,7 +166,72 @@ static void ProbeTheme(const AppState& state) {
     return YES;
 }
 
+- (BOOL)startClipPackageDrag:(NSURL*)url forReaper:(BOOL)forReaper
+                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer {
+    if (_draggingClipPackage) return NO;
+    id<NSPasteboardWriting> writer = url;
+    if (forReaper) {
+        NSPasteboardItem* item = [[[NSPasteboardItem alloc] init] autorelease];
+        NSString* type = [NSString stringWithUTF8String:harken::clippackage::ReaperDropPasteboardType];
+        [item setString:url.absoluteString forType:type];
+        writer = item;
+    }
+    NSDraggingItem* item = [[[NSDraggingItem alloc] initWithPasteboardWriter:writer] autorelease];
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    NSImage* icon = [[NSWorkspace sharedWorkspace] iconForFile:url.path];
+    [item setDraggingFrame:NSMakeRect(point.x - 16, point.y - 16, 32, 32) contents:icon];
+
+    _draggingClipPackage = YES;
+    _clipPackageTransfer = std::move(transfer);
+    if ([self beginDraggingSessionWithItems:@[item] event:event source:self]) return YES;
+    _clipPackageTransfer.reset();
+    _draggingClipPackage = NO;
+    return NO;
+}
+
+- (NSDragOperation)draggingSession:(NSDraggingSession*)session
+    sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    return context == NSDraggingContextOutsideApplication ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+- (void)draggingSession:(NSDraggingSession*)session endedAtPoint:(NSPoint)point
+              operation:(NSDragOperation)operation {
+    _clipPackageTransfer.reset();
+    _draggingClipPackage = NO;
+    if (ImGui::GetCurrentContext()) ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+}
+
 @end
+
+bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
+                            std::shared_ptr<const void> transfer) {
+    NSEvent* event = NSApp.currentEvent;
+    NSView* view = event.window.contentView;
+    if (event.type != NSEventTypeLeftMouseDragged ||
+        ![view isKindOfClass:[HarkenAppOpenGLView class]]) return false;
+    NSString* filename = [NSString stringWithUTF8String:path.c_str()];
+    if (filename.length == 0) return false;
+    return [(HarkenAppOpenGLView*)view startClipPackageDrag:[NSURL fileURLWithPath:filename]
+                                                 forReaper:reaperTransfer event:event
+                                                  transfer:std::move(transfer)];
+}
+
+MacReaperClipDropInstall InstallMacReaperClipDrop() {
+    if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.cockos.reaper"].count)
+        return MacReaperClipDropInstall::ReaperRunning;
+    NSURL* source = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"reaper_harken.dylib"];
+    if (!source) return MacReaperClipDropInstall::Failed;
+    NSData* extension = [NSData dataWithContentsOfURL:source];
+    if (!extension.length) return MacReaperClipDropInstall::Failed;
+    NSFileManager* files = NSFileManager.defaultManager;
+    NSURL* support = [[files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
+    NSURL* directory = [support URLByAppendingPathComponent:@"REAPER/UserPlugins" isDirectory:YES];
+    if (!directory || ![files createDirectoryAtURL:directory withIntermediateDirectories:YES
+                                      attributes:nil error:nullptr]) return MacReaperClipDropInstall::Failed;
+    NSURL* destination = [directory URLByAppendingPathComponent:source.lastPathComponent];
+    return [extension writeToURL:destination options:NSDataWritingAtomic error:nullptr]
+        ? MacReaperClipDropInstall::Installed : MacReaperClipDropInstall::Failed;
+}
 
 @interface HarkenAppWindow : NSWindow <NSDraggingDestination>
 @property (nonatomic, assign, readonly) BOOL finderDropHover;

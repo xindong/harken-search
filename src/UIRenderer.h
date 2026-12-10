@@ -51,7 +51,12 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll = false, bool 
 // UI-thread only; does not change the main selection or Similar Sounds reference.
 void StartAudioFileDrag(AppState& state, const std::string& filePath);
 void StartOriginalWaveDrag(std::shared_ptr<const std::string> wavePath);
-void StartClipPackageDrag(const std::string& path, bool reaperTransfer = false);
+void StartClipPackageDrag(const std::string& path, bool reaperTransfer = false,
+                          std::shared_ptr<const void> transfer = {});
+#ifdef __APPLE__
+enum class MacReaperClipDropInstall { Installed, ReaperRunning, Failed };
+MacReaperClipDropInstall InstallMacReaperClipDrop();
+#endif
 
 // File Operations (implemented in main.cpp)
 
