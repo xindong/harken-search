@@ -771,6 +771,20 @@ static std::vector<std::string> ParseLibraryRoots(std::string raw) {
     return roots;
 }
 
+static std::vector<std::string> ReadWatchedDirectoryRoots(sqlite3* db) {
+    std::vector<std::string> roots;
+    const char* sql = "SELECT folder_path FROM directories WHERE parent_id IS NULL";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const auto* path = sqlite3_column_text(stmt, 0);
+            if (path) roots.emplace_back(reinterpret_cast<const char*>(path));
+        }
+        sqlite3_finalize(stmt);
+    }
+    return roots;
+}
+
 static bool IsPathInsideLibraryRoots(const std::string& pathUtf8,
                                      const std::vector<std::string>& rootsAnyCase) {
     if (rootsAnyCase.empty()) return true;
@@ -2004,8 +2018,14 @@ Database::~Database() {
     close();
 }
 
+static uint64_t NextRelinkDatabaseGeneration() {
+    static std::atomic<uint64_t> generation{0};
+    return generation.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 bool Database::open(const std::string& dbPath, bool isPrimary, UcsIndexOpenPolicy ucsIndexPolicy) {
-    if (m_db) close();
+    std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+    if (m_db) closeConnection();
     if (dbPath.empty()) return false;
     if (!Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(dbPath)) {
         m_lastError = "Preview isolation rejected a database path outside the preview root";
@@ -2304,10 +2324,12 @@ bool Database::open(const std::string& dbPath, bool isPrimary, UcsIndexOpenPolic
          ReadAppMetaInt(m_db, kLegacyVorbisMetadataRefreshKey) != kLegacyVorbisMetadataRefreshVersion)) {
         startCoverPhashBackfillWorker();
     }
+    m_relinkDatabaseGeneration = NextRelinkDatabaseGeneration();
     return true;
 }
 
 bool Database::openForCoverKeyCachePersistence(const std::string& dbPath) {
+    std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
     if (m_db || dbPath.empty() ||
         !Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(dbPath)) {
         m_lastError = "Cover key cache writer rejected the database path";
@@ -2976,7 +2998,8 @@ void Database::warmupCoverIndexes(const std::function<bool()>& shouldContinue) {
 }
 
 bool Database::openReadOnly(const std::string& dbPath) {
-    if (m_db) close();
+    std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+    if (m_db) closeConnection();
    if (dbPath.empty() ||
        !Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(dbPath)) {
        m_lastError = "Preview isolation rejected a database path outside the preview root";
@@ -3023,7 +3046,7 @@ bool Database::openReadOnly(const std::string& dbPath) {
     if (schemaResult != SQLITE_ROW && schemaResult != SQLITE_DONE) {
         m_lastError = sqlite3_errmsg(m_db);
         if (mainSchema) sqlite3_finalize(mainSchema);
-        close();
+        closeConnection();
         return false;
     }
     sqlite3_finalize(mainSchema);
@@ -3037,10 +3060,11 @@ bool Database::openReadOnly(const std::string& dbPath) {
     m_blobsDbPath = getBlobsDbPath(dbPath);
     m_waveformsDbPath = getWaveformsDbPath(dbPath);
     if (!attachSidecarDatabases(dbPath, true)) {
-        close();
+        closeConnection();
         return false;
     }
 
+    m_relinkDatabaseGeneration = NextRelinkDatabaseGeneration();
     return true;
 }
 
@@ -3122,6 +3146,12 @@ void Database::startDeferredUcsIndexRepair() {
 }
 
 void Database::close() {
+    std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+    closeConnection();
+}
+
+void Database::closeConnection() {
+    m_relinkDatabaseGeneration = 0;
     m_cancelUcsStartupRepair.store(true, std::memory_order_release);
     if (m_ucsStartupRepair.joinable()) m_ucsStartupRepair.join();
     m_ucsStartupState.store(UcsIndexStartupState::Ready, std::memory_order_release);
@@ -13773,6 +13803,21 @@ bool Database::updateFilePath(
     const std::string& newPath,
     const std::string& newFileName,
     RelinkPathUpdateStatus* relinkResult) {
+    return updateFilePathImpl(oldPath, newPath, newFileName, relinkResult, 0, std::nullopt);
+}
+
+struct Database::RelinkPathStatement {
+    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement{nullptr, sqlite3_finalize};
+};
+
+bool Database::updateFilePathImpl(
+    const std::string& oldPath,
+    const std::string& newPath,
+    const std::string& newFileName,
+    RelinkPathUpdateStatus* relinkResult,
+    int expectedId,
+    std::optional<int64_t> expectedSize,
+    RelinkPathStatement* batchStatement) {
     if (relinkResult) *relinkResult = RelinkPathUpdateStatus::Failed;
     if (!m_db || oldPath.empty() || newPath.empty()) return false;
 
@@ -13790,22 +13835,36 @@ bool Database::updateFilePath(
         HarkenSearch::CanonicalFolderPath(HarkenSearch::DisplayFolderFromFilePath(newPath));
 
     // Update path fields and clear folder artwork in one statement to keep list and detail views aligned.
-    const std::string sql = "UPDATE audio_files SET file_path = ?, file_name = ?, "
-                      "folder_path = ?, folder_cover_key = NULL, folder_cover_src_path = NULL, folder_cover_src_mtime = 0, "
-                      "search_data = aura_search_data(? || ' ' || IFNULL(title,'') || ' ' || IFNULL(description,'') || ' ' || IFNULL(category,'') || ' ' || IFNULL(keywords,'')" +
-                      SearchableMetadataSql(true) + ") WHERE file_path = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-        m_lastError = sqlite3_errmsg(m_db);
-        return false;
+    RelinkPathStatement localStatement;
+    auto& statement = batchStatement ? batchStatement->statement : localStatement.statement;
+    if (!statement) {
+        const std::string sql = "UPDATE audio_files SET file_path = ?, file_name = ?, "
+                          "folder_path = ?, folder_cover_key = NULL, folder_cover_src_path = NULL, folder_cover_src_mtime = 0, "
+                          "search_data = aura_search_data(? || ' ' || IFNULL(title,'') || ' ' || IFNULL(description,'') || ' ' || IFNULL(category,'') || ' ' || IFNULL(keywords,'')" +
+                          SearchableMetadataSql(true) + ") WHERE file_path = ?" +
+                          (expectedId > 0 ? " AND id = ?" : "") +
+                          (expectedSize ? " AND file_size = ?" : "") + ";";
+        sqlite3_stmt* prepared = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &prepared, nullptr) != SQLITE_OK) {
+            m_lastError = sqlite3_errmsg(m_db);
+            return false;
+        }
+        statement.reset(prepared);
     }
+    auto* stmt = statement.get();
 
     sqlite3_bind_text(stmt, 1, newPath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 2, finalName.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 3, newFolderPath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 4, finalName.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 5, oldPath.c_str(), -1, SQLITE_TRANSIENT);
+    if (expectedId > 0) sqlite3_bind_int(stmt, 6, expectedId);
+    if (expectedSize) sqlite3_bind_int64(stmt, expectedId > 0 ? 7 : 6, *expectedSize);
 
+    auto* connectionMutex = batchStatement ? nullptr : sqlite3_db_mutex(m_db);
+    if (connectionMutex) sqlite3_mutex_enter(connectionMutex);
+    std::unique_ptr<sqlite3_mutex, decltype(&sqlite3_mutex_leave)> connectionLock(
+        connectionMutex, sqlite3_mutex_leave);
     const int stepResult = sqlite3_step(stmt);
     const int changedRows = stepResult == SQLITE_DONE ? sqlite3_changes(m_db) : 0;
     const bool updatedOneRow = stepResult == SQLITE_DONE && changedRows == 1;
@@ -13826,8 +13885,10 @@ bool Database::updateFilePath(
             ? "No file path row matched for update."
             : sqlite3_errmsg(m_db);
     }
-    sqlite3_finalize(stmt);
-    if (ok) {
+    if (batchStatement) sqlite3_reset(stmt);
+    else statement.reset();
+    connectionLock.reset();
+    if (ok && !batchStatement) {
         const auto oldFolderPath =
             HarkenSearch::CanonicalFolderPath(HarkenSearch::DisplayFolderFromFilePath(oldPath));
         if (oldFolderPath != newFolderPath) {
@@ -13845,6 +13906,155 @@ bool Database::updateFilePath(
         if (!newPath.empty() && newPath != oldPath) CoverModule::InvalidateCoverForPath(newPath);
     }
     return ok;
+}
+
+Database::RelinkBatchResult Database::applyRelinkBatch(
+    const std::vector<RelinkPathUpdate>& changes,
+    bool undo,
+    std::atomic<bool>* cancelFlag,
+    std::atomic<uint64_t>* handled) {
+    using Status = RelinkPathUpdateStatus;
+    using namespace Platform::FileSystem;
+    constexpr size_t chunkSize = 128;
+    struct PendingChange {
+        const RelinkPathUpdate* change;
+        std::optional<StreamReader> target;
+        std::optional<Status> status;
+    };
+    RelinkBatchResult result;
+    if (handled) handled->store(0, std::memory_order_release);
+    const auto isCancelled = [&]() {
+        return cancelFlag && cancelFlag->load(std::memory_order_acquire);
+    };
+    uint64_t databaseGeneration;
+    {
+        std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+        databaseGeneration = m_relinkDatabaseGeneration;
+    }
+    const auto validate = [&](PendingChange& pending) -> std::optional<Status> {
+        const auto& change = *pending.change;
+        const auto& source = change.source;
+        if (!databaseGeneration) return Status::Failed;
+        if (!source.databaseGeneration || source.databaseGeneration != databaseGeneration ||
+            source.id <= 0 || source.dbPath.empty() || change.targetPath.empty() ||
+            source.dbPath == change.targetPath ||
+            source.dbPath.find('\0') != std::string::npos ||
+            change.targetPath.find('\0') != std::string::npos) {
+            return Status::SourceChanged;
+        }
+        if (!undo) {
+            if (source.fileSize <= 0 ||
+                QueryFilePathKind(change.targetPath, PathLinkMode::Follow) != FilePathKind::RegularFile) {
+                return Status::TargetUnavailable;
+            }
+            auto& target = pending.target.emplace();
+            uint8_t byte = 0;
+            if (!target.Open(change.targetPath, true) || target.Read(&byte, 1) != 1 ||
+                !target.Seek(0, StreamSeekOrigin::End) || target.Tell() != source.fileSize) {
+                return Status::TargetUnavailable;
+            }
+        }
+        return std::nullopt;
+    };
+
+    std::vector<PendingChange> chunk;
+    chunk.reserve(chunkSize);
+    for (size_t index = 0; index < changes.size() && !isCancelled();) {
+        chunk.clear();
+        while (index < changes.size() && chunk.size() < chunkSize && !isCancelled()) {
+            const auto& change = changes[undo ? changes.size() - 1 - index : index];
+            chunk.push_back({&change, std::nullopt, std::nullopt});
+            chunk.back().status = validate(chunk.back());
+            ++index;
+        }
+        if (isCancelled()) break;
+
+        std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+        std::lock_guard<std::mutex> writerLock(m_writerSerializeMutex);
+        if (isCancelled()) break;
+        const bool sameDatabase = m_db && databaseGeneration &&
+            databaseGeneration == m_relinkDatabaseGeneration;
+        bool committed = false;
+        if (sameDatabase && std::any_of(chunk.begin(), chunk.end(), [](const auto& pending) {
+                return !pending.status;
+            })) {
+            auto* connectionMutex = sqlite3_db_mutex(m_db);
+            if (connectionMutex) sqlite3_mutex_enter(connectionMutex);
+            std::unique_ptr<sqlite3_mutex, decltype(&sqlite3_mutex_leave)> connectionLock(
+                connectionMutex, sqlite3_mutex_leave);
+            if (connectionMutex && sqlite3_db_readonly(m_db, "main") == 0 &&
+                sqlite3_get_autocommit(m_db) && executeSQL("BEGIN IMMEDIATE TRANSACTION")) {
+                const auto rollback = [this](sqlite3* connection) {
+                    if (!sqlite3_get_autocommit(connection)) rollbackTransaction();
+                };
+                std::unique_ptr<sqlite3, decltype(rollback)> transaction(m_db, rollback);
+                RelinkPathStatement statement;
+                for (auto& pending : chunk) {
+                    if (isCancelled()) return result;
+                    if (pending.status) continue;
+                    const auto& change = *pending.change;
+                    const auto& source = change.source;
+                    Status status = Status::Failed;
+                    if (undo) {
+                        updateFilePathImpl(change.targetPath, source.dbPath, source.fileName,
+                                           &status, source.id, std::nullopt, &statement);
+                    } else if (ProbePath(source.dbPath) != PathStatus::Missing) {
+                        status = Status::SourceChanged;
+                    } else {
+                        if (isCancelled()) return result;
+                        updateFilePathImpl(source.dbPath, change.targetPath, {},
+                                           &status, source.id, source.fileSize, &statement);
+                    }
+                    pending.status = status;
+                    if (sqlite3_get_autocommit(m_db)) break;
+                }
+                if (isCancelled()) return result;
+                if (!sqlite3_get_autocommit(m_db) && commitTransaction()) {
+                    transaction.release();
+                    committed = true;
+                }
+            }
+        }
+
+        std::set<std::string> affectedFolders;
+        std::vector<std::string> affectedPaths;
+        for (const auto& pending : chunk) {
+            const auto& change = *pending.change;
+            const auto& source = change.source;
+            if (committed && pending.status == Status::Updated) {
+                result.updated.push_back(change);
+                affectedPaths.push_back(source.dbPath);
+                affectedPaths.push_back(change.targetPath);
+                auto originalFolder =
+                    HarkenSearch::CanonicalFolderPath(HarkenSearch::DisplayFolderFromFilePath(source.dbPath));
+                auto targetFolder =
+                    HarkenSearch::CanonicalFolderPath(HarkenSearch::DisplayFolderFromFilePath(change.targetPath));
+                if (originalFolder != targetFolder) {
+                    affectedFolders.insert(std::move(originalFolder));
+                    affectedFolders.insert(std::move(targetFolder));
+                }
+            } else {
+                const auto status = pending.status.value_or(
+                    sameDatabase || !databaseGeneration ? Status::Failed : Status::SourceChanged);
+                result.failures[source.id] = status == Status::Updated ? Status::Failed : status;
+            }
+        }
+        if (!affectedPaths.empty()) {
+            auto folder = affectedFolders.begin();
+            while (folder != affectedFolders.end()) {
+                const auto& firstFolder = *folder++;
+                if (folder == affectedFolders.end()) refreshIndexedFolderCounts(firstFolder);
+                else refreshIndexedFolderCounts(firstFolder, *folder++);
+            }
+            std::sort(affectedPaths.begin(), affectedPaths.end());
+            affectedPaths.erase(std::unique(affectedPaths.begin(), affectedPaths.end()), affectedPaths.end());
+            invalidateFacetQueryCache();
+            invalidateFolderCoverFacetIndexForPaths(affectedPaths);
+            bumpDataRevision();
+        }
+        if (handled) handled->store(index, std::memory_order_release);
+    }
+    return result;
 }
 
 bool Database::updatePathPrefix(const std::string& oldFolderPath, const std::string& newFolderPath) {
@@ -14008,6 +14218,25 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     std::atomic<uint64_t>* scannedEntries,
     RelinkSearchProgress* progress)
 {
+    return collectRelinkSources(searchRoots, false, cancelFlag, scannedEntries, progress);
+}
+
+Database::RelinkSearchResult Database::inspectMissingRelinkSources(
+    std::atomic<bool>* cancelFlag,
+    std::atomic<uint64_t>* scannedEntries,
+    RelinkSearchProgress* progress)
+{
+    return collectRelinkSources({}, true, cancelFlag, scannedEntries, progress);
+}
+
+Database::RelinkSearchResult Database::collectRelinkSources(
+    const std::vector<std::string>& searchRoots,
+    bool inspectionOnly,
+    std::atomic<bool>* cancelFlag,
+    std::atomic<uint64_t>* scannedEntries,
+    RelinkSearchProgress* progress,
+    std::vector<std::string>* sourceRoots)
+{
     RelinkSearchResult report;
     if (scannedEntries) scannedEntries->store(0, std::memory_order_release);
     if (progress) progress->Reset();
@@ -14015,6 +14244,23 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     auto isCancelled = [&]() {
         return cancelFlag && cancelFlag->load(std::memory_order_acquire);
     };
+    if ((inspectionOnly || sourceRoots) && isCancelled()) {
+        report.status = RelinkSearchStatus::Cancelled;
+        return report;
+    }
+    const auto publishCheckedSources = [&]() {
+        if (scannedEntries) scannedEntries->store(report.scannedEntries, std::memory_order_release);
+        if (progress) progress->scannedEntries.store(report.scannedEntries, std::memory_order_release);
+    };
+
+    std::unique_lock<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+    const bool needsBoundLibrary = inspectionOnly || sourceRoots;
+    const uint64_t databaseGeneration = needsBoundLibrary ? m_relinkDatabaseGeneration : 0;
+    if (!m_db || (needsBoundLibrary && databaseGeneration == 0)) {
+        report.status = RelinkSearchStatus::Failed;
+        report.errorMessage = "Database is unavailable.";
+        return report;
+    }
 
     // Open a dedicated read-only connection for background thread safety.
     sqlite3* roDb = nullptr;
@@ -14032,12 +14278,18 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
         }
         sqlite3_busy_timeout(roDb, 5000);
     }
+    if (roDb) lifecycleLock.unlock();
     // Fall back to m_db (main-thread use only) if no path available.
     sqlite3* db = roDb ? roDb : m_db;
     if (!db) {
         report.status = RelinkSearchStatus::Failed;
         report.errorMessage = "Database is unavailable.";
         return report;
+    }
+    if (sourceRoots) {
+        *sourceRoots = ParseLibraryRoots(ReadAppMetaString(db, kLibraryRootsMetaKey));
+        auto watchedRoots = ReadWatchedDirectoryRoots(db);
+        sourceRoots->insert(sourceRoots->end(), watchedRoots.begin(), watchedRoots.end());
     }
 
     // Step A: load orphaned records whose paths no longer exist on disk.
@@ -14063,12 +14315,16 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
             report.errorMessage = sqlite3_errmsg(db);
             break;
         }
+        if (inspectionOnly && ++report.scannedEntries % 64 == 0) publishCheckedSources();
         auto* rawPath = sqlite3_column_text(stmt, 1);
-        if (!rawPath) continue;
+        if (!rawPath || !*rawPath) {
+            if (inspectionOnly) ++report.unverifiedSources;
+            continue;
+        }
         std::string dbPath = reinterpret_cast<const char*>(rawPath);
         try {
-            if (Platform::FileSystem::ProbePath(dbPath) ==
-                Platform::FileSystem::PathStatus::Missing) {
+            const auto pathStatus = Platform::FileSystem::ProbePath(dbPath);
+            if (pathStatus == Platform::FileSystem::PathStatus::Missing) {
                 RelinkCandidate c;
                 c.id          = sqlite3_column_int  (stmt, 0);
                 c.dbPath      = std::move(dbPath);
@@ -14077,16 +14333,23 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
                 c.fileSize    = sqlite3_column_int64(stmt, 3);
                 c.totalFrames = sqlite3_column_int64(stmt, 4);
                 c.sampleRate  = sqlite3_column_int  (stmt, 5);
+                c.databaseGeneration = databaseGeneration;
                 orphans.push_back(std::move(c));
                 if (progress) {
                     progress->missingRecords.store(orphans.size(),
                                                    std::memory_order_release);
                 }
+            } else if (inspectionOnly && pathStatus != Platform::FileSystem::PathStatus::Present) {
+                ++report.unverifiedSources;
             }
-        } catch (...) {}
+        } catch (...) {
+            if (inspectionOnly) ++report.unverifiedSources;
+        }
     }
     sqlite3_finalize(stmt);
     if (roDb) sqlite3_close(roDb);
+    if (lifecycleLock.owns_lock()) lifecycleLock.unlock();
+    if (inspectionOnly) publishCheckedSources();
 
     if (report.status == RelinkSearchStatus::Failed) return report;
     if (isCancelled()) {
@@ -14096,6 +14359,14 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     if (stepResult != SQLITE_DONE) {
         report.status = RelinkSearchStatus::Failed;
         report.errorMessage = "Database search did not complete.";
+        return report;
+    }
+    if (inspectionOnly) {
+        report.candidates.reserve(orphans.size());
+        for (auto& source : orphans) {
+            report.candidates.emplace_back(std::move(source), std::vector<RelinkCandidatePath>{});
+        }
+        report.status = RelinkSearchStatus::Completed;
         return report;
     }
     if (orphans.empty()) {
@@ -14145,7 +14416,7 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
         }
         try {
             Platform::FileSystem::DirectoryIterator iterator;
-            if (!iterator.Open(root, true, true)) {
+            if (!iterator.Open(root, true, sourceRoots == nullptr)) {
                 recordFailedRoot(root);
                 continue;
             }
@@ -14213,6 +14484,70 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
             : RelinkSearchStatus::PartialFailure;
     } else {
         report.status = RelinkSearchStatus::Completed;
+    }
+    return report;
+}
+
+static fs::path NormalizeRelinkPath(const std::string& pathUtf8) {
+    if (pathUtf8.empty()) return {};
+#ifdef _WIN32
+    auto path = Utf8ToPath(NormalizeLibraryPathUtf8(pathUtf8, true)).lexically_normal();
+#else
+    auto path = Utf8ToPath(pathUtf8).lexically_normal();
+#endif
+    if (!path.has_filename() && path != path.root_path()) return path.parent_path();
+    return path;
+}
+
+Database::RelinkSearchResult Database::findBatchRelinkCandidates(
+    const std::string& replacementRoot,
+    std::atomic<bool>* cancelFlag,
+    std::atomic<uint64_t>* scannedEntries,
+    RelinkSearchProgress* progress)
+{
+    std::vector<std::string> sourceRoots;
+    auto report = collectRelinkSources(
+        {replacementRoot}, false, cancelFlag, scannedEntries, progress, &sourceRoots);
+    const auto isCancelled = [&]() {
+        return cancelFlag && cancelFlag->load(std::memory_order_acquire);
+    };
+    if (report.status != RelinkSearchStatus::Cancelled && !isCancelled()) {
+        std::unordered_map<fs::path, std::string> originalRoots;
+        for (const auto& root : sourceRoots) {
+            const auto normalized = NormalizeRelinkPath(root);
+            if (normalized.is_absolute()) originalRoots.emplace(normalized, root);
+        }
+        const auto replacement = NormalizeRelinkPath(replacementRoot);
+        std::unordered_map<fs::path, RelinkCandidatePath*> claims;
+        for (auto& [source, matches] : report.candidates) {
+            if (isCancelled()) break;
+            const auto original = NormalizeRelinkPath(source.dbPath);
+            if (!original.is_absolute()) continue;
+            for (auto folder = original.parent_path(); !folder.empty();) {
+                const auto root = originalRoots.find(folder);
+                if (root != originalRoots.end()) {
+                    source.oldRoot = root->second;
+                    if (report.status == RelinkSearchStatus::Completed && source.fileSize > 0 &&
+                        matches.size() == 1 && replacement.is_absolute()) {
+                        // A renamed folder still has one file of this name and size.
+                        // Auto-link that file. Two records claiming it stay manual.
+                        auto& match = matches.front();
+                        const auto candidate = NormalizeRelinkPath(match.path);
+                        const auto [claim, inserted] = claims.emplace(candidate, &match);
+                        match.matchesRelativePath = inserted;
+                        if (!inserted) claim->second->matchesRelativePath = false;
+                    }
+                    break;
+                }
+                auto parent = folder.parent_path();
+                if (parent == folder) break;
+                folder = std::move(parent);
+            }
+        }
+    }
+    if (report.status == RelinkSearchStatus::Cancelled || isCancelled()) {
+        report.status = RelinkSearchStatus::Cancelled;
+        report.candidates.clear();
     }
     return report;
 }
@@ -14390,22 +14725,13 @@ int Database::pruneEntriesOutsideLibraryRoots() {
 
 // F-034 watched roots
 std::vector<std::string> Database::getWatchedRoots() const {
-    std::vector<std::string> roots;
-    if (!m_db) return roots;
+    if (!m_db) return {};
     // directories table uses parent_id IS NULL to identify root-level entries.
     // The table is created lazily during scan, so it may not exist yet on a
     // fresh DB where the user has only registered roots via mergeLibraryRoots.
     // In that case prepare_v2 fails; fall through to getLibraryRoots() so
     // T-296 startup reconciliation still sees the registered roots.
-    const char* sql = "SELECT folder_path FROM directories WHERE parent_id IS NULL";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
-            auto* p = sqlite3_column_text(stmt, 0);
-            if (p) roots.emplace_back(reinterpret_cast<const char*>(p));
-        }
-        sqlite3_finalize(stmt);
-    }
+    auto roots = ReadWatchedDirectoryRoots(m_db);
     if (roots.empty()) {
         roots = getLibraryRoots();
     }

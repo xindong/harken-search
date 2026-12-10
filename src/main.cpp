@@ -8631,6 +8631,11 @@ static void SyncCurrentFileIdToLoadedAudio(AppState& state) {
         return;
     }
 
+    if (aura::ui::IsRelinkAudition(state)) {
+        state.currentFileId = -1;
+        state.clearPendingAudioTarget();
+        return;
+    }
     if (state.viewMode == ViewMode::Browser) {
         state.currentFileId = -1;
         state.clearPendingAudioTarget();
@@ -42526,9 +42531,7 @@ void RenderUI(AppState& state) {
         } else if (module == "mod-batch-edit") {
             DrawBatchEditPanel(state);
         } else if (module == "mod-relink") {
-            if (aura::ui::RenderRelinkContent(state)) {
-                RefreshSearchResults(state, true);
-            }
+            aura::ui::RenderRelinkContent(state);
         }
     };
     const auto drawSimilarBodyPerimeter = [&](ImVec2 pos, ImVec2 size) {
@@ -48802,8 +48805,8 @@ void RenderUI(AppState& state) {
     }
 
     // F-034 Relink: merge background candidate results + render inline banner
-    aura::ui::PumpRelinkWorkflow(state);
-    if (aura::ui::RenderRelinkBanner(state)) {
+    const bool relinkChanged = aura::ui::PumpRelinkWorkflow(state);
+    if (aura::ui::RenderRelinkBanner(state) || relinkChanged) {
         RefreshSearchResults(state, true);
     }
 

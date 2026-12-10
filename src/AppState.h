@@ -2399,17 +2399,35 @@ struct AppState {
 
     struct RelinkToolState {
         bool        scanning  = false;
-        std::string searchRoot;    // extra search dir (empty = watched dirs only)
+        bool        writing = false;
+        bool        undoing = false;
+        bool        onlyPending = true;
+        std::string databasePath;
+        std::string searchRoot;
+        std::string scanningRoot;
+        std::string auditionPath;
+        uint64_t    auditionLoadToken = 0;
+        char        folderInput[2048] = {};
         Database::RelinkCandidateMatches results;
         Database::RelinkSearchResult searchReport;
         std::unordered_map<int, int> selectedByOrphanId; // cand.id → chosen path index
         std::unordered_map<int, Database::RelinkPathUpdateStatus> updateFailures;
+        std::unordered_set<int> updatedIds;
+        std::vector<Database::RelinkPathUpdate> lastBatch;
+        std::vector<std::string> oldRoots;
+        std::vector<int> visibleRows;
+        int         oldRootIndex = 0;
+        int         ready = 0;
+        int         automatic = 0;
+        int         pending = 0;
+        int         missing = 0;
+        int         lastSuccess = -1;
+        int         lastUnchanged = 0;
+        uint64_t    writeTotal = 0;
+        bool        cancelled = false;
         bool        failedRootsExpanded = false;
-        bool        confirmed = false;
     };
     RelinkToolState relinkTool;
-    Database::RelinkPathUpdateStatus relinkPathUpdateStatus =
-        Database::RelinkPathUpdateStatus::Failed;
     Database::RelinkCandidateMatches pendingRelinkToolResults;
     Database::RelinkSearchResult pendingRelinkToolSearchReport;
     uint64_t                 pendingRelinkToolGeneration = 0;
@@ -2420,6 +2438,11 @@ struct AppState {
     std::atomic<bool> relinkToolSearchDone{false};
     std::atomic<bool> relinkBannerSearchCancel{false};
     std::atomic<bool> relinkToolSearchCancel{false};
+    std::atomic<bool> relinkToolWriteCancel{false};
+    std::atomic<bool> relinkToolWriteDone{false};
+    std::atomic<uint64_t> relinkToolWriteHandled{0};
+    std::thread relinkToolWriteThread;
+    Database::RelinkBatchResult pendingRelinkToolWrite;
     std::mutex relinkWorkflowResultMutex;
     std::vector<std::thread> retiredRelinkSearchThreads;
 

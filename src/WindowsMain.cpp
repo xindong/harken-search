@@ -3802,6 +3802,8 @@ static bool BeginFolderScan(
     return true;
 }
 
+extern void StopCleanMissingCountProbe(AppState&);
+
 #if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
 struct FrameBudgetColdMiniArm {
     bool holding = false, armed = false, captureStarted = false, workerStarted = false, seedSubmitted = false;
@@ -4108,7 +4110,6 @@ static void ApplyMagicEqQaPointerBeforeFrame() {
     }
 }
 
-extern void StopCleanMissingCountProbe(AppState&);
 extern std::string ControlUpdateNoticeForQa(AppState&, const std::string&);
 extern std::string ControlAboutWindowForQa(AppState&, const std::string&);
 #if ARIS_PREVIEW_ISOLATION
@@ -14538,7 +14539,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Open-source startup has no remote authorization gate.
     // Open-source startup: no whitelist, tester registration, or authorization gate.
-    RegisterOpenWith();
+    // Verification runs may use a real signed-in account; never rewrite that
+    // account's shell registration in that mode.
+    if (!Platform::HarkenUserData::HostUserStateWritesSuppressed()) RegisterOpenWith();
 
     // Resolve the persisted diagnostic switch before installing the crash
     // handler.  The handler itself can emit a diagnostic line, so waiting for
@@ -15959,7 +15962,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         static float lastPlaybackPos = 0.0f;
         static int consecutiveLoadFailures = 0;
         
-        if (state.settings.continuousPlayback && state.viewMode != ViewMode::Browser) {
+        if (state.settings.continuousPlayback && !aura::ui::IsRelinkAudition(state) &&
+            state.viewMode != ViewMode::Browser) {
             bool isPlaying = state.audioEngine.isPlaying();
             float currentPos = state.audioEngine.getPlaybackPosition();
             bool isLoaded = state.audioEngine.isLoaded();
