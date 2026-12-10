@@ -3887,6 +3887,37 @@ struct MagicEqQaPointer {
     ImGuiMouseButton button = ImGuiMouseButton_Left;
 };
 static MagicEqQaPointer s_magicEqQaPointer;
+#if ARIS_PREVIEW_ISOLATION
+// Injected pointer for the filter "clear all" control. Kept out of the command
+// dispatch chain, which sits at the MSVC block-nesting limit once the isolation
+// build enables it.
+static std::string HandleQaFilterClearPointer(AppState& state, const std::string& raw) {
+    static std::string heldKey;
+    const auto payload = nlohmann::json::parse(raw, nullptr, false);
+    const std::string phase = payload.is_object() && payload.contains("phase") && payload["phase"].is_string()
+                                  ? payload["phase"].get<std::string>()
+                                  : std::string();
+    const auto it = state.qaFilterUiRects.find("clear_all");
+    const bool validTarget = it != state.qaFilterUiRects.end() &&
+        state.searchBuffer[0] != '\0' &&
+        it->second.z > it->second.x && it->second.w > it->second.y;
+    if (!validTarget || s_magicEqQaPointer.pending ||
+        (phase != "hover" && phase != "down" && phase != "up") ||
+        ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
+        (phase == "up" && (!s_magicEqQaPointer.held || heldKey != "clear_all"))) {
+        return R"({"ok":false,"error":"invalid_filter_clear_pointer_transition"})";
+    }
+    // QA rects are client-relative while ImGui mouse events use absolute screen
+    // coordinates under multi-viewport.
+    const float x = (it->second.x + it->second.z) * 0.5f + ImGui::GetMainViewport()->Pos.x;
+    const float y = (it->second.y + it->second.w) * 0.5f + ImGui::GetMainViewport()->Pos.y;
+    s_magicEqQaPointer = {true, phase != "hover", phase == "down", x, y,
+                          ImGui::GetMainViewport()->ID};
+    if (phase == "up") { s_magicEqQaPointer.held = false; heldKey.clear(); }
+    if (phase == "down") heldKey = "clear_all";
+    return R"({"ok":true})";
+}
+#endif
 // Drives a real edge drag on the open modal by feeding ImGui's own mouse queue.
 // SetWindowSize() would prove nothing about the grip the user actually grabs.
 struct QaDialogResizeDrag {
@@ -9451,30 +9482,8 @@ static void PollQaCommandFile(AppState& state) {
         result = buf;
 
     } else if (cmd == "filter_clear_pointer") {
-        static std::string heldKey;
-        const std::string phase = getStr(raw, "phase");
-        const auto it = state.qaFilterUiRects.find("clear_all");
-        const bool validTarget = it != state.qaFilterUiRects.end() &&
-            state.searchBuffer[0] != '\0' &&
-            it->second.z > it->second.x && it->second.w > it->second.y;
-        if (!validTarget || s_magicEqQaPointer.pending ||
-            (phase != "hover" && phase != "down" && phase != "up") ||
-            ((phase == "hover" || phase == "down") && s_magicEqQaPointer.held) ||
-            (phase == "up" && (!s_magicEqQaPointer.held || heldKey != "clear_all"))) {
-            result = R"({"ok":false,"error":"invalid_filter_clear_pointer_transition"})";
-        } else {
-            // QA rects are client-relative while ImGui mouse events use
-            // absolute screen coordinates under multi-viewport.
-            const float x = (it->second.x + it->second.z) * 0.5f +
-                ImGui::GetMainViewport()->Pos.x;
-            const float y = (it->second.y + it->second.w) * 0.5f +
-                ImGui::GetMainViewport()->Pos.y;
-            s_magicEqQaPointer = {true, phase != "hover", phase == "down", x, y,
-                                  ImGui::GetMainViewport()->ID};
-            if (phase == "up") { s_magicEqQaPointer.held = false; heldKey.clear(); }
-            if (phase == "down") heldKey = "clear_all";
-            result = R"({"ok":true})";
-        }
+        // Body lives in a helper: this dispatch chain sits at the MSVC block-nesting limit.
+        result = HandleQaFilterClearPointer(state, raw);
 #endif
 
     } else if (cmd == "ping") {        result = "{\"ok\":true,\"cmd\":\"ping\"}";

@@ -17625,18 +17625,10 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
 
             const std::string cbFileName = wr.record.fileName;
 
-            if (wr.ok || wr.scanTerminalFailure) {
-                if (wr.scanTerminalFailure) {
-                    std::string msg = wr.errorMessage.empty()
-                        ? ("Failed to scan file: " + wr.record.filePath)
-                        : wr.errorMessage;
-                    stats.addError(msg);
-                    ++stats.failedFiles;
-                    failedScanResultsInBatch++;
-                    DIAG_ACTION_FMT("Scan", "File failed: %s", msg.c_str());
-                }
-                writeBuffer.push_back(std::move(wr));
-            } else {
+            // A file the scan gave up on is reported, never stored: flushing it would
+            // create a library row with no audio behind it, so the same file would sit
+            // in the list and in the failure list at once. Only decoded rows are written.
+            if (!wr.ok || wr.scanTerminalFailure) {
                 std::string msg = wr.errorMessage.empty()
                     ? ("Failed to scan file: " + wr.record.filePath)
                     : wr.errorMessage;
@@ -17644,6 +17636,8 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 ++stats.failedFiles;
                 failedScanResultsInBatch++;
                 DIAG_ACTION_FMT("Scan", "File failed: %s", msg.c_str());
+            } else {
+                writeBuffer.push_back(std::move(wr));
             }
 
             int c = ++completed;
@@ -17765,13 +17759,18 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         wi.extension = PathToUtf8(path.extension());
         wi.folderPath = PathToUtf8(path.parent_path());
         const auto fileInfo = Platform::FileSystem::ProbeRegularFile(wi.filePath);
-        wi.fileSize = fileInfo.sizeAvailable ? fileInfo.sizeBytes : 0;
+        // An unknown size is not an empty file. Network drives, mapped drives, cloud
+        // placeholders and permission-restricted folders fail the size probe while the
+        // audio itself is fine, so those files go on to the decoder instead of being
+        // reported as "too small to decode".
+        const bool sizeKnown = fileInfo.sizeAvailable;
+        wi.fileSize = sizeKnown ? fileInfo.sizeBytes : 0;
         wi.fileMtime = Platform::FileSystem::LastWriteTimeUnixSeconds(wi.filePath);
 
         // Files below kMinAudioFileSize cannot contain valid audio and are skipped.
         // The recorded numbers let the failure list explain the skip instead of
         // repeating a bare "too small" note.
-        if (wi.fileSize < kMinAudioFileSize) {
+        if (sizeKnown && wi.fileSize < kMinAudioFileSize) {
             wi.scanTerminalFailure = true;
             wi.scanTerminalFailureMessage = "Audio file too small to decode (" +
                 std::to_string(wi.fileSize) + " bytes, minimum " +
