@@ -16761,12 +16761,22 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
 
                 // Audio properties (duration, sample rate, channels)
                 const auto t0_audioInfo = std::chrono::steady_clock::now();
-                readAudioFileInfo(wi.path, record.sampleRate, record.channels, record.totalFrames,
-                                  record.durationSeconds, &record.wavPackLossless);
+                const bool audioInfoOk = readAudioFileInfo(
+                    wi.path, record.sampleRate, record.channels, record.totalFrames,
+                    record.durationSeconds, &record.wavPackLossless);
                 phaseReadAudioInfoUs.fetch_add(
                     (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now() - t0_audioInfo).count(),
                     std::memory_order_relaxed);
+                if (!audioInfoOk) {
+                    // A probe failure means the file cannot be decoded: storing it would
+                    // leave a row with no duration that can never be auditioned. Report it
+                    // through the same path as every other unusable file instead.
+                    wr.ok = false;
+                    wr.scanTerminalFailure = true;
+                    wr.errorMessage = "Failed to read audio info: " + wi.filePath;
+                    return wr;
+                }
 
                 // Metadata (ID3, BWF, iXML, etc.) - extended metadata fields
                 const auto t0_metadata = std::chrono::steady_clock::now();

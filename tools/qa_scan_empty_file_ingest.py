@@ -172,6 +172,24 @@ def run(args):
         capture(driver, out / 'failure-list.png')
         click('scan.failures.back')
 
+        # A screenshot cannot prove the row names the file and explains why, so read the
+        # same rows the dialog renders, through the diagnostics bundle (same builder).
+        diagnostics = root / 'qa-output' / 'scan-diagnostics.json'
+        diagnostics.parent.mkdir(parents=True, exist_ok=True)
+        exported = driver.command({'cmd': 'settings_ui',
+                                   'action': 'scan_failure_diagnostics_export',
+                                   'path': str(diagnostics)})
+        require(exported.get('ok'), exported)
+        payload = json.loads(diagnostics.read_text(encoding='utf-8'))
+        report['diagnostics'] = payload
+        failures = payload['failures']
+        require(len(failures) == 1, 'exactly one failure row expected: ' + json.dumps(failures, ensure_ascii=False))
+        row = failures[0]
+        require(row['file'] == EMPTY_FILE, 'the failure row must name ' + EMPTY_FILE + ': ' + row['file'])
+        require(row['category'] == 'empty', 'the empty file must be classified as empty: ' + row['category'])
+        require('bytes, minimum' in row['message'],
+                'the reason must carry the recorded size: ' + row['message'])
+
         stop()
     finally:
         try:
