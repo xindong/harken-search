@@ -33605,7 +33605,8 @@ static void PumpExternalAiMetadataRefresh(AppState& state) {
     if (!revision || *revision == observedMetadataRevision || !state.database.invalidateFacetQueryCache()) return;
 
     state.database.bumpDataRevision();
-    const int resultLimit = std::max(state.loadedCount, AppState::PAGE_SIZE);
+    const int pageSize = AppState::PAGE_SIZE;
+    const int resultLimit = std::max(state.loadedCount, pageSize);
     if (RefreshSearchResultsWithRowLimit(state, false, resultLimit) != 0) {
         observedMetadataRevision = *revision;
     }
