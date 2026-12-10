@@ -74,9 +74,11 @@
 #include "ScanDatabaseOpenDiagnostics.h"
 #include "ScanDialogPresentation.h"
 #include "ScanFailureDetailUi.h"
+#include "ScanFailureDiagnostics.h"
 #include "ScanDialogQaText.h"
 #include "ScanFailureExport.h"
 #include "ScanFailureHistory.h"
+#include "platform/system_environment.inl"
 #include "ScanFailureHistoryCapture.h"
 #include "PathUtils.h"  // Canonical folder filters and scroll targets.
 #include "FolderTreeContextActions.h"
@@ -36734,9 +36736,18 @@ void RenderUI(AppState& state) {
                 }
             }
             ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+            // Export feedback belongs to one look at one failure list. Shared by the
+            // button that opens the popup and the popup itself, so it lives here.
+            static bool s_scanDiagnosticsExportOk = false;
+            static std::string s_scanDiagnosticsExportDetail;
             if (showFailures) {
                 const ImVec2 failuresSize = aura::ui::FittedActionButtonSize(L(ScanUi_ViewFailures), ImVec2(0.0f, 32.0f));
-                if (aura::ui::ActionButton(L(ScanUi_ViewFailures), failuresSize, aura::ui::ButtonVariant::Quiet)) ImGui::OpenPopup("##ScanFailureDetails");
+                if (aura::ui::ActionButton(L(ScanUi_ViewFailures), failuresSize, aura::ui::ButtonVariant::Quiet)) {
+                    // Opening the list starts a fresh look: never inherit the previous
+                    // scan's "exported to ..." line and never keep it after Escape.
+                    s_scanDiagnosticsExportDetail.clear();
+                    ImGui::OpenPopup("##ScanFailureDetails");
+                }
                 ThemeInspector::RegisterLastItem("scan.result.failures");
             }
             const bool showRescan = !scanIsCleanup && (scanView.phase == Phase::Paused || scanView.phase == Phase::Empty ||
@@ -36773,6 +36784,8 @@ void RenderUI(AppState& state) {
                 char caption[128]; std::snprintf(caption, sizeof(caption), L(ScanUi_FailuresTitleFmt), scanView.failed);
                 if (DrawScanDialogHeader(caption, true) || (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape))) ImGui::CloseCurrentPopup();
                 const char* reasons[] = {L(ScanUi_FailedPath), L(ScanUi_FailedRead), L(ScanUi_FailedEmpty), L(ScanUi_FailedSave), L(ScanUi_FailedOther)};
+                // Same captions as std::string, for the diagnostics bundle which owns its text.
+                const std::vector<std::string> categoryLabelList(reasons, reasons + 5);
                 const float detailsHeight = std::min(300.f, scanDialogMaxHeight - 160.f);
                 BeginTransientScrollbarChild("ScanErrorDetails", ImVec2(0, detailsHeight), false);
                 if (scanErrorSnapshot.empty()) {
@@ -36784,7 +36797,13 @@ void RenderUI(AppState& state) {
                     const auto& error = scanErrorSnapshot[i];
                     const auto category = HarkenSearch::ClassifyScanFailure(error);
                     const int represented = i < scanErrorCounts.size() ? std::max(0, scanErrorCounts[i]) : 1;
-                    const auto row = HarkenSearch::ScanFailureRowLabel(error, reasons[static_cast<size_t>(category)], represented);
+                    // A single unreadable entry says what it is ("Unreadable"), not the
+                    // folder-level "not found or no access" caption it would inherit
+                    // from the path category.
+                    const char* rowCaption = HarkenSearch::IsScanFailureEntryRead(error)
+                                                 ? L(ScanUi_FailedEntry)
+                                                 : reasons[static_cast<size_t>(category)];
+                    const auto row = HarkenSearch::ScanFailureRowLabel(error, rowCaption, represented);
                     const bool rowExpanded = ImGui::TreeNodeEx("##error", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", row.c_str());
                     if (i == 0) ThemeInspector::RegisterLastItem("scan.failures.error.0");
                     if (rowExpanded) {
@@ -36831,7 +36850,57 @@ void RenderUI(AppState& state) {
                 if (omittedDetails > 0 && !scanErrorSnapshot.empty()) ImGui::TextWrapped(L(Main_MoreErrorsOmittedFmt), omittedDetails);
                 ImGui::EndChild();
                 ImGui::Separator();
-                if (aura::ui::ActionButton(L(ScanUi_ReturnResult), ImVec2(-1, 32.f), aura::ui::ButtonVariant::Quiet)) ImGui::CloseCurrentPopup();
+                // One JSON a person can hand straight to an AI: the recorded rows are
+                // grouped and capped, so the bundle also carries the machine facts
+                // (version, OS, ANSI code page) that decide whether a path can be opened.
+                {
+                    const ImVec2 diagLabelSize = aura::ui::FittedActionButtonSize(L(ScanUi_ExportDiagnostics), ImVec2(0.0f, 32.0f));
+                    if (aura::ui::ActionButton(L(ScanUi_ExportDiagnostics), ImVec2(diagLabelSize.x, 32.f), aura::ui::ButtonVariant::Quiet)) {
+                        const auto stamp = FeedbackUtcNow();
+                        std::string suggested = "scan-failures-";
+                        for (const char unit : stamp) {
+                            if (unit == 'T') suggested += '-';
+                            else if (unit == ':' || unit == 'Z') continue;
+                            else suggested += unit;
+                        }
+                        suggested += ".json";
+                        const std::string target = Platform::ScanFailureDialogs::SaveScanFailureDiagnosticsFileDialogUtf8(g_hwnd, suggested);
+                        if (!target.empty()) {
+                            std::vector<std::string> folders;
+                            if (!state.lastScannedFolders.empty()) folders = state.lastScannedFolders;
+                            else if (!state.lastScannedPath.empty()) folders.push_back(state.lastScannedPath);
+                            const auto context = HarkenSearch::MakeScanFailureDiagnosticsContext(
+                                folders, scanWorkflowSnapshot.discovered, scanView.succeeded,
+                                scanView.skipped, scanView.failed, scanErrorSnapshot, scanErrorCounts,
+                                FeedbackUtcNow());
+                            std::string error;
+                            s_scanDiagnosticsExportOk = HarkenSearch::WriteScanFailureDiagnosticsFile(
+                                target, context, categoryLabelList, &error);
+                            if (!s_scanDiagnosticsExportOk) {
+                                s_scanDiagnosticsExportDetail = error.empty() ? L(Set_ScanFailureExportFailed) : error;
+                            } else {
+                                char line[1024];
+                                std::snprintf(line, sizeof(line), L(Set_ScanFailureExportedFmt), target.c_str());
+                                s_scanDiagnosticsExportDetail = line;
+                            }
+                        }
+                    }
+                    ThemeInspector::RegisterLastItem("scan.failures.exportDiagnostics");
+                    if (ImGui::IsItemHovered()) HarkenSearch::SetTooltip("%s", L(ScanUi_ExportDiagnosticsHint));
+                }
+                if (!s_scanDiagnosticsExportDetail.empty()) {
+                    const ImVec4 ink = s_scanDiagnosticsExportOk ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
+                                                                : ImVec4(0.90f, 0.45f, 0.35f, 1.0f);
+                    ImGui::PushStyleColor(ImGuiCol_Text, ink);
+                    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+                    ImGui::TextWrapped("%s", s_scanDiagnosticsExportDetail.c_str());
+                    ImGui::PopTextWrapPos();
+                    ImGui::PopStyleColor();
+                }
+                if (aura::ui::ActionButton(L(ScanUi_ReturnResult), ImVec2(-1, 32.f), aura::ui::ButtonVariant::Quiet)) {
+                    s_scanDiagnosticsExportDetail.clear();
+                    ImGui::CloseCurrentPopup();
+                }
                 ThemeInspector::RegisterLastItem("scan.failures.back");
                 ImGui::EndPopup();
             }

@@ -1197,7 +1197,13 @@ static bool isSystemDirectoryName(const std::wstring& name) {
 // Returns true for paths that should not be scanned: hidden, system, temporary, or non-audio.
 static bool isHiddenPath(const fs::path& p) {
     // 1. Dot-prefixed names, excluding . and ...
-    std::string name = p.filename().string();
+    //
+    // 名字一律走 UTF-8（PathToUtf8 -> WideToUtf8），不碰 path::string()：
+    // Windows 上它是把 UTF-16 转系统 ANSI 代码页（GBK/936），文件名里只要有该代码页
+    // 表示不了的字符（emoji、韩文等）就抛 ERROR_NO_UNICODE_TRANSLATION。这个异常会
+    // 冒到扫描条目循环的 catch，让整条文件（乃至整个子目录）被当成读不出而丢弃，
+    // 素材静默缺失，失败明细还只能报到父目录。
+    std::string name = PathToUtf8(p.filename());
     if (!name.empty() && name[0] == '.' && name != "." && name != "..") {
         return true;
     }
@@ -18170,11 +18176,14 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                     }
                 }
                 } catch (const std::exception& e) {
-                    stats.addError("Cannot read entry under " + pathForScanError(currentDir) + ": " + e.what());
+                    // 单条失败就记这一条自己：带文件绝对路径，行标题才能显示文件名
+                    // 而不是退回到“其他错误 + 父目录”。
+                    stats.addError("Cannot read file entry: " + pathForScanError(rawPath) +
+                                   " (" + e.what() + ")");
                     m_lastError = e.what();
                     continue;
                 } catch (...) {
-                    stats.addError("Cannot read entry under " + pathForScanError(currentDir));
+                    stats.addError("Cannot read file entry: " + pathForScanError(rawPath));
                     continue;
                 }
 

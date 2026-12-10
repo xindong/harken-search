@@ -8,6 +8,7 @@
 #include "PathUtils.h"  // Canonical folder filtering.
 #include "ScanFailureHistoryCapture.h"
 #include "ScanFailureExport.h"
+#include "ScanFailureDiagnostics.h"
 #include "ScanDialogQaText.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
@@ -1990,6 +1991,46 @@ static LONG WINAPI HarkenSearchCrashHandler(EXCEPTION_POINTERS* pExceptionInfo) 
 
 namespace fs = std::filesystem;
 
+#if ARIS_PREVIEW_ISOLATION
+// QA seam for the scan failure diagnostics bundle: same builder and writer the
+// dialog button uses, but a caller-supplied path, so a capture script can check
+// the real JSON without the blocking native save dialog.
+bool ExportScanFailureDiagnosticsForQa(const std::string& targetUtf8, std::string& error) {
+    if (targetUtf8.empty() || !Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(targetUtf8)) {
+        error = "no target path or path rejected";
+        return false;
+    }
+    HarkenSearch::ScanFailureHistoryStore store(
+        HarkenSearch::DefaultScanFailureHistoryDirectory(Platform::GetAppDataDir()));
+    std::vector<HarkenSearch::ScanFailureReportSummary> summaries;
+    HarkenSearch::ScanFailureReport report;
+    if (!store.Enabled() || !store.List(summaries) || summaries.empty() ||
+        !store.Load(summaries.front().id, report)) {
+        error = store.Enabled() ? "no stored scan failure report" : store.Error();
+        return false;
+    }
+    std::vector<std::string> messages;
+    std::vector<int> counts;
+    for (const auto& entry : report.entries) {
+        messages.push_back(entry.message);
+        counts.push_back(entry.count);
+    }
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+    struct tm utc = {};
+    gmtime_s(&utc, &seconds);
+    char stamp[32] = {};
+    std::strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    const auto context = HarkenSearch::MakeScanFailureDiagnosticsContext(
+        report.folders, report.discovered, report.succeeded, report.skipped, report.failed,
+        messages, counts, stamp);
+    const char* labels[] = {L(ScanUi_FailedPath), L(ScanUi_FailedRead), L(ScanUi_FailedEmpty),
+                            L(ScanUi_FailedSave), L(ScanUi_FailedOther)};
+    const std::vector<std::string> categoryLabels(labels, labels + 5);
+    return HarkenSearch::WriteScanFailureDiagnosticsFile(targetUtf8, context, categoryLabels, &error);
+}
+#endif
+
 // Diagnostic Logging
 
 namespace {
@@ -3889,8 +3930,7 @@ struct MagicEqQaPointer {
 static MagicEqQaPointer s_magicEqQaPointer;
 #if ARIS_PREVIEW_ISOLATION
 // Injected pointer for the filter "clear all" control. Kept out of the command
-// dispatch chain, which sits at the MSVC block-nesting limit once the isolation
-// build enables it.
+// dispatch chain, which sits at the MSVC block-nesting limit.
 static std::string HandleQaFilterClearPointer(AppState& state, const std::string& raw) {
     static std::string heldKey;
     const auto payload = nlohmann::json::parse(raw, nullptr, false);
@@ -5163,6 +5203,15 @@ static void PollQaCommandFile(AppState& state) {
                     store.Load(reportId, report) &&
                     HarkenSearch::ExportScanFailureReportCsv(report, target, &error);
                 if (!ok && error.empty()) error = "report or path rejected";
+                result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
+            }
+            if (action == "scan_failure_diagnostics_export") {
+                // QA helper: write the newest stored report as the diagnostics bundle
+                // with the same builder and writer the failure-dialog button uses, so a
+                // script can read the real JSON without the native save dialog.
+                const std::string target = getStr(raw, "path");
+                std::string error;
+                const bool ok = ExportScanFailureDiagnosticsForQa(target, error);
                 result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
             }
             if (action == "key") {
@@ -9482,7 +9531,8 @@ static void PollQaCommandFile(AppState& state) {
         result = buf;
 
     } else if (cmd == "filter_clear_pointer") {
-        // Body lives in a helper: this dispatch chain sits at the MSVC block-nesting limit.
+        // Body lives in a helper: this dispatch chain sits at the MSVC block-nesting
+        // limit and one more level here would not compile.
         result = HandleQaFilterClearPointer(state, raw);
 #endif
 

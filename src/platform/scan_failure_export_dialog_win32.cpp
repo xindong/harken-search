@@ -21,14 +21,20 @@ std::wstring CsvFilter() {
         std::wstring(Lw(Dlg_FilterAllFiles)) + L"\0*.*\0"s;
 }
 
+std::wstring JsonFilter() {
+    return std::wstring(Lw(Dlg_FilterJsonFiles)) + L"\0*.json\0"s +
+        std::wstring(Lw(Dlg_FilterAllFiles)) + L"\0*.*\0"s;
+}
+
 void CopyInitialName(std::array<wchar_t, MAX_PATH>& fileBuffer, const std::string& nameUtf8) {
     const std::wstring initialName = TextEncoding::Utf8ToWide(nameUtf8);
     wcsncpy_s(fileBuffer.data(), fileBuffer.size(), initialName.c_str(), _TRUNCATE);
 }
 
-}  // namespace
-
-std::string SaveScanFailureCsvFileDialogUtf8(void* ownerWindow, const std::string& suggestedNameUtf8) {
+// One save dialog; extension and filter are the only difference between the
+// failure CSV and the diagnostics JSON.
+std::string RunSaveDialog(void* ownerWindow, const std::string& suggestedNameUtf8,
+                          const std::wstring& filterBuf, const wchar_t* defaultExtension) {
     OPENFILENAMEW ofn = {};
     std::array<wchar_t, MAX_PATH> fileBuffer{};
     // Default beside the library's own exports, not in the app folder.
@@ -37,18 +43,27 @@ std::string SaveScanFailureCsvFileDialogUtf8(void* ownerWindow, const std::strin
 
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = static_cast<HWND>(ownerWindow);
-    const std::wstring filterBuf = CsvFilter();
     ofn.lpstrFilter = filterBuf.c_str();
     ofn.lpstrFile = fileBuffer.data();
     ofn.nMaxFile = static_cast<DWORD>(fileBuffer.size());
     ofn.lpstrInitialDir = initialDir.empty() ? nullptr : initialDir.c_str();
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    ofn.lpstrDefExt = L"csv";
+    ofn.lpstrDefExt = defaultExtension;
     const std::wstring titleBuf = Lw(Dlg_TitleExportScanFailures);
 
     ofn.lpstrTitle = titleBuf.c_str();
     if (!GetSaveFileNameW(&ofn)) return "";
     return TextEncoding::WideToUtf8(std::wstring(fileBuffer.data()));
+}
+
+}  // namespace
+
+std::string SaveScanFailureCsvFileDialogUtf8(void* ownerWindow, const std::string& suggestedNameUtf8) {
+    return RunSaveDialog(ownerWindow, suggestedNameUtf8, CsvFilter(), L"csv");
+}
+
+std::string SaveScanFailureDiagnosticsFileDialogUtf8(void* ownerWindow, const std::string& suggestedNameUtf8) {
+    return RunSaveDialog(ownerWindow, suggestedNameUtf8, JsonFilter(), L"json");
 }
 
 }  // namespace Platform::ScanFailureDialogs
