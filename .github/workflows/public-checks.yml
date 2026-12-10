@@ -159,6 +159,9 @@ jobs:
           TestFolderAutoplay
           TestScanFailureDiagnostics
           TestScanWaveformCacheContract
+          TestUpdateNoticeContent
+          TestUpdateNoticeBundledHistory
+          TestUpdateNoticePresentation
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
@@ -179,3 +182,7 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^(ScanFailureDiagnostics|TestScanWaveformCacheContract)$"
+      - name: Run update notice history regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^UpdateNotice(Content|BundledHistory|Presentation)$"
