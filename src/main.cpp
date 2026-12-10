@@ -39167,8 +39167,14 @@ void RenderUI(AppState& state) {
             ImGui::Separator();
 
             ImGui::BeginDisabled(state.isScanning.load());
+#if defined(_WIN32) || defined(__APPLE__)
 #ifdef _WIN32
-            if (ImGui::MenuItem(L(File_OpenDB), kOpenDatabaseBinding.toString().c_str())) {
+            const std::string openDatabaseShortcut = kOpenDatabaseBinding.toString();
+            const char* openDatabaseShortcutHint = openDatabaseShortcut.c_str();
+#else
+            const char* openDatabaseShortcutHint = nullptr;
+#endif
+            if (ImGui::MenuItem(L(File_OpenDB), openDatabaseShortcutHint)) {
                 std::string p = Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8(
                     g_hwnd,
                     GetDefaultDbDirWide());
@@ -39177,6 +39183,8 @@ void RenderUI(AppState& state) {
                     SwitchDatabase(state, p);
                 }
             }
+#endif
+#ifdef _WIN32
             if (ImGui::MenuItem(L(File_NewDB), kNewDatabaseBinding.toString().c_str())) {
                 state.showNewDbDialog = true;
             }

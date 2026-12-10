@@ -3,7 +3,8 @@ import re
 import unittest
 
 
-HOST = pathlib.Path(__file__).resolve().parents[1] / "src/platform/macos_app_host.mm"
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+HOST = ROOT / "src/platform/macos_app_host.mm"
 
 
 class MacosHostDatabaseSwitchContract(unittest.TestCase):
@@ -37,6 +38,15 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
             r"_appState->database\.stopFileSystemWatcher\(\); .*"
             r"CoverModule::ShutdownCoverWallPrecache\(\); .*_appState\.reset\(\);",
         )
+
+    def test_mac_database_menu_opens_an_existing_library(self):
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        database_menu = main.split("if (databaseMenuOpen) {", 1)[1]
+        open_entry = database_menu.split("if (!state.recentDbPathsUtf8.empty()", 1)[0]
+        self.assertIn("#if defined(_WIN32) || defined(__APPLE__)", open_entry)
+        self.assertIn("MenuItem(L(File_OpenDB)", open_entry)
+        self.assertIn("Platform::DatabaseDialogs::OpenDatabaseFileDialogWithInitialDirectoryUtf8", open_entry)
+        self.assertIn("SwitchDatabase(state, p);", open_entry)
 
     def test_scan_completion_requeries_before_rendering_the_database(self):
         host = HOST.read_text(encoding="utf-8")
