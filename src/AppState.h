@@ -655,8 +655,11 @@ struct ListTab {
     bool showWMA = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
-    bool showClipPackage = true;
+<<<<<<< HEAD
     bool showWv = true;
+=======
+    bool showClipPackage = true;
+>>>>>>> 4bb9db0e
     
     // Pagination
     int64_t totalFileCount = 0;
@@ -783,8 +786,11 @@ struct TabPresetEntry {
     bool        showWMA = true;
     bool        showOther = true;
     bool        showLosslessWavPack = false;
-    bool        showClipPackage = true;
+<<<<<<< HEAD
     bool        showWv = true;
+=======
+    bool        showClipPackage = true;
+>>>>>>> 4bb9db0e
     std::string findSameFilenameQuery;
     bool        findSameFilenameActive = false;
     int64_t     selectedPlaylistId = -1;
@@ -2676,8 +2682,11 @@ struct AppState {
     bool showWMA = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
-    bool showClipPackage = true;
+<<<<<<< HEAD
     bool showWv = true;
+=======
+    bool showClipPackage = true;
+>>>>>>> 4bb9db0e
     
     bool shouldShowFile(const AudioRecord& record) const;
 
@@ -2972,6 +2981,17 @@ struct AppState {
         return panel;
     }();
     bool showRelinkDialog = false;
+    // Docked like the other function windows; the timeline is wide and short,
+    // so its home is the band below the result list.
+    PanelState panelClipTracks = [] {
+        PanelState panel;
+        panel.visible = false;
+        panel.dockSide = DockSide::Bottom;
+        panel.dockedHeight = 220.0f;
+        panel.floatW = 720.0f;
+        panel.floatH = 320.0f;
+        return panel;
+    }();
     std::vector<ModulePanelInstanceState> modulePanels;
     ModulePanelLayoutState modulePanelLayout;
     

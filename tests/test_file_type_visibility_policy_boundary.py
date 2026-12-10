@@ -22,16 +22,6 @@ def test_file_type_visibility_policy_owns_extension_semantics() -> None:
     assert "FileTypeVisibilityPolicy" in main
 
 
-def test_clip_packages_are_a_checkable_file_type() -> None:
-    """Clip packages get their own checkbox and the SQL keeps excluding them."""
-    policy = (ROOT / "src/FileTypeVisibilityPolicy.cpp").read_text(encoding="utf-8")
-    assert 'normalized == "clippackage"' in policy
-    assert 'visibility.showClipPackage' in policy
-    assert '{".clippackage"}' in policy
-    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-    assert "Filter_ClipPackages" in main
-    assert "&state.showClipPackage" in main
-    assert "onlyClipPackages" not in main
 def test_wv_filter_ui_and_persistence_are_wired() -> None:
     main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
     locale = (ROOT / "locale/harken.ui.strings.json").read_text(encoding="utf-8")
@@ -50,3 +40,13 @@ def test_wv_filter_ui_and_persistence_are_wired() -> None:
     assert app_state_h.count("showWv = true;") == 3
     assert "showWv = tab.showWv;" in app_state_cpp
     assert "tab.showWv = showWv;" in app_state_cpp
+def test_clip_packages_are_a_checkable_file_type() -> None:
+    """Clip packages get their own checkbox and the SQL keeps excluding them."""
+    policy = (ROOT / "src/FileTypeVisibilityPolicy.cpp").read_text(encoding="utf-8")
+    assert 'normalized == "clippackage"' in policy
+    assert 'visibility.showClipPackage' in policy
+    assert '{".clippackage"}' in policy
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    assert "Filter_ClipPackages" in main
+    assert "&state.showClipPackage" in main
+    assert "onlyClipPackages" not in main

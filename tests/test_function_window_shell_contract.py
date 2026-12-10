@@ -93,7 +93,7 @@ def test_clip_track_body_stays_inside_the_shared_shell():
     assert "shell.innerPad" in docked
 
 
-def test_clip_track_typography_uses_shared_roles_and_omits_the_export_hint():
+def test_clip_track_typography_uses_shared_roles_and_wraps_the_export_hint():
     source = read("src/clippackage/TrackView.cpp")
     menu = source.split("void DrawDraftMenuBar(", 1)[1].split("void DrawCheckMark(", 1)[0]
     ruler = source.split("// Ruler, frozen at the top.", 1)[1].split("// Track headers", 1)[0]
@@ -103,4 +103,4 @@ def test_clip_track_typography_uses_shared_roles_and_omits_the_export_hint():
     assert "GetUIFontMono()" in ruler
     assert "CalcTextSize(mark)" in ruler
     assert "ReadingTextScope" in export
-    assert 'ClipDraft_ReaperDropHint' not in export
+    assert 'ImGui::TextWrapped("%s", L(ClipDraft_ReaperDropHint))' in export

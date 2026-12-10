@@ -350,8 +350,11 @@ int AppState::saveTabPresetFromCurrent(const std::string& name) {
         e.showWMA                 = t.showWMA;
         e.showOther               = t.showOther;
         e.showLosslessWavPack      = t.showLosslessWavPack;
-        e.showClipPackage         = t.showClipPackage;
+<<<<<<< HEAD
         e.showWv                  = t.showWv;
+=======
+        e.showClipPackage         = t.showClipPackage;
+>>>>>>> 4bb9db0e
         e.findSameFilenameQuery   = t.findSameFilenameQuery;
         e.findSameFilenameActive  = t.findSameFilenameActive;
         e.selectedPlaylistId      = t.selectedPlaylistId;
@@ -431,8 +434,11 @@ bool AppState::loadTabPreset(int presetIdx) {
         t.showWMA                 = e.showWMA;
         t.showOther               = e.showOther;
         t.showLosslessWavPack      = e.showLosslessWavPack;
-        t.showClipPackage         = e.showClipPackage;
+<<<<<<< HEAD
         t.showWv                  = e.showWv;
+=======
+        t.showClipPackage         = e.showClipPackage;
+>>>>>>> 4bb9db0e
         t.findSameFilenameQuery   = e.findSameFilenameQuery;
         t.findSameFilenameActive  = e.findSameFilenameActive;
         t.selectedPlaylistId      = e.selectedPlaylistId;
@@ -624,8 +630,11 @@ void AppState::syncFromTab() {
     showWMA = tab.showWMA;
     showOther = tab.showOther;
     showLosslessWavPack = tab.showLosslessWavPack;
-    showClipPackage = tab.showClipPackage;
+<<<<<<< HEAD
     showWv = tab.showWv;
+=======
+    showClipPackage = tab.showClipPackage;
+>>>>>>> 4bb9db0e
     if (!coverFilterActive) {
         coverFilterPath.clear();
         coverFilterMatchSig = 0;
@@ -702,8 +711,11 @@ void AppState::syncToTab() {
     tab.showWMA = showWMA;
     tab.showOther = showOther;
     tab.showLosslessWavPack = showLosslessWavPack;
-    tab.showClipPackage = showClipPackage;
+<<<<<<< HEAD
     tab.showWv = showWv;
+=======
+    tab.showClipPackage = showClipPackage;
+>>>>>>> 4bb9db0e
     tab.totalFileCount = totalFileCount;
     tab.loadedCount = loadedCount;
     tab.hasMoreResults = hasMoreResults;
@@ -759,8 +771,11 @@ static bool AppStateHasActiveDbFilterForCoverWall(const AppState& state) {
     if (HasActivePillFilterState(state.instrumentPillState)) return true;
     if (!(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
           state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-          state.showClipPackage)) return true;
+<<<<<<< HEAD
           state.showWv)) return true;
+=======
+          state.showClipPackage)) return true;
+>>>>>>> 4bb9db0e
     return false;
 }
 
@@ -792,8 +807,11 @@ static bool ListTabHasActiveDbFilterForCoverWall(const ListTab& tab) {
     if (HasActivePillFilterState(tab.instrumentPillState)) return true;
     if (!(tab.showWAV && tab.showMP3 && tab.showFLAC && tab.showOGG &&
           tab.showAIFF && tab.showM4A && tab.showWMA && tab.showOther &&
-          tab.showClipPackage)) return true;
+<<<<<<< HEAD
           tab.showWv)) return true;
+=======
+          tab.showClipPackage)) return true;
+>>>>>>> 4bb9db0e
     return false;
 }
 
@@ -1331,7 +1349,11 @@ bool AppState::viewStateForward() {
 bool AppState::shouldShowFile(const AudioRecord& record) const {
     return aura::file_types::isVisible(
         {showWAV, showMP3, showFLAC, showOGG, showAIFF, showM4A, showWMA, showOther,
-         showLosslessWavPack, showClipPackage, showWv},
+<<<<<<< HEAD
+         showLosslessWavPack, showWv},
+=======
+         showLosslessWavPack, showClipPackage},
+>>>>>>> 4bb9db0e
         record.extension, record.wavPackLossless.value_or(false));
 }
 

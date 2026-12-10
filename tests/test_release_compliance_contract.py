@@ -119,6 +119,7 @@ def build_repo(tmp_path: Path) -> Path:
                 "thirdparty/rlottie",
                 "thirdparty/webview2",
                 "thirdparty/wavpack/",
+                "thirdparty/tinyxml2/tinyxml2.cpp",
                 "thirdparty/lucide/lucide.ttf",
                 "src/main.cpp",
                 "assets/avatars",
