@@ -226,6 +226,7 @@ endif()
 add_executable(TestMetadataReaderPathEncoding EXCLUDE_FROM_ALL
     tests/test_metadata_reader_path_encoding.cpp
     src/MetadataReader.cpp
+    src/Utils.cpp
     src/platform/filesystem_std.cpp
 )
 if(WIN32)
@@ -257,6 +258,7 @@ aura_set_test_labels(TestMetadataReaderPathEncoding core)
 add_executable(TestMetadataReaderContentEncoding EXCLUDE_FROM_ALL
     tests/test_metadata_reader_content_encoding.cpp
     src/MetadataReader.cpp
+    src/Utils.cpp
     src/platform/filesystem_std.cpp
 )
 if(WIN32)
