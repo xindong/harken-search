@@ -534,10 +534,6 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             RefreshSearchResults(state, true);
         }
         PumpDatabaseSwitchIfPending(state);
-        if (state.dbSwitchJustCompleted && state.database.isOpen() &&
-            state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending) {
-            _deferredUcsStartupGeneration = state.backfillDbGeneration;
-        }
         if (state.dbSwitchSettleFramesRemaining > 0) {
             --state.dbSwitchSettleFramesRemaining;
         }
@@ -610,7 +606,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     [[self.glView openGLContext] flushBuffer];
-    if (_appState && _deferredUcsStartupGeneration != 0) {
+    if (_appState && !_startup.active() && _deferredUcsStartupGeneration != 0) {
         AppState& state = *_appState;
         if (_deferredUcsStartupGeneration != state.backfillDbGeneration || !state.database.isOpen()) {
             _deferredUcsStartupGeneration = 0;
