@@ -288,7 +288,9 @@ aura_set_test_labels(TestMetadataReaderContentEncoding core)
 add_executable(TestMetadataWriterImageLoad EXCLUDE_FROM_ALL
     tests/test_metadata_writer_image_load.cpp
     src/MetadataWriter.cpp
+    src/MetadataReader.cpp
     src/platform/filesystem_std.cpp
+    ${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}
 )
 if(WIN32)
     target_sources(TestMetadataWriterImageLoad PRIVATE

@@ -1210,11 +1210,21 @@ void RenderTransferDialogContent(AppState& state) {
                 }
 
                 // 复制文件 (当前版本直接复制，不做格式转换)
+                const std::string destinationPath = PathToUtf8(destPath);
                 if (!(Platform::FileSystem::CopyFile)(
-                        PathToUtf8(srcPath), PathToUtf8(destPath), true)) {
+                        PathToUtf8(srcPath), destinationPath, true)) {
                     s_transferFailCount++;
                     continue;
                 }
+#ifdef __APPLE__
+                const std::string harkenMeta = rec.getMeta("harken_meta");
+                std::string harkenError;
+                if (!harkenMeta.empty() &&
+                    !MetadataWriter::writeHarkenMetadata(destinationPath, harkenMeta, harkenError)) {
+                    s_transferFailCount++;
+                    continue;
+                }
+#endif
                 s_transferSuccessCount++;
             } catch (...) {
                 s_transferFailCount++;
