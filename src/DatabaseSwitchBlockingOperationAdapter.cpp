@@ -72,14 +72,12 @@ public:
             createError_ = replacement_.Error();
             return false;
         }
-        return database_.open(pathUtf8, true,
 #ifdef __APPLE__
-            request_.deferUcsStartupRepair ? Database::UcsIndexOpenPolicy::DeferDirtyRepair
-                                          : Database::UcsIndexOpenPolicy::Synchronous
-#else
-            Database::UcsIndexOpenPolicy::Synchronous
+        if (request_.deferUcsStartupRepair) {
+            return database_.open(pathUtf8, true, Database::UcsIndexOpenPolicy::DeferDirtyRepair);
+        }
 #endif
-        );
+        return database_.open(pathUtf8, true);
     }
 
     void Finish(bool success) {
