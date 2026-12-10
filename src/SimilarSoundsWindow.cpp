@@ -468,7 +468,7 @@ void OpenSimilarSoundsWindow(AppState& state) {
     if (!state.similarSoundsWorkflow) {
         state.similarSoundsWorkflow =
             std::make_unique<HarkenSearch::SimilarityWorkflow>(
-                HarkenSearch::MakeSimilarityQueryV2Handler(GetExeDirUtf8() + "/models/clap"));
+                HarkenSearch::MakeSimilarityQueryV2Handler(GetSimilarityModelDirUtf8()));
     }
     state.panelSimilarSounds.visible = true;
     if (const auto* group = state.dockTabGroups.Find("similar-sounds")) {
@@ -707,7 +707,7 @@ void RenderSimilarSoundsContent(AppState& state, bool independentLayout) {
     if (!state.similarSoundsWorkflow) {
         state.similarSoundsWorkflow =
             std::make_unique<HarkenSearch::SimilarityWorkflow>(
-                HarkenSearch::MakeSimilarityQueryV2Handler(GetExeDirUtf8() + "/models/clap"));
+                HarkenSearch::MakeSimilarityQueryV2Handler(GetSimilarityModelDirUtf8()));
     }
     PollSimilarSoundsWorkflow(state);
     DrawSimilarSoundsBody(state, ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows),

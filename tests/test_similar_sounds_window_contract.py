@@ -448,3 +448,12 @@ def test_search_and_cancel_share_the_wrapping_parameter_row():
 
 if __name__ == "__main__":
     test_search_and_cancel_share_the_wrapping_parameter_row()
+
+# Finder can start the app with cwd=/, so every CLAP consumer must use
+# the same application-relative path.
+utils = (ROOT / "src" / "Utils.cpp").read_text(encoding="utf-8")
+model_path = utils.split("std::string GetSimilarityModelDirUtf8()", 1)[1].split("}", 1)[0]
+assert "#ifdef __APPLE__" in model_path
+assert 'Platform::GetExeDir() + "/models/clap"' in model_path
+assert main.count("GetSimilarityModelDirUtf8()") == 2
+assert window.count("GetSimilarityModelDirUtf8()") == 2

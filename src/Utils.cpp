@@ -178,6 +178,15 @@ std::string GetExeDirUtf8() {
 #endif
 }
 
+std::string GetSimilarityModelDirUtf8() {
+#ifdef __APPLE__
+    // Finder can launch the app with a working directory outside the bundle.
+    return Platform::GetExeDir() + "/models/clap";
+#else
+    return GetExeDirUtf8() + "/models/clap";
+#endif
+}
+
 std::wstring GetDefaultDbDirWide() {
     const std::wstring platformDir = Platform::DatabasePaths::GetDefaultDbDirWide();
     if (!platformDir.empty()) return platformDir;

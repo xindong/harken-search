@@ -32356,7 +32356,7 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual) 
         state.batchFeatureResult = {};
     }
     const std::string databasePath = state.currentDbPathUtf8;
-    const std::string modelDirectory = GetExeDirUtf8() + "/models/clap";
+    const std::string modelDirectory = GetSimilarityModelDirUtf8();
     const int similarityConcurrency = std::clamp(
         state.settings.similarityAnalysisConcurrency, 1, HarkenSearch::kMaxSimilarityConcurrency);
     state.batchFeatureExtracting.store(true);
@@ -32426,7 +32426,7 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
                 HarkenSearch::MakeFeatureIndexCountHandler(true, [] {
                     HarkenSearch::AudioEmbeddingService model;
                     std::string error;
-                    model.Load(GetExeDirUtf8() + "/models/clap", error);
+                    model.Load(GetSimilarityModelDirUtf8(), error);
                     return model.IsReady();
                 }));
         }
