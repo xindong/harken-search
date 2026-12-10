@@ -1949,7 +1949,8 @@ elseif(APPLE)
     )
     target_include_directories(TestPlatformMacUiFonts PRIVATE src ${IMGUI_DIR})
     target_compile_features(TestPlatformMacUiFonts PRIVATE cxx_std_17)
-    target_link_libraries(TestPlatformMacUiFonts PRIVATE "-framework Foundation")
+    target_link_libraries(TestPlatformMacUiFonts PRIVATE
+        "-framework Foundation" "-framework CoreText" "-framework CoreGraphics")
     add_test(NAME TestPlatformMacUiFonts COMMAND TestPlatformMacUiFonts)
     set_tests_properties(TestPlatformMacUiFonts PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     aura_set_test_labels(TestPlatformMacUiFonts core)
@@ -1962,6 +1963,7 @@ elseif(APPLE)
         "-framework IOKit"             # Machine UUID
         "-framework CoreFoundation"
         "-framework CoreGraphics"
+        "-framework CoreText"
         "-framework GameController"    # imgui_impl_osx uses GCController
         ixwebsocket
         # macOS builds omit Whisper/aubio until compatible libraries are supplied.
