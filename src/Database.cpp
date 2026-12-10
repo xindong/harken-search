@@ -2992,6 +2992,48 @@ void Database::warmupCoverIndexes(const std::function<bool()>& shouldContinue) {
     }
 }
 
+#ifdef __APPLE__
+static std::string ImmutableDatabaseCopyUri(const std::string& dbPath) {
+    std::error_code error;
+    const auto path = std::filesystem::canonical(Utf8ToPath(dbPath), error);
+    if (error) return {};
+
+    const auto status = std::filesystem::status(path, error);
+    using Permissions = std::filesystem::perms;
+    constexpr auto writePermissions = Permissions::owner_write |
+                                      Permissions::group_write |
+                                      Permissions::others_write;
+    if (error || !std::filesystem::is_regular_file(status) ||
+        status.permissions() == Permissions::unknown ||
+        (status.permissions() & writePermissions) != Permissions::none) {
+        return {};
+    }
+
+    const std::string pathUtf8 = PathToUtf8(path);
+    // A read-only copy with no journal can be read without creating WAL sidecars.
+    // Keep normal SQLite locking for live libraries and copies with journal data.
+    for (const char* suffix : {"-wal", "-shm", "-journal"}) {
+        if (Platform::FileSystem::ProbePath(pathUtf8 + suffix) !=
+            Platform::FileSystem::PathStatus::Missing) {
+            return {};
+        }
+    }
+
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string uri = "file:";
+    for (const unsigned char byte : pathUtf8) {
+        if (byte == '%' || byte == '?' || byte == '#') {
+            uri += '%';
+            uri += hex[byte >> 4];
+            uri += hex[byte & 0x0F];
+        } else {
+            uri += static_cast<char>(byte);
+        }
+    }
+    return uri + "?immutable=1";
+}
+#endif
+
 bool Database::openReadOnly(const std::string& dbPath) {
     if (m_db) close();
    if (dbPath.empty() ||
@@ -3007,10 +3049,16 @@ bool Database::openReadOnly(const std::string& dbPath) {
    // sqlite3_open_v2 accepts UTF-8 paths on Windows and Linux.
     // SQLITE_OPEN_READONLY: 禁止写操作，避免 WAL write-lock 争用
     // SQLITE_OPEN_FULLMUTEX is safe even when this connection is used from one thread.
-    int result = sqlite3_open_v2(
-        dbPath.c_str(), &m_db,
-        SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
-        nullptr);
+    const char* filename = dbPath.c_str();
+    int flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX;
+#ifdef __APPLE__
+    const std::string immutableUri = ImmutableDatabaseCopyUri(dbPath);
+    if (!immutableUri.empty()) {
+        filename = immutableUri.c_str();
+        flags |= SQLITE_OPEN_URI;
+    }
+#endif
+    const int result = sqlite3_open_v2(filename, &m_db, flags, nullptr);
 
     if (result != SQLITE_OK) {
         m_lastError = m_db ? sqlite3_errmsg(m_db) : "Failed to open read-only database";

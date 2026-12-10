@@ -5151,7 +5151,7 @@ static int testRelinkSearchReportsStatusReasonAndProgress() {
 }
 
 #ifdef __APPLE__
-static int testReadOnlyLegacySearchSuggestions() {
+static int testReadOnlyLegacySearchSuggestions(bool useWal) {
     const auto root = fs::temp_directory_path() /
         ("harken-readonly-suggestions-" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -5176,14 +5176,14 @@ static int testReadOnlyLegacySearchSuggestions() {
     sqlite3* legacy = nullptr;
     const int opened = sqlite3_open(pathUtf8.c_str(), &legacy);
     const int journal = opened == SQLITE_OK ? sqlite3_exec(legacy,
-        "PRAGMA journal_mode=DELETE;",
+        useWal ? "PRAGMA journal_mode=WAL;" : "PRAGMA journal_mode=DELETE;",
         nullptr, nullptr, nullptr) : opened;
     if (legacy) sqlite3_close(legacy);
     if (journal != SQLITE_OK) {
         std::cerr << "Fixture journal: " << sqlite3_errstr(journal) << '\n';
         return 1;
     }
-    const auto copyPath = root / "legacy.db";
+    const auto copyPath = root / "legacy #?.db";
     fs::copy_file(path, copyPath);
     fs::permissions(copyPath, fs::perms::owner_read);
     const auto copyPathUtf8 = PathToUtf8(copyPath);
@@ -5197,6 +5197,7 @@ static int testReadOnlyLegacySearchSuggestions() {
     SearchFilter filter;
     filter.keyword = "orchidtitle ";
     const auto records = reader.searchFiles(filter, 25);
+    reader.close();
     for (const auto& entry : fs::directory_iterator(root)) {
         if (entry.path() != copyPath && entry.path() != path.parent_path()) {
             std::cerr << "Read-only open created " << entry.path() << '\n';
@@ -5213,7 +5214,6 @@ static int testReadOnlyLegacySearchSuggestions() {
         return bytes.str();
     };
     const bool bytesMatch = readBytes(copyPath) == readBytes(path);
-    reader.close();
     fs::remove_all(root);
     return readOnly == 1 && suggestions == std::vector<std::string>{"orchidtitle"} &&
         records.size() == 1 && records.front().fileName == "fixture.wav" && bytesMatch ? 0 : 1;
@@ -6540,7 +6540,8 @@ int main(int argc, char* argv[]) {
         return testMusicOnlyFlacScan();
 #ifdef __APPLE__
     if (argc == 2 && std::string(argv[1]) == "--readonly-legacy-suggestions")
-        return testReadOnlyLegacySearchSuggestions();
+        return testReadOnlyLegacySearchSuggestions(false) ||
+               testReadOnlyLegacySearchSuggestions(true);
 #endif
     if (argc == 2 && std::string(argv[1]) == "--watcher-search-count")
         return testSearchWorkerRecountsAfterWatcherRevision() == 0 ? 0 : 1;
