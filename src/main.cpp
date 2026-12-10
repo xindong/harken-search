@@ -49556,8 +49556,7 @@ void RenderUI(AppState& state) {
         const float waveShellInset = aura::ui::workspace::kCoreWorkspaceMetrics.space4;
         const float waveQuickBarH = state.settings.showPlaylistQuickBar ? playlistQuickBarHeight : 0.0f;
         const float waveQuickBarGap = waveQuickBarH > 0.0f ? workspacePx(4.0f) : 0.0f;
-        const float waveTransportH = std::max(workspacePx(36.0f),
-            ImGui::GetFrameHeight() + workspacePx(8.0f));
+        const float waveTransportH = workspacePx(36.0f);
         const float waveShellShelfH = waveQuickBarH + waveQuickBarGap + waveTransportH;
         const ImVec2 waveShellMin(winPos.x + waveShellPad, winPos.y + waveShellPad);
         const ImVec2 waveShellMax(winPos.x + panelWidth - waveShellPad, winPos.y + panelHeight - waveShellPad);

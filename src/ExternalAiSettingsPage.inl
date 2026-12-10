@@ -384,7 +384,7 @@
                 cleanupPressed=aura::ui::ActionButton(cleanupLabel,cleanupSize,aura::ui::ButtonVariant::Quiet);
                 su::Observe(clientIndex==0?"ext-ai-client-cindy-cleanup":"ext-ai-client-codex-cleanup");
             }
-            placeClientCell(clientSwitchX,actionY);
+            placeClientCell(clientSwitchX,rowCenter-clientSwitchSize.y*.5f);
             ImGui::BeginDisabled(!switchEnabled);
             const bool switchPressed=ImGui::InvisibleButton("##ext-ai-client-switch",clientSwitchSize,ImGuiButtonFlags_EnableNav);
             su::Observe(clientIndex==0?"ext-ai-client-cindy":"ext-ai-client-codex");

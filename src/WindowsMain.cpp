@@ -107,6 +107,7 @@ static bool ButtonAuditCapturePath(const std::string& path) {
     std::string normalized = path;
     std::replace(normalized.begin(), normalized.end(), '/', '\\');
     for (char& c : normalized) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (normalized.find("..") != std::string::npos) return false;
     return normalized.rfind("d:\\harken-qa\\", 0) == 0 ||
         normalized.rfind("e:\\tmp\\", 0) == 0;
 }
