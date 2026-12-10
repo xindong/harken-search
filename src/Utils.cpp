@@ -648,7 +648,10 @@ bool IsValidSiliconFlowApiKey(const std::string& value) {
 }
 
 bool StoreWindowsCredential(const std::string& targetName, const std::string& value) {
-    if (Platform::HarkenUserData::PreviewIsolationActive()) return false;
+    if (Platform::HarkenUserData::PreviewIsolationActive() ||
+        Platform::HarkenUserData::HostUserStateWritesSuppressed()) {
+        return false;
+    }
 #ifndef _WIN32
     (void)targetName;
     (void)value;
@@ -662,14 +665,20 @@ bool StoreWindowsCredential(const std::string& targetName, const std::string& va
 
 bool LoadWindowsCredential(const std::string& targetName, std::string& outValue) {
     outValue.clear();
-    if (Platform::HarkenUserData::PreviewIsolationActive()) return false;
+    if (Platform::HarkenUserData::PreviewIsolationActive() ||
+        Platform::HarkenUserData::HostUserStateWritesSuppressed()) {
+        return false;
+    }
 
     if (targetName.empty()) return false;
     return Platform::LoadGenericCredential(targetName, outValue);
 }
 
 bool DeleteWindowsCredential(const std::string& targetName) {
-    if (Platform::HarkenUserData::PreviewIsolationActive()) return false;
+    if (Platform::HarkenUserData::PreviewIsolationActive() ||
+        Platform::HarkenUserData::HostUserStateWritesSuppressed()) {
+        return false;
+    }
 
     return Platform::DeleteGenericCredential(targetName);
 }

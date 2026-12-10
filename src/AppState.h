@@ -10,6 +10,7 @@
 #endif
 #include "DockTabGroups.h"
 #include "DawSendFeedback.h"
+#include "FolderAutoplayWait.h"
 // SoundManager - 应用状态模块
 // AppState.h - 应用状态、设置、标签页结构
 // 注意：这是权威定义，main.cpp 中不再重复定义这些类型
@@ -616,6 +617,9 @@ struct ListTab {
     // Search/filter state
     char searchBuffer[256] = "";
     std::string lastAppliedSearchText;
+    FilterQueryState filterQueryState = FilterQueryState::Idle;
+    std::string filterQueryError;
+    bool filterQuerySyntaxError = false;
     bool focusSearchBar = false;
     std::string selectedFolderPath;
     bool folderFilterActive = false;
@@ -652,6 +656,7 @@ struct ListTab {
     bool showOther = true;
     bool showLosslessWavPack = false;
     bool showWv = true;
+    bool showClipPackage = true;
     
     // Pagination
     int64_t totalFileCount = 0;
@@ -779,6 +784,7 @@ struct TabPresetEntry {
     bool        showOther = true;
     bool        showLosslessWavPack = false;
     bool        showWv = true;
+    bool        showClipPackage = true;
     std::string findSameFilenameQuery;
     bool        findSameFilenameActive = false;
     int64_t     selectedPlaylistId = -1;
@@ -833,6 +839,7 @@ struct AppSettings {
     bool autoplayOnSelect = true;      // Both compatibility flags derive from listeningMode.
     bool continuousPlayback = false;
     bool shufflePlayback = false;
+    bool autoplayFolderOnClick = false; // REQ-20261209: 点击文件夹自动播放该目录下第一个音频（默认关，独立于 autoplayOnSelect）
 
     // Sync autoplayOnSelect/continuousPlayback from listeningMode
     void syncFromListeningMode() {
@@ -1707,6 +1714,7 @@ struct AppState {
     std::string currentDbPathUtf8;
     std::vector<std::string> recentDbPathsUtf8;
     bool startupNeedsDatabaseSetup = false;
+    bool ucsStartupSearchDeferred = false;
     StartupDatabaseSetupReason startupDatabaseSetupReason =
         StartupDatabaseSetupReason::None;
 
@@ -2393,17 +2401,35 @@ struct AppState {
 
     struct RelinkToolState {
         bool        scanning  = false;
-        std::string searchRoot;    // extra search dir (empty = watched dirs only)
+        bool        writing = false;
+        bool        undoing = false;
+        bool        onlyPending = true;
+        std::string databasePath;
+        std::string searchRoot;
+        std::string scanningRoot;
+        std::string auditionPath;
+        uint64_t    auditionLoadToken = 0;
+        char        folderInput[2048] = {};
         Database::RelinkCandidateMatches results;
         Database::RelinkSearchResult searchReport;
         std::unordered_map<int, int> selectedByOrphanId; // cand.id → chosen path index
         std::unordered_map<int, Database::RelinkPathUpdateStatus> updateFailures;
+        std::unordered_set<int> updatedIds;
+        std::vector<Database::RelinkPathUpdate> lastBatch;
+        std::vector<std::string> oldRoots;
+        std::vector<int> visibleRows;
+        int         oldRootIndex = 0;
+        int         ready = 0;
+        int         automatic = 0;
+        int         pending = 0;
+        int         missing = 0;
+        int         lastSuccess = -1;
+        int         lastUnchanged = 0;
+        uint64_t    writeTotal = 0;
+        bool        cancelled = false;
         bool        failedRootsExpanded = false;
-        bool        confirmed = false;
     };
     RelinkToolState relinkTool;
-    Database::RelinkPathUpdateStatus relinkPathUpdateStatus =
-        Database::RelinkPathUpdateStatus::Failed;
     Database::RelinkCandidateMatches pendingRelinkToolResults;
     Database::RelinkSearchResult pendingRelinkToolSearchReport;
     uint64_t                 pendingRelinkToolGeneration = 0;
@@ -2414,6 +2440,11 @@ struct AppState {
     std::atomic<bool> relinkToolSearchDone{false};
     std::atomic<bool> relinkBannerSearchCancel{false};
     std::atomic<bool> relinkToolSearchCancel{false};
+    std::atomic<bool> relinkToolWriteCancel{false};
+    std::atomic<bool> relinkToolWriteDone{false};
+    std::atomic<uint64_t> relinkToolWriteHandled{0};
+    std::thread relinkToolWriteThread;
+    Database::RelinkBatchResult pendingRelinkToolWrite;
     std::mutex relinkWorkflowResultMutex;
     std::vector<std::thread> retiredRelinkSearchThreads;
 
@@ -2669,6 +2700,7 @@ struct AppState {
     bool showOther = true;
     bool showLosslessWavPack = false;
     bool showWv = true;
+    bool showClipPackage = true;
     
     bool shouldShowFile(const AudioRecord& record) const;
 
@@ -2963,6 +2995,17 @@ struct AppState {
         return panel;
     }();
     bool showRelinkDialog = false;
+    // Docked like the other function windows; the timeline is wide and short,
+    // so its home is the band below the result list.
+    PanelState panelClipTracks = [] {
+        PanelState panel;
+        panel.visible = false;
+        panel.dockSide = DockSide::Bottom;
+        panel.dockedHeight = 220.0f;
+        panel.floatW = 720.0f;
+        panel.floatH = 320.0f;
+        return panel;
+    }();
     std::vector<ModulePanelInstanceState> modulePanels;
     ModulePanelLayoutState modulePanelLayout;
     
@@ -3094,6 +3137,14 @@ struct AppState {
     std::string browserLocateAnchorPath;               // file to highlight after DB->browser jump
     std::string browserLocateSourceLabel;              // e.g. "from database result: Kick_01.wav"
     double browserLocateSourceUntilMs = 0.0;           // auto-dismiss timestamp for source label
+    // REQ-20261209: folder click → audition the folder's first audio once the
+    // clicked view really lands (database filter results / browser dir scan).
+    // One slot for both views: newest click wins, stale generations are dropped.
+    aura::folder_autoplay::WaitSlot folderAutoplayPending;
+    // Click-scope epoch for folder autoplay: advances only on a new folder click
+    // or a scope change, so a same-scope refresh that supersedes the original
+    // search request can still satisfy the intent (distinct from requestId).
+    uint64_t folderAutoplayClickEpoch = 0;
 
     // Browser DB metadata cache — populated when current directory changes.
     // Reuse the complete database record so Browser follows new metadata fields
@@ -3328,6 +3379,7 @@ struct AppState {
     uint64_t filterQueryAppliedGeneration = 0;
     FilterQueryState filterQueryState = FilterQueryState::Idle;
     std::string filterQueryError;
+    bool filterQuerySyntaxError = false;
     double lastFilterQueryMs = 0.0;
 
     // 当前筛选结果对应的 Facet（封面/路径）

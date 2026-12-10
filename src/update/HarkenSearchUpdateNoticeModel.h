@@ -52,6 +52,8 @@ struct ReleaseNotesUiState {
 bool ParseHarkenSearchReleaseNotes(std::string_view bytes, std::vector<ReleaseNotesEntry>& out);
 std::string_view HarkenSearchReleaseNoteText(std::string_view original, std::string_view english,
     bool useEnglish);
+std::string_view HarkenSearchReleaseHistoryHeadline(const ReleaseNotesUiState& notes,
+    const ReleaseNotesEntry& release, bool useEnglish);
 const ReleaseNotesEntry* FindHarkenSearchReleaseNotes(
     const std::vector<ReleaseNotesEntry>& releases, std::string_view version);
 void SyncHarkenSearchCandidateReleaseNotes(ReleaseNotesUiState& notes,

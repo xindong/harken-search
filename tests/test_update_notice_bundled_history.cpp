@@ -199,6 +199,34 @@ int main(int argc, char** argv) {
         check(release46 != nullptr, "1.0.46 reaches the display model");
         if (release46) CheckObjectSectionsAgainstSource(record46, *release46);
         CheckEnglishDisplay(source, releases);
+
+        aris::update::ReleaseNotesUiState notes;
+        notes.releases = releases;
+        notes.downloadedHistory = releases;
+        for (auto& record : notes.downloadedHistory) record.headlineEn.clear();
+        const auto visible = aris::update::BuildHarkenSearchReleaseNotesHistory(notes, "1.0.47");
+        for (int patch = 38; patch <= 47; ++patch) {
+            const std::string version = "1.0." + std::to_string(patch);
+            const auto* bundled = FindVersion(releases, version);
+            const auto* release = aris::update::FindHarkenSearchReleaseNotes(notes.downloadedHistory, version);
+            check(bundled && release && std::find(visible.begin(), visible.end(), release) != visible.end(),
+                  "every requested version uses the downloaded record");
+            if (!bundled || !release) continue;
+            check(release->headlineEn.empty(), "downloaded record takes precedence");
+            check(aris::update::HarkenSearchReleaseHistoryHeadline(notes, *release, true) == bundled->headlineEn,
+                  "English history recovers the bundled translation for a matching downloaded headline");
+            check(aris::update::HarkenSearchReleaseHistoryHeadline(notes, *release, false) == bundled->headline,
+                  "Chinese history keeps the original headline");
+        }
+        if (!visible.empty()) {
+            auto renamed = *visible.front();
+            renamed.headline = u8"不同的更新标题";
+            check(aris::update::HarkenSearchReleaseHistoryHeadline(notes, renamed, true) == renamed.headline,
+                  "a translation for another headline is not substituted");
+            renamed.headlineEn = "Revised title";
+            check(aris::update::HarkenSearchReleaseHistoryHeadline(notes, renamed, true) == renamed.headlineEn,
+                  "the downloaded English headline wins when present");
+        }
     }
 
     std::printf("notice-bundled-history: %d failures\n", failures);

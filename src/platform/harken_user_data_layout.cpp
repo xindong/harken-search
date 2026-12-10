@@ -14,7 +14,9 @@ namespace Platform::HarkenUserData {
 namespace {
 
 #if defined(ARIS_PREVIEW_ISOLATION) && ARIS_PREVIEW_ISOLATION
-#if defined(ARIS_PREVIEW_ISOLATION_ROOT_UTF8)
+#if defined(ARIS_PORTABLE_PREVIEW) && ARIS_PORTABLE_PREVIEW
+constexpr wchar_t kPortablePreviewDataDirectory[] = L"\\portable-data";
+#elif defined(ARIS_PREVIEW_ISOLATION_ROOT_UTF8)
 const char kCompileTimePreviewRootUtf8[] = ARIS_PREVIEW_ISOLATION_ROOT_UTF8;
 #else
 #error "Preview isolation requires an explicit ARIS_PREVIEW_ISOLATION_ROOT_UTF8"
@@ -137,8 +139,24 @@ bool PreviewIsolationActive() {
 #endif
 }
 
+bool HostUserStateWritesSuppressed() {
+    return EnvFlagEnabled(L"HARKEN_TEST_NO_USER_STATE");
+}
+
 std::string PreviewIsolationRootUtf8() {
-#if defined(ARIS_PREVIEW_ISOLATION) && ARIS_PREVIEW_ISOLATION
+#if defined(ARIS_PORTABLE_PREVIEW) && ARIS_PORTABLE_PREVIEW
+    static const std::string root = []() -> std::string {
+        wchar_t buffer[32768];
+        const DWORD length = GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(std::size(buffer)));
+        if (length == 0 || length >= std::size(buffer)) return {};
+        std::wstring path(buffer, length);
+        const auto separator = path.find_last_of(L"\\/");
+        if (separator == std::wstring::npos) return {};
+        path.resize(separator);
+        return WideToUtf8Path(path + kPortablePreviewDataDirectory);
+    }();
+    return root;
+#elif defined(ARIS_PREVIEW_ISOLATION) && ARIS_PREVIEW_ISOLATION
     return kCompileTimePreviewRootUtf8;
 #else
     return {};

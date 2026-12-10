@@ -87,6 +87,7 @@ jobs:
           TestUpdateCheckHttpsTransport TestUpdaterBaseVolume TestBootstrapExitExplanation
           TestUpdateFailureExplanation TestUpdateStaleError TestDetachedViewportInput TestSidebarMetadataPicker
           TestLibraryStatisticsWorker TestActionButtonStyle TestPreferenceDraft TestOutputDeviceComboItem TestSettingsFileAtomicSave TestAppSettingsDefaults
+          TestScanFailureDiagnostics
           TestAITaskQueueStop TestAITaskQueueStopLegacyWindow TestToolbarSearchControls
           TestLibraryTaskToastHitOrder
           TestMp3Id3Reader TestPreviewPinyinDatabase TestSelectedRecordRescanWorkflow
@@ -98,6 +99,10 @@ jobs:
           --output-junit test-results.xml
       - name: Run settings draft and device identity tests
         run: ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure -R "^(PreferenceDraft|TestOutputDeviceComboItem|SettingsFileAtomicSave|TestAppSettingsDefaults)$"
+      - name: Run scan failure diagnostics tests
+        run: >-
+          ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
+          -R "^ScanFailureDiagnostics$"
       - name: Run task toast hit-order tests
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
@@ -148,11 +153,29 @@ jobs:
           TestSwitchDatabaseBoundary
           TestDatabaseFeatures
           TestPlayStatsRecorder
+          TestWaveformSpectralColor
+          TestWaveformSpectralOgg
+          TestBrowserSearch
+          TestFolderAutoplay
+          TestScanFailureDiagnostics
+          TestScanWaveformCacheContract
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
-      - name: Run database feature and FLAC/OGG import tests
+      - name: Run database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
-          -R "^(LegacyVorbisRefresh|MusicOnlyFlacScan)$"
+          -R "^(TestWritableLegacyHarkenMeta|TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan|TestProbeFailureVsUnsupported)$"
+      - name: Run waveform spectral color regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^TestWaveformSpectral(Color|Ogg)$"
+      - name: Run browser and folder autoplay regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^Test(BrowserSearch|FolderAutoplay)$"
+      - name: Run scan ingest and failure diagnostics regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(ScanFailureDiagnostics|TestScanWaveformCacheContract)$"

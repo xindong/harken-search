@@ -3,7 +3,7 @@
 #include "text_encoding.inl"
 
 #include "../../thirdparty/miniaudio.h"
-#include "wavpack_decoding_backend.h"
+#include "audio_decoding_backends.h"
 #ifdef AURO_AUDIO_FILE_TESTING
 #include "audio_file_miniaudio_test_seam.h"
 #endif
@@ -111,7 +111,7 @@ Status MonoFloatReader::Open(const std::string& utf8Path,
     auto next = std::make_unique<Impl>();
     auto config = ma_decoder_config_init(
         ma_format_f32, 1, static_cast<ma_uint32>(sampleRate));
-    Platform::WavPack::ApplyDecodingBackend(config);
+    Platform::Audio::ApplyDecodingBackends(config);
     ma_result result = MA_ERROR;
 #ifdef _WIN32
     std::wstring widePath;

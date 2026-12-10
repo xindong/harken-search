@@ -183,6 +183,13 @@ bool AuthorizedRow(const HarkenSearch::ExternalAiAuthorization& authorization,
             != HarkenSearch::ExternalAiAccess::Denied;
 }
 
+bool ResolveLibraryFile(HarkenSearch::ExternalAiLibrary& library, const LaunchConfig& config,
+    const HarkenSearch::ExternalAiAuthorization& authorization, std::int64_t fileId,
+    std::string& relativePath, std::string& absolutePath)
+{
+    return library.RelativePath(fileId, relativePath, &authorization, config.libraryId, &absolutePath);
+}
+
 std::string LowerAscii(std::string value)
 {
     std::transform(value.begin(), value.end(), value.begin(), [](unsigned char unit) {
@@ -333,6 +340,13 @@ Json ProjectResultFields(Json payload, const std::vector<std::string>& fields)
     return payload;
 }
 
+void WithholdName(Json& row)
+{
+    if (row.contains("name")) row["name"] = "";
+    if (row.contains("relative_path")) row["relative_path"] = "";
+    row["name_withheld"] = true;
+}
+
 // A row whose file name is not authorized must not leak the name or the path:
 // the capability switch has to mean what the settings page says.
 Json WithholdUnauthorizedNames(Json payload, const HarkenSearch::ExternalAiAuthorization& authorization,
@@ -355,9 +369,7 @@ Json WithholdUnauthorizedNames(Json payload, const HarkenSearch::ExternalAiAutho
         if (allowed) {
             continue;
         }
-        if (row.contains("name")) row["name"] = "";
-        if (row.contains("relative_path")) row["relative_path"] = "";
-        row["name_withheld"] = true;
+        WithholdName(row);
     }
     return payload;
 }
@@ -674,6 +686,7 @@ private:
         int offset = 0;
         Json pending = Json::array();
         bool backendMore = false;
+        std::vector<HarkenSearch::ExternalAiRoot> searchRoots;
     };
 
     struct PendingPlaylistSelection {
@@ -702,10 +715,45 @@ private:
         return token;
     }
 
+    Json QueryAudioPage(const Json& id, const std::string& key, int limit,
+        const std::vector<std::string>& fields, const HarkenSearch::ExternalAiAuthorization& authorization,
+        CursorState state)
+    {
+        if (state.offset < 0 || state.offset > MaxCursorOffset) {
+            return ToolResult(id, {{"status", "query_failed"}, {"results", Json::array()}});
+        }
+        const int fetchLimit = (std::min)(MaxLimit, limit + 1);
+        auto payload = library_.SearchAudio(key, fetchLimit, state.offset, &authorization, config_.libraryId);
+        if (payload["status"] != "ok") {
+            return ToolResult(id, std::move(payload));
+        }
+        auto& rows = payload["results"];
+        const bool more = rows.size() == static_cast<std::size_t>(fetchLimit);
+        if (rows.size() > static_cast<std::size_t>(limit)) {
+            rows.erase(rows.begin() + limit, rows.end());
+        }
+        state.offset += static_cast<int>(rows.size());
+        state.fields = fields;
+        if (more) {
+            payload["next_cursor"] = CreateCursor(std::move(state));
+        }
+        payload = ProjectResultFields(std::move(payload), fields);
+        if (authorization.AccessFor(HarkenSearch::ExternalAiCapability::ReadFileName)
+                == HarkenSearch::ExternalAiAccess::Denied) {
+            for (auto& row : payload["results"]) {
+                WithholdName(row);
+            }
+        }
+        return ToolResult(id, std::move(payload));
+    }
+
     Json QueryTool(const Json& id, ToolKind kind, const std::string& key, int limit,
         const std::vector<std::string>& fields, const HarkenSearch::ExternalAiAuthorization& authorization,
         HarkenSearch::ExternalAiCapability capability, CursorState state)
     {
+        if (kind == ToolKind::SearchAudio) {
+            return QueryAudioPage(id, key, limit, fields, authorization, std::move(state));
+        }
         int offset = state.offset;
         Json pending = std::move(state.pending);
         bool backendMore = state.backendMore;
@@ -724,12 +772,10 @@ private:
                     return ToolResult(id, {{"status", "query_failed"}, {"results", Json::array()}});
                 }
                 const auto fetchLimit = (std::min)(MaxLimit, limit + 1);
-                if (kind == ToolKind::SearchAudio) {
-                    batch = library_.SearchAudio(key, fetchLimit, offset);
-                } else if (kind == ToolKind::FindFolders) {
-                    batch = library_.FindFolders(key, fetchLimit, offset);
+                if (kind == ToolKind::FindFolders) {
+                    batch = library_.FindFolders(key, fetchLimit, offset, &authorization, config_.libraryId);
                 } else {
-                    batch = library_.FindSimilar(std::stoll(key), fetchLimit, offset);
+                    batch = library_.FindSimilar(std::stoll(key), fetchLimit, offset, &authorization, config_.libraryId);
                 }
                 if (!batch.is_object() || !batch.contains("status") || !batch["status"].is_string()) {
                     return ToolResult(id, {{"status", "query_failed"}, {"results", Json::array()}});
@@ -837,7 +883,8 @@ private:
             while (candidates.size() < static_cast<std::size_t>(limit)
                 && searchOffset <= MaxCursorOffset) {
                 const auto payload = library_.SearchAudio(
-                    arguments["query"].get_ref<const std::string&>(), MaxLimit, searchOffset);
+                    arguments["query"].get_ref<const std::string&>(), MaxLimit, searchOffset,
+                    &authorization, config_.libraryId);
                 if (payload.value("status", "") != "ok") {
                     return ToolResult(id, payload);
                 }
@@ -862,7 +909,8 @@ private:
                     return RpcError(id, -32602, "file_ids must contain positive integers");
                 }
                 std::string relativePath;
-                if (library_.RelativePath(*fileId, relativePath)) {
+                std::string absolutePath;
+                if (ResolveLibraryFile(library_, config_, authorization, *fileId, relativePath, absolutePath)) {
                     candidates[*fileId] = {{"file_id", *fileId}, {"relative_path", relativePath}};
                 }
             }
@@ -881,10 +929,10 @@ private:
             }
             const auto fileId = candidate.first;
             std::string relativePath;
-            if (!library_.RelativePath(fileId, relativePath)) {
+            std::string target;
+            if (!ResolveLibraryFile(library_, config_, authorization, fileId, relativePath, target)) {
                 continue;
             }
-            const auto target = config_.AbsolutePath(relativePath);
             if (authorization.Authorize(HarkenSearch::ExternalAiCapability::ReadFileName,
                     config_.libraryId, target) == HarkenSearch::ExternalAiAccess::Denied
                 || authorization.Authorize(HarkenSearch::ExternalAiCapability::ReadMetadata,
@@ -893,7 +941,7 @@ private:
                     config_.libraryId, target) == HarkenSearch::ExternalAiAccess::Denied) {
                 continue;
             }
-            const auto metadata = library_.GetMetadata(fileId);
+            const auto metadata = library_.GetMetadata(fileId, &authorization, config_.libraryId);
             if (metadata.value("status", "") != "ok"
                 || metadata.value("relative_path", "") != relativePath) {
                 continue;
@@ -1051,7 +1099,12 @@ private:
             return ToolResult(id, {{"status", "not_authorized"}});
         }
         for (const auto& selection : pending.selections) {
-            const auto target = config_.AbsolutePath(selection.relativePath);
+            std::string currentPath;
+            std::string target;
+            if (!ResolveLibraryFile(library_, config_, authorization, selection.fileId, currentPath, target)) {
+                playlistProposals_.erase(proposal);
+                return ToolResult(id, {{"status", "proposal_stale"}});
+            }
             if (authorization.Authorize(HarkenSearch::ExternalAiCapability::ReadPlaylist,
                     config_.libraryId, target) == HarkenSearch::ExternalAiAccess::Denied
                 || authorization.Authorize(HarkenSearch::ExternalAiCapability::EditPlaylist,
@@ -1060,10 +1113,8 @@ private:
                     config_.libraryId, target) == HarkenSearch::ExternalAiAccess::Denied) {
                 return ToolResult(id, {{"status", "not_authorized"}});
             }
-            std::string currentPath;
-            const auto current = library_.GetMetadata(selection.fileId);
-            if (!library_.RelativePath(selection.fileId, currentPath)
-                || currentPath != selection.relativePath
+            const auto current = library_.GetMetadata(selection.fileId, &authorization, config_.libraryId);
+            if (currentPath != selection.relativePath
                 || current.value("status", "") != "ok"
                 || current.value("metadata", Json::object()) != selection.metadata) {
                 playlistProposals_.erase(proposal);
@@ -1162,14 +1213,20 @@ private:
                     return ToolResult(id, {{"status", "proposal_not_found"}});
                 }
                 const auto& pending = proposal->second;
-                const auto target = config_.AbsolutePath(pending.relativePath);
+                std::string currentPath;
+                std::string target;
+                if (!ResolveLibraryFile(library_, config_, authorization, pending.fileId, currentPath, target)
+                    || currentPath != pending.relativePath) {
+                    proposals_.erase(proposal);
+                    return ToolResult(id, {{"status", "proposal_stale"}});
+                }
                 if (!HasAccess(authorization.Authorize(
                         HarkenSearch::ExternalAiCapability::EditMetadata, config_.libraryId, target), true)
                     || !HasAccess(authorization.Authorize(
                         HarkenSearch::ExternalAiCapability::AiNamingMetadata, config_.libraryId, target), true)) {
                     return ToolResult(id, {{"status", "not_authorized"}});
                 }
-                const auto current = library_.GetMetadata(pending.fileId);
+                const auto current = library_.GetMetadata(pending.fileId, &authorization, config_.libraryId);
                 if (current.value("status", "") != "ok"
                     || current.value("relative_path", "") != pending.relativePath
                     || current.value("metadata", Json::object()) != pending.before) {
@@ -1177,7 +1234,8 @@ private:
                     return ToolResult(id, {{"status", "proposal_stale"}});
                 }
                 std::string writeError;
-                if (!library_.ApplyMetadata(pending.fileId, pending.fields, writeError)) {
+                if (!library_.ApplyMetadata(pending.fileId, pending.fields, writeError,
+                        &authorization, config_.libraryId)) {
                     if (writeError == "harken_meta_manual") {
                         return ToolResult(id, {
                             {"status", "skipped_manual"},
@@ -1219,15 +1277,16 @@ private:
                     return RpcError(id, -32602, "File ID must be a positive integer");
                 }
                 std::string relativePath;
-                if (!library_.RelativePath(*fileId, relativePath)) {
+                std::string absolutePath;
+                if (!ResolveLibraryFile(library_, config_, authorization, *fileId, relativePath, absolutePath)) {
                     return ToolResult(id, {{"status", "reference_not_found"}, {"results", Json::array()}});
                 }
                 if (!HasAccess(authorization.Authorize(
                         HarkenSearch::ExternalAiCapability::ReadMetadata, config_.libraryId,
-                        config_.AbsolutePath(relativePath)), false)) {
+                        absolutePath), false)) {
                     return ToolResult(id, {{"status", "reference_not_authorized"}, {"results", Json::array()}});
                 }
-                return ToolResult(id, library_.GetMetadata(*fileId));
+                return ToolResult(id, library_.GetMetadata(*fileId, &authorization, config_.libraryId));
             }
 
             if (!HasOnlyFields(arguments, {"file_id", "fields"})
@@ -1240,17 +1299,17 @@ private:
                 return RpcError(id, -32602, "File ID must be a positive integer");
             }
             std::string relativePath;
-            if (!library_.RelativePath(*fileId, relativePath)) {
+            std::string target;
+            if (!ResolveLibraryFile(library_, config_, authorization, *fileId, relativePath, target)) {
                 return ToolResult(id, {{"status", "reference_not_found"}});
             }
-            const auto target = config_.AbsolutePath(relativePath);
             if (!HasAccess(authorization.Authorize(
                     HarkenSearch::ExternalAiCapability::ReadMetadata, config_.libraryId, target), false)
                 || !HasAccess(authorization.Authorize(
                     HarkenSearch::ExternalAiCapability::AiNamingMetadata, config_.libraryId, target), false)) {
                 return ToolResult(id, {{"status", "not_authorized"}});
             }
-            const auto current = library_.GetMetadata(*fileId);
+            const auto current = library_.GetMetadata(*fileId, &authorization, config_.libraryId);
             if (current.value("status", "") != "ok") {
                 return ToolResult(id, current);
             }
@@ -1322,10 +1381,11 @@ private:
                     return RpcError(id, -32602, "Reference ID must be a positive integer");
                 }
                 std::string referenceRelative;
-                if (!library_.RelativePath(*reference, referenceRelative)) {
+                std::string referenceAbsolute;
+                if (!ResolveLibraryFile(library_, config_, authorization, *reference, referenceRelative, referenceAbsolute)) {
                     return ToolResult(id, {{"status", "reference_not_found"}, {"results", Json::array()}});
                 }
-                if (authorization.Authorize(capability, config_.libraryId, config_.AbsolutePath(referenceRelative))
+                if (authorization.Authorize(capability, config_.libraryId, referenceAbsolute)
                     == HarkenSearch::ExternalAiAccess::Denied) {
                     return ToolResult(id, {{"status", "reference_not_authorized"}, {"results", Json::array()}});
                 }
@@ -1339,6 +1399,9 @@ private:
 
             std::vector<std::string> fields = *parsedFields;
             CursorState state{tool->kind, key, fields, 0, Json::array(), true};
+            if (tool->kind == ToolKind::SearchAudio) {
+                state.searchRoots = authorization.roots();
+            }
             if (arguments.contains("cursor")) {
                 if (!arguments["cursor"].is_string()
                     || arguments["cursor"].get_ref<const std::string&>().empty()
@@ -1349,6 +1412,7 @@ private:
                 const auto found = cursors_.find(cursor);
                 if (found == cursors_.end() || found->second.kind != state.kind
                     || found->second.key != state.key
+                    || found->second.searchRoots != state.searchRoots
                     || (arguments.contains("fields") && found->second.fields != fields)) {
                     return RpcError(id, -32602, "Invalid or expired cursor");
                 }

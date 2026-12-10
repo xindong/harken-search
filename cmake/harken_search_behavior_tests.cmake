@@ -288,7 +288,9 @@ aura_set_test_labels(TestMetadataReaderContentEncoding core)
 add_executable(TestMetadataWriterImageLoad EXCLUDE_FROM_ALL
     tests/test_metadata_writer_image_load.cpp
     src/MetadataWriter.cpp
+    src/MetadataReader.cpp
     src/platform/filesystem_std.cpp
+    ${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}
 )
 if(WIN32)
     target_sources(TestMetadataWriterImageLoad PRIVATE
@@ -848,6 +850,25 @@ if(MSVC)
 endif()
 add_test(NAME TestBrowserSearch COMMAND TestBrowserSearch)
 aura_set_test_labels(TestBrowserSearch core)
+
+# REQ-20261209-FOLDER-CLICK-AUTOPLAY-FIRST: shared folder-click audition wait.
+add_executable(TestFolderAutoplay EXCLUDE_FROM_ALL
+    tests/test_folder_autoplay.cpp
+    src/FolderAutoplayWait.cpp
+)
+target_include_directories(TestFolderAutoplay PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+if(MSVC)
+    target_compile_options(TestFolderAutoplay PRIVATE /W3 /utf-8)
+    set_target_properties(TestFolderAutoplay PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestFolderAutoplay COMMAND TestFolderAutoplay)
+aura_set_test_labels(TestFolderAutoplay core)
 
 add_executable(TestFuzzySearchPrd EXCLUDE_FROM_ALL
     tests/test_fuzzy_search_prd.cpp
@@ -6069,12 +6090,16 @@ set_tests_properties(TestDatabaseFeatures PROPERTIES
 aura_set_test_labels(TestDatabaseFeatures db)
 add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy-mp3-search-migration)
 aura_set_test_labels(TestLegacyMp3SearchMigration db)
+add_test(NAME TestWritableLegacyHarkenMeta COMMAND TestDatabaseFeatures --writable-legacy-harken-meta)
+aura_set_test_labels(TestWritableLegacyHarkenMeta db)
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
 add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)
 aura_set_test_labels(LegacyVorbisRefresh db)
 add_test(NAME MusicOnlyFlacScan COMMAND TestDatabaseFeatures --music-only-flac-scan)
 aura_set_test_labels(MusicOnlyFlacScan db)
+add_test(NAME TestProbeFailureVsUnsupported COMMAND TestDatabaseFeatures --probe-failure-vs-unsupported)
+aura_set_test_labels(TestProbeFailureVsUnsupported db)
 add_test(NAME TestLegacyDescriptionDisplay COMMAND TestDatabaseFeatures)
 set_tests_properties(TestLegacyDescriptionDisplay PROPERTIES
     ENVIRONMENT "HARKEN_DESCRIPTION_DISPLAY_ONLY=1")
@@ -6083,6 +6108,10 @@ add_test(NAME TestRelinkWorkflowPathUpdate COMMAND TestDatabaseFeatures)
 set_tests_properties(TestRelinkWorkflowPathUpdate PROPERTIES
     ENVIRONMENT "HARKEN_RELINK_PATH_UPDATE_ONLY=1")
 aura_set_test_labels(TestRelinkWorkflowPathUpdate db)
+add_test(NAME TestRelinkWorkflowBatchUpdate COMMAND TestDatabaseFeatures)
+set_tests_properties(TestRelinkWorkflowBatchUpdate PROPERTIES
+    ENVIRONMENT "HARKEN_RELINK_BATCH_UPDATE_ONLY=1")
+aura_set_test_labels(TestRelinkWorkflowBatchUpdate db)
 add_test(NAME TestRelinkWorkflowSearchReport COMMAND TestDatabaseFeatures)
 set_tests_properties(TestRelinkWorkflowSearchReport PROPERTIES
     ENVIRONMENT "HARKEN_RELINK_SEARCH_REPORT_ONLY=1")
