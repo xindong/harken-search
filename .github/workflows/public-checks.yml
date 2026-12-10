@@ -157,6 +157,8 @@ jobs:
           TestWaveformSpectralOgg
           TestBrowserSearch
           TestFolderAutoplay
+          TestScanFailureDiagnostics
+          TestScanWaveformCacheContract
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
@@ -173,3 +175,7 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^Test(BrowserSearch|FolderAutoplay)$"
+      - name: Run scan ingest and failure diagnostics regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(ScanFailureDiagnostics|TestScanWaveformCacheContract)$"
