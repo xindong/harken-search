@@ -611,7 +611,7 @@ int main() {
               "browser sidebar does not add an extra horizontal three-dot seam between Related Paths and the system folder tree");
         CHECK(mainCpp.find("const bool hideLeftSplitterInBrowser = false;") != std::string::npos,
               "browser layout keeps the global left splitter visible so the audio list has the expected left drag handle");
-        CHECK(mainCpp.find("(leftDockSlotRequired && !hideLeftSplitterInBrowser) ? splitterWidth : 0.0f") != std::string::npos &&
+        CHECK(mainCpp.find("(leftDockSlotRequired && !hideLeftSplitterInBrowser) ? kWorkspaceColumnSplitterHitWidth : 0.0f") != std::string::npos &&
               mainCpp.find("VerticalSplitter(\"##LeftSplitter\"") != std::string::npos,
               "browser mode renders the left dock splitter between folder navigator and audio list");
         CHECK(mainCpp.find("g_browserSystemFolderSearchBuffer") != std::string::npos,
@@ -731,7 +731,7 @@ int main() {
                   "browser view wires Up/Down into the shared audio-list selection helper");
         }
         {
-            const size_t browserMenu = mainCpp.find("if (ImGui::BeginPopupContextItem(\"##BrowserRowCtx\"))");
+            const size_t browserMenu = mainCpp.find("if (browserMenuShell.beginContextItem(\"##BrowserRowCtx\", !entry.isDirectory))");
             const size_t browserMenuEnd = mainCpp.find("ImGui::EndPopup();", browserMenu);
             const std::string browserMenuBody =
                 (browserMenu != std::string::npos && browserMenuEnd != std::string::npos)

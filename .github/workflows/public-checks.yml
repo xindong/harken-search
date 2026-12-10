@@ -150,6 +150,8 @@ jobs:
           TestPlayStatsRecorder
           TestWaveformSpectralColor
           TestWaveformSpectralOgg
+          TestBrowserSearch
+          TestFolderAutoplay
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
@@ -162,3 +164,7 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^TestWaveformSpectral(Color|Ogg)$"
+      - name: Run browser and folder autoplay regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^Test(BrowserSearch|FolderAutoplay)$"
