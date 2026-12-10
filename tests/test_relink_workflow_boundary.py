@@ -28,10 +28,11 @@ dialog_std = AUDIO_DIALOG_STD.read_text(encoding="utf-8")
 
 for declaration in (
     "void EvaluateRelinkForRecord(AppState& state, const AudioRecord& record);",
-    "void PumpRelinkWorkflow(AppState& state);",
+    "bool PumpRelinkWorkflow(AppState& state);",
     "void ShutdownRelinkWorkflow(AppState& state);",
     "bool RenderRelinkBanner(AppState& state);",
-    "bool RenderRelinkContent(AppState& state);",
+    "void RenderRelinkContent(AppState& state);",
+    "bool IsRelinkAudition(const AppState& state);",
 ):
     assert declaration in header
 
@@ -80,11 +81,10 @@ for required in (
     'ImGui::OpenPopup(kRelinkPromptId)',
     'aura::ui::BeginAlertDialog(kRelinkPromptId, L(Relink_MissingFileHeader),',
     'ImGui::BeginTable(',
-    "RelinkMatchReasonText(paths[0].reason)",
     "RelinkPathUpdateFailureText(failure->second)",
     "Relink_SearchPartialFailureFmt",
     "state.database.findRelinkCandidatesDetailed",
-    "state.database.updateFilePath",
+    "state.database.applyRelinkBatch",
     "state.relinkBannerSearchDone.store(false",
     "state.pendingRelinkCandidates = std::move(cands)",
     "state.relinkDeferredThisSession = true;",
@@ -92,20 +92,23 @@ for required in (
     "state.relinkIgnoredThisSession.insert(state.relinkBanner.missingPath);",
     "Platform::BrowseFolderDialogModern",
     "HarkenSearch::UiHost::MainWindowOwner()",
-    "static bool ApplyRelinkPathUpdate(",
 ):
     assert required in source
 
-assert source.count("state.database.updateFilePath(") == 1
-assert source.count("if (ApplyRelinkPathUpdate(") == 1
-assert "pendingResults.push_back" in source
-assert "state.relinkTool.results = std::move(pendingResults)" in source
-assert "state.relinkTool.confirmed = state.relinkTool.results.empty()" in source
-assert "try_emplace(candidate.id, -1)" in source
-assert "selectedByOrphanId[candidate.id]" not in source
-assert "if (selected < 0 || selected >= static_cast<int>(paths.size()))" in source
-assert "pendingResults.push_back({candidate, paths})" in source
-assert "selectedChoices" in source
+render = source.split("void RenderRelinkContent(AppState& state)", 1)[1]
+assert 'if (scanClicked) StartRelinkSearch(state, {});' in render
+folder_action = render.split("if (browseClicked)", 1)[1].split("ImGui::SetNextItemWidth", 1)[0]
+assert 'if (!folder.empty())' in folder_action and 'StartRelinkSearch(state, folder)' in folder_action
+assert 'applyRelinkBatch(' not in folder_action
+assert "if (apply) StartRelinkWrite(state, false);" in render
+assert "if (undo) StartRelinkWrite(state, true);" in render
+assert 'ImGui::Checkbox("##RelinkSelected"' in render
+assert 'ImGuiListClipper clipper' in render
+assert 'if (choice >= 0) changes.push_back({record, paths[choice].path});' in source
+assert 'changes = tool.lastBatch;' in source
+assert 'state.database.updateFilePath(' not in source
+assert 'aura::ui::IsRelinkAudition(state)' in MAIN
+assert 'aura::ui::IsRelinkAudition(state)' in WINDOWS_MAIN
 
 assert "std::atomic<bool> relinkToolSearchDone" in APP_STATE
 assert "pendingRelinkToolResults" in APP_STATE
@@ -114,11 +117,12 @@ assert "pendingRelinkToolSearchReport" in APP_STATE
 assert "std::atomic<bool> relinkBannerSearchCancel{false};" in APP_STATE
 assert "std::atomic<bool> relinkToolSearchCancel{false};" in APP_STATE
 tool_worker = source.rpartition(
-    "state.relinkToolSearchThread = std::thread(")[2].split("\n            });", 1)[0]
+    "state.relinkToolSearchThread = std::thread([&state, folder, generation]() {")[2].split("\n        });", 1)[0]
 assert "state.relinkTool.results =" not in tool_worker
 assert "state.relinkTool.scanning" not in tool_worker
 assert "state.pendingRelinkToolResults = std::move(results)" in tool_worker
-assert "findRelinkCandidatesDetailed(" in tool_worker
+assert "findBatchRelinkCandidates(" in tool_worker
+assert "inspectMissingRelinkSources(" in tool_worker
 assert "&state.relinkToolSearchCancel" in tool_worker
 assert "state.pendingRelinkToolSearchReport = std::move(report)" in tool_worker
 assert "state.relinkToolSearchDone.store(true, std::memory_order_release)" in tool_worker
@@ -127,10 +131,10 @@ assert "state.relinkToolSearchDone.store(true, std::memory_order_release)" in to
 assert "&state.relinkToolProgress" in tool_worker
 assert "state.relinkToolProgress.Reset()" in source
 assert "state.relinkToolSearchScannedEntries" not in source
-assert "aura::ui::DrawUnifiedProgressBar(" in source
-assert "Relink_ProgressScanningFmt" in source
-assert "Relink_ProgressCountsFmt" in source
-assert "Relink_SearchCompletedRootsFmt" in source
+assert "Relink_InspectingFmt" in source
+assert "state.relinkToolProgress.scannedEntries.load" in source
+assert "Relink_InspectionResultFmt" in source
+assert "Relink_UnverifiedFmt" in source
 banner_worker = source.split(
     "state.relinkBannerSearchThread = std::thread([&state, mp, generation]() {", 1
 )[1].split("        });", 1)[0]
@@ -153,6 +157,8 @@ shutdown = source.split("void ShutdownRelinkWorkflow(AppState& state)", 1)[1].sp
 )[0]
 assert "RequestRelinkSearchCancel(state.relinkBannerSearchCancel)" in shutdown
 assert "RequestRelinkSearchCancel(state.relinkToolSearchCancel)" in shutdown
+assert "RequestRelinkSearchCancel(state.relinkToolWriteCancel)" in shutdown
+assert "state.relinkToolWriteThread.join()" in shutdown
 assert "JoinRelinkThreadWithTimeout" in WINDOWS_MAIN
 assert "JoinRelinkThreadWithTimeout" in source
 assert "DrainRetiredRelinkThreads" in shutdown
@@ -165,13 +171,15 @@ assert "Platform::WaitForNativeThreadHandle" in source
 assert "WaitForSingleObject" not in source
 assert "ArmRelinkSearch(state.relinkBannerSearchCancel)" in source
 assert "ArmRelinkSearch(state.relinkToolSearchCancel)" in source
-pump = source.split("void PumpRelinkWorkflow(AppState& state)", 1)[1].split(
+pump = source.split("bool PumpRelinkWorkflow(AppState& state)", 1)[1].split(
     "bool RenderRelinkBanner", 1
 )[0]
 assert "state.relinkToolSearchDone.exchange(" in pump
 assert "results = std::move(state.pendingRelinkToolResults)" in pump
 assert "state.relinkTool.results = std::move(results)" in pump
 assert "state.relinkTool.scanning = false" in pump
+assert "state.relinkToolWriteDone.exchange(" in pump
+assert "refreshSearch = !result.updated.empty()" in pump
 assert '#include "RelinkWorkflow.h"' in WINDOWS_MAIN
 assert "aura::ui::ShutdownRelinkWorkflow(state);" in WINDOWS_MAIN
 assert WINDOWS_MAIN.index("aura::ui::ShutdownRelinkWorkflow(state);") < WINDOWS_MAIN.index(
@@ -215,7 +223,8 @@ def test_relink_workflow_boundary() -> None:
     assert "state.pendingRelinkToolResults = std::move(results)" in tool_worker
     assert "state.relinkTool.results =" not in tool_worker
     assert "state.relinkTool.scanning" not in tool_worker
-    assert "findRelinkCandidatesDetailed(" in tool_worker
+    assert "findBatchRelinkCandidates(" in tool_worker
+    assert "inspectMissingRelinkSources(" in tool_worker
     assert "&state.relinkToolSearchCancel" in tool_worker
     assert "findRelinkCandidatesDetailed(" in banner_worker
     assert "&state.relinkBannerSearchCancel" in banner_worker
@@ -240,7 +249,8 @@ def test_relink_shutdown_is_idempotent() -> None:
 def test_relink_cancel_reaches_both_workers() -> None:
     """Each search surface must use its own cancellation flag."""
     text = SOURCE_PATH.read_text(encoding="utf-8")
-    assert text.count("findRelinkCandidatesDetailed(") == 2
+    assert text.count("findRelinkCandidatesDetailed(") == 1
+    assert "RequestRelinkSearchCancel(state.relinkToolWriteCancel)" in text
     assert "&state.relinkBannerSearchCancel" in text
     assert "&state.relinkToolSearchCancel" in text
     assert "findRelinkCandidates(roots);" not in text
@@ -256,7 +266,7 @@ def test_relink_cancel_reaches_both_workers() -> None:
 def test_late_relink_result_does_not_publish_after_shutdown() -> None:
     """A late worker must not publish after generations are invalidated."""
     text = SOURCE_PATH.read_text(encoding="utf-8")
-    pump = text.split("void PumpRelinkWorkflow(AppState& state)", 1)[1].split(
+    pump = text.split("bool PumpRelinkWorkflow(AppState& state)", 1)[1].split(
         "bool RenderRelinkBanner", 1
     )[0]
     assert "pendingRelinkBannerGeneration" in pump

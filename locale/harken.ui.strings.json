@@ -3514,8 +3514,162 @@
       "en": "Batch Relink Missing Files",
       "ja": "欠損ファイルを一括再リンク"
     },
-    {
-      "id": "Relink_AutoMatch",
+      {
+        "id": "Relink_SelectNewFolder",
+        "type": "ui",
+        "zh": "选择新目录",
+        "en": "Choose New Folder",
+        "ja": "新しいフォルダーを選択"
+      },
+      {
+        "id": "Relink_ScanMissing",
+        "type": "ui",
+        "zh": "扫描缺失",
+        "en": "Scan Missing Files",
+        "ja": "欠損ファイルを確認"
+      },
+      {
+        "id": "Relink_OpenLibraryFirst",
+        "type": "ui",
+        "zh": "请先打开素材库",
+        "en": "Open a library first",
+        "ja": "先にライブラリを開いてください"
+      },
+      {
+        "id": "Relink_InspectingFmt",
+        "type": "ui",
+        "zh": "正在检查当前库 · %llu 条",
+        "en": "Checking current library · %llu records",
+        "ja": "現在のライブラリを確認中 · %llu 件"
+      },
+      {
+        "id": "Relink_InspectionResultFmt",
+        "type": "ui",
+        "zh": "缺失 %d 条 · 已检查 %llu 条",
+        "en": "%d missing · %llu checked",
+        "ja": "%d 件欠損 · %llu 件確認済み"
+      },
+      {
+        "id": "Relink_UnverifiedFmt",
+        "type": "ui",
+        "zh": "%llu 条路径无法检查",
+        "en": "%llu paths could not be checked",
+        "ja": "%llu 件のパスを確認できませんでした"
+      },
+      {
+        "id": "Relink_NewFolder",
+        "type": "ui",
+        "zh": "新目录",
+        "en": "New folder",
+        "ja": "新しいフォルダー"
+      },
+      {
+        "id": "Relink_OnlyPending",
+        "type": "ui",
+        "zh": "只看待选择",
+        "en": "Only Needs Review",
+        "ja": "要確認のみ"
+      },
+      {
+        "id": "Relink_ShowAll",
+        "type": "ui",
+        "zh": "查看全部",
+        "en": "Show All",
+        "ja": "すべて表示"
+      },
+      {
+        "id": "Relink_PendingFmt",
+        "type": "ui",
+        "zh": "%d 条待选择",
+        "en": "%d to review",
+        "ja": "%d 件要確認"
+      },
+      {
+        "id": "Relink_KeepFmt",
+        "type": "ui",
+        "zh": "保留 %d 条原路径",
+        "en": "Keep %d original paths",
+        "ja": "%d 件は元のパスを保持"
+      },
+      {
+        "id": "Relink_ChooseCandidate",
+        "type": "ui",
+        "zh": "选择候选",
+        "en": "Choose Candidate",
+        "ja": "候補を選択"
+      },
+      {
+        "id": "Relink_AutoRelativeMatch",
+        "type": "ui",
+        "zh": "唯一候选，相对路径和大小一致",
+        "en": "Unique candidate with the same relative path and size",
+        "ja": "相対パスとサイズが一致する唯一の候補"
+      },
+      {
+        "id": "Relink_Audition",
+        "type": "ui",
+        "zh": "试听",
+        "en": "Audition",
+        "ja": "試聴"
+      },
+      {
+        "id": "Relink_StopAudition",
+        "type": "ui",
+        "zh": "停止试听",
+        "en": "Stop audition",
+        "ja": "試聴停止"
+      },
+      {
+        "id": "Relink_ManualMatch",
+        "type": "ui",
+        "zh": "文件名和大小一致，需确认目录位置",
+        "en": "Same name and size. Confirm the location.",
+        "ja": "名前とサイズが一致。場所の確認が必要です。"
+      },
+      {
+        "id": "Relink_ApplyCountFmt",
+        "type": "ui",
+        "zh": "关联 %d 条",
+        "en": "Relink %d",
+        "ja": "%d 件を再リンク"
+      },
+      {
+        "id": "Relink_UndoLatest",
+        "type": "ui",
+        "zh": "撤销本次",
+        "en": "Undo Last Batch",
+        "ja": "今回を取り消す"
+      },
+      {
+        "id": "Relink_StopWrite",
+        "type": "ui",
+        "zh": "停止",
+        "en": "Stop",
+        "ja": "停止"
+      },
+      {
+        "id": "Relink_WriteResultFmt",
+        "type": "ui",
+        "zh": "已关联 %d 条 · 未改动 %d 条",
+        "en": "%d relinked · %d unchanged",
+        "ja": "%d 件再リンク · %d 件変更なし"
+      },
+      {
+        "id": "Relink_UndoResultFmt",
+        "type": "ui",
+        "zh": "已撤销 %d 条 · 未改动 %d 条",
+        "en": "%d restored · %d unchanged",
+        "ja": "%d 件復元 · %d 件変更なし"
+      },
+      {
+        "id": "Relink_SearchingFmt",
+        "type": "ui",
+        "zh": "正在匹配 · 已扫描 %llu 项",
+        "en": "Matching · %llu items scanned",
+        "ja": "照合中 · %llu 項目を確認"
+      },
+      {
+        "id": "Relink_AutoMatch",
       "type": "ui",
       "zh": "自动匹配",
       "en": "Auto Match",

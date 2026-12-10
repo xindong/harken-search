@@ -534,6 +534,8 @@ public:
         int64_t     fileSize   = 0;
         int64_t     totalFrames = 0;
         int         sampleRate = 0;
+        std::string oldRoot;
+        uint64_t    databaseGeneration = 0;
     };
 
     enum class RelinkPathUpdateStatus : uint8_t {
@@ -560,6 +562,7 @@ public:
     struct RelinkCandidatePath {
         std::string path;
         RelinkMatchReason reason = RelinkMatchReason::ExactFileNameAndSize;
+        bool matchesRelativePath = false;
     };
 
     using RelinkCandidateMatches = std::vector<std::pair<
@@ -572,6 +575,17 @@ public:
         std::vector<std::string> failedRoots;
         std::string errorMessage;
         uint64_t scannedEntries = 0;
+        uint64_t unverifiedSources = 0;
+    };
+
+    struct RelinkPathUpdate {
+        RelinkCandidate source;
+        std::string targetPath;
+    };
+
+    struct RelinkBatchResult {
+        std::vector<RelinkPathUpdate> updated;
+        std::unordered_map<int, RelinkPathUpdateStatus> failures;
     };
 
     // 批量重新关联搜索的实时阶段，界面上用来说明“正在做什么”。
@@ -1374,6 +1388,20 @@ public:
         std::atomic<bool>* cancelFlag = nullptr,
         std::atomic<uint64_t>* scannedEntries = nullptr,
         RelinkSearchProgress* progress = nullptr);
+    RelinkSearchResult inspectMissingRelinkSources(
+        std::atomic<bool>* cancelFlag = nullptr,
+        std::atomic<uint64_t>* scannedEntries = nullptr,
+        RelinkSearchProgress* progress = nullptr);
+    RelinkSearchResult findBatchRelinkCandidates(
+        const std::string& replacementRoot,
+        std::atomic<bool>* cancelFlag = nullptr,
+        std::atomic<uint64_t>* scannedEntries = nullptr,
+        RelinkSearchProgress* progress = nullptr);
+    RelinkBatchResult applyRelinkBatch(
+        const std::vector<RelinkPathUpdate>& changes,
+        bool undo,
+        std::atomic<bool>* cancelFlag = nullptr,
+        std::atomic<uint64_t>* handled = nullptr);
 
     void mergeLibraryRoots(const std::vector<std::string>& roots);
     std::vector<std::string> getLibraryRoots() const;
@@ -1662,6 +1690,23 @@ public:
         int limit, int64_t lastClaimedFileId, bool incrementalOnly);
     bool saveWaveformDetailBatch(const std::vector<WaveformDetailBatchEntry>& batch);
 private:
+    void closeConnection();
+    struct RelinkPathStatement;
+    bool updateFilePathImpl(
+        const std::string& oldPath,
+        const std::string& newPath,
+        const std::string& newFileName,
+        RelinkPathUpdateStatus* relinkResult,
+        int expectedId,
+        std::optional<int64_t> expectedSize,
+        RelinkPathStatement* batchStatement = nullptr);
+    RelinkSearchResult collectRelinkSources(
+        const std::vector<std::string>& searchRoots,
+        bool inspectionOnly,
+        std::atomic<bool>* cancelFlag,
+        std::atomic<uint64_t>* scannedEntries,
+        RelinkSearchProgress* progress,
+        std::vector<std::string>* sourceRoots = nullptr);
     FolderSubtreeRemovalResult removeFolderSubtreeFromDbImpl(const std::string& folderPath, bool deleteFilesFromDisk);
     void onOrphanCoverCachesPruned(int removed);
     // Caller holds m_writerSerializeMutex.
@@ -1778,6 +1823,8 @@ public:
     void clearQueryProgressHandler();
 
     sqlite3* m_db = nullptr;
+    std::mutex m_connectionLifecycleMutex;
+    uint64_t m_relinkDatabaseGeneration = 0;
     // T-295: tab-sync revision counter. Initialized to 1 so a fresh tab
     // with resultsBuiltAtRevision=0 always reads as stale on first activation.
     std::atomic<uint64_t> m_dataRevision{1};

@@ -314,6 +314,7 @@ public:
     /// 主循环每帧调用；若有就绪结果则应用并返回 true（调用方可据此 play/更新 UI）
     bool pumpLoadFileIfPending();
     bool isLoadFilePending() const { return m_loadAsyncPending.load(); }
+    uint64_t currentLoadToken() const { return m_loadAsyncCurrentToken.load(); }
     /// Call after pumpLoadFileIfPending()==true and any silence-skip seek;
     /// starts playback if loadFileAsync was called with playWhenReady=true.
     void playIfLoadReady();
