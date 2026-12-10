@@ -259,16 +259,33 @@ void RenderStatusRow(
     TextAt(label, kContentLeft, 71.0f, color);
 }
 
-void RenderVersionCard(
+struct VersionCardMetrics {
+    float top;
+    float labelY;
+    float valueY;
+    float bottom;
+};
+
+VersionCardMetrics MeasureVersionCard() {
+    const float line = ImGui::GetTextLineHeight();
+    const float top = 115.0f;
+    const float labelY = top + 13.0f;
+    const float valueY = std::max(labelY + 20.0f, labelY + line + 4.0f);
+    const float bottom = std::max(top + 72.0f, valueY + line + 12.0f);
+    return {top, labelY, valueY, bottom};
+}
+
+float RenderVersionCard(
     HarkenSearchUpdateNoticeVisibleState state,
     const HarkenSearchUpdateUiState& updateState,
     const ThemeColorScheme& theme) {
     const ThemeModuleColors modules = ResolveThemeModuleColors(theme);
+    const VersionCardMetrics card = MeasureVersionCard();
     DrawPanelRect(
         kContentLeft,
-        115.0f,
+        card.top,
         kContentWidth,
-        72.0f,
+        card.bottom - card.top,
         modules.overlay.panel,
         modules.overlay.border,
         8.0f);
@@ -289,19 +306,34 @@ void RenderVersionCard(
                                     state == HarkenSearchUpdateNoticeVisibleState::Downloading ||
                                     state == HarkenSearchUpdateNoticeVisibleState::Restarting;
 
-    TextAt(u8"当前版本", 37.0f, 128.0f, modules.results.secondaryText);
-    TextAt(currentVersion.c_str(), 37.0f, 148.0f, modules.results.text);
+    TextAt(u8"当前版本", 37.0f, card.labelY, modules.results.secondaryText);
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
+    {
+        const auto min = ImGui::GetItemRectMin();
+        const auto max = ImGui::GetItemRectMax();
+        g_noticeQa.controls["version-label"] = {min.x, min.y, max.x, max.y};
+    }
+#endif
+    TextAt(currentVersion.c_str(), 37.0f, card.valueY, modules.results.text);
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
+    {
+        const auto min = ImGui::GetItemRectMin();
+        const auto max = ImGui::GetItemRectMax();
+        g_noticeQa.controls["version-value"] = {min.x, min.y, max.x, max.y};
+    }
+#endif
     ImGui::GetWindowDrawList()->AddLine(
-        ScreenPoint(378.0f, 126.0f),
-        ScreenPoint(378.0f, 174.0f),
+        ScreenPoint(378.0f, card.top + 11.0f),
+        ScreenPoint(378.0f, card.bottom - 13.0f),
         ImGui::GetColorU32(modules.overlay.border),
         1.0f);
-    TextAt(u8"最新版本", 399.0f, 128.0f, modules.results.secondaryText);
+    TextAt(u8"最新版本", 399.0f, card.labelY, modules.results.secondaryText);
     TextAt(
         candidateVersion.c_str(),
         399.0f,
-        148.0f,
+        card.valueY,
         highlightCandidate ? modules.results.text : modules.results.secondaryText);
+    return card.bottom;
 }
 
 std::string FormatContributors(const ReleaseNotesEntry* release) {
@@ -387,16 +419,25 @@ void RenderUpdateLog(float y, float bottom, const char* sectionTitle,
     const ThemeModuleColors modules = ResolveThemeModuleColors(theme);
     ImGui::GetWindowDrawList()->AddLine(ScreenPoint(kContentLeft, y),
         ScreenPoint(kContentLeft + kContentWidth, y), ImGui::GetColorU32(modules.overlay.border));
-    TextAt(sectionTitle, kContentLeft, y + 12.0f, modules.results.secondaryText);
+    const float titleY = y + 12.0f;
+    TextAt(sectionTitle, kContentLeft, titleY, modules.results.secondaryText);
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
+    {
+        const auto min = ImGui::GetItemRectMin();
+        const auto max = ImGui::GetItemRectMax();
+        g_noticeQa.controls["section-title"] = {min.x, min.y, max.x, max.y};
+    }
+#endif
+    const float contentY = std::max(y + 37.0f, titleY + ImGui::GetTextLineHeight() + 8.0f);
     const std::string key = std::string(sectionTitle) + ":" +
         (release ? release->version : (candidate ? notes.candidateNotesVersion : "missing"));
     const bool changed = notes.summaryScrollKey != key;
     notes.summaryScrollKey = key;
-    ImGui::SetCursorPos(ImVec2(kContentLeft, y + 37.0f));
+    ImGui::SetCursorPos(ImVec2(kContentLeft, contentY));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, modules.overlay.background);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 4.0f));
     ImGui::PushID(key.c_str());
-    ImGui::BeginChild("##UpdateReleaseContents", ImVec2(kContentWidth, std::max(40.0f, bottom - y - 37.0f)),
+    ImGui::BeginChild("##UpdateReleaseContents", ImVec2(kContentWidth, std::max(40.0f, bottom - contentY)),
         false, ImGuiWindowFlags_NoSavedSettings);
     if (changed) ImGui::SetScrollY(0.0f);
     if (release) {
@@ -421,6 +462,7 @@ void RenderUpdateLog(float y, float bottom, const char* sectionTitle,
 }
 
 void RenderDownloadProgress(
+    float y,
     const HarkenSearchUpdateUiState& updateState,
     const HarkenSearchUpdateNoticePresentation& presentation,
     const ThemeColorScheme& theme) {
@@ -446,7 +488,7 @@ void RenderDownloadProgress(
             static_cast<double>(presentation.totalBytes) / (1024.0 * 1024.0));
     }
 
-    ImGui::SetCursorPos(ImVec2(kContentLeft, 199.0f));
+    ImGui::SetCursorPos(ImVec2(kContentLeft, y));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, modules.overlay.panel);
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, modules.results.text);
@@ -494,12 +536,13 @@ void RenderHistory(ReleaseNotesUiState& notes, bool& open, float panelHeight, fl
 }
 
 void RenderCheckingWait(
+    float y,
     const HarkenSearchUpdateUiState& updateState,
     const ThemeColorScheme& theme) {
     const ThemeModuleColors modules = ResolveThemeModuleColors(theme);
     (void)updateState;
     const char* message = u8"正在连接更新服务，请稍候…";
-    TextWrappedAt(message, kContentLeft, 211.0f, kContentWidth, modules.results.secondaryText);
+    TextWrappedAt(message, kContentLeft, y, kContentWidth, modules.results.secondaryText);
 }
 
 void RenderRestartNotice(float y, const ThemeColorScheme& theme) {
@@ -520,6 +563,7 @@ void RenderRestartNotice(float y, const ThemeColorScheme& theme) {
 }
 
 void RenderErrorDetails(
+    float y,
     const HarkenSearchUpdateUiState& updateState,
     const HarkenSearchUpdateNoticePresentation& presentation,
     ReleaseNotesUiState& notes,
@@ -536,7 +580,7 @@ void RenderErrorDetails(
     }
     const bool resetErrorScroll = notes.errorScrollKey != errorScrollKey;
     notes.errorScrollKey = errorScrollKey;
-    ImGui::SetCursorPos(ImVec2(kContentLeft, 199.0f));
+    ImGui::SetCursorPos(ImVec2(kContentLeft, y));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, modules.overlay.panel);
     ImGui::PushStyleColor(ImGuiCol_Border, modules.overlay.border);
     ImGui::PushID(errorScrollKey.c_str());
@@ -692,12 +736,13 @@ void RenderHarkenSearchUpdateNoticeUi(
                                        ImGuiWindowFlags_NoScrollWithMouse;
     if (ImGui::Begin(presentation.windowId, &open, flags)) {
         const float headerBottom = RenderHeader(open, notes, theme);
+        float belowCard = 199.0f;
         if (state == HarkenSearchUpdateNoticeVisibleState::History) {
             RenderHistory(notes, open, panelHeight, headerBottom,
                 updateState.currentVersion.empty() ? SOUNDMANAGER_VERSION_STRING : updateState.currentVersion, theme);
         } else {
             RenderStatusRow(state, updateState, theme);
-            RenderVersionCard(state, updateState, theme);
+            belowCard = RenderVersionCard(state, updateState, theme) + 12.0f;
         }
 
         const std::string_view releaseVersion = state == HarkenSearchUpdateNoticeVisibleState::Latest
@@ -714,32 +759,32 @@ void RenderHarkenSearchUpdateNoticeUi(
 
         switch (state) {
             case HarkenSearchUpdateNoticeVisibleState::Checking:
-                RenderCheckingWait(updateState, theme);
-                RenderActionBar(275.0f, state, open, updateState, actions, presentation, theme);
+                RenderCheckingWait(belowCard + 12.0f, updateState, theme);
+                RenderActionBar(std::max(275.0f, belowCard + 48.0f), state, open, updateState, actions, presentation, theme);
                 break;
             case HarkenSearchUpdateNoticeVisibleState::Latest:
-                RenderUpdateLog(199.0f, actionY - 18.0f, u8"本机版本", release, notes, false, theme);
+                RenderUpdateLog(belowCard, actionY - 18.0f, u8"本机版本", release, notes, false, theme);
                 RenderActionBar(actionY, state, open, updateState, actions, presentation, theme);
                 break;
             case HarkenSearchUpdateNoticeVisibleState::Available:
-                RenderUpdateLog(199.0f, actionY - 63.0f, u8"本次更新", release, notes, true, theme);
+                RenderUpdateLog(belowCard, actionY - 63.0f, u8"本次更新", release, notes, true, theme);
                 TextWrappedAt(L(Update_InlineRestartNote),
                     kContentLeft, actionY - 44.0f, kContentWidth, modules.results.secondaryText);
                 RenderActionBar(actionY, state, open, updateState, actions, presentation, theme);
                 break;
             case HarkenSearchUpdateNoticeVisibleState::Downloading:
-                RenderDownloadProgress(updateState, presentation, theme);
-                RenderUpdateLog(229.0f, actionY - 18.0f, u8"本次更新", release, notes, true, theme);
+                RenderDownloadProgress(belowCard, updateState, presentation, theme);
+                RenderUpdateLog(belowCard + 30.0f, actionY - 18.0f, u8"本次更新", release, notes, true, theme);
                 RenderActionBar(actionY, state, open, updateState, actions, presentation, theme);
                 break;
             case HarkenSearchUpdateNoticeVisibleState::Restarting:
-                RenderUpdateLog(199.0f, actionY - 94.0f, u8"本次更新", release, notes, true, theme);
+                RenderUpdateLog(belowCard, actionY - 94.0f, u8"本次更新", release, notes, true, theme);
                 RenderRestartNotice(actionY - 82.0f, theme);
                 RenderActionBar(actionY, state, open, updateState, actions, presentation, theme);
                 break;
             case HarkenSearchUpdateNoticeVisibleState::Error:
-                RenderErrorDetails(updateState, presentation, notes, theme);
-                RenderActionBar(277.0f, state, open, updateState, actions, presentation, theme);
+                RenderErrorDetails(belowCard, updateState, presentation, notes, theme);
+                RenderActionBar(std::max(277.0f, belowCard + 78.0f), state, open, updateState, actions, presentation, theme);
                 break;
             case HarkenSearchUpdateNoticeVisibleState::History:
                 break;

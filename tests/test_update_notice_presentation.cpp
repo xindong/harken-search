@@ -89,10 +89,23 @@ static int CheckHistoryTextLayout() {
                             }
                             return ok;
                         };
+                        const auto clears = [&](const char* upperKey, const char* lowerKey) {
+                            const auto upper = snapshot.controls.find(upperKey);
+                            const auto lower = snapshot.controls.find(lowerKey);
+                            if (upper == snapshot.controls.end() || lower == snapshot.controls.end()) return false;
+                            const float gap = lower->second[1] - upper->second[3];
+                            if (gap < 2.0f && failures < 18) {
+                                std::fprintf(stderr, "%s/%s: %.0f%% gap=%.1f\n",
+                                    upperKey, lowerKey, scale * 100.0f, gap);
+                            }
+                            return gap >= 2.0f;
+                        };
                         const bool ok = showHistory
                             ? fits("back-to-update", L(Update_InlineBackToCheck)) &&
                               fits("history-dismiss", dismissLabel)
-                            : fits("history", historyLabel);
+                            : fits("history", historyLabel) &&
+                              clears("section-title", "body") &&
+                              clears("version-label", "version-value");
                         failures += !ok;
                         ++cases;
                         ImGui::Render();
