@@ -4,7 +4,7 @@
 // Cleanup and cover rebuild keep a permanently reserved status row, so
 // starting or cancelling a run never moves the buttons below it.
                     {
-                    const float statusH = 22.0f;
+                    const float statusH = std::max(22.0f, ImGui::GetFrameHeight());
                     const float cancelW = 96.0f;
                     const float actionGap = 8.0f;
                     // Action height follows the live frame height (font + vertical

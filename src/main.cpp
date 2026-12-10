@@ -38886,7 +38886,9 @@ void RenderUI(AppState& state) {
             ImGui::TableSetupColumn(L(Set_ColFunction), ImGuiTableColumnFlags_WidthFixed, 140.0f);
             ImGui::TableSetupColumn(L(Set_ColShortcut), ImGuiTableColumnFlags_WidthFixed, 130.0f);
             ImGui::TableSetupColumn(L(Set_ColDescription), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn(L(Set_ColClear), ImGuiTableColumnFlags_WidthFixed, 40.0f);
+            const float clearColumn = std::max(40.0f,
+                ImGui::CalcTextSize(L(Set_ColClear), nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+            ImGui::TableSetupColumn(L(Set_ColClear), ImGuiTableColumnFlags_WidthFixed, clearColumn);
             ImGui::TableHeadersRow();
 
             // Group: Transport
