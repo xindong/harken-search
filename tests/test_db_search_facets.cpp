@@ -320,11 +320,12 @@ int main() {
         SearchFilter known;
         known.includeOnlyKnownExts = true;
         rows = db.searchFiles(known, 20, 0);
-        expect(!hasFile(rows, package.fileName) &&
+        expect(hasFile(rows, package.fileName) &&
                db.searchFilesCount(known) == static_cast<int64_t>(rows.size()),
-               "hiding other file types excludes clip packages from rows and count");
+               "clip packages stay visible when only known types are shown");
     }
 
+    {
         const auto north = HarkenSearch::CanonicalFolderPath(folder + "/north/Shared");
         const auto south = HarkenSearch::CanonicalFolderPath(folder + "/south/Shared");
         expect(db.addFile(makeRec(north, "related_north_one.wav", "", "", "pathfacetprobe")),

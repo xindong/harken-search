@@ -6436,6 +6436,7 @@ void LoadAppSettings(AppState& state) {
     state.showWMA = ParseBool(kv["showWMA"], state.showWMA);
     state.showOther = ParseBool(kv["showOther"], state.showOther);
     state.showLosslessWavPack = ParseBool(kv["showLosslessWavPack"], state.showLosslessWavPack);
+    state.showClipPackage = ParseBool(kv["showClipPackage"], state.showClipPackage);
     // WV used to be grouped under "Other"; when the new key is absent derive the
     // legacy visibility so upgrading does not reveal or hide WavPack unexpectedly.
     {
@@ -7146,6 +7147,7 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     items.push_back({"showWMA", state.showWMA ? "1" : "0"});
     items.push_back({"showOther", state.showOther ? "1" : "0"});
     items.push_back({"showLosslessWavPack", state.showLosslessWavPack ? "1" : "0"});
+    items.push_back({"showClipPackage", state.showClipPackage ? "1" : "0"});
     items.push_back({"showWV", state.showWv ? "1" : "0"});
 
     // Personal preferences
@@ -9984,7 +9986,7 @@ static bool UseReplacementCoverWallIntegratedMode(const AppState& state) {
 static bool HasFileTypeFilter(const AppState& state) {
     return !(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
              state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-             state.showWv);
+             state.showWv && state.showClipPackage);
 }
 
 // Unified popup typography / hierarchy helpers
@@ -10672,7 +10674,7 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     req.hasAdvancedFilters = HasAdvancedDbFilters(state);
     req.hasFileTypeFilter = !(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
                               state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-                              state.showWv);
+                              state.showWv && state.showClipPackage);
     req.playlistAggregatedView = state.playlistAggregatedView;
     // Capture the database revision when the request is submitted.
     // Carry it with the result so the apply site records the revision
@@ -17390,7 +17392,7 @@ static void RenderFolderTreeNode(AppState& state,
 void FilterResultsByFileType(AppState& state) {
     if (state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
         state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-        state.showWv) {
+        state.showWv && state.showClipPackage) {
         return;  // All types visible, no filtering needed
     }
 
@@ -17644,6 +17646,7 @@ static void ClearAllFiltersForShowAll(AppState& state, bool explicitRefresh) {
     state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
     state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
     state.showWv = true;
+    state.showClipPackage = true;
     state.showLosslessWavPack = false;
     state.suppressNextRealtimeSearchCommit = true;
 
@@ -44714,7 +44717,7 @@ void RenderUI(AppState& state) {
                 const bool allFileTypesVisible =
                     state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
                     state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-                    state.showWv;
+                    state.showWv && state.showClipPackage;
                 if (!allFileTypesVisible) {
                     struct FileTypeVisibilityLabel {
                         bool visible;
@@ -44729,6 +44732,7 @@ void RenderUI(AppState& state) {
                         {state.showM4A, "M4A"},
                         {state.showWMA, "WMA"},
                         {state.showWv, "WV"},
+                        {state.showClipPackage, L(Filter_ClipPackages)},
                         {state.showOther, L(Filter_OtherType)},
                     };
                     std::vector<std::string> enabledTypes;
@@ -45079,6 +45083,7 @@ void RenderUI(AppState& state) {
                                 state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
                                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
                                 state.showWv = true;
+                                state.showClipPackage = true;
                                 state.showLosslessWavPack = false;
                                 break;
                             case FilterChipType::Channels:

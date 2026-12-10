@@ -80,3 +80,33 @@ def test_trim_hover_and_gesture_share_the_actual_clip_hit_test():
     assert "L(ClipDraft_DragTrimStart)" in TRACK_VIEW
     assert "L(ClipDraft_DragTrimEnd)" in TRACK_VIEW
     assert "DrawTrimEdge(draw, box, edit.action" in TRACK_VIEW
+
+
+def test_clip_package_filter_is_persisted_and_clears_with_file_type_chips():
+    assert 'kv["showClipPackage"]' in MAIN
+    assert '{"showClipPackage", state.showClipPackage ? "1" : "0"}' in MAIN
+    assert "state.showClipPackage = true;" in MAIN  # All / clear paths
+    chip = MAIN.split("// Check file-type visibility filter.", 1)[1].split("// Check channel filter", 1)[0]
+    assert "{state.showClipPackage, L(Filter_ClipPackages)}" in chip
+    assert "state.showWv && state.showClipPackage;" in chip
+
+
+def test_package_import_keeps_source_start_and_uses_a_unique_media_dir():
+    writer = (ROOT / "src/clippackage/PackageWriter.cpp").read_text(encoding="utf-8")
+    assert 'fail("source-start-unreadable")' in writer
+    assert "clip.sourceIn = static_cast<DraftTime>(" in writer
+    media = TRACK_VIEW.split("std::string PackageMediaKey(", 1)[1].split("bool OpenPackageAsDraft", 1)[0]
+    assert "last_write_time" in media
+    assert 'path.stem().u8string() + "-" + PackageMediaKey(path)' in media
+
+
+def test_detail_waveform_requests_queue_instead_of_cancelling():
+    request = TRACK_VIEW.split("void RequestDraftWaveform(", 1)[1].split("float DraftPeakAt(", 1)[0]
+    assert "RetireDraftWaveform(workbench);" not in request
+    assert "if (workbench.waveformJob.valid())" in request
+
+
+def test_playlist_cache_key_tracks_database_revision():
+    key = TRACK_VIEW.split("struct DraftPlaylistKey {", 1)[1].split("};", 1)[0]
+    assert "std::uint64_t revision" in key
+    assert "state.database.dataRevision()" in TRACK_VIEW

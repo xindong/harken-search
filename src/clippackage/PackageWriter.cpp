@@ -724,8 +724,15 @@ std::optional<DraftContent> ReadDraftFromPackage(const fs::path& package, const 
             clip.sourceLength = ProbeDraftSource(wave);
             if (!clip.sourceLength)
                 return fail("audio-unreadable");
-            if (clip.length <= 0 || clip.length > clip.sourceLength)
-                clip.length = clip.sourceLength;
+            if (event.sourceStart < 0 || !event.sourceRate)
+                return fail("source-start-unreadable");
+            clip.sourceIn = static_cast<DraftTime>(
+                std::llround(double(event.sourceStart) * DraftSecond / event.sourceRate));
+            clip.sourceIn = std::min(clip.sourceIn, clip.sourceLength);
+            if (clip.length <= 0 || clip.length > clip.sourceLength - clip.sourceIn)
+                clip.length = clip.sourceLength - clip.sourceIn;
+            if (clip.length <= 0)
+                return fail("arrangement-invalid");
             clip.fadeIn = std::min(DraftFromSeconds(FadeSeconds(event.fadeIn, event.sourceRate)), clip.length);
             clip.fadeOut = std::min(DraftFromSeconds(FadeSeconds(event.fadeOut, event.sourceRate)), clip.length);
             lane.clips.push_back(clip);

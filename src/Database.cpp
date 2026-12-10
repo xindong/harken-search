@@ -7559,7 +7559,7 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
     // Include only known audio extensions
     if (filter.includeOnlyKnownExts) {
         bq.whereClause += " AND " + col_sec("extension") + " COLLATE NOCASE IN ("
-            "'.wav','.wave','.mp3','.flac','.ogg','.aiff','.aif','.m4a','.wma','.wv')";
+            "'.wav','.wave','.mp3','.flac','.ogg','.aiff','.aif','.m4a','.wma','.wv','.clippackage')";
     }
     if (filter.losslessWavPackOnly) {
         bq.whereClause += " AND (" + col_sec("extension") + " COLLATE NOCASE IS NOT '.wv' OR " +
@@ -7776,7 +7776,7 @@ int64_t Database::searchFilesCount(const SearchFilter& filter) {
         IsFileTypeOnlyFilter(filter) && !filter.losslessWavPackOnly &&
         (!filter.excludeExtensions.empty() || filter.includeOnlyKnownExts)) {
         static const char* kKnownExts[] = {
-            ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv"
+            ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", ".clippackage"
         };
         auto toLower = [](std::string s) {
             std::transform(s.begin(), s.end(), s.begin(),

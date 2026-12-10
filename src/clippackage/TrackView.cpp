@@ -31,6 +31,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <future>
@@ -574,9 +575,13 @@ struct DraftPlaylistKey {
     std::string databasePath;
     std::int64_t id = -1;
     std::int64_t count = -1;
+    // Renames and moves keep the count but change stored paths, so the cache
+    // key also tracks the database revision.
+    std::uint64_t revision = 0;
 
     bool operator==(const DraftPlaylistKey& other) const {
-        return databasePath == other.databasePath && id == other.id && count == other.count;
+        return databasePath == other.databasePath && id == other.id && count == other.count &&
+               revision == other.revision;
     }
 };
 
@@ -778,10 +783,33 @@ bool SwitchDraft(AppState& state, DraftWorkbench& workbench, DraftContent conten
     return true;
 }
 
+std::string PackageMediaKey(const std::filesystem::path& package)
+{
+    // Same-named packages from different folders must not share extracted
+    // media. Fold the full path and the file stamp into a stable suffix so a
+    // reopened package keeps its media while a changed one gets a fresh copy.
+    std::string key = package.u8string();
+    std::error_code ec;
+    key += "|" + std::to_string(std::filesystem::file_size(package, ec));
+    const auto stamp = std::filesystem::last_write_time(package, ec);
+    if (!ec)
+        key += "|" + std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            stamp.time_since_epoch()).count());
+    std::uint64_t hash = 1469598103934665603ull;
+    for (const unsigned char byte : key) {
+        hash ^= byte;
+        hash *= 1099511628211ull;
+    }
+    char buffer[17];
+    std::snprintf(buffer, sizeof(buffer), "%016llx", static_cast<unsigned long long>(hash));
+    return buffer;
+}
+
 std::filesystem::path PackageMediaDir(const std::string& package)
 {
+    const auto path = Utf8ToPath(package);
     return Utf8ToPath(Platform::GetAppDataDir()) / "clip-drafts" / "media" /
-           Utf8ToPath(package).stem();
+           (path.stem().u8string() + "-" + PackageMediaKey(path));
 }
 
 // Opens a clip package as an editable draft: its audio is unpacked next to the
@@ -1455,14 +1483,11 @@ void RequestDraftWaveform(DraftWorkbench& workbench, const DraftClip& clip, floa
     const auto ready = FindDraftPeakView(workbench, clip, viewIn, std::max(viewIn + 1, viewOut));
     if (ready.window && ready.buckets >= window.buckets)
         return;
-    if (workbench.waveformJob.valid()) {
-        if (workbench.waveformPath == window.key)
-            return;
-        const bool sameFile = workbench.waveformDetail && workbench.waveformPath.rfind(clip.path + "\n", 0) == 0;
-        if (!sameFile)
-            return;
-        RetireDraftWaveform(workbench);
-    }
+    // One detail job at a time: clips of the same source otherwise cancel each
+    // other's windows every frame and detail waveforms never finish. The next
+    // request starts once the current job completes and its result is cached.
+    if (workbench.waveformJob.valid())
+        return;
     StartDraftDetail(workbench, clip.path, window);
 }
 
@@ -3044,7 +3069,8 @@ const Playlist* FindDraftPlaylist(const AppState& state, int64_t id)
 void EnsureDraftPlaylistFiles(AppState& state, DraftWorkbench& workbench, const Playlist* playlist)
 {
     const DraftPlaylistKey wanted = playlist
-        ? DraftPlaylistKey{state.database.getMainDbPath(), playlist->id, playlist->fileCount}
+        ? DraftPlaylistKey{state.database.getMainDbPath(), playlist->id, playlist->fileCount,
+                            state.database.dataRevision()}
         : DraftPlaylistKey{};
     if (workbench.libraryFilesJob.valid() &&
         workbench.libraryFilesJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
