@@ -63,26 +63,49 @@ def run(args):
             driver.command({'cmd': 'info_edit_input', 'action': 'new_db_create'})
             state = wait_state(driver, lambda s: bool(s['db_path']) and not s['db_switch_in_progress']
                                and not s['new_db_dialog_open'], 'library created')
+        else:
+            # The library already exists, so its name may have nothing to do with this
+            # probe. Open the setup dialog and type the emoji name there: the screenshot
+            # must show the target characters, otherwise the capture proves nothing.
+            driver.command({'cmd': 'info_edit_input', 'action': 'new_db_dialog'})
+            wait_state(driver, lambda s: s['new_db_dialog_open'], 'setup dialog did not open')
+            driver.command({'cmd': 'info_edit_input', 'action': 'new_db_name',
+                            'text': LIBRARY_NAME})
+            time.sleep(.25)
+            capture(driver, out / 'setup-emoji-name.png')
         report['db_path'] = state['db_path']
-        time.sleep(.6)
-        capture(driver, out / 'library-emoji-name.png')
 
+        # Leave through the app's own exit so the isolated profile is closed cleanly.
         if process is not None:
             if win32event.WaitForSingleObject(process, 0) == win32con.WAIT_TIMEOUT:
                 driver.command({'cmd': 'info_edit_input', 'action': 'exit'})
-            ok = win32event.WaitForSingleObject(process, 20000)
-            report['exit_ok'] = ok == win32con.WAIT_OBJECT_0
+            report['exit_ok'] = win32event.WaitForSingleObject(process, 20000) == win32con.WAIT_OBJECT_0
             process.Close()
             process = None
     finally:
+        # A probe that fails after launching must not leave the app running on the
+        # private desktop holding the isolation root.
         try:
             if process is not None:
+                import win32api
+                import win32con as _wc
+                import win32process
+                if win32event.WaitForSingleObject(process, 0) == win32con.WAIT_TIMEOUT:
+                    try:
+                        win32process.TerminateProcess(process, 1)
+                    except Exception:
+                        pass
+                    win32event.WaitForSingleObject(process, 10000)
                 process.Close()
         finally:
             desktop.close()
 
     report['finished_at'] = datetime.now(timezone.utc).isoformat()
     (out / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    if not report.get('exit_ok', False):
+        print(json.dumps({'ok': False, 'error': 'app did not exit cleanly', 'output': str(out)},
+                         ensure_ascii=False), file=sys.stderr)
+        return 1
     print(json.dumps({'ok': True, 'output': str(out)}, ensure_ascii=False))
     return 0
 
