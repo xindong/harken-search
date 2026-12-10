@@ -15,6 +15,8 @@ struct FileTypeVisibility {
     bool showWma = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
+    // Clip packages are their own checkable type, separate from "other".
+    bool showClipPackage = true;
 };
 
 struct FileTypeVisibilityPolicy {

@@ -140,9 +140,42 @@ inline double DraftGainAt(const DraftClip& clip, DraftTime position)
     return std::pow(10.0, clip.gainDb / 20.0) *
            DraftFadeAt(position, clip.length, clip.fadeIn, clip.fadeOut, clip.fadeInShape, clip.fadeOutShape);
 }
+
+// Buckets for one on-screen clip. The workbench keeps this waveform in memory
+// only; zooming asks for the next power of two, up to one bucket per pixel.
+inline int DraftWaveformBuckets(float clipPixels)
+{
+    constexpr int kMin = 512;
+    constexpr int kMax = 16384;
+    if (!(clipPixels > 1.0f))
+        return kMin;
+    int need = static_cast<int>(std::ceil(clipPixels));
+    if (need < kMin)
+        need = kMin;
+    if (need > kMax)
+        need = kMax;
+    int buckets = kMin;
+    while (buckets < need)
+        buckets *= 2;
+    return buckets;
+}
+
+// The fast whole-file overview is 1024 buckets. A clip needs a temporary
+// window when that leaves it coarser than one bucket per two pixels.
+inline bool DraftWaveformNeedsDetail(DraftTime sourceLength, DraftTime clipLength, float clipPixels)
+{
+    if (sourceLength <= 0 || clipLength <= 0 || !(clipPixels > 2.0f))
+        return false;
+    const double overview = 1024.0 * double(clipLength) / double(sourceLength);
+    return overview < double(clipPixels) * 0.5;
+}
 bool ValidDraft(const DraftContent& content);
 std::optional<DraftContent> LoadDraft(const std::filesystem::path& path);
 bool SaveDraft(const std::filesystem::path& path, const DraftContent& content);
+// The same XML text a draft file holds, without touching the filesystem. A clip
+// package embeds it so the arrangement can be opened for editing again.
+std::string SerializeDraft(const DraftContent& content);
+std::optional<DraftContent> ParseDraft(std::string_view bytes);
 
 class Draft {
 public:

@@ -210,7 +210,14 @@ std::optional<DraftContent> LoadDraft(const std::filesystem::path& path)
     std::ifstream input(path, std::ios::binary);
     std::string bytes(static_cast<std::size_t>(size), '\0');
     if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
-        input.peek() != std::char_traits<char>::eof() || bytes.find('\0') != std::string::npos)
+        input.peek() != std::char_traits<char>::eof())
+        return std::nullopt;
+    return ParseDraft(bytes);
+}
+
+std::optional<DraftContent> ParseDraft(std::string_view bytes)
+{
+    if (bytes.empty() || bytes.size() > MaxDraftBytes || bytes.find('\0') != std::string_view::npos)
         return std::nullopt;
     tinyxml2::XMLDocument xml;
     if (xml.Parse(bytes.data(), bytes.size()) != tinyxml2::XML_SUCCESS)
@@ -245,10 +252,8 @@ std::optional<DraftContent> LoadDraft(const std::filesystem::path& path)
     return ValidDraft(content) ? std::optional<DraftContent>(std::move(content)) : std::nullopt;
 }
 
-bool SaveDraft(const std::filesystem::path& path, const DraftContent& content)
+std::string SerializeDraft(const DraftContent& content)
 {
-    if (path.empty() || !ValidDraft(content))
-        return false;
     tinyxml2::XMLDocument xml;
     auto* root = xml.NewElement("harken_draft");
     root->SetAttribute("version", 2);
@@ -285,8 +290,15 @@ bool SaveDraft(const std::filesystem::path& path, const DraftContent& content)
     }
     tinyxml2::XMLPrinter serialized(nullptr, true);
     xml.Print(&serialized);
-    const auto length = static_cast<std::size_t>(serialized.CStrSize() - 1);
-    if (length > MaxDraftBytes)
+    return std::string(serialized.CStr(), static_cast<std::size_t>(serialized.CStrSize() - 1));
+}
+
+bool SaveDraft(const std::filesystem::path& path, const DraftContent& content)
+{
+    if (path.empty() || !ValidDraft(content))
+        return false;
+    const std::string bytes = SerializeDraft(content);
+    if (bytes.empty() || bytes.size() > MaxDraftBytes)
         return false;
     const auto target = path.u8string();
     static std::atomic<std::uint64_t> counter{0};
@@ -296,7 +308,7 @@ bool SaveDraft(const std::filesystem::path& path, const DraftContent& content)
     Platform::FileSystem::StreamWriter output;
     if (!output.Open(pending, false, true))
         return false;
-    const bool written = output.Write(std::string(serialized.CStr(), length)) && output.Flush();
+    const bool written = output.Write(bytes) && output.Flush();
     const bool closed = output.CloseChecked();
     if (written && closed && Platform::FileSystem::AtomicFileReplace(target, pending))
         return true;

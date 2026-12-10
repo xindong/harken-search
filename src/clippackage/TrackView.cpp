@@ -15,6 +15,7 @@
 #include "UIRenderer.h"
 #include "Utils.h"
 #include "WaveformExtractor.h"
+#include "NativeFloatReader.h"
 #include "WindowsMain.h"
 #include "platform/system.h"
 #include "ui/TransportContrast.h"
@@ -30,6 +31,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <future>
 #include <iterator>
@@ -342,9 +344,11 @@ std::string EventTooltip(const Event& event, bool hasWaveform) {
 struct TemporaryWave {
     std::filesystem::path directory, file;
     std::string path;
+    std::vector<std::filesystem::path> media;
     ~TemporaryWave() {
         std::error_code ec;
         if (!file.empty()) std::filesystem::remove(file, ec);
+        for (const auto& source : media) std::filesystem::remove(source, ec);
         if (!directory.empty()) std::filesystem::remove(directory, ec);
     }
 };
@@ -556,10 +560,31 @@ struct DraftDrag {
     bool valid = false;
 };
 
+struct DraftWaveResult {
+    std::vector<float> peaks;
+    bool keep = false;
+};
+
+struct DraftSourceProbe {
+    std::vector<DraftSource> sources;
+    std::string invalidName;
+};
+
+struct DraftPlaylistKey {
+    std::string databasePath;
+    std::int64_t id = -1;
+    std::int64_t count = -1;
+
+    bool operator==(const DraftPlaylistKey& other) const {
+        return databasePath == other.databasePath && id == other.id && count == other.count;
+    }
+};
+
 struct DraftWorkbench {
     Draft editor;
     ClipId selected = 0;
     std::size_t track = 0;
+    bool trackSelected = false;
     std::optional<DraftDrag> gesture;
     DraftTime playhead = 0;
     bool editing = false;
@@ -578,7 +603,18 @@ struct DraftWorkbench {
     bool menuFadeOut = false;
     std::optional<DraftClip> clipboard;
     std::string libraryQuery;
-    std::set<std::string> librarySelection;
+    int64_t libraryPlaylist = -1;
+    int64_t libraryFolder = -1;
+    std::vector<AudioRecord> libraryFiles;
+    DraftPlaylistKey libraryFilesKey;
+    DraftPlaylistKey libraryJobKey;
+    std::future<std::vector<AudioRecord>> libraryFilesJob;
+    std::vector<std::size_t> libraryMatches;
+    std::optional<std::string> libraryFilteredQuery;
+    std::future<DraftSourceProbe> dropJob;
+    std::uint64_t dropRevision = 0;
+    DraftTime pendingDropTime = 0;
+    std::optional<std::size_t> pendingDropTrack;
     std::string trackName;
     std::string exportName;
     double nextMissingCheck = 0;
@@ -588,20 +624,46 @@ struct DraftWorkbench {
     std::uint64_t outputRevision = 0;
     std::uint64_t auditionRevision = 0;
     std::uint64_t exportingRevision = 0;
+    std::uint32_t exportingRate = 0;
+    std::uint32_t outputRate = 0;
     std::string status;
+    // Package the panel is showing read-only; selecting the same package again
+    // does not reopen it as a draft.
+    std::string viewerPackage;
     std::string auditionId;
     std::string writtenPath;
     std::string exportingPath;
     std::set<std::string> missing;
     std::unordered_map<std::string, std::vector<float>> peaks;
-    std::future<std::vector<float>> waveformJob;
+    // Zoomed clip windows. Kept in memory for the open draft and never written out.
+    std::unordered_map<std::string, std::vector<float>> detail;
+    std::future<DraftWaveResult> waveformJob;
+    // Finished only after the worker returns. Destroying a running future waits
+    // on the interface thread, which is the stall commercial editors avoid.
+    std::vector<std::future<DraftWaveResult>> retiredWaveforms;
     std::string waveformPath;
+    bool waveformDetail = false;
+    int waveformBuckets = 0;
     std::shared_ptr<std::atomic<bool>> stopWaveform;
     std::future<PackOutcome> exportJob;
     std::shared_ptr<std::atomic<bool>> cancel;
+#ifdef _WIN32
+    struct ReaperMedia {
+        DraftContent content;
+        std::shared_ptr<TemporaryWave> transfer;
+        PackOutcome outcome;
+    };
+    std::optional<std::pair<std::uint64_t, std::uint32_t>> reaperMediaKey;
+    std::future<ReaperMedia> reaperMediaJob;
+    std::optional<ReaperMedia> reaperMedia;
+    std::shared_ptr<std::atomic<bool>> cancelReaperMedia;
+#endif
     ~DraftWorkbench() {
         if (cancel) cancel->store(true);
         if (stopWaveform) stopWaveform->store(true);
+#ifdef _WIN32
+        if (cancelReaperMedia) cancelReaperMedia->store(true);
+#endif
     }
 };
 
@@ -703,14 +765,44 @@ bool SwitchDraft(AppState& state, DraftWorkbench& workbench, DraftContent conten
     workbench.editor.Reset(std::move(content));
     workbench.selected = 0;
     workbench.track = 0;
+    workbench.trackSelected = false;
     workbench.gesture.reset();
     workbench.playhead = 0;
     workbench.editing = true;
     if (workbench.stopWaveform)
         workbench.stopWaveform->store(true);
     workbench.peaks.clear();
+    workbench.detail.clear();
     CheckMissing(workbench);
     OpenTrackWindow(state);
+    return true;
+}
+
+std::filesystem::path PackageMediaDir(const std::string& package)
+{
+    return Utf8ToPath(Platform::GetAppDataDir()) / "clip-drafts" / "media" /
+           Utf8ToPath(package).stem();
+}
+
+// Opens a clip package as an editable draft: its audio is unpacked next to the
+// drafts and the arrangement is restored from the package.
+bool OpenPackageAsDraft(AppState& state, DraftWorkbench& workbench, const std::string& package)
+{
+    if (package.empty())
+        return false;
+    std::string error;
+    auto content = ReadDraftFromPackage(Utf8ToPath(package), PackageMediaDir(package), &error);
+    if (!content) {
+        workbench.viewerPackage = package;
+        ReportDraft(state, workbench, L(ClipDraft_OpenFailed), Utf8ToPath(package).filename().u8string());
+        return false;
+    }
+    content->title = Utf8ToPath(package).stem().u8string();
+    if (!SwitchDraft(state, workbench, std::move(*content)))
+        return false;
+    workbench.exportName = workbench.editor.Content().title;
+    workbench.viewerPackage = package;
+    workbench.status.clear();
     return true;
 }
 
@@ -721,31 +813,34 @@ DraftTime SecondsToDraft(double seconds)
     return std::llround(std::min(seconds, double(DraftTimeLimit) / DraftSecond) * DraftSecond);
 }
 
-// Several sounds added at once become one folder of tracks.
-bool AddRecordsToDraft(AppState& state, const std::vector<AudioRecord>& records, bool makeNew,
-                       DraftTime start, std::optional<std::size_t> singleTrack = std::nullopt)
+DraftSourceProbe ProbeDraftRecords(const std::vector<AudioRecord>& records)
 {
-    auto& workbench = Workbench();
-    if (records.empty() || records.size() + 1 > DraftTrackLimit)
-        return false;
-    std::vector<DraftSource> sources;
+    DraftSourceProbe probe;
+    probe.sources.reserve(records.size());
     for (const auto& record : records) {
         const auto path = Utf8ToPath(record.filePath);
         std::error_code error;
         if (record.filePath.empty() || IsPackagePath(std::string_view(record.filePath)) ||
-            !std::filesystem::is_regular_file(path, error)) {
-            ReportDraft(state, workbench, L(ClipDraft_InvalidSource), record.fileName);
-            return false;
-        }
+            !std::filesystem::is_regular_file(path, error))
+            return {{}, record.fileName};
         // The package writer decodes the source itself, so a file that only plays
         // through the Media Foundation fallback would fail later at export time.
         // Probe with the same decoder and refuse the drop instead.
         const auto length = ProbeDraftSource(path);
-        if (!length) {
-            ReportDraft(state, workbench, L(ClipDraft_InvalidSource), record.fileName);
-            return false;
-        }
-        sources.push_back({record.filePath, path.stem().u8string(), length});
+        if (!length)
+            return {{}, record.fileName};
+        probe.sources.push_back({record.filePath, path.stem().u8string(), length});
+    }
+    return probe;
+}
+
+bool ApplyDraftSources(AppState& state, DraftWorkbench& workbench, const DraftSourceProbe& probe,
+                       bool makeNew, DraftTime start, std::optional<std::size_t> singleTrack)
+{
+    const auto& sources = probe.sources;
+    if (sources.empty()) {
+        ReportDraft(state, workbench, L(ClipDraft_InvalidSource), probe.invalidName);
+        return false;
     }
     const std::string group = sources.size() > 1 ? L(ClipDraft_Group) : "";
     if (makeNew || !workbench.editing) {
@@ -757,10 +852,52 @@ bool AddRecordsToDraft(AppState& state, const std::vector<AudioRecord>& records,
         ReportDraft(state, workbench, L(ClipDraft_InvalidEdit));
         return false;
     }
+    return true;
+}
+
+bool AddRecordsToDraft(AppState& state, const std::vector<AudioRecord>& records, bool makeNew,
+                       DraftTime start, std::optional<std::size_t> singleTrack = std::nullopt)
+{
+    if (records.empty() || records.size() + 1 > DraftTrackLimit)
+        return false;
+    auto& workbench = Workbench();
+    if (!ApplyDraftSources(state, workbench, ProbeDraftRecords(records), makeNew, start, singleTrack))
+        return false;
     if (!RecoverDraft(workbench))
         ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
     OpenTrackWindow(state);
     return true;
+}
+
+void QueueDraftDrop(AppState& state, DraftWorkbench& workbench, std::vector<AudioRecord> records,
+                    DraftTime start, std::optional<std::size_t> track)
+{
+    if (workbench.dropJob.valid()) {
+        ReportDraft(state, workbench, L(ClipDraft_InvalidEdit));
+        return;
+    }
+    workbench.dropRevision = workbench.editor.Revision();
+    workbench.pendingDropTime = start;
+    workbench.pendingDropTrack = track;
+    workbench.dropJob = std::async(std::launch::async,
+        [records = std::move(records)] { return ProbeDraftRecords(records); });
+}
+
+void PollDraftDrop(AppState& state, DraftWorkbench& workbench)
+{
+    if (!workbench.dropJob.valid() ||
+        workbench.dropJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+    try {
+        auto probe = workbench.dropJob.get();
+        if (!workbench.editing || workbench.dropRevision != workbench.editor.Revision()) {
+            ReportDraft(state, workbench, L(ClipDraft_InvalidEdit));
+            return;
+        }
+        ApplyDraftSources(state, workbench, probe, false, workbench.pendingDropTime, workbench.pendingDropTrack);
+    } catch (const std::exception&) {
+        ReportDraft(state, workbench, L(ClipDraft_InvalidSource));
+    }
 }
 
 DraftTime SnapDraftTime(const DraftWorkbench& workbench, DraftTime time, DraftTime threshold, ClipId exclude = 0)
@@ -1038,15 +1175,310 @@ const char* FadeShapeLabel(FadeShape shape)
     return L(ClipDraft_ShapeLinear);
 }
 
+void ForgetDraftWaveform(DraftWorkbench& workbench, const std::string& path)
+{
+    workbench.peaks.erase(path);
+    const auto prefix = path + "\n";
+    for (auto item = workbench.detail.begin(); item != workbench.detail.end();) {
+        if (item->first.rfind(prefix, 0) == 0)
+            item = workbench.detail.erase(item);
+        else
+            ++item;
+    }
+}
+
+// Peaks for the clip's own source range, one bucket per displayed pixel (capped).
+// The samples are reduced while reading, so the fine waveform is not stored on disk
+// and the decoded file is not kept.
+std::vector<float> PeaksForClipWindow(const std::string& path, DraftTime sourceIn, DraftTime length, int buckets,
+                                      const std::atomic<bool>* cancel)
+{
+    if (path.empty() || length <= 0 || buckets <= 0)
+        return {};
+    NativeFloatReader reader;
+    if (!reader.open(path))
+        return {};
+    const auto rate = reader.metadata().sampleRate;
+    const auto channels = std::max<std::uint32_t>(1, reader.metadata().channels);
+    if (rate == 0)
+        return {};
+    const auto total = reader.metadata().hasReportedFrames ? reader.metadata().reportedFrames : 0;
+    auto start = static_cast<std::uint64_t>(std::max<DraftTime>(0, sourceIn)) * rate / 1000000ull;
+    auto count = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(length) * rate / 1000000ull);
+    if (total > 0) {
+        if (start >= total)
+            return {};
+        count = std::min(count, total - start);
+    }
+    const auto seek = reader.seek(start, cancel);
+    if (seek.status == NativeFloatReader::ReadStatus::Cancelled ||
+        seek.status == NativeFloatReader::ReadStatus::Error)
+        return {};
+    const int used = static_cast<int>(std::min<std::uint64_t>(static_cast<std::uint64_t>(buckets), count));
+    std::vector<float> peaks(static_cast<std::size_t>(std::max(used, 1)), 0.0f);
+    std::vector<float> buffer(8192 * static_cast<std::size_t>(channels));
+    std::uint64_t seen = 0;
+    while (seen < count) {
+        if (cancel && cancel->load(std::memory_order_acquire))
+            return {};
+        const auto want = std::min<std::uint64_t>(8192, count - seen);
+        const auto read = reader.read(buffer.data(), want, cancel);
+        if (read.status == NativeFloatReader::ReadStatus::Cancelled)
+            return {};
+        if (read.framesRead == 0 || read.status == NativeFloatReader::ReadStatus::Error)
+            break;
+        for (std::uint64_t frame = 0; frame < read.framesRead && seen + frame < count; ++frame) {
+            const auto index = seen + frame;
+            const auto slot = std::min(peaks.size() - 1,
+                                       static_cast<std::size_t>(index * peaks.size() / count));
+            float peak = 0;
+            const auto base = static_cast<std::size_t>(frame) * static_cast<std::size_t>(channels);
+            for (std::uint32_t channel = 0; channel < channels; ++channel)
+                peak = std::max(peak, std::abs(buffer[base + channel]));
+            peaks[slot] = std::max(peaks[slot], peak);
+        }
+        seen += read.framesRead;
+    }
+    return peaks;
+}
+
+void StoreDraftWaveform(DraftWorkbench& workbench, DraftWaveResult result)
+{
+    if (!workbench.stopWaveform || workbench.stopWaveform->load() || !result.keep)
+        return;
+    auto& slot = workbench.waveformDetail ? workbench.detail : workbench.peaks;
+    if (slot.size() >= DraftClipLimit && !slot.count(workbench.waveformPath))
+        slot.erase(slot.begin());
+    slot.insert_or_assign(workbench.waveformPath, std::move(result.peaks));
+}
+
+// The interface thread never waits for a worker. A replaced job is cancelled and
+// kept until it has actually returned, then discarded.
+void RetireDraftWaveform(DraftWorkbench& workbench)
+{
+    if (workbench.stopWaveform)
+        workbench.stopWaveform->store(true, std::memory_order_release);
+    if (workbench.waveformJob.valid())
+        workbench.retiredWaveforms.push_back(std::move(workbench.waveformJob));
+    workbench.stopWaveform.reset();
+    workbench.waveformDetail = false;
+    workbench.waveformBuckets = 0;
+}
+
+void ReleaseRetiredWaveforms(DraftWorkbench& workbench)
+{
+    for (auto job = workbench.retiredWaveforms.begin(); job != workbench.retiredWaveforms.end();) {
+        if (!job->valid() || job->wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            if (job->valid())
+                job->get();
+            job = workbench.retiredWaveforms.erase(job);
+        } else {
+            ++job;
+        }
+    }
+}
+
 void PollDraftWaveform(DraftWorkbench& workbench)
 {
+    ReleaseRetiredWaveforms(workbench);
     if (!workbench.waveformJob.valid() ||
         workbench.waveformJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
-    auto peaks = workbench.waveformJob.get();
-    if (!workbench.stopWaveform->load())
-        workbench.peaks.insert_or_assign(workbench.waveformPath, std::move(peaks));
+    StoreDraftWaveform(workbench, workbench.waveformJob.get());
     workbench.stopWaveform.reset();
+    workbench.waveformDetail = false;
+    workbench.waveformBuckets = 0;
+}
+
+void StartDraftOverview(DraftWorkbench& workbench, const std::string& path)
+{
+    RetireDraftWaveform(workbench);
+    workbench.waveformPath = path;
+    workbench.waveformDetail = false;
+    workbench.waveformBuckets = 1024;
+    workbench.stopWaveform = std::make_shared<std::atomic<bool>>(false);
+    workbench.waveformJob = std::async(std::launch::async, [path, cancel = workbench.stopWaveform] {
+        DraftWaveResult result;
+        if (cancel->load())
+            return result;
+        try {
+            WaveformExtractResult extracted;
+            if (!cancel->load() &&
+                WaveformExtractor::ExtractMini(path, 1024, extracted, false, cancel.get()))
+                result.peaks = std::move(extracted.peaks);
+            result.keep = !cancel->load();
+        } catch (...) {
+            result.keep = cancel && !cancel->load();
+        }
+        return result;
+    });
+}
+
+struct DraftWaveWindow {
+    DraftTime sourceIn = 0;
+    DraftTime length = 0;
+    int buckets = 0;
+    std::string key;
+};
+
+struct DraftPeakView {
+    const std::vector<float>* peaks = nullptr;
+    DraftTime sourceIn = 0;
+    DraftTime length = 0;
+    int buckets = 0;
+    bool window = false;
+};
+
+std::string DraftWindowKey(const std::string& path, DraftTime sourceIn, DraftTime length, int buckets)
+{
+    return path + "\n" + std::to_string(sourceIn) + ":" + std::to_string(length) + ":" + std::to_string(buckets);
+}
+
+bool ParseDraftWaveKey(std::string_view key, std::string_view path, DraftTime& sourceIn, DraftTime& length, int& buckets)
+{
+    const auto header = path.size() + 1;
+    if (key.size() <= header || key.substr(0, path.size()) != path || key[path.size()] != '\n')
+        return false;
+    const auto text = std::string(key.substr(header));
+    char* end = nullptr;
+    const auto startValue = std::strtoll(text.c_str(), &end, 10);
+    if (end == text.c_str() || *end != ':')
+        return false;
+    const auto lengthText = end + 1;
+    const auto lengthValue = std::strtoll(lengthText, &end, 10);
+    if (end == lengthText || *end != ':')
+        return false;
+    const auto bucketText = end + 1;
+    const auto bucketValue = std::strtol(bucketText, &end, 10);
+    if (end == bucketText || *end != '\0' || lengthValue <= 0 || bucketValue <= 0)
+        return false;
+    sourceIn = static_cast<DraftTime>(startValue);
+    length = static_cast<DraftTime>(lengthValue);
+    buckets = static_cast<int>(bucketValue);
+    return true;
+}
+
+// The visible slice, padded and snapped so a small scroll reuses the same peaks.
+DraftWaveWindow VisibleDraftWindow(const DraftClip& clip, double t0, double t1, float visiblePixels)
+{
+    t0 = std::clamp(t0, 0.0, 1.0);
+    t1 = std::clamp(t1, t0, 1.0);
+    const double span = std::max(t1 - t0, 1.0 / 1024.0);
+    const double quantum = std::max(span * 0.5, 1.0 / 64.0);
+    const double start = std::clamp(std::floor(std::max(0.0, t0 - span * 0.5) / quantum) * quantum, 0.0, 1.0);
+    double end = std::clamp(std::ceil(std::min(1.0, t1 + span * 0.5) / quantum) * quantum, start, 1.0);
+    if (end <= start)
+        end = std::min(1.0, start + span);
+    DraftWaveWindow window;
+    const auto clipEnd = clip.sourceIn + std::max<DraftTime>(clip.length, 1);
+    window.sourceIn = std::clamp(clip.sourceIn + static_cast<DraftTime>(std::llround(double(clip.length) * start)),
+                                 clip.sourceIn, clipEnd);
+    const auto windowEnd = std::clamp(clip.sourceIn + static_cast<DraftTime>(std::llround(double(clip.length) * end)),
+                                      window.sourceIn + 1, std::max(window.sourceIn + 1, clipEnd));
+    window.length = std::max<DraftTime>(1, windowEnd - window.sourceIn);
+    const double cover = double(window.length) / std::max(1.0, double(clip.length) * span);
+    window.buckets = DraftWaveformBuckets(static_cast<float>(double(visiblePixels) * cover));
+    window.key = DraftWindowKey(clip.path, window.sourceIn, window.length, window.buckets);
+    return window;
+}
+
+DraftPeakView FindDraftPeakView(const DraftWorkbench& workbench, const DraftClip& clip,
+                                DraftTime viewIn, DraftTime viewOut)
+{
+    DraftPeakView best;
+    auto bestLength = std::numeric_limits<DraftTime>::max();
+    for (const auto& [key, peaks] : workbench.detail) {
+        DraftTime sourceIn = 0;
+        DraftTime length = 0;
+        int buckets = 0;
+        if (peaks.empty() || !ParseDraftWaveKey(key, clip.path, sourceIn, length, buckets))
+            continue;
+        if (sourceIn > viewIn || sourceIn + length < viewOut)
+            continue;
+        const bool tighter = length < bestLength || (length == bestLength && buckets > best.buckets);
+        if (!tighter)
+            continue;
+        best.peaks = &peaks;
+        best.sourceIn = sourceIn;
+        best.length = length;
+        best.buckets = buckets;
+        best.window = true;
+        bestLength = length;
+    }
+    return best;
+}
+
+void StartDraftDetail(DraftWorkbench& workbench, const std::string& path, const DraftWaveWindow& window)
+{
+    RetireDraftWaveform(workbench);
+    workbench.waveformPath = window.key;
+    workbench.waveformDetail = true;
+    workbench.waveformBuckets = window.buckets;
+    workbench.stopWaveform = std::make_shared<std::atomic<bool>>(false);
+    workbench.waveformJob = std::async(std::launch::async,
+        [path, sourceIn = window.sourceIn, length = window.length, buckets = window.buckets,
+         cancel = workbench.stopWaveform] {
+            DraftWaveResult result;
+            if (cancel->load())
+                return result;
+            try {
+                result.peaks = PeaksForClipWindow(path, sourceIn, length, buckets, cancel.get());
+                result.keep = !cancel->load();
+            } catch (...) {
+                result.keep = cancel && !cancel->load();
+            }
+            return result;
+        });
+}
+
+void RequestDraftWaveform(DraftWorkbench& workbench, const DraftClip& clip, float visiblePixels, double t0, double t1)
+{
+    if (workbench.gesture || clip.path.empty() || workbench.missing.count(clip.path) || !(visiblePixels > 2) ||
+        clip.length <= 0)
+        return;
+    if (!workbench.peaks.count(clip.path)) {
+        if (!workbench.waveformJob.valid())
+            StartDraftOverview(workbench, clip.path);
+        return;
+    }
+    const double visible = std::clamp(t1, 0.0, 1.0) - std::clamp(t0, 0.0, 1.0);
+    const auto visibleLength = std::max<DraftTime>(
+        1, static_cast<DraftTime>(std::llround(double(clip.length) * std::clamp(visible, 0.0, 1.0))));
+    const auto sourceLength = clip.sourceLength > 0 ? clip.sourceLength : clip.length;
+    if (!DraftWaveformNeedsDetail(sourceLength, visibleLength, visiblePixels))
+        return;
+    const auto window = VisibleDraftWindow(clip, t0, t1, visiblePixels);
+    const auto viewIn = clip.sourceIn +
+        static_cast<DraftTime>(std::llround(double(clip.length) * std::clamp(t0, 0.0, 1.0)));
+    const auto viewOut = clip.sourceIn +
+        static_cast<DraftTime>(std::llround(double(clip.length) * std::clamp(t1, 0.0, 1.0)));
+    const auto ready = FindDraftPeakView(workbench, clip, viewIn, std::max(viewIn + 1, viewOut));
+    if (ready.window && ready.buckets >= window.buckets)
+        return;
+    if (workbench.waveformJob.valid()) {
+        if (workbench.waveformPath == window.key)
+            return;
+        const bool sameFile = workbench.waveformDetail && workbench.waveformPath.rfind(clip.path + "\n", 0) == 0;
+        if (!sameFile)
+            return;
+        RetireDraftWaveform(workbench);
+    }
+    StartDraftDetail(workbench, clip.path, window);
+}
+
+float DraftPeakAt(const std::vector<float>& values, double begin, double end)
+{
+    if (values.empty())
+        return 0;
+    const double last = static_cast<double>(values.size());
+    const auto first = static_cast<std::size_t>(std::clamp(begin, 0.0, last - 1));
+    auto stop = static_cast<std::size_t>(std::clamp(std::ceil(end), begin + 1.0, last));
+    if (stop <= first)
+        stop = std::min(values.size(), first + 1);
+    float peak = 0;
+    for (std::size_t index = first; index < stop; ++index)
+        peak = std::max(peak, std::abs(values[index]));
+    return peak;
 }
 
 ImVec4 TrackTint(const DraftTrack& track, const DraftStyle& style)
@@ -1078,6 +1510,50 @@ ClipBox GetClipBox(const DraftClip& clip, float timeLeft, double scale, float to
     const auto [titleTop, titleBottom] = DraftLaneTitleBounds(top, row);
     return {ImVec2(x0, titleTop), ImVec2(x1, top + row - (titleTop - top)), titleBottom, titleBottom - titleTop,
             std::min(7.0f, (x1 - x0) * .24f)};
+}
+
+std::optional<DraftGesture> FadeGestureAt(const DraftClip& clip, const ClipBox& box, ImVec2 mouse, double scale)
+{
+    if (std::abs(mouse.y - box.headerBottom) > 6)
+        return std::nullopt;
+    const float fromLeft = mouse.x - box.min.x;
+    const float fromRight = box.max.x - mouse.x;
+    const bool fadeIn = std::abs(fromLeft - clip.fadeIn * scale) <= 7;
+    const bool fadeOut = std::abs(fromRight - clip.fadeOut * scale) <= 7;
+    if (!fadeIn && !fadeOut)
+        return std::nullopt;
+    return fadeIn && (!fadeOut || fromLeft < fromRight) ? DraftGesture::FadeIn : DraftGesture::FadeOut;
+}
+
+std::optional<DraftGesture> ClipGestureAt(const DraftClip& clip, const ClipBox& box, ImVec2 mouse, double scale)
+{
+    if (box.ShowTools()) {
+        if (box.menu().Contains(mouse))
+            return std::nullopt;
+        if (box.gain().Contains(mouse))
+            return DraftGesture::Gain;
+    }
+    if (const auto fade = FadeGestureAt(clip, box, mouse, scale))
+        return fade;
+    if (mouse.x - box.min.x < box.trim)
+        return DraftGesture::Left;
+    if (box.max.x - mouse.x < box.trim)
+        return DraftGesture::Right;
+    if (mouse.y <= box.headerBottom)
+        return DraftGesture::Move;
+    return std::nullopt;
+}
+
+bool IsTrimGesture(DraftGesture action)
+{
+    return action == DraftGesture::Left || action == DraftGesture::Right;
+}
+
+void DrawTrimEdge(ImDrawList* draw, const ClipBox& box, DraftGesture action, ImU32 color)
+{
+    const float inset = std::min(1.5f, (box.max.x - box.min.x) * .25f);
+    const float edge = action == DraftGesture::Left ? box.min.x + inset : box.max.x - inset;
+    draw->AddLine(ImVec2(edge, box.min.y + 3), ImVec2(edge, box.max.y - 3), color, 2);
 }
 
 // The fade curve runs from the silent clip edge at the bottom to full level
@@ -1127,42 +1603,63 @@ void DrawDraftClip(DraftWorkbench& workbench, const DraftStyle& style,
     if (box.max.x - box.min.x < 7)
         return;
     draw->PushClipRect(box.min, box.max, true);
-    const auto peaks = workbench.peaks.find(clip.path);
-    if (peaks == workbench.peaks.end() && !workbench.waveformJob.valid() && !workbench.missing.count(clip.path)) {
-        if (workbench.peaks.size() >= DraftClipLimit)
-            workbench.peaks.erase(workbench.peaks.begin());
-        workbench.waveformPath = clip.path;
-        workbench.stopWaveform = std::make_shared<std::atomic<bool>>(false);
-        workbench.waveformJob = std::async(std::launch::async,
-            [path = clip.path, cancel = workbench.stopWaveform] {
-                try {
-                    WaveformExtractResult result;
-                    if (WaveformExtractor::ExtractMini(path, 768, result, false, cancel.get()))
-                        return std::move(result.peaks);
-                } catch (...) {}
-                return std::vector<float>{};
-            });
-    }
     const auto middle = (box.headerBottom + box.max.y) * .5f;
     const auto clipWidth = box.max.x - box.min.x;
+    const float visibleLeft = std::max(box.min.x, draw->GetClipRectMin().x);
+    const float visibleRight = std::min(box.max.x, draw->GetClipRectMax().x);
+    const double visibleT0 = std::clamp(double(visibleLeft - box.min.x) / clipWidth, 0.0, 1.0);
+    const double visibleT1 = std::clamp(double(visibleRight - box.min.x) / clipWidth, visibleT0, 1.0);
+    if (visibleRight - visibleLeft >= 1)
+        RequestDraftWaveform(workbench, clip, visibleRight - visibleLeft, visibleT0, visibleT1);
     draw->AddLine(ImVec2(box.min.x, middle), ImVec2(box.max.x, middle), style.grid);
-    if (peaks != workbench.peaks.end() && !peaks->second.empty()) {
-        // The waveform shows the level the audition and the export play:
-        // clip gain times the fade curves.
-        const auto& values = peaks->second;
-        const auto columns = static_cast<int>(std::clamp(clipWidth, 1.0f, 1400.0f));
+    const auto viewIn = clip.sourceIn +
+        static_cast<DraftTime>(std::llround(double(clip.length) * visibleT0));
+    const auto viewOut = clip.sourceIn +
+        static_cast<DraftTime>(std::llround(double(clip.length) * visibleT1));
+    auto view = FindDraftPeakView(workbench, clip, viewIn, std::max(viewIn + 1, viewOut));
+    if (!view.peaks) {
+        const auto overview = workbench.peaks.find(clip.path);
+        if (overview != workbench.peaks.end() && !overview->second.empty())
+            view.peaks = &overview->second;
+    }
+    if (view.peaks && clip.length > 0 && visibleRight > visibleLeft && (view.window || clip.sourceLength > 0)) {
+        // One solid column per visible pixel, submitted as a single mesh.
+        // Anti-aliased lines were one draw each and dropped the frame rate as
+        // soon as the timeline opened.
+        const int columns = std::clamp(static_cast<int>(std::ceil(visibleRight - visibleLeft)), 1, 4096);
+        const float span = std::max(1.0f, visibleRight - visibleLeft);
         const auto halfHeight = (box.max.y - box.headerBottom) * .46f;
         auto wave = ImGui::ColorConvertU32ToFloat4(style.wave);
         wave.w = alpha;
         const auto waveColor = ImGui::GetColorU32(wave);
-        for (int column = 0; column < columns; ++column) {
-            const auto relative = clip.length * column / columns;
-            const auto index = std::min(values.size() - 1, static_cast<std::size_t>(
-                double(clip.sourceIn + relative) / clip.sourceLength * values.size()));
-            const auto level = std::min(1.0, std::abs(values[index]) * DraftGainAt(clip, relative));
-            const auto half = std::max(.5f, static_cast<float>(level) * halfHeight);
-            const auto x = box.min.x + clipWidth * column / columns + .5f;
-            draw->AddLine(ImVec2(x, middle - half), ImVec2(x, middle + half), waveColor);
+        constexpr int kBatch = 1024;
+        for (int batch = 0; batch < columns; batch += kBatch) {
+            const int count = std::min(kBatch, columns - batch);
+            draw->PrimReserve(count * 6, count * 4);
+            for (int column = batch; column < batch + count; ++column) {
+                const float x0 = visibleLeft + span * static_cast<float>(column) / static_cast<float>(columns);
+                const float x1 = visibleLeft + span * static_cast<float>(column + 1) / static_cast<float>(columns);
+                const double t0 = std::clamp(double(x0 - box.min.x) / clipWidth, 0.0, 1.0);
+                const double t1 = std::clamp(double(x1 - box.min.x) / clipWidth, 0.0, 1.0);
+                const double source0 = double(clip.sourceIn) + double(clip.length) * t0;
+                const double source1 = double(clip.sourceIn) + double(clip.length) * t1;
+                double begin, end;
+                if (view.window && view.length > 0) {
+                    const double scale = static_cast<double>(view.peaks->size()) / static_cast<double>(view.length);
+                    begin = (source0 - static_cast<double>(view.sourceIn)) * scale;
+                    end = (source1 - static_cast<double>(view.sourceIn)) * scale;
+                } else {
+                    const double scale = static_cast<double>(view.peaks->size()) /
+                                         static_cast<double>(std::max<DraftTime>(clip.sourceLength, 1));
+                    begin = source0 * scale;
+                    end = source1 * scale;
+                }
+                const auto relative = static_cast<DraftTime>(static_cast<double>(clip.length) * (t0 + t1) * 0.5);
+                const auto level = std::min(1.0f, DraftPeakAt(*view.peaks, begin, end) *
+                                                       static_cast<float>(DraftGainAt(clip, relative)));
+                const auto half = std::max(.5f, level * halfHeight);
+                draw->PrimRect(ImVec2(x0, middle - half), ImVec2(std::max(x0 + 1.0f, x1), middle + half), waveColor);
+            }
         }
     }
     const auto fadeInX = box.min.x + clipWidth * float(double(clip.fadeIn) / clip.length);
@@ -1204,12 +1701,33 @@ void DrawDraftClipMenu(AppState& state, DraftWorkbench& workbench);
 void DrawDraftFadeMenu(DraftWorkbench& workbench);
 void DrawDraftTrackDelete(DraftWorkbench& workbench);
 
+void SelectDraftTrack(DraftWorkbench& workbench, std::size_t track)
+{
+    workbench.track = track;
+    workbench.selected = 0;
+    workbench.trackSelected = true;
+}
+
+void RequestDraftTrackDelete(DraftWorkbench& workbench, std::size_t track)
+{
+    const auto& content = workbench.editor.Content();
+    if (track >= content.tracks.size())
+        return;
+    if (DraftBranchEnd(content, track) == track + 1 && content.tracks[track].clips.empty()) {
+        if (workbench.editor.RemoveTrack(track))
+            workbench.trackSelected = false;
+        return;
+    }
+    workbench.menuTrack = track;
+    workbench.requestTrackDelete = true;
+}
+
 void OpenTrackMenu(DraftWorkbench& workbench, std::size_t track)
 {
     workbench.menuTrack = workbench.track = track;
     workbench.trackName = workbench.editor.Content().tracks[track].name;
     if (workbench.editor.TrackOf(workbench.selected) != track)
-        workbench.selected = 0;
+        SelectDraftTrack(workbench, track);
     ImGui::OpenPopup("##draft-track-actions");
 }
 
@@ -1269,56 +1787,43 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     if (audition && audio.isPlaying())
         workbench.playhead = static_cast<DraftTime>(audio.getPlaybackPosition() * end);
     const bool inLane = mouse.y >= frozenY + ruler && visibleRow < rows.size();
-    ClipId hoveredClip = 0;
-    if (onSurface && inLane)
-        for (const auto& clip : tracks[lane].clips)
-            if (ImRect(GetClipBox(clip, timeLeft, scale, rowTop(visibleRow), row).min,
-                       GetClipBox(clip, timeLeft, scale, rowTop(visibleRow), row).max).Contains(mouse))
-                hoveredClip = clip.id;
+    const DraftClip* hoveredClip = nullptr;
+    ClipBox hoverBox{};
+    std::optional<DraftGesture> hoverGesture;
+    if (onSurface && inLane) {
+        const auto& clips = tracks[lane].clips;
+        for (auto item = clips.rbegin(); item != clips.rend(); ++item) {
+            const auto& clip = *item;
+            const auto box = GetClipBox(clip, timeLeft, scale, rowTop(visibleRow), row);
+            if (!ImRect(box.min, box.max).Contains(mouse))
+                continue;
+            hoveredClip = &clip;
+            hoverBox = box;
+            hoverGesture = ClipGestureAt(clip, box, mouse, scale);
+            break;
+        }
+    }
+    const ClipId hoveredId = hoveredClip ? hoveredClip->id : 0;
     if (onSurface && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
         const bool rightClick = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
-        bool hit = false;
-        if (inLane) {
+        if (hoveredClip) {
             workbench.track = lane;
-            for (const auto& clip : tracks[lane].clips) {
-                const auto box = GetClipBox(clip, timeLeft, scale, rowTop(visibleRow), row);
-                if (!ImRect(box.min, box.max).Contains(mouse))
-                    continue;
-                hit = true;
-                workbench.selected = clip.id;
-                const float fromLeft = mouse.x - box.min.x;
-                const float fromRight = box.max.x - mouse.x;
-                const bool nearFade = std::abs(mouse.y - box.headerBottom) <= 6;
-                const bool fadeIn = nearFade && std::abs(fromLeft - clip.fadeIn * scale) <= 7;
-                const bool fadeOut = nearFade && std::abs(fromRight - clip.fadeOut * scale) <= 7;
-                if (rightClick && (fadeIn || fadeOut)) {
-                    workbench.menuClip = clip.id;
-                    workbench.menuFadeOut = !(fadeIn && (!fadeOut || fromLeft < fromRight));
-                    ImGui::OpenPopup("##draft-fade-shape");
-                    break;
-                }
-                if (rightClick || (box.ShowTools() && box.menu().Contains(mouse))) {
-                    workbench.menuClip = clip.id;
-                    ImGui::OpenPopup("##draft-clip-actions");
-                    break;
-                }
-                auto action = DraftGesture::Move;
-                if (box.ShowTools() && box.gain().Contains(mouse))
-                    action = DraftGesture::Gain;
-                else if (fadeIn || fadeOut)
-                    action = fadeIn && (!fadeOut || fromLeft < fromRight) ? DraftGesture::FadeIn : DraftGesture::FadeOut;
-                else if (fromLeft < box.trim)
-                    action = DraftGesture::Left;
-                else if (fromRight < box.trim)
-                    action = DraftGesture::Right;
-                if (action != DraftGesture::Move || mouse.y <= box.headerBottom)
-                    workbench.gesture = DraftDrag{clip, clip, lane, lane, action, mouse.x, mouse.y, true};
-                break;
+            workbench.selected = hoveredId;
+            workbench.trackSelected = false;
+            const auto fade = rightClick ? FadeGestureAt(*hoveredClip, hoverBox, mouse, scale) : std::nullopt;
+            if (fade) {
+                workbench.menuClip = hoveredId;
+                workbench.menuFadeOut = *fade == DraftGesture::FadeOut;
+                ImGui::OpenPopup("##draft-fade-shape");
+            } else if (rightClick || (hoverBox.ShowTools() && hoverBox.menu().Contains(mouse))) {
+                workbench.menuClip = hoveredId;
+                ImGui::OpenPopup("##draft-clip-actions");
+            } else if (hoverGesture) {
+                workbench.gesture = DraftDrag{*hoveredClip, *hoveredClip, lane, lane, *hoverGesture, mouse.x, mouse.y, true};
             }
-        }
-        if (!hit && !rightClick) {
+        } else if (!rightClick) {
             if (inLane)
-                workbench.selected = 0;
+                SelectDraftTrack(workbench, lane);
             workbench.playhead = std::min(rawTime, end);
             if (audition && end > 0)
                 audio.seekToPosition(static_cast<float>(double(workbench.playhead) / end));
@@ -1326,10 +1831,8 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     }
     if (hoveredClip && !workbench.gesture && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         // Double-clicking the gain knob returns the clip to unity gain.
-        const auto* clip = workbench.editor.Find(hoveredClip);
-        const auto box = GetClipBox(*clip, timeLeft, scale, rowTop(visibleRow), row);
-        if (clip->gainDb != 0 && box.ShowTools() && box.gain().Contains(mouse)) {
-            auto edit = *clip;
+        if (hoveredClip->gainDb != 0 && hoverBox.ShowTools() && hoverBox.gain().Contains(mouse)) {
+            auto edit = *hoveredClip;
             edit.gainDb = 0;
             workbench.editor.Replace(edit.id, edit);
         }
@@ -1370,25 +1873,57 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
         }
     }
 
+    const bool trimHover = !workbench.gesture && !ImGui::IsAnyMouseDown() && !ImGui::GetDragDropPayload() &&
+                           hoverGesture && IsTrimGesture(*hoverGesture);
+    if (trimHover) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        aura::ui::Tooltip(*hoverGesture == DraftGesture::Left ? L(ClipDraft_DragTrimStart) : L(ClipDraft_DragTrimEnd));
+    } else if (workbench.gesture && IsTrimGesture(workbench.gesture->action)) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    }
+
     std::vector<AudioRecord> dropped;
     std::optional<std::size_t> dropTrack;
-    int dropCount = 0;
-    if (ImGui::BeginDragDropTarget()) {
-        if (const auto* data = ImGui::AcceptDragDropPayload("AUDIO_FILES", ImGuiDragDropFlags_AcceptBeforeDelivery)) {
-            if (data->DataSize > 0 && data->DataSize % sizeof(std::int64_t) == 0) {
-                const auto* ids = static_cast<const std::int64_t*>(data->Data);
-                const auto count = data->DataSize / sizeof(std::int64_t);
-                if (mouse.x >= clipLeft && count < DraftTrackLimit) {
-                    dropCount = static_cast<int>(count);
-                    if (data->IsDelivery()) {
-                        const std::set<std::int64_t> wanted(ids, ids + count);
-                        for (const auto& record : state.searchResults)
-                            if (wanted.count(record.id))
-                                dropped.push_back(record);
-                        if (count == 1 && inLane)
-                            dropTrack = lane;
+    DraftTime dropTime = 0;
+    bool dropPreview = false;
+    if (mouse.x >= clipLeft && mouse.y >= frozenY + ruler && ImGui::BeginDragDropTarget()) {
+        const auto* pending = ImGui::GetDragDropPayload();
+        if (pending && (pending->IsDataType("AUDIO_FILES") || pending->IsDataType(kBrowserAudioPathPayload))) {
+            const auto* data = ImGui::AcceptDragDropPayload(pending->DataType,
+                ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+            std::size_t count = 0;
+            if (data && data->DataSize > 0 && data->IsDataType(kBrowserAudioPathPayload)) {
+                auto paths = std::string_view(static_cast<const char*>(data->Data), data->DataSize);
+                if (paths.back() == '\0') {
+                    count = static_cast<std::size_t>(std::count(paths.begin(), paths.end(), '\0'));
+                    if (count < DraftTrackLimit && data->IsDelivery()) {
+                        while (!paths.empty()) {
+                            const auto endOfPath = paths.find('\0');
+                            auto& record = dropped.emplace_back();
+                            record.filePath.assign(paths.substr(0, endOfPath));
+                            record.fileName = Utf8ToPath(record.filePath).filename().u8string();
+                            paths.remove_prefix(endOfPath + 1);
+                        }
                     }
                 }
+            } else if (data && data->DataSize > 0 && data->DataSize % sizeof(std::int64_t) == 0) {
+                const auto* ids = static_cast<const std::int64_t*>(data->Data);
+                count = data->DataSize / sizeof(std::int64_t);
+                if (count < DraftTrackLimit && data->IsDelivery()) {
+                    for (std::size_t index = 0; index < count; ++index) {
+                        auto record = state.database.getFileById(ids[index]);
+                        if (record.id > 0)
+                            dropped.push_back(std::move(record));
+                    }
+                }
+            }
+            if (count && count < DraftTrackLimit) {
+                dropPreview = true;
+                dropTime = SnapDraftTime(workbench, rawTime, snapDistance);
+                if (count == 1 && inLane)
+                    dropTrack = lane;
+                if (dropped.size() != count)
+                    dropped.clear();
             }
         }
         ImGui::EndDragDropTarget();
@@ -1399,7 +1934,8 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     for (std::size_t visible = 0; visible <= rows.size(); ++visible) {
         const auto top = rowTop(visible);
         const bool real = visible < rows.size();
-        const auto fill = !real ? style.lane : rows[visible] == workbench.track ? style.selected :
+        const auto fill = dropPreview && visible == visibleRow ? style.selected :
+                          !real ? style.lane : rows[visible] == workbench.track ? style.selected :
                           DraftIsFolder(content, rows[visible]) ? style.folderLane : style.lane;
         draw->AddRectFilled(ImVec2(clipLeft, top), ImVec2(viewRight, std::min(start.y + height, top + row)), fill);
         draw->AddLine(ImVec2(clipLeft, top), ImVec2(viewRight, top), style.edge);
@@ -1409,8 +1945,17 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
         tick *= 2;
     while (tick > 62500 && tick * scale > 250)
         tick /= 2;
-    for (DraftTime time = 0; time <= span; time += tick / 5) {
+    const auto gridStep = std::max<DraftTime>(1, tick / 5);
+    DraftTime gridTime = 0;
+    if (scale > 0) {
+        const double first = double(clipLeft - timeLeft) / scale;
+        if (first > 0)
+            gridTime = static_cast<DraftTime>(first / double(gridStep)) * gridStep;
+    }
+    for (DraftTime time = gridTime; time <= span; time += gridStep) {
         const auto x = std::floor(toX(time)) + .5f;
+        if (x > viewRight)
+            break;
         if (x >= clipLeft)
             draw->AddLine(ImVec2(x, frozenY + ruler), ImVec2(x, start.y + height), style.grid);
     }
@@ -1420,20 +1965,25 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
             if (!workbench.gesture || workbench.gesture->original.id != clip.id)
                 DrawDraftClip(workbench, style, draw, clip, &tracks[index],
                               GetClipBox(clip, timeLeft, scale, rowTop(visible), row), true, audible[index],
-                              clip.id == hoveredClip);
+                              clip.id == hoveredId);
     }
+    if (trimHover)
+        DrawTrimEdge(draw, hoverBox, *hoverGesture, ImGui::GetColorU32(style.selection));
     if (workbench.gesture) {
         const auto& edit = *workbench.gesture;
         const auto visible = edit.destination < tracks.size() && rowOf[edit.destination] >= 0 ?
             static_cast<std::size_t>(rowOf[edit.destination]) : rows.size();
+        const auto box = GetClipBox(edit.preview, timeLeft, scale, rowTop(visible), row);
         DrawDraftClip(workbench, style, draw, edit.preview,
-                      edit.destination < tracks.size() ? &tracks[edit.destination] : nullptr,
-                      GetClipBox(edit.preview, timeLeft, scale, rowTop(visible), row), edit.valid,
+                      edit.destination < tracks.size() ? &tracks[edit.destination] : nullptr, box, edit.valid,
                       edit.destination >= tracks.size() || audible[edit.destination], true);
+        if (IsTrimGesture(edit.action))
+            DrawTrimEdge(draw, box, edit.action, ImGui::GetColorU32(edit.valid ? style.selection : style.warning));
     }
-    if (dropCount) {
-        const float position = toX(SnapDraftTime(workbench, rawTime, snapDistance));
-        draw->AddLine(ImVec2(position, frozenY + ruler), ImVec2(position, start.y + height), style.playhead, 2);
+    if (dropPreview) {
+        const float position = toX(dropTime);
+        const float top = rowTop(visibleRow);
+        draw->AddLine(ImVec2(position, top), ImVec2(position, top + row), style.playhead, 2);
     }
     draw->PopClipRect();
 
@@ -1518,12 +2068,6 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
             DrawDraftLabel(draw, GetUIFontMono(), lead, titleCenter, style.muted, number);
         }
         const float nameX = lead + 22;
-        ImGui::SetCursorScreenPos(ImVec2(nameX, y));
-        ImGui::InvisibleButton("##track-title", ImVec2(std::max(1.0f, clipLeft - nameX - more - 10), m.control + 8));
-        if (ImGui::IsItemClicked()) {
-            workbench.track = index;
-            workbench.selected = 0;
-        }
         const ImVec4 nameClip(nameX, y, clipLeft - more - 12, y + row);
         DrawDraftLabel(draw, GetUIFontEmphasis(), nameX, titleCenter, style.text, track.name.c_str(), &nameClip);
         const bool menu = DraftTitleIcon("track-more", kMoreIcon, L(ClipDraft_TrackMenu),
@@ -1537,6 +2081,10 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
         ImGui::SameLine(0, 6);
         if (DraftTrackToggle("S", track.solo, style.accent, toggleSize, L(ClipTracks_SoloButton)))
             auditionToggle = std::make_pair(index, true);
+        ImGui::SetCursorScreenPos(railRow.Min);
+        ImGui::InvisibleButton("##track-row", railRow.GetSize());
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+            SelectDraftTrack(workbench, index);
         ImGui::PopID();
         if (menu || context)
             OpenTrackMenu(workbench, index);
@@ -1547,8 +2095,11 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     const bool add = DrawDraftColumnTitle(style, m, trackHeader, L(ClipTracks_ColumnTrack), "new-track",
                                           ICON_LC_PLUS, L(ClipDraft_NewTrack), tracks.size() < DraftTrackLimit);
     // End exactly at the canvas bottom: the item spacing below it would
-    // otherwise add a scroll range the timeline does not have.
+    // otherwise add a scroll range the timeline does not have. Submit a
+    // zero-size item so the content size still grows to the canvas bottom
+    // (SetCursorScreenPos alone no longer extends the parent boundaries).
     ImGui::SetCursorScreenPos(ImVec2(afterCanvas.x, start.y + height));
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
 
     if (auditionToggle) {
         if (auditionToggle->second)
@@ -1562,17 +2113,15 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
             workbench.track = *foldToggle;
         workbench.editor.SetCollapsed(*foldToggle, collapse);
     }
-    if (add && workbench.editor.AddTrack(L(ClipTracks_ColumnTrack))) {
-        workbench.track = tracks.size() - 1;
-        workbench.selected = 0;
-    }
+    if (add && workbench.editor.AddTrack(L(ClipTracks_ColumnTrack)))
+        SelectDraftTrack(workbench, tracks.size() - 1);
     DrawDraftTrackMenu(state, workbench);
     DrawDraftTrackDelete(workbench);
     DrawDraftClipMenu(state, workbench);
     DrawDraftFadeMenu(workbench);
     ImGui::EndChild();
-    if (!dropped.empty() && dropped.size() == static_cast<std::size_t>(dropCount))
-        AddRecordsToDraft(state, dropped, false, SnapDraftTime(workbench, rawTime, snapDistance), dropTrack);
+    if (!dropped.empty())
+        QueueDraftDrop(state, workbench, std::move(dropped), dropTime, dropTrack);
 }
 
 
@@ -1639,21 +2188,41 @@ void DrawDraftFileItems(AppState& state, DraftWorkbench& workbench)
                 ReportDraft(state, workbench, L(ClipDraft_OpenFailed));
         }
     }
+    if (ImGui::MenuItem(L(ClipDraft_OpenPackage))) {
+        const auto filter = std::string(L(ClipPack_FileType)) + "|*" + Extension;
+        const auto path = Platform::OpenFileDialog(g_hwnd, L(ClipDraft_OpenPackage), filter);
+        if (!path.empty())
+            OpenPackageAsDraft(state, workbench, path);
+    }
     if (ImGui::MenuItem(L(ClipDraft_Resume), nullptr, false, !workbench.editing && workbench.editor.Revision() > 0)) {
         workbench.editing = true;
         CheckMissing(workbench);
     }
     if (ImGui::MenuItem(L(ClipDraft_Save), nullptr, false, workbench.editing))
         SaveDraftFromWindow(state, workbench);
-    if (ImGui::MenuItem(L(ClipDraft_ActionExport), nullptr, false,
-                        workbench.editing && DraftEnd(workbench.editor.Content()) > 0))
-        workbench.requestExport = true;
+    {
+#ifdef __APPLE__
+        constexpr auto shortcut = "Cmd+Shift+E";
+#else
+        constexpr auto shortcut = "Ctrl+Shift+E";
+#endif
+        if (ImGui::MenuItem(L(ClipDraft_ActionExport), shortcut, false,
+                            workbench.editing && DraftEnd(workbench.editor.Content()) > 0))
+            workbench.requestExport = true;
+    }
     if (ImGui::MenuItem(L(ClipDraft_ViewPackage), nullptr, !workbench.editing, workbench.editing)) {
         if (state.audioEngine.getLoadedFilePath() == workbench.auditionId)
             state.audioEngine.stop();
         workbench.editing = false;
         workbench.gesture.reset();
+        // Stay on the read-only view even though the package is still selected.
+        workbench.viewerPackage = SelectedPackage(state).path;
     }
+}
+
+std::uint32_t DraftExportRate(const DraftWorkbench& workbench)
+{
+    return workbench.useSourceRate ? 0u : 48000u;
 }
 
 void StartDraftExport(AppState& state, DraftWorkbench& workbench)
@@ -1674,12 +2243,13 @@ void StartDraftExport(AppState& state, DraftWorkbench& workbench)
     auto content = workbench.editor.Content();
     content.title = workbench.exportName;
     workbench.exportingRevision = workbench.editor.Revision();
+    workbench.exportingRate = DraftExportRate(workbench);
     workbench.exportingPath = path;
     workbench.cancel = std::make_shared<std::atomic<bool>>(false);
     workbench.status = L(ClipDraft_Exporting);
     workbench.exportJob = std::async(std::launch::async,
         [destination = Utf8ToPath(path), content = std::move(content), cancel = workbench.cancel,
-         rate = workbench.useSourceRate ? 0u : 48000u] {
+         rate = workbench.exportingRate] {
             try {
                 return PackDraft(destination, content, [cancel] { return cancel->load(); }, rate);
             } catch (...) {
@@ -1697,6 +2267,7 @@ void PollDraftExport(AppState& state, DraftWorkbench& workbench)
     switch (result.result) {
     case PackResult::Ok:
         workbench.outputRevision = workbench.exportingRevision;
+        workbench.outputRate = workbench.exportingRate;
         workbench.writtenPath = workbench.exportingPath;
         workbench.status.clear();
         break;
@@ -1713,7 +2284,7 @@ void PollDraftExport(AppState& state, DraftWorkbench& workbench)
         ReportDraft(state, workbench, L(ClipDraft_TooLong), result.detail);
         break;
     default:
-        ReportDraft(state, workbench, L(ClipPack_Failed), result.detail);
+        ReportDraft(state, workbench, L(ClipPack_Failed));
         break;
     }
 }
@@ -1731,16 +2302,48 @@ const char* ExportNameProblem(const std::string& name)
     return nullptr;
 }
 
-void ExportRow(const char* label, const char* value, float labelWidth, ImU32 muted)
+#ifdef _WIN32
+void UpdateReaperMedia(DraftWorkbench& workbench, bool enabled)
 {
-    ImGui::PushStyleColor(ImGuiCol_Text, muted);
-    ImGui::TextUnformatted(label);
-    ImGui::PopStyleColor();
-    ImGui::SameLine(labelWidth);
-    ImGui::TextWrapped("%s", value);
+    const auto key = std::make_pair(workbench.editor.Revision(), DraftExportRate(workbench));
+    if (!enabled || workbench.reaperMediaKey != key) {
+        if (workbench.cancelReaperMedia)
+            workbench.cancelReaperMedia->store(true);
+        workbench.reaperMedia.reset();
+        workbench.reaperMediaKey.reset();
+    }
+    if (workbench.reaperMediaJob.valid()) {
+        if (workbench.reaperMediaJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        auto result = workbench.reaperMediaJob.get();
+        workbench.cancelReaperMedia.reset();
+        if (workbench.reaperMediaKey == key)
+            workbench.reaperMedia = std::move(result);
+    }
+    if (!enabled || workbench.reaperMedia)
+        return;
+    workbench.reaperMediaKey = key;
+    workbench.cancelReaperMedia = std::make_shared<std::atomic<bool>>(false);
+    workbench.reaperMediaJob = std::async(std::launch::async,
+        [content = workbench.editor.Content(), rate = key.second, stop = workbench.cancelReaperMedia]() mutable {
+            try {
+                if (auto transfer = NewWaveDirectory()) {
+                    const auto result = PrepareReaperMedia(content, transfer->directory, transfer->media,
+                                                          [stop] { return stop->load(); }, rate);
+                    if (result.result == PackResult::Ok) {
+                        transfer->file = transfer->directory / "arrangement.harkenreaper";
+                        return DraftWorkbench::ReaperMedia{std::move(content), std::move(transfer), result};
+                    }
+                    return DraftWorkbench::ReaperMedia{{}, {}, result};
+                }
+            } catch (...) {
+            }
+            return DraftWorkbench::ReaperMedia{{}, {}, {PackResult::WriteFailed, {}}};
+        });
 }
+#endif
 
-void DrawDraftExport(AppState& state, DraftWorkbench& workbench, const DraftStyle& style)
+void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
 {
     ReadingTextScope reading;
     const char* title = L(ClipDraft_ExportTitle);
@@ -1752,22 +2355,15 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench, const DraftStyl
     const float width = std::clamp(25.0f * ImGui::GetTextLineHeight(), 460.0f, 840.0f);
     ImGui::SetNextWindowSize(ImVec2(std::min(width, ImGui::GetWindowViewport()->WorkSize.x - 2 * metrics::kGap8), 0),
                              ImGuiCond_Always);
-    if (!aura::ui::BeginAlertDialog(title, title))
+    if (!aura::ui::BeginAlertDialog(title, title)) {
+#ifdef _WIN32
+        UpdateReaperMedia(workbench, false);
+#endif
         return;
-    const auto& content = workbench.editor.Content();
-    int clips = 0, folders = 0, curved = 0, filled = 0;
-    for (std::size_t index = 0; index < content.tracks.size(); ++index) {
-        const auto& track = content.tracks[index];
-        clips += static_cast<int>(track.clips.size());
-        filled += track.clips.empty() ? 0 : 1;
-        folders += DraftIsFolder(content, index) ? 1 : 0;
-        for (const auto& clip : track.clips)
-            curved += (clip.fadeIn && clip.fadeInShape != FadeShape::Linear) ||
-                      (clip.fadeOut && clip.fadeOutShape != FadeShape::Linear);
     }
+    const auto& content = workbench.editor.Content();
     const float labelWidth = std::max({ImGui::CalcTextSize(L(ClipDraft_PackageName)).x,
                                        ImGui::CalcTextSize(L(ClipDraft_ExportTarget)).x,
-                                       ImGui::CalcTextSize(L(ClipDraft_Treatment)).x,
                                        ImGui::CalcTextSize(L(ClipDraft_SampleRate)).x}) + 32;
     const char* problem = ExportNameProblem(workbench.exportName);
     ImGui::AlignTextToFramePadding();
@@ -1793,37 +2389,22 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench, const DraftStyl
 #ifndef _WIN32
     workbench.reaperTarget = false;
 #endif
-    if (!workbench.reaperTarget) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(L(ClipDraft_SampleRate));
-        ImGui::SameLine(labelWidth);
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##draft-sample-rate", workbench.useSourceRate ? L(ClipDraft_SourceRate) : L(ClipDraft_Rate48k))) {
-            if (ImGui::Selectable(L(ClipDraft_Rate48k), !workbench.useSourceRate))
-                workbench.useSourceRate = false;
-            if (ImGui::Selectable(L(ClipDraft_SourceRate), workbench.useSourceRate))
-                workbench.useSourceRate = true;
-            ImGui::EndCombo();
-        }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(L(ClipDraft_SampleRate));
+    ImGui::SameLine(labelWidth);
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##draft-sample-rate", workbench.useSourceRate ? L(ClipDraft_SourceRate) : L(ClipDraft_Rate48k))) {
+        if (ImGui::Selectable(L(ClipDraft_Rate48k), !workbench.useSourceRate))
+            workbench.useSourceRate = false;
+        if (ImGui::Selectable(L(ClipDraft_SourceRate), workbench.useSourceRate))
+            workbench.useSourceRate = true;
+        ImGui::EndCombo();
     }
     ImGui::Separator();
-    char scope[96];
-    std::snprintf(scope, sizeof(scope), L(ClipDraft_ScopeFmt), workbench.reaperTarget ?
-                  static_cast<int>(content.tracks.size()) : filled, clips);
-    ExportRow(L(ClipDraft_Scope), scope, labelWidth, style.muted);
-    ExportRow(L(ClipDraft_Media), workbench.reaperTarget ? L(ClipDraft_ReaperMedia) : L(ClipDraft_NuendoMedia),
-              labelWidth, style.muted);
-    ExportRow(L(ClipDraft_Treatment), workbench.reaperTarget ? L(ClipDraft_ReaperTreatment) :
-              L(ClipDraft_NuendoTreatment), labelWidth, style.muted);
-    if (folders)
-        ExportRow(L(ClipDraft_Folders), workbench.reaperTarget ? L(ClipDraft_ReaperFolders) :
-                  L(ClipDraft_NuendoFolders), labelWidth, style.muted);
-    if (curved)
-        ExportRow(L(ClipDraft_Curves), workbench.reaperTarget ? L(ClipDraft_ReaperCurves) :
-                  L(ClipDraft_NuendoCurves), labelWidth, style.muted);
-    ExportRow("M / S", L(ClipDraft_AuditionOnly), labelWidth, style.muted);
-    ImGui::Separator();
     const bool hasAudio = DraftEnd(content) > 0 && workbench.missing.empty() && !problem;
+#ifdef _WIN32
+    UpdateReaperMedia(workbench, workbench.reaperTarget && DraftEnd(content) > 0 && workbench.missing.empty());
+#endif
     if (!workbench.missing.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_PlotHistogramHovered));
         ImGui::TextWrapped("%s: %s", L(ClipDraft_Missing),
@@ -1832,23 +2413,27 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench, const DraftStyl
     }
     if (workbench.reaperTarget) {
 #ifdef _WIN32
-        DraftButton(L(ClipDraft_DragReaper), ICON_LC_UPLOAD, false, hasAudio, L(ClipDraft_ReaperDropHint),
+        auto* media = workbench.reaperMedia ? &*workbench.reaperMedia : nullptr;
+        const bool ready = hasAudio && media && media->transfer;
+        DraftButton(L(ClipDraft_DragReaper), ICON_LC_UPLOAD, false, ready, L(ClipDraft_ReaperDropHint),
                     aura::ui::ButtonVariant::PrimaryTransfer);
-        if (hasAudio && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-            auto transfer = NewWaveDirectory();
-            if (transfer) {
-                transfer->file = transfer->directory / "arrangement.harkenreaper";
-                auto exported = content;
-                exported.title = workbench.exportName;
-                if (SaveDraft(transfer->file, exported))
-                    StartClipPackageDrag(transfer->file.u8string(), true);
-                else
-                    ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
-            }
+        if (ready && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+            const auto transfer = media->transfer;
+            media->content.title = workbench.exportName;
+            if (SaveDraft(transfer->file, media->content))
+                StartClipPackageDrag(transfer->file.u8string(), true);
+            else
+                ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
         }
-        ImGui::PushStyleColor(ImGuiCol_Text, style.muted);
-        ImGui::TextWrapped("%s", L(ClipDraft_ReaperDropHint));
-        ImGui::PopStyleColor();
+        if (hasAudio && !media)
+            ImGui::TextUnformatted(L(ClipDraft_Exporting));
+        if (hasAudio && media && !media->transfer) {
+            const auto result = media->outcome.result;
+            const char* reason = result == PackResult::DecodeFailed ? L(ClipDraft_InvalidSource) :
+                                 result == PackResult::TooLong ? L(ClipDraft_TooLong) : L(ClipPack_Failed);
+            ImGui::TextWrapped("%s%s%s", reason, media->outcome.detail.empty() ? "" : ": ",
+                               media->outcome.detail.c_str());
+        }
 #endif
     } else {
         if (workbench.exportJob.valid()) {
@@ -1861,7 +2446,8 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench, const DraftStyl
                                aura::ui::ButtonVariant::PrimaryTransfer)) {
             StartDraftExport(state, workbench);
         }
-        if (workbench.outputRevision == workbench.editor.Revision() && !workbench.writtenPath.empty() &&
+        if (workbench.outputRevision == workbench.editor.Revision() &&
+            workbench.outputRate == DraftExportRate(workbench) && !workbench.writtenPath.empty() &&
             !workbench.exportJob.valid()) {
             std::error_code error;
             const bool exists = std::filesystem::is_regular_file(Utf8ToPath(workbench.writtenPath), error);
@@ -1888,6 +2474,8 @@ void DraftFollowEdit(AppState& state, DraftWorkbench& workbench, std::uint64_t p
     } else {
         workbench.selected = 0;
         workbench.track = count ? std::min(workbench.track, count - 1) : 0;
+        if (!count)
+            workbench.trackSelected = false;
     }
     if (state.audioEngine.getLoadedFilePath() == workbench.auditionId ||
         (state.audioEngine.isLoadFilePending() && workbench.auditionRevision == previous))
@@ -2026,7 +2614,7 @@ void DrawDraftInspector(AppState& state, DraftWorkbench& workbench, const DraftS
                 if (!workbench.editor.Relink(current.path, {path, file.stem().u8string(), ProbeDraftSource(file)}))
                     ReportDraft(state, workbench, L(ClipDraft_InvalidSource), path);
                 else
-                    workbench.peaks.erase(current.path);
+                    ForgetDraftWaveform(workbench, current.path);
             }
         }
         ImGui::PopID();
@@ -2037,7 +2625,7 @@ void DrawDraftInspector(AppState& state, DraftWorkbench& workbench, const DraftS
 }
 
 enum class DraftAction { Rewind, Play, Stop, Undo, Redo, Split, TrimLeft, TrimRight, FadeIn, FadeOut,
-                         Cut, Copy, Paste, Delete, Left, Right, ZoomOut, ZoomIn };
+                         Cut, Copy, Paste, Delete, Left, Right, ZoomOut, ZoomIn, Export };
 
 struct DraftBinding {
     DraftAction action;
@@ -2074,7 +2662,9 @@ constexpr DraftBinding kDraftBindings[] = {
     {DraftAction::Left, LStr::ClipDraft_NudgeLeft, ImGuiKey_LeftArrow, ImGuiKey_Comma, u8"←", ","},
     {DraftAction::Right, LStr::ClipDraft_NudgeRight, ImGuiKey_RightArrow, ImGuiKey_Period, u8"→", "."},
     {DraftAction::ZoomOut, LStr::ClipDraft_ZoomOut, 0, ImGuiKey_R, nullptr, "R"},
-    {DraftAction::ZoomIn, LStr::ClipDraft_ZoomIn, 0, ImGuiKey_T, nullptr, "T"}
+    {DraftAction::ZoomIn, LStr::ClipDraft_ZoomIn, 0, ImGuiKey_T, nullptr, "T"},
+    {DraftAction::Export, LStr::ClipDraft_ActionExport, kDraftPrimary | ImGuiMod_Shift | ImGuiKey_E, 0,
+        DRAFT_MOD "Shift+E", nullptr}
 };
 #undef DRAFT_MOD
 
@@ -2085,12 +2675,13 @@ const DraftBinding& DraftBindingFor(DraftAction action)
 
 std::string BindingText(const DraftBinding& binding)
 {
+    // Two ways to run one action: the usual chord, and the timeline's
+    // single-key editing mode. Name the second one instead of printing a
+    // cryptic "A–Z" range next to the chord.
     std::string text = binding.display ? binding.display : "";
     if (binding.singleDisplay) {
-        if (!text.empty())
-            text += " / ";
-        text += u8"A–Z ";
-        text += binding.singleDisplay;
+        const std::string single = std::string(L(ClipDraft_SingleKey)) + " " + binding.singleDisplay;
+        text = text.empty() ? single : text + u8" · " + single;
     }
     return text;
 }
@@ -2110,6 +2701,7 @@ bool CanRunDraftAction(const DraftWorkbench& workbench, DraftAction action)
     case DraftAction::Paste: return workbench.clipboard && workbench.track < workbench.editor.Content().tracks.size();
     case DraftAction::ZoomOut: return workbench.zoom > 1;
     case DraftAction::ZoomIn: return workbench.zoom < 12;
+    case DraftAction::Export: return DraftEnd(workbench.editor.Content()) > 0;
     case DraftAction::Rewind:
     case DraftAction::Play:
     case DraftAction::Stop: return DraftEnd(workbench.editor.Content()) > 0;
@@ -2150,6 +2742,7 @@ void RunDraftAction(AppState& state, DraftWorkbench& workbench, DraftAction acti
     case DraftAction::Delete: editor.Remove(selected); return;
     case DraftAction::ZoomOut: workbench.zoom = std::max(1.0f, workbench.zoom / 1.25f); return;
     case DraftAction::ZoomIn: workbench.zoom = std::min(12.0f, workbench.zoom * 1.25f); return;
+    case DraftAction::Export: workbench.requestExport = true; return;
     default: break;
     }
     if (action == DraftAction::Paste) {
@@ -2321,12 +2914,8 @@ void DrawDraftTrackMenu(AppState& state, DraftWorkbench& workbench)
             ImGui::MenuItem(tracks[index].collapsed ? L(ClipDraft_Unfold) : L(ClipDraft_Fold)))
             workbench.editor.SetCollapsed(index, !tracks[index].collapsed);
         ImGui::Separator();
-        if (ImGui::MenuItem(L(ClipDraft_DeleteTrack))) {
-            if (DraftBranchEnd(content, index) == index + 1 && tracks[index].clips.empty())
-                workbench.editor.RemoveTrack(index);
-            else
-                workbench.requestTrackDelete = true;
-        }
+        if (ImGui::MenuItem(L(ClipDraft_DeleteTrack), "Delete"))
+            RequestDraftTrackDelete(workbench, index);
     }
     ImGui::EndPopup();
 }
@@ -2357,7 +2946,8 @@ void DrawDraftTrackDelete(DraftWorkbench& workbench)
         ImGui::CloseCurrentPopup();
     ImGui::SameLine();
     if (DraftButton(L(ClipDraft_DeleteTrack), kTrashIcon, false, true, nullptr, aura::ui::ButtonVariant::Danger)) {
-        workbench.editor.RemoveTrack(index);
+        if (workbench.editor.RemoveTrack(index))
+            workbench.trackSelected = false;
         ImGui::CloseCurrentPopup();
     }
     aura::ui::EndAlertDialog();
@@ -2397,23 +2987,15 @@ void DrawDraftMenuBar(AppState& state, DraftWorkbench& workbench)
         const bool room = tracks.size() < DraftTrackLimit;
         const bool current = workbench.track < tracks.size();
         if (ImGui::MenuItem(L(ClipDraft_NewTrack), u8"—", false, room) &&
-            workbench.editor.AddTrack(L(ClipTracks_ColumnTrack))) {
-            workbench.track = workbench.editor.Content().tracks.size() - 1;
-            workbench.selected = 0;
-        }
+            workbench.editor.AddTrack(L(ClipTracks_ColumnTrack)))
+            SelectDraftTrack(workbench, workbench.editor.Content().tracks.size() - 1);
         if (ImGui::MenuItem(L(ClipDraft_AddChild), u8"—", false, room && current) &&
             workbench.editor.AddChildTrack(workbench.track, L(ClipTracks_ColumnTrack)))
             workbench.track = DraftBranchEnd(workbench.editor.Content(), workbench.track) - 1;
         if (ImGui::MenuItem(L(ClipDraft_WrapTrack), u8"—", false, room && current))
             workbench.editor.WrapTrack(workbench.track, L(ClipDraft_Group));
-        if (ImGui::MenuItem(L(ClipDraft_DeleteTrack), u8"—", false, current)) {
-            workbench.menuTrack = workbench.track;
-            if (DraftBranchEnd(workbench.editor.Content(), workbench.track) == workbench.track + 1 &&
-                tracks[workbench.track].clips.empty())
-                workbench.editor.RemoveTrack(workbench.track);
-            else
-                workbench.requestTrackDelete = true;
-        }
+        if (ImGui::MenuItem(L(ClipDraft_DeleteTrack), workbench.trackSelected ? "Delete" : nullptr, false, current))
+            RequestDraftTrackDelete(workbench, workbench.track);
         ImGui::EndPopup();
     }
     if (menu(L(ClipDraft_Play), "##draft-transport")) {
@@ -2449,20 +3031,82 @@ void DrawDraftMenuBar(AppState& state, DraftWorkbench& workbench)
     }
 }
 
-void DrawCheckMark(ImDrawList* draw, ImVec2 min, float size, bool checked, const DraftStyle& style)
+const Playlist* FindDraftPlaylist(const AppState& state, int64_t id)
 {
-    const ImVec2 max(min.x + size, min.y + size);
-    if (checked) {
-        draw->AddRectFilled(min, max, ImGui::GetColorU32(style.accent), 3);
-        const auto ink = ImGui::GetColorU32(TransportContrast::ForSurface(
-            ImGui::GetStyleColorVec4(ImGuiCol_Text), style.accent, 4.5f));
-        const ImVec2 points[] = {ImVec2(min.x + size * .24f, min.y + size * .52f),
-                                 ImVec2(min.x + size * .43f, min.y + size * .7f),
-                                 ImVec2(min.x + size * .77f, min.y + size * .31f)};
-        draw->AddPolyline(points, 3, ink, ImDrawFlags_None, 1.7f);
-    } else {
-        draw->AddRect(min, max, style.muted, 3, ImDrawFlags_None, 1.2f);
+    if (id < 0)
+        return nullptr;
+    for (const auto& playlist : state.playlists)
+        if (playlist.id == id)
+            return &playlist;
+    return nullptr;
+}
+
+void EnsureDraftPlaylistFiles(AppState& state, DraftWorkbench& workbench, const Playlist* playlist)
+{
+    const DraftPlaylistKey wanted = playlist
+        ? DraftPlaylistKey{state.database.getMainDbPath(), playlist->id, playlist->fileCount}
+        : DraftPlaylistKey{};
+    if (workbench.libraryFilesJob.valid() &&
+        workbench.libraryFilesJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        std::vector<AudioRecord> files;
+        try {
+            files = workbench.libraryFilesJob.get();
+        } catch (const std::exception&) {}
+        if (workbench.libraryJobKey == wanted) {
+            workbench.libraryFiles = std::move(files);
+            workbench.libraryFilesKey = wanted;
+            workbench.libraryFilteredQuery.reset();
+        }
     }
+    if (workbench.libraryFilesKey == wanted)
+        return;
+    if (!workbench.libraryFiles.empty()) {
+        workbench.libraryFiles.clear();
+        workbench.libraryFilteredQuery.reset();
+    }
+    workbench.libraryFilesKey = {};
+    if (!playlist || wanted.databasePath.empty() || workbench.libraryFilesJob.valid())
+        return;
+    workbench.libraryJobKey = wanted;
+    workbench.libraryFilesJob = std::async(std::launch::async, [wanted] {
+        Database database;
+        if (!database.openReadOnly(wanted.databasePath))
+            return std::vector<AudioRecord>{};
+        auto files = database.getPlaylistFiles(wanted.id);
+        files.erase(std::remove_if(files.begin(), files.end(), [](const AudioRecord& record) {
+            return record.filePath.empty() || IsPackagePath(std::string_view(record.filePath));
+        }), files.end());
+        return files;
+    });
+}
+
+std::string FoldDraftQuery(std::string value)
+{
+    for (auto& letter : value)
+        if (static_cast<unsigned char>(letter) < 128)
+            letter = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+    return value;
+}
+
+void FilterDraftPlaylistFiles(DraftWorkbench& workbench)
+{
+    if (workbench.libraryFilteredQuery && *workbench.libraryFilteredQuery == workbench.libraryQuery)
+        return;
+    workbench.libraryFilteredQuery = workbench.libraryQuery;
+    workbench.libraryMatches.clear();
+    const auto query = FoldDraftQuery(workbench.libraryQuery);
+    if (!query.empty())
+        for (std::size_t index = 0; index < workbench.libraryFiles.size(); ++index)
+            if (FoldDraftQuery(workbench.libraryFiles[index].fileName).find(query) != std::string::npos)
+                workbench.libraryMatches.push_back(index);
+}
+
+void DrawLeftChevron(ImDrawList* draw, ImVec2 center, float size, ImU32 color)
+{
+    const ImVec2 points[] = {ImVec2(center.x + size * .28f, center.y - size * .42f),
+                             ImVec2(center.x - size * .22f, center.y),
+                             ImVec2(center.x + size * .28f, center.y + size * .42f)};
+    draw->AddPolyline(points, 3, color, ImDrawFlags_None, 1.6f);
 }
 
 void DrawDraftLibrary(AppState& state, DraftWorkbench& workbench, const DraftStyle& style, const DraftMetrics& m)
@@ -2476,6 +3120,13 @@ void DrawDraftLibrary(AppState& state, DraftWorkbench& workbench, const DraftSty
     if (DrawDraftColumnTitle(style, m, header, L(ClipDraft_Library), "library-close", ICON_LC_X, L(ClipDraft_Library)))
         workbench.libraryOpen = false;
 
+    if (workbench.libraryPlaylist >= 0 && !FindDraftPlaylist(state, workbench.libraryPlaylist))
+        workbench.libraryPlaylist = -1;
+    if (workbench.libraryFolder >= 0 && !FindDraftPlaylist(state, workbench.libraryFolder))
+        workbench.libraryFolder = -1;
+    const Playlist* open = FindDraftPlaylist(state, workbench.libraryPlaylist);
+    EnsureDraftPlaylistFiles(state, workbench, open);
+
     ImGui::SetCursorScreenPos(ImVec2(origin.x + m.inset - 2, origin.y + m.header + metrics::kGap8));
     aura::ui::TextInputOptions input;
     input.placeholder = L(ClipDraft_LibrarySearch);
@@ -2486,104 +3137,125 @@ void DrawDraftLibrary(AppState& state, DraftWorkbench& workbench, const DraftSty
     aura::ui::TextInput("##asset-search", &workbench.libraryQuery, input, &clear);
     if (clear)
         workbench.libraryQuery.clear();
-    const auto lower = [](std::string value) {
-        for (auto& letter : value)
-            letter = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
-        return value;
-    };
-    const auto query = lower(workbench.libraryQuery);
-    std::vector<const AudioRecord*> visible;
-    std::vector<const AudioRecord*> selected;
-    for (const auto& record : state.searchResults) {
-        if (record.filePath.empty() || IsPackagePath(std::string_view(record.filePath)))
-            continue;
-        if (workbench.librarySelection.count(record.filePath))
-            selected.push_back(&record);
-        if (query.empty() || lower(record.fileName).find(query) != std::string::npos)
-            visible.push_back(&record);
+    const auto query = FoldDraftQuery(workbench.libraryQuery);
+
+    std::vector<const Playlist*> lists;
+    std::string backName;
+    if (open) {
+        backName = open->name;
+        FilterDraftPlaylistFiles(workbench);
+    } else {
+        if (const auto* folder = FindDraftPlaylist(state, workbench.libraryFolder))
+            backName = folder->name;
+        for (const auto& playlist : state.playlists) {
+            if (playlist.parent_id != workbench.libraryFolder)
+                continue;
+            if (!query.empty() && FoldDraftQuery(playlist.name).find(query) == std::string::npos)
+                continue;
+            lists.push_back(&playlist);
+        }
+        std::stable_sort(lists.begin(), lists.end(), [](const Playlist* left, const Playlist* right) {
+            if (left->is_folder != right->is_folder)
+                return left->is_folder;
+            return false;
+        });
     }
-    const float footer = m.control + 2 * metrics::kGap8;
-    const float listTop = ImGui::GetCursorScreenPos().y + metrics::kGap4;
+
     const float rowHeight = std::round(m.control + metrics::kGap8);
-    const float listHeight = std::clamp(rowHeight * static_cast<float>(visible.size()),
-                                        1.0f, std::max(1.0f, bottom - footer - listTop));
+    const float listTop = ImGui::GetCursorScreenPos().y + metrics::kGap4;
+    const float listHeight = std::max(1.0f, bottom - metrics::kGap8 - listTop);
     ImGui::SetCursorScreenPos(ImVec2(origin.x, listTop));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     ImGui::BeginChild("##draft-asset-list", ImVec2(width, listHeight));
+    auto* rowsDraw = ImGui::GetWindowDrawList();
+    if (!backName.empty()) {
+        ImGui::PushID("library-back");
+        const auto pos = ImGui::GetCursorScreenPos();
+        const float rowWidth = ImGui::GetContentRegionAvail().x;
+        ImGui::PushStyleColor(ImGuiCol_Header, style.selected);
+        ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0, .5f));
+        const bool up = ImGui::Selectable("##back", false, 0, ImVec2(rowWidth, rowHeight));
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        const float center = pos.y + rowHeight * .5f;
+        DrawLeftChevron(rowsDraw, ImVec2(pos.x + m.inset + line * .45f, center), line, style.text);
+        const float nameX = pos.x + m.inset + line + 8;
+        const ImVec4 nameClip(nameX, pos.y, pos.x + rowWidth - m.inset, pos.y + rowHeight);
+        rowsDraw->AddText(GetUIFontEmphasis(), ImGui::GetFontSize(), ImVec2(nameX, std::round(center - line * .5f)),
+                          style.text, backName.c_str(), nullptr, 0, &nameClip);
+        ImGui::PopID();
+        if (up) {
+            workbench.libraryQuery.clear();
+            if (open)
+                workbench.libraryPlaylist = -1;
+            else if (const auto* folder = FindDraftPlaylist(state, workbench.libraryFolder))
+                workbench.libraryFolder = folder->parent_id;
+            else
+                workbench.libraryFolder = -1;
+        }
+    }
     ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(visible.size()), rowHeight);
+    const bool filtered = open && !query.empty();
+    const auto rowCount = open ? (filtered ? workbench.libraryMatches.size() : workbench.libraryFiles.size())
+                               : lists.size();
+    clipper.Begin(static_cast<int>(rowCount), rowHeight);
     while (clipper.Step()) {
         for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
-            const auto& record = *visible[index];
-            const bool checked = workbench.librarySelection.count(record.filePath) != 0;
-            ImGui::PushID(record.filePath.c_str());
+            const auto* record = open ? &workbench.libraryFiles[filtered ? workbench.libraryMatches[index] : index] : nullptr;
+            const auto* playlist = open ? nullptr : lists[index];
+            const bool file = record != nullptr;
+            const char* name = file ? record->fileName.c_str() : playlist->name.c_str();
+            const int identity = file ? static_cast<int>(record->id) : static_cast<int>(playlist->id);
+            ImGui::PushID(identity);
             const auto pos = ImGui::GetCursorScreenPos();
             const float rowWidth = ImGui::GetContentRegionAvail().x;
             ImGui::PushStyleColor(ImGuiCol_Header, style.selected);
             ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0, .5f));
-            if (ImGui::Selectable("##asset", checked, 0, ImVec2(rowWidth, rowHeight))) {
-                if (checked)
-                    workbench.librarySelection.erase(record.filePath);
-                else if (workbench.librarySelection.size() + 1 < DraftTrackLimit)
-                    workbench.librarySelection.insert(record.filePath);
-            }
+            const bool clicked = ImGui::Selectable("##row", false, 0, ImVec2(rowWidth, rowHeight));
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
-            if (ImGui::BeginDragDropSource()) {
-                std::vector<std::int64_t> ids;
-                if (checked) {
-                    for (const auto* item : selected)
-                        ids.push_back(item->id);
-                }
-                if (ids.empty())
-                    ids.push_back(record.id);
-                ImGui::SetDragDropPayload("AUDIO_FILES", ids.data(), ids.size() * sizeof(ids.front()), ImGuiCond_Once);
-                if (ids.size() == 1)
-                    ImGui::TextUnformatted(record.fileName.c_str());
-                else
-                    ImGui::Text(L(ClipDraft_CountFmt), static_cast<int>(ids.size()));
+            if (file && ImGui::BeginDragDropSource()) {
+                ImGui::SetDragDropPayload(kBrowserAudioPathPayload, record->filePath.c_str(),
+                                          record->filePath.size() + 1, ImGuiCond_Once);
+                ImGui::TextUnformatted(record->fileName.c_str());
                 ImGui::EndDragDropSource();
             }
             if (ImGui::IsItemHovered())
-                aura::ui::Tooltip(record.fileName.c_str());
-            auto* rows = ImGui::GetWindowDrawList();
-            const float box = std::round(line * .9f);
+                aura::ui::Tooltip(name);
             const float center = pos.y + rowHeight * .5f;
-            DrawCheckMark(rows, ImVec2(pos.x + m.inset, std::round(center - box * .5f)), box, checked, style);
             const float textY = std::round(center - line * .5f);
-            rows->AddText(ImVec2(pos.x + m.inset + box + 8, textY), style.muted, ICON_LC_FILE_AUDIO);
-            char time[48];
-            std::snprintf(time, sizeof(time), "%.3f s", double(record.durationSeconds));
-            ImGui::PushFont(GetUIFontMono());
-            const auto timeWidth = ImGui::CalcTextSize(time).x;
-            const auto timeX = pos.x + rowWidth - m.inset - timeWidth;
-            rows->AddText(ImVec2(timeX, textY), style.muted, time);
-            ImGui::PopFont();
-            const float nameX = pos.x + m.inset + box + 30;
-            const ImVec4 nameClip(nameX, pos.y, std::max(nameX, timeX - 8), pos.y + rowHeight);
-            rows->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(nameX, textY), style.text,
-                          record.fileName.c_str(), nullptr, 0, &nameClip);
+            const char* icon = file ? ICON_LC_FILE_AUDIO : playlist->is_folder ? ICON_LC_FOLDER : ICON_LC_FILE_MUSIC;
+            rowsDraw->AddText(ImVec2(pos.x + m.inset, textY), style.muted, icon);
+            char trailing[48] = "";
+            if (file)
+                std::snprintf(trailing, sizeof(trailing), "%.3f s", double(record->durationSeconds));
+            else if (!playlist->is_folder && playlist->fileCount >= 0)
+                std::snprintf(trailing, sizeof(trailing), "%lld", static_cast<long long>(playlist->fileCount));
+            float textRight = pos.x + rowWidth - m.inset;
+            if (trailing[0]) {
+                ImGui::PushFont(GetUIFontMono());
+                const auto trailingWidth = ImGui::CalcTextSize(trailing).x;
+                const auto trailingX = textRight - trailingWidth;
+                rowsDraw->AddText(ImVec2(trailingX, textY), style.muted, trailing);
+                ImGui::PopFont();
+                textRight = trailingX - 8;
+            }
+            const float nameX = pos.x + m.inset + line + 8;
+            const ImVec4 nameClip(nameX, pos.y, std::max(nameX, textRight), pos.y + rowHeight);
+            rowsDraw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(nameX, textY), style.text,
+                              name, nullptr, 0, &nameClip);
             ImGui::PopID();
+            if (clicked && !file) {
+                workbench.libraryQuery.clear();
+                if (playlist->is_folder)
+                    workbench.libraryFolder = playlist->id;
+                else
+                    workbench.libraryPlaylist = playlist->id;
+            }
         }
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();
-    const float actionY = std::round(listTop + listHeight + metrics::kGap8);
-    ImGui::SetCursorScreenPos(ImVec2(origin.x + m.inset, actionY));
-    if (DraftButton(L(ClipDraft_AddToPackage), ICON_LC_PLUS, false, !selected.empty())) {
-        std::vector<AudioRecord> records;
-        for (const auto* source : selected)
-            records.push_back(*source);
-        AddRecordsToDraft(state, records, false, workbench.playhead);
-    }
-    const float buttonRight = ImGui::GetItemRectMax().x;
-    const float center = (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * .5f;
-    char count[64];
-    std::snprintf(count, sizeof(count), L(ClipDraft_CountFmt), static_cast<int>(selected.size()));
-    const float after = std::min(buttonRight + metrics::kGap8,
-                                 origin.x + width - metrics::kGap4 - ImGui::CalcTextSize(count).x);
-    if (after >= buttonRight + metrics::kGap4)
-        DrawDraftLabel(draw, ImGui::GetFont(), after, center, style.muted, count);
 }
 
 std::optional<DraftAction> PressedDraftAction(bool singleKeys)
@@ -2744,7 +3416,7 @@ float DrawDraftToolbar(AppState& state, DraftWorkbench& workbench, const DraftSt
     mid = firstRow + (wrapFiles ? rowStep : 0);
     x = std::max(origin.x + m.inset, right - fileWidth);
     at(m.control);
-    if (DraftButton(L(ClipDraft_Library), ICON_LC_FOLDER_OPEN))
+    if (DraftButton(L(ClipDraft_Library), ICON_LC_FILE_MUSIC))
         workbench.libraryOpen = !workbench.libraryOpen;
     advance(metrics::kGap8);
     at(m.control);
@@ -2865,12 +3537,16 @@ void DrawWorkbench(AppState& state, DraftWorkbench& workbench, std::uint64_t pre
     DrawDraftTimeline(state, workbench, style, m, bodyHeight);
     ImGui::EndChild();
     ImGui::EndChild();
-    DrawDraftExport(state, workbench, style);
+    DrawDraftExport(state, workbench);
 
     if (workbench.focusedFrame == ImGui::GetFrameCount() && !workbench.gesture &&
         !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
-        if (const auto action = PressedDraftAction(workbench.singleKeys))
-            RunDraftAction(state, workbench, *action);
+        if (const auto action = PressedDraftAction(workbench.singleKeys)) {
+            if (*action == DraftAction::Delete && workbench.trackSelected && !workbench.selected)
+                RequestDraftTrackDelete(workbench, workbench.track);
+            else
+                RunDraftAction(state, workbench, *action);
+        }
     }
     DraftFollowEdit(state, workbench, previous);
     if ((workbench.persisted != workbench.editor.Revision() ||
@@ -2882,6 +3558,13 @@ void DrawWorkbench(AppState& state, DraftWorkbench& workbench, std::uint64_t pre
 }
 
 } // namespace
+
+void OpenRecordsInWorkbench(AppState& state, const std::vector<AudioRecord>& records)
+{
+    if (records.empty())
+        return;
+    AddRecordsToDraft(state, records, true, 0);
+}
 
 void OpenTrackWindow(AppState& state) {
     constexpr char moduleId[] = "mod-clip-tracks";
@@ -2897,10 +3580,19 @@ void RenderTrackWindowContent(AppState& state) {
     auto& workbench = Workbench();
     PollDraftExport(state, workbench);
     const auto previous = workbench.editor.Revision();
+    PollDraftDrop(state, workbench);
     DrawDraftMenuBar(state, workbench);
     if (workbench.editing) {
         DrawWorkbench(state, workbench, previous);
         return;
+    }
+    // Selecting a package opens it for editing, so the panel never strands the
+    // user in the read-only view of the very thing they picked.
+    {
+        const PackageKey selected = SelectedPackage(state);
+        if (!selected.path.empty() && selected.path != workbench.viewerPackage &&
+            OpenPackageAsDraft(state, workbench, selected.path))
+            return;
     }
     ReadingTextScope reading;
     ArrangementLoader& loader = Loader();

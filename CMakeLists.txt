@@ -3323,7 +3323,11 @@ endif()
 add_test(NAME ClipPackageDraft COMMAND TestClipPackageDraft "${CMAKE_CURRENT_BINARY_DIR}/Testing/clip-package-draft")
 
 add_executable(TestClipPackage EXCLUDE_FROM_ALL tests/test_clip_package.cpp
-    tests/miniaudio_impl.cpp src/platform/wavpack_decoding_backend.cpp ${HARKEN_CLIP_TIMELINE_SOURCES})
+    tests/miniaudio_impl.cpp src/platform/wavpack_decoding_backend.cpp ${HARKEN_CLIP_TIMELINE_SOURCES}
+    src/clippackage/Draft.cpp src/platform/filesystem_std.cpp)
+if(WIN32)
+    target_sources(TestClipPackage PRIVATE src/platform/filesystem_win32.cpp src/platform/text_encoding_win32.cpp)
+endif()
 target_include_directories(TestClipPackage PRIVATE src thirdparty)
 target_compile_features(TestClipPackage PRIVATE cxx_std_17)
 if(MSVC)
@@ -3334,8 +3338,16 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_clip_package_fixtures.py" "$<TARGET_FILE:TestClipPackage>")
 endif()
 
+add_test(NAME ClipPackageRoundTrip COMMAND TestClipPackage package-roundtrip
+    "${CMAKE_CURRENT_BINARY_DIR}/clip-package-roundtrip.clippackage")
+
 add_test(NAME ClipPackageAdjacentSplit COMMAND TestClipPackage adjacent-split
     "${CMAKE_CURRENT_BINARY_DIR}/clip-package-adjacent.clippackage")
+add_test(NAME ClipPackageVorbisDraft COMMAND TestClipPackage vorbis-draft
+    "${CMAKE_CURRENT_BINARY_DIR}/clip-package-vorbis.clippackage"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/synthetic-vorbis.ogg")
+add_test(NAME ClipPackageReaperMediaRates COMMAND TestClipPackage reaper-media-rates
+    "${CMAKE_CURRENT_BINARY_DIR}/Testing/clip-package-reaper-rates")
 
 # Sources that already compile the bundled miniz amalgamation for their
 # target, so miniz_impl.cpp must not be added a second time.

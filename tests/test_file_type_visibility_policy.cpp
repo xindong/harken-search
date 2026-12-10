@@ -39,6 +39,25 @@ int main() {
     const FileTypeVisibility all;
     assert(isVisible(all, ".wv", true));
     assert(isVisible(all, ".WV", false));
+    // Clip packages are their own checkable type: unchecking it hides them
+    // without touching the "other" bucket.
+    FileTypeVisibility noClipPackages;
+    noClipPackages.showClipPackage = false;
+    const auto noClipPolicy = BuildPolicy(noClipPackages);
+    assert(!noClipPolicy.allVisible);
+    assert(std::find(noClipPolicy.excludedExtensions.begin(),
+                     noClipPolicy.excludedExtensions.end(), ".clippackage") !=
+           noClipPolicy.excludedExtensions.end());
+    assert(!isVisible(noClipPackages, ".clippackage"));
+    assert(!isVisible(noClipPackages, ".CLIPPACKAGE"));
+    assert(isVisible(noClipPackages, ".wav"));
+    assert(isVisible(noClipPackages, ".unknown"));
+    const FileTypeVisibility withClipPackages;
+    assert(isVisible(withClipPackages, ".clippackage"));
+    FileTypeVisibility othersOff;
+    othersOff.showOther = false;
+    assert(isVisible(othersOff, ".clippackage"));
+
     FileTypeVisibility wavOnly = lossless;
     wavOnly.showFlac = wavOnly.showAiff = wavOnly.showLosslessWavPack = false;
     assert(isVisible(wavOnly, ".WAVE"));

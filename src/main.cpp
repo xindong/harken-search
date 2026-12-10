@@ -3180,6 +3180,19 @@ static int g_pendingDeferredBrowserSelect = -1; // Deferred single-select (file 
 
 static bool g_inScopeDragPauseLatched = false;
 
+static bool KeepAudioRowDragInApplication(const AppState& state)
+{
+    if (!state.panelClipTracks.visible)
+        return false;
+    const auto& io = ImGui::GetIO();
+    if ((io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) &&
+        (io.BackendFlags & ImGuiBackendFlags_HasMouseHoveredViewport))
+        return io.MouseHoveredViewport != 0;
+    const auto* viewport = ImGui::GetMainViewport();
+    const ImVec2 end(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y);
+    return ImRect(viewport->Pos, end).Contains(io.MousePos);
+}
+
 void MaybePausePlaybackOnInScopeDragStart() {
     if (g_inScopeDragPauseLatched) return;
     if (!g_appState || !g_appState->settings.pausePlaybackOnDragStart) return;
@@ -19190,6 +19203,8 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
+            ImGui::SameLine(160);
+            typesChanged |= ImGui::Checkbox(L(Filter_ClipPackages), &state.showClipPackage);
 
             // Quick buttons
 #if ARIS_PREVIEW_ISOLATION
@@ -19206,6 +19221,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             recordTypePresetRect("filter.files.all");
 #endif
             if (allTypesPressed) {
+                state.showClipPackage = true;
                 state.showWAV = state.showMP3 = state.showFLAC = state.showOGG = true;
                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
                 state.showLosslessWavPack = false;
@@ -19217,6 +19233,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             recordTypePresetRect("filter.files.wav");
 #endif
             if (wavOnlyPressed) {
+                state.showClipPackage = false;
                 state.showWAV = true;
                 state.showMP3 = state.showFLAC = state.showOGG = false;
                 state.showAIFF = state.showM4A = state.showWMA = state.showOther = false;
@@ -19229,6 +19246,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             recordTypePresetRect("filter.files.lossless");
 #endif
             if (losslessOnlyPressed) {
+                state.showClipPackage = false;
                 state.showWAV = state.showFLAC = state.showAIFF = true;
                 state.showMP3 = state.showOGG = state.showM4A = state.showWMA = state.showOther = false;
                 state.showLosslessWavPack = true;
@@ -39145,7 +39163,6 @@ void RenderUI(AppState& state) {
         }
     }
 
-    harken::clippackage::PumpPack(state);
 
     // TOP TOOLBAR - Search and Buttons
 
@@ -39430,7 +39447,14 @@ void RenderUI(AppState& state) {
     const float resultsHomeLeftScreenX = std::trunc(viewport->WorkPos.x +
         (leftDockSlotRequired ? leftDockColumnWidth + splitterWidth : 0.0f));
 
-    const float toolbarHeight = workspacePx(40.0f);
+    // The band has to fit the tallest control it centres: with a large reading
+    // font the search field outgrows a fixed 40 px strip, overflowed it and let
+    // the panel below start on top of the toolbar.
+    constexpr float kToolbarVerticalSlack = 6.0f;
+    const float toolbarCapsuleH = workspacePx(34.0f);
+    const float toolbarHeight = std::max(
+        workspacePx(40.0f),
+        std::max(harken::toolbar::SearchFieldHeight(), toolbarCapsuleH) + kToolbarVerticalSlack);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, workspaceToolbarSurface);
     BeginTransientScrollbarChild("Toolbar", ImVec2(0, toolbarHeight), false);
@@ -39521,7 +39545,7 @@ void RenderUI(AppState& state) {
         ImGui::PushStyleColor(ImGuiCol_Text, kToolbarChromeText);
 
         // --- Unified vertical centering for ALL toolbar elements ---
-        const float kCapsuleH = workspacePx(34.0f);   // unified capsule height for both pill groups
+        const float kCapsuleH = toolbarCapsuleH;   // unified capsule height for both pill groups
         const float kToolbarCenterY = (toolbarHeight - kCapsuleH) * 0.5f;
         // The main search bar must never read thinner than the history capsule
         // beside it, so it takes the capsule thickness as its floor.
@@ -42124,7 +42148,10 @@ void RenderUI(AppState& state) {
             ImDrawList* tabShelfDl = ImGui::GetWindowDrawList();
             const ImVec2 tabShelfMin = ImGui::GetCursorScreenPos();
             const float tabShelfW = ImGui::GetContentRegionAvail().x;
-            const float tabShelfH = 32.0f;
+            // The shelf has to grow with the reading font, otherwise enlarged
+            // tabs stick out of their own strip and get cut off.
+            const float tabShelfH =
+                std::max(32.0f, ImGui::GetTextLineHeight() + 14.0f);
             const bool tabShelfIsLight =
                 (results.tabBackground.x + results.tabBackground.y + results.tabBackground.z) > 1.85f;
             const ImVec4 tabShelfBase = uiMix(
@@ -45154,7 +45181,7 @@ void RenderUI(AppState& state) {
                             float dragDist = sqrtf((currentPos.x - g_dragStartMousePos.x) * (currentPos.x - g_dragStartMousePos.x) +
                                                    (currentPos.y - g_dragStartMousePos.y) * (currentPos.y - g_dragStartMousePos.y));
 
-                            if (dragDist > 10.0f) {
+                            if (dragDist > 10.0f && !KeepAudioRowDragInApplication(state)) {
                                 // Check physical export support only when requested.
                                 bool isCurrentFile = (state.audioEngine.isLoaded() &&
                                                      state.audioEngine.getFileInfo().filePath == entry.fullPath);
@@ -45221,6 +45248,24 @@ void RenderUI(AppState& state) {
                                 }
                             }
                         }
+                    }
+
+                    if (state.panelClipTracks.visible && !entry.isDirectory && g_suppressImGuiDragTooltipFrames <= 0 &&
+                        ImGui::BeginDragDropSource()) {
+                        MaybePausePlaybackOnInScopeDragStart();
+                        const auto* active = ImGui::GetDragDropPayload();
+                        if (!active || !active->IsDataType(harken::clippackage::kBrowserAudioPathPayload)) {
+                            std::string paths;
+                            for (const auto& path : BuildBrowserTransferSourcePaths(state, entries, entryIndex)) {
+                                paths += path;
+                                paths.push_back('\0');
+                            }
+                            if (!paths.empty())
+                                ImGui::SetDragDropPayload(harken::clippackage::kBrowserAudioPathPayload,
+                                                          paths.data(), paths.size(), ImGuiCond_Once);
+                        }
+                        ImGui::TextUnformatted(displayName.c_str());
+                        ImGui::EndDragDropSource();
                     }
 
 // 文件浏览器：延迟单选解决
@@ -46992,20 +47037,7 @@ void RenderUI(AppState& state) {
                             float dragDist = sqrtf((currentPos.x - g_dragStartMousePos.x) * (currentPos.x - g_dragStartMousePos.x) +
                                                    (currentPos.y - g_dragStartMousePos.y) * (currentPos.y - g_dragStartMousePos.y));
 
-                            bool internalClipDrag = false;
-#ifdef _WIN32
-                            if (state.panelClipTracks.visible) {
-                                POINT cursor{};
-                                if (GetCursorPos(&cursor)) {
-                                    const auto root = GetAncestor(WindowFromPoint(cursor), GA_ROOT);
-                                    DWORD process = 0;
-                                    if (root)
-                                        GetWindowThreadProcessId(root, &process);
-                                    internalClipDrag = process == GetCurrentProcessId();
-                                }
-                            }
-#endif
-                            if (dragDist > 10.0f && !internalClipDrag) {
+                            if (dragDist > 10.0f && !KeepAudioRowDragInApplication(state)) {
                                 // Check physical export support only for this action.
                                 bool isCurrentFile = (record.id == state.currentFileId);
                                 // 检查用户是否调整过任何影响听感的参数
@@ -47209,7 +47241,24 @@ void RenderUI(AppState& state) {
                         snprintf(hbId, sizeof(hbId), "##WHB_%lld", (long long)record.id);
                         ImGui::InvisibleButton(hbId, ImVec2(cellW, cellH));
 
-                        if (ImGui::IsItemActive() || ImGui::IsItemClicked()) {
+                        const bool waveActive = ImGui::IsItemActive();
+                        bool dragWaveToTracks = false;
+                        if (waveActive && state.panelClipTracks.visible && record.id > 0) {
+                            const auto* payload = ImGui::GetDragDropPayload();
+                            const float mouseY = ImGui::GetMousePos().y;
+                            const float dragThreshold = ImGui::GetIO().MouseDragThreshold;
+                            dragWaveToTracks = (payload && payload->SourceId == ImGui::GetItemID()) ||
+                                mouseY < cellMin.y - dragThreshold ||
+                                mouseY > cellMin.y + cellH + dragThreshold;
+                        }
+                        if (dragWaveToTracks) {
+                            if (ImGui::BeginDragDropSource()) {
+                                MaybePausePlaybackOnInScopeDragStart();
+                                ImGui::SetDragDropPayload("AUDIO_FILES", &record.id, sizeof(record.id), ImGuiCond_Once);
+                                ImGui::TextUnformatted(record.fileName.c_str());
+                                ImGui::EndDragDropSource();
+                            }
+                        } else if (waveActive || ImGui::IsItemClicked()) {
                             float seekPos = waveLayout.normalizedFromX(ImGui::GetMousePos().x);
                             if (!isCurrentFile) {
                                 if (ImGui::IsItemClicked()) {

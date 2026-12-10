@@ -1,10 +1,12 @@
 #include "clippackage/ClipPackage.h"
 #include "clippackage/PackageWriter.h"
 #include "clippackage/Timeline.h"
+#include "clippackage/Draft.h"
 #include "platform/audio_decoding_backends.h"
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 
 using namespace harken::clippackage;
@@ -85,6 +87,80 @@ int main(int argc, char **argv) {
             return 2;
         const auto path = std::filesystem::u8path(argv[2]);
         const std::string mode = argv[1];
+        if (mode == "reaper-media-rates") {
+            const auto source = path / "source-44.wav";
+            const auto high = path / "source-96.wav";
+            std::filesystem::create_directories(path);
+            WriteSilentWave(source, 44100, 44100);
+            WriteSilentWave(high, 96000, 96000);
+            DraftContent original{"Rates", {
+                {"Attack", {{1, source.u8string(), "A", 200000, 100000, 450000, 1000000, 20000, 30000, -3}}},
+                {"Body", {{2, source.u8string(), "B", 0, 0, 1000000, 1000000},
+                          {3, high.u8string(), "C", 1100000, 0, 1000000, 1000000}}}
+            }};
+            for (const auto rate : {48000u, 0u}) {
+                auto content = original;
+                const auto dest = path / (rate ? "fixed" : "highest");
+                std::filesystem::create_directories(dest);
+                std::vector<std::filesystem::path> media;
+                Check(PrepareReaperMedia(content, dest, media, {}, rate).result == PackResult::Ok,
+                      "Could not prepare REAPER source files");
+                for (const auto& track : content.tracks)
+                    for (const auto& clip : track.clips) {
+                        ma_decoder decoder{};
+                        Check(OpenThroughProductDecoder(std::filesystem::u8path(clip.path), decoder) == MA_SUCCESS,
+                              "Prepared source cannot be decoded");
+                        ma_uint64 frames = 0;
+                        const auto actualRate = decoder.outputSampleRate;
+                        const auto channels = decoder.outputChannels;
+                        ma_decoder_get_length_in_pcm_frames(&decoder, &frames);
+                        ma_decoder_uninit(&decoder);
+                        Check(actualRate == (rate ? rate : 96000u) && channels == 2 &&
+                                  frames == actualRate, "Prepared media rate, channels or full length differs");
+                    }
+                const auto& clip = content.tracks[0].clips[0];
+                Check(clip.path == content.tracks[1].clips[0].path && clip.start == 200000 &&
+                          clip.sourceIn == 100000 && clip.length == 450000 && clip.fadeIn == 20000 &&
+                          clip.fadeOut == 30000 && clip.gainDb == -3, "Preparation changed editable properties");
+                Check(media.size() == (rate ? 2u : 1u), "Shared or same-rate media was unnecessarily converted");
+                Check(SaveDraft(dest / "arrangement.harkenreaper", content), "Could not save REAPER transfer");
+                const auto reopened = LoadDraft(dest / "arrangement.harkenreaper");
+                Check(reopened && reopened->tracks[0].clips[0].path == clip.path, "Transfer lost converted path");
+            }
+            Check(ProbeDraftSource(source) == 1000000 && ProbeDraftSource(high) == 1000000,
+                  "Preparation modified a source file");
+            std::cout << "REAPER media: 48000 and 96000 Hz\n";
+            return 0;
+        }
+        if (mode == "vorbis-draft" && argc == 4) {
+            const auto source = std::filesystem::u8path(argv[3]);
+            const auto length = ProbeDraftSource(source);
+            Check(length > 0, "Playable Vorbis source rejected during placement");
+            Draft draft;
+            Check(draft.AddTrack("First") && draft.AddTrack("Destination"), "Could not create tracks");
+            constexpr DraftTime start = 250000;
+            Check(draft.Add({{source.u8string(), "Vorbis", length}}, start, 1),
+                  "Could not place Vorbis at the drop time");
+            auto clip = draft.Content().tracks.at(1).clips.at(0);
+            Check(clip.length == length, "Vorbis clip length differs from probe");
+            auto preview = path;
+            preview += ".wav";
+            std::filesystem::remove(preview);
+            Check(WriteDraftPreview(preview, draft.Content()), "Full Vorbis clip could not be auditioned");
+            clip.sourceIn = length / 4;
+            clip.length = length / 2;
+            Check(draft.Replace(clip.id, clip), "Could not trim Vorbis clip");
+            std::filesystem::remove(path);
+            Check(PackDraft(path, draft.Content()).result == PackResult::Ok,
+                  "Trimmed Vorbis clip could not be exported");
+            const auto packed = ReadTimeline(path);
+            Check(!packed.incomplete && packed.tracks.size() == 1 && packed.tracks[0].events.size() == 1 &&
+                      std::abs(packed.tracks[0].events[0].start - double(start) / DraftSecond) < 1e-4 &&
+                      std::abs(packed.tracks[0].events[0].duration - double(clip.length) / DraftSecond) < 1e-4,
+                  "Exported Vorbis clip timing differs from placement");
+            std::cout << "Vorbis source length: " << length << " us\n";
+            return 0;
+        }
         if (mode == "invalid") {
             try {
                 Archive archive(path);
@@ -182,6 +258,84 @@ int main(int argc, char **argv) {
                   flattened.tracks[2].name == "Tail", "Folder export lost or added tracks");
             Check(std::abs(flattened.duration - 1.10) < 1.0 / 48000, "Folder export moved clips");
             ComparePreview(path);
+            return 0;
+        }
+        if (mode == "package-roundtrip") {
+            // A package stays a plain clip package: reopening it restores the
+            // tracks, positions and audio from its own arrangement, with no
+            // extra Harken member inside.
+            std::filesystem::remove(path);
+            auto media = path;
+            media += ".media";
+            std::error_code ignored;
+            std::filesystem::remove_all(media, ignored);
+            auto sourceA = path;
+            sourceA += ".a.wav";
+            auto sourceB = path;
+            sourceB += ".b.wav";
+            WriteSilentWave(sourceA, 48000, 48000);
+            WriteSilentWave(sourceB, 48000, 48000);
+
+            DraftContent draft{u8"往返", {}};
+            DraftTrack lane{u8"打击", {}};
+            DraftClip first;
+            first.id = 1;
+            first.path = sourceA.u8string();
+            first.name = "Attack";
+            first.start = 0;
+            first.sourceIn = 4800;
+            first.length = 14400;
+            first.sourceLength = 48000;
+            first.fadeIn = 960;
+            first.fadeOut = 1920;
+            first.gainDb = -3.5;
+            lane.clips.push_back(first);
+            draft.tracks.push_back(lane);
+
+            DraftTrack other{u8"主体", {}};
+            DraftClip second = first;
+            second.id = 2;
+            second.path = sourceB.u8string();
+            second.name = "Body";
+            second.start = 7200;
+            second.sourceIn = 0;
+            second.length = 9600;
+            second.fadeIn = 0;
+            second.fadeOut = 0;
+            other.clips.push_back(second);
+            draft.tracks.push_back(other);
+
+            Check(PackDraft(path, draft).result == PackResult::Ok, "Package export failed");
+            std::ifstream raw(path, std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(raw)), std::istreambuf_iterator<char>());
+            Check(bytes.find("Harken/draft") == std::string::npos,
+                  "Package must not carry a Harken-only member");
+
+            std::string error;
+            const auto reopened = ReadDraftFromPackage(path, media, &error);
+            Check(reopened.has_value(), ("Cannot reopen the package: " + error).c_str());
+            Check(reopened->tracks.size() == 2, "Track count changed on reopen");
+            const auto& clip = reopened->tracks[0].clips.at(0);
+            Check(clip.name == "Attack", "Clip name lost on reopen");
+            // Positions are stored as sample frames, so they come back within a
+            // frame or two of the draft's microsecond values.
+            Check(clip.start == 0 && std::abs(clip.length - 14400) <= 480,
+                  "Clip position or length changed on reopen");
+            Check(clip.sourceIn == 0 && clip.fadeIn == 0 && clip.fadeOut == 0,
+                  "Baked fades must not be reapplied on reopen");
+            Check(clip.sourceLength > 0 &&
+                      std::filesystem::is_regular_file(std::filesystem::u8path(clip.path)),
+                  "Reopened clip has no playable audio");
+            Check(std::abs(reopened->tracks[1].clips.at(0).start - 7200) <= 100,
+                  "Second track moved on reopen");
+
+            auto again = path;
+            again += ".again.clippackage";
+            std::filesystem::remove(again);
+            Check(PackDraft(again, *reopened).result == PackResult::Ok,
+                  "Re-export of a reopened package failed");
+            Check(std::filesystem::file_size(again) > 0, "Re-exported package is empty");
+            std::cout << "Round trip " << clip.length << " frames\n";
             return 0;
         }
         if (mode == "adjacent-split") {

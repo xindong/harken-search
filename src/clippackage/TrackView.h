@@ -7,6 +7,8 @@ struct AudioRecord;
 
 namespace harken::clippackage {
 
+inline constexpr char kBrowserAudioPathPayload[] = "HARKEN_BROWSER_AUDIO_PATHS";
+
 // UI-thread only. Functions borrow AppState for the duration of the call and
 // retain no reference to it.
 
@@ -18,6 +20,10 @@ void OpenTrackWindow(AppState& state);
 void RenderTrackWindowContent(AppState& state);
 
 void DrawDraftContextItems(AppState& state, const std::vector<AudioRecord>& records);
+
+// Opens the workbench with the given sounds as a new draft. Used by the Tools
+// menu entry so picking sounds leads straight to arranging, not to a file save.
+void OpenRecordsInWorkbench(AppState& state, const std::vector<AudioRecord>& records);
 bool DraftOwnsShortcuts();
 
 } // namespace harken::clippackage

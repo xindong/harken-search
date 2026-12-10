@@ -97,6 +97,14 @@ int main(int argc, char** argv)
     assert(!arranged->tracks[1].muted && !arranged->tracks[1].solo);
     assert(DraftGainAt(clip, 10000) > .25 && DraftGainAt(clip, 10000) < .26);
     assert(DraftGainAt(clip, clip.length) == 0.0);
+    assert(DraftWaveformBuckets(10) == 512);
+    assert(DraftWaveformBuckets(512) == 512);
+    assert(DraftWaveformBuckets(513) == 1024);
+    assert(DraftWaveformBuckets(9000) == 16384);
+    assert(DraftWaveformBuckets(40000) == 16384);
+    assert(!DraftWaveformNeedsDetail(1000000, 1000000, 400));
+    assert(DraftWaveformNeedsDetail(1000000, 1000000, 4000));
+    assert(DraftWaveformNeedsDetail(60000000, 2000000, 800));
     assert(!editor.Paste(clip, 0, 340000));
     assert(editor.Paste(clip, 0, 3800000));
     const auto& pasted = editor.Content().tracks[0].clips.back();

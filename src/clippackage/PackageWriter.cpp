@@ -1,6 +1,7 @@
 #include "PackageWriter.h"
 
 #include "ClipPackage.h"
+#include "Timeline.h"
 
 #include "../../thirdparty/miniaudio.h"
 #include "../platform/audio_decoding_backends.h"
@@ -267,8 +268,8 @@ struct Decoded {
 };
 
 // Opens a source the way playback does. A `rate` of 0 keeps the native rate.
-bool OpenSource(const fs::path &file, uint32_t rate, ma_decoder &decoder) {
-    auto config = ma_decoder_config_init(ma_format_f32, 2, rate);
+bool OpenSource(const fs::path &file, uint32_t rate, ma_decoder &decoder, uint32_t channels = 2) {
+    auto config = ma_decoder_config_init(ma_format_f32, channels, rate);
     Platform::Audio::ApplyDecodingBackends(config);
 #ifdef _WIN32
     return ma_decoder_init_file_w(file.c_str(), &config, &decoder) == MA_SUCCESS;
@@ -284,6 +285,62 @@ uint32_t NativeRate(const fs::path &file) {
     const uint32_t rate = decoder.outputSampleRate;
     ma_decoder_uninit(&decoder);
     return rate;
+}
+
+PackResult ResampleReaperSource(const fs::path& source, const fs::path& destination, uint32_t rate,
+                                DraftTime requiredEnd, std::uintmax_t budget,
+                                const std::function<bool()>& cancelled) {
+    ma_decoder decoder{};
+    if (!OpenSource(source, rate, decoder, 0))
+        return PackResult::DecodeFailed;
+    const auto closeDecoder = [](ma_decoder* opened) { ma_decoder_uninit(opened); };
+    const std::unique_ptr<ma_decoder, decltype(closeDecoder)> input(&decoder, closeDecoder);
+    const auto channels = decoder.outputChannels;
+    if (!channels || channels > MA_MAX_CHANNELS)
+        return PackResult::DecodeFailed;
+    const auto config = ma_encoder_config_init(ma_encoding_format_wav, ma_format_f32, channels, rate);
+    ma_encoder encoder{};
+#ifdef _WIN32
+    const auto opened = ma_encoder_init_file_w(destination.c_str(), &config, &encoder);
+#else
+    const auto opened = ma_encoder_init_file(destination.c_str(), &config, &encoder);
+#endif
+    if (opened != MA_SUCCESS)
+        return PackResult::WriteFailed;
+    const auto closeEncoder = [](ma_encoder* stream) { ma_encoder_uninit(stream); };
+    const std::unique_ptr<ma_encoder, decltype(closeEncoder)> output(&encoder, closeEncoder);
+    constexpr ma_uint64 chunkFrames = 4096;
+    std::vector<float> buffer(chunkFrames * channels);
+    const auto frameBudget = budget > 128 ? (budget - 128) / (channels * sizeof(float)) : 0;
+    ma_uint64 totalFrames = 0;
+    for (;;) {
+        if (Cancelled(cancelled))
+            return PackResult::Cancelled;
+        ma_uint64 frames = 0, written = 0;
+        const auto read = ma_decoder_read_pcm_frames(&decoder, buffer.data(), chunkFrames, &frames);
+        if (read != MA_SUCCESS && read != MA_AT_END)
+            return PackResult::DecodeFailed;
+        if (frames > frameBudget - totalFrames)
+            return PackResult::TooLong;
+        if (frames && (ma_encoder_write_pcm_frames(&encoder, buffer.data(), frames, &written) != MA_SUCCESS ||
+                       written != frames))
+            return PackResult::WriteFailed;
+        totalFrames += frames;
+        if (read == MA_AT_END || !frames)
+            break;
+    }
+    const auto needed = (static_cast<ma_uint64>(requiredEnd) * rate + DraftSecond - 1) / DraftSecond;
+    if (!totalFrames || needed > totalFrames + 1)
+        return PackResult::DecodeFailed;
+    if (needed > totalFrames) {
+        if (totalFrames == frameBudget)
+            return PackResult::TooLong;
+        std::fill_n(buffer.data(), channels, 0.0f);
+        ma_uint64 written = 0;
+        if (ma_encoder_write_pcm_frames(&encoder, buffer.data(), 1, &written) != MA_SUCCESS || written != 1)
+            return PackResult::WriteFailed;
+    }
+    return PackResult::Ok;
 }
 
 Decoded DecodeSource(const fs::path &file, uint32_t rate, const std::function<bool()> &cancelled) {
@@ -538,7 +595,149 @@ PackOutcome PackDraft(const fs::path& destination, const DraftContent& content,
     const auto result = RenderDraft(content, rate, tracks, {}, cancelled);
     if (result.result != PackResult::Ok)
         return result;
-    return WriteArrangement(destination, content.title, rate, tracks, cancelled);
+    std::vector<TrackView> view;
+    for (const auto& track : tracks) {
+        TrackView lane{track.name, {}};
+        for (const auto& clip : track.clips)
+            lane.clips.push_back(&clip);
+        view.push_back(std::move(lane));
+    }
+    return WriteTracks(destination, content.title, rate, view, true, cancelled);
+}
+
+PackOutcome PrepareReaperMedia(DraftContent& content, const fs::path& directory,
+                               std::vector<fs::path>& created,
+                               const std::function<bool()>& cancelled, uint32_t sampleRate) {
+    struct Source {
+        std::string name;
+        DraftTime requiredEnd = 0;
+        uint32_t rate = 0;
+        fs::path prepared;
+    };
+    std::map<std::string, Source> sources;
+    uint32_t highestRate = 0;
+    for (const auto& track : content.tracks)
+        for (const auto& clip : track.clips) {
+            if (Cancelled(cancelled))
+                return {PackResult::Cancelled, {}};
+            auto [entry, inserted] = sources.try_emplace(clip.path);
+            auto& source = entry->second;
+            if (inserted) {
+                source.name = clip.name;
+                source.rate = NativeRate(fs::u8path(clip.path));
+                if (!source.rate)
+                    return {PackResult::DecodeFailed, clip.name};
+                highestRate = std::max(highestRate, source.rate);
+            }
+            source.requiredEnd = std::max(source.requiredEnd, clip.sourceIn + clip.length);
+        }
+    if (!highestRate)
+        return {PackResult::NoSources, {}};
+    const auto rate = std::clamp(sampleRate ? sampleRate : highestRate, kMinRate, kMaxRate);
+    std::uintmax_t budget = 1024ull * 1024ull * 1024ull;
+    for (auto& [path, source] : sources) {
+        if (Cancelled(cancelled))
+            return {PackResult::Cancelled, {}};
+        auto media = fs::u8path(path);
+        if (source.rate != rate) {
+            media = directory / ("source-" + std::to_string(created.size() + 1) + ".wav");
+            created.push_back(media);
+            const auto result = ResampleReaperSource(fs::u8path(path), media, rate, source.requiredEnd, budget, cancelled);
+            if (result != PackResult::Ok)
+                return {result, source.name};
+            source.prepared = media;
+        }
+        std::error_code error;
+        const auto bytes = fs::file_size(media, error);
+        if (error || !bytes)
+            return {PackResult::WriteFailed, source.name};
+        if (bytes > budget)
+            return {PackResult::TooLong, source.name};
+        budget -= bytes;
+    }
+    for (auto& track : content.tracks)
+        for (auto& clip : track.clips) {
+            const auto& prepared = sources.at(clip.path).prepared;
+            if (!prepared.empty())
+                clip.path = prepared.u8string();
+        }
+    return {};
+}
+
+namespace {
+
+DraftTime DraftFromSeconds(double seconds)
+{
+    return static_cast<DraftTime>(std::llround(seconds * double(DraftSecond)));
+}
+
+double FadeSeconds(const std::vector<std::pair<double, double>>& points, uint32_t rate)
+{
+    if (points.empty() || !rate)
+        return 0.0;
+    // Points run from the clip edge inwards and are expressed in source frames.
+    return points.back().first / double(rate);
+}
+
+} // namespace
+
+std::optional<DraftContent> ReadDraftFromPackage(const fs::path& package, const fs::path& mediaDir,
+                                                 std::string* error)
+{
+    const auto fail = [error](const char* message) {
+        if (error)
+            *error = message;
+        return std::optional<DraftContent>{};
+    };
+    std::error_code ec;
+    if (!fs::is_regular_file(package, ec))
+        return fail("package-missing");
+    fs::create_directories(mediaDir, ec);
+    if (ec)
+        return fail("media-folder-unavailable");
+
+    // The package's own arrangement is the only source: audio, positions and
+    // lengths. Fades and gain live in the stored audio already.
+    Timeline timeline;
+    try {
+        timeline = ReadTimeline(package);
+    } catch (const std::exception&) {
+        return fail("timeline-unreadable");
+    }
+    DraftContent content;
+    content.title = package.stem().u8string();
+    DraftTime id = 1;
+    for (const auto& track : timeline.tracks) {
+        DraftTrack lane;
+        lane.name = track.name;
+        for (const auto& event : track.events) {
+            std::error_code ignored;
+            const auto wave = ExtractOriginalWave(package, event.sourceResource, mediaDir);
+            if (wave.empty() || !fs::is_regular_file(wave, ignored))
+                return fail("audio-member-missing");
+            DraftClip clip;
+            clip.id = id++;
+            clip.path = wave.u8string();
+            clip.name = event.name.empty() ? wave.stem().u8string() : event.name;
+            clip.start = DraftFromSeconds(event.start);
+            clip.length = DraftFromSeconds(event.duration);
+            clip.sourceLength = ProbeDraftSource(wave);
+            if (!clip.sourceLength)
+                return fail("audio-unreadable");
+            if (clip.length <= 0 || clip.length > clip.sourceLength)
+                clip.length = clip.sourceLength;
+            clip.fadeIn = std::min(DraftFromSeconds(FadeSeconds(event.fadeIn, event.sourceRate)), clip.length);
+            clip.fadeOut = std::min(DraftFromSeconds(FadeSeconds(event.fadeOut, event.sourceRate)), clip.length);
+            lane.clips.push_back(clip);
+        }
+        if (!lane.clips.empty())
+            content.tracks.push_back(std::move(lane));
+    }
+    if (content.tracks.empty())
+        return fail("package-has-no-clips");
+    if (!ValidDraft(content))
+        return fail("arrangement-invalid");
+    return content;
 }
 
 bool WriteDraftPreview(const fs::path& destination, const DraftContent& content) {
@@ -572,12 +771,30 @@ DraftTime ProbeDraftSource(const fs::path& source) {
     ma_decoder decoder{};
     if (!OpenSource(source, 0, decoder))
         return 0;
-    ma_uint64 length = 0;
+    const auto closeDecoder = [](ma_decoder* opened) { ma_decoder_uninit(opened); };
+    const std::unique_ptr<ma_decoder, decltype(closeDecoder)> guard(&decoder, closeDecoder);
     const auto rate = decoder.outputSampleRate;
+    if (!rate)
+        return 0;
+    const auto maxFrames = static_cast<ma_uint64>(DraftTimeLimit / DraftSecond) * rate;
+    ma_uint64 length = 0;
     const auto result = ma_decoder_get_length_in_pcm_frames(&decoder, &length);
-    ma_decoder_uninit(&decoder);
-    if (result != MA_SUCCESS || !rate || !length ||
-        length > static_cast<ma_uint64>(DraftTimeLimit / DraftSecond * rate))
+    if (result != MA_SUCCESS && result != MA_NOT_IMPLEMENTED)
+        return 0;
+    if (length == 0) {
+        constexpr ma_uint64 chunkFrames = 4096;
+        float samples[chunkFrames * 2];
+        for (;;) {
+            ma_uint64 got = 0;
+            const auto read = ma_decoder_read_pcm_frames(&decoder, samples, chunkFrames, &got);
+            if ((read != MA_SUCCESS && read != MA_AT_END) || got > maxFrames - length)
+                return 0;
+            length += got;
+            if (read == MA_AT_END || got == 0)
+                break;
+        }
+    }
+    if (length > maxFrames)
         return 0;
     return static_cast<DraftTime>(length * DraftSecond / rate);
 }

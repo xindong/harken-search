@@ -17,7 +17,8 @@ void FilterResultsByFileTypePolicy(
     std::vector<AudioRecord>& batch) {
     const aura::file_types::FileTypeVisibility visibility{
         state.showWAV, state.showMP3, state.showFLAC, state.showOGG,
-        state.showAIFF, state.showM4A, state.showWMA, state.showOther, state.showLosslessWavPack};
+        state.showAIFF, state.showM4A, state.showWMA, state.showOther, state.showLosslessWavPack,
+        state.showClipPackage};
     const auto policy = aura::file_types::BuildPolicy(visibility);
     if (policy.allVisible) return;
     batch.erase(
@@ -62,7 +63,8 @@ void ApplyPlaylistScopedFilters(
     input.selectedFolderPath = state.selectedFolderPath;
     input.visibility = {
         state.showWAV, state.showMP3, state.showFLAC, state.showOGG,
-        state.showAIFF, state.showM4A, state.showWMA, state.showOther, state.showLosslessWavPack};
+        state.showAIFF, state.showM4A, state.showWMA, state.showOther, state.showLosslessWavPack,
+        state.showClipPackage};
     input.records.reserve(batch.size());
     for (const auto& record : batch) {
         input.records.push_back({record.folderPath, record.extension, record.wavPackLossless.value_or(false)});

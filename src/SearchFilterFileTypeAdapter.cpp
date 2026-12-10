@@ -11,7 +11,8 @@ void ApplyFileTypePolicyToFilter(
     SearchFilter& filter) {
     const aura::file_types::FileTypeVisibility visibility{
         state.showWAV, state.showMP3, state.showFLAC, state.showOGG,
-        state.showAIFF, state.showM4A, state.showWMA, state.showOther, state.showLosslessWavPack};
+        state.showAIFF, state.showM4A, state.showWMA, state.showOther, state.showLosslessWavPack,
+        state.showClipPackage};
     const auto policy = aura::file_types::BuildPolicy(visibility);
     filter.excludeExtensions.insert(
         filter.excludeExtensions.end(),

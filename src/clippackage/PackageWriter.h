@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,17 @@ PackOutcome WriteArrangement(const std::filesystem::path& destination, const std
                              const std::function<bool()>& cancelled = {});
 PackOutcome PackDraft(const std::filesystem::path& destination, const DraftContent& content,
                       const std::function<bool()>& cancelled = {}, std::uint32_t sampleRate = 0);
+PackOutcome PrepareReaperMedia(DraftContent& content, const std::filesystem::path& directory,
+                               std::vector<std::filesystem::path>& created,
+                               const std::function<bool()>& cancelled, std::uint32_t sampleRate);
+
+// Rebuilds an editable draft from a package: extracts its audio into
+// `mediaDir` and restores tracks and clip positions from the arrangement the
+// package already carries. Fades and gain are baked into the stored audio, so
+// they are not restored as editable values.
+std::optional<DraftContent> ReadDraftFromPackage(const std::filesystem::path& package,
+                                                 const std::filesystem::path& mediaDir,
+                                                 std::string* error = nullptr);
 bool WriteDraftPreview(const std::filesystem::path& destination, const DraftContent& content);
 DraftTime ProbeDraftSource(const std::filesystem::path& source);
 
