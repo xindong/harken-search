@@ -29,3 +29,11 @@ class StartupWebUiContract(unittest.TestCase):
         shared = (ROOT / "src/StartupWebUi.cpp").read_text(encoding="utf-8")
         self.assertIn("Platform::GetExeDir()", shared)
         self.assertNotIn("GetExeDirUtf8()", shared)
+
+    def test_welcome_waits_for_webkit_paint_before_revealing_the_page(self) -> None:
+        mac_host = (ROOT / "src/platform/macos_app_host.mm").read_text(encoding="utf-8")
+        self.assertIn("requestAnimationFrame(() => requestAnimationFrame", mac_host)
+        self.assertIn('postMessage("welcome_ready")', mac_host)
+        self.assertIn('isEqualToString:@"welcome_ready"', mac_host)
+        self.assertIn("addSubview:_startupBackdrop", mac_host)
+        self.assertIn("_startupBackdrop.layer.backgroundColor", mac_host)

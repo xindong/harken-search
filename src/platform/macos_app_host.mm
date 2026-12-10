@@ -290,6 +290,8 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     std::vector<CoverModule::CoverItem> _startupCovers;
     int _reportedStartupPhase;
     int _webStartupPhase;
+    NSView* _startupBackdrop;
+    NSColor* _startupWindowBackground;
     WKWebView* _welcomeWebView;
     WKWebView* _loadingWebView;
     BOOL _welcomeContinued;
@@ -318,6 +320,13 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     WKWebViewConfiguration* welcomeConfiguration = [[configuration copy] autorelease];
     WKUserContentController* userContent = [[[WKUserContentController alloc] init] autorelease];
     welcomeConfiguration.userContentController = userContent;
+    WKUserScript* welcomePaint = [[[WKUserScript alloc]
+        initWithSource:@R"JS(
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                window.webkit.messageHandlers.startup.postMessage("welcome_ready");
+            }));
+        )JS" injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES] autorelease];
+    [userContent addUserScript:welcomePaint];
     WKUserScript* bridge = [[[WKUserScript alloc]
         initWithSource:@"window.chrome = { webview: window.webkit.messageHandlers.startup };"
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES] autorelease];
@@ -328,13 +337,23 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     _welcomeWebView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
     const ImVec4 color = kWelcomeBackgroundColor.Resolve(ThemeColors::current());
+    NSColor* background = [NSColor colorWithSRGBRed:color.x green:color.y blue:color.z alpha:1.0];
     if (@available(macOS 12.0, *)) {
-        NSColor* background = [NSColor colorWithSRGBRed:color.x green:color.y blue:color.z alpha:1.0];
         _loadingWebView.underPageBackgroundColor = background;
         _welcomeWebView.underPageBackgroundColor = background;
     }
     [self.glView addSubview:_loadingWebView];
     [self.glView addSubview:_welcomeWebView];
+
+    // WebKit initially paints its default white document. Keep the theme
+    // visible while the real page reaches its first paint.
+    _startupWindowBackground = [self.window.backgroundColor retain];
+    self.window.backgroundColor = background;
+    _startupBackdrop = [[NSView alloc] initWithFrame:self.glView.bounds];
+    _startupBackdrop.wantsLayer = YES;
+    _startupBackdrop.layer.backgroundColor = background.CGColor;
+    _startupBackdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self.glView addSubview:_startupBackdrop];
 
     // Preload under the welcome page so the handoff never exposes a blank view.
     [_welcomeWebView loadHTMLString:StartupWebString(BuildFlashUiWelcomeHtml(settings, settings.userName))
@@ -342,7 +361,18 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     [_loadingWebView loadHTMLString:StartupWebString(BuildFlashUiLoadingHtml(settings)) baseURL:nil];
 }
 
+- (void)dismissStartupBackdrop {
+    if (!_startupBackdrop) return;
+    self.window.backgroundColor = _startupWindowBackground;
+    [_startupWindowBackground release];
+    _startupWindowBackground = nil;
+    [_startupBackdrop removeFromSuperview];
+    [_startupBackdrop release];
+    _startupBackdrop = nil;
+}
+
 - (void)dismissWelcomePage {
+    [self dismissStartupBackdrop];
     if (!_welcomeWebView) return;
     [_welcomeWebView.configuration.userContentController removeScriptMessageHandlerForName:@"startup"];
     _welcomeWebView.navigationDelegate = nil;
@@ -363,7 +393,12 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
       didReceiveScriptMessage:(WKScriptMessage*)message {
     if (message.webView != _welcomeWebView || !message.frameInfo.isMainFrame ||
         ![message.body isKindOfClass:[NSString class]]) return;
-    if ([message.body isEqualToString:@"welcome_continue"]) _welcomeContinued = YES;
+    if ([message.body isEqualToString:@"welcome_ready"]) {
+        [self dismissStartupBackdrop];
+        if (self.window.isKeyWindow) [self.window makeFirstResponder:_welcomeWebView];
+    } else if ([message.body isEqualToString:@"welcome_continue"]) {
+        _welcomeContinued = YES;
+    }
 }
 
 - (void)webView:(WKWebView*)webView decidePolicyForNavigationAction:(WKNavigationAction*)action
@@ -373,11 +408,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 }
 
 - (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)navigation {
-    if (webView == _loadingWebView) {
-        _loadingPageReady = YES;
-    } else if (webView == _welcomeWebView && self.window.isKeyWindow && !_welcomeContinued) {
-        [self.window makeFirstResponder:_welcomeWebView];
-    }
+    if (webView == _loadingWebView) _loadingPageReady = YES;
 }
 
 - (void)startupPageFailed:(NSError*)error {
@@ -603,7 +634,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 - (void)renderFrame {
     if (self.shouldClose) return;
     if (_welcomeWebView) {
-        if (!_welcomeContinued || !_loadingPageReady) return;
+        if (_startupBackdrop || !_welcomeContinued || !_loadingPageReady) return;
         [self dismissWelcomePage];
         _startup.start();
         _reportedStartupPhase = -1;
