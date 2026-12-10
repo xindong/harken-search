@@ -3371,7 +3371,6 @@ endif()
 add_executable(TestMp3Id3Reader EXCLUDE_FROM_ALL
     tests/test_mp3_id3_reader.cpp
     src/MetadataReader.cpp
-    src/Utils.cpp
     src/platform/filesystem_std.cpp
 )
 if(WIN32)
