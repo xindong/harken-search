@@ -13,6 +13,7 @@
 // Database.h uses that name for its folder tree, so rename the SDK one.
 #define FolderInfo MacOSLegacyFolderInfo
 #import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
 #undef FolderInfo
 #import <OpenGL/gl.h>
 #import <OpenGL/OpenGL.h>
@@ -28,6 +29,7 @@
 #include "FileBrowser.h"
 #include "Localization.h"
 #include "PlaybackHistoryStateAdapter.h"
+#include "StartupWebUi.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
 #include "UIRenderer.h"
@@ -40,7 +42,6 @@
 #include "ui/UiScale.h"
 
 #include <algorithm>
-#include <cfloat>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -228,6 +229,13 @@ static void ProbeTheme(const AppState& state) {
 
 using Platform::MacOS::StartupProgress;
 using StartupPhase = StartupProgress::Phase;
+using HarkenSearch::StartupWebUi::BuildFlashUiWelcomeHtml;
+using HarkenSearch::StartupWebUi::BuildFlashUiLoadingHtml;
+using HarkenSearch::StartupWebUi::BuildProgressScript;
+
+static NSString* StartupWebString(const std::wstring& text) {
+    return [NSString stringWithUTF8String:WideToUtf8(text).c_str()];
+}
 
 static LStr StartupPhaseText(StartupPhase phase, bool hasCovers) {
     switch (phase) {
@@ -239,33 +247,9 @@ static LStr StartupPhaseText(StartupPhase phase, bool hasCovers) {
         case StartupPhase::PrepareCovers: return LStr::Splash_StageCoverWarm;
         case StartupPhase::WarmCovers:
             return hasCovers ? LStr::Splash_WarmFirstCover : LStr::Splash_PrepareCoverList;
+        case StartupPhase::Ready: return LStr::Done;
         default: return LStr::Splash_StageAlmostReady;
     }
-}
-
-static void RenderStartupProgress(const StartupProgress& progress, bool hasCovers,
-                                  StartupProgress::Clock::time_point now) {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float width = std::min(viewport->Size.x - 32.0f, 420.0f);
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float height = style.WindowPadding.y * 2.0f + ImGui::GetTextLineHeight() +
-                         style.ItemSpacing.y + ImGui::GetFrameHeight();
-    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(width, height));
-    ImGui::Begin("##MacStartupProgress", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
-                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::TextUnformatted(GetLocalizedString(StartupPhaseText(progress.phase(), hasCovers)));
-    std::string label = std::to_string(progress.completed()) + "/" + std::to_string(StartupProgress::total);
-    if (progress.showSlowHint(now)) {
-        label += " · ";
-        label += GetLocalizedString(LStr::Splash_StageSlowHint);
-    }
-    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ThemeColors::current().toolbarAccent);
-    ImGui::ProgressBar(static_cast<float>(progress.completed()) / StartupProgress::total,
-                       ImVec2(-FLT_MIN, 0.0f), label.c_str());
-    ImGui::PopStyleColor();
-    ImGui::End();
 }
 
 static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& state) {
@@ -295,7 +279,8 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     return covers;
 }
 
-@interface HarkenAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate> {
+@interface HarkenAppDelegate : NSObject
+    <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler> {
     std::unique_ptr<AppState> _appState;
     aura::playback::PlayStatsGate _playStatsGate;
     std::uint64_t _playStatsLoadToken;
@@ -303,6 +288,14 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     StartupProgress::Clock::time_point _startupDeadline;
     std::vector<CoverModule::CoverItem> _startupCovers;
     int _reportedStartupPhase;
+    int _webStartupPhase;
+    WKWebView* _welcomeWebView;
+    WKWebView* _loadingWebView;
+    BOOL _welcomeContinued;
+    BOOL _loadingPageReady;
+    BOOL _finalProgressApplied;
+    StartupProgress::Clock::time_point _finalProgressAt;
+    BOOL _reopenLibrary;
 }
 @property (nonatomic, strong) HarkenAppWindow* window;
 @property (nonatomic, strong) HarkenAppOpenGLView* glView;
@@ -311,6 +304,104 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 @end
 
 @implementation HarkenAppDelegate
+
+- (void)showStartupPages {
+    const AppSettings& settings = _appState->settings;
+    WKWebViewConfiguration* configuration = [[[WKWebViewConfiguration alloc] init] autorelease];
+    configuration.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
+    _loadingWebView = [[WKWebView alloc] initWithFrame:self.glView.bounds configuration:configuration];
+    _loadingWebView.navigationDelegate = self;
+    _loadingWebView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    // Keep the shared page and its message protocol identical to WebView2.
+    WKWebViewConfiguration* welcomeConfiguration = [[configuration copy] autorelease];
+    WKUserContentController* userContent = [[[WKUserContentController alloc] init] autorelease];
+    welcomeConfiguration.userContentController = userContent;
+    WKUserScript* bridge = [[[WKUserScript alloc]
+        initWithSource:@"window.chrome = { webview: window.webkit.messageHandlers.startup };"
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES] autorelease];
+    [userContent addUserScript:bridge];
+    [userContent addScriptMessageHandler:self name:@"startup"];
+    _welcomeWebView = [[WKWebView alloc] initWithFrame:self.glView.bounds configuration:welcomeConfiguration];
+    _welcomeWebView.navigationDelegate = self;
+    _welcomeWebView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    const ImVec4 color = kWelcomeBackgroundColor.Resolve(ThemeColors::current());
+    if (@available(macOS 12.0, *)) {
+        NSColor* background = [NSColor colorWithSRGBRed:color.x green:color.y blue:color.z alpha:1.0];
+        _loadingWebView.underPageBackgroundColor = background;
+        _welcomeWebView.underPageBackgroundColor = background;
+    }
+    [self.glView addSubview:_loadingWebView];
+    [self.glView addSubview:_welcomeWebView];
+
+    // Preload under the welcome page so the handoff never exposes a blank view.
+    [_welcomeWebView loadHTMLString:StartupWebString(BuildFlashUiWelcomeHtml(settings, settings.userName))
+                            baseURL:nil];
+    [_loadingWebView loadHTMLString:StartupWebString(BuildFlashUiLoadingHtml(settings)) baseURL:nil];
+}
+
+- (void)dismissWelcomePage {
+    if (!_welcomeWebView) return;
+    [_welcomeWebView.configuration.userContentController removeScriptMessageHandlerForName:@"startup"];
+    _welcomeWebView.navigationDelegate = nil;
+    [_welcomeWebView removeFromSuperview];
+    [_welcomeWebView release];
+    _welcomeWebView = nil;
+}
+
+- (void)dismissStartupPages {
+    [self dismissWelcomePage];
+    _loadingWebView.navigationDelegate = nil;
+    [_loadingWebView removeFromSuperview];
+    [_loadingWebView release];
+    _loadingWebView = nil;
+}
+
+- (void)userContentController:(WKUserContentController*)controller
+      didReceiveScriptMessage:(WKScriptMessage*)message {
+    if (message.webView != _welcomeWebView || !message.frameInfo.isMainFrame ||
+        ![message.body isKindOfClass:[NSString class]]) return;
+    if ([message.body isEqualToString:@"welcome_continue"]) _welcomeContinued = YES;
+}
+
+- (void)webView:(WKWebView*)webView decidePolicyForNavigationAction:(WKNavigationAction*)action
+    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+    const BOOL isStartupPage = [action.request.URL.absoluteString isEqualToString:@"about:blank"];
+    decisionHandler(isStartupPage ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)navigation {
+    if (webView == _loadingWebView) {
+        _loadingPageReady = YES;
+    } else if (webView == _welcomeWebView && self.window.isKeyWindow && !_welcomeContinued) {
+        [self.window makeFirstResponder:_welcomeWebView];
+    }
+}
+
+- (void)startupPageFailed:(NSError*)error {
+    NSLog(@"Harken Search startup page failed: %@", error.localizedDescription);
+    [self dismissStartupPages];
+    if (_reopenLibrary && !_startup.active()) {
+        _startup.start();
+        _reportedStartupPhase = -1;
+    }
+}
+
+- (void)webView:(WKWebView*)webView didFailProvisionalNavigation:(WKNavigation*)navigation
+      withError:(NSError*)error {
+    [self startupPageFailed:error];
+}
+
+- (void)webView:(WKWebView*)webView didFailNavigation:(WKNavigation*)navigation
+      withError:(NSError*)error {
+    [self startupPageFailed:error];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView*)webView {
+    [self startupPageFailed:[NSError errorWithDomain:WKErrorDomain
+                                             code:WKErrorWebContentProcessTerminated userInfo:nil]];
+}
 
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
     const NSRect frame = NSMakeRect(0, 0, 1180, 760);
@@ -402,13 +493,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     harken::theme_schedule::Initialize(g_appSettingsPathUtf8);
     harken::theme_schedule::Tick(*_appState, true);
     UpdateThemeForFrame(*_appState);
-    // Same startup step the Windows host performs: reopen the library that was
-    // last used, through the product's own database switch path.
-    if (!_appState->currentDbPathUtf8.empty() &&
-        PathExistsUtf8(_appState->currentDbPathUtf8)) {
-        _startup.start();
-        _reportedStartupPhase = -1;
-    }
+    _reopenLibrary = !_appState->currentDbPathUtf8.empty() &&
+        PathExistsUtf8(_appState->currentDbPathUtf8);
+    [self showStartupPages];
 
     Platform::Shim::RegisterMainWindow((__bridge void*)self.window);
     [self.window makeKeyAndOrderFront:nil];
@@ -437,6 +524,10 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     switch (_startup.phase()) {
         case StartupPhase::OpenDatabase:
             _startup.presented(now);
+            if (!_reopenLibrary) {
+                _startup.advance();
+                break;
+            }
             AppendDiagLogF(L"STARTUP: reopening library %hs", state.currentDbPathUtf8.c_str());
             if (BeginSwitchDatabase(state, state.currentDbPathUtf8))
                 _startup.advance();
@@ -444,6 +535,10 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
                 _startup.cancel();
             break;
         case StartupPhase::WaitForDatabase:
+            if (!_reopenLibrary) {
+                _startup.advance();
+                break;
+            }
             PumpDatabaseSwitchIfPending(state);
             if (!state.dbSwitchInProgress) {
                 if (state.dbSwitchJustCompleted && state.database.isOpen())
@@ -506,6 +601,13 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
 - (void)renderFrame {
     if (self.shouldClose) return;
+    if (_welcomeWebView) {
+        if (!_welcomeContinued || !_loadingPageReady) return;
+        [self dismissWelcomePage];
+        _startup.start();
+        _reportedStartupPhase = -1;
+        _webStartupPhase = -1;
+    }
     const auto now = StartupProgress::Clock::now();
     if (!_startup.canRender(now)) return;
     [[self.glView openGLContext] makeCurrentContext];
@@ -520,7 +622,23 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     if (std::getenv("HARKEN_UI_INPUT_PROBE")) ProbeInput(ImGui::GetIO());
 
     if (_startup.active()) {
-        RenderStartupProgress(_startup, !_startupCovers.empty(), now);
+        const int completed = _startup.completed();
+        if (_loadingWebView && _webStartupPhase != completed) {
+            _webStartupPhase = completed;
+            const auto phase = _startup.phase();
+            const auto script = BuildProgressScript(completed, StartupProgress::total,
+                GetLocalizedString(StartupPhaseText(phase, !_startupCovers.empty())));
+            [_loadingWebView evaluateJavaScript:StartupWebString(script)
+                             completionHandler:^(id result, NSError* error) {
+                if (!self->_loadingWebView) return;
+                if (error) {
+                    [self startupPageFailed:error];
+                } else if (phase == StartupPhase::Ready) {
+                    self->_finalProgressAt = StartupProgress::Clock::now();
+                    self->_finalProgressApplied = YES;
+                }
+            }];
+        }
     } else if (_appState) {
         AppState& state = *_appState;
         if (state.dbSwitchNeedsRefresh) {
@@ -600,7 +718,17 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     [[self.glView openGLContext] flushBuffer];
-    if (_startup.active()) [self advanceStartupAfterPresent];
+    if (_startup.active()) {
+        // The shared progress bar animates for 280 ms. The native Ready
+        // phase also holds the loading page for 200 ms after presentation.
+        if (_startup.phase() == StartupPhase::Ready && _loadingWebView &&
+            (!_finalProgressApplied || now - _finalProgressAt < std::chrono::milliseconds(120))) return;
+        [self advanceStartupAfterPresent];
+    } else if (_loadingWebView) {
+        // The first ImGui frame is already in the drawable when WebKit leaves.
+        [self dismissStartupPages];
+        [self makeImGuiTextResponderFirstResponder];
+    }
 }
 
 // ImGui's macOS backend receives typed characters through the text-input
@@ -617,7 +745,11 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 }
 
 - (void)windowDidBecomeKey:(NSNotification*)notification {
-    [self makeImGuiTextResponderFirstResponder];
+    if (_welcomeWebView) {
+        [self.window makeFirstResponder:_welcomeWebView];
+    } else if (!_loadingWebView) {
+        [self makeImGuiTextResponderFirstResponder];
+    }
 }
 
 - (BOOL)windowShouldClose:(NSWindow*)sender {
@@ -631,6 +763,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     Platform::Shim::RegisterMainWindow(nullptr);
     [self.renderTimer invalidate];
     self.renderTimer = nil;
+    [self dismissStartupPages];
     if (_appState && _appState->settingsDirty) {
         SaveAppSettings(*_appState);
     }

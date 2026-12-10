@@ -8,10 +8,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
-LOADING = SOURCE.split("static std::wstring BuildFlashUiLoadingHtml(", 1)[1].split("\n}\n", 1)[0]
+SOURCE = (ROOT / "src" / "StartupWebUi.cpp").read_text(encoding="utf-8")
+LOADING = SOURCE.split("std::wstring BuildFlashUiLoadingHtml(", 1)[1].split("\n}\n", 1)[0]
 WELCOME = SOURCE.split(
-    "static std::wstring BuildFlashUiWelcomeHtml(const AppSettings& settings, const std::string& userNameUtf8) {",
+    "std::wstring BuildFlashUiWelcomeHtml(const AppSettings& settings, const std::string& userNameUtf8) {",
     1,
 )[1].split("\n}\n", 1)[0]
 CSS = SOURCE.split("static void AppendStartupMascotCss(std::wstring& html) {", 1)[1].split("\n}\n", 1)[0]
