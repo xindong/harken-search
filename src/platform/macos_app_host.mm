@@ -39,6 +39,7 @@
 #include "macos_startup_progress.h"
 #include "platform/shim_window.h"
 #include "platform/system.h"
+#include "platform/text_encoding.h"
 #include "ui/UiScale.h"
 
 #include <algorithm>
@@ -234,7 +235,7 @@ using HarkenSearch::StartupWebUi::BuildFlashUiLoadingHtml;
 using HarkenSearch::StartupWebUi::BuildProgressScript;
 
 static NSString* StartupWebString(const std::wstring& text) {
-    return [NSString stringWithUTF8String:WideToUtf8(text).c_str()];
+    return [NSString stringWithUTF8String:Platform::TextEncoding::WideToUtf8Strict(text).c_str()];
 }
 
 static LStr StartupPhaseText(StartupPhase phase, bool hasCovers) {

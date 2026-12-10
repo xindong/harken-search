@@ -17,3 +17,15 @@ class StartupWebUiContract(unittest.TestCase):
             self.assertIn("BuildFlashUiLoadingHtml(", source)
             self.assertIn("BuildProgressScript(", source)
         self.assertNotIn("##MacStartupProgress", mac_host)
+
+    def test_unicode_pages_use_platform_text_encoding(self) -> None:
+        shared = (ROOT / "src/StartupWebUi.cpp").read_text(encoding="utf-8")
+        mac_host = (ROOT / "src/platform/macos_app_host.mm").read_text(encoding="utf-8")
+        self.assertIn('Utf8ToWidePermissive(JsonEscape(displayNameUtf8))', shared)
+        self.assertIn('Utf8ToWidePermissive(JsonEscape(message))', shared)
+        self.assertIn('Platform::TextEncoding::WideToUtf8Strict(text)', mac_host)
+
+    def test_brand_asset_is_resolved_from_the_executable(self) -> None:
+        shared = (ROOT / "src/StartupWebUi.cpp").read_text(encoding="utf-8")
+        self.assertIn("Platform::GetExeDir()", shared)
+        self.assertNotIn("GetExeDirUtf8()", shared)

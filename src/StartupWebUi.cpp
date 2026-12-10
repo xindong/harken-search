@@ -5,9 +5,10 @@
 #include "Localization.h"
 #include "StartupLoadingMascotArt.h"
 #include "Theme.h"
-#include "Utils.h"
 #include "WelcomeGreeting.h"
 #include "platform/filesystem.h"
+#include "platform/system.h"
+#include "platform/text_encoding.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,8 @@
 #include <cwchar>
 
 namespace HarkenSearch::StartupWebUi {
+
+using Platform::TextEncoding::Utf8ToWidePermissive;
 
 static constexpr wchar_t SUB_W_T[] = L"Preparing your sound workspace...";
 
@@ -137,10 +140,10 @@ static bool ReadBinaryFile(const std::string& pathUtf8, std::string& outBytes) {
 static std::string BuildStartupBrandLogoDataUri() {
 #ifdef _WIN32
     const std::string relativePath = "assets\\logos\\brand\\harken-search-menu-wordmark-orange.png";
-    const std::string executableAsset = GetExeDirUtf8() + "\\" + relativePath;
+    const std::string executableAsset = Platform::GetExeDir() + "\\" + relativePath;
 #else
     const std::string relativePath = "assets/logos/brand/harken-search-menu-wordmark-orange.png";
-    const std::string executableAsset = GetExeDirUtf8() + "/" + relativePath;
+    const std::string executableAsset = Platform::GetExeDir() + "/" + relativePath;
 #endif
     const std::string candidates[] = {
         executableAsset,
@@ -157,7 +160,7 @@ static std::string BuildStartupBrandLogoDataUri() {
 static void AppendStartupBrandLogoCss(std::wstring& html) {
     const std::string logoDataUri = BuildStartupBrandLogoDataUri();
     if (logoDataUri.empty()) return; // Preserve the visible Harken Search text.
-    html += L".brand-word{background-image:url('" + Utf8ToWide(logoDataUri) +
+    html += L".brand-word{background-image:url('" + Utf8ToWidePermissive(logoDataUri) +
         L"');background-repeat:no-repeat;background-position:left center;"
         L"background-size:290px auto;width:290px;height:44px;"
         L"color:transparent!important;font-size:0!important;text-shadow:none!important;}\n";
@@ -371,7 +374,7 @@ static std::string JsonEscape(const std::string& s) {
 
 std::wstring BuildProgressScript(int loaded, int total, const std::string& message) {
     return L"window.updateProgress(" + std::to_wstring(loaded) + L", " +
-           std::to_wstring(total) + L", \"" + Utf8ToWide(JsonEscape(message)) + L"\");";
+           std::to_wstring(total) + L", \"" + Utf8ToWidePermissive(JsonEscape(message)) + L"\");";
 }
 
 // Loading-page HTML: energy-vortex particles and progress updates.
@@ -702,7 +705,7 @@ std::wstring BuildFlashUiLoadingHtml(const AppSettings& settings) {
 )HTML_L2";
     const std::string loadingAvatarMarkup = BuildStartupAvatarMarkup(settings);
     html += loadingAvatarMarkup.empty() ? std::wstring(HarkenSearch::kStartupLoadingMascotArtwork)
-                                        : Utf8ToWide(loadingAvatarMarkup);
+                                        : Utf8ToWidePermissive(loadingAvatarMarkup);
     html += LR"HTML_L2(
       </div>
       <div class="status-text" id="statusText">Preparing your sound workspace...</div>
@@ -731,7 +734,7 @@ std::wstring BuildFlashUiLoadingHtml(const AppSettings& settings) {
     html += L"    const themeTextGlow = \"" + themeTextGlow + L"\";\n";
     html += L"    const canvasWash = \"" + tokenCanvasWash + L"\";\n";
     html += L"    const themedParticleChance = " + themedParticleChance + L";\n";
-    html += L"    const slowHint = \"" + Utf8ToWide(JsonEscape(std::string(L(Splash_StageSlowHint)))) + L"\";\n";
+    html += L"    const slowHint = \"" + Utf8ToWidePermissive(JsonEscape(std::string(L(Splash_StageSlowHint)))) + L"\";\n";
     html += LR"HTML_L3(
     const canvas = document.getElementById("fx");
     const ctx = canvas.getContext("2d");
@@ -931,7 +934,7 @@ std::wstring BuildFlashUiLoadingHtml(const AppSettings& settings) {
                 lq += repl.size();
             }
         }
-        const std::wstring ariaW = L"aria-label=\"" + Utf8ToWide(L(Splash_AriaContinue)) + L"\"";
+        const std::wstring ariaW = L"aria-label=\"" + Utf8ToWidePermissive(L(Splash_AriaContinue)) + L"\"";
         pos = 0;
         while ((pos = html.find(L"aria-label=\"Continue\"", pos)) != std::wstring::npos) {
             html.replace(pos, sizeof(L"aria-label=\"Continue\"") / sizeof(wchar_t) - 1, ariaW);
@@ -1314,7 +1317,7 @@ std::wstring BuildFlashUiWelcomeHtml(const AppSettings& settings, const std::str
 )HTML_W2";
     const std::string welcomeAvatarMarkup = BuildStartupAvatarMarkup(settings);
     html += welcomeAvatarMarkup.empty() ? std::wstring(HarkenSearch::kStartupLoadingMascotArtwork)
-                                        : Utf8ToWide(welcomeAvatarMarkup);
+                                        : Utf8ToWidePermissive(welcomeAvatarMarkup);
     html += LR"HTML_W2(
       </div>
       <div class="welcome-copy">
@@ -1339,11 +1342,11 @@ std::wstring BuildFlashUiWelcomeHtml(const AppSettings& settings, const std::str
     html += L"    const themeTextGlow = \"" + themeTextGlow + L"\";\n";
     html += L"    const canvasWash = \"" + tokenCanvasWash + L"\";\n";
     html += L"    const themedParticleChance = " + themedParticleChance + L";\n";
-    html += L"    const welcomeTitle = \"" + Utf8ToWide(JsonEscape(titleUtf8)) + L"\";\n";
-    html += L"    const welcomeName = \"" + Utf8ToWide(JsonEscape(displayNameUtf8)) + L"\";\n";
-    html += L"    const welcomeSubtitle = \"" + Utf8ToWide(JsonEscape(subtitleUtf8)) + L"\";\n";
-    html += L"    const welcomeHint = \"" + Utf8ToWide(JsonEscape(hintUtf8)) + L"\";\n";
-    html += L"    const welcomeButton = \"" + Utf8ToWide(JsonEscape(buttonUtf8)) + L"\";\n";
+    html += L"    const welcomeTitle = \"" + Utf8ToWidePermissive(JsonEscape(titleUtf8)) + L"\";\n";
+    html += L"    const welcomeName = \"" + Utf8ToWidePermissive(JsonEscape(displayNameUtf8)) + L"\";\n";
+    html += L"    const welcomeSubtitle = \"" + Utf8ToWidePermissive(JsonEscape(subtitleUtf8)) + L"\";\n";
+    html += L"    const welcomeHint = \"" + Utf8ToWidePermissive(JsonEscape(hintUtf8)) + L"\";\n";
+    html += L"    const welcomeButton = \"" + Utf8ToWidePermissive(JsonEscape(buttonUtf8)) + L"\";\n";
     html += LR"HTML_W3(
     const canvas = document.getElementById("fx");
     const ctx = canvas.getContext("2d");
@@ -1521,7 +1524,7 @@ std::wstring BuildFlashUiWelcomeHtml(const AppSettings& settings, const std::str
 )HTML_W3";
     // Fill welcome template defaults from the localization ledger.
     {
-        const std::wstring subW = Utf8ToWide(subtitleUtf8);
+        const std::wstring subW = Utf8ToWidePermissive(subtitleUtf8);
         size_t pos = 0;
         while ((pos = html.find(SUB_W_T, pos)) != std::wstring::npos) {
             html.replace(pos, sizeof(SUB_W_T) / sizeof(wchar_t) - 1, subW);
@@ -1538,7 +1541,7 @@ std::wstring BuildFlashUiWelcomeHtml(const AppSettings& settings, const std::str
                 lq += repl.size();
             }
         }
-        const std::wstring ariaW = L"aria-label=\"" + Utf8ToWide(L(Splash_AriaContinue)) + L"\"";
+        const std::wstring ariaW = L"aria-label=\"" + Utf8ToWidePermissive(L(Splash_AriaContinue)) + L"\"";
         pos = 0;
         while ((pos = html.find(L"aria-label=\"Continue\"", pos)) != std::wstring::npos) {
             html.replace(pos, sizeof(L"aria-label=\"Continue\"") / sizeof(wchar_t) - 1, ariaW);

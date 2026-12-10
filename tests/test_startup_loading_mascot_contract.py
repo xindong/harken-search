@@ -34,7 +34,7 @@ def mount(section: str) -> str:
         re.escape(SLOT)
         + r'\n\)HTML_[LW]2";\n\s*const std::string (\w+) = BuildStartupAvatarMarkup\(settings\);'
         + r'\n\s*html \+= \1\.empty\(\) \? std::wstring\(HarkenSearch::kStartupLoadingMascotArtwork\)'
-        + r'\n\s*: Utf8ToWide\(\1\);',
+        + r'\n\s*: Utf8ToWidePermissive\(\1\);',
         section,
     )
     return match.group(1) if match else ""
