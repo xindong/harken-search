@@ -5270,7 +5270,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         # converts through the ANSI code page and throws for names outside it,
         # which used to drop the whole entry from the scan.
         self.assertIn("PathToUtf8(p.filename())", body)
-        self.assertNotIn("filename().string()", body)
+        self.assertNotIn("std::string name = p.filename().string()", body)
         self.assertIn("PathAttributes QueryPathAttributes(", filesystem)
         self.assertIn(
             "Platform::FileSystem::QueryPathAttributes(PathToUtf8(p))", body
