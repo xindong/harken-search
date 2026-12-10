@@ -441,7 +441,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         case StartupPhase::OpenDatabase:
             _startup.presented(now);
             AppendDiagLogF(L"STARTUP: reopening library %hs", state.currentDbPathUtf8.c_str());
-            if (BeginSwitchDatabase(state, state.currentDbPathUtf8))
+            if (BeginStartupDatabaseSwitch(state, state.currentDbPathUtf8))
                 _startup.advance();
             else
                 _startup.cancel();
@@ -548,6 +548,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
         const double watcherNow = ImGui::GetTime();
         if (!state.dbSwitchInProgress && !state.isScanning.load() &&
+            state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Ready &&
             watcherNow - state.lastWatcherRefreshTime >= 1.0) {
             state.lastWatcherRefreshTime = watcherNow;
             state.database.refreshFileSystemWatcher();
@@ -606,14 +607,15 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     [[self.glView openGLContext] flushBuffer];
-    if (_appState && !_startup.active() && _deferredUcsStartupGeneration != 0) {
+    if (_appState && !_startup.active() && _deferredUcsStartupGeneration != 0 &&
+        !_appState->dbSwitchInProgress) {
         AppState& state = *_appState;
         if (_deferredUcsStartupGeneration != state.backfillDbGeneration || !state.database.isOpen()) {
             _deferredUcsStartupGeneration = 0;
         } else {
             const auto repair = state.database.ucsIndexStartupState();
             if (repair == Database::UcsIndexStartupState::Pending) {
-                if (ImGui::GetFrameCount() > 1) state.database.startDeferredUcsIndexRepair();
+                state.database.startDeferredUcsIndexRepair();
             } else {
                 _deferredUcsStartupGeneration = 0;
                 if (repair == Database::UcsIndexStartupState::Ready) {

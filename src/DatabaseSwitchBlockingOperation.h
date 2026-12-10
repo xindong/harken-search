@@ -27,6 +27,7 @@ struct BlockingDatabaseSwitchRequest {
     bool replacingCurrent = false;
     std::string* errorOut = nullptr;
     std::string* recoveryPathOut = nullptr;
+    bool deferUcsStartupRepair = false;
 };
 
 class BlockingDatabaseSwitchEnvironment {

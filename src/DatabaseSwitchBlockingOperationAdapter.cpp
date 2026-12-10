@@ -74,7 +74,8 @@ public:
         }
         return database_.open(pathUtf8, true,
 #ifdef __APPLE__
-            Database::UcsIndexOpenPolicy::DeferDirtyRepair
+            request_.deferUcsStartupRepair ? Database::UcsIndexOpenPolicy::DeferDirtyRepair
+                                          : Database::UcsIndexOpenPolicy::Synchronous
 #else
             Database::UcsIndexOpenPolicy::Synchronous
 #endif
