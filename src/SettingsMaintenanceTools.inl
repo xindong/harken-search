@@ -564,26 +564,13 @@
                     }
                     ImGui::Spacing();
                     ImGui::Separator();
+                    ImGui::TextDisabled("%s", L(Relink_Title));
                     if (state.openRelinkMaintenanceSettings) {
                         ImGui::SetScrollHereY(0.0f);
                         state.openRelinkMaintenanceSettings = false;
                     }
-                    ImGui::TextDisabled("%s", L(Relink_Title));
                     if (aura::ui::ActionButton(relinkLabel, ImVec2(actionW, actionH))) {
                         state.showRelinkDialog = true;
                         state.panelRelink.visible = true;
                     }
                     }
-
-
-ImGui::Spacing();
-ImGui::Separator();
-ImGui::TextDisabled("%s", L(Relink_Title));
-if (state.openRelinkMaintenanceSettings) {
-    ImGui::SetScrollHereY(0.0f);
-    state.openRelinkMaintenanceSettings = false;
-}
-if (aura::ui::ActionButton(L(Relink_OpenWindowBtn))) {
-    state.showRelinkDialog = true;
-    state.panelRelink.visible = true;
-}
