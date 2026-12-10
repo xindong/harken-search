@@ -10313,6 +10313,8 @@ static const char* GetSearchMetadataFieldLabel(const SearchMetadataFieldMatch& m
     if (match.field == "bpm") return L(Col_BPM);
     if (match.field == "musical_key") return L(Col_MusicalKey);
     if (match.field == "mood") return L(Col_Mood);
+    if (match.field == "designer") return L(MetaLabel_Designer);
+    if (match.field == "subcategory") return L(MetaLabel_SubCategory);
     return match.field.c_str();
 }
 
@@ -33582,6 +33584,36 @@ void AppState::RequestMetadataBatchCancel() {
     if (metadataBatch.Active()) metadataBatch.RequestCancel();
 }
 
+static void PumpExternalAiMetadataRefresh(AppState& state) {
+    static int64_t observedDatabaseGeneration = -1;
+    static std::string observedMetadataRevision;
+    static std::chrono::steady_clock::time_point nextPoll{};
+    if (!state.database.isOpen() || state.dbSwitchInProgress || state.needsDatabaseRefresh ||
+        state.viewMode != ViewMode::Database || state.isScanning.load(std::memory_order_acquire) ||
+        state.asyncSearchInProgress || state.loadingMore || state.lastAppliedSearchText != state.searchBuffer) {
+        return;
+    }
+    if (observedDatabaseGeneration != state.backfillDbGeneration) {
+        observedDatabaseGeneration = state.backfillDbGeneration;
+        observedMetadataRevision.clear();
+        nextPoll = {};
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now < nextPoll) return;
+    nextPoll = now + std::chrono::seconds(1);
+    const auto revision = state.database.externalAiMetadataRevision();
+    if (!revision || *revision == observedMetadataRevision || !state.database.invalidateFacetQueryCache()) return;
+
+    state.database.bumpDataRevision();
+    const int pageSize = AppState::PAGE_SIZE;
+    const int resultLimit = std::max(state.loadedCount, pageSize);
+    // The cover-refresh flag is what keeps the current multi-selection by file
+    // ID. A plain refresh clears it, even when the edited file is not selected.
+    if (RefreshSearchResultsWithRowLimit(state, false, resultLimit, true) != 0) {
+        observedMetadataRevision = *revision;
+    }
+}
+
 static void PumpExternalAiWriteBridge(AppState& state) {    static int frameSkip = 0;
     if (++frameSkip % 60 == 0) {
         const std::string library = state.currentDbPathUtf8;
@@ -33635,6 +33667,7 @@ void RenderUI(AppState& state) {
     }
 #endif
     PumpExternalAiWriteBridge(state);
+    PumpExternalAiMetadataRefresh(state);
     // 批量改元数据是后台会话：每帧开头取一次结果，回填必须发生在界面线程。
     state.PumpMetadataBatch();
     if (state.pendingReverseRestore && state.settings.transportEffectVisibility.reverse &&

@@ -276,15 +276,13 @@
             environmentValue("USERPROFILE"),environmentValue("APPDATA"),environmentValue("CODEX_HOME"),
             Platform::HarkenUserData::PreviewIsolationActive(),Platform::HarkenUserData::PreviewIsolationRootUtf8()};
         const bool linkReady=page.settings.enabled&&!page.dirty&&hasConnector&&
-            !linkRoot.spansVolumes&&!linkTarget.libraryId.empty()&&
+            !linkTarget.libraryId.empty()&&
             !linkTarget.databasePath.empty()&&!linkTarget.rootPath.empty()&&!linkTarget.settingsPath.empty();
         if (!hasConnector) {
             ImGui::TextDisabled("%s",L(ExtAi_ConnectNoExe));
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextDisabled("%s",linkTarget.executablePath.c_str());
             ImGui::PopTextWrapPos();
-        } else if (linkRoot.spansVolumes) {
-            ImGui::TextDisabled("%s",L(ExtAi_ConnectMultiVolume));
         } else if (!linkReady) {
             ImGui::TextDisabled("%s",L(ExtAi_ConnectNotReady));
         }
