@@ -1744,6 +1744,7 @@ public:
         int limit, int64_t lastClaimedFileId, bool incrementalOnly);
     bool saveWaveformDetailBatch(const std::vector<WaveformDetailBatchEntry>& batch);
 private:
+    bool openReadOnlyConnection(const std::string& dbPath);
     void closeConnection();
     struct RelinkPathStatement;
     bool updateFilePathImpl(
@@ -1885,6 +1886,7 @@ public:
     std::string m_lastError;
     std::string m_mainDbPath;  // 主数据库路径（meta.db）
     bool m_hasId3TextTags = false;
+    bool m_hasHarkenMeta = false;
     bool m_isPrimaryConnection = false;  // true only for the single app-owned DB connection
     std::atomic<UcsIndexStartupState> m_ucsStartupState{UcsIndexStartupState::Ready};
     std::atomic<bool> m_cancelUcsStartupRepair{false};

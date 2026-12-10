@@ -1126,6 +1126,17 @@ static const char* kRecordColumnsAf =
     "af.musical_key_camelot, af.key_confidence, af.key_source, af.bpm_confidence, af.bpm_source, "
     "af.mood_valence, af.mood_arousal, af.mood_source";
 
+static const char* SearchRecordColumns(bool hasHarkenMeta) {
+    if (hasHarkenMeta) return kRecordColumnsAf;
+    static const std::string legacyColumns = [] {
+        constexpr std::string_view column = "af.harken_meta";
+        std::string columns = kRecordColumnsAf;
+        columns.replace(columns.find(column), column.size(), "NULL");
+        return columns;
+    }();
+    return legacyColumns.c_str();
+}
+
 // Forward declaration (used by schema helpers below)
 static std::string safeGetText(sqlite3_stmt* stmt, int col);
 static std::string MakeFolderPathUpperBound(const std::string& folderPath);
@@ -2092,6 +2103,15 @@ bool Database::open(const std::string& dbPath, bool isPrimary, UcsIndexOpenPolic
         return cleanupOnFail(m_db ? sqlite3_errmsg(m_db) : "Failed to open database");
     }
 
+#ifdef __APPLE__
+    if (isPrimary && isExistingFile && sqlite3_db_readonly(m_db, "main") == 1) {
+        sqlite3_close(m_db);
+        m_db = nullptr;
+        m_isPrimaryConnection = false;
+        return openReadOnlyConnection(dbPath);
+    }
+#endif
+
     // Register search-normalization functions on this connection.
     RegisterHarkenSearchSqliteFunctions(m_db);
 
@@ -2998,9 +3018,55 @@ void Database::warmupCoverIndexes(const std::function<bool()>& shouldContinue) {
     }
 }
 
+#ifdef __APPLE__
+static std::string ImmutableDatabaseCopyUri(const std::string& dbPath) {
+    std::error_code error;
+    const auto path = std::filesystem::canonical(Utf8ToPath(dbPath), error);
+    if (error) return {};
+
+    const auto status = std::filesystem::status(path, error);
+    using Permissions = std::filesystem::perms;
+    constexpr auto writePermissions = Permissions::owner_write |
+                                      Permissions::group_write |
+                                      Permissions::others_write;
+    if (error || !std::filesystem::is_regular_file(status) ||
+        status.permissions() == Permissions::unknown ||
+        (status.permissions() & writePermissions) != Permissions::none) {
+        return {};
+    }
+
+    const std::string pathUtf8 = PathToUtf8(path);
+    // A read-only copy with no journal can be read without creating WAL sidecars.
+    // Keep normal SQLite locking for live libraries and copies with journal data.
+    for (const char* suffix : {"-wal", "-shm", "-journal"}) {
+        if (Platform::FileSystem::ProbePath(pathUtf8 + suffix) !=
+            Platform::FileSystem::PathStatus::Missing) {
+            return {};
+        }
+    }
+
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string uri = "file:";
+    for (const unsigned char byte : pathUtf8) {
+        if (byte == '%' || byte == '?' || byte == '#') {
+            uri += '%';
+            uri += hex[byte >> 4];
+            uri += hex[byte & 0x0F];
+        } else {
+            uri += static_cast<char>(byte);
+        }
+    }
+    return uri + "?immutable=1";
+}
+#endif
+
 bool Database::openReadOnly(const std::string& dbPath) {
     std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
     if (m_db) closeConnection();
+    return openReadOnlyConnection(dbPath);
+}
+
+bool Database::openReadOnlyConnection(const std::string& dbPath) {
    if (dbPath.empty() ||
        !Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(dbPath)) {
        m_lastError = "Preview isolation rejected a database path outside the preview root";
@@ -3014,10 +3080,16 @@ bool Database::openReadOnly(const std::string& dbPath) {
    // sqlite3_open_v2 accepts UTF-8 paths on Windows and Linux.
     // SQLITE_OPEN_READONLY: 禁止写操作，避免 WAL write-lock 争用
     // SQLITE_OPEN_FULLMUTEX is safe even when this connection is used from one thread.
-    int result = sqlite3_open_v2(
-        dbPath.c_str(), &m_db,
-        SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
-        nullptr);
+    const char* filename = dbPath.c_str();
+    int flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX;
+#ifdef __APPLE__
+    const std::string immutableUri = ImmutableDatabaseCopyUri(dbPath);
+    if (!immutableUri.empty()) {
+        filename = immutableUri.c_str();
+        flags |= SQLITE_OPEN_URI;
+    }
+#endif
+    const int result = sqlite3_open_v2(filename, &m_db, flags, nullptr);
 
     if (result != SQLITE_OK) {
         m_lastError = m_db ? sqlite3_errmsg(m_db) : "Failed to open read-only database";
@@ -3054,6 +3126,7 @@ bool Database::openReadOnly(const std::string& dbPath) {
 
     const auto audioColumns = getTableColumns(m_db, "audio_files");
     m_hasId3TextTags = std::find(audioColumns.begin(), audioColumns.end(), "id3_text_tags") != audioColumns.end();
+    m_hasHarkenMeta = std::find(audioColumns.begin(), audioColumns.end(), "harken_meta") != audioColumns.end();
     ensureSearchSuggestionVocabulary(m_db, nullptr);
 
     // Read-only connections must not create missing sidecars beside the source DB.
@@ -3479,7 +3552,7 @@ bool Database::createTables(UcsIndexOpenPolicy ucsIndexPolicy) {
     // System / User
     ensureColumn(m_db, "audio_files", "track_colour", "TEXT");
     // Harken-owned AI classification JSON; preserved across rescans.
-    ensureColumn(m_db, "audio_files", "harken_meta", "TEXT DEFAULT ''");
+    m_hasHarkenMeta = ensureColumn(m_db, "audio_files", "harken_meta", "TEXT DEFAULT ''");
 
     // Audio similarity features (F-028)
     ensureColumn(m_db, "audio_files", "audio_features", "BLOB");
@@ -7242,10 +7315,12 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
             if (!filter.exactMode) {
                 // The normalized search text separates consecutive CJK characters.
                 // Match the literal text against the same Harken values users edited.
-                bq.whereClause += " OR (" + HarkenJsonText("af.harken_meta", "category") +
-                                  " || ' ' || " + HarkenJsonText("af.harken_meta", "function") +
-                                  ") LIKE ? ESCAPE '\\'";
-                bq.bindValues.push_back(pattern);
+                if (m_hasHarkenMeta) {
+                    bq.whereClause += " OR (" + HarkenJsonText("af.harken_meta", "category") +
+                                      " || ' ' || " + HarkenJsonText("af.harken_meta", "function") +
+                                      ") LIKE ? ESCAPE '\\'";
+                    bq.bindValues.push_back(pattern);
+                }
                 for (const char* field : kOptionalMetadataSearchColumns) {
                     bq.whereClause += " OR IFNULL(" + col(field) + ",'') LIKE ? ESCAPE '\\'";
                     bq.bindValues.push_back(pattern);
@@ -7263,7 +7338,8 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
                 "IFNULL(af.artist,'') || ' ' || IFNULL(af.album,'') || ' ' || "
                 "IFNULL(af.category,'') || ' ' || IFNULL(af.description,'') || ' ' || "
                 "IFNULL(af.keywords,'')" + optionalMetaSearch +
-                HarkenMetaSearchSql("af.harken_meta") + ") LIKE ? ESCAPE '\\'";
+                (m_hasHarkenMeta ? HarkenMetaSearchSql("af.harken_meta") : std::string{}) +
+                ") LIKE ? ESCAPE '\\'";
             bq.bindValues.push_back(pattern);
             bq.whereClause += ")";
         }
@@ -8142,7 +8218,7 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         // and sorting a million candidates in a temp B-tree.
         fromClauseForSearch = "FROM audio_files af INDEXED BY idx_files_name_natural";
     }
-    const std::string searchColumns = std::string(kRecordColumnsAf) +
+    const std::string searchColumns = std::string(SearchRecordColumns(m_hasHarkenMeta)) +
         (m_hasId3TextTags ? ", af.id3_text_tags" : "");
     if (bq.canUseFtsSnippet) {
         sql =
