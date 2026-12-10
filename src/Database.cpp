@@ -1431,24 +1431,34 @@ static bool rebuildUcsSubcategoryIndexRows(sqlite3* db, std::string* error) {
     return true;
 }
 
-static bool ucsSubcategoryIndexSchemaMatches(sqlite3* db) {
+static bool ucsSubcategoryIndexStorageMatches(sqlite3* db) {
     return columnExists(db, "audio_files", "user_subcategory") &&
            tableExists(db, kUcsSubcategoryIndexTable) &&
-           sqliteObjectExists(db, "index", "idx_subcategory_lookup") &&
-           sqliteObjectExists(db, "trigger", "trg_subcategory_index_ai") &&
-           sqliteObjectExists(db, "trigger", "trg_subcategory_index_au") &&
-           sqliteObjectExists(db, "trigger", "trg_subcategory_index_ad");
+           sqliteObjectExists(db, "index", "idx_subcategory_lookup");
 }
 
 // Fresh databases and the primary connection may create the schema; a populated library that
 // still lacks it must be migrated by the primary connection first.
-static bool ensureUcsSubcategoryIndex(sqlite3* db, bool mayCreateSchema, std::string* error) {
+static bool ensureUcsSubcategoryIndex(sqlite3* db, bool mayCreateSchema, std::string* error,
+                                     bool* deferredDirtyRepair = nullptr,
+                                     const std::atomic<bool>* cancel = nullptr) {
     if (!db) return false;
-    const bool consistent = ucsSubcategoryIndexSchemaMatches(db) &&
+    const bool currentStorage = ucsSubcategoryIndexStorageMatches(db) &&
         ReadAppMetaInt(db, "subcategory_index_version") == kUcsSubcategoryIndexVersion &&
-        ReadAppMetaInt(db, "subcategory_normalizer_version") == kUcsSubcategoryNormalizerVersion &&
-        ReadAppMetaInt(db, "subcategory_index_dirty") == 0;
-    if (consistent) return true;
+        ReadAppMetaInt(db, "subcategory_normalizer_version") == kUcsSubcategoryNormalizerVersion;
+    const bool hasTriggers = currentStorage &&
+        sqliteObjectExists(db, "trigger", "trg_subcategory_index_ai") &&
+        sqliteObjectExists(db, "trigger", "trg_subcategory_index_au") &&
+        sqliteObjectExists(db, "trigger", "trg_subcategory_index_ad");
+    const int dirty = currentStorage ? ReadAppMetaInt(db, "subcategory_index_dirty") : -1;
+    const bool deferRepair = deferredDirtyRepair && currentStorage && dirty == 1;
+    if (hasTriggers) {
+        if (dirty == 0) return true;
+        if (deferRepair) {
+            *deferredDirtyRepair = true;
+            return true;
+        }
+    }
     if (!mayCreateSchema) {
         if (error) *error = "UCS subcategory schema is incomplete; primary startup migration is required before scan/read-write use";
         return false;
@@ -1504,6 +1514,13 @@ static bool ensureUcsSubcategoryIndex(sqlite3* db, bool mayCreateSchema, std::st
         !execSqlite(db, createDeleteTrigger.c_str(), error))
         return rollbackFailure(error ? *error : "failed to create subcategory index triggers");
 
+    if (deferRepair) {
+        if (!execSqlite(db, "COMMIT", error))
+            return rollbackFailure(error ? *error : "failed to commit subcategory trigger repair");
+        *deferredDirtyRepair = true;
+        return true;
+    }
+
     if (!WriteAppMetaInt(db, "subcategory_index_dirty", 1) ||
         !rebuildUcsSubcategoryIndexRows(db, error) ||
         !WriteAppMetaInt(db, "subcategory_index_version", kUcsSubcategoryIndexVersion) ||
@@ -1511,6 +1528,8 @@ static bool ensureUcsSubcategoryIndex(sqlite3* db, bool mayCreateSchema, std::st
         !WriteAppMetaInt(db, "subcategory_index_dirty", 0))
         return rollbackFailure(error && !error->empty() ? *error : "failed to finalize subcategory index migration");
 
+    if (cancel && cancel->load(std::memory_order_acquire))
+        return rollbackFailure("startup UCS index repair cancelled");
     if (!execSqlite(db, "COMMIT", error))
         return rollbackFailure(error ? *error : "failed to commit subcategory index migration");
     return true;
@@ -1974,7 +1993,7 @@ Database::~Database() {
     close();
 }
 
-bool Database::open(const std::string& dbPath, bool isPrimary) {
+bool Database::open(const std::string& dbPath, bool isPrimary, UcsIndexOpenPolicy ucsIndexPolicy) {
     if (m_db) close();
     if (dbPath.empty()) return false;
     if (!Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(dbPath)) {
@@ -2086,7 +2105,7 @@ bool Database::open(const std::string& dbPath, bool isPrimary) {
     }
 
     // 2. Create the schema; cleanup removes a new file if this step fails.
-    if (!createTables()) {
+    if (!createTables(ucsIndexPolicy)) {
         return cleanupOnFail("Create tables failed: " + m_lastError);
     }
 
@@ -3022,7 +3041,65 @@ void Database::clearQueryProgressHandler() {
     if (m_db) sqlite3_progress_handler(m_db, 0, nullptr, nullptr);
 }
 
+void Database::startDeferredUcsIndexRepair() {
+    if (!m_db || ucsIndexStartupState() != UcsIndexStartupState::Pending ||
+        m_ucsStartupRepair.joinable()) return;
+
+    const char* path = sqlite3_db_filename(m_db, "main");
+    if (!path || !*path) {
+        m_ucsStartupState.store(UcsIndexStartupState::Failed, std::memory_order_release);
+        return;
+    }
+    try {
+        m_ucsStartupRepair = std::thread([this, path = std::string(path)] {
+            std::string error;
+            bool repaired = false;
+            try {
+                sqlite3* opened = nullptr;
+                const auto openResult = sqlite3_open_v2(path.c_str(), &opened,
+                    SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr);
+                std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> connection(opened, sqlite3_close_v2);
+                if (openResult == SQLITE_OK) {
+                    sqlite3_busy_handler(opened, [](void* context, int attempt) {
+                        const auto& stop = *static_cast<const std::atomic<bool>*>(context);
+                        if (stop.load(std::memory_order_acquire) || attempt >= 500) return 0;
+                        sqlite3_sleep(10);
+                        return stop.load(std::memory_order_acquire) ? 0 : 1;
+                    }, &m_cancelUcsStartupRepair);
+                    sqlite3_progress_handler(opened, 1000, [](void* context) {
+                        const auto& stop = *static_cast<const std::atomic<bool>*>(context);
+                        return stop.load(std::memory_order_acquire) ? 1 : 0;
+                    }, &m_cancelUcsStartupRepair);
+                    RegisterHarkenSearchSqliteFunctions(opened);
+                    repaired = !m_cancelUcsStartupRepair.load(std::memory_order_acquire) &&
+                        execSqlite(opened, "PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;", &error) &&
+                        ensureUcsSubcategoryIndex(opened, true, &error, nullptr, &m_cancelUcsStartupRepair);
+                } else {
+                    error = sqlite3_errstr(openResult);
+                }
+            } catch (const std::exception& exception) {
+                error = exception.what();
+            }
+            if (m_cancelUcsStartupRepair.load(std::memory_order_acquire)) return;
+            if (repaired) {
+                bumpDataRevision();
+            } else {
+                DIAG_ACTION_FMT("Database", "DeferredUcsIndexRepairFailed: %s", error.c_str());
+            }
+            m_ucsStartupState.store(repaired ? UcsIndexStartupState::Ready : UcsIndexStartupState::Failed,
+                                    std::memory_order_release);
+        });
+    } catch (const std::exception& exception) {
+        DIAG_ACTION_FMT("Database", "DeferredUcsIndexRepairStartFailed: %s", exception.what());
+        m_ucsStartupState.store(UcsIndexStartupState::Failed, std::memory_order_release);
+    }
+}
+
 void Database::close() {
+    m_cancelUcsStartupRepair.store(true, std::memory_order_release);
+    if (m_ucsStartupRepair.joinable()) m_ucsStartupRepair.join();
+    m_ucsStartupState.store(UcsIndexStartupState::Ready, std::memory_order_release);
+    m_cancelUcsStartupRepair.store(false, std::memory_order_release);
     m_waveformFailureWritesAllowed = false;
     m_postProcessCancel.store(true, std::memory_order_release);
     m_coverPhashBackfillCancel.store(true, std::memory_order_release);
@@ -3065,7 +3142,7 @@ void Database::close() {
     m_isPrimaryConnection = false;
 }
 
-bool Database::createTables() {
+bool Database::createTables(UcsIndexOpenPolicy ucsIndexPolicy) {
     // A database with no audio_files table yet is brand new. Only such fresh
     // databases adopt adaptive mini-waveform density; existing libraries keep the
     // fixed 128/160 budget so their cached waveform blobs stay valid. ("仅新建库")
@@ -3383,7 +3460,13 @@ bool Database::createTables() {
     ensureColumn(m_db, "audio_files", "vocal_type",         "TEXT DEFAULT ''");
     ensureColumn(m_db, "audio_files", "snoozed_until",      "INTEGER DEFAULT 0");
 
-    if (!ensureUcsSubcategoryIndex(m_db, m_isPrimaryConnection || freshDatabase, &m_lastError)) return false;
+    bool deferredDirtyRepair = false;
+    const bool mayDeferUcsRepair = m_isPrimaryConnection && !freshDatabase &&
+        ucsIndexPolicy == UcsIndexOpenPolicy::DeferDirtyRepair;
+    if (!ensureUcsSubcategoryIndex(m_db, m_isPrimaryConnection || freshDatabase, &m_lastError,
+                                  mayDeferUcsRepair ? &deferredDirtyRepair : nullptr)) return false;
+    if (deferredDirtyRepair)
+        m_ucsStartupState.store(UcsIndexStartupState::Pending, std::memory_order_release);
 
     // Each version recomputes every existing row. Version 1 only filled NULLs,
     // so bumping the marker alone left old pinyin tokens in place.
@@ -18897,6 +18980,7 @@ ORDER BY normalized_value, source;
 } // namespace
 
 std::vector<Database::UcsSubcategoryFacet> Database::getUcsSubcategoryFacets(int limit) {
+    if (ucsIndexStartupState() != UcsIndexStartupState::Ready) return {};
     std::vector<UcsSubcategoryFacet> facets;
     if (!m_db || limit <= 0) return facets;
     if (!QueryUcsSubcategoryFacets(m_db, getFileCount(), limit, &facets)) return {};
@@ -18910,6 +18994,7 @@ std::vector<Database::UcsSubcategoryFacet> Database::getUcsSubcategoryFacets(int
 
 std::vector<Database::UcsSubcategoryFacetValue> Database::getUcsSubcategoryFacetValues(
         const std::string& normalizedValue) {
+    if (ucsIndexStartupState() != UcsIndexStartupState::Ready) return {};
     std::vector<UcsSubcategoryFacetValue> values;
     if (!m_db || normalizedValue.empty()) return values;
     const char* sql = R"(

@@ -641,7 +641,14 @@ public:
 
     // Initialize database.  Pass isPrimary=true for the single app-owned connection;
     // worker-thread local connections leave it false to skip one-time migrations.
-    bool open(const std::string& dbPath, bool isPrimary = false);
+    enum class UcsIndexOpenPolicy { Synchronous, DeferDirtyRepair };
+    enum class UcsIndexStartupState { Ready, Pending, Failed };
+    bool open(const std::string& dbPath, bool isPrimary = false,
+              UcsIndexOpenPolicy ucsIndexPolicy = UcsIndexOpenPolicy::Synchronous);
+    UcsIndexStartupState ucsIndexStartupState() const {
+        return m_ucsStartupState.load(std::memory_order_acquire);
+    }
+    void startDeferredUcsIndexRepair();
     bool openForCoverKeyCachePersistence(const std::string& dbPath);
     // 打开只读连接（WAL 模式下不阻塞写操作，用于 SearchWorker 等纯读场景）
     bool openReadOnly(const std::string& dbPath);
@@ -1577,7 +1584,7 @@ private:
 
     std::vector<std::string> getNetworkLibraryRoots() const;
     bool setFileTagsInTransaction(int64_t fileId, const std::vector<std::string>& tagNames);
-    bool createTables();
+    bool createTables(UcsIndexOpenPolicy ucsIndexPolicy);
     bool rebuildUcsSubcategoryIndexIfDirty();
     bool executeSQL(const std::string& sql);
     int64_t getLastInsertId();
@@ -1828,6 +1835,9 @@ public:
     std::string m_mainDbPath;  // 主数据库路径（meta.db）
     bool m_hasId3TextTags = false;
     bool m_isPrimaryConnection = false;  // true only for the single app-owned DB connection
+    std::atomic<UcsIndexStartupState> m_ucsStartupState{UcsIndexStartupState::Ready};
+    std::atomic<bool> m_cancelUcsStartupRepair{false};
+    std::thread m_ucsStartupRepair;
     // True only for databases created fresh under the adaptive mini-waveform regime
     // (app_meta 'mini_waveform_density' == "adaptive"). Legacy DBs stay on the fixed
     // 128/160 peak budget so existing waveform caches are not invalidated. Set in createTables().

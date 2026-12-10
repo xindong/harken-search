@@ -9439,6 +9439,8 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
     auto& ui = ucsPickers[metadataScope];
     const uint64_t revision = state.database.dataRevision();
     const std::string& dbPath = state.currentDbPathUtf8;
+    const auto startupRepair = state.database.ucsIndexStartupState();
+    const bool indexReady = startupRepair == Database::UcsIndexStartupState::Ready;
     if (ui.databasePath != dbPath) {
         const int highlightedIndex = ui.highlightedIndex;
         ui = SidebarUcsSubcategoryUiState{};
@@ -9446,7 +9448,7 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
         ui.highlightedIndex = highlightedIndex;
     }
 
-    if (ui.pendingToken != 0) {
+    if (indexReady && ui.pendingToken != 0) {
         std::vector<Database::UcsSubcategoryFacet> loadedFacets;
         uint64_t loadedRevision = 0;
         const int loadState = PollUcsFacetLoad(ui.pendingToken, &loadedFacets, &loadedRevision);
@@ -9458,7 +9460,7 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
             if (loadState > 0) ui.facets = std::move(loadedFacets);
         }
     }
-    if (!ui.loaded && ui.pendingToken == 0) {
+    if (indexReady && !ui.loaded && ui.pendingToken == 0) {
         ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
     }
 
@@ -9472,7 +9474,9 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
     inputOptions.placeholder = L(UcsSubcategory_InputHint);
     inputOptions.width = fieldWidth;
     inputOptions.inheritContextColors = true;
+    ImGui::BeginDisabled(!indexReady);
     const bool changed = aura::ui::TextInput("##UcsSubcategoryPrefix", &visible, inputOptions);
+    ImGui::EndDisabled();
     ImGui::PopStyleColor(6);
     if (changed) {
         state.subcategoryPrefixFilterBuffer = visible;
@@ -9488,18 +9492,24 @@ static void DrawUcsSubcategoryFilter(AppState& state, const std::string& metadat
     const bool ucsPopupOpen = ImGui::IsPopupOpen("##UcsSubcategoryPopup");
     const bool ucsPopupOpened = ucsPopupOpen && !ui.popupWasOpen;
     ui.popupWasOpen = ucsPopupOpen;
-    if (ucsPopupOpened && ui.loaded && ui.pendingToken == 0) {
+    if (indexReady && ucsPopupOpened && ui.loaded && ui.pendingToken == 0) {
         // A scan commits through its own connection, so refresh once on every open instead of
         // relying only on the primary connection's revision.
         ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
     }
-    if (ucsPopupOpen && ui.loaded && ui.pendingToken == 0 &&
+    if (indexReady && ucsPopupOpen && ui.loaded && ui.pendingToken == 0 &&
         (ui.loadFailed || ui.databaseRevision != revision)) {
         ui.pendingToken = StartUcsFacetLoad(dbPath, revision);
     }
 
     ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 180.0f), ImVec2(640.0f, 560.0f));
     if (!BeginTransientScrollbarPopup("##UcsSubcategoryPopup")) return;
+    if (!indexReady) {
+        ImGui::TextDisabled("%s", startupRepair == Database::UcsIndexStartupState::Pending
+            ? L(Msg_Loading) : L(RenStatus_UnknownError));
+        ImGui::EndPopup();
+        return;
+    }
     if (ImGui::Selectable(L(Filter_All), false)) {
         state.subcategoryPrefixFilterBuffer.clear();
         state.subcategoryFilterNormalized.clear();
@@ -10564,6 +10574,28 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
                                   bool deferCount = false, bool deferFacets = false,
                                   bool skipDeferredCountFollowUp = false,
                                   bool scanCoverRefresh = false) {
+    const auto startupRepair = state.database.ucsIndexStartupState();
+    if (startupRepair != Database::UcsIndexStartupState::Ready &&
+        (!filter.ucsSubcategoryValue.empty() || !filter.ucsSubcategoryPrefix.empty() ||
+         filter.ucsSubcategoryEmptyOnly)) {
+        state.searchWorker.cancelActiveSearch();
+        state.pendingSearchRequestId = 0;
+        state.pendingFacetRequestId = 0;
+        state.searchResults.clear();
+        state.loadedCount = 0;
+        state.totalFileCount = 0;
+        state.hasMoreResults = false;
+        state.loadingMore = false;
+        state.ucsStartupSearchDeferred = startupRepair == Database::UcsIndexStartupState::Pending;
+        state.asyncSearchInProgress = state.ucsStartupSearchDeferred;
+        state.lastSearchStartedAt = std::chrono::steady_clock::now();
+        state.filterQueryState = state.ucsStartupSearchDeferred
+            ? FilterQueryState::Running : FilterQueryState::Error;
+        if (!state.ucsStartupSearchDeferred)
+            state.filterQueryError = L(RenStatus_UnknownError);
+        return 0;
+    }
+    state.ucsStartupSearchDeferred = false;
     AsyncSearchRequest req;
     req.filter = filter;
     req.viewMode = (int)state.viewMode;
@@ -45003,7 +45035,7 @@ void RenderUI(AppState& state) {
             constexpr double kSearchFeedbackDelaySeconds = 0.4;
             const bool searching =
                 !emptyLibrary && state.asyncSearchInProgress &&
-                searchElapsed >= kSearchFeedbackDelaySeconds;
+                (state.ucsStartupSearchDeferred || searchElapsed >= kSearchFeedbackDelaySeconds);
             const bool noResults =
                 state.viewMode == ViewMode::Database &&
                 !emptyLibrary &&

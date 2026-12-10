@@ -1712,6 +1712,7 @@ struct AppState {
     std::string currentDbPathUtf8;
     std::vector<std::string> recentDbPathsUtf8;
     bool startupNeedsDatabaseSetup = false;
+    bool ucsStartupSearchDeferred = false;
     StartupDatabaseSetupReason startupDatabaseSetupReason =
         StartupDatabaseSetupReason::None;
 
