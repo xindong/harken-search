@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -181,9 +182,38 @@ void CheckDeferredUcsStartupRepair(const fs::path& root) {
           database.getUcsSubcategoryFacetValues("FOREST").empty(),
           "UCS facet and hover readers cannot expose stale rows while pending");
     Check(database.getFileCount() == 1, "normal library rows remain available");
+    std::atomic<bool> scanCancelled{false};
+    std::promise<void> scanRequested;
+    auto scanRequestStarted = scanRequested.get_future();
+    auto earlyScan = std::async(std::launch::async, [&] {
+        Database scan;
+        scanRequested.set_value();
+        return scan.openForScan(path, database, [] { return false; });
+    });
+    scanRequestStarted.wait();
+    Check(earlyScan.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout,
+          "a scan requested at first paint waits instead of failing on pending UCS repair");
+
+    std::promise<void> cancelScanRequested;
+    auto cancelScanStarted = cancelScanRequested.get_future();
+    auto cancelledScan = std::async(std::launch::async, [&] {
+        Database scan;
+        cancelScanRequested.set_value();
+        return scan.openForScan(path, database, [&] {
+            return scanCancelled.load(std::memory_order_acquire);
+        });
+    });
+    cancelScanStarted.wait();
+    Check(cancelledScan.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout,
+          "the queued scan has not started writing before it can be cancelled");
+    scanCancelled.store(true, std::memory_order_release);
+    Check(cancelledScan.wait_for(std::chrono::milliseconds(500)) == std::future_status::ready,
+          "cancelling a waiting scan does not require the startup repair to finish");
     const auto initialRevision = database.dataRevision();
     database.startDeferredUcsIndexRepair();
     Check(WaitForUcsStartupRepair(database, Status::Ready), "publishes ready after background commit");
+    Check(earlyScan.get(), "the same scan opens after startup repair commits without a retry from the user");
+    Check(!cancelledScan.get(), "the cancelled scan does not open the library");
     Check(database.dataRevision() > initialRevision, "invalidates cached results after repair");
     Check(Scalar(database.executeRawQuery(dirtySql)) == "0", "successful repair commits the clean marker");
     SearchFilter filter;

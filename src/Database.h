@@ -645,6 +645,8 @@ public:
     enum class UcsIndexStartupState { Ready, Pending, Failed };
     bool open(const std::string& dbPath, bool isPrimary = false,
               UcsIndexOpenPolicy ucsIndexPolicy = UcsIndexOpenPolicy::Synchronous);
+    bool openForScan(const std::string& dbPath, const Database& library,
+                     const std::function<bool()>& isCancelled);
     UcsIndexStartupState ucsIndexStartupState() const {
         return m_ucsStartupState.load(std::memory_order_acquire);
     }

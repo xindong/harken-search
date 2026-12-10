@@ -3041,6 +3041,21 @@ void Database::clearQueryProgressHandler() {
     if (m_db) sqlite3_progress_handler(m_db, 0, nullptr, nullptr);
 }
 
+bool Database::openForScan(const std::string& dbPath, const Database& library,
+                           const std::function<bool()>& isCancelled) {
+    if (dbPath.empty()) return false;
+    while (!isCancelled()) {
+        if (library.ucsIndexStartupState() != UcsIndexStartupState::Pending) {
+            if (!open(dbPath)) return false;
+            if (!isCancelled()) return true;
+            close();
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
 void Database::startDeferredUcsIndexRepair() {
     if (!m_db || ucsIndexStartupState() != UcsIndexStartupState::Pending ||
         m_ucsStartupRepair.joinable()) return;

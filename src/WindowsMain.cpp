@@ -3161,8 +3161,11 @@ static bool BeginFolderScan(
     state.scanThread = std::thread([&state, foldersToScan, recursive, updateExisting, removeMissing, workerThreads, precomputeWaveforms, buildSimilarityIndexAfterScan, waveformFolderScope, scanGeneration, scanCancelToken, scanDbPath, backfillDbPathSnapshot, backfillDbGenerationSnapshot]() {
       try {
         Database scanDb;
-        const bool scanDbOpen = !scanDbPath.empty() && scanDb.open(scanDbPath);
-        if (!scanDbOpen) {
+        const auto isOpenCancelled = [&] {
+            return state.isScanTaskCancelled(scanGeneration, scanCancelToken);
+        };
+        const bool scanDbOpen = scanDb.openForScan(scanDbPath, state.database, isOpenCancelled);
+        if (!scanDbOpen && !isOpenCancelled()) {
             const std::string err = scanDb.getLastError().empty()
                 ? std::string("open scan database failed")
                 : scanDb.getLastError();
@@ -3175,7 +3178,7 @@ static bool BeginFolderScan(
                 state.scanErrorCount = 1;
                 state.scanFatalFailure.store(true, std::memory_order_release);
             }
-        } else {
+        } else if (scanDbOpen) {
         scanDb.mergeLibraryRoots(foldersToScan);
          aura::GlobalBackfillWorkerPool().stop();
          scanDb.beginScanRollbackSession();

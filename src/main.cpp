@@ -35777,8 +35777,11 @@ void RenderUI(AppState& state) {
                 state.scanThread = std::thread([&state, foldersToScan, recursive, updateExisting, removeMissing, workerThreads, precomputeWaveforms, buildSimilarityIndexAfterScan, waveformFolderScope, scanGeneration, scanCancelToken, scanDbPath, backfillDbPathSnapshot, backfillDbGenerationSnapshot]() {
                   try {
                     Database scanDb;
-                    const bool scanDbOpen = !scanDbPath.empty() && scanDb.open(scanDbPath);
-                    if (!scanDbOpen) {
+                    const auto isOpenCancelled = [&] {
+                        return state.isScanTaskCancelled(scanGeneration, scanCancelToken);
+                    };
+                    const bool scanDbOpen = scanDb.openForScan(scanDbPath, state.database, isOpenCancelled);
+                    if (!scanDbOpen && !isOpenCancelled()) {
                         std::string err = scanDb.getLastError();
                         if (err.empty()) err = "open scan database failed";
                         DIAG_SYSTEM("Scan", aura::FormatScanDatabaseOpenFailure(scanDbPath, err, foldersToScan).c_str());
@@ -35788,7 +35791,7 @@ void RenderUI(AppState& state) {
                             state.scanErrorCount = 1;
                             state.scanFatalFailure.store(true, std::memory_order_release);
                         }
-                    } else {
+                    } else if (scanDbOpen) {
                     int64_t resumeExistingCount = 0;
                     for (const auto& folder : foldersToScan) {
                         resumeExistingCount +=
