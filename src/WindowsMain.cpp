@@ -10124,6 +10124,19 @@ static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSi
         0,
     };
 
+    // Emoji and pictographs live above U+FFFF, so they only work because the build
+    // defines IMGUI_USE_WCHAR32 for every target (see CMakeLists). Both faces carry
+    // real outlines on Windows and neither is shipped in the repo; a missing file
+    // just leaves the character unrendered as before.
+    const char* uiSymbolMergePaths[] = {
+        "C:\\Windows\\Fonts\\seguiemj.ttf", // Widest coverage of the blocks below.
+        "C:\\Windows\\Fonts\\seguisym.ttf", // Fills in codepoints whose emoji glyph has no outline.
+    };
+    static const ImWchar kSymbolRanges[] = {
+        0x1F300, 0x1F5FF, 0x1F600, 0x1F64F, 0x1F680, 0x1F6FF,
+        0x1F900, 0x1F9FF, 0x1FA70, 0x1FAFF,
+        0,
+    };
     auto preferred = [&](float pixels, const ImFontConfig& config) {
         ImFont* font = nullptr;
         if (families.numerals)
@@ -10153,6 +10166,19 @@ static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSi
         if (auto* added = AddFontFromCandidates(io, cjkPaths, static_cast<int>(std::size(cjkPaths)),
                                                 pixels, cjk, io.Fonts->GetGlyphRangesChineseFull()))
             font = added;
+
+        // Merged last so it only fills codepoints nothing else covers. Both are
+        // system faces with real outlines (no file is shipped in the repo); a
+        // missing font simply keeps the character unrendered as before.
+        if (font != nullptr) {
+            for (const char* symbolPath : uiSymbolMergePaths) {
+                if (!PathExistsUtf8(symbolPath)) continue;
+                ImFontConfig symbols = uiConfig;
+                symbols.MergeMode = true;
+                symbols.RasterizerMultiply = 1.0f;
+                io.Fonts->AddFontFromFileTTF(symbolPath, pixels, &symbols, kSymbolRanges);
+            }
+        }
         return font;
     };
 

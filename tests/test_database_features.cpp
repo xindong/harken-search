@@ -6380,10 +6380,86 @@ int testMusicOnlyFlacScan() {
     return passed && !cleanupError ? 0 : 1;
 }
 
+static int testProbeFailureVsUnsupported() {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("harken_probe_diff_" + std::to_string(stamp));
+    const auto audioDir = root / "audio";
+    fs::create_directories(audioDir);
+    const auto dbPath = (root / "test.db").u8string();
+
+    // 1. Normal PCM WAV fixture
+    const auto normalWav = audioDir / "normal.wav";
+    writeSilentMonoWav(normalWav);
+
+    // 2. Normal FLAC fixture
+    constexpr char streamInfo[] =
+        "fLaC\x00\x00\x00\x22\x12\x00\x12\x00\x00\x00\x0b\x00"
+        "\x00\x0b\x0a\xc4\x40\xf0\x00\x00\x24\x00\xf9\xde\xbe\x3f\x07\xbe"
+        "\x68\x53\x3b\xf0\x29\x5e\x3d\x2b\xa6\x8a";
+    constexpr char emptyComments[] =
+        "\x04\x00\x00\x0e\x06\x00\x00\x00" "Harken\x00\x00\x00\x00";
+    constexpr char paddingHeader[] = "\x81\x00\x00\x40";
+    constexpr char padding[64] = {};
+    constexpr char silenceFrames[] =
+        "\xff\xf8\x59\x08\x00\x3c\x00\x00\x00\x0c\x8e"
+        "\xff\xf8\x59\x08\x01\x3b\x00\x00\x00\x60\xf6";
+    const auto normalFlac = audioDir / "normal.flac";
+    {
+        std::ofstream out(normalFlac, std::ios::binary);
+        out.write(streamInfo, sizeof(streamInfo) - 1);
+        out.write(emptyComments, sizeof(emptyComments) - 1);
+        out.write(paddingHeader, sizeof(paddingHeader) - 1);
+        out.write(padding, sizeof(padding));
+        out.write(silenceFrames, sizeof(silenceFrames) - 1);
+    }
+
+    // 3. Deliberately corrupt WAV fixture (size >= 128 bytes to pass min audio size check, but corrupted audio data)
+    const auto corruptWav = audioDir / "corrupt.wav";
+    {
+        std::ofstream out(corruptWav, std::ios::binary);
+        std::vector<char> badData(256, '\xff');
+        out.write(badData.data(), badData.size());
+    }
+
+    const auto check = [](bool result, const std::string& message) {
+        std::cout << (result ? "PASS: " : "FAIL: ") << message << '\n';
+        return result;
+    };
+
+    bool passed = false;
+    {
+        Database db;
+        if (check(db.open(dbPath), "open database for probe test")) {
+            const auto scan = db.scanDirectoryEx(audioDir.u8string(), false, false, false,
+                                                 nullptr, nullptr, 1, false, false);
+            const auto wavRow = db.getFileByPath(normalWav.u8string());
+            const auto flacRow = db.getFileByPath(normalFlac.u8string());
+            const auto corruptRow = db.getFileByPath(corruptWav.u8string());
+
+            bool ok = true;
+            ok &= check(scan.total == 3, "scan total is 3 (saw all 3 files)");
+            ok &= check(scan.added == 2, "scan added is 2 (normal WAV and FLAC added)");
+            ok &= check(scan.failedFiles == 1, "scan failedFiles is 1 (corrupt WAV failed)");
+            ok &= check(scan.errors == 1, "scan errors is 1");
+            ok &= check(wavRow.id > 0, "normal WAV stored in library");
+            ok &= check(flacRow.id > 0, "normal FLAC stored in library");
+            ok &= check(corruptRow.id == 0, "corrupt WAV has no row in library");
+            passed = ok;
+            db.close();
+        }
+    }
+
+    std::error_code cleanupError;
+    fs::remove_all(root, cleanupError);
+    return check(!cleanupError, "cleanup temp directory") && passed ? 0 : 1;
+}
+
 int testConcurrentFtsTriggerRefresh();
 int testUcsSubcategoryDatabase();
 
 int main(int argc, char* argv[]) {
+    if (argc == 2 && std::string(argv[1]) == "--probe-failure-vs-unsupported")
+        return testProbeFailureVsUnsupported();
     if (argc == 2 && std::string(argv[1]) == "--legacy-mp3-search-migration")
         return testLegacyMp3SearchMigration();
     if (argc == 2 && std::string(argv[1]) == "--writable-legacy-harken-meta")

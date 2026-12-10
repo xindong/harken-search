@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.16)
 project(HarkenSearch VERSION 1.0.47 LANGUAGES C CXX)
 
+# ImGui codepoints are 32-bit on every platform.
+#
+# Windows was left on ImGui's 16-bit default while macOS defined this, so any
+# character above U+FFFF (emoji, rarer CJK) could not be addressed at all: a font
+# range written as 0x1F300 was stored as 0xF300 and the atlas never held those
+# glyphs, which is why names containing them drew as fallback boxes. Set it once,
+# globally, so every target compiles ImGui with the same ImWchar width.
+add_compile_definitions(IMGUI_USE_WCHAR32)
+
 enable_testing()
 add_executable(TestPerformanceMonitor EXCLUDE_FROM_ALL tests/test_performance_monitor.cpp)
 target_include_directories(TestPerformanceMonitor PRIVATE src)
@@ -1881,7 +1890,6 @@ if(WIN32)
     )
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
-    target_compile_definitions(HarkenSearch PRIVATE IMGUI_USE_WCHAR32)
     add_executable(TestPlatformMacSettingsShim EXCLUDE_FROM_ALL tests/test_platform_mac_settings_shim.cpp)
     target_include_directories(TestPlatformMacSettingsShim PRIVATE src)
     target_compile_features(TestPlatformMacSettingsShim PRIVATE cxx_std_17)
@@ -1920,7 +1928,6 @@ elseif(APPLE)
     )
     target_include_directories(TestPlatformMacOpenShortcutInput PRIVATE ${IMGUI_DIR})
     target_compile_features(TestPlatformMacOpenShortcutInput PRIVATE cxx_std_17)
-    target_compile_definitions(TestPlatformMacOpenShortcutInput PRIVATE IMGUI_USE_WCHAR32)
     target_link_libraries(TestPlatformMacOpenShortcutInput PRIVATE "-framework Cocoa" "-framework GameController")
     add_test(NAME TestPlatformMacOpenShortcutInput COMMAND TestPlatformMacOpenShortcutInput)
     aura_set_test_labels(TestPlatformMacOpenShortcutInput core)
@@ -1934,7 +1941,6 @@ elseif(APPLE)
     )
     target_include_directories(TestPlatformMacUiFonts PRIVATE src ${IMGUI_DIR})
     target_compile_features(TestPlatformMacUiFonts PRIVATE cxx_std_17)
-    target_compile_definitions(TestPlatformMacUiFonts PRIVATE IMGUI_USE_WCHAR32)
     target_link_libraries(TestPlatformMacUiFonts PRIVATE "-framework Foundation")
     add_test(NAME TestPlatformMacUiFonts COMMAND TestPlatformMacUiFonts)
     set_tests_properties(TestPlatformMacUiFonts PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
