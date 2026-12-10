@@ -5,6 +5,7 @@
 #include "DatabasePathNormalizationPolicy.h"
 #include "SearchFilterFileTypeAdapter.h"
 #include "SearchKeywordCompiler.h"
+#include "UcsSubcategory.h"
 
 namespace aura::search {
 
@@ -21,6 +22,9 @@ SearchFilter BuildCurrentDbFilter(const AppState& state) {
     }
     filter.album = state.albumFilterBuffer;
     filter.category = state.categoryFilterBuffer;
+    filter.ucsSubcategoryValue = UcsSubcategory::NormalizeValue(state.subcategoryFilterNormalized);
+    filter.ucsSubcategoryPrefix = UcsSubcategory::NormalizeValue(state.subcategoryPrefixFilterBuffer);
+    filter.ucsSubcategoryEmptyOnly = state.subcategoryEmptyFilterActive;
 
     filter.format = AudioFormatFilterAt(state.formatFilterIndex);
 

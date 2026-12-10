@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <cstdint>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -7,6 +8,7 @@
 
 #include "../src/AppState.h"
 #include "../src/BackfillWorkerPool.h"
+#include "../src/CoverModule.h"
 #include "../src/PathUtils.h"
 #include "../src/platform/database_audio_probe.h"
 #include "../src/platform/filesystem.h"

@@ -71,3 +71,16 @@ def test_mac_host_records_play_stats_only_after_playback_starts():
     assert play_pos < record_pos
     assert "state.audioEngine.isPlaying()" in pump_block[record_pos:]
     assert MAC_HOST.count("RecordSuccessfulPlayStats(") == 1
+
+def test_mac_host_records_once_only_after_a_new_audition_starts():
+    frame = _extract_if_block(MAC_HOST, "- (void)renderFrame")
+    pump = _extract_if_block(frame, "state.audioEngine.pumpLoadFileIfPending()")
+    loaded = pump.index("OnAudioLoadPumped(state);")
+    started = pump.index("state.audioEngine.playIfLoadReady();")
+    assert "RecordSuccessfulPlayStats(" in pump
+    recorded = pump.index("RecordSuccessfulPlayStats(")
+    assert loaded < started < recorded
+    assert "state.currentFileId" in pump[started:recorded]
+    assert "state.audioEngine.isPlaying()" in pump[recorded:]
+    assert MAC_HOST.count("RecordSuccessfulPlayStats(") == 1
+    assert "updateCachedCount(state.searchResults)" in pump[recorded:]

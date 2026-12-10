@@ -25,7 +25,9 @@ void AsyncSearchResultLifecycleStateAdapter::recordQueryDuration(
 
 void AsyncSearchResultLifecycleStateAdapter::applyFailureState() {
     state_.filterQueryState = FilterQueryState::Error;
-    state_.filterQueryError = "async search failed";
+    state_.filterQuerySyntaxError = !input_.querySyntaxError.empty();
+    state_.filterQueryError = state_.filterQuerySyntaxError
+        ? std::string(input_.querySyntaxError) : "async search failed";
     state_.loadingMore = false;
     state_.pendingFacetRequestId = 0;
 }

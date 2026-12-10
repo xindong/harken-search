@@ -457,6 +457,9 @@ static uint64_t BuildCoverPrefetchSignature(const AppState& state) {
     mix(HashString64(state.artistFilterBuffer));
     mix(HashString64(state.albumFilterBuffer));
     mix(HashString64(state.categoryFilterBuffer));
+    mix(HashString64(state.subcategoryPrefixFilterBuffer));
+    mix(HashString64(state.subcategoryFilterNormalized));
+    mix((uint64_t)state.subcategoryEmptyFilterActive);
     mix((uint64_t)state.coverFilterActive);
     mix(HashString64(state.coverFilterPath));
     mix((uint64_t)state.searchResults.size());
@@ -3158,8 +3161,11 @@ static bool BeginFolderScan(
     state.scanThread = std::thread([&state, foldersToScan, recursive, updateExisting, removeMissing, workerThreads, precomputeWaveforms, buildSimilarityIndexAfterScan, waveformFolderScope, scanGeneration, scanCancelToken, scanDbPath, backfillDbPathSnapshot, backfillDbGenerationSnapshot]() {
       try {
         Database scanDb;
-        const bool scanDbOpen = !scanDbPath.empty() && scanDb.open(scanDbPath);
-        if (!scanDbOpen) {
+        const auto isOpenCancelled = [&] {
+            return state.isScanTaskCancelled(scanGeneration, scanCancelToken);
+        };
+        const bool scanDbOpen = scanDb.openForScan(scanDbPath, state.database, isOpenCancelled);
+        if (!scanDbOpen && !isOpenCancelled()) {
             const std::string err = scanDb.getLastError().empty()
                 ? std::string("open scan database failed")
                 : scanDb.getLastError();
@@ -3172,7 +3178,7 @@ static bool BeginFolderScan(
                 state.scanErrorCount = 1;
                 state.scanFatalFailure.store(true, std::memory_order_release);
             }
-        } else {
+        } else if (scanDbOpen) {
         scanDb.mergeLibraryRoots(foldersToScan);
          aura::GlobalBackfillWorkerPool().stop();
          scanDb.beginScanRollbackSession();
@@ -6404,6 +6410,9 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"artist\":\"" + jsonEscape(state.artistFilterBuffer) + "\",";
         result += "\"album\":\"" + jsonEscape(state.albumFilterBuffer) + "\",";
         result += "\"category\":\"" + jsonEscape(state.categoryFilterBuffer) + "\",";
+        result += "\"subcategory_prefix\":\"" + jsonEscape(state.subcategoryPrefixFilterBuffer) + "\",";
+        result += "\"subcategory_value\":\"" + jsonEscape(state.subcategoryFilterNormalized) + "\",";
+        result += "\"subcategory_empty\":" + std::string(state.subcategoryEmptyFilterActive ? "true" : "false") + ",";
         result += "\"format\":\"" + jsonEscape(formatFilterValue(state.formatFilterIndex)) + "\"},";
 #if ARIS_PREVIEW_ISOLATION
         result += "\"qa_filter_extras\":{";
@@ -6412,7 +6421,8 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"instrument_count\":" + std::to_string(state.instrumentPillState.size()) + ",";
         result += "\"all_file_types\":" + std::string(
             state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-            state.showAIFF && state.showM4A && state.showWMA && state.showOther ? "true" : "false") + "},";
+            state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
+            state.showWv ? "true" : "false") + "},";
 #endif
         result += "\"history_panel_visible\":" + std::string(state.showHistoryPanel ? "true" : "false") + ",";
         result += "\"metadata_dialog_visible\":" + std::string((state.showMetadataEditDialog || state.metadataEditMode) ? "true" : "false") + ",";
@@ -6691,6 +6701,12 @@ static void PollQaCommandFile(AppState& state) {
             for (int i = 0; i < aura::kBackfillJobKindCount; ++i) queued += std::max(0, backfill.byKind[i]);
             result += "\"backfill_queued\":" + std::to_string(queued) + ",";
             result += "\"backfill_inflight\":" + std::to_string(std::max(0, backfill.inFlight)) + ",";
+            result += "\"backfill_pending_rows\":" + std::to_string(backfill.pendingTableRows) + ",";
+            for (int kind = 0; kind < aura::kBackfillJobKindCount; ++kind) {
+                static const char* const kKindNames[aura::kBackfillJobKindCount] = {"cover", "waveform", "metadata"};
+                result += "\"backfill_inflight_" + std::string(kKindNames[kind]) + "\":" +
+                    std::to_string(std::max(0, backfill.inFlightByKind[kind])) + ",";
+            }
             result += "\"backfill_pool_running\":" + std::string(aura::GlobalBackfillWorkerPool().running() ? "true" : "false") + ",";
             result += "\"backfill_watchdog_attempts\":" + std::to_string(state.backfillWatchdogAttempts) + ",";
             result += "\"backfill_watchdog_starts\":" + std::to_string(state.backfillWatchdogStarts) + ",";
@@ -7008,6 +7024,7 @@ static void PollQaCommandFile(AppState& state) {
             if (!enabled) {
                 state.showMP3 = state.showFLAC = state.showOGG =
                     state.showAIFF = state.showM4A = state.showWMA = state.showOther = true;
+                state.showWv = true;
                 state.showLosslessWavPack = false;
             }
             cancelPendingSearchForQaMutation();
@@ -7067,6 +7084,54 @@ static void PollQaCommandFile(AppState& state) {
         }
 #else
         result = "{\"ok\":false,\"error\":\"preview only\"}";
+#endif
+
+    } else if (cmd == "ucs_subcategory") {
+#if ARIS_PREVIEW_ISOLATION
+        // UCS subcategory facet/prefix/unassigned states through the same filter
+        // fields the sidebar writes; no OS input is injected.
+        const std::string actionRaw = getStr(raw, "action");
+        const std::string action = actionRaw.empty() ? "state" : actionRaw;
+        if (!MagicEqQaIsolationReady() || !s_mainUiReady.load(std::memory_order_acquire)) {
+            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+        } else if (action != "state" && action != "filter") {
+            result = R"({"ok":false,"error":"invalid_ucs_subcategory_action"})";
+        } else {
+            if (action == "filter") {
+                state.viewMode = ViewMode::Database;
+                state.subcategoryFilterNormalized = getStr(raw, "value");
+                state.subcategoryPrefixFilterBuffer = getStr(raw, "prefix");
+                state.subcategoryEmptyFilterActive = getBool(raw, "unassigned", false);
+                cancelPendingSearchForQaMutation();
+                RefreshSearchResults(state, true);
+                pumpImmediateSearchForQa();
+            }
+            nlohmann::json facets = nlohmann::json::array();
+            for (const auto& facet : state.database.getUcsSubcategoryFacets(2000)) {
+                nlohmann::json sources = nlohmann::json::array();
+                for (const auto& value : facet.values) {
+                    sources.push_back({{"raw", value.rawValue},
+                                       {"source", value.source},
+                                       {"count", value.fileCount}});
+                }
+                facets.push_back({{"normalized", facet.normalizedValue},
+                                  {"count", facet.fileCount},
+                                  {"unassigned", facet.unassigned},
+                                  {"sources", sources}});
+            }
+            nlohmann::json payload;
+            payload["ok"] = true;
+            payload["cmd"] = "ucs_subcategory";
+            payload["value"] = state.subcategoryFilterNormalized;
+            payload["prefix"] = state.subcategoryPrefixFilterBuffer;
+            payload["unassigned"] = state.subcategoryEmptyFilterActive;
+            payload["result_count"] = static_cast<int64_t>(state.searchResults.size());
+            payload["total_count"] = state.totalFileCount;
+            payload["facets"] = facets;
+            result = payload.dump();
+        }
+#else
+        result = R"({"ok":false,"error":"preview only"})";
 #endif
 
     } else if (cmd == "folder_search_pointer") {
@@ -8180,6 +8245,9 @@ static void PollQaCommandFile(AppState& state) {
         const std::string artist = getStr(raw, "artist");
         const std::string album = getStr(raw, "album");
         const std::string category = getStr(raw, "category");
+        const std::string subcategoryPrefix = getStr(raw, "subcategory_prefix");
+        const std::string subcategoryValue = getStr(raw, "subcategory_value");
+        const bool subcategoryEmpty = getBool(raw, "subcategory_empty", false);
         const std::string format = getStr(raw, "format");
         std::string appliedKind;
         std::string appliedValue;
@@ -8198,6 +8266,14 @@ static void PollQaCommandFile(AppState& state) {
             state.categoryFilterBuffer = category;
             appliedKind = "category";
             appliedValue = category;
+        }
+        if (!subcategoryPrefix.empty() || !subcategoryValue.empty() || subcategoryEmpty) {
+            state.subcategoryPrefixFilterBuffer = subcategoryPrefix;
+            state.subcategoryFilterNormalized = subcategoryValue;
+            state.subcategoryEmptyFilterActive = subcategoryEmpty;
+            appliedKind = "subcategory";
+            appliedValue = subcategoryEmpty ? "unassigned"
+                : !subcategoryValue.empty() ? subcategoryValue : subcategoryPrefix;
         }
         if (!format.empty()) {
             state.formatFilterIndex = formatFilterIndexFromValue(format);
@@ -8221,6 +8297,9 @@ static void PollQaCommandFile(AppState& state) {
         state.artistFilterAlternates.clear();
         state.albumFilterBuffer.clear();
         state.categoryFilterBuffer.clear();
+        state.subcategoryPrefixFilterBuffer.clear();
+        state.subcategoryFilterNormalized.clear();
+        state.subcategoryEmptyFilterActive = false;
         state.formatFilterIndex = 0;
         cancelPendingSearchForQaMutation();
         state.preferDeferredCountForNextRefresh = !ShouldUseHarnessImmediateFilterRefresh();
@@ -14612,6 +14691,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Initialize application state
     AppState state;
+    int64_t deferredUcsStartupGeneration = 0;
+    const auto startStartupBackfill = [&state] {
+        state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
+        aura::GlobalBackfillWorkerPool().start(
+            state.currentDbPathUtf8, state.backfillDbGeneration, &state.backfillQueue,
+            aura::RecommendedBackfillWorkerThreads());
+    };
     g_appState = &state;
     state.panelSimilarSounds.visible = false;
     if (startupBypassForDirectFilePlayback) {
@@ -14826,7 +14912,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 report(0, kStartupPhaseTotal, L(Splash_StageMountIntegrity));
                 bool opened = dataLayout.readOnly
                     ? state.database.openReadOnly(dbPathUtf8)
-                    : state.database.open(dbPathUtf8, true);
+                    : state.database.open(dbPathUtf8, true, s_isIngestMode
+                        ? Database::UcsIndexOpenPolicy::Synchronous
+                        : Database::UcsIndexOpenPolicy::DeferDirtyRepair);
                 std::string lastErr = opened ? "" : state.database.getLastError();
 
                 if (!opened) {
@@ -14859,10 +14947,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     }
                 }
 
-                state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
-                aura::GlobalBackfillWorkerPool().start(
-                    dbPathUtf8, state.backfillDbGeneration, &state.backfillQueue,
-                    aura::RecommendedBackfillWorkerThreads());
+                if (state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending) {
+                    deferredUcsStartupGeneration = state.backfillDbGeneration;
+                } else {
+                    startStartupBackfill();
+                }
 
 // 初始化内存预算管理器
                 if (!state.memoryBudget) {
@@ -14914,10 +15003,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     // T-296: 自动重扫 watched roots，捕获关闭期间发生的文件变化。
                     // 使用现有 watcher rescan worker 异步执行，不阻塞启动。
                     if (state.settings.autoReconcileOnStartup) {
-                        int n = state.database.enqueueStartupReconciliation();
-                        DIAG_SYSTEM_FMT("Startup",
-                                        "AutoReconcile: queued %d watched roots for rescan",
-                                        n);
+                        if (!deferredUcsStartupGeneration) {
+                            int n = state.database.enqueueStartupReconciliation();
+                            DIAG_SYSTEM_FMT("Startup",
+                                            "AutoReconcile: queued %d watched roots for rescan",
+                                            n);
+                        }
                     } else {
                         DIAG_SYSTEM("Startup",
                                     "AutoReconcile skipped: setting is opt-in and currently disabled");
@@ -16419,6 +16510,28 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         aura::diagnostics::FrameBudgetDiagnostics::endPresent();
         DevTools_EndFramePhase();
         aura::diagnostics::FrameBudgetDiagnostics::endFrame();
+        if (deferredUcsStartupGeneration) {
+            if (deferredUcsStartupGeneration != state.backfillDbGeneration || !state.database.isOpen()) {
+                deferredUcsStartupGeneration = 0;
+            } else if (!state.dbSwitchInProgress) {
+                const auto repair = state.database.ucsIndexStartupState();
+                if (repair == Database::UcsIndexStartupState::Pending) {
+                    if (framePresented && s_mainUiReady.load(std::memory_order_acquire) &&
+                        (!state.searchResults.empty() || !state.asyncSearchInProgress ||
+                         state.ucsStartupSearchDeferred)) {
+                        state.database.startDeferredUcsIndexRepair();
+                    }
+                } else {
+                    deferredUcsStartupGeneration = 0;
+                    if (repair == Database::UcsIndexStartupState::Ready) {
+                        startStartupBackfill();
+                        if (state.settings.autoReconcileOnStartup)
+                            state.database.enqueueStartupReconciliation();
+                    }
+                    if (state.ucsStartupSearchDeferred) RefreshSearchResults(state, true);
+                }
+            }
+        }
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
         const double dockTracePresentMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - dockTracePresentStart).count();

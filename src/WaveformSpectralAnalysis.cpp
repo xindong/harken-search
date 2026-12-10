@@ -12,10 +12,14 @@
 namespace WaveformSpectralColor {
 namespace {
 
-// Analyzes one FFT window per channel and stores the dominant-frequency code.
+// Analyzes one FFT window per channel and stores the dominant-frequency code. A broadband
+// transient (punch) has no single dominant frequency, so when the tonal estimate yields no code
+// but the column's energy spikes above the recent per-channel floor, the column is re-marked with
+// the strongest band at full confidence so the punch stays visible in the spectral color.
 void AnalyzeColumn(const std::vector<float>& interleaved, int channels, int fftSize, uint32_t sampleRate,
                    int padding, int retained, const std::vector<float>& window,
-                   std::vector<std::complex<float>>& spectrum, Timeline& output, int column,
+                   std::vector<std::complex<float>>& spectrum, std::vector<float>& energyFloor,
+                   Timeline& output, int column,
                    const std::atomic_bool& canceled)
 {
     for (int channel = 0; channel < channels; ++channel) {
@@ -27,10 +31,21 @@ void AnalyzeColumn(const std::vector<float>& interleaved, int channels, int fftS
             peak = std::max(peak, std::abs(value));
             spectrum[padding + sample] = value * window[padding + sample];
         }
-        if (peak <= 0.001f) continue;
+        if (peak <= 0.001f) {
+            energyFloor[channel] *= kOnsetFloorSmoothing;
+            continue;
+        }
         std::fill(spectrum.begin() + padding + retained, spectrum.end(), std::complex<float>{});
         ForwardSpectrumFft(spectrum);
-        output.codes[static_cast<size_t>(column) * channels + channel] = DominantFrequencyCode(spectrum, sampleRate);
+        const FrequencyEstimate estimate = EstimateFrequency(spectrum, sampleRate);
+        uint8_t code = estimate.code;
+        if (code == 0 && estimate.audible &&
+            estimate.totalEnergy > kOnsetEnergyGain * energyFloor[channel]) {
+            code = PunchCode(estimate.strongestBand);
+        }
+        output.codes[static_cast<size_t>(column) * channels + channel] = code;
+        energyFloor[channel] = energyFloor[channel] * kOnsetFloorSmoothing +
+                               estimate.totalEnergy * (1.0f - kOnsetFloorSmoothing);
     }
 }
 
@@ -75,6 +90,7 @@ Timeline AnalyzeDecoded(const std::string& path, bool mono, int channelSolo, con
     std::vector<float> window(fftSize);
     std::vector<float> chunk(static_cast<size_t>(fftSize) * channels);
     std::vector<std::complex<float>> spectrum(fftSize);
+    std::vector<float> energyFloor(channels, 0.0f);
     for (int sample = 0; sample < fftSize; ++sample) window[sample] = HannWindow(sample, fftSize);
 
     for (int column = 0; column < columns; ++column) {
@@ -86,12 +102,14 @@ Timeline AnalyzeDecoded(const std::string& path, bool mono, int channelSolo, con
         if (retained <= 0) break;
         std::memcpy(chunk.data(), pcm->data() + start * channels,
                     static_cast<size_t>(retained) * channels * sizeof(float));
-        AnalyzeColumn(chunk, channels, fftSize, sampleRate, padding, retained, window, spectrum, output, column, canceled);
+        AnalyzeColumn(chunk, channels, fftSize, sampleRate, padding, retained, window, spectrum, energyFloor, output, column, canceled);
     }
     return canceled.load(std::memory_order_relaxed) ? Timeline{} : output;
 }
 
-Timeline Analyze(const std::string& path, bool mono, int channelSolo, const std::atomic_bool& canceled)
+} // namespace
+
+Timeline AnalyzeFile(const std::string& path, bool mono, int channelSolo, const std::atomic_bool& canceled)
 {
     if (canceled.load(std::memory_order_relaxed)) return {};
     constexpr uint32_t sampleRate = 24000;
@@ -108,17 +126,32 @@ Timeline Analyze(const std::string& path, bool mono, int channelSolo, const std:
     if (!format.Succeeded() || format.channels < 1 || format.channels > 64 ||
         format.sampleRate != sampleRate) return {};
     const auto length = Reader::QueryLength(source);
-    if (!length.Succeeded() || length.frames == 0) return {};
-    const uint64_t totalFrames = length.frames;
-
+    uint64_t totalFrames = length.Succeeded() ? length.frames : 0;
     const int channels = static_cast<int>(format.channels);
     const int fftSize = FftSize(sampleRate);
     const int half = fftSize / 2;
+    if (totalFrames == 0) {
+        // Vorbis files opened through miniaudio's fallback VFS (the pulling stb_vorbis
+        // path only accepts an ANSI path) report no length and decode in push mode.
+        // Count the frames once, then rewind for the column pass instead of dropping
+        // the color analysis for the whole file.
+        std::vector<float> scratch(static_cast<size_t>(fftSize) * channels);
+        for (;;) {
+            if (canceled.load(std::memory_order_relaxed)) return {};
+            const auto got = Reader::ReadPcmFrames(source, scratch.data(), fftSize).framesRead;
+            if (got == 0) break;
+            totalFrames += got;
+        }
+        if (totalFrames == 0) return {};
+        if (!Reader::SeekPcmFrame(source, 0).Succeeded()) return {};
+    }
+
     const int columns = std::min(AnalysisColumns(totalFrames, sampleRate), 4200 / channels);
     Timeline output{channels, std::vector<uint8_t>(static_cast<size_t>(columns) * channels)};
     std::vector<float> interleaved(static_cast<size_t>(fftSize) * channels);
     std::vector<float> window(fftSize);
     std::vector<std::complex<float>> spectrum(fftSize);
+    std::vector<float> energyFloor(channels, 0.0f);
     for (int sample = 0; sample < fftSize; ++sample) window[sample] = HannWindow(sample, fftSize);
 
     uint64_t decoderPosition = 0;
@@ -149,12 +182,10 @@ Timeline Analyze(const std::string& path, bool mono, int channelSolo, const std:
         }
         if (retained == 0) break;
 
-        AnalyzeColumn(interleaved, channels, fftSize, sampleRate, padding, retained, window, spectrum, output, column, canceled);
+        AnalyzeColumn(interleaved, channels, fftSize, sampleRate, padding, retained, window, spectrum, energyFloor, output, column, canceled);
         if (canceled.load(std::memory_order_relaxed)) return {};
     }
     return output;
-}
-
 }
 
 const Timeline* AnalysisCache::Update(const std::string& path, uint64_t loadGeneration, bool mono, int channelSolo)
@@ -186,7 +217,7 @@ const Timeline* AnalysisCache::Update(const std::string& path, uint64_t loadGene
         try {
             future_ = std::async(std::launch::async,
                 [path = path_, mono, channelSolo, cancel = &cancel_] {
-                    return Analyze(path, mono, channelSolo, *cancel);
+                    return AnalyzeFile(path, mono, channelSolo, *cancel);
                 });
         } catch (...) {
             timeline_ = {};

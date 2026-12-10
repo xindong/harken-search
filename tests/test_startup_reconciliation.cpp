@@ -137,11 +137,10 @@ int main() {
           "First-library setup reuses one new-database modal, without a second empty-state panel");
     check(mainSource.find("state.startupNeedsDatabaseSetup && !state.database.isOpen()") != std::string::npos,
           "No-database empty state is gated by explicit startup state");
-    check(mainSource.find("DatabaseSetupButton(createLabel, ImVec2(setupButtonWidth, 32), setupPalette, DatabaseSetupAction::Create)") != std::string::npos &&
+    check(mainSource.find("DatabaseSetupButton(createLabel, setupRow.create, setupPalette, DatabaseSetupAction::Create)") != std::string::npos &&
               mainSource.find("SwitchDatabase(state, fullPath, true, &newDbError, newDbCacheMode, confirmOverwrite, deferredStart)") != std::string::npos,
           "First-library setup creates the named database through the guarded switch flow");
-    check(mainSource.find("OpenDatabaseAndRestart(state, openPath);") != std::string::npos ||
-              mainSource.find("SwitchDatabase(state, openPath);") != std::string::npos,
+    check(mainSource.find("!openPath.empty() && SwitchDatabase(state, openPath, false, &newDbError)") != std::string::npos,
           "No-database empty state opens the selected database through the guarded open/switch flow");
     check(windowsMain.find("title = Lw(WinTitle_NoDatabase);") != std::string::npos &&
               windowsMain.find("SetWindowTextW(hwnd, title.c_str());") != std::string::npos,
@@ -274,18 +273,28 @@ int main() {
     int nSkip = db.enqueueStartupReconciliation();
     check(nSkip == 2, "Empty path in roots is skipped, count remains 2");
 
+    db.close();
+    setEnvFlag("AURA_ENABLE_STARTUP_RECONCILIATION", "0");
+    const bool reopened = db.open(dbPath, false);
+    check(reopened, "Database reopens after stopping startup reconciliation");
+    if (!reopened) return 1;
+
     fs::path missingRoot = fs::temp_directory_path() / "auro_t296_missing_root";
     std::error_code missingRootEc;
     fs::remove_all(missingRoot, missingRootEc);
     db.mergeLibraryRoots({missingRoot.string()});
-    db.executeRawQuery(
+    const auto waveformInsert = db.executeRawQuery(
         "INSERT OR REPLACE INTO waveforms_db.waveforms"
         "(file_id, status, error_code, retry_count, updated_at, cache_key) "
         "VALUES (987654321, 'failed', 'decode_failed', 1, 0, 'repair-test')");
-    db.executeRawQuery(
+    check(waveformInsert.success && waveformInsert.rowsAffected == 1,
+          "Repair fixture writes the failed waveform row");
+    const auto coverInsert = db.executeRawQuery(
         "INSERT OR REPLACE INTO cover_cache_registry"
         "(cover_key, rep_path, is_embedded, normalized_key) "
         "VALUES ('E|repair_missing_thumb', 'missing.wav', 1, 'E|repair_missing_thumb')");
+    check(coverInsert.success && coverInsert.rowsAffected == 1,
+          "Repair fixture writes the cover registry row");
     RepairCenterSnapshot repair = db.getRepairCenterSnapshot(
         (std::numeric_limits<uint64_t>::max)());
     check(repair.libraryRootCount == 3,
