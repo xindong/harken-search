@@ -5084,11 +5084,16 @@ static int testRelinkSearchReportsStatusReasonAndProgress() {
         &insert,
         nullptr) == SQLITE_OK;
     if (inserted) {
-        const std::string missingPathUtf8 = missingPath.string();
-        sqlite3_bind_text(insert, 1, missingPathUtf8.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(insert, 2, "forest.wav", -1, SQLITE_STATIC);
-        sqlite3_bind_int64(insert, 3, 64);
-        inserted = sqlite3_step(insert) == SQLITE_DONE;
+        const auto insertSource = [&](const std::string& path) {
+            sqlite3_reset(insert);
+            sqlite3_bind_text(insert, 1, path.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(insert, 2, "forest.wav", -1, SQLITE_STATIC);
+            sqlite3_bind_int64(insert, 3, 64);
+            return sqlite3_step(insert) == SQLITE_DONE;
+        };
+        inserted = insertSource(missingPath.string()) &&
+                   insertSource(candidatePath.string()) &&
+                   insertSource("");
     }
     if (insert) sqlite3_finalize(insert);
 
@@ -5129,18 +5134,360 @@ static int testRelinkSearchReportsStatusReasonAndProgress() {
         missingRoot.status == Database::RelinkSearchStatus::Failed &&
         missingRoot.failedRoots.size() == 1;
 
+    const auto changesBeforeInspection = sqlite3_total_changes(db.db());
+    const auto inventory = db.inspectMissingRelinkSources(&cancel, &scannedEntries, &progress);
+    const bool inspectionIsReadOnly =
+        inserted && inventory.status == Database::RelinkSearchStatus::Completed &&
+        inventory.candidates.size() == 1 &&
+        inventory.candidates.front().first.dbPath == missingPath.string() &&
+        inventory.candidates.front().second.empty() &&
+        inventory.unverifiedSources == 1 && inventory.scannedEntries == 3 &&
+        scannedEntries.load(std::memory_order_acquire) == 3 &&
+        progress.Stage() == Database::RelinkSearchStage::CollectingMissing &&
+        progress.scannedEntries.load(std::memory_order_acquire) == 3 &&
+        progress.missingRecords.load(std::memory_order_acquire) == 1 &&
+        progress.rootTotal.load(std::memory_order_acquire) == 0 &&
+        sqlite3_total_changes(db.db()) == changesBeforeInspection;
+
     cancel.store(true, std::memory_order_release);
     const auto cancelled = db.findRelinkCandidatesDetailed(
         {searchRoot.string()}, &cancel);
     const bool cancellationIsDistinct =
         cancelled.status == Database::RelinkSearchStatus::Cancelled;
+    const auto stoppedInventory = db.inspectMissingRelinkSources(&cancel, &scannedEntries);
+    const bool inspectionCanStop =
+        stoppedInventory.status == Database::RelinkSearchStatus::Cancelled &&
+        stoppedInventory.candidates.empty() &&
+        scannedEntries.load(std::memory_order_acquire) == 0;
 
-    const bool passed = exactMatch && progressIsLive && emptySearchIsComplete &&
-                        unreadableRootIsFailure && cancellationIsDistinct;
+    const bool searchPassed = exactMatch && progressIsLive && emptySearchIsComplete &&
+                              unreadableRootIsFailure && cancellationIsDistinct;
+    const bool inventoryPassed = inspectionIsReadOnly && inspectionCanStop;
+    const bool passed = searchPassed && inventoryPassed;
+    std::cout << (inventoryPassed ? "PASS" : "FAIL")
+              << ": relink inventory counts checked and unverified sources without matching or writing and supports cancellation\n";
     std::cout << (passed ? "PASS" : "FAIL")
               << ": relink search reports exact matches, live progress, empty, failed, and cancelled outcomes\n";
     db.close();
     fs::remove_all(root);
+    return passed ? 0 : 1;
+}
+
+static int testRelinkReplacementRootKeepsUncertainMatchesManual() {
+    const fs::path root = fs::temp_directory_path() /
+        ("harken-relink-replacement-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto oldRoot = root / "old";
+    const auto otherRoot = root / "retired";
+    const auto watchedRoot = oldRoot / "watched";
+    const auto replacementRoot = root / "replacement";
+    const auto writeClip = [](const fs::path& path) {
+        fs::create_directories(path.parent_path());
+        std::ofstream stream(path, std::ios::binary);
+        stream << std::string(64, 'R');
+        stream.close();
+        return !stream.fail();
+    };
+    Database db;
+    if (!writeClip(replacementRoot / "fx" / "exact.wav") ||
+        !writeClip(replacementRoot / "wrapped" / "fx" / "suffix.wav") ||
+        !writeClip(replacementRoot / "elsewhere" / "changed.wav") ||
+        !writeClip(replacementRoot / "fx" / "duplicate.wav") ||
+        !writeClip(replacementRoot / "elsewhere" / "duplicate.wav") ||
+        !writeClip(replacementRoot / "fx" / "shared.wav") ||
+        !writeClip(root / "outside" / "fx" / "outside.wav") ||
+        !db.open(PathToUtf8(root / "library.db"), true)) {
+        fs::remove_all(root);
+        return 1;
+    }
+    db.mergeLibraryRoots({PathToUtf8(oldRoot), PathToUtf8(otherRoot)});
+    sqlite3_stmt* insertRoot = nullptr;
+    bool seeded = sqlite3_exec(db.db(),
+        "CREATE TABLE IF NOT EXISTS directories(folder_path TEXT, parent_id INTEGER)",
+        nullptr, nullptr, nullptr) == SQLITE_OK &&
+        sqlite3_prepare_v2(db.db(),
+            "INSERT INTO directories(folder_path, parent_id) VALUES(?1, NULL)",
+            -1, &insertRoot, nullptr) == SQLITE_OK;
+    const auto watchedRootUtf8 = PathToUtf8(watchedRoot);
+    if (seeded) {
+        sqlite3_bind_text(insertRoot, 1, watchedRootUtf8.c_str(), -1, SQLITE_TRANSIENT);
+        seeded = sqlite3_step(insertRoot) == SQLITE_DONE;
+    }
+    sqlite3_finalize(insertRoot);
+    sqlite3_stmt* insert = nullptr;
+    seeded = seeded && sqlite3_prepare_v2(db.db(),
+        "INSERT INTO audio_files(file_path,file_name,file_size) VALUES(?1,?2,64)",
+        -1, &insert, nullptr) == SQLITE_OK;
+    const auto addSource = [&](const fs::path& path) {
+        const auto storedPath = PathToUtf8(path);
+        const auto name = PathToUtf8(path.filename());
+        sqlite3_reset(insert);
+        sqlite3_bind_text(insert, 1, storedPath.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(insert, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+        return sqlite3_step(insert) == SQLITE_DONE;
+    };
+    const auto exact = watchedRoot / "fx" / "exact.wav";
+    const auto suffix = watchedRoot / "fx" / "suffix.wav";
+    const auto changed = oldRoot / "fx" / "changed.wav";
+    const auto duplicate = oldRoot / "fx" / "duplicate.wav";
+    const auto sharedFirst = oldRoot / "fx" / "shared.wav";
+    const auto sharedSecond = otherRoot / "fx" / "shared.wav";
+    const auto outside = oldRoot / "fx" / "outside.wav";
+    seeded = seeded && addSource(exact) && addSource(suffix) && addSource(changed) &&
+        addSource(duplicate) && addSource(sharedFirst) && addSource(sharedSecond) &&
+        addSource(outside);
+    sqlite3_finalize(insert);
+
+    Database::RelinkSearchProgress progress;
+    const auto report = db.findBatchRelinkCandidates(
+        PathToUtf8(replacementRoot / "."), nullptr, nullptr, &progress);
+    const auto rowMatches = [&](const fs::path& path, const fs::path& originalRoot,
+                                size_t matchCount, bool automatic) {
+        const auto storedPath = PathToUtf8(path);
+        const auto row = std::find_if(report.candidates.begin(), report.candidates.end(),
+            [&](const auto& entry) { return entry.first.dbPath == storedPath; });
+        return row != report.candidates.end() &&
+            Utf8ToPath(row->first.oldRoot) == originalRoot &&
+            row->second.size() == matchCount &&
+            std::all_of(row->second.begin(), row->second.end(), [automatic](const auto& match) {
+                return match.matchesRelativePath == automatic;
+            });
+    };
+    std::atomic<bool> cancel{true};
+    const auto stopped = db.findBatchRelinkCandidates(PathToUtf8(replacementRoot), &cancel);
+    const bool passed = seeded && report.status == Database::RelinkSearchStatus::Completed &&
+        report.candidates.size() == 7 &&
+        progress.rootTotal.load(std::memory_order_acquire) == 1 &&
+        rowMatches(exact, watchedRoot, 1, true) &&
+        rowMatches(suffix, watchedRoot, 1, true) &&
+        rowMatches(changed, oldRoot, 1, true) &&
+        rowMatches(duplicate, oldRoot, 2, false) &&
+        rowMatches(sharedFirst, oldRoot, 1, false) &&
+        rowMatches(sharedSecond, otherRoot, 1, false) &&
+        rowMatches(outside, oldRoot, 0, false) &&
+        stopped.status == Database::RelinkSearchStatus::Cancelled && stopped.candidates.empty();
+    std::cout << (passed ? "PASS" : "FAIL")
+              << ": relink auto-links a uniquely renamed folder and keeps duplicate and shared matches manual\n";
+    db.close();
+    fs::remove_all(root);
+    return passed ? 0 : 1;
+}
+
+struct RelinkWriteFixture {
+    const fs::path root = fs::temp_directory_path() /
+        ("harken-relink-write-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Database db;
+
+    ~RelinkWriteFixture() {
+        db.close();
+        std::error_code error;
+        fs::remove_all(root, error);
+    }
+
+    bool open(const char* name = "library.db") {
+        return db.open(PathToUtf8(root / name), false);
+    }
+
+    int add(const fs::path& path) {
+        const auto storedPath = PathToUtf8(path);
+        const auto name = PathToUtf8(path.filename());
+        sqlite3_stmt* stmt = nullptr;
+        int id = 0;
+        if (sqlite3_prepare_v2(db.db(),
+                "INSERT INTO audio_files(file_path,file_name,file_size,rating,title) "
+                "VALUES(?1,?2,42,4,'Preserved title')", -1, &stmt, nullptr) == SQLITE_OK) {
+            sqlite3_bind_text(stmt, 1, storedPath.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(stmt) == SQLITE_DONE) {
+                id = static_cast<int>(sqlite3_last_insert_rowid(db.db()));
+            }
+        }
+        sqlite3_finalize(stmt);
+        return id;
+    }
+
+    bool write(const fs::path& path, size_t bytes = 42) const {
+        fs::create_directories(path.parent_path());
+        std::ofstream output(path, std::ios::binary);
+        output << std::string(bytes, 'R');
+        output.close();
+        return !output.fail();
+    }
+};
+
+static int testBatchRelinkWritesOnlySelectedAndUndoesCommittedRows() {
+    using Status = Database::RelinkPathUpdateStatus;
+    RelinkWriteFixture fixture;
+    auto& db = fixture.db;
+    if (!fixture.open()) return 1;
+    const auto firstPath = fixture.root / "old" / "first.wav";
+    const auto unselectedPath = fixture.root / "old" / "unselected.wav";
+    const auto restoredPath = fixture.root / "old" / "restored.wav";
+    const auto collisionPath = fixture.root / "old" / "collision.wav";
+    const auto firstTarget = PathToUtf8(fixture.root / "new" / "renamed.wav");
+    const auto wrongTarget = PathToUtf8(fixture.root / "new" / "wrong-size.wav");
+    const auto occupiedPath = fixture.root / "new" / "occupied.wav";
+    const int firstId = fixture.add(firstPath);
+    const int unselectedId = fixture.add(unselectedPath);
+    const int restoredId = fixture.add(restoredPath);
+    const int collisionId = fixture.add(collisionPath);
+    const int occupiedId = fixture.add(occupiedPath);
+    if (firstId <= 0 || unselectedId <= 0 || restoredId <= 0 || collisionId <= 0 || occupiedId <= 0 ||
+        !fixture.write(Utf8ToPath(firstTarget)) || !fixture.write(Utf8ToPath(wrongTarget), 41) ||
+        !fixture.write(occupiedPath)) {
+        return 1;
+    }
+    const auto snapshot = db.inspectMissingRelinkSources();
+    const auto sourceFor = [&](int id) {
+        const auto found = std::find_if(snapshot.candidates.begin(), snapshot.candidates.end(),
+            [id](const auto& entry) { return entry.first.id == id; });
+        return found == snapshot.candidates.end() ? Database::RelinkCandidate{} : found->first;
+    };
+    const auto first = sourceFor(firstId);
+    const auto restored = sourceFor(restoredId);
+    const auto collision = sourceFor(collisionId);
+    if (first.id != firstId || restored.id != restoredId || collision.id != collisionId ||
+        !fixture.write(restoredPath)) return 1;
+    auto wrongRow = first;
+    wrongRow.id = unselectedId;
+    auto wrongMetadata = first;
+    wrongMetadata.fileSize = 41;
+    auto unbound = first;
+    unbound.databaseGeneration = 0;
+    const auto unsafe = db.applyRelinkBatch(
+        {{first, wrongTarget}, {restored, firstTarget}, {wrongRow, firstTarget}}, false);
+    const auto changedSize = db.applyRelinkBatch({{wrongMetadata, wrongTarget}}, false);
+    const auto missingIdentity = db.applyRelinkBatch({{unbound, firstTarget}}, false);
+    const bool unsafeRejected = unsafe.updated.empty() &&
+        unsafe.failures.at(firstId) == Status::TargetUnavailable &&
+        unsafe.failures.at(restoredId) == Status::SourceChanged &&
+        unsafe.failures.at(unselectedId) == Status::SourceChanged &&
+        changedSize.updated.empty() && changedSize.failures.at(firstId) == Status::SourceChanged &&
+        missingIdentity.updated.empty() && missingIdentity.failures.at(firstId) == Status::SourceChanged;
+
+    const std::vector<Database::RelinkPathUpdate> selection{{first, firstTarget}};
+    if (!db.beginTransaction()) return 1;
+    const auto nested = db.applyRelinkBatch(selection, false);
+    const bool nestedRejected = nested.updated.empty() && !sqlite3_get_autocommit(db.db());
+    if (!db.rollbackTransaction()) return 1;
+    sqlite3_commit_hook(db.db(), [](void*) { return 1; }, nullptr);
+    const auto failedCommit = db.applyRelinkBatch(selection, false);
+    sqlite3_commit_hook(db.db(), nullptr, nullptr);
+    const bool commitRolledBack = failedCommit.updated.empty() &&
+        failedCommit.failures.at(firstId) == Status::Failed && sqlite3_get_autocommit(db.db()) &&
+        db.getFileById(firstId).filePath == PathToUtf8(firstPath);
+
+    std::atomic<uint64_t> handled{0};
+    const auto applied = db.applyRelinkBatch(
+        {{collision, PathToUtf8(occupiedPath)}, {first, firstTarget}}, false, nullptr, &handled);
+    const auto row = db.getFileById(firstId);
+    const bool selectedOnly = applied.updated.size() == 1 && applied.failures.size() == 1 &&
+        applied.failures.at(collisionId) == Status::PathConflict &&
+        handled.load() == 2 && row.filePath == firstTarget && row.fileName == "renamed.wav" &&
+        row.rating == 4 && row.title == "Preserved title" &&
+        db.getFileById(unselectedId).filePath == PathToUtf8(unselectedPath) &&
+        db.getFileById(collisionId).filePath == PathToUtf8(collisionPath) &&
+        db.getFileById(occupiedId).filePath == PathToUtf8(occupiedPath);
+    const auto undone = db.applyRelinkBatch(applied.updated, true);
+    const auto original = db.getFileById(firstId);
+    const bool passed = unsafeRejected && nestedRejected && commitRolledBack && selectedOnly &&
+        undone.updated.size() == 1 && undone.failures.empty() &&
+        original.filePath == PathToUtf8(firstPath) && original.fileName == "first.wav" &&
+        original.rating == 4 && original.title == "Preserved title" &&
+        db.getFileById(unselectedId).filePath == PathToUtf8(unselectedPath);
+    std::cout << (passed ? "PASS" : "FAIL")
+              << ": relink validates identity, isolates collisions, preserves transactions and metadata, and only undoes committed selections\n";
+    return passed ? 0 : 1;
+}
+
+static int testBatchRelinkRejectsApplyAndUndoAfterLibrarySwitch() {
+    using Status = Database::RelinkPathUpdateStatus;
+    RelinkWriteFixture fixture;
+    auto& db = fixture.db;
+    const auto sourcePath = fixture.root / "old" / "sound.wav";
+    const auto replacement = fixture.root / "new";
+    const auto target = replacement / sourcePath.filename();
+    if (!fixture.open() || !fixture.write(target)) return 1;
+    const int firstId = fixture.add(sourcePath);
+    const auto snapshot = db.findBatchRelinkCandidates(PathToUtf8(replacement));
+    if (firstId <= 0 || snapshot.candidates.size() != 1 ||
+        snapshot.candidates.front().second.size() != 1) return 1;
+    const std::vector<Database::RelinkPathUpdate> changes{
+        {snapshot.candidates.front().first, PathToUtf8(target)}};
+    const auto applied = db.applyRelinkBatch(changes, false);
+    if (applied.updated.size() != 1 || !fixture.open("switched.db")) return 1;
+    const int otherId = fixture.add(sourcePath);
+    const auto staleApply = db.applyRelinkBatch(changes, false);
+    const bool rejectedApply = otherId == firstId && staleApply.updated.empty() &&
+        staleApply.failures.at(firstId) == Status::SourceChanged &&
+        db.getFileById(otherId).filePath == PathToUtf8(sourcePath);
+    if (!db.updateFilePath(PathToUtf8(sourcePath), PathToUtf8(target))) return 1;
+    const auto staleUndo = db.applyRelinkBatch(applied.updated, true);
+    const bool passed = rejectedApply && staleUndo.updated.empty() &&
+        staleUndo.failures.at(firstId) == Status::SourceChanged &&
+        db.getFileById(otherId).filePath == PathToUtf8(target);
+    std::cout << (passed ? "PASS" : "FAIL")
+              << ": relink rejects apply and undo on a different library even when row IDs and paths match\n";
+    return passed ? 0 : 1;
+}
+
+static int testBatchRelinkRollsBackOnlyTheInterruptedChunk() {
+    RelinkWriteFixture fixture;
+    auto& db = fixture.db;
+    if (!fixture.open() || !db.beginTransaction()) return 1;
+    for (int index = 0; index < 300; ++index) {
+        const auto name = "take-" + std::to_string(index) + ".wav";
+        if (fixture.add(fixture.root / "old" / name) <= 0 ||
+            !fixture.write(fixture.root / "new" / name)) return 1;
+    }
+    if (!db.commitTransaction()) return 1;
+    const auto snapshot = db.findBatchRelinkCandidates(PathToUtf8(fixture.root / "new"));
+    if (snapshot.candidates.size() != 300) return 1;
+    std::vector<Database::RelinkPathUpdate> changes;
+    for (const auto& [source, candidates] : snapshot.candidates) {
+        if (candidates.size() != 1) return 1;
+        changes.push_back({source, candidates.front().path});
+    }
+    struct WriteProbe {
+        std::atomic<bool> cancel{false};
+        int writes = 0;
+        int firstCommit = 0;
+    } probe;
+    sqlite3_update_hook(db.db(), [](void* context, int operation, const char*, const char* table,
+                                   sqlite3_int64) {
+        auto& counts = *static_cast<WriteProbe*>(context);
+        if (operation == SQLITE_UPDATE && std::string_view(table) == "audio_files") {
+            ++counts.writes;
+            if (counts.firstCommit > 0) counts.cancel.store(true);
+        }
+    }, &probe);
+    sqlite3_commit_hook(db.db(), [](void* context) {
+        auto& counts = *static_cast<WriteProbe*>(context);
+        if (counts.firstCommit == 0) counts.firstCommit = counts.writes;
+        return 0;
+    }, &probe);
+    std::atomic<uint64_t> handled{0};
+    const auto applied = db.applyRelinkBatch(changes, false, &probe.cancel, &handled);
+    sqlite3_commit_hook(db.db(), nullptr, nullptr);
+    sqlite3_update_hook(db.db(), nullptr, nullptr);
+    bool persistedOnly = probe.cancel.load() && probe.firstCommit == 128 && probe.writes == 129 &&
+        handled.load() == 128 && applied.updated.size() == 128 && applied.failures.empty() &&
+        sqlite3_get_autocommit(db.db());
+    for (size_t index = 0; index < changes.size(); ++index) {
+        const auto& change = changes[index];
+        const auto& expected = index < 128 ? change.targetPath : change.source.dbPath;
+        persistedOnly = persistedOnly && db.getFileById(change.source.id).filePath == expected;
+    }
+    const auto undone = db.applyRelinkBatch(applied.updated, true);
+    db.close();
+    bool passed = persistedOnly && undone.updated.size() == 128 && undone.failures.empty() &&
+        db.openReadOnly(PathToUtf8(fixture.root / "library.db"));
+    for (const auto& change : changes) {
+        passed = passed && db.getFileById(change.source.id).filePath == change.source.dbPath;
+    }
+    std::cout << (passed ? "PASS" : "FAIL")
+              << ": relink cancellation rolls back the interrupted chunk and the undo restores every path after a reopen\n";
     return passed ? 0 : 1;
 }
 
@@ -6044,8 +6391,13 @@ int main(int argc, char* argv[]) {
         return testFavoriteColumnMigrationReportsFailure();
     if (readTestEnvironment("HARKEN_RELINK_PATH_UPDATE_ONLY"))
         return testRelinkUpdateRequiresExistingSource();
+    if (readTestEnvironment("HARKEN_RELINK_BATCH_UPDATE_ONLY"))
+        return testBatchRelinkWritesOnlySelectedAndUndoesCommittedRows() +
+               testBatchRelinkRejectsApplyAndUndoAfterLibrarySwitch() +
+               testBatchRelinkRollsBackOnlyTheInterruptedChunk();
     if (readTestEnvironment("HARKEN_RELINK_SEARCH_REPORT_ONLY"))
-        return testRelinkSearchReportsStatusReasonAndProgress();
+        return testRelinkSearchReportsStatusReasonAndProgress() +
+               testRelinkReplacementRootKeepsUncertainMatchesManual();
     const int readOnlySidecarFailures = testReadOnlyOpenDoesNotCreateLegacySidecars() +
         testReadOnlyOpenSurvivesCorruptRebuildableSidecars();
     if (readTestEnvironment("HARKEN_READ_ONLY_FALLBACK_ONLY"))
