@@ -137,6 +137,10 @@ bool PreviewIsolationActive() {
 #endif
 }
 
+bool HostUserStateWritesSuppressed() {
+    return EnvFlagEnabled(L"HARKEN_TEST_NO_USER_STATE");
+}
+
 std::string PreviewIsolationRootUtf8() {
 #if defined(ARIS_PREVIEW_ISOLATION) && ARIS_PREVIEW_ISOLATION
     return kCompileTimePreviewRootUtf8;

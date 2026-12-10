@@ -92,6 +92,16 @@ bool PreviewIsolationActive() {
 #endif
 }
 
+bool HostUserStateWritesSuppressed() {
+    const char* raw = std::getenv("HARKEN_TEST_NO_USER_STATE");
+    if (!raw || raw[0] == '\0') return false;
+    std::string value(raw);
+    for (char& ch : value) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    return value == "1" || value == "true" || value == "yes" || value == "on";
+}
+
 std::string PreviewIsolationRootUtf8() {
 #if defined(ARIS_PREVIEW_ISOLATION) && ARIS_PREVIEW_ISOLATION
     return ARIS_PREVIEW_ISOLATION_ROOT_UTF8;
