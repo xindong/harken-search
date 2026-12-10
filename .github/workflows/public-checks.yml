@@ -164,7 +164,7 @@ jobs:
       - name: Run database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
-          -R "^(TestWritableLegacyHarkenMeta|TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan)$"
+          -R "^(TestWritableLegacyHarkenMeta|TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan|TestProbeFailureVsUnsupported)$"
       - name: Run waveform spectral color regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
