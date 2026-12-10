@@ -10175,15 +10175,19 @@ static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSi
                                                 pixels, cjk, io.Fonts->GetGlyphRangesChineseFull()))
             font = added;
 
-        // Merged last so it only fills codepoints nothing else covers. Both are
-        // system faces with real outlines (no file is shipped in the repo); a
-        // missing font simply keeps the character unrendered as before.
+        // Merged before Lucide. On-demand lookup uses the first source that has
+        // the codepoint, so Segoe UI Symbol would otherwise own Lucide's private
+        // use (U+E145 is a rectangle, U+E247 is a speaker). Exclude that block;
+        // LucideFont.cpp merges 0xE042..0xE55E afterwards. A missing file leaves
+        // the character unrendered, as before.
         if (font != nullptr) {
+            static const ImWchar kLucidePrivateUse[] = { 0xE042, 0xE55E, 0 };
             for (const char* symbolPath : uiSymbolMergePaths) {
                 if (!PathExistsUtf8(symbolPath)) continue;
                 ImFontConfig symbols = uiConfig;
                 symbols.MergeMode = true;
                 symbols.RasterizerMultiply = 1.0f;
+                symbols.GlyphExcludeRanges = kLucidePrivateUse;
                 io.Fonts->AddFontFromFileTTF(symbolPath, pixels, &symbols, kSymbolRanges);
             }
         }
