@@ -4225,9 +4225,11 @@ static int testScanWriteFailureDrainsQueuedTerminalReasons() {
     int failures = 0;
     const fs::path root = makeTempRoot("write_failure_queued_terminal");
     const fs::path dbPath = root / "write_failure_queued_terminal.db";
+    const fs::path emptyFiles = root / "empty";
+    fs::create_directory(emptyFiles);
     for (int i = 0; i < 10; ++i) {
-        writeSilentMonoWav(root / fs::u8path("a_valid_" + std::to_string(i) + ".wav"));
-        std::ofstream(root / fs::u8path("z_empty_" + std::to_string(i) + ".wav"),
+        writeSilentMonoWav(root / fs::u8path("valid_" + std::to_string(i) + ".wav"));
+        std::ofstream(emptyFiles / fs::u8path("empty_" + std::to_string(i) + ".wav"),
                       std::ios::binary);
     }
     Database db;
@@ -4245,14 +4247,15 @@ static int testScanWriteFailureDrainsQueuedTerminalReasons() {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         while (produced.load() < total && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        // Terminal failures can arrive before the first result that needs writing.
-        queuedBarrierReached = total == 20 && consumed >= 1 && consumed <= 11 && produced.load() == total;
+        // Root audio is discovered before the child directory. One worker
+        // preserves discovery order, so all 10 terminal results are still queued.
+        queuedBarrierReached = total == 20 && consumed == 1 && produced.load() == total;
     };
     const ScanStats stats = db.scanDirectoryEx(root.u8string(), true, false, false,
-                                               nullptr, nullptr, 4, false);
+                                               nullptr, nullptr, 1, false);
     g_scanBeforeFlushHook = {};
     g_scanCommitIntervalOverrideMs.store(-1);
-    check(queuedBarrierReached, "first write attempt leaves queued results for the abort to drain", failures);
+    check(queuedBarrierReached, "first write attempt leaves all ten terminal results queued", failures);
     check(stats.total == 20 && stats.failedFiles == 20 && stats.errors == 20,
           "write abort accounts every queued file exactly once", failures);
     check(stats.errorCategoryCounts[static_cast<size_t>(HarkenSearch::ScanFailureCategory::Empty)] == 10 &&
