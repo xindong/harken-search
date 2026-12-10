@@ -17662,6 +17662,9 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 failedScanResultsInBatch++;
                 DIAG_ACTION_FMT("Scan", "File failed: %s", msg.c_str());
             } else {
+                if (!wr.errorMessage.empty()) {
+                    stats.addDiagnostic(wr.errorMessage);
+                }
                 writeBuffer.push_back(std::move(wr));
             }
 

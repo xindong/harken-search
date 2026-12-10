@@ -249,8 +249,10 @@ bool Probe(const std::filesystem::path& path, Info& out) {
         std::string lowerError = error;
         std::transform(lowerError.begin(), lowerError.end(), lowerError.begin(), ::tolower);
         if (lowerError.find("codec") != std::string::npos ||
-            lowerError.find("unsupported") != std::string::npos ||
-            lowerError.find("unavailable") != std::string::npos) {
+            lowerError.find("unavailable") != std::string::npos ||
+            lowerError.find("0xc00d36b4") != std::string::npos ||
+            lowerError.find("0xc00d36c4") != std::string::npos ||
+            lowerError.find("extension_not_supported") != std::string::npos) {
             out.status = Status::Unsupported;
         } else {
             out.status = Status::Failure;
@@ -284,8 +286,10 @@ bool Probe(const std::filesystem::path& path, Info& out) {
         std::string lowerError = error;
         std::transform(lowerError.begin(), lowerError.end(), lowerError.begin(), ::tolower);
         if (lowerError.find("codec") != std::string::npos ||
-            lowerError.find("unsupported") != std::string::npos ||
-            lowerError.find("unavailable") != std::string::npos) {
+            lowerError.find("unavailable") != std::string::npos ||
+            lowerError.find("0xc00d36b4") != std::string::npos ||
+            lowerError.find("0xc00d36c4") != std::string::npos ||
+            lowerError.find("extension_not_supported") != std::string::npos) {
             out.status = Status::Unsupported;
         } else {
             out.status = Status::Failure;
