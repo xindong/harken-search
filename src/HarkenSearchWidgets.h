@@ -214,6 +214,11 @@ void CloseStandaloneWindow(StandaloneWindowState* state);
 bool BeginStandaloneWindow(const char* title, const char* stableId,
                            StandaloneWindowState* state,
                            const StandaloneWindowOptions& options = {});
+float StandaloneCaptionHeight();
+// Title, drag strip, and the minimize / maximize / close buttons shared by
+// standalone windows. The caller applies the returned action.
+StandaloneWindowAction DrawStandaloneCaptionStrip(const char* title, bool maximized,
+                                                   bool* titleDragging);
 void EndStandaloneWindow();
 
 // Bottom action bar of a standalone window.
