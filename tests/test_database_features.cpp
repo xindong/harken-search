@@ -2278,8 +2278,14 @@ int testFolderPlainKeywordUsesFolderIndex() {
         return db.addFile(r);
     };
 
-    const std::string root = HarkenSearch::CanonicalFolderPath("C:/lib/Witchcraft");
-    const std::string outside = HarkenSearch::CanonicalFolderPath("C:/lib/OtherLibrary");
+#ifdef __APPLE__
+    const std::string library = "/Volumes/Sound Library/音效";
+#else
+    const std::string library = "C:/lib";
+#endif
+    const std::string root = HarkenSearch::CanonicalFolderPath(library + "/Witchcraft");
+    const std::string nested = HarkenSearch::CanonicalFolderPath(library + "/Witchcraft/Nested");
+    const std::string outside = HarkenSearch::CanonicalFolderPath(library + "/OtherLibrary");
     if (!addFile(root, "noisezzwave.wav", "")) ++failures;
     if (!addFile(root, "plain.wav", "tail conjure")) ++failures;
     if (!addFile(root, "other.wav", "")) ++failures;
@@ -2287,6 +2293,9 @@ int testFolderPlainKeywordUsesFolderIndex() {
     if (!addFile(root, "hit only.wav", "")) ++failures;
     if (!addFile(root, "hit speech.wav", "speech")) ++failures;
     if (!addFile(root, "hit,NOT,speech.wav", "")) ++failures;
+    if (!addFile(root, "a nestedbell.wav", "")) ++failures;
+    if (!addFile(nested, "b nestedbell.wav", "")) ++failures;
+    if (!addFile(outside, "c nestedbell.wav", "")) ++failures;
 
     SearchFilter filter;
     filter.folderPath = root;
@@ -2377,6 +2386,18 @@ int testFolderPlainKeywordUsesFolderIndex() {
         }
         ++failures;
     }
+
+    filter.keyword = "nestedbell";
+    rows = db.searchFiles(filter, 1, 0);
+    const bool parentPage = rows.size() == 1 && rows[0].fileName == "a nestedbell.wav";
+    rows = db.searchFiles(filter, 1, 1);
+    const bool nestedPage =
+        rows.size() == 1 && rows[0].fileName == "b nestedbell.wav" &&
+        HarkenSearch::CanonicalFolderPath(rows[0].folderPath) == nested;
+    const bool recursiveRange = parentPage && nestedPage && db.searchFilesCount(filter) == 2;
+    std::cout << (recursiveRange ? "PASS" : "FAIL")
+              << ": folder keyword pages include descendants in order and exclude other folders\n";
+    if (!recursiveRange) ++failures;
 
     db.close();
     removeDbFamily(dbPath);
