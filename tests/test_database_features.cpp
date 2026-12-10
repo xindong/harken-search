@@ -5322,10 +5322,10 @@ static int testRelinkReplacementRootKeepsUncertainMatchesManual() {
     const auto otherRoot = root / "retired";
     const auto watchedRoot = oldRoot / "watched";
     const auto replacementRoot = root / "replacement";
-    const auto writeClip = [](const fs::path& path) {
+    const auto writeClip = [](const fs::path& path, size_t size = 64) {
         fs::create_directories(path.parent_path());
         std::ofstream stream(path, std::ios::binary);
-        stream << std::string(64, 'R');
+        stream << std::string(size, 'R');
         stream.close();
         return !stream.fail();
     };
@@ -5333,9 +5333,11 @@ static int testRelinkReplacementRootKeepsUncertainMatchesManual() {
     if (!writeClip(replacementRoot / "fx" / "exact.wav") ||
         !writeClip(replacementRoot / "wrapped" / "fx" / "suffix.wav") ||
         !writeClip(replacementRoot / "elsewhere" / "changed.wav") ||
+        !writeClip(replacementRoot / "wrong-size" / "changed.wav", 32) ||
         !writeClip(replacementRoot / "fx" / "duplicate.wav") ||
         !writeClip(replacementRoot / "elsewhere" / "duplicate.wav") ||
         !writeClip(replacementRoot / "fx" / "shared.wav") ||
+        !writeClip(replacementRoot / "fx" / "wrong-size-only.wav", 32) ||
         !writeClip(root / "outside" / "fx" / "outside.wav") ||
         !db.open(PathToUtf8(root / "library.db"), true)) {
         fs::remove_all(root);
@@ -5374,9 +5376,10 @@ static int testRelinkReplacementRootKeepsUncertainMatchesManual() {
     const auto sharedFirst = oldRoot / "fx" / "shared.wav";
     const auto sharedSecond = otherRoot / "fx" / "shared.wav";
     const auto outside = oldRoot / "fx" / "outside.wav";
+    const auto wrongSizeOnly = oldRoot / "fx" / "wrong-size-only.wav";
     seeded = seeded && addSource(exact) && addSource(suffix) && addSource(changed) &&
         addSource(duplicate) && addSource(sharedFirst) && addSource(sharedSecond) &&
-        addSource(outside);
+        addSource(outside) && addSource(wrongSizeOnly);
     sqlite3_finalize(insert);
 
     Database::RelinkSearchProgress progress;
@@ -5397,7 +5400,7 @@ static int testRelinkReplacementRootKeepsUncertainMatchesManual() {
     std::atomic<bool> cancel{true};
     const auto stopped = db.findBatchRelinkCandidates(PathToUtf8(replacementRoot), &cancel);
     const bool passed = seeded && report.status == Database::RelinkSearchStatus::Completed &&
-        report.candidates.size() == 7 &&
+        report.candidates.size() == 8 &&
         progress.rootTotal.load(std::memory_order_acquire) == 1 &&
         rowMatches(exact, watchedRoot, 1, true) &&
         rowMatches(suffix, watchedRoot, 1, true) &&
@@ -5406,6 +5409,7 @@ static int testRelinkReplacementRootKeepsUncertainMatchesManual() {
         rowMatches(sharedFirst, oldRoot, 1, false) &&
         rowMatches(sharedSecond, otherRoot, 1, false) &&
         rowMatches(outside, oldRoot, 0, false) &&
+        rowMatches(wrongSizeOnly, oldRoot, 0, false) &&
         stopped.status == Database::RelinkSearchStatus::Cancelled && stopped.candidates.empty();
     std::cout << (passed ? "PASS" : "FAIL")
               << ": relink auto-links a uniquely renamed folder and keeps duplicate and shared matches manual\n";

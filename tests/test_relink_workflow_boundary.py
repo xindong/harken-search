@@ -50,7 +50,7 @@ assert MAIN.count("renderFunctionDockedModule(leaf, \"mod-relink\"") == 1
 assert MAIN.count("renderFunctionFloatingWindow(\"mod-relink\"") == 1
 assert MAIN.count("RenderRelinkContent(state)") == 1
 
-open_settings_action = source.split("if (Button(L(Relink_OpenSettingsBtn), primary))", 1)[1].split("ImGui::CloseCurrentPopup();", 1)[0]
+open_settings_action = source.split("if (ActionButton(L(Relink_OpenSettingsBtn), settingsSize, ButtonVariant::PrimarySearch))", 1)[1].split("ImGui::CloseCurrentPopup();", 1)[0]
 assert "state.openRelinkMaintenanceSettings = true;" in open_settings_action
 assert "state.showSettingsDialog = true;" in open_settings_action
 settings_open = SETTINGS_DIALOG.split("if (state.showSettingsDialog)", 1)[1].split('ImGui::OpenPopup("###HarkenSettings")', 1)[0]
@@ -59,11 +59,15 @@ assert "editor.page=su::Page::Library;" in relink_destination
 assert 'requestAction("maintenance");' in relink_destination
 relink_heading = 'ImGui::TextDisabled("%s", L(Relink_Title));'
 relink_section = SETTINGS_MAINTENANCE.split(relink_heading, 1)[1]
-relink_anchor, relink_button = relink_section.split("if (aura::ui::ActionButton(L(Relink_OpenWindowBtn)", 1)
+relink_anchor, relink_button = relink_section.split(
+    "if (aura::ui::ActionButton(relinkLabel, ImVec2(actionW, actionH)))", 1
+)
 assert "if (state.openRelinkMaintenanceSettings)" in relink_anchor, "anchor to the rendered heading"
 assert "ImGui::SetScrollHereY(0.0f);" in relink_anchor
 assert "state.openRelinkMaintenanceSettings = false;" in relink_anchor
-assert relink_button.startswith("))"), "use the localized label's natural width"
+assert "std::max(preferredActionW, relinkLabelW)" in SETTINGS_MAINTENANCE
+assert "state.showRelinkDialog = true;" in relink_button
+assert "state.panelRelink.visible = true;" in relink_button
 
 for forbidden in (
     "static void PumpRelinkBannerResults",
