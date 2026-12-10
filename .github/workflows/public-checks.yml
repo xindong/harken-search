@@ -159,6 +159,7 @@ jobs:
           TestFolderAutoplay
           TestScanFailureDiagnostics
           TestScanWaveformCacheContract
+          HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
@@ -179,3 +180,7 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^(ScanFailureDiagnostics|TestScanWaveformCacheContract)$"
+      - name: Run shared external AI regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^TestExternalAi(Authorization|ClientLink|Library|Mcp)$"
