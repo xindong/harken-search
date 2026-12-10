@@ -157,10 +157,28 @@ HarkenSearchUpdateNoticeVisibleState ResolvePanelState(
     return HarkenSearchUpdateNoticeVisibleState::Error;
 }
 
+struct VersionCardMetrics {
+    float top;
+    float labelY;
+    float valueY;
+    float bottom;
+};
+VersionCardMetrics MeasureVersionCard();
+
+float ActionButtonHeight() {
+    const auto padding = ImGui::GetStyle().FramePadding;
+    return std::max(kActionButtonHeight, std::ceil(ImGui::GetTextLineHeight() + 2.0f * padding.y));
+}
+
+float BelowVersionCard() {
+    return MeasureVersionCard().bottom + 12.0f;
+}
+
 float PanelHeight(HarkenSearchUpdateNoticeVisibleState state) {
     switch (state) {
         case HarkenSearchUpdateNoticeVisibleState::Checking:
-            return kCheckingHeight;
+            return std::max(kCheckingHeight,
+                std::max(275.0f, BelowVersionCard() + 48.0f) + ActionButtonHeight() + 18.0f);
         case HarkenSearchUpdateNoticeVisibleState::Latest:
             return kLatestHeight;
         case HarkenSearchUpdateNoticeVisibleState::Available:
@@ -170,7 +188,8 @@ float PanelHeight(HarkenSearchUpdateNoticeVisibleState state) {
         case HarkenSearchUpdateNoticeVisibleState::Restarting:
             return kRestartingHeight;
         case HarkenSearchUpdateNoticeVisibleState::Error:
-            return kErrorHeight;
+            return std::max(kErrorHeight,
+                std::max(277.0f, BelowVersionCard() + 78.0f) + ActionButtonHeight() + 18.0f);
         case HarkenSearchUpdateNoticeVisibleState::History:
             return kHistoryHeight;
     }
@@ -258,13 +277,6 @@ void RenderStatusRow(
     }
     TextAt(label, kContentLeft, 71.0f, color);
 }
-
-struct VersionCardMetrics {
-    float top;
-    float labelY;
-    float valueY;
-    float bottom;
-};
 
 VersionCardMetrics MeasureVersionCard() {
     const float line = ImGui::GetTextLineHeight();
@@ -735,6 +747,13 @@ void RenderHarkenSearchUpdateNoticeUi(
                                        ImGuiWindowFlags_NoScrollbar |
                                        ImGuiWindowFlags_NoScrollWithMouse;
     if (ImGui::Begin(presentation.windowId, &open, flags)) {
+#if AURA_BUILD_DIAGNOSTICS || defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
+        {
+            const auto min = ImGui::GetWindowPos();
+            const auto size = ImGui::GetWindowSize();
+            g_noticeQa.controls["window"] = {min.x, min.y, min.x + size.x, min.y + size.y};
+        }
+#endif
         const float headerBottom = RenderHeader(open, notes, theme);
         float belowCard = 199.0f;
         if (state == HarkenSearchUpdateNoticeVisibleState::History) {

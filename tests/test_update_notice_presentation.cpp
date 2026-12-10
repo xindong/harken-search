@@ -114,6 +114,45 @@ static int CheckHistoryTextLayout() {
             }
         }
     }
+    {
+        ImGuiStyle& style = ImGui::GetStyle();
+        const ImGuiStyle baseline = style;
+        style.FontScaleDpi = 2.0f;
+        style.FontScaleMain = 2.0f;
+        style.ScaleAllSizes(4.0f);
+        io.DisplaySize = ImVec2(1280, 800);
+        g_currentLanguage = AppLanguage::Chinese;
+        ThemeColors::current() = ThemeColors::getPresetByIndex(0);
+        ThemeColors::applyToImGui();
+        for (const auto phase : {HarkenSearchUpdateUiPhase::Checking, HarkenSearchUpdateUiPhase::Error}) {
+            HarkenSearchUpdateUiState update{};
+            update.phase = phase;
+            update.currentVersion = "1.0.47";
+            if (phase == HarkenSearchUpdateUiPhase::Error) update.lastError = "runtime pair mismatch";
+            bool open = true;
+            ReleaseNotesUiState notes{};
+            HarkenSearchUpdateNoticePresentation presentation{};
+            presentation.windowId = "##UpdateNoticeScaledActions";
+            ImGui::NewFrame();
+            RenderHarkenSearchUpdateNoticeUi(open, notes, update, {}, presentation);
+            const auto snapshot = GetHarkenSearchUpdateNoticeQaSnapshot();
+            const auto window = snapshot.controls.find("window");
+            const auto primary = snapshot.controls.find("primary-action");
+            const auto secondary = snapshot.controls.find("secondary-action");
+            const bool inside = window != snapshot.controls.end() &&
+                primary != snapshot.controls.end() && secondary != snapshot.controls.end() &&
+                primary->second[1] >= window->second[1] && primary->second[3] <= window->second[3] - 2.0f &&
+                secondary->second[1] >= window->second[1] && secondary->second[3] <= window->second[3] - 2.0f &&
+                window->second[3] <= io.DisplaySize.y;
+            if (!inside && failures < 18) {
+                std::fprintf(stderr, "scaled-actions phase=%d missing or clipped\n", static_cast<int>(phase));
+            }
+            failures += !inside;
+            ++cases;
+            ImGui::Render();
+        }
+        style = baseline;
+    }
     ImGui::DestroyContext();
     std::printf("update-notice-history-text-layout: cases=%d failures=%d\n", cases, failures);
     return failures ? 1 : 0;
