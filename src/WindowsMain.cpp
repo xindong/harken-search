@@ -8,6 +8,7 @@
 #include "PathUtils.h"  // Canonical folder filtering.
 #include "ScanFailureHistoryCapture.h"
 #include "ScanFailureExport.h"
+#include "ScanFailureDiagnostics.h"
 #include "ScanDialogQaText.h"
 #if ARIS_PREVIEW_ISOLATION
 #include "FolderTreeContextActions.h"
@@ -8044,6 +8045,45 @@ static void PollQaCommandFile(AppState& state) {
             state.scanErrorMessages_.clear();
             state.scanErrorMessageCounts_.clear();
             result = R"({"ok":true})";
+        } else if (action == "export_diagnostics") {
+            // QA helper: write the newest stored report as the diagnostics bundle with
+            // the same builder the dialog button uses, so a script can read the real
+            // JSON without the blocking native save dialog.
+            const std::string target = getStr(raw, "path");
+            HarkenSearch::ScanFailureHistoryStore store(
+                HarkenSearch::DefaultScanFailureHistoryDirectory(Platform::GetAppDataDir()));
+            std::vector<HarkenSearch::ScanFailureReportSummary> summaries;
+            HarkenSearch::ScanFailureReport report;
+            std::string error;
+            bool ok = !target.empty() && store.Enabled() &&
+                Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(target) &&
+                store.List(summaries) && !summaries.empty() && store.Load(summaries.front().id, report);
+            if (!ok && error.empty()) error = "no stored report or path rejected";
+            if (ok) {
+                std::vector<std::string> messages;
+                std::vector<int> counts;
+                for (const auto& entry : report.entries) {
+                    messages.push_back(entry.message);
+                    counts.push_back(entry.count);
+                }
+                const std::string stamp = [] {
+                    const auto now = std::chrono::system_clock::now();
+                    const std::time_t time = std::chrono::system_clock::to_time_t(now);
+                    struct tm utc = {};
+                    gmtime_s(&utc, &time);
+                    char buffer[32] = {};
+                    std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &utc);
+                    return std::string(buffer);
+                }();
+                const auto context = HarkenSearch::MakeScanFailureDiagnosticsContext(
+                    report.folders, report.discovered, report.succeeded, report.skipped, report.failed,
+                    messages, counts, stamp);
+                const char* labels[] = {L(ScanUi_FailedPath), L(ScanUi_FailedRead), L(ScanUi_FailedEmpty),
+                                        L(ScanUi_FailedSave), L(ScanUi_FailedOther)};
+                const std::vector<std::string> categoryLabels(labels, labels + 5);
+                ok = HarkenSearch::WriteScanFailureDiagnosticsFile(target, context, categoryLabels, &error);
+            }
+            result = nlohmann::json({{"ok", ok}, {"path", target}, {"error", error}}).dump();
         } else if (action == "cleanup") {
             extern bool StartGlobalMissingRecordsCleanupForQa(AppState&);
             const bool idle = !state.isScanning.load() && !state.scanCompletionPending.load() &&
