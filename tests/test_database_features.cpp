@@ -2286,6 +2286,7 @@ int testFolderPlainKeywordUsesFolderIndex() {
     if (!addFile(outside, "noisezzextra.wav", "tail conjure")) ++failures;
     if (!addFile(root, "hit only.wav", "")) ++failures;
     if (!addFile(root, "hit speech.wav", "speech")) ++failures;
+    if (!addFile(root, "hit,NOT,speech.wav", "")) ++failures;
 
     SearchFilter filter;
     filter.folderPath = root;
@@ -2329,6 +2330,16 @@ int testFolderPlainKeywordUsesFolderIndex() {
     if (!exactStaysToken) ++failures;
 
     filter.exactMode = false;
+    filter.keyword = "hit,NOT,speech";
+    rows = db.searchFiles(filter, 20, 0);
+    const bool commaDoesNotLiteralMatch =
+        std::none_of(rows.begin(), rows.end(), [](const AudioRecord& row) {
+            return row.fileName == "hit,NOT,speech.wav" || row.fileName == "hit speech.wav";
+        });
+    std::cout << (commaDoesNotLiteralMatch ? "PASS" : "FAIL")
+              << ": comma-separated NOT does not become a literal folder match\n";
+    if (!commaDoesNotLiteralMatch) ++failures;
+
     filter.keyword = "hit NOT speech";
     rows = db.searchFiles(filter, 20, 0);
     const bool exclusionKept =

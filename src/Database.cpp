@@ -503,7 +503,9 @@ static std::string BuildPersistentFacetCacheKey(const SearchFilter& filter,
         << filter.highlyRatedOnly << '|'
         << filter.addedAfter << '|'
         << filter.playedAfter << '|'
-        << filter.exactMode << '|';
+        << filter.exactMode << '|'
+        << filter.sortColumn << '|'
+        << filter.sortAscending << '|';
     appendVector("artists", filter.artists);
     appendVector("excludeExt", filter.excludeExtensions);
     appendVector("includeGenres", filter.includeGenres);
@@ -7650,6 +7652,8 @@ static bool PlainKeywordCanUseFolderIndex(const SearchFilter& filter) {
     if (!filter.specificCoverKey.empty()) return false;
     if ((SortColumn)filter.sortColumn != SortColumn::FileName || !filter.sortAscending) return false;
     if (!SplitTopLevelPowerFieldOr(filter.keyword).empty()) return false;
+    if (filter.keyword.find(',') != std::string::npos ||
+        filter.keyword.find(';') != std::string::npos) return false;
 
     const NormalizedPowerFieldFilters power = ExtractNormalizedPowerFieldFilters(filter.keyword);
     if (CollectExplainableKeywordTerms(power.keyword).empty()) return false;
@@ -7660,6 +7664,16 @@ static bool PlainKeywordCanUseFolderIndex(const SearchFilter& filter) {
         for (const auto& token : chip.sourceTokens) {
             if (token.find('"') != std::string::npos || token.find('*') != std::string::npos) return false;
         }
+    }
+    const SearchQueryResult parsed = ParseSearchQueryToFts5(power.keyword, false, nullptr);
+    if (!parsed.ok || !parsed.excludeTerms.empty()) return false;
+    if (!parsed.pathContains.empty() || !parsed.tagFilters.empty() || !parsed.colorFilters.empty()) return false;
+    const std::string& match = parsed.ftsMatch;
+    if (match.find(':') != std::string::npos ||
+        match.find(" OR ") != std::string::npos ||
+        match.find(" NOT ") != std::string::npos ||
+        match.rfind("NOT ", 0) == 0) {
+        return false;
     }
     return true;
 }
@@ -7695,7 +7709,7 @@ static void MaybeDrivePlainKeywordFromFolderIndex(Database& db,
                                                    const SearchFilter& filter,
                                                    Database::BuiltSearchQuery& bq) {
     if (!bq.hasFtsJoin || bq.parseError || !PlainKeywordCanUseFolderIndex(filter)) return;
-    const int64_t folderFiles = db.getFolderFileCount(filter.folderPath);
+    const int64_t folderFiles = db.countFolderPathRange(filter.folderPath);
     if (folderFiles <= 0 || folderFiles > kFolderPlainKeywordIndexMaxFiles) return;
     if (!StripGlobalTextIndexForFolder(bq)) return;
     DIAG_ACTION_FMT("Search", "FolderIndexPlainKeyword: files=%lld", (long long)folderFiles);
@@ -8251,6 +8265,23 @@ int64_t Database::getFolderFileCount(const std::string& folderPath) {
     sqlite3_finalize(stmt);
     return count;
 }
+
+int64_t Database::countFolderPathRange(const std::string& folderPath) {
+    if (!m_db || folderPath.empty()) return 0;
+    const std::string upper = MakeFolderPathUpperBound(folderPath);
+    const char* sql =
+        "SELECT COUNT(*) FROM audio_files INDEXED BY idx_files_folder_name "
+        "WHERE folder_path >= ? AND folder_path < ?";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return 0;
+    sqlite3_bind_text(stmt, 1, folderPath.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, upper.c_str(), -1, SQLITE_TRANSIENT);
+    int64_t count = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) count = sqlite3_column_int64(stmt, 0);
+    sqlite3_finalize(stmt);
+    return count;
+}
+
 int64_t Database::getFileCount() {
     if (!m_db) return 0;
 
