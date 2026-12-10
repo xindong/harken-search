@@ -3,6 +3,7 @@
 // Platform code extracted from main.cpp.
 
 #include "WindowsMain.h"
+#include "clippackage/ClipPackageFormat.h"
 #include "DefaultAudioPlayerAssociation.h"
 #include "CoverBrowseSurfaceState.h"
 #include "PathUtils.h"  // Canonical folder filtering.
@@ -5218,7 +5219,7 @@ static void PollQaCommandFile(AppState& state) {
             if (action == "key") {
                 const auto name=getStr(raw,"key");
                 const bool down=getBool(raw,"down",false);
-                const ImGuiKey key=name=="Shift"?ImGuiMod_Shift:name=="Space"?ImGuiKey_Space:name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:ImGuiKey_None;
+                const ImGuiKey key=name=="Shift"?ImGuiMod_Shift:name=="Space"?ImGuiKey_Space:name=="Escape"?ImGuiKey_Escape:name=="Enter"?ImGuiKey_Enter:name=="A"?ImGuiKey_A:name=="K"?ImGuiKey_K:name=="O"?ImGuiKey_O:name=="F9"?ImGuiKey_F9:name=="Ctrl"?ImGuiMod_Ctrl:name=="Right"?ImGuiKey_RightArrow:name=="Tab"?ImGuiKey_Tab:name=="Delete"?ImGuiKey_Delete:ImGuiKey_None;
                 if(key!=ImGuiKey_None) ImGui::GetIO().AddKeyEvent(key,down);
             }
             if (action == "scroll") {
@@ -5696,6 +5697,9 @@ static void PollQaCommandFile(AppState& state) {
             } else if (module == "batch-edit") {
                 panel = &state.panelBatchEdit;
                 show = &state.panelBatchEdit.visible;
+            } else if (module == "clip-tracks") {
+                panel = &state.panelClipTracks;
+                show = &state.panelClipTracks.visible;
             }
             const std::string action = getStr(raw, "action");
             if (!panel || !show) {
@@ -6293,6 +6297,9 @@ static void PollQaCommandFile(AppState& state) {
         result += "\"total_count\":" + std::to_string((long long)totalCount) + ",";
         result += "\"play_state\":\"" + std::string(playState) + "\",";
         result += "\"current_file\":\"" + jsonEscape(currentFile) + "\",";
+#if ARIS_PREVIEW_ISOLATION
+        result += "\"audition_source\":\"" + jsonEscape(audioInfo.auditionFile ? *audioInfo.auditionFile : "") + "\",";
+#endif
         result += "\"audio_loaded\":" + std::string(audioLoaded ? "true" : "false") + ",";
         result += "\"playback_position\":" + std::to_string(playbackPosition) + ",";
 #if ARIS_PREVIEW_ISOLATION
@@ -10601,7 +10608,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                             dbFiles.push_back(pathUtf8);
                         }
                         else if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg" ||
-                            ext == ".wv" ||
+                            ext == ".wv" || ext == harken::clippackage::Extension ||
                             ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".wma") {
                             files.push_back(pathUtf8);
                         }

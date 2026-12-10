@@ -15,6 +15,7 @@
 #include "AppState.h"  // For AppSettings
 #include "BackfillQueue.h"
 #include "BackfillWorkerPool.h"
+#include "clippackage/ClipPackageFormat.h"
 #include "BackgroundIoPolicy.h"
 #include "CoverModule.h"  // InvalidateCoverForPath clears stale UI artwork after a path change.
 #include "CoverWallSelectionKey.h"
@@ -1182,7 +1183,7 @@ static bool AreWaveformCacheKeysEquivalentForScan(const std::string& storedKey,
 
 // Audio file extensions
 static const std::set<std::string> AUDIO_EXTENSIONS = {
-    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv"
+    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension
 };
 
 static bool isAudioFile(const std::string& ext) {
@@ -7598,7 +7599,7 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
     // Include only known audio extensions
     if (filter.includeOnlyKnownExts) {
         bq.whereClause += " AND " + col_sec("extension") + " COLLATE NOCASE IN ("
-            "'.wav','.wave','.mp3','.flac','.ogg','.aiff','.aif','.m4a','.wma','.wv')";
+            "'.wav','.wave','.mp3','.flac','.ogg','.aiff','.aif','.m4a','.wma','.wv','.clippackage')";
     }
     if (filter.losslessWavPackOnly) {
         bq.whereClause += " AND (" + col_sec("extension") + " COLLATE NOCASE IS NOT '.wv' OR " +
@@ -7815,7 +7816,7 @@ int64_t Database::searchFilesCount(const SearchFilter& filter) {
         IsFileTypeOnlyFilter(filter) && !filter.losslessWavPackOnly &&
         (!filter.excludeExtensions.empty() || filter.includeOnlyKnownExts)) {
         static const char* kKnownExts[] = {
-            ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv"
+            ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", ".clippackage"
         };
         auto toLower = [](std::string s) {
             std::transform(s.begin(), s.end(), s.begin(),
@@ -15346,6 +15347,7 @@ static std::string ReaperImportFormatFromExtension(std::string ext) {
     if (ext == ".aiff" || ext == ".aif") return "AIFF";
     if (ext == ".m4a") return "M4A";
     if (ext == ".wma") return "WMA";
+    if (ext == harken::clippackage::Extension) return harken::clippackage::Format;
     if (ext == ".wv") return "WV";
     return "Unknown";
 }
@@ -17162,6 +17164,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
             else if (ext == ".aiff" || ext == ".aif") record.format = "AIFF";
             else if (ext == ".m4a") record.format = "M4A";
             else if (ext == ".wma") record.format = "WMA";
+            else if (ext == harken::clippackage::Extension) record.format = harken::clippackage::Format;
             else if (ext == ".wv") record.format = "WV";
             else record.format = "Unknown";
         };
@@ -24208,6 +24211,7 @@ void Database::handleFileSystemEvent(const std::string& filePath, bool isAdded, 
         }
 
         record.extension = GetExtensionUtf8(filePath);
+        if (harken::clippackage::IsPackagePath(record.extension)) record.format = harken::clippackage::Format;
         record.fileSize = fileInfo.sizeBytes;
         record.fileMtime = Platform::FileSystem::LastWriteTimeUnixSeconds(filePath);
         if (!readAudioFileInfo(path, record.sampleRate, record.channels, record.totalFrames,
