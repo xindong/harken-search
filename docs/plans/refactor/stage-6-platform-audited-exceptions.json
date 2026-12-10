@@ -6,7 +6,7 @@
     {
       "fingerprint": "src/ConsentManager.cpp|native-include|windows.h|d395cd89463e8f58|1",
       "path": "src/ConsentManager.cpp",
-      "line": 19,
+      "line": 20,
       "rule": "native-include",
       "token": "windows.h",
       "occurrence": 1,
@@ -16,7 +16,7 @@
     {
       "fingerprint": "src/WindowsMain.cpp|native-include|windows.h|d395cd89463e8f58|1",
       "path": "src/WindowsMain.cpp",
-      "line": 37,
+      "line": 46,
       "rule": "native-include",
       "token": "windows.h",
       "occurrence": 1,
@@ -26,7 +26,7 @@
     {
       "fingerprint": "src/WindowsMain.cpp|native-include|shellapi.h|a3407e692c94a8de|1",
       "path": "src/WindowsMain.cpp",
-      "line": 38,
+      "line": 47,
       "rule": "native-include",
       "token": "shellapi.h",
       "occurrence": 1,
@@ -36,7 +36,7 @@
     {
       "fingerprint": "src/WindowsMain.cpp|native-include|ole2.h|d9e53221b9eff462|1",
       "path": "src/WindowsMain.cpp",
-      "line": 40,
+      "line": 49,
       "rule": "native-include",
       "token": "ole2.h",
       "occurrence": 1,
@@ -46,7 +46,7 @@
     {
       "fingerprint": "src/WindowsMain.cpp|native-include|dbghelp.h|0c862e39dfa4b607|1",
       "path": "src/WindowsMain.cpp",
-      "line": 187,
+      "line": 211,
       "rule": "native-include",
       "token": "dbghelp.h",
       "occurrence": 1,
@@ -56,7 +56,7 @@
     {
       "fingerprint": "src/WindowsMain.cpp|native-include|WebView2.h|b2137ebe9b764182|1",
       "path": "src/WindowsMain.cpp",
-      "line": 206,
+      "line": 230,
       "rule": "native-include",
       "token": "WebView2.h",
       "occurrence": 1,
@@ -66,7 +66,7 @@
     {
       "fingerprint": "src/WindowsMain.cpp|native-include|wrl.h|9a6f80392d3201fd|1",
       "path": "src/WindowsMain.cpp",
-      "line": 207,
+      "line": 231,
       "rule": "native-include",
       "token": "wrl.h",
       "occurrence": 1,
@@ -6950,7 +6950,7 @@
     {
       "fingerprint": "src/main.cpp|native-include|windows.h|d395cd89463e8f58|1",
       "path": "src/main.cpp",
-      "line": 46,
+      "line": 53,
       "rule": "native-include",
       "token": "windows.h",
       "occurrence": 1,
@@ -6960,7 +6960,7 @@
     {
       "fingerprint": "src/main.cpp|native-include|shlobj.h|2d3e62b5423f2cb0|1",
       "path": "src/main.cpp",
-      "line": 47,
+      "line": 54,
       "rule": "native-include",
       "token": "shlobj.h",
       "occurrence": 1,
@@ -6970,7 +6970,7 @@
     {
       "fingerprint": "src/main.cpp|native-include|commdlg.h|8ef3a77175d94645|1",
       "path": "src/main.cpp",
-      "line": 48,
+      "line": 55,
       "rule": "native-include",
       "token": "commdlg.h",
       "occurrence": 1,
@@ -6980,7 +6980,7 @@
     {
       "fingerprint": "src/main.cpp|native-include|ole2.h|d9e53221b9eff462|1",
       "path": "src/main.cpp",
-      "line": 49,
+      "line": 56,
       "rule": "native-include",
       "token": "ole2.h",
       "occurrence": 1,

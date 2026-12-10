@@ -1,4 +1,5 @@
 #include "MetadataReader.h"
+#include "Utils.h"
 #include "platform/filesystem.h"
 #include "platform/metadata_legacy_tag_content.h"
 #include "platform/text_encoding.h"
@@ -10,7 +11,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <initializer_list>
 #include <ios>
 #include <memory>
@@ -227,17 +227,8 @@ bool MetadataReader::readMetadata(const std::string& filePath, AudioMetadata& me
     metadata.customTextTagsRead = false;
     try {
     // Determine format from extension
-    std::string ext;
-    std::wstring wpath = Platform::TextEncoding::Utf8ToWidePermissive(filePath);
-    if (!filePath.empty() && wpath.empty()) return false;
-#ifdef _WIN32
-    fs::path fsPath(wpath);
-    std::wstring wext = fsPath.extension().wstring();
-    ext = Platform::TextEncoding::WideToUtf8Permissive(wext);
-#else
-    ext = fs::path(filePath).extension().string();
-#endif
-    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+    if (filePath.empty()) return false;
+    std::string ext = PathToUtf8(Utf8ToPath(filePath).extension());
 
     bool found = false;
     if (ext == ".mp3") {
@@ -1062,36 +1053,33 @@ bool MetadataReader::readIXMLChunk(const std::string& filePath, std::string& xml
     xmlData.clear();
     errorMessage.clear();
     if (chunkMissing) *chunkMissing = false;
-    std::ifstream file(fs::u8path(filePath), std::ios::binary);
-    if (!file) { errorMessage = "Cannot open WAV file"; return false; }
+    Platform::FileSystem::StreamReader file;
+    if (!file.Open(filePath, true)) { errorMessage = "Cannot open WAV file"; return false; }
     char header[12] = {};
-    file.read(header, 12);
-    if (file.gcount() != 12 || std::memcmp(header, "RIFF", 4) != 0 ||
+    if (file.Read(header, 12) != 12 || std::memcmp(header, "RIFF", 4) != 0 ||
         std::memcmp(header + 8, "WAVE", 4) != 0) {
         errorMessage = "Not a valid WAV file";
         return false;
     }
     int iterations = 0;
-    while (file && iterations++ < kMaxChunkIter) {
+    while (file.Good() && iterations++ < kMaxChunkIter) {
         char chunkHeader[8] = {};
-        file.read(chunkHeader, 8);
-        if (file.gcount() != 8) break;
+        if (file.Read(chunkHeader, 8) != 8) break;
         const uint32_t chunkSize = readLE32(reinterpret_cast<const uint8_t*>(chunkHeader) + 4);
         if (std::memcmp(chunkHeader, "iXML", 4) == 0 || std::memcmp(chunkHeader, "IXML", 4) == 0) {
             if (chunkSize > kMaxTagDataBytes) {
                 errorMessage = "iXML chunk too large";
                 return false;
             }
-            xmlData.assign(chunkSize, '\0');
-            if (chunkSize > 0) file.read(xmlData.data(), static_cast<std::streamsize>(chunkSize));
-            if (static_cast<uint32_t>(file.gcount()) != chunkSize) {
+            xmlData.assign(chunkSize, ' ');
+            if (chunkSize > 0 && file.Read(xmlData.data(), chunkSize) != chunkSize) {
                 xmlData.clear();
                 errorMessage = "Truncated iXML chunk";
                 return false;
             }
             return true;
         }
-        file.seekg(static_cast<std::streamoff>(chunkSize + (chunkSize & 1)), std::ios::cur);
+        if (!file.Seek(static_cast<int64_t>(chunkSize + (chunkSize & 1)), Platform::FileSystem::StreamSeekOrigin::Current)) break;
     }
     errorMessage = "No iXML chunk";
     if (chunkMissing) *chunkMissing = true;
@@ -1232,17 +1220,8 @@ bool MetadataReader::readM4A(const std::string& filePath, AudioMetadata& metadat
 bool MetadataReader::readAlbumArt(const std::string& filePath, AlbumArt& art) {
     bool found = false;
     try {
-        // Determine format from extension
-        std::string ext;
-        std::wstring wpath = Platform::TextEncoding::Utf8ToWidePermissive(filePath);
-        if (!filePath.empty() && wpath.empty()) return false;
-#ifdef _WIN32
-        fs::path fsPath(wpath);
-        std::wstring wext = fsPath.extension().wstring();
-        ext = Platform::TextEncoding::WideToUtf8Permissive(wext);
-#else
-        ext = fs::path(filePath).extension().string();
-#endif
+        if (filePath.empty()) return false;
+        std::string ext = PathToUtf8(Utf8ToPath(filePath).extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 
         if (ext == ".mp3") {
