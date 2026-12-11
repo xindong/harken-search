@@ -29461,6 +29461,33 @@ bool HorizontalSplitter(const char* id, float* panelHeight, float minHeight, flo
 }
 
 aura::ui::dock::DockLayout g_dockLayout;
+
+namespace aura::ui {
+void ShowSimilarSoundsForAudit(AppState& state, bool docked) {
+    state.panelSimilarSounds.visible = true;
+    state.panelSimilarSounds.floatX = 420.0f;
+    state.panelSimilarSounds.floatY = 160.0f;
+    state.panelSimilarSounds.floatW = 760.0f;
+    state.panelSimilarSounds.floatH = 520.0f;
+    OpenSimilarSoundsWindow(state);
+    if (!docked) {
+        state.panelSimilarSounds.floating = true;
+        state.panelSimilarSounds.visible = true;
+        if (g_dockLayout.Find("similar-sounds")) g_dockLayout.Detach("similar-sounds");
+        g_dockLayout.EnsureFloat("similar-sounds");
+        return;
+    }
+    state.panelSimilarSounds.floating = false;
+    state.panelSimilarSounds.visible = true;
+    if (g_dockLayout.FindFloat("similar-sounds")) g_dockLayout.RemoveFloat("similar-sounds");
+    if (!g_dockLayout.Find("similar-sounds")) {
+        if (g_dockLayout.Find("info"))
+            g_dockLayout.InsertAdjacent("info", "similar-sounds", aura::ui::dock::DockSide::Bottom, 0.46f);
+        else
+            g_dockLayout.InsertModule("similar-sounds", aura::ui::dock::DockSide::Right, 0.32f);
+    }
+}
+} // namespace aura::ui
 aura::ui::dock::DockDragSession g_dockDrag(g_dockLayout);
 static uint64_t g_dockGeometryRevision = 1;
 static aura::ui::dock::DockTitleGesture g_dockTitleGesture;
@@ -42352,8 +42379,7 @@ void RenderUI(AppState& state) {
         return visible;
     };
 
-    auto beginFilterStyleFloatingWindow = [&](const char* title, bool* open, const char* moduleId,
-                                               bool independentSimilar = false) {
+    auto beginFilterStyleFloatingWindow = [&](const char* title, bool* open, const char* moduleId) {
         if (g_dockRestoreFloatingModule == moduleId) {
             ImGui::SetNextWindowPos(ImVec2(g_dockGesturePanelBefore.floatX,
                 g_dockGesturePanelBefore.floatY), ImGuiCond_Always);
@@ -42384,8 +42410,7 @@ void RenderUI(AppState& state) {
             ImVec2(8.0f, (std::max)(0.0f, (shell.titleHeight - ImGui::GetFontSize()) * 0.5f + aura::ui::TextInk::SlotShift())));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowTitleAlign, ImVec2(0.0f, 0.5f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-            independentSimilar ? ImVec2(0.0f, 0.0f) :
-            (infoFamily ? ImVec2(8.0f, 8.0f) : ImVec2(shell.insetL + shell.innerPad, shell.innerPad)));
+            infoFamily ? ImVec2(8.0f, 8.0f) : ImVec2(shell.insetL + shell.innerPad, shell.innerPad));
         // Draw the one rounded perimeter below. Native viewport decorations
         // otherwise force their perimeter to square even with WindowRounding.
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -42399,8 +42424,6 @@ void RenderUI(AppState& state) {
             ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse;
         if (sharedPalette || std::strcmp(moduleId, "filter") == 0)
             floatFlags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-        if (independentSimilar)
-            floatFlags |= ImGuiWindowFlags_NoTitleBar;
         // ImGui normally starts a window move from unhandled body clicks too.
         // Limit that fallback to this shared shell's title, without changing
         // movement in unrelated dialogs or disabling the native resize grips.
@@ -42473,7 +42496,9 @@ void RenderUI(AppState& state) {
 
     const auto renderIndependentSimilarSounds = [&](const ImVec2& outerSize, const ImVec2& contentMin,
                                                      const ImVec2& contentMax) {
-        constexpr float padding = aura::ui::workspace::kCoreWorkspaceMetrics.space4;
+        // Content sits inside the dock frame. 4px is only the icon-and-label
+        // gap; the shared section inset is 12px, same as this panel's own padding.
+        constexpr float padding = aura::ui::workspace::kCoreWorkspaceMetrics.space12;
         ImGui::SetCursorScreenPos(ImVec2(contentMin.x + padding, contentMin.y + padding));
         const ImVec2 bodySize((std::max)(1.0f, contentMax.x - contentMin.x - 2.0f * padding),
                               (std::max)(1.0f, contentMax.y - contentMin.y - 2.0f * padding));
@@ -42654,10 +42679,14 @@ void RenderUI(AppState& state) {
                                           float shellHeight, bool similarPerimeter, const char* sidebarScope) {
         const bool isFilter = module == "filter";
         const bool isInfo = module == "info";
-        const float inset = similarPerimeter ? 4.0f : 0.0f;
-        const float pad = shell.innerPad + inset;
-        const float top = (isInfo ? 8.0f : 4.0f) + inset;
-        const float bottom = (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
+        const bool isSimilar = module == "similar-sounds";
+        // Docked tabs share this shell. Its 4px pad is the icon gap, not the
+        // content inset. Similar Sounds must keep 12px from the frame here too.
+        const float similarInset = aura::ui::workspace::kCoreWorkspaceMetrics.space12;
+        const float inset = isSimilar ? similarInset : (similarPerimeter ? 4.0f : 0.0f);
+        const float pad = isSimilar ? similarInset : shell.innerPad + inset;
+        const float top = isSimilar ? similarInset : (isInfo ? 8.0f : 4.0f) + inset;
+        const float bottom = isSimilar ? similarInset : (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
         const ImVec2 bodySize(
             std::max(1.0f, shell.shellWidth - 2.0f * pad),
             std::max(1.0f, shellHeight - shell.titleHeight - shell.insetT - shell.insetB - top - bottom));
@@ -54963,12 +54992,7 @@ void RenderUI(AppState& state) {
         if (!g_dockLayout.Find("similar-sounds")) {
             g_dockLayout.EnsureFloat("similar-sounds");
         }
-        if (!state.similarSoundsWindow.minimized) {
-        if (state.similarSoundsWindow.maximized) {
-            const ImGuiViewport* work = ImGui::GetMainViewport();
-            ImGui::SetNextWindowPos(work->WorkPos, ImGuiCond_Always);
-            ImGui::SetNextWindowSize(work->WorkSize, ImGuiCond_Always);
-        } else if (state.similarSoundsWindow.requestMove) {
+        if (state.similarSoundsWindow.requestMove) {
             ImGui::SetNextWindowPos(state.similarSoundsWindow.restorePos, ImGuiCond_Always);
             ImGui::SetNextWindowSize(state.similarSoundsWindow.restoreSize, ImGuiCond_Always);
             state.similarSoundsWindow.requestMove = false;
@@ -54982,7 +55006,7 @@ void RenderUI(AppState& state) {
         const int similarStyleCount = pushDockToolBodyStyle(resolveDockToolPalette("similar-sounds"));
         const bool similarWindowVisible = beginFilterStyleFloatingWindow(
             (std::string(L(Similar_Title)) + "##FloatingSimilarSounds").c_str(),
-            &similarOpen, "similar-sounds", true);
+            &similarOpen, "similar-sounds");
         if (similarWindowVisible) {
             ImVec2 pos = ImGui::GetWindowPos();
             ImVec2 size = ImGui::GetWindowSize();
@@ -54990,43 +55014,6 @@ void RenderUI(AppState& state) {
             RememberFloatingPanelMonitor(state, state.panelSimilarSounds);
             if (ImGuiViewport* vp = ImGui::GetWindowViewport()) {
                 aura::ui::dock::BindNativeCaptionModule(vp->PlatformHandle, "similar-sounds");
-            }
-            ImGui::PushID("SimilarSoundsCaption");
-            bool draggingTitle = false;
-            const aura::ui::StandaloneWindowAction captionAction =
-                aura::ui::DrawStandaloneCaptionStrip(L(Similar_Title), state.similarSoundsWindow.maximized, &draggingTitle);
-            ImGui::PopID();
-            if (draggingTitle && !state.similarSoundsWindow.maximized) {
-                const ImVec2 delta = ImGui::GetIO().MouseDelta;
-                const ImVec2 next(pos.x + delta.x, pos.y + delta.y);
-                ImGui::SetWindowPos(next);
-                pos = next;
-                state.panelSimilarSounds.floatX = next.x;
-                state.panelSimilarSounds.floatY = next.y;
-            }
-            switch (captionAction) {
-                case aura::ui::StandaloneWindowAction::Minimize:
-                    state.similarSoundsWindow.minimized = true;
-                    break;
-                case aura::ui::StandaloneWindowAction::ToggleMaximize:
-                    if (state.similarSoundsWindow.maximized) {
-                        state.similarSoundsWindow.maximized = false;
-                        state.similarSoundsWindow.requestMove = true;
-                    } else {
-                        state.similarSoundsWindow.restorePos = pos;
-                        state.similarSoundsWindow.restoreSize = size;
-                        state.panelSimilarSounds.floatX = pos.x;
-                        state.panelSimilarSounds.floatY = pos.y;
-                        state.panelSimilarSounds.floatW = size.x;
-                        state.panelSimilarSounds.floatH = size.y;
-                        state.similarSoundsWindow.maximized = true;
-                    }
-                    break;
-                case aura::ui::StandaloneWindowAction::Close:
-                    similarOpen = false;
-                    break;
-                case aura::ui::StandaloneWindowAction::None:
-                    break;
             }
             driveFloatingDockDrag("similar-sounds", state.panelSimilarSounds, pos, size);
             if (ImGui::BeginPopupContextItem("##FloatSimilarSoundsMenu")) {
@@ -55039,12 +55026,14 @@ void RenderUI(AppState& state) {
                 }
                 ImGui::EndPopup();
             }
+            const ImRect title = ImGui::GetCurrentWindowRead()->TitleBarRect();
             renderIndependentSimilarSounds(size,
-                ImVec2(pos.x, ImGui::GetCurrentWindowRead()->TitleBarRect().Max.y + aura::ui::StandaloneCaptionHeight()),
+                ImVec2(pos.x, title.Max.y),
                 ImVec2(pos.x + size.x, pos.y + size.y));
             ImGui::PopStyleColor();
         }
         if (!similarOpen) {
+            aura::ui::InvalidateSimilarSoundsWindow(state);
             state.panelSimilarSounds.visible = false;
             state.similarSoundsWindow.open = false;
             state.similarSoundsWindow.minimized = false;
@@ -55052,7 +55041,6 @@ void RenderUI(AppState& state) {
         }
         ImGui::End();
         ImGui::PopStyleColor(similarStyleCount);
-        }
     }
     for (const auto& group : std::vector(state.dockTabGroups.All())) {
         if (!tabPanel(group.anchor)->floating) continue;
@@ -55319,6 +55307,7 @@ void RenderUI(AppState& state) {
                     similarShell.contentMin, similarShell.contentMax);
             }
             if (!open) {
+                aura::ui::InvalidateSimilarSoundsWindow(state);
                 FloatDockedPanel("similar-sounds", state.panelSimilarSounds, leaf.rect);
                 state.panelSimilarSounds.visible = false;
             }

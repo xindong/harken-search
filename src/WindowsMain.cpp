@@ -6261,6 +6261,15 @@ static void PollQaCommandFile(AppState& state) {
             result = R"({"ok":true,"checks":[]})";
 #endif
         }
+    } else if (cmd == "similar_dock_host") {
+        const std::string mode = getStr(raw, "mode");
+        if (!ButtonAuditEnabled() || !s_mainUiReady.load(std::memory_order_acquire) ||
+            (mode != "float" && mode != "dock")) {
+            result = R"({"ok":false,"error":"similar_dock_host_rejected"})";
+        } else {
+            aura::ui::ShowSimilarSoundsForAudit(state, mode == "dock");
+            result = R"({"ok":true})";
+        }
     } else if (cmd == "capture_preview_frame") {
         const std::string path = getStr(raw, "path");
         const bool isolation = 
