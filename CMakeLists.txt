@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(HarkenSearch VERSION 1.0.47 LANGUAGES C CXX)
+project(HarkenSearch VERSION 1.0.48 LANGUAGES C CXX)
 
 # ImGui codepoints are 32-bit on every platform.
 #

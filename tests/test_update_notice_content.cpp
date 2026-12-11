@@ -1,4 +1,5 @@
 #include "update/HarkenSearchUpdateNoticeModel.h"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <fstream>
@@ -298,8 +299,10 @@ int main(int argc, char** argv) {
         check(ParseHarkenSearchReleaseNotes(bytes, bundled.releases), "bundled release notes parse offline");
         const auto* preview = SelectHarkenSearchLocalDisplayReleaseNotes(bundled, argv[2]);
         const auto history = BuildHarkenSearchReleaseNotesHistory(bundled, argv[2]);
-        check(preview && preview->version == argv[2] && !preview->headline.empty() &&
-              !preview->items.empty() && !preview->items.front().text.empty(),
+        const bool hasBody = preview && std::any_of(
+            preview->items.begin(), preview->items.end(),
+            [](const auto& item) { return !item.text.empty(); });
+        check(preview && preview->version == argv[2] && !preview->headline.empty() && hasBody,
               "offline preview shows the installed release title and body");
         check(preview && !history.empty() && history.front() == preview,
               "offline history and preview use the same bundled release record");
