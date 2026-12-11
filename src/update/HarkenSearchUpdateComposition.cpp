@@ -349,14 +349,6 @@ void StartHarkenSearchAutomaticUpdate() {
 #endif
 }
 
-bool PrereleaseChannelRestartRequired() {
-    return g_prereleaseChannelRestartRequired.load(std::memory_order_acquire);
-}
-
-void MarkPrereleaseChannelRestartRequired() {
-    g_prereleaseChannelRestartRequired.store(true, std::memory_order_release);
-}
-
 HarkenSearchUpdateUiState GetHarkenSearchUpdateUiState() {
 #if defined(ARIS_BOOTSTRAP_PACKAGE_PUBLIC_KEY_HEX)
     return SnapshotUiState();
@@ -417,3 +409,17 @@ bool ConsumeHarkenSearchUpdateGracefulExitRequest() { return false; }
 }  // namespace aris::update
 
 #endif
+
+namespace aris::update {
+
+// Available on every platform: the settings UI links these from main.cpp, while
+// the rest of this composition unit builds only on Windows.
+bool PrereleaseChannelRestartRequired() {
+    return g_prereleaseChannelRestartRequired.load(std::memory_order_acquire);
+}
+
+void MarkPrereleaseChannelRestartRequired() {
+    g_prereleaseChannelRestartRequired.store(true, std::memory_order_release);
+}
+
+}  // namespace aris::update

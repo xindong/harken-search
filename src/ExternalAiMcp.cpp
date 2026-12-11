@@ -347,6 +347,30 @@ void WithholdName(Json& row)
     row["name_withheld"] = true;
 }
 
+// A single metadata payload follows the same rule as a search row: when the
+// file name is not authorized, neither the name nor the path may leak, and the
+// caller is told so instead of guessing from an empty string.
+void WithholdUnauthorizedName(Json& payload, const HarkenSearch::ExternalAiAuthorization& authorization,
+                              const std::string& libraryId, const LaunchConfig& config)
+{
+    if (!payload.is_object()) {
+        return;
+    }
+    std::string relativePath;
+    if (payload.contains("relative_path") && payload["relative_path"].is_string()) {
+        relativePath = payload["relative_path"].get<std::string>();
+    }
+    const bool allowed = !relativePath.empty()
+        && authorization.Authorize(HarkenSearch::ExternalAiCapability::ReadFileName, libraryId,
+               config.AbsolutePath(relativePath)) != HarkenSearch::ExternalAiAccess::Denied;
+    if (allowed) {
+        return;
+    }
+    if (payload.contains("name")) payload["name"] = "";
+    if (payload.contains("relative_path")) payload["relative_path"] = "";
+    payload["name_withheld"] = true;
+}
+
 // A row whose file name is not authorized must not leak the name or the path:
 // the capability switch has to mean what the settings page says.
 Json WithholdUnauthorizedNames(Json payload, const HarkenSearch::ExternalAiAuthorization& authorization,
@@ -1265,6 +1289,7 @@ private:
                     {"after", pending.after},
                 };
                 proposals_.erase(proposal);
+                WithholdUnauthorizedName(appliedPayload, authorization, config_.libraryId, config_);
                 return ToolResult(id, std::move(appliedPayload));
             }
 
@@ -1286,7 +1311,9 @@ private:
                         absolutePath), false)) {
                     return ToolResult(id, {{"status", "reference_not_authorized"}, {"results", Json::array()}});
                 }
-                return ToolResult(id, library_.GetMetadata(*fileId, &authorization, config_.libraryId));
+                Json metadataPayload = library_.GetMetadata(*fileId, &authorization, config_.libraryId);
+                WithholdUnauthorizedName(metadataPayload, authorization, config_.libraryId, config_);
+                return ToolResult(id, std::move(metadataPayload));
             }
 
             if (!HasOnlyFields(arguments, {"file_id", "fields"})
@@ -1332,7 +1359,7 @@ private:
             }
             proposals_[proposalId] = PendingMetadataProposal{
                 *fileId, relativePath, arguments["fields"], current["metadata"], after};
-            return ToolResult(id, {
+            Json proposalPayload = {
                 {"status", "ok"},
                 {"confirmation", "required"},
                 {"proposal_id", proposalId},
@@ -1340,7 +1367,9 @@ private:
                 {"relative_path", relativePath},
                 {"before", current["metadata"]},
                 {"after", std::move(after)},
-            });
+            };
+            WithholdUnauthorizedName(proposalPayload, authorization, config_.libraryId, config_);
+            return ToolResult(id, std::move(proposalPayload));
         }
 
         const char* required = tool->requiredArgument();
