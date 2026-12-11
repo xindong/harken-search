@@ -70,6 +70,11 @@ assert clicked < call < export < fade_in < fade_out < error < message
 
 assert "AURO_REGION_WAV_EXPORT_DIALOG_SOURCE" in CMAKE
 assert CMAKE.count("${AURO_REGION_WAV_EXPORT_DIALOG_SOURCE}") == 1
+assert (
+    "set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE "
+    "src/platform/region_wav_export_dialog_macos.mm)"
+    in CMAKE
+)
 assert "NAME TestRegionWavExportDialogBoundary" in BEHAVIOR
 assert "tests/test_region_wav_export_dialog_boundary.py" in BEHAVIOR
 assert '"src/platform/region_wav_export_dialog.h"' in RULES
