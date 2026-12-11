@@ -33,6 +33,12 @@ struct ReleaseNoteEntry {
     std::vector<std::string> contributors;
     std::vector<ReleaseNoteSource> sources;
     std::string group;
+    std::string titleEn;
+    std::string descriptionEn;
+    std::string groupTitleEn;
+    std::vector<std::string> groupContributors;
+    bool objectItem = false;
+    bool opensObjectGroup = false;
 };
 
 struct ReleaseRecord {
@@ -44,6 +50,8 @@ struct ReleaseRecord {
     std::vector<std::string> contributors;
     std::vector<ReleaseNoteEntry> entries;
     std::vector<std::string> notes;
+    std::vector<std::string> notesEn;
+    std::string headlineEn;
 };
 
 struct ReleaseNotesDocument {

@@ -5,6 +5,7 @@
 // 注意：大部分实现仍在 main.cpp 中，将在后续重构中逐步迁移
 
 #include "imgui.h"
+#include <memory>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -49,6 +50,13 @@ void StartBatchFeatureExtraction(AppState& state, bool recheckAll = false, bool 
 // Drag one explicit result path using the main list's processing-aware transfer.
 // UI-thread only; does not change the main selection or Similar Sounds reference.
 void StartAudioFileDrag(AppState& state, const std::string& filePath);
+void StartOriginalWaveDrag(std::shared_ptr<const std::string> wavePath);
+void StartClipPackageDrag(const std::string& path, bool reaperTransfer = false,
+                          std::shared_ptr<const void> transfer = {});
+#ifdef __APPLE__
+enum class MacReaperClipDropInstall { Installed, ReaperRunning, Failed };
+MacReaperClipDropInstall InstallMacReaperClipDrop();
+#endif
 
 // File Operations (implemented in main.cpp)
 
@@ -107,3 +115,8 @@ void ApplyTheme(AppTheme theme);
 
 // Apply custom colors on top of theme
 void ApplyCustomColors(const AppSettings& settings);
+
+// Resolve the theme the loaded settings ask for and apply it (palette, ImGui
+// style colors, waveform globals) with the interface scale on top. This is the
+// only theme entry a host may call; hosts must not set colors themselves.
+void ApplyThemeForSettings(const AppState& state, float scale);

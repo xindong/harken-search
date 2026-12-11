@@ -38,16 +38,16 @@ else if(id=="theme") {
         dl->AddRectFilled(p,ImVec2(p.x+swatch,p.y+swatch),ImGui::GetColorU32(theme.dialogBG),6);
         dl->AddRect(p,ImVec2(p.x+swatch,p.y+swatch),ImGui::GetColorU32(current==i?preview.controlAccent:preview.chromeBorder),6,0,current==i?2.f:1.f);
         if(current==i){const auto c=ImVec2(p.x+7,p.y+13);dl->AddLine(c,ImVec2(c.x+4,c.y+4),ImGui::GetColorU32(theme.interfaceText),1.6f);dl->AddLine(ImVec2(c.x+4,c.y+4),ImVec2(c.x+12,c.y-4),ImGui::GetColorU32(theme.interfaceText),1.6f);}
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",su::StockLabel(i));ImGui::PopID();
+        if(ImGui::IsItemHovered())HarkenSearch::SetTooltipUngated("%s",su::StockLabel(i));ImGui::PopID();
     }
     ImGui::SetCursorPosY(ImGui::GetCursorPosY()-std::min(swatchShift,std::max(0.f,ImGui::GetStyle().ItemSpacing.y-4.f)));
     ImGui::TextDisabled("%s",su::StockLabel(current));
     if(draft.themeScheduleMode!=schedule::Mode::Off)ImGui::TextDisabled("%s",L(SetUX_UsedWhenScheduleIsOff));
 }
 else if(id=="automatic") {bool value=draft.themeScheduleMode!=schedule::Mode::Off;if(ImGui::Checkbox("##value",&value))draft.themeScheduleMode=value?schedule::Mode::Automatic:schedule::Mode::Off;}
-else if(id=="day") {themedSelector(runtime.day,"day-editor");su::Observe("day-combo");}
+else if(id=="day") {themedSelector(runtime.day,runtime.dayImported,"day-editor");su::Observe("day-combo");}
 else if(id=="night") {
-    themedSelector(runtime.night);su::Observe("night-combo");
+    themedSelector(runtime.night,runtime.nightImported);su::Observe("night-combo");
     actionButton(L(ThemeSchedule_EditNight),"night-editor");
     su::Observe("night-editor");
 }
@@ -85,6 +85,15 @@ else if(id=="listFont") {
     int n=0;for(int i=0;i<kFontStepCount;++i)if(abs(safeValue-kFontSteps[i])<abs(safeValue-kFontSteps[n]))n=i;
     if(combo(n,{"10","11","12","13","14","16","18","20","22","24","26","28","30","32","34","36"}))value=kFontSteps[n];
 }
+else if(id=="chineseFontFamily"||id=="englishFontFamily"||id=="numeralFontFamily") {
+    auto& fonts=draft.uiFontFamilies;
+    const bool chinese=id=="chineseFontFamily";
+    const bool english=id=="englishFontFamily";
+    bool& useBundled=chinese?fonts.chinese:english?fonts.english:fonts.numerals;
+    int choice=useBundled?1:0;
+    const char* bundled=chinese?L(Set_BuiltinSourceHanSans):english?"Inter":"JetBrains Mono";
+    if(combo(choice,{L(Set_SystemDefault),bundled}))useBundled=choice==1;
+}
 else if(id=="rowHeight") {if(ImGui::SliderInt("##value",&draft.rowHeight,16,100,"%d px",ImGuiSliderFlags_AlwaysClamp))draft.listDensity=ListDensity::Custom;}
 else if(id=="extension")ImGui::Checkbox("##value",&draft.showFileExtension);
 else if(id=="waveMode") {
@@ -114,6 +123,7 @@ else if(id=="frames")ImGui::Checkbox("##value",&draft.showFrameNumber);
 else if(id=="frameRate") {ImGui::BeginDisabled(!draft.showFrameNumber);if(ImGui::InputFloat("##value",&draft.defaultFrameRate,0,0,"%.2f"))draft.defaultFrameRate=std::clamp(draft.defaultFrameRate,1.f,120.f);ImGui::EndDisabled();}
 else if(id=="resetSize") actionButton(L(Set_ResetDefaultSize),"reset-size");
 else if(id=="listening") {int n=(int)draft.listeningMode;if(combo(n,{L(Set_PreviewBrowse),L(Set_PreviewContinuous)}))draft.listeningMode=(ListeningMode)n;}
+else if(id=="autoplayFolderClick")ImGui::Checkbox("##value",&draft.autoplayFolderOnClick);
 else if(id=="volume") {float value=draft.defaultVolume*100;if(ImGui::SliderFloat("##value",&value,0,120,"%.0f%%",ImGuiSliderFlags_AlwaysClamp))draft.defaultVolume=value/100;}
 else if(id=="normalize")ImGui::Checkbox("##value",&draft.loudnessNormEnabled);
 else if(id=="target") {
@@ -195,6 +205,7 @@ else if(id=="export")actionButton(L(Set_ExportSettings),"export");
 else if(id=="import")actionButton(L(Set_ImportSettings),"import");
 else if(id=="resetTheme") {if(aura::ui::ActionButton(L(Set_RestoreDefaultTheme))){draft.theme=AppTheme::Dark;draft.useCustomColors=false;draft.themeScheduleMode=schedule::Mode::Off;}}
 else if(id=="resetAll")actionButton(L(Set_ResetAllDefaults),"reset-all");
+else if(id=="diagnosticExport")drawDiagnosticExportButton();
 else if(id=="logging")ImGui::Checkbox("##value",&draft.diagnosticMode);
 else if(id=="overlay") {ImGui::BeginDisabled(!draft.diagnosticMode);ImGui::Checkbox("##value",&draft.showDiagnosticOverlay);ImGui::EndDisabled();}
 else if(id=="diagnosticTools")actionButton(L(SetUX_LogTools),"diagnostics");

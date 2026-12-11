@@ -1,0 +1,919 @@
+// macOS application host.
+//
+// This is the macOS counterpart of WindowsMain.cpp's WinMain: it owns the
+// NSApplication, the Cocoa window, the OpenGL context and the ImGui backends,
+// and each frame it calls the product UI that the Windows build calls:
+// RenderUI(AppState&) from src/main.cpp.
+//
+// Product UI belongs in main.cpp, which both platforms share.
+
+#ifdef __APPLE__
+
+// AppKit's CarbonCore/Finder.h also declares a FolderInfo; the product's
+// Database.h uses that name for its folder tree, so rename the SDK one.
+#define FolderInfo MacOSLegacyFolderInfo
+#import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
+#undef FolderInfo
+#import <OpenGL/gl.h>
+#import <OpenGL/OpenGL.h>
+
+#include "imgui.h"
+#include "imgui_impl_opengl3.h"
+#include "imgui_impl_osx.h"
+
+#include "AppState.h"
+#include "BackfillWorkerPool.h"
+#include "CoverCachedKeyItemBuilder.h"
+#include "CoverModule.h"
+#include "FileBrowser.h"
+#include "Localization.h"
+#include "PlaybackHistoryStateAdapter.h"
+#include "StartupWebUi.h"
+#include "Theme.h"
+#include "ThemeSchedule.h"
+#include "UIRenderer.h"
+#include "Utils.h"
+#include "WindowsMain.h"
+#include "clippackage/ReaperDropPlan.h"
+#include "clippackage/ClipPackageFormat.h"
+#include "platform/harken_user_data_layout.h"
+#include "macos_startup_progress.h"
+#include "platform/shim_window.h"
+#include "platform/system.h"
+#include "platform/text_encoding.h"
+#include "ui/UiScale.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
+
+// Defined in src/main.cpp: the resolved settings and ImGui layout files the
+// product reads and writes. The Windows host sets them in WinMain.
+extern std::string g_appSettingsPathUtf8;
+extern std::string g_imguiIniPathUtf8;
+
+// Input probe: with HARKEN_UI_INPUT_PROBE=1 in the environment the host prints
+// what ImGui actually received each frame, which is how a missing input path is
+// told apart from a UI that ignores input.
+static void ProbeInput(const ImGuiIO& io) {
+    static ImVec2 lastPos(-1.0f, -1.0f);
+    static bool lastDown[3] = {false, false, false};
+    const bool moved = io.MousePos.x != lastPos.x || io.MousePos.y != lastPos.y;
+    const bool changed = moved || io.MouseDown[0] != lastDown[0] || io.MouseDown[1] != lastDown[1] ||
+                         io.MouseDown[2] != lastDown[2];
+    if (!changed) return;
+    std::fprintf(stderr,
+                 "[probe] frame=%d pos=(%.1f,%.1f) down=(%d,%d,%d) wheel=(%.2f,%.2f) keys=%d text=%d wantKb=%d wantMouse=%d\n",
+                 ImGui::GetFrameCount(), io.MousePos.x, io.MousePos.y, io.MouseDown[0] ? 1 : 0,
+                 io.MouseDown[1] ? 1 : 0, io.MouseDown[2] ? 1 : 0, io.MouseWheel, io.MouseWheelH,
+                 io.InputQueueCharacters.Size, static_cast<int>(io.WantTextInput) + 0,
+                 io.WantCaptureKeyboard ? 1 : 0, io.WantCaptureMouse ? 1 : 0);
+    std::fflush(stderr);
+    lastPos = io.MousePos;
+    lastDown[0] = io.MouseDown[0];
+    lastDown[1] = io.MouseDown[1];
+    lastDown[2] = io.MouseDown[2];
+}
+
+// Appearance upkeep, mirroring the Windows frame loop: the scheduled/imported
+// appearance ticks every frame, and the theme is re-applied only when the
+// choice changes or a surface (theme editor, scheduled appearance) asked for a
+// resync. Colors always come from ThemeColors, never from this host.
+static void UpdateThemeForFrame(AppState& state) {
+    harken::theme_schedule::Tick(state);
+    static int lastTheme = -9999;
+    static int lastInterfacePercent = -1;
+    static bool lastUseCustomColors = false;
+    static bool lastShowThemeEditor = false;
+    const int themeNow = static_cast<int>(state.settings.theme);
+    const bool useCustomNow = state.settings.useCustomColors;
+    const bool editorNow = state.showThemeEditor;
+    const int interfacePercent = aura::ui::dpi::ResolveInterfaceScalePercent(state.settings.uiScalePercent);
+    if (themeNow == lastTheme && useCustomNow == lastUseCustomColors &&
+        editorNow == lastShowThemeEditor && interfacePercent == lastInterfacePercent &&
+        !ThemeColors::hasPendingUiChromeResync()) {
+        return;
+    }
+    const float interfaceScale = aura::ui::dpi::InterfaceScaleFactor(interfacePercent);
+    aura::ui::dpi::SetInterfaceScalePercent(interfacePercent);
+    ApplyThemeForSettings(state, interfaceScale);
+    ImGui::GetStyle().FontScaleMain = interfaceScale;
+    lastTheme = themeNow;
+    lastInterfacePercent = interfacePercent;
+    lastUseCustomColors = useCustomNow;
+    lastShowThemeEditor = editorNow;
+}
+
+// Theme probe: HARKEN_THEME_PROBE=1 prints the palette the frame actually
+// paints with, so an evidence run can be checked token by token against the
+// Windows baseline instead of eyeballing a screenshot.
+static void ProbeTheme(const AppState& state) {
+    if (!std::getenv("HARKEN_THEME_PROBE")) return;
+    const ThemeColorScheme& cs = ThemeColors::current();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    auto hex = [](const ImVec4& c) {
+        return (unsigned)((int)(c.x * 255.0f + 0.5f) << 16) |
+               (unsigned)((int)(c.y * 255.0f + 0.5f) << 8) |
+               (unsigned)(int)(c.z * 255.0f + 0.5f);
+    };
+    std::fprintf(stderr,
+                 "[theme] theme=%d useCustomColors=%d customized=%d light=%d\n",
+                 static_cast<int>(state.settings.theme),
+                 state.settings.useCustomColors ? 1 : 0,
+                 ThemeColors::customized() ? 1 : 0,
+                 ThemeColors::isLightChromeTheme(cs) ? 1 : 0);
+    std::fprintf(stderr, "[theme] scheme mainWindowBG=#%06x resultsBG=#%06x toolbarBG=#%06x menuBarBG=#%06x\n",
+                 hex(cs.mainWindowBG), hex(cs.resultsBG), hex(cs.toolbarBG), hex(cs.menuBarBG));
+    std::fprintf(stderr, "[theme] scheme accent=#%06x text=#%06x resultsText=#%06x secondaryText=#%06x\n",
+                 hex(cs.toolbarAccent), hex(cs.interfaceText), hex(cs.resultsText),
+                 hex(cs.resultsSecondaryText));
+    std::fprintf(stderr, "[theme] scheme waveformBG=#%06x waveform=#%06x waveSecondary=#%06x playhead=#%06x\n",
+                 hex(cs.waveformBG), hex(cs.waveformColor), hex(cs.waveformSecondaryColor),
+                 hex(cs.waveformPositionLine));
+    std::fprintf(stderr, "[theme] style WindowBg=#%06x ChildBg=#%06x Text=#%06x HeaderActive=#%06x CheckMark=#%06x\n",
+                 hex(style.Colors[ImGuiCol_WindowBg]), hex(style.Colors[ImGuiCol_ChildBg]),
+                 hex(style.Colors[ImGuiCol_Text]), hex(style.Colors[ImGuiCol_HeaderActive]),
+                 hex(style.Colors[ImGuiCol_CheckMark]));
+    std::fprintf(stderr, "[theme] globals waveform=%08x waveformBg=%08x waveformRms=%08x\n",
+                 g_waveformColor, g_waveformBgColor, g_waveformRmsColor);
+    std::fflush(stderr);
+}
+
+// NSOpenGLView with vsync, so the frame timer never runs ahead of the display.
+@interface HarkenAppOpenGLView : NSOpenGLView <NSDraggingSource> {
+    std::shared_ptr<const void> _clipPackageTransfer;
+    BOOL _draggingClipPackage;
+}
+- (BOOL)startClipPackageDrag:(NSURL*)url forReaper:(BOOL)forReaper
+                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer;
+@end
+
+@implementation HarkenAppOpenGLView
+
+- (void)prepareOpenGL {
+    [super prepareOpenGL];
+    GLint swapInterval = 1;
+    [[self openGLContext] setValues:&swapInterval forParameter:NSOpenGLContextParameterSwapInterval];
+}
+
+- (BOOL)acceptsFirstResponder {
+    return NO;
+}
+
+- (BOOL)isOpaque {
+    return YES;
+}
+
+- (BOOL)startClipPackageDrag:(NSURL*)url forReaper:(BOOL)forReaper
+                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer {
+    if (_draggingClipPackage) return NO;
+    id<NSPasteboardWriting> writer = url;
+    if (forReaper) {
+        NSPasteboardItem* item = [[[NSPasteboardItem alloc] init] autorelease];
+        NSString* type = [NSString stringWithUTF8String:harken::clippackage::ReaperDropPasteboardType];
+        [item setString:url.absoluteString forType:type];
+        writer = item;
+    }
+    NSDraggingItem* item = [[[NSDraggingItem alloc] initWithPasteboardWriter:writer] autorelease];
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    NSImage* icon = [[NSWorkspace sharedWorkspace] iconForFile:url.path];
+    [item setDraggingFrame:NSMakeRect(point.x - 16, point.y - 16, 32, 32) contents:icon];
+
+    _draggingClipPackage = YES;
+    _clipPackageTransfer = std::move(transfer);
+    if ([self beginDraggingSessionWithItems:@[item] event:event source:self]) return YES;
+    _clipPackageTransfer.reset();
+    _draggingClipPackage = NO;
+    return NO;
+}
+
+- (NSDragOperation)draggingSession:(NSDraggingSession*)session
+    sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    return context == NSDraggingContextOutsideApplication ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+- (void)draggingSession:(NSDraggingSession*)session endedAtPoint:(NSPoint)point
+              operation:(NSDragOperation)operation {
+    _clipPackageTransfer.reset();
+    _draggingClipPackage = NO;
+    if (ImGui::GetCurrentContext()) ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+}
+
+@end
+
+bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
+                            std::shared_ptr<const void> transfer) {
+    if (!harken::clippackage::AppEnabled) return false;
+    NSEvent* event = NSApp.currentEvent;
+    NSView* view = event.window.contentView;
+    if (event.type != NSEventTypeLeftMouseDragged ||
+        ![view isKindOfClass:[HarkenAppOpenGLView class]]) return false;
+    NSString* filename = [NSString stringWithUTF8String:path.c_str()];
+    if (filename.length == 0) return false;
+    return [(HarkenAppOpenGLView*)view startClipPackageDrag:[NSURL fileURLWithPath:filename]
+                                                 forReaper:reaperTransfer event:event
+                                                  transfer:std::move(transfer)];
+}
+
+MacReaperClipDropInstall InstallMacReaperClipDrop() {
+    if (!harken::clippackage::AppEnabled) return MacReaperClipDropInstall::Failed;
+    if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.cockos.reaper"].count)
+        return MacReaperClipDropInstall::ReaperRunning;
+    NSURL* source = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"reaper_harken.dylib"];
+    if (!source) return MacReaperClipDropInstall::Failed;
+    NSData* extension = [NSData dataWithContentsOfURL:source];
+    if (!extension.length) return MacReaperClipDropInstall::Failed;
+    NSFileManager* files = NSFileManager.defaultManager;
+    NSURL* support = [[files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
+    NSURL* directory = [support URLByAppendingPathComponent:@"REAPER/UserPlugins" isDirectory:YES];
+    if (!directory || ![files createDirectoryAtURL:directory withIntermediateDirectories:YES
+                                      attributes:nil error:nullptr]) return MacReaperClipDropInstall::Failed;
+    NSURL* destination = [directory URLByAppendingPathComponent:source.lastPathComponent];
+    return [extension writeToURL:destination options:NSDataWritingAtomic error:nullptr]
+        ? MacReaperClipDropInstall::Installed : MacReaperClipDropInstall::Failed;
+}
+
+@interface HarkenAppWindow : NSWindow <NSDraggingDestination>
+@property (nonatomic, assign, readonly) BOOL finderDropHover;
+@end
+
+@interface HarkenAppWindow ()
+@property (nonatomic, assign, readwrite) BOOL finderDropHover;
+@end
+
+@implementation HarkenAppWindow
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return [self draggingUpdated:sender];
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = ([sender draggingSourceOperationMask] & NSDragOperationCopy) != 0 &&
+        [[sender draggingPasteboard] availableTypeFromArray:@[NSPasteboardTypeFileURL]] != nil;
+    return self.finderDropHover ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = NO;
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = NO;
+}
+
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    return [self draggingUpdated:sender] == NSDragOperationCopy;
+}
+
+- (void)showFinderDropNotice:(const char*)message {
+    if (self.attachedSheet) return;
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = [NSString stringWithUTF8String:message];
+    [alert addButtonWithTitle:[NSString stringWithUTF8String:L(Close)]];
+    [alert beginSheetModalForWindow:self completionHandler:nil];
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = NO;
+    if (!g_appState || ([sender draggingSourceOperationMask] & NSDragOperationCopy) == 0) return NO;
+    NSArray<NSURL*>* urls = [[sender draggingPasteboard] readObjectsForClasses:@[[NSURL class]]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    if (urls.count == 0) return NO;
+    if (g_appState->isScanning.load()) {
+        [self showFinderDropNotice:L(ScanUi_FinderDropBusy)];
+        return NO;
+    }
+    for (NSURL* url in urls) {
+        NSNumber* isDirectory = nil;
+        if ([url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil] && isDirectory.boolValue) {
+            return NO;
+        }
+        const char* extension = url.pathExtension.UTF8String;
+        if (extension && *extension && FileBrowser::isAudioFile(std::string(".") + extension)) return NO;
+    }
+    [self showFinderDropNotice:L(ScanUi_FinderDropUnsupported)];
+    return NO;
+}
+
+@end
+
+using Platform::MacOS::StartupProgress;
+using StartupPhase = StartupProgress::Phase;
+using HarkenSearch::StartupWebUi::BuildFlashUiWelcomeHtml;
+using HarkenSearch::StartupWebUi::BuildFlashUiLoadingHtml;
+using HarkenSearch::StartupWebUi::BuildProgressScript;
+
+static NSString* StartupWebString(const std::wstring& text) {
+    return [NSString stringWithUTF8String:Platform::TextEncoding::WideToUtf8Strict(text).c_str()];
+}
+
+static LStr StartupPhaseText(StartupPhase phase, bool hasCovers) {
+    switch (phase) {
+        case StartupPhase::OpenDatabase: return LStr::Splash_StageMountIntegrity;
+        case StartupPhase::WaitForDatabase: return LStr::Splash_StageWaitDb;
+        case StartupPhase::PrepareLibrary: return LStr::Splash_StagePrepLib;
+        case StartupPhase::StartSearch: return LStr::Splash_StageBgWorkers;
+        case StartupPhase::WaitForResults: return LStr::Splash_StagePrepLib;
+        case StartupPhase::PrepareCovers: return LStr::Splash_StageCoverWarm;
+        case StartupPhase::WarmCovers:
+            return hasCovers ? LStr::Splash_WarmFirstCover : LStr::Splash_PrepareCoverList;
+        case StartupPhase::Ready: return LStr::Done;
+        default: return LStr::Splash_StageAlmostReady;
+    }
+}
+
+static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& state) {
+    constexpr size_t coverLimit = 12;
+    std::vector<CoverModule::CoverItem> covers;
+    for (const auto& facet : state.currentCoverFacets) {
+        CoverModule::CoverItem cover;
+        cover.key = facet.key;
+        cover.kind = facet.isEmbedded ? CoverModule::CoverKind::EmbeddedCover
+                                      : CoverModule::CoverKind::FolderCover;
+        if (facet.isEmbedded)
+            cover.filePathUtf8 = facet.path;
+        else
+            cover.folderPathUtf8 = facet.path;
+        cover.folderCoverSrcPathUtf8 = facet.sourcePath;
+        if (!aura::cover_wall::IsRealCoverWallItemCandidate(cover)) continue;
+        covers.push_back(std::move(cover));
+        if (covers.size() == coverLimit) break;
+    }
+    if (covers.empty()) {
+        const auto count = std::min(state.searchResults.size(), size_t{128});
+        aura::cover_wall::BuildCoverWallItemsFromCachedKeys(
+            std::vector<AudioRecord>(state.searchResults.begin(), state.searchResults.begin() + count),
+            covers);
+        if (covers.size() > coverLimit) covers.resize(coverLimit);
+    }
+    return covers;
+}
+
+@interface HarkenAppDelegate : NSObject
+    <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler> {
+    std::unique_ptr<AppState> _appState;
+    aura::playback::PlayStatsGate _playStatsGate;
+    std::uint64_t _playStatsLoadToken;
+    StartupProgress _startup;
+    StartupProgress::Clock::time_point _startupDeadline;
+    std::vector<CoverModule::CoverItem> _startupCovers;
+    int _reportedStartupPhase;
+    int _webStartupPhase;
+    NSView* _startupBackdrop;
+    NSColor* _startupWindowBackground;
+    WKWebView* _welcomeWebView;
+    WKWebView* _loadingWebView;
+    BOOL _welcomeContinued;
+    BOOL _loadingPageReady;
+    BOOL _finalProgressApplied;
+    StartupProgress::Clock::time_point _finalProgressAt;
+    BOOL _reopenLibrary;
+}
+@property (nonatomic, strong) HarkenAppWindow* window;
+@property (nonatomic, strong) HarkenAppOpenGLView* glView;
+@property (nonatomic, strong) NSTimer* renderTimer;
+@property (nonatomic, assign) BOOL shouldClose;
+@end
+
+@implementation HarkenAppDelegate
+
+- (void)showStartupPages {
+    const AppSettings& settings = _appState->settings;
+    WKWebViewConfiguration* configuration = [[[WKWebViewConfiguration alloc] init] autorelease];
+    configuration.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
+    _loadingWebView = [[WKWebView alloc] initWithFrame:self.glView.bounds configuration:configuration];
+    _loadingWebView.navigationDelegate = self;
+    _loadingWebView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    // Keep the shared page and its message protocol identical to WebView2.
+    WKWebViewConfiguration* welcomeConfiguration = [[configuration copy] autorelease];
+    WKUserContentController* userContent = [[[WKUserContentController alloc] init] autorelease];
+    welcomeConfiguration.userContentController = userContent;
+    WKUserScript* welcomePaint = [[[WKUserScript alloc]
+        initWithSource:@R"JS(
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                window.webkit.messageHandlers.startup.postMessage("welcome_ready");
+            }));
+        )JS" injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES] autorelease];
+    [userContent addUserScript:welcomePaint];
+    WKUserScript* bridge = [[[WKUserScript alloc]
+        initWithSource:@"window.chrome = { webview: window.webkit.messageHandlers.startup };"
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES] autorelease];
+    [userContent addUserScript:bridge];
+    [userContent addScriptMessageHandler:self name:@"startup"];
+    _welcomeWebView = [[WKWebView alloc] initWithFrame:self.glView.bounds configuration:welcomeConfiguration];
+    _welcomeWebView.navigationDelegate = self;
+    _welcomeWebView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    const ImVec4 color = kWelcomeBackgroundColor.Resolve(ThemeColors::current());
+    NSColor* background = [NSColor colorWithSRGBRed:color.x green:color.y blue:color.z alpha:1.0];
+    if (@available(macOS 12.0, *)) {
+        _loadingWebView.underPageBackgroundColor = background;
+        _welcomeWebView.underPageBackgroundColor = background;
+    }
+    [self.glView addSubview:_loadingWebView];
+    [self.glView addSubview:_welcomeWebView];
+
+    // WebKit initially paints its default white document. Keep the theme
+    // visible while the real page reaches its first paint.
+    _startupWindowBackground = [self.window.backgroundColor retain];
+    self.window.backgroundColor = background;
+    _startupBackdrop = [[NSView alloc] initWithFrame:self.glView.bounds];
+    _startupBackdrop.wantsLayer = YES;
+    _startupBackdrop.layer.backgroundColor = background.CGColor;
+    _startupBackdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self.glView addSubview:_startupBackdrop];
+
+    // Preload under the welcome page so the handoff never exposes a blank view.
+    [_welcomeWebView loadHTMLString:StartupWebString(BuildFlashUiWelcomeHtml(settings, settings.userName))
+                            baseURL:nil];
+    [_loadingWebView loadHTMLString:StartupWebString(BuildFlashUiLoadingHtml(settings)) baseURL:nil];
+}
+
+- (void)dismissStartupBackdrop {
+    if (!_startupBackdrop) return;
+    self.window.backgroundColor = _startupWindowBackground;
+    [_startupWindowBackground release];
+    _startupWindowBackground = nil;
+    [_startupBackdrop removeFromSuperview];
+    [_startupBackdrop release];
+    _startupBackdrop = nil;
+}
+
+- (void)dismissWelcomePage {
+    [self dismissStartupBackdrop];
+    if (!_welcomeWebView) return;
+    [_welcomeWebView.configuration.userContentController removeScriptMessageHandlerForName:@"startup"];
+    _welcomeWebView.navigationDelegate = nil;
+    [_welcomeWebView removeFromSuperview];
+    [_welcomeWebView release];
+    _welcomeWebView = nil;
+}
+
+- (void)dismissStartupPages {
+    [self dismissWelcomePage];
+    _loadingWebView.navigationDelegate = nil;
+    [_loadingWebView removeFromSuperview];
+    [_loadingWebView release];
+    _loadingWebView = nil;
+}
+
+- (void)userContentController:(WKUserContentController*)controller
+      didReceiveScriptMessage:(WKScriptMessage*)message {
+    if (message.webView != _welcomeWebView || !message.frameInfo.isMainFrame ||
+        ![message.body isKindOfClass:[NSString class]]) return;
+    if ([message.body isEqualToString:@"welcome_ready"]) {
+        [self dismissStartupBackdrop];
+        if (self.window.isKeyWindow) [self.window makeFirstResponder:_welcomeWebView];
+    } else if ([message.body isEqualToString:@"welcome_continue"]) {
+        _welcomeContinued = YES;
+    }
+}
+
+- (void)webView:(WKWebView*)webView decidePolicyForNavigationAction:(WKNavigationAction*)action
+    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+    const BOOL isStartupPage = [action.request.URL.absoluteString isEqualToString:@"about:blank"];
+    decisionHandler(isStartupPage ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)navigation {
+    if (webView == _loadingWebView) _loadingPageReady = YES;
+}
+
+- (void)startupPageFailed:(NSError*)error {
+    NSLog(@"Harken Search startup page failed: %@", error.localizedDescription);
+    [self dismissStartupPages];
+    if (_reopenLibrary && !_startup.active()) {
+        _startup.start();
+        _reportedStartupPhase = -1;
+    }
+}
+
+- (void)webView:(WKWebView*)webView didFailProvisionalNavigation:(WKNavigation*)navigation
+      withError:(NSError*)error {
+    [self startupPageFailed:error];
+}
+
+- (void)webView:(WKWebView*)webView didFailNavigation:(WKNavigation*)navigation
+      withError:(NSError*)error {
+    [self startupPageFailed:error];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView*)webView {
+    [self startupPageFailed:[NSError errorWithDomain:WKErrorDomain
+                                             code:WKErrorWebContentProcessTerminated userInfo:nil]];
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification*)notification {
+    const NSRect frame = NSMakeRect(0, 0, 1180, 760);
+    const NSUInteger styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                 NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    self.window = [[HarkenAppWindow alloc] initWithContentRect:frame
+                                              styleMask:styleMask
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    [self.window setTitle:@"Harken Search"];
+    [self.window setContentMinSize:NSMakeSize(880, 560)];
+    // ImGui writes sRGB values into the OpenGL framebuffer. Without a declared
+    // colour space the window server hands those numbers to a wide-gamut
+    // display as if they were already display-native, which oversaturates every
+    // saturated colour (the theme's greens and blues came out visibly hotter
+    // than the Windows build's). Declaring sRGB makes the compositor convert
+    // instead of reinterpret, so a colour token lands on screen at the value
+    // the theme set.
+    [self.window setColorSpace:[NSColorSpace sRGBColorSpace]];
+    [self.window center];
+    [self.window setDelegate:self];
+    [self.window setReleasedWhenClosed:NO];
+    [self.window registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+    // The ImGui macOS backend updates the pointer position only from
+    // mouse-moved events, and AppKit delivers those only when the window asks
+    // for them. Without this the UI renders but every click lands nowhere
+    // because ImGui still thinks the cursor is at -FLT_MAX.
+    [self.window setAcceptsMouseMovedEvents:YES];
+
+    NSOpenGLPixelFormatAttribute attributes[] = {
+        NSOpenGLPFADoubleBuffer,
+        NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion3_2Core,
+        NSOpenGLPFAColorSize, 24,
+        NSOpenGLPFAAlphaSize, 8,
+        NSOpenGLPFADepthSize, 24,
+        NSOpenGLPFAStencilSize, 8,
+        NSOpenGLPFAAccelerated,
+        0
+    };
+    NSOpenGLPixelFormat* pixelFormat = [[NSOpenGLPixelFormat alloc] initWithAttributes:attributes];
+    if (!pixelFormat) {
+        NSLog(@"Harken Search: no accelerated OpenGL pixel format available");
+        [NSApp terminate:nil];
+        return;
+    }
+
+    self.glView = [[HarkenAppOpenGLView alloc] initWithFrame:frame pixelFormat:pixelFormat];
+    [self.window setContentView:self.glView];
+    [[self.glView openGLContext] makeCurrentContext];
+
+    // Settings and ImGui layout paths, resolved the same way the Windows host
+    // resolves them (user data layout), before anything reads them.
+    const auto layout = Platform::HarkenUserData::EnsureLayout();
+    std::string settingsDir = Platform::HarkenUserData::WideToUtf8Path(layout.activeSettingsDir);
+    if (settingsDir.empty()) settingsDir = GetExeDirUtf8();
+    g_imguiIniPathUtf8 = Platform::HarkenUserData::JoinExeFileUtf8(settingsDir, "imgui.ini");
+    g_appSettingsPathUtf8 = Platform::HarkenUserData::JoinExeFileUtf8(settingsDir, "settings.ini");
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = g_imguiIniPathUtf8.c_str();
+    // Startup baseline exactly as the Windows host sets it up at ImGui init:
+    // ImGui's own dark defaults first, then the product's Dark scheme. The
+    // settings-driven theme replaces it once settings are loaded, below.
+    ImGui::StyleColorsDark();
+    ApplyTheme(AppTheme::Dark);
+
+    // Baseline fonts before any backend that may measure text.
+    LoadChineseFont(io, static_cast<float>(kChromeFontPx),
+                    static_cast<float>(kDefaultReadingFontPx),
+                    static_cast<float>(kDefaultListFontPx));
+
+    ImGui_ImplOSX_Init(self.glView);
+    ImGui_ImplOpenGL3_Init("#version 150");
+
+    _appState = std::make_unique<AppState>();
+    g_appState = _appState.get();
+    _appState->panelSimilarSounds.visible = false;
+    LoadAudioSettingsEarly(*_appState);
+    if (!_appState->audioEngine.initialize(_appState->settings.audioPeriodSizeMs)) {
+        AppendDiagLogLine(L"STARTUP: audioEngine.initialize failed; continuing without playback");
+    }
+    LoadAppSettings(*_appState);
+    // Theme: the same startup sequence the Windows host runs. Settings are the
+    // only input; the palette, ImGui style colors and waveform colors all come
+    // from ThemeColors through the shared ApplyThemeForSettings entry.
+    harken::theme_schedule::Initialize(g_appSettingsPathUtf8);
+    harken::theme_schedule::Tick(*_appState, true);
+    UpdateThemeForFrame(*_appState);
+    _reopenLibrary = !_appState->currentDbPathUtf8.empty() &&
+        PathExistsUtf8(_appState->currentDbPathUtf8);
+    [self showStartupPages];
+
+    Platform::Shim::RegisterMainWindow((__bridge void*)self.window);
+    [self.window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    self.shouldClose = NO;
+
+    self.renderTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60.0
+                                                       target:self
+                                                     selector:@selector(renderFrame)
+                                                     userInfo:nil
+                                                      repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.renderTimer forMode:NSEventTrackingRunLoopMode];
+}
+
+- (void)advanceStartupAfterPresent {
+    AppState& state = *_appState;
+    const auto now = StartupProgress::Clock::now();
+    const bool probe = std::getenv("HARKEN_STARTUP_PROGRESS_PROBE") != nullptr;
+    if (probe && _reportedStartupPhase != _startup.completed()) {
+        _reportedStartupPhase = _startup.completed();
+        std::fprintf(stderr, "[startup] presented %d/%d frame=%d covers=%zu\n",
+                     _reportedStartupPhase, StartupProgress::total,
+                     ImGui::GetFrameCount(), _startupCovers.size());
+        std::fflush(stderr);
+    }
+    switch (_startup.phase()) {
+        case StartupPhase::OpenDatabase:
+            _startup.presented(now);
+            if (!_reopenLibrary) {
+                _startup.advance();
+                break;
+            }
+            AppendDiagLogF(L"STARTUP: reopening library %hs", state.currentDbPathUtf8.c_str());
+            if (BeginSwitchDatabase(state, state.currentDbPathUtf8))
+                _startup.advance();
+            else
+                _startup.cancel();
+            break;
+        case StartupPhase::WaitForDatabase:
+            if (!_reopenLibrary) {
+                _startup.advance();
+                break;
+            }
+            PumpDatabaseSwitchIfPending(state);
+            if (!state.dbSwitchInProgress) {
+                if (state.dbSwitchJustCompleted && state.database.isOpen())
+                    _startup.advance();
+                else
+                    _startup.cancel();
+            }
+            break;
+        case StartupPhase::PrepareLibrary:
+            _startup.advance();
+            break;
+        case StartupPhase::StartSearch:
+            if (state.dbSwitchNeedsRefresh) {
+                state.dbSwitchNeedsRefresh = false;
+                RefreshSearchResults(state, true);
+            }
+            _startupDeadline = StartupProgress::Clock::now() + std::chrono::milliseconds(2800);
+            _startup.advance();
+            break;
+        case StartupPhase::WaitForResults:
+            (void)PumpOneAsyncSearchResult(state);
+            if ((!state.pendingSearchRequestId && !state.pendingFacetRequestId &&
+                 !state.asyncSearchInProgress) || now >= _startupDeadline)
+                _startup.advance();
+            break;
+        case StartupPhase::PrepareCovers:
+            _startupCovers = CollectStartupCovers(state);
+            _startupDeadline = StartupProgress::Clock::now() + std::chrono::milliseconds(2800);
+            _startup.advance();
+            break;
+        case StartupPhase::WarmCovers: {
+            CoverModule::PumpCoverTextureUploads(8, 3000);
+            size_t loaded = 0;
+            size_t failed = 0;
+            for (const auto& cover : _startupCovers) {
+                CoverModule::TextureHandle texture;
+                if (CoverModule::GetCoverTextureByKey(cover, texture) && texture.textureId)
+                    ++loaded;
+                else if (CoverModule::IsCoverKeyFailed(cover))
+                    ++failed;
+            }
+            const bool timedOut = now >= _startupDeadline;
+            if (_startup.finishWarmup(loaded + failed == _startupCovers.size(), timedOut)) {
+                if (probe) {
+                    std::fprintf(stderr, "[startup] covers total=%zu loaded=%zu failed=%zu timed_out=%d\n",
+                                 _startupCovers.size(), loaded, failed, timedOut ? 1 : 0);
+                    std::fflush(stderr);
+                }
+                _startupCovers.clear();
+            }
+            break;
+        }
+        case StartupPhase::Ready:
+            _startup.presented(now);
+            break;
+        case StartupPhase::Inactive:
+            break;
+    }
+}
+
+- (void)renderFrame {
+    if (self.shouldClose) return;
+    if (_welcomeWebView) {
+        if (_startupBackdrop || !_welcomeContinued || !_loadingPageReady) return;
+        [self dismissWelcomePage];
+        _startup.start();
+        _reportedStartupPhase = -1;
+        _webStartupPhase = -1;
+    }
+    const auto now = StartupProgress::Clock::now();
+    if (!_startup.canRender(now)) return;
+    [[self.glView openGLContext] makeCurrentContext];
+
+    if (g_appState) UpdateThemeForFrame(*g_appState);
+    if (g_appState && ImGui::GetFrameCount() == 1) ProbeTheme(*g_appState);
+
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplOSX_NewFrame(self.glView);
+    ImGui::NewFrame();
+
+    if (std::getenv("HARKEN_UI_INPUT_PROBE")) ProbeInput(ImGui::GetIO());
+
+    if (_startup.active()) {
+        const int completed = _startup.completed();
+        if (_loadingWebView && _webStartupPhase != completed) {
+            _webStartupPhase = completed;
+            const auto phase = _startup.phase();
+            const auto script = BuildProgressScript(completed, StartupProgress::total,
+                GetLocalizedString(StartupPhaseText(phase, !_startupCovers.empty())));
+            [_loadingWebView evaluateJavaScript:StartupWebString(script)
+                             completionHandler:^(id result, NSError* error) {
+                if (!self->_loadingWebView) return;
+                if (error) {
+                    [self startupPageFailed:error];
+                } else if (phase == StartupPhase::Ready) {
+                    self->_finalProgressAt = StartupProgress::Clock::now();
+                    self->_finalProgressApplied = YES;
+                }
+            }];
+        }
+    } else if (_appState) {
+        AppState& state = *_appState;
+        if (state.dbSwitchNeedsRefresh) {
+            state.dbSwitchNeedsRefresh = false;
+            RefreshSearchResults(state, true);
+        }
+        PumpDatabaseSwitchIfPending(state);
+        if (state.dbSwitchSettleFramesRemaining > 0) {
+            --state.dbSwitchSettleFramesRemaining;
+        }
+
+        if (state.needsDatabaseRefresh.load() && !state.dbSwitchInProgress &&
+            !state.isScanning.load() && !ImGui::IsPopupOpen(L(Dlg_ScanFolder)) &&
+            state.needsDatabaseRefresh.exchange(false)) {
+            state.invalidateCoverWallAfterDatabaseContentChange();
+            state.viewMode = ViewMode::Database;
+            RefreshSearchResults(state, true);
+        }
+
+        const double watcherNow = ImGui::GetTime();
+        if (!state.dbSwitchInProgress && !state.isScanning.load() &&
+            watcherNow - state.lastWatcherRefreshTime >= 1.0) {
+            state.lastWatcherRefreshTime = watcherNow;
+            state.database.refreshFileSystemWatcher();
+        }
+
+        if (state.audioEngine.pumpLoadFileIfPending()) {
+            state.lastSelectionOrLoadTime = ImGui::GetTime();
+            state.loadErrorToast.clear();
+            state.loadErrorToastUntil = 0.0;
+            OnAudioLoadPumped(state);
+            state.audioEngine.playIfLoadReady();
+            const auto playedFileId = state.currentFileId;
+            if (aura::playback::RecordSuccessfulPlayStats(
+                    state.database, _playStatsGate,
+                    {true, state.audioEngine.isPlaying(), playedFileId, ++_playStatsLoadToken})) {
+                const auto updateCachedCount = [playedFileId](std::vector<AudioRecord>& rows) {
+                    for (auto& record : rows) {
+                        if (record.id == playedFileId && record.playCount < (std::numeric_limits<int>::max)()) {
+                            ++record.playCount;
+                        }
+                    }
+                };
+                updateCachedCount(state.searchResults);
+                updateCachedCount(state.albumGrid.expandedTracks);
+                for (auto& tab : state.listTabs) {
+                    if (tab.searchResultsSnapshotValid) updateCachedCount(tab.searchResults);
+                }
+            }
+        }
+
+        if (state.dbSwitchSettleFramesRemaining > 0) {
+            --state.dbSwitchSettleFramesRemaining;
+        }
+        RenderUI(state);
+        FlushSettingsDirty(state);
+    }
+
+    if (self.window.finderDropHover) {
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const float inset = 3.0f;
+        ImGui::GetForegroundDrawList()->AddRect(
+            ImVec2(viewport->Pos.x + inset, viewport->Pos.y + inset),
+            ImVec2(viewport->Pos.x + viewport->Size.x - inset,
+                   viewport->Pos.y + viewport->Size.y - inset),
+            ImGui::GetColorU32(ImGuiCol_DragDropTarget), 0.0f, 0, 3.0f);
+    }
+
+    ImGui::Render();
+
+    const NSRect bounds = [self.glView bounds];
+    const int width = static_cast<int>(bounds.size.width);
+    const int height = static_cast<int>(bounds.size.height);
+    glViewport(0, 0, width, height);
+    const ImVec4 clear = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+    glClearColor(clear.x, clear.y, clear.z, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    [[self.glView openGLContext] flushBuffer];
+    if (_startup.active()) {
+        // The shared progress bar animates for 280 ms. The native Ready
+        // phase also holds the loading page for 200 ms after presentation.
+        if (_startup.phase() == StartupPhase::Ready && _loadingWebView &&
+            (!_finalProgressApplied || now - _finalProgressAt < std::chrono::milliseconds(120))) return;
+        [self advanceStartupAfterPresent];
+    } else if (_loadingWebView) {
+        // The first ImGui frame is already in the drawable when WebKit leaves.
+        [self dismissStartupPages];
+        [self makeImGuiTextResponderFirstResponder];
+    }
+}
+
+// ImGui's macOS backend receives typed characters through the text-input
+// responder it installs as a subview of the view we hand it. AppKit only routes
+// key events to the first responder, and becoming key resets that, so put the
+// responder back whenever the window becomes key.
+- (void)makeImGuiTextResponderFirstResponder {
+    for (NSView* subview in self.glView.subviews) {
+        if ([subview respondsToSelector:@selector(insertText:replacementRange:)]) {
+            [self.window makeFirstResponder:subview];
+            return;
+        }
+    }
+}
+
+- (void)windowDidBecomeKey:(NSNotification*)notification {
+    if (_welcomeWebView) {
+        [self.window makeFirstResponder:_welcomeWebView];
+    } else if (!_loadingWebView) {
+        [self makeImGuiTextResponderFirstResponder];
+    }
+}
+
+- (BOOL)windowShouldClose:(NSWindow*)sender {
+    self.shouldClose = YES;
+    Platform::Shim::RegisterMainWindow(nullptr);
+    [NSApp terminate:nil];
+    return YES;
+}
+
+- (void)applicationWillTerminate:(NSNotification*)notification {
+    Platform::Shim::RegisterMainWindow(nullptr);
+    [self.renderTimer invalidate];
+    self.renderTimer = nil;
+    [self dismissStartupPages];
+    if (_appState && _appState->settingsDirty) {
+        SaveAppSettings(*_appState);
+    }
+    [[self.glView openGLContext] makeCurrentContext];
+    if (_appState) {
+        WaitForDatabaseSwitchThread();
+        _appState->waveformWorker.stop();
+        _appState->searchWorker.stop();
+        _appState->requestCancelScanTask();
+        if (_appState->scanThread.joinable()) {
+            _appState->scanThread.join();
+        }
+        _appState->joinRetiredScanThreads();
+        aura::GlobalBackfillWorkerPool().stop();
+        _appState->database.stopFileSystemWatcher();
+    }
+    [[self.glView openGLContext] makeCurrentContext];
+    CoverModule::ShutdownCoverWallPrecache();
+    CoverModule::ClearAllCoverCaches();
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplOSX_Shutdown();
+    ImGui::DestroyContext();
+    g_appState = nullptr;
+    _appState.reset();
+}
+
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender {
+    return YES;
+}
+
+@end
+
+int main(int argc, const char* argv[]) {
+    (void)argc;
+    (void)argv;
+    @autoreleasepool {
+        NSApplication* app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+
+        HarkenAppDelegate* delegate = [[HarkenAppDelegate alloc] init];
+        [app setDelegate:delegate];
+        [app run];
+    }
+    return 0;
+}
+
+#endif  // __APPLE__

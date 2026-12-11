@@ -1,4 +1,6 @@
 #include "Database.h"
+#include "FileTypeVisibilityPolicy.h"
+#include "PathUtils.h"
 
 #include <filesystem>
 #include <fstream>
@@ -141,7 +143,7 @@ int main() {
     fs::create_directories(tmpDir, ec);
 
     const std::string dbPath = (tmpDir / "test.db").string();
-    const std::string folder = "e:\\facetlib";
+    const std::string folder = HarkenSearch::CanonicalFolderPath("e:\\facetlib");
 
     Database db;
     if (!db.open(dbPath)) {
@@ -304,6 +306,89 @@ int main() {
                "parenthesized instrument OR branch preserves normalized field union");
         expect(groupedFieldCount == static_cast<int64_t>(groupedFieldRows.size()),
                "parenthesized field OR count matches list");
+    }
+
+    {
+        auto package = makeRec(folder, "layers.clippackage", "", "");
+        package.format = "CLIPPACKAGE";
+        package.extension = ".clippackage";
+        expect(db.addFile(package), "fixture add clip package");
+        SearchFilter visible;
+        visible.format = "CLIPPACKAGE";
+        auto rows = db.searchFiles(visible, 20, 0);
+        expect(rows.size() == 1 && rows.front().fileName == package.fileName &&
+               db.searchFilesCount(visible) == 1, "CLIPPACKAGE format selects the package");
+        SearchFilter known;
+        known.includeOnlyKnownExts = true;
+        rows = db.searchFiles(known, 20, 0);
+        expect(hasFile(rows, package.fileName) &&
+               db.searchFilesCount(known) == static_cast<int64_t>(rows.size()),
+               "raw database access retains legacy clip packages");
+        const auto policy = aura::file_types::BuildPolicy({});
+        known.excludeExtensions = policy.excludedExtensions;
+        rows = db.searchFiles(known, 20, 0);
+        expect(!hasFile(rows, package.fileName) && hasFile(rows, "cinematic_boom.wav") &&
+               db.searchFilesCount(known) == static_cast<int64_t>(rows.size()),
+               "application filter hides a legacy package but keeps WAV results and counts");
+    }
+
+    {
+        const auto fixture = tmpDir / "offline-packages";
+        fs::create_directories(fixture);
+        const auto oldPath = fixture / "legacy.CLIPPACKAGE";
+        const auto newPath = fixture / "new.clippackage";
+        const auto newUpper = fixture / "NEW.CLIPPACKAGE";
+        const std::string oldBytes = "legacy package bytes";
+        std::ofstream(oldPath, std::ios::binary) << oldBytes;
+        std::ofstream(newPath, std::ios::binary) << "new package bytes";
+        std::ofstream(newUpper, std::ios::binary) << "new uppercase package bytes";
+        auto legacy = makeRec(fixture.u8string(), oldPath.filename().u8string(), "", "");
+        legacy.filePath = oldPath.u8string();
+        legacy.extension = ".CLIPPACKAGE";
+        legacy.format = "CLIPPACKAGE";
+        expect(db.addFile(legacy), "seed legacy uppercase package before scanning");
+        const auto before = db.getFileByPath(legacy.filePath);
+        const auto scan = db.scanDirectoryEx(fixture.u8string(), true, true, true);
+        const auto after = db.getFileByPath(legacy.filePath);
+        expect(scan.total == 0 && db.getFileByPath(newPath.u8string()).id <= 0 &&
+               db.getFileByPath(newUpper.u8string()).id <= 0,
+               "scan does not ingest package files in either case");
+        expect(before.id > 0 && after.id == before.id && after.fileMtime == before.fileMtime &&
+               after.fileSize == before.fileSize && after.format == before.format,
+               "scan leaves the historical package row unchanged");
+        std::string readBack;
+        std::getline(std::ifstream(oldPath, std::ios::binary), readBack);
+        expect(readBack == oldBytes && fs::exists(newPath), "scan leaves the package files untouched");
+    }
+
+    {
+        const auto north = HarkenSearch::CanonicalFolderPath(folder + "/north/Shared");
+        const auto south = HarkenSearch::CanonicalFolderPath(folder + "/south/Shared");
+        expect(db.addFile(makeRec(north, "related_north_one.wav", "", "", "pathfacetprobe")),
+               "fixture adds the first north Shared result");
+        expect(db.addFile(makeRec(north, "related_north_two.wav", "", "", "pathfacetprobe")),
+               "fixture adds the second north Shared result");
+        expect(db.addFile(makeRec(south, "related_south.wav", "", "", "pathfacetprobe")),
+               "fixture adds the south Shared result");
+
+        SearchFilter filter;
+        filter.keyword = "pathfacetprobe";
+        const auto facets = db.getPathFacets(filter, 20);
+        expect(facets.size() == 2 &&
+                   facets[0].folderPath == north && facets[0].count == 2 &&
+                   facets[1].folderPath == south && facets[1].count == 1,
+               "related-path facets keep both Shared folders and their counts by full path");
+
+        filter.folderPath = north;
+        const auto northRows = db.searchFiles(filter, 20, 0);
+        expect(northRows.size() == 2 && hasFile(northRows, "related_north_one.wav") &&
+                   hasFile(northRows, "related_north_two.wav"),
+               "filtering by the north Shared path returns only its two results");
+
+        filter.folderPath = south;
+        const auto southRows = db.searchFiles(filter, 20, 0);
+        expect(southRows.size() == 1 && hasFile(southRows, "related_south.wav"),
+               "filtering by the south Shared path returns only its own result");
     }
 
     db.close();

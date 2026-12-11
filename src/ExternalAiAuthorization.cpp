@@ -89,20 +89,16 @@ std::wstring Fold(const std::wstring& value)
 }
 #endif
 
-// Native path characters: std::wstring on Windows, std::string elsewhere. The
-// comparison below must not assume wchar_t, or non-Windows builds stop compiling.
-using PathString = fs::path::string_type;
-
-std::vector<PathString> Components(const fs::path& path)
+std::vector<fs::path::string_type> Components(const fs::path& path)
 {
-    std::vector<PathString> parts;
+    std::vector<fs::path::string_type> parts;
     for (const auto& part : path) {
         parts.push_back(part.native());
     }
     return parts;
 }
 
-bool SameComponent(const PathString& left, const PathString& right)
+bool SameComponent(const fs::path::string_type& left, const fs::path::string_type& right)
 {
 #ifdef _WIN32
     return Fold(left) == Fold(right);

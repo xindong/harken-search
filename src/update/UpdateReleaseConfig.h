@@ -70,6 +70,24 @@ inline std::string_view ActiveMirrorBaseUrl() {
     return ARIS_UPDATE_MIRROR_BASE_URL;
 }
 
+#ifndef ARIS_UPDATE_V2_STABLE_MANIFEST_URL
+#define ARIS_UPDATE_V2_STABLE_MANIFEST_URL ""
+#endif
+
+inline std::string_view PreferredStableManifestUrl() {
+    return ARIS_UPDATE_V2_STABLE_MANIFEST_URL;
+}
+
+// The V2 stable manifest only applies to the stable channel. While the
+// prerelease channel is active the company-cloud prerelease prefix owns
+// discovery, so returning it here would send whitelisted users back to stable.
+inline std::string_view ActivePreferredStableManifestUrl() {
+    if (PrereleaseChannelFlag() && PrereleaseChannelAvailable()) {
+        return {};
+    }
+    return PreferredStableManifestUrl();
+}
+
 inline std::string CompanyCloudStableManifestUrl() {
     const std::string_view mirror = ActiveMirrorBaseUrl();
     constexpr std::string_view file =

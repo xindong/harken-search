@@ -9,6 +9,8 @@
 #include "AppState.h"
 #include "Database.h"
 #include "imgui.h"
+#include "HarkenSearchMetrics.h"
+#include "ui/TextInk.h"
 #include "HarkenSearchWidgets.h"
 
 #include "UCSCategory.h"
@@ -18,6 +20,7 @@
 #include "EmbedScript.h"
 #include "NamingScript.h"
 #include "TransferEngine.h"
+#include "TransferOptionLabels.h"
 #include "WorkflowEngine.h"
 #include "Theme.h"
 #include "ThemeEditor.h"
@@ -34,6 +37,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
+#include <cfloat>
 #include <cstring>
 #include <cstdio>
 #include <ctime>
@@ -101,6 +105,9 @@ static std::unordered_map<std::string, std::string> BuildMetadataMap(const Audio
     m["Duration"] = std::to_string(rec.durationSeconds);
     m["Extension"] = rec.extension;
     m["SubCategory"] = GetExtendedNamingField(rec, "subcategory");
+    m["UserSubCategory"] = GetExtendedNamingField(rec, "user_subcategory");
+    m["UserCategory"] = GetExtendedNamingField(rec, "user_category");
+    m["VendorCategory"] = GetExtendedNamingField(rec, "vendor_category");
     m["Library"] = GetExtendedNamingField(rec, "library");
     m["Designer"] = GetExtendedNamingField(rec, "designer");
     m["Show"] = GetExtendedNamingField(rec, "show_name", "show");
@@ -194,74 +201,71 @@ void InitializeModules() {
 
 // 工具菜单
 
-void RenderToolsMenu(AppState& state) {
-    if (ImGui::BeginMenu(L(Menu_Tools))) {
-        // 工具菜单和其他下拉菜单共用菜单栏外壳；这里只接管菜单项颜色、行距和弹层阴影。
-        ThemeMenuPopupStyleScope menuChromeTools;
-        ImGui::TextDisabled("%s", L(Module_CategoryTags));
-        if (ImGui::MenuItem(L(Module_UCSBrowser))) {
-            state.showUCSBrowser = true;
-            state.panelUCSBrowser.visible = true;
-        }
-        if (ImGui::MenuItem(L(Module_TagSystem))) {
-            state.showTagBrowser = true;
-            state.panelTagBrowser.visible = true;
-        }
-        if (ImGui::MenuItem(L(Module_FieldManager))) {
-            state.showFieldManager = true;
-        }
+void RenderToolsMenuItems(AppState& state) {
+    ImGui::TextDisabled("%s", L(Module_CategoryTags));
+    if (ImGui::MenuItem(L(Module_UCSBrowser))) {
+        state.showUCSBrowser = true;
+        state.panelUCSBrowser.visible = true;
+    }
+    if (ImGui::MenuItem(L(Module_TagSystem))) {
+        state.showTagBrowser = true;
+        state.panelTagBrowser.visible = true;
+    }
+    if (ImGui::MenuItem(L(Module_FieldManager))) {
+        state.showFieldManager = true;
+    }
 
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", L(Module_MetadataProcess));
+    if (ImGui::MenuItem(L(Module_EmbedMetadata))) {
+        state.showEmbedDialog = true;
+    }
+    if (ImGui::MenuItem(L(Module_NamingScript))) {
+        state.showNamingDialog = true;
+    }
+    if (ImGui::MenuItem(L(Module_WorkflowEngine))) {
+        state.showWorkflowDialog = true;
+        state.panelWorkflow.visible = true;
+    }
+
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", L(Module_FileOps));
+    if (ImGui::MenuItem(L(Module_FileTransfer))) {
+        state.showTransferDialog = true;
+        state.panelTransfer.visible = true;
+    }
+    if (ImGui::MenuItem(L(Relink_Title))) {
+        state.showRelinkDialog = true;
+        state.panelRelink.visible = true;
+    }
+
+    if (ProductEdition::hasFeature("theme_editor")) {
         ImGui::Separator();
-        ImGui::TextDisabled("%s", L(Module_MetadataProcess));
-        if (ImGui::MenuItem(L(Module_EmbedMetadata))) {
-            state.showEmbedDialog = true;
+        ImGui::TextDisabled("%s", L(Module_Appearance));
+        if (ImGui::MenuItem(L(Module_ThemeEditor))) {
+            state.showThemeEditor = true;
         }
-        if (ImGui::MenuItem(L(Module_NamingScript))) {
-            state.showNamingDialog = true;
-        }
-        if (ImGui::MenuItem(L(Module_WorkflowEngine))) {
-            state.showWorkflowDialog = true;
-            state.panelWorkflow.visible = true;
-        }
+    }
 
-        ImGui::Separator();
-        ImGui::TextDisabled("%s", L(Module_FileOps));
-        if (ImGui::MenuItem(L(Module_FileTransfer))) {
-            state.showTransferDialog = true;
-            state.panelTransfer.visible = true;
-        }
-
-        if (ProductEdition::hasFeature("theme_editor")) {
-            ImGui::Separator();
-            ImGui::TextDisabled("%s", L(Module_Appearance));
-            if (ImGui::MenuItem(L(Module_ThemeEditor))) {
-                state.showThemeEditor = true;
+    ImGui::Separator();
+    ImGui::TextDisabled(L(ModuleUI_MaintenanceMenu));
+    {
+        bool rebuilding = state.ftsRebuildProgress.load() >= 0.0f;
+        if (ImGui::MenuItem(L(ModuleUI_RebuildFTS), nullptr, false, !rebuilding)) {
+            if (state.database.isOpen()) {
+                state.ftsRebuildProgress.store(0.0f);
+                state.ftsRebuildCancel.store(false);
+                std::thread([&state]() {
+                    const bool rebuilt = state.database.rebuildFtsIndexBatched(
+                        2000, &state.ftsRebuildProgress, &state.ftsRebuildCancel);
+                    state.ftsRebuildProgress.store(-1.0f); // done
+                    state.loadErrorToast = rebuilt
+                        ? L(Module_IdxRebuilt)
+                        : std::string(L(ModuleUI_RebuildFTS)) + ": " + L(Export_Failed);
+                    state.loadErrorToastUntil = ImGui::GetTime() + 3.0;
+                }).detach();
             }
         }
-
-        ImGui::Separator();
-        ImGui::TextDisabled(L(ModuleUI_MaintenanceMenu));
-        {
-            bool rebuilding = state.ftsRebuildProgress.load() >= 0.0f;
-            if (ImGui::MenuItem(L(ModuleUI_RebuildFTS), nullptr, false, !rebuilding)) {
-                if (state.database.isOpen()) {
-                    state.ftsRebuildProgress.store(0.0f);
-                    state.ftsRebuildCancel.store(false);
-                    std::thread([&state]() {
-                        const bool rebuilt = state.database.rebuildFtsIndexBatched(
-                            2000, &state.ftsRebuildProgress, &state.ftsRebuildCancel);
-                        state.ftsRebuildProgress.store(-1.0f); // done
-                        state.loadErrorToast = rebuilt
-                            ? L(Module_IdxRebuilt)
-                            : std::string(L(ModuleUI_RebuildFTS)) + ": " + L(Export_Failed);
-                        state.loadErrorToastUntil = ImGui::GetTime() + 3.0;
-                    }).detach();
-                }
-            }
-        }
-
-        menuChromeTools.reset();
-        ImGui::EndMenu();
     }
 }
 
@@ -360,7 +364,7 @@ void RenderUCSBrowserContent(AppState& state) {
                 // all empty — apply directly with undo
                 s_ucsApplyCount = 0;
                 auto undoOp = std::make_unique<MetadataPatchOp>();
-                undoOp->operationName = "UCS category assign";
+                undoOp->editKind = MetadataUndoKind::WriteUcsCategory;
                 if (state.database.beginTransaction()) {
                     bool abort = false;
                     for (const auto& rec : selectedRecords) {
@@ -402,9 +406,19 @@ void RenderUCSBrowserContent(AppState& state) {
             ImGui::OpenPopup(u8"##UCSOverwriteConfirm");
             s_ucsConfirmOverwrite = false;
         }
+        if (ImGui::IsPopupOpen(u8"##UCSOverwriteConfirm")) {
+            const auto& style = ImGui::GetStyle();
+            const float workWidth = ImGui::GetMainViewport()->WorkSize.x - style.DisplaySafeAreaPadding.x * 2.0f;
+            const float normalWidth = 120.0f + 120.0f + 100.0f + 80.0f +
+                aura::ui::metrics::kGap12 * 3.0f + aura::ui::metrics::kGap24 * 2.0f;
+            ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(normalWidth, workWidth), 0.0f),
+                ImVec2(FLT_MAX, FLT_MAX));
+        }
         if (aura::ui::BeginAlertDialog(u8"##UCSOverwriteConfirm", L(ModuleUI_UcsWriteTitle))) {
+            ImGui::PushTextWrapPos(0.0f);
             ImGui::Text(L(ModuleUI_UcsPendingCatCount), s_ucsPendingTotal, s_ucsPendingWithCat);
             ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), L(ModuleUI_UcsNewCategoryFmt), s_ucsPendingCatValue.c_str());
+            ImGui::PopTextWrapPos();
             ImGui::Spacing();
 
             // mode: 0=overwrite all, 1=fill empty only, 2=append suffix
@@ -412,7 +426,7 @@ void RenderUCSBrowserContent(AppState& state) {
                 auto recs = state.getSelectedRecords();
                 s_ucsApplyCount = 0;
                 auto undoOp = std::make_unique<MetadataPatchOp>();
-                undoOp->operationName = "UCS category assign";
+                undoOp->editKind = MetadataUndoKind::WriteUcsCategory;
                 if (state.database.beginTransaction()) {
                     bool abort = false;
                     for (const auto& rec : recs) {
@@ -451,24 +465,30 @@ void RenderUCSBrowserContent(AppState& state) {
                 RefreshSearchResults(state, false);
             };
 
-            if (aura::ui::ActionButton(L(ModuleUI_OverwriteAll), ImVec2(120, 0))) {
+            const ImVec2 overwriteSize = aura::ui::FittedActionButtonSize(L(ModuleUI_OverwriteAll), ImVec2(120, 0));
+            const ImVec2 fillSize = aura::ui::FittedActionButtonSize(L(ModuleUI_FillBlankOnly), ImVec2(120, 0));
+            const ImVec2 appendSize = aura::ui::FittedActionButtonSize(L(ModuleUI_AppendSuffix), ImVec2(100, 0));
+            const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(ModuleUI_Cancel), ImVec2(80, 0));
+            const float actionsRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            if (aura::ui::ActionButton(L(ModuleUI_OverwriteAll), overwriteSize)) {
                 applyUcs(0);
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(ModuleUI_FillBlankOnly), ImVec2(120, 0))) {
+            if (ImGui::GetItemRectMax().x + gap + fillSize.x <= actionsRight) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(ModuleUI_FillBlankOnly), fillSize)) {
                 applyUcs(1);
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(ModuleUI_AppendSuffix), ImVec2(100, 0))) {
+            if (ImGui::GetItemRectMax().x + gap + appendSize.x <= actionsRight) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(ModuleUI_AppendSuffix), appendSize)) {
                 applyUcs(2);
                 ImGui::CloseCurrentPopup();
             }
             if (HoveredForHelp())
                 HarkenSearch::SetTooltip(L(ModuleUI_CategoryAppendTip));
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(ModuleUI_Cancel), ImVec2(80, 0), aura::ui::ButtonVariant::Quiet)) {
+            if (ImGui::GetItemRectMax().x + gap + cancelSize.x <= actionsRight) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(ModuleUI_Cancel), cancelSize, aura::ui::ButtonVariant::Quiet)) {
                 s_ucsApplyMsg.clear();
                 ImGui::CloseCurrentPopup();
             }
@@ -578,7 +598,7 @@ void RenderTagBrowserContent(AppState& state) {
 
             // 清除本维度
             if (facet.hasFilter()) {
-                if (ImGui::SmallButton(L(ModuleUI_Clear))) {
+                if (aura::ui::TextInk::SmallButton(L(ModuleUI_Clear))) {
                     facet.clear();
                 }
             }
@@ -891,7 +911,7 @@ static void RenderNamingDialog(AppState& state) {
             if (col > 0) ImGui::SameLine(0, 10);
             char btnLabel[128];
             snprintf(btnLabel, sizeof(btnLabel), "<%s>", f.c_str());
-            if (ImGui::SmallButton(btnLabel)) {
+            if (aura::ui::TextInk::SmallButton(btnLabel)) {
                 // 插入到模板末尾
                 std::string cur = state.namingPatternBuffer;
                 cur += "<" + f + ">";
@@ -1042,10 +1062,10 @@ void RenderTransferDialogContent(AppState& state) {
     auto strategies = TransferEngine::getFolderStrategyList();
     ImGui::SetNextItemWidth(350);
     if (ImGui::BeginCombo("##FolderStrategy",
-        state.transferFolderStrategy >= 0 && state.transferFolderStrategy < (int)strategies.size()
-            ? strategies[state.transferFolderStrategy].second.c_str() : "")) {
+        aura::ui::TransferOptionPreview(strategies, state.transferFolderStrategy,
+            strategies.front().second.c_str()))) {
         for (int i = 0; i < (int)strategies.size(); i++) {
-            if (ImGui::Selectable(strategies[i].second.c_str(), state.transferFolderStrategy == i)) {
+            if (ImGui::Selectable(aura::ui::TransferOptionLabel(strategies[i]), state.transferFolderStrategy == i)) {
                 state.transferFolderStrategy = i;
             }
         }
@@ -1061,10 +1081,10 @@ void RenderTransferDialogContent(AppState& state) {
     auto fileTypes = TransferEngine::getFileTypeChoices();
     ImGui::SetNextItemWidth(200);
     if (ImGui::BeginCombo(L(Module_ComboFileFormat),
-        state.transferFileType >= 0 && state.transferFileType < (int)fileTypes.size()
-            ? fileTypes[state.transferFileType].first.c_str() : "")) {
+        aura::ui::TransferOptionPreview(fileTypes, state.transferFileType,
+            fileTypes.front().first.c_str()))) {
         for (int i = 0; i < (int)fileTypes.size(); i++) {
-            if (ImGui::Selectable(fileTypes[i].first.c_str(), state.transferFileType == i)) {
+            if (ImGui::Selectable(aura::ui::TransferOptionLabel(fileTypes[i]), state.transferFileType == i)) {
                 state.transferFileType = i;
             }
         }
@@ -1109,10 +1129,10 @@ void RenderTransferDialogContent(AppState& state) {
     auto existBehaviors = TransferEngine::getExistingBehaviorChoices();
     ImGui::SetNextItemWidth(200);
     if (ImGui::BeginCombo(L(Export_ExistingFile),
-        state.transferExistingBehavior >= 0 && state.transferExistingBehavior < (int)existBehaviors.size()
-            ? existBehaviors[state.transferExistingBehavior].first.c_str() : "")) {
+        aura::ui::TransferOptionPreview(existBehaviors, state.transferExistingBehavior,
+            existBehaviors.front().first.c_str()))) {
         for (int i = 0; i < (int)existBehaviors.size(); i++) {
-            if (ImGui::Selectable(existBehaviors[i].first.c_str(), state.transferExistingBehavior == i)) {
+            if (ImGui::Selectable(aura::ui::TransferOptionLabel(existBehaviors[i]), state.transferExistingBehavior == i)) {
                 state.transferExistingBehavior = i;
             }
         }
@@ -1205,11 +1225,21 @@ void RenderTransferDialogContent(AppState& state) {
                 }
 
                 // 复制文件 (当前版本直接复制，不做格式转换)
+                const std::string destinationPath = PathToUtf8(destPath);
                 if (!(Platform::FileSystem::CopyFile)(
-                        PathToUtf8(srcPath), PathToUtf8(destPath), true)) {
+                        PathToUtf8(srcPath), destinationPath, true)) {
                     s_transferFailCount++;
                     continue;
                 }
+#ifdef __APPLE__
+                const std::string harkenMeta = rec.getMeta("harken_meta");
+                std::string harkenError;
+                if (!harkenMeta.empty() &&
+                    !MetadataWriter::writeHarkenMetadata(destinationPath, harkenMeta, harkenError)) {
+                    s_transferFailCount++;
+                    continue;
+                }
+#endif
                 s_transferSuccessCount++;
             } catch (...) {
                 s_transferFailCount++;
@@ -1248,6 +1278,61 @@ static int s_workflowExecFail = 0;
 // F-011: 工作流执行历史（最近 5 次，支持撤销）
 static std::deque<WorkflowExecHistory> s_workflowExecHistory;
 static constexpr int kMaxWorkflowHistory = 5;
+
+static const char* GetWorkflowNodeName(WorkflowNodeType type) {
+    switch (type) {
+        case WorkflowNodeType::SetField: return L(Wf_NodeSetFieldName);
+        case WorkflowNodeType::CopyField: return L(Wf_NodeCopyFieldName);
+        case WorkflowNodeType::FindAndReplace: return L(Wf_NodeFindAndReplaceName);
+        case WorkflowNodeType::FindAndReplaceWord: return L(Wf_NodeFindAndReplaceWordName);
+        case WorkflowNodeType::ChangeCase: return L(Wf_NodeChangeCaseName);
+        case WorkflowNodeType::AddRemoveChars: return L(Wf_NodeAddRemoveCharsName);
+        case WorkflowNodeType::AppendPrependField: return L(Wf_NodeAppendPrependFieldName);
+        case WorkflowNodeType::RemoveWords: return L(Wf_NodeRemoveWordsName);
+        case WorkflowNodeType::RemoveOccurrences: return L(Wf_NodeRemoveOccurrencesName);
+        case WorkflowNodeType::RemoveMultipleSpaces: return L(Wf_NodeRemoveMultipleSpacesName);
+        case WorkflowNodeType::TakeFirstWords: return L(Wf_NodeTakeFirstWordsName);
+        case WorkflowNodeType::TakeLastWords: return L(Wf_NodeTakeLastWordsName);
+        case WorkflowNodeType::SplitAndSort: return L(Wf_NodeSplitAndSortName);
+        case WorkflowNodeType::SeparateItems: return L(Wf_NodeSeparateItemsName);
+        case WorkflowNodeType::SeparateLastItems: return L(Wf_NodeSeparateLastItemsName);
+        case WorkflowNodeType::CopyFirstRecord: return L(Wf_NodeCopyFirstRecordName);
+        case WorkflowNodeType::CopyFolderName: return L(Wf_NodeCopyFolderNameName);
+        case WorkflowNodeType::FilePathExtractor: return L(Wf_NodeFilePathExtractorName);
+        case WorkflowNodeType::FieldBuild: return L(Wf_NodeFieldBuildName);
+        case WorkflowNodeType::AutoSplit: return L(Wf_NodeAutoSplitName);
+        case WorkflowNodeType::AssignCats: return L(Wf_NodeAssignCatsName);
+        case WorkflowNodeType::UCSBuild: return L(Wf_NodeUCSBuildName);
+        case WorkflowNodeType::SetRating: return L(Wf_NodeSetRatingName);
+        case WorkflowNodeType::SetColour: return L(Wf_NodeSetColourName);
+        case WorkflowNodeType::Number: return L(Wf_NodeNumberName);
+        case WorkflowNodeType::Date: return L(Wf_NodeDateName);
+        case WorkflowNodeType::SetUniqueID: return L(Wf_NodeSetUniqueIDName);
+        case WorkflowNodeType::ProcessIf: return L(Wf_NodeProcessIfName);
+        case WorkflowNodeType::Comment: return L(Wf_NodeCommentName);
+        case WorkflowNodeType::CodeExecute: return L(Wf_NodeCodeExecuteName);
+        case WorkflowNodeType::FindAndPlace: return L(Wf_NodeFindAndPlaceName);
+        case WorkflowNodeType::PublisherCheck: return L(Wf_NodePublisherCheckName);
+        default: return L(Wf_NodeUnknownName);
+    }
+}
+
+static const char* GetWorkflowNodeHelp(WorkflowNodeType type) {
+    switch (type) {
+        case WorkflowNodeType::SetField: return L(Wf_NodeSetFieldHelp);
+        case WorkflowNodeType::CopyField: return L(Wf_NodeCopyFieldHelp);
+        case WorkflowNodeType::FindAndReplace: return L(Wf_NodeFindAndReplaceHelp);
+        case WorkflowNodeType::ChangeCase: return L(Wf_NodeChangeCaseHelp);
+        case WorkflowNodeType::RemoveMultipleSpaces: return L(Wf_NodeRemoveMultipleSpacesHelp);
+        case WorkflowNodeType::TakeFirstWords: return L(Wf_NodeTakeFirstWordsHelp);
+        case WorkflowNodeType::TakeLastWords: return L(Wf_NodeTakeLastWordsHelp);
+        case WorkflowNodeType::CopyFolderName: return L(Wf_NodeCopyFolderNameHelp);
+        case WorkflowNodeType::Number: return L(Wf_NodeNumberHelp);
+        case WorkflowNodeType::ProcessIf: return L(Wf_NodeProcessIfHelp);
+        case WorkflowNodeType::Comment: return L(Wf_NodeCommentHelp);
+        default: return nullptr;
+    }
+}
 
 void RenderWorkflowDialogContent(AppState& state) {
     if (!state.showWorkflowDialog) return;
@@ -1301,15 +1386,15 @@ void RenderWorkflowDialogContent(AppState& state) {
 
     auto nodeTypes = WorkflowEngine::getAvailableNodeTypes();
     for (auto nt : nodeTypes) {
-        const char* name = WorkflowEngine::getNodeTypeNameZh(nt);
+        const char* name = GetWorkflowNodeName(nt);
         ImGui::PushID(static_cast<int>(nt));
         if (ImGui::Selectable(name, false, ImGuiSelectableFlags_AllowDoubleClick)) {
             if (ImGui::IsMouseDoubleClicked(0)) {
                 s_currentWorkflow.addNode(nt);
             }
         }
-        if (HoveredForHelp()) {
-            HarkenSearch::SetTooltip("%s", WorkflowEngine::getNodeTypeDescription(nt));
+        if (const char* help = GetWorkflowNodeHelp(nt); help && HoveredForHelp()) {
+            HarkenSearch::SetTooltip("%s", help);
         }
         ImGui::PopID();
     }
@@ -1328,7 +1413,7 @@ void RenderWorkflowDialogContent(AppState& state) {
 
     for (int i = 0; i < (int)s_currentWorkflow.nodes.size(); i++) {
         auto& node = s_currentWorkflow.nodes[i];
-        const char* typeName = WorkflowEngine::getNodeTypeNameZh(node.type);
+        const char* typeName = GetWorkflowNodeName(node.type);
 
         ImGui::PushID(i);
 
@@ -1341,11 +1426,11 @@ void RenderWorkflowDialogContent(AppState& state) {
 
         // 上/下/删除按钮
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 80);
-        if (ImGui::SmallButton(u8"↑") && i > 0) moveUpIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"↑") && i > 0) moveUpIdx = i;
         ImGui::SameLine();
-        if (ImGui::SmallButton(u8"↓") && i < (int)s_currentWorkflow.nodes.size() - 1) moveDownIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"↓") && i < (int)s_currentWorkflow.nodes.size() - 1) moveDownIdx = i;
         ImGui::SameLine();
-        if (ImGui::SmallButton(u8"×")) deleteIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"×")) deleteIdx = i;
 
         if (nodeOpen) {
             // 根据节点类型显示不同参数 (使用临时 buffer 避免 std::string 直接操作)
@@ -1496,7 +1581,8 @@ void RenderWorkflowDialogContent(AppState& state) {
                         {"Location","location"}, {"Microphone","microphone"}, {"MicPerspective","mic_perspective"},
                         {"RecType","rec_type"}, {"RecMedium","rec_medium"}, {"Scene","scene"},
                         {"Take","take_num"}, {"Tape","tape"}, {"UserComments","user_comments"},
-                        {"UserCategory","user_category"}, {"VendorCategory","vendor_category"},
+                        {"UserCategory","user_category"}, {"UserSubCategory","user_subcategory"},
+                        {"VendorCategory","vendor_category"},
                         {"OpenTier","open_tier"}, {"Source","source"}, {"CatID","cat_id"},
                         {"CategoryFull","category_full"}, {"URL","url"}, {"Copyright","copyright"},
                         {"ShowCategory","show_category"}, {"ShowSubCategory","show_subcategory"},
@@ -1517,14 +1603,11 @@ void RenderWorkflowDialogContent(AppState& state) {
             pending.push_back({rec.id, patch});
         }
 
-        if (!state.database.beginTransaction()) {
-            s_workflowExecFail += (int)pending.size();
-            s_workflowExecMsg = L(Module_TxnBeginFail);
-        } else {
-            // F-011: 记录执行前的旧值（用于撤销）
-            WorkflowExecHistory history;
-            history.workflowName = s_currentWorkflow.name;
-            history.timestamp = (int64_t)std::time(nullptr);
+        {
+            // F-011: 记录执行前的旧值（用于撤销）。这部分只读 selected，留在界面线程。
+            auto history = std::make_shared<WorkflowExecHistory>();
+            history->workflowName = s_currentWorkflow.name;
+            history->timestamp = (int64_t)std::time(nullptr);
             for (const auto& [fileId, patch] : pending) {
                 WorkflowExecEntry entry;
                 entry.fileId = fileId;
@@ -1541,31 +1624,72 @@ void RenderWorkflowDialogContent(AppState& state) {
                     }
                 }
                 for (const auto& [col, newVal] : patch.fields) entry.newValues[col] = newVal;
-                history.entries.push_back(std::move(entry));
+                history->entries.push_back(std::move(entry));
             }
 
-            BatchMetadataApplyResult batchRes = state.database.applyMetadataPatchMany(pending);
-            if (state.database.commitTransaction()) {
-                if (batchRes.success > 0) {
-                    state.database.invalidateFacetQueryCache();
-                    // 保存执行历史
-                    s_workflowExecHistory.push_front(std::move(history));
-                    if ((int)s_workflowExecHistory.size() > kMaxWorkflowHistory)
-                        s_workflowExecHistory.pop_back();
-                }
-                s_workflowExecSuccess += batchRes.success;
-                s_workflowExecFail += batchRes.failed;
+            // 工作流的批量写入也在后台会话里跑：外事务整个留在工作线程上，
+            // 部分成功照旧保留，不改变原有语义。
+            auto* appState = &state;
+            const int queued = (int)pending.size();
+            if (appState->StartMetadataBatch(
+                    [appState, items = std::move(pending)]
+                    (AppState::MetadataBatchSink& sink, std::atomic<bool>* cancelFlag) {
+                        BatchMetadataApplyResult res;
+                        res.total = (int)items.size();
+                        if (!appState->database.beginTransaction()) {
+                            res.failed = res.total;
+                            res.errors.push_back("transaction_begin_failed");
+                            return res;
+                        }
+                        res = appState->database.applyMetadataPatchMany(
+                            items,
+                            [&sink](const MetadataPatchProgress& progress) {
+                                sink(progress.done, progress.total, progress.verifying);
+                            },
+                            cancelFlag);
+                        // 取消和提交失败分开：取消是用户主动停的，不能被当成常驻失败行。
+                        if (res.cancelled) {
+                            appState->database.rollbackTransaction();
+                            res.success = 0;
+                            res.failed = 0;
+                            return res;
+                        }
+                        if (!appState->database.commitTransaction()) {
+                            appState->database.rollbackTransaction();
+                            res.success = 0;
+                            res.failed = res.total;
+                            return res;
+                        }
+                        return res;
+                    },
+                    [appState, history](const BatchMetadataApplyResult& res, bool crashed) {
+                        if (crashed || res.cancelled) return;
+                        if (!res.errors.empty() && res.errors.front() == "transaction_begin_failed") {
+                            s_workflowExecFail += res.total;
+                            s_workflowExecMsg = L(Module_TxnBeginFail);
+                            return;
+                        }
+                        if (res.success > 0) {
+                            appState->database.invalidateFacetQueryCache();
+                            s_workflowExecHistory.push_front(*history);
+                            if ((int)s_workflowExecHistory.size() > kMaxWorkflowHistory)
+                                s_workflowExecHistory.pop_back();
+                        }
+                        s_workflowExecSuccess += res.success;
+                        s_workflowExecFail += res.failed;
+                        std::snprintf(s_resultMsgBuf, sizeof(s_resultMsgBuf),
+                                      L(Module_WfExecDoneFmt), s_workflowExecSuccess);
+                        s_workflowExecMsg = s_resultMsgBuf;
+                        if (s_workflowExecFail > 0)
+                            appendMsgFmt(s_workflowExecMsg, LStr::Module_FailSuffixFmt, s_workflowExecFail);
+                        RefreshSearchResults(*appState, false);
+                    })) {
+                // 交给后台后本轮不写消息，结果回来时再填。
             } else {
-                state.database.rollbackTransaction();
-                s_workflowExecFail += (int)pending.size();
-            }
-            std::snprintf(s_resultMsgBuf, sizeof(s_resultMsgBuf), L(Module_WfExecDoneFmt), s_workflowExecSuccess);
-            s_workflowExecMsg = s_resultMsgBuf;
-            if (s_workflowExecFail > 0) {
-                appendMsgFmt(s_workflowExecMsg, LStr::Module_FailSuffixFmt, s_workflowExecFail);
+                s_workflowExecFail += queued;
+                s_workflowExecMsg = L(Task_MetadataBusy);
             }
         }
-        RefreshSearchResults(state, false);
     }
     ImGui::EndDisabled();
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -24,9 +25,97 @@ FROZEN_ZH = {
 
 
 class LocalizationLedgerContractTests(unittest.TestCase):
+    def test_macos_library_setup_and_search_use_asset_terminology(self) -> None:
+        entries = {
+            entry["id"]: entry
+            for entry in json.loads(LEDGER_PATH.read_text(encoding="utf-8"))["entries"]
+        }
+        hint = entries.get("MacStartup_OpenLibraryHint", {})
+        self.assertEqual(hint.get("zh"), "打开现有素材库以搜索素材")
+        self.assertEqual(hint.get("en"), "Open an existing library to search for assets")
+        self.assertEqual(hint.get("ja"), "既存のライブラリを開いて素材を検索")
+        self.assertEqual(entries["Search_Hint"]["zh"], "搜索素材")
+        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        overlay = source.split("auto DrawResultsFeedbackOverlay =", 1)[1].split(
+            "// File table with sortable columns", 1
+        )[0]
+        self.assertRegex(
+            overlay,
+            r"#if defined\(__APPLE__\)\s*if \(!state\.database\.isOpen\(\)\) \{"
+            r"[^{}]+L\(MacStartup_OpenLibraryHint\)",
+        )
+        self.assertIn('DrawSearchField("##SearchBar", L(Search_Hint)', source)
+
+    def test_library_and_thesaurus_labels_keep_their_distinct_meanings(self) -> None:
+        entries = {
+            entry["id"]: entry
+            for entry in json.loads(LEDGER_PATH.read_text(encoding="utf-8"))["entries"]
+        }
+        expected = {
+            "Menu_Database": ("数据库", "Database", "データベース"),
+            "View_Database": ("数据库", "Database", "データベース"),
+            "Menu_RecentDB": ("最近素材库", "Recent Libraries", "最近使用したライブラリ"),
+            "File_OpenDB": ("打开素材库...", "Open Library...", "ライブラリを開く..."),
+            "Main_LoadAssetLibrary": ("载入素材库", "Load library", "ライブラリを読み込む"),
+            "SetUX_LibraryScanning": ("素材库与扫描", "Library & scanning", "ライブラリとスキャン"),
+            "SetUX_SearchThesaurus": ("搜索与同义词库", "Search & thesaurus", "検索と同義語辞書"),
+            "SetUX_EditThesaurus": ("编辑同义词库…", "Edit thesaurus…", "同義語辞書を編集…"),
+        }
+        for key, labels in expected.items():
+            for language, label in zip(("zh", "en", "ja"), labels):
+                with self.subTest(key=key, language=language):
+                    self.assertEqual(entries[key][language], label)
+
+    def test_workflow_nodes_and_help_follow_ui_language(self) -> None:
+        entries = {
+            entry["id"]: entry
+            for entry in json.loads(LEDGER_PATH.read_text(encoding="utf-8"))["entries"]
+        }
+        engine = (ROOT / "src" / "WorkflowEngine.cpp").read_text(encoding="utf-8")
+        module = (ROOT / "src" / "ModuleUI.cpp").read_text(encoding="utf-8")
+        supported_nodes = set(re.findall(
+            r'case WorkflowNodeType::(\w+):\s*return "[^"]+";',
+            engine.split("WorkflowEngine::getNodeTypeName(", 1)[1].split("\n}", 1)[0],
+        ))
+        labels = dict(re.findall(
+            r"case WorkflowNodeType::(\w+):\s*return L\((Wf_Node\w+Name)\);", module
+        ))
+        help_text = dict(re.findall(
+            r"case WorkflowNodeType::(\w+):\s*return L\((Wf_Node\w+Help)\);", module
+        ))
+        self.assertEqual(set(labels), supported_nodes)
+        self.assertEqual(set(help_text), {
+            "SetField", "CopyField", "FindAndReplace", "ChangeCase", "RemoveMultipleSpaces",
+            "TakeFirstWords", "TakeLastWords", "CopyFolderName", "Number", "ProcessIf", "Comment",
+        })
+        for key in [*labels.values(), *help_text.values(), "Wf_NodeUnknownName"]:
+            with self.subTest(key=key):
+                text = entries[key]
+                self.assertTrue(all(text.get(language, "").strip() for language in ("zh", "en", "ja")))
+                self.assertNotEqual(text["en"], text["zh"])
+                self.assertNotEqual(text["en"], text["ja"])
+        self.assertIn("GetWorkflowNodeName(nt)", module)
+        self.assertIn("GetWorkflowNodeName(node.type)", module)
+        self.assertIn("GetWorkflowNodeHelp(nt)", module)
+        self.assertNotIn("getNodeTypeNameZh", module)
+
     def test_ledger_and_generator_exist(self) -> None:
         self.assertTrue(GENERATOR_PATH.is_file(), "tools/generate_localization.py is required")
         self.assertTrue(LEDGER_PATH.is_file(), "locale/harken.ui.strings.json is the only copy ledger")
+
+    def test_transfer_and_export_use_the_same_localized_choices(self) -> None:
+        ledger = json.loads(LEDGER_PATH.read_text(encoding="utf-8"))
+        entries = [entry for entry in ledger["entries"] if entry["id"].startswith("TransferOption_")]
+        self.assertEqual(len(entries), 26)
+        for entry in entries:
+            for language in ("zh", "en", "ja"):
+                with self.subTest(key=entry["id"], language=language):
+                    self.assertTrue(entry[language].strip())
+        for source_name in ("ModuleUI.cpp", "main.cpp"):
+            with self.subTest(source=source_name):
+                source = (ROOT / "src" / source_name).read_text(encoding="utf-8")
+                self.assertEqual(source.count("TransferOptionPreview("), 3)
+                self.assertEqual(source.count("TransferOptionLabel("), 3)
 
     def test_missing_key_fails(self) -> None:
         import generate_localization
@@ -233,6 +322,32 @@ class LocalizationLedgerContractTests(unittest.TestCase):
         generate_localization.validate_ledger(ledger)
         self.assertEqual(ledger["entries"][0]["zh"], "")
         self.assertEqual(ledger["entries"][0]["en"], "")
+
+    def test_personal_export_suffix_option_is_localized(self) -> None:
+        """HARKEN-20261125-EXPORT-SUFFIX-ZH: the personal export suffix option
+        must show Simplified Chinese copy instead of the English label, while
+        the English label and the bound switch stay unchanged."""
+        import generate_localization
+
+        ledger = generate_localization.normalize_ledger(
+            generate_localization.load_ledger(LEDGER_PATH)
+        )
+        entries = {entry["id"]: entry for entry in ledger["entries"]}
+        suffix = entries["Main_ArisOutputSuffixCheck"]
+        self.assertEqual(suffix["zh"], "导出时保留处理后缀")
+        self.assertEqual(suffix["en"], "Harken Search output: keep processing suffixes")
+        catalog = (ROOT / "src" / "SettingsCatalog.h").read_text(encoding="utf-8")
+        self.assertIn(
+            'LStr::Main_ArisOutputSuffixCheck,u8"导出 处理 后缀"',
+            catalog,
+            "the personal settings row must keep pointing at the suffix label",
+        )
+        fields = (ROOT / "src" / "SettingsFields.inl").read_text(encoding="utf-8")
+        self.assertIn(
+            'id=="suffix")ImGui::Checkbox("##value",&draft.keepHarkenSearchOutputProcessingSuffix)',
+            fields,
+            "the suffix row must keep toggling the persisted export suffix setting",
+        )
 
     def test_repo_ledger_matches_generated_tables_and_frozen_labels(self) -> None:
         import generate_localization

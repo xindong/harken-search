@@ -51,12 +51,19 @@ int main() {
     std::printf("\n--- Known fields ---\n");
     {
         const char* expected[] = {
-            "Description", "Category", "SubCategory", "Library",
+            "Description", "Category", "SubCategory", "UserSubCategory", "Library",
             "Designer", "Artist", "Keywords"
         };
         for (auto name : expected) {
             auto* f = MetadataFieldManager::getField(name);
             CHECK(f != nullptr, (std::string("field '") + name + "' exists").c_str());
+        }
+        const auto* userSubCategory = MetadataFieldManager::getField("UserSubCategory");
+        if (userSubCategory) {
+            CHECK(userSubCategory->type == FieldType::String, "UserSubCategory is text");
+            CHECK(userSubCategory->maxLength == 64, "UserSubCategory max length is 64");
+            CHECK(!userSubCategory->indexed, "UserSubCategory is not searchable-indexed");
+            CHECK(!userSubCategory->filterable, "UserSubCategory is not a generic field filter");
         }
     }
 

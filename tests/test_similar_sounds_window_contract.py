@@ -60,7 +60,7 @@ for declaration in (
 assert '#include "SimilarSoundsWindow.h"' in main
 assert '#include "SimilarityQueryService.h"' not in main
 assert main.count("aura::ui::OpenSimilarSoundsWindow(infoState)") == 1
-assert main.count("aura::ui::InvalidateSimilarSoundsWindow(state)") == 1
+assert main.count("aura::ui::InvalidateSimilarSoundsWindow(state)") == 3
 assert main.count("aura::ui::RenderSimilarSoundsWindow(state)") == 1
 
 for forbidden in (
@@ -160,7 +160,11 @@ for required in (
     "L(Similar_PendingCountFmt)",
     "L(Similar_Recheck)",
     "StartBatchFeatureExtraction(state, true)",
-    "state.batchFeatureProgress.load()",
+    "const auto batchProgress = state.batchFeatureResults.Snapshot()",
+    "const int progress = batchProgress.VisibleProgress()",
+    "const int total = std::max(batchProgress.total, 1)",
+    "FormatSimilarityCheckingProgress(batchProgress)",
+    "DrawUnifiedProgressBar(fraction, ImVec2(-1, 18), progressLabel, true)",
     "state.batchFeatureCancelRequested.store(true)",
     "L(Main_IndexAllDone)",
     "state.dbSwitchInProgress",
@@ -196,6 +200,12 @@ assert 'similar.index.cancel' in index_panel
 # represents newly analyzed files. One visible action must validate all
 # source identities even while a permanently failing file is still pending.
 assert index_panel.count('ThemeInspector::RegisterLastItem("similar.index.start")') == 1
+assert "aura::ui::ButtonVariant::PrimarySearch" not in index_panel
+assert "aura::ui::ButtonVariant::Secondary" in index_panel
+idle_index = index_panel[index_panel.index("if (count.CanStart("):]
+pending_label = idle_index.index("L(Similar_PendingCountFmt)")
+recheck_action = idle_index.index("drawIndexStatusAction(L(Similar_Recheck))")
+assert pending_label < recheck_action < idle_index.index("StartBatchFeatureExtraction(state, true)")
 assert 'ThemeInspector::RegisterLastItem("similar.index.recheck")' not in index_panel
 assert "StartBatchFeatureExtraction(state);" not in index_panel
 assert "recheckAll ? HarkenSearch::SimilarityIndexScope::ValidateAll" in main
@@ -213,15 +223,24 @@ progress_copy = next(item for item in ledger["entries"] if item["id"] == "Main_S
 assert progress_copy["zh"].count("%d") == 4
 assert progress_copy["en"].count("%d") == 4
 
-# Closing the standalone window is a result-lifecycle boundary. Minimize keeps
-# the workflow alive, but an explicit close must invalidate rows so reopening
-# the window cannot present the previous search before a new Find action.
-assert "const bool windowWasOpen" in render
-close_branch = render[render.index("if (!aura::ui::BeginStandaloneWindow"):
-                      render.index("DrawSimilarSoundsBody")]
-assert "windowWasOpen && !state.similarSoundsWindow.open" in close_branch
-assert "workflow.Invalidate()" in close_branch
-assert "state.similarSoundsLocalReference.reset()" in close_branch
+# The dock host replaced the standalone title bar. Closing either the floating
+# dock window or the docked leaf still drops the previous search.
+assert "BeginStandaloneWindow" not in render
+assert "DrawStandaloneCaptionStrip" not in main[main.index("##FloatingSimilarSounds"):
+                                                 main.index("##FloatSimilarSoundsMenu")]
+floating_close = main[main.index("if (!similarOpen)"):main.index("if (!similarOpen)") + 500]
+docked_similar = main[main.index('leaf.id == "similar-sounds"'):main.index("##DockedUCSBrowser")]
+assert "InvalidateSimilarSoundsWindow(state)" in floating_close
+assert "InvalidateSimilarSoundsWindow(state)" in docked_similar
+invalidate_body = window[window.index("void InvalidateSimilarSoundsWindow"):
+                             window.index("static void DrawSimilarAnalysisReport")]
+assert "similarSoundsWorkflow->Invalidate()" in invalidate_body
+assert "state.similarSoundsLocalReference.reset()" in window
+
+assert "DrawSimilarSoundsActionRow(state, workflow, snapshot)" in body
+assert "DrawSimilarSoundsBody(state," in window[window.index("void RenderSimilarSoundsContent"):
+                                                 window.index("void RenderSimilarSoundsWindow")]
+assert "StandaloneWindowFooter" not in window
 
 # Repeated Find advances around the original reference. Audition/selection
 # never becomes an implicit new reference; the main-list selection owns it.
@@ -234,6 +253,7 @@ for required in (
     "workflow.RequestSearch(searchOptions, 50)",
 ):
     assert required in action_impl
+assert action_impl.index('aura::ui::Combo("##SimilarPreset"') < action_impl.index("aura::ui::Button(actionLabel, options)")
 for required in (
     "state.similarSoundsLocalReference.reset()",
     "state.similarSoundsLocalReference ?",
@@ -390,12 +410,14 @@ def test_independent_similar_dock_and_float_share_one_content_viewport():
     docked_start = main.index('if (leaf.id == "similar-sounds" && !state.panelSimilarSounds.floating)')
     docked = main[docked_start:main.index("if (!open)", docked_start)]
     assert 'beginDockContentViewport("similar-sounds"' in viewport
-    assert "RenderSimilarSoundsContent(state, true)" in viewport
+    assert "RenderSimilarSoundsContent(state, true" in viewport
     assert "renderIndependentSimilarSounds(" in floating_full
     assert "renderIndependentSimilarSounds(" in docked
     assert "TitleBarRect()" in floating_full
+    assert "StandaloneWindowFooter" not in floating_full
+    assert "useShellFooter" not in viewport
     assert "similarShell.contentMin" in docked and "similarShell.contentMax" in docked
-    assert ' &similarOpen, "similar-sounds", true)' in floating
+    assert '&similarOpen, "similar-sounds")' in floating
     assert "similarContentInset" not in docked
     assert "similarDl->AddRect(" not in docked
     assert main.count("aura::ui::RenderSimilarSoundsContent(state);") == 1

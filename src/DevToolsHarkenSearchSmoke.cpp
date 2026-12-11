@@ -5,6 +5,7 @@
 #ifdef AURA_BUILD_DIAGNOSTICS
 
 #include "HarkenSearchWidgets.h"
+#include "ui/TextInk.h"
 #include "HarkenSearchIcons.h"
 #include "HarkenSearchMetrics.h"
 #include "Theme.h"
@@ -41,18 +42,23 @@ struct GalleryState {
 GalleryState& State() {
     static GalleryState s = [] {
         GalleryState initial;
+#ifdef _WIN32
         char* section = nullptr;
         size_t sectionLen = 0;
         if (_dupenv_s(&section, &sectionLen, "AURO_UI_GALLERY_SECTION") == 0 &&
             section && section[0]) {
+#else
+        const char* section = std::getenv("AURO_UI_GALLERY_SECTION");
+        if (section && section[0]) {
+#endif
             const int parsed = std::atoi(section);
             if (parsed >= 0 && parsed <= 8) {
                 initial.section = parsed;
             }
         }
-        if (section) {
-            std::free(section);
-        }
+#ifdef _WIN32
+        std::free(section);
+#endif
         return initial;
     }();
     return s;
@@ -308,10 +314,7 @@ void DrawSpecButton(const char* label, SpecButtonVariant variant, SpecState stat
             ImVec2(p.x + size.x + 3.0f, p.y + size.y + 3.0f),
             U32(WithAlpha(th.controlAccent, 0.58f)), 3.0f, 0, 2.0f);
     }
-    ImVec2 ts = ImGui::CalcTextSize(label);
-    dl->AddText(
-        ImVec2(p.x + (size.x - ts.x) * 0.5f, p.y + (size.y - ts.y) * 0.5f),
-        U32(fg), label);
+    dl->AddText(aura::ui::TextInk::CenteredLabelPos(p, ImVec2(p.x + size.x, p.y + size.y), label), U32(fg), label);
 }
 
 void DrawButtonMatrix() {

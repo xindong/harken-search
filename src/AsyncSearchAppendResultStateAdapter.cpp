@@ -3,6 +3,7 @@
 #include "AppState.h"
 #include "AsyncWorker.h"
 
+#include <algorithm>
 #include <iterator>
 #include <utility>
 
@@ -32,8 +33,14 @@ void AsyncSearchAppendResultStateAdapter::apply() {
 
 void AsyncSearchAppendResultStateAdapter::appendRows() {
     if (result_.results.empty()) return;
-    state_.searchResults.reserve(
-        state_.searchResults.size() + result_.results.size());
+    // Grow geometrically. Reserving exactly size + page reallocates and moves the
+    // whole loaded set on every page once the list is long (a 200k-row library
+    // spent ~500 ms per page on that alone), which is what made deep scrolling
+    // stutter even when the query itself got fast.
+    const std::size_t needed = state_.searchResults.size() + result_.results.size();
+    if (state_.searchResults.capacity() < needed) {
+        state_.searchResults.reserve((std::max)(needed, state_.searchResults.capacity() * 2));
+    }
     state_.searchResults.insert(
         state_.searchResults.end(),
         std::make_move_iterator(result_.results.begin()),

@@ -1,13 +1,17 @@
 #pragma once
 #include "SimilarityAnalysisStore.h"
 #include <functional>
+#include <optional>
 namespace HarkenSearch {
 enum class SimilarityIndexScope { PendingOnly, ValidateAll };
 inline constexpr int kDefaultSimilarityConcurrency = 4;
 inline constexpr int kMaxSimilarityConcurrency = 16;
 enum class SimilarityIndexFailure { Unreadable, Silent, AudioChanged, ModelFailed, SaveFailed };
 struct SimilarityIndexIssue { SimilarityFile file; SimilarityIndexFailure reason; };
-struct SimilarityIndexProgress { int completed = 0, total = 0, saved = 0, skipped = 0, failed = 0; };
+struct SimilarityIndexProgress {
+    int completed = 0, total = 0, saved = 0, skipped = 0, failed = 0;
+    std::optional<int> checking;
+};
 struct SimilarityIndexResult {
     bool ok = false, cancelled = false;
     SimilarityIndexProgress progress;

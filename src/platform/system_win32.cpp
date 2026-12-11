@@ -1034,7 +1034,7 @@ std::wstring ExpandShortcutEnvironment(const std::wstring& value) {
 
 } // namespace
 
-std::uint32_t RefreshPinnedTaskbarIcons() {
+std::uint32_t RefreshPinnedTaskbarIcons(bool refreshShellIconsAfterUpgrade) {
     const std::wstring exePath = CurrentExecutablePath();
     if (exePath.empty()) return 0;
 
@@ -1087,6 +1087,16 @@ std::uint32_t RefreshPinnedTaskbarIcons() {
     }
     if (executableNotified) {
         SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, exePath.c_str(), nullptr);
+        if (refreshShellIconsAfterUpgrade) {
+            // Measured on Windows 11 (2026-11-30, isolated sandbox, covering
+            // upgrade with a changed EXE icon): the targeted SHCNE_UPDATEITEM
+            // below does not make the taskbar re-read a pinned button, and
+            // neither SHCNE_UPDATEDIR on the pin folder nor SHCNE_UPDATEIMAGE
+            // changes that. Only a full icon/association refresh does. It is
+            // sent only for the upgrade entry, so a covering upgrade costs one
+            // shell icon reload instead of one on every start.
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        }
     }
     if (ownsComInitialization) CoUninitialize();
     return refreshed;
@@ -1343,6 +1353,12 @@ std::string OpenFileDialog(void* ownerWindow, const std::string& title, const st
     ofn.nMaxFile = MAX_PATH;
     std::wstring wTitle = TextEncoding::Utf8ToWide(title);
     ofn.lpstrTitle = wTitle.c_str();
+    std::wstring wFilter = TextEncoding::Utf8ToWide(filter);
+    if (const auto separator = wFilter.find(L'|'); separator != std::wstring::npos) {
+        wFilter[separator] = L'\0';
+        wFilter.append(2, L'\0');
+        ofn.lpstrFilter = wFilter.c_str();
+    }
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
     if (GetOpenFileNameW(&ofn)) {
         return TextEncoding::WideToUtf8(szFile);
@@ -1350,9 +1366,14 @@ std::string OpenFileDialog(void* ownerWindow, const std::string& title, const st
     return "";
 }
 
-std::string SaveFileDialog(void* ownerWindow, const std::string& title, const std::string& filter) {
+std::string SaveFileDialog(void* ownerWindow, const std::string& title, const std::string& filter,
+                           const std::string& initialDirectory, bool confirmOverwrite,
+                           const std::string& initialName) {
     HWND hwnd = static_cast<HWND>(ownerWindow);
     wchar_t szFile[MAX_PATH] = {};
+    const auto name = TextEncoding::Utf8ToWide(initialName);
+    if (name.size() < MAX_PATH)
+        std::copy(name.begin(), name.end(), szFile);
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd;
@@ -1360,7 +1381,24 @@ std::string SaveFileDialog(void* ownerWindow, const std::string& title, const st
     ofn.nMaxFile = MAX_PATH;
     std::wstring wTitle = TextEncoding::Utf8ToWide(title);
     ofn.lpstrTitle = wTitle.c_str();
-    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
+    const auto initial = TextEncoding::Utf8ToWide(initialDirectory);
+    ofn.lpstrInitialDir = initial.empty() ? nullptr : initial.c_str();
+    // A "label|*.ext" filter names the file type and supplies the extension
+    // added to a name typed without one.
+    std::wstring wFilter = TextEncoding::Utf8ToWide(filter);
+    std::wstring wExtension;
+    const size_t separator = wFilter.find(L'|');
+    if (separator != std::wstring::npos) {
+        const size_t dot = wFilter.rfind(L'.');
+        if (dot != std::wstring::npos && dot > separator)
+            wExtension = wFilter.substr(dot + 1);
+        wFilter[separator] = L'\0';
+        wFilter.append(2, L'\0');
+        ofn.lpstrFilter = wFilter.c_str();
+        if (!wExtension.empty())
+            ofn.lpstrDefExt = wExtension.c_str();
+    }
+    ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (confirmOverwrite ? OFN_OVERWRITEPROMPT : 0);
     if (GetSaveFileNameW(&ofn)) {
         return TextEncoding::WideToUtf8(szFile);
     }

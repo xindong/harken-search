@@ -6,6 +6,12 @@
 #include <iterator>
 #include <limits>
 
+#ifdef __APPLE__
+#include <cstdlib>
+#include <string_view>
+#include <sys/mount.h>
+#endif
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -41,6 +47,16 @@ void fillDirectoryEntry(const std::filesystem::directory_entry& native,
     outEntry.pathUtf8 = native.path().u8string();
 #endif
     outEntry.isDirectory = native.is_directory(ec);
+#ifdef __APPLE__
+    // A dangling link (such as /.VolumeIcon.icns) is an entry with no target type.
+    if (ec == std::errc::no_such_file_or_directory) {
+        std::error_code linkError;
+        if (native.is_symlink(linkError)) {
+            ec.clear();
+            return;
+        }
+    }
+#endif
     if (ec) return;
     outEntry.isRegularFile = native.is_regular_file(ec);
     if (ec || !outEntry.isRegularFile) return;
@@ -285,15 +301,57 @@ bool IsNetworkPath(const std::string& pathUtf8) {
     return false;
 }
 
+#ifdef __APPLE__
+bool IsNetworkScanPath(const std::string& pathUtf8) {
+    if (IsNetworkPath(pathUtf8)) return true;
+    if (pathUtf8.empty() || pathUtf8.front() != '/') return false;
+
+    const auto path = std::filesystem::u8path(pathUtf8).lexically_normal().u8string();
+    struct statfs* mountData = nullptr;
+    const int count = getmntinfo_r_np(&mountData, MNT_NOWAIT);
+    const std::unique_ptr<struct statfs, decltype(&std::free)> mounts(mountData, &std::free);
+    size_t longestMatch = 0;
+    bool isNetwork = false;
+    for (int index = 0; index < count; ++index) {
+        const auto& mount = mounts.get()[index];
+        const std::string_view point(mount.f_mntonname);
+        if (point.size() <= longestMatch || path.compare(0, point.size(), point) != 0 ||
+            (point != "/" && path.size() > point.size() && path[point.size()] != '/')) {
+            continue;
+        }
+
+        longestMatch = point.size();
+        const std::string_view type(mount.f_fstypename);
+        isNetwork = type == "smbfs" || type == "nfs";
+    }
+    return isNetwork;
+}
+#endif
+
 PathStatus ProbePath(const std::string& pathUtf8, std::string* errorMessage) {
     if (errorMessage) errorMessage->clear();
     try {
+        const auto path = std::filesystem::u8path(pathUtf8);
         std::error_code ec;
-        const bool exists = std::filesystem::exists(std::filesystem::u8path(pathUtf8), ec);
+        const bool exists = std::filesystem::exists(path, ec);
         if (ec) {
             if (errorMessage) *errorMessage = ec.message();
             return PathStatus::Error;
         }
+#ifdef __APPLE__
+        if (!exists && path.is_absolute()) {
+            auto component = path.begin();
+            if (++component != path.end() && *component == "Volumes" &&
+                ++component != path.end() && !component->empty() &&
+                *component != "." && *component != "..") {
+                const auto volume = std::filesystem::path("/Volumes") / *component;
+                if (!std::filesystem::is_directory(volume, ec)) {
+                    if (errorMessage && ec) *errorMessage = ec.message();
+                    return PathStatus::Unreachable;
+                }
+            }
+        }
+#endif
         return exists ? PathStatus::Present : PathStatus::Missing;
     } catch (const std::exception& error) {
         if (errorMessage) *errorMessage = error.what();
@@ -507,10 +565,36 @@ int64_t LastWriteTimeUnixSeconds(const std::string& pathUtf8) {
     return sctp.time_since_epoch().count();
 }
 
+FilePathKind QueryFilePathKind(const std::string& pathUtf8, PathLinkMode linkMode) {
+    namespace fs = std::filesystem;
+    const auto path = fs::u8path(pathUtf8);
+    std::error_code error;
+    const auto status = linkMode == PathLinkMode::Follow ? fs::status(path, error) : fs::symlink_status(path, error);
+    if (status.type() == fs::file_type::not_found &&
+        (!error || error == std::errc::no_such_file_or_directory)) return FilePathKind::Missing;
+    if (error || !fs::status_known(status)) return FilePathKind::Error;
+    if (fs::is_regular_file(status)) return FilePathKind::RegularFile;
+    if (fs::is_symlink(status)) return FilePathKind::Symlink;
+    return FilePathKind::Other;
+}
+
 bool ReadFileText(const std::string& pathUtf8, std::string& outText) {
     std::ifstream input(std::filesystem::u8path(pathUtf8));
     if (!input.is_open()) return false;
     outText.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    return true;
+}
+
+bool ReadFileBinaryText(const std::string& pathUtf8, std::string& outText) {
+    std::ifstream input(std::filesystem::u8path(pathUtf8), std::ios::binary);
+    std::string text;
+    char buffer[4096];
+    while (input) {
+        input.read(buffer, sizeof(buffer));
+        text.append(buffer, static_cast<std::size_t>(input.gcount()));
+    }
+    if (input.bad() || !input.eof()) return false;
+    outText.swap(text);
     return true;
 }
 

@@ -129,8 +129,10 @@ std::vector<uint8_t> AcousticAnalysis::Serialize(bool includeFrames) const {
     if (!IsValid()) return {};
     std::vector<uint8_t> data;
     auto put = [&](const auto& value) {
-        const auto* bytes = reinterpret_cast<const uint8_t*>(&value);
-        data.insert(data.end(), bytes, bytes + sizeof(value));
+        const std::size_t width = sizeof(value);
+        const std::size_t offset = data.size();
+        data.resize(offset + width);
+        std::memcpy(data.data() + offset, &value, width);
     };
     put(kMagic); const uint32_t version = VERSION; put(version);
     put(sourceSeconds); put(activeStart); put(activeSeconds);
@@ -142,6 +144,10 @@ std::vector<uint8_t> AcousticAnalysis::Serialize(bool includeFrames) const {
     if (includeFrames) for (const auto& frame : frames) { put(frame.mfcc); put(frame.spectral); put(frame.energy); put(frame.pitch); put(frame.voiced); }
     return data;
 }
+size_t AcousticAnalysis::SerializedSizeLimit() {
+    return 4 * sizeof(uint32_t) + (3 + 13 * 3 + 5 + 32 + 5 + kMaxFrames * (1 + 21)) * sizeof(float);
+}
+
 bool AcousticAnalysis::Deserialize(const void* raw, size_t size, AcousticAnalysis& out, bool requireFrames) {
     if (!raw || size < 8) return false;
     const auto* data = static_cast<const uint8_t*>(raw); size_t at = 0;

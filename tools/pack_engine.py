@@ -58,10 +58,14 @@ ALWAYS_INCLUDE = [
     "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll", "vccorlib140.dll",
     "vcomp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcruntime140_threads.dll",
 ]
-RUNTIME_INCLUDE = ["lucide.ttf", "splash_beta.png", "harken_thesaurus.json"]
+RUNTIME_INCLUDE = [
+    "lucide.ttf", "splash_beta.png", "harken_thesaurus.json",
+    "LICENSES/SourceHanSans-OFL-1.1.txt", "LICENSES/Inter-OFL-1.1.txt",
+    "LICENSES/JetBrainsMono-OFL-1.1.txt",
+]
 # Select the current runtime trees explicitly. An incremental build may still
 # contain obsolete contributors/community copies beside these destinations.
-RUNTIME_DIRS = ["assets/icons/brand", "assets/logos/brand", "assets/avatars"]
+RUNTIME_DIRS = ["assets/icons/brand", "assets/logos/brand", "assets/avatars", "assets/fonts"]
 
 # Optional directories bundled when AI features are enabled
 AI_FEATURE_IDS = {"ai_engine", "ai_tags"}
@@ -360,12 +364,54 @@ def _has_release_detail(record: dict) -> bool:
     return False
 
 
+def _require_english_translation(value: object, version: str, field: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"release {version} is missing {field}")
+
+
+def _validate_release_english(record: dict, version: str) -> None:
+    _require_english_translation(record.get("headline_en"), version, "headline_en")
+
+    items = record.get("items")
+    if isinstance(items, list):
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            for field in ("title_en", "text_en"):
+                _require_english_translation(item.get(field), version, f"items[{index}].{field}")
+
+    sections = record.get("sections")
+    if not isinstance(sections, list):
+        return
+    for section_index, section in enumerate(sections):
+        if not isinstance(section, dict) or not isinstance(section.get("items"), list):
+            continue
+        section_path = f"sections[{section_index}]"
+        _require_english_translation(section.get("title_en"), version, f"{section_path}.title_en")
+        for group_index, group in enumerate(section["items"]):
+            if not isinstance(group, dict) or not isinstance(group.get("list"), list):
+                continue
+            group_path = f"{section_path}.items[{group_index}]"
+            translations = group.get("list_en")
+            for entry_index, entry in enumerate(group["list"]):
+                entry_path = f"{group_path}.list[{entry_index}]"
+                if isinstance(entry, str):
+                    translation = translations.get(entry) if isinstance(translations, dict) else None
+                    _require_english_translation(translation, version, f"{group_path}.list_en for {entry_path}")
+                elif isinstance(entry, dict):
+                    if entry.get("title"):
+                        _require_english_translation(entry.get("title_en"), version, f"{entry_path}.title_en")
+                    _require_english_translation(
+                        entry.get("description_en"), version, f"{entry_path}.description_en"
+                    )
+
+
 def prepare_release_notes(
     version: str,
     release_dir: str | Path,
     history_path: str | Path = RELEASE_HISTORY_JSON_PATH,
 ) -> Path:
-    """Fail closed unless this version has publishable notes and contributors."""
+    """Require publishable notes, contributors and complete English for this version."""
     history_path = Path(history_path)
     if not history_path.is_file():
         raise ValueError(f"release history is missing: {history_path}")
@@ -400,6 +446,7 @@ def prepare_release_notes(
         raise ValueError(f"release {version} is missing contributors")
     if not _has_release_detail(record):
         raise ValueError(f"release {version} is missing detailed update notes")
+    _validate_release_english(record, version)
     return write_release_notes_file(release_dir, history)
 
 

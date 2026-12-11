@@ -2,6 +2,7 @@
 // 数据库拆分和路径索引功能测试程序
 
 #include "Database.h"
+#include "HarkenMeta.h"
 #include "MetadataReader.h"
 #include "AsyncWorker.h"
 #include "AudioEngine.h"
@@ -15,6 +16,7 @@
 #include <filesystem>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <fstream>
 #include <sstream>
 #include <chrono>
@@ -24,8 +26,23 @@
 #include <cstdlib>
 #include <cmath>
 #include <algorithm>
+#include <memory>
+#include <optional>
 
 namespace fs = std::filesystem;
+
+static std::optional<std::string> readTestEnvironment(const char* name) {
+#ifdef _WIN32
+    char* raw = nullptr;
+    size_t length = 0;
+    const int result = _dupenv_s(&raw, &length, name);
+    const std::unique_ptr<char, decltype(&std::free)> value(raw, &std::free);
+    if (result == 0 && value) return std::string(value.get());
+#else
+    if (const char* value = std::getenv(name)) return std::string(value);
+#endif
+    return std::nullopt;
+}
 
 void printSeparator(const std::string& title) {
     std::cout << "\n" << std::string(60, '=') << "\n";
@@ -1903,9 +1920,7 @@ int testCoverThumbMaintenanceSkipsTerminalFailuresAndInvalidKeys() {
     const AudioRecord seeded = db.getFileByPath(audioPath.u8string());
     const std::string activeCoverKey = seeded.folderCoverKey;
     const std::string escapedActiveCoverKey = escapeSqlLiteral(activeCoverKey);
-    const std::string escapedBlobsPath = escapeSqlLiteral(db.getBlobsDbPathPublic(dbPath));
     std::vector<std::string> fixtureSql = {
-        "ATTACH DATABASE '" + escapedBlobsPath + "' AS blobs_db;",
         "DELETE FROM blobs_db.cover_thumbs;",
         "UPDATE cover_cache_registry SET cover_phash = 0, cover_phash_version = 0;",
     };
@@ -1926,8 +1941,14 @@ int testCoverThumbMaintenanceSkipsTerminalFailuresAndInvalidKeys() {
         "WHERE cover_key = '" + escapedActiveCoverKey + "';");
     fixtureSql.push_back(
         "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('cover_registry_needs_maintenance', '1');");
-    fixtureSql.push_back("DETACH DATABASE blobs_db;");
-    const bool fixturePrimed = execSqlOnDbPath(dbPath, fixtureSql);
+    const bool fixturePrimed = std::all_of(fixtureSql.begin(), fixtureSql.end(),
+        [&](const std::string& sql) {
+            if (sqlite3_exec(db.db(), sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK) {
+                return true;
+            }
+            std::cerr << "Fixture SQL failed: " << sqlite3_errmsg(db.db()) << '\n';
+            return false;
+        });
     std::cout << (fixturePrimed ? "PASS" : "FAIL")
               << ": primed fixture with >200 dead rows, one empty key row, and one valid row\n";
     if (!fixturePrimed) ++failures;
@@ -2218,6 +2239,141 @@ int testPureFolderSearchFastPathRespectsFolderBoundary() {
         std::cout << "  actual rows=" << rows.size() << " count=" << count << "\n";
         for (const auto& row : rows) {
             std::cout << "  row: " << row.fileName << " folder=" << row.folderPath << "\n";
+        }
+        ++failures;
+    }
+
+    db.close();
+    removeDbFamily(dbPath);
+    return failures;
+}
+
+int testFolderPlainKeywordUsesFolderIndex() {
+    int failures = 0;
+    const std::string dbPath = "test_folder_plain_keyword_index.db";
+    removeDbFamily(dbPath);
+
+    Database db;
+    if (!db.open(dbPath)) {
+        std::cout << "FAIL: folder plain keyword setup opened temp database\n";
+        return failures + 1;
+    }
+
+    int64_t nextSize = 1000;
+    auto addFile = [&](const std::string& folder, const std::string& name, const std::string& description) {
+        AudioRecord r;
+        r.fileName = name;
+        r.filePath = folder + "/" + name;
+        r.folderPath = folder;
+        r.description = description;
+        r.extension = ".wav";
+        r.format = "wav";
+        r.sampleRate = 48000;
+        r.channels = 2;
+        r.bitDepth = 24;
+        r.durationSeconds = 1.0f;
+        r.fileSize = nextSize;
+        r.totalFrames = 48000 + nextSize;
+        ++nextSize;
+        return db.addFile(r);
+    };
+
+    const std::string root = HarkenSearch::CanonicalFolderPath("C:/lib/Witchcraft");
+    const std::string outside = HarkenSearch::CanonicalFolderPath("C:/lib/OtherLibrary");
+    if (!addFile(root, "noisezzwave.wav", "")) ++failures;
+    if (!addFile(root, "plain.wav", "tail conjure")) ++failures;
+    if (!addFile(root, "other.wav", "")) ++failures;
+    if (!addFile(outside, "noisezzextra.wav", "tail conjure")) ++failures;
+    if (!addFile(root, "hit only.wav", "")) ++failures;
+    if (!addFile(root, "hit speech.wav", "speech")) ++failures;
+    if (!addFile(root, "hit,NOT,speech.wav", "")) ++failures;
+
+    SearchFilter filter;
+    filter.folderPath = root;
+    filter.keyword = "zz";
+    auto rows = db.searchFiles(filter, 20, 0);
+    const int64_t count = db.searchFilesCount(filter);
+    const bool substringInsideOnly =
+        rows.size() == 1 &&
+        count == 1 &&
+        rows[0].fileName == "noisezzwave.wav" &&
+        HarkenSearch::CanonicalFolderPath(rows[0].folderPath) == root;
+    std::cout << (substringInsideOnly ? "PASS" : "FAIL")
+              << ": folder keyword matches a short substring inside the folder only\n";
+    if (!substringInsideOnly) {
+        std::cout << "  actual rows=" << rows.size() << " count=" << count
+                  << " err=" << db.getLastError() << "\n";
+        for (const auto& row : rows) {
+            std::cout << "  row " << row.fileName << " folder=" << row.folderPath << "\n";
+        }
+        ++failures;
+    }
+
+    filter.keyword = "conjure";
+    rows = db.searchFiles(filter, 20, 0);
+    const int64_t descriptionCount = db.searchFilesCount(filter);
+    const bool descriptionInsideOnly =
+        rows.size() == 1 &&
+        descriptionCount == 1 &&
+        rows[0].fileName == "plain.wav";
+    std::cout << (descriptionInsideOnly ? "PASS" : "FAIL")
+              << ": folder keyword still matches a visible description inside the folder\n";
+    if (!descriptionInsideOnly) ++failures;
+
+    filter.exactMode = true;
+    filter.keyword = "zz";
+    rows = db.searchFiles(filter, 20, 0);
+    const bool exactStaysToken =
+        rows.empty() && db.searchFilesCount(filter) == 0;
+    std::cout << (exactStaysToken ? "PASS" : "FAIL")
+              << ": exact folder keyword does not widen into a substring scan\n";
+    if (!exactStaysToken) ++failures;
+
+    filter.exactMode = false;
+    filter.keyword = "hit,NOT,speech";
+    rows = db.searchFiles(filter, 20, 0);
+    const bool commaDoesNotLiteralMatch =
+        std::none_of(rows.begin(), rows.end(), [](const AudioRecord& row) {
+            return row.fileName == "hit,NOT,speech.wav" || row.fileName == "hit speech.wav";
+        });
+    std::cout << (commaDoesNotLiteralMatch ? "PASS" : "FAIL")
+              << ": comma-separated NOT does not become a literal folder match\n";
+    if (!commaDoesNotLiteralMatch) ++failures;
+
+    filter.keyword = "hit NOT speech";
+    rows = db.searchFiles(filter, 20, 0);
+    const bool exclusionKept =
+        rows.size() == 1 &&
+        rows[0].fileName == "hit only.wav" &&
+        db.searchFilesCount(filter) == 1;
+    std::cout << (exclusionKept ? "PASS" : "FAIL")
+              << ": folder keyword with NOT keeps the excluded term off the folder index\n";
+    if (!exclusionKept) {
+        std::cout << "  exclusion rows=" << rows.size() << " count=" << db.searchFilesCount(filter) << "\n";
+        for (const auto& row : rows) std::cout << "  row " << row.fileName << "\n";
+        ++failures;
+    }
+
+    SearchFilter global;
+    global.keyword = "conjure";
+    const auto globalRows = db.searchFiles(global, 20, 0);
+    const bool globalKeepsBothFolders =
+        globalRows.size() == 2 &&
+        std::any_of(globalRows.begin(), globalRows.end(), [&](const AudioRecord& row) {
+            return row.fileName == "noisezzextra.wav" &&
+                   HarkenSearch::CanonicalFolderPath(row.folderPath) == outside;
+        }) &&
+        std::any_of(globalRows.begin(), globalRows.end(), [&](const AudioRecord& row) {
+            return row.fileName == "plain.wav" &&
+                   HarkenSearch::CanonicalFolderPath(row.folderPath) == root;
+        });
+    std::cout << (globalKeepsBothFolders ? "PASS" : "FAIL")
+              << ": keyword without a folder still searches the whole library\n";
+    if (!globalKeepsBothFolders) {
+        std::cout << "  global rows=" << globalRows.size() << "\n";
+        for (const auto& row : globalRows) {
+            std::cout << "  row " << row.fileName << " folder=" << row.folderPath
+                      << " desc=" << row.description << "\n";
         }
         ++failures;
     }
@@ -2750,9 +2906,11 @@ int testTemporaryCoverIdentityReverseLookupMatchesCoverFilter() {
     coverFilter.specificCoverKey = "?|" + folderA;
     auto filtered = db.searchFiles(coverFilter, 20, 0);
     const bool coverFilterMatchesTileMembership =
-        filtered.size() == membershipIds.size() &&
+        filtered.size() == 2 && filtered.size() == membershipIds.size() &&
         std::all_of(filtered.begin(), filtered.end(), [&](const AudioRecord& record) {
-            return HarkenSearch::CanonicalFolderPath(record.folderPath) == folderA &&
+            return std::find(membershipIds.begin(), membershipIds.end(), record.id) !=
+                       membershipIds.end() &&
+                   HarkenSearch::CanonicalFolderPath(record.folderPath) == folderA &&
                    record.embeddedCoverKey.empty() &&
                    record.folderCoverKey.empty();
         });
@@ -3080,6 +3238,10 @@ int testCoverWallAggregationPrewarmsTileMembershipForVisibleEntries() {
         std::cerr << "FAIL: open db: " << db.getLastError() << "\n";
         return 1;
     }
+
+    // The fixture uses synthetic hashes and paths without audio files. The startup
+    // thumbnail repair worker can clear those hashes before the wall reads them.
+    db.stopCoverPhashBackfillWorker();
 
     int failures = 0;
     auto addEmbeddedFile = [&](const std::string& filePath, const std::string& key) {
@@ -5063,18 +5225,24 @@ static int testRelinkSearchReportsStatusReasonAndProgress() {
         &insert,
         nullptr) == SQLITE_OK;
     if (inserted) {
-        const std::string missingPathUtf8 = missingPath.string();
-        sqlite3_bind_text(insert, 1, missingPathUtf8.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(insert, 2, "forest.wav", -1, SQLITE_STATIC);
-        sqlite3_bind_int64(insert, 3, 64);
-        inserted = sqlite3_step(insert) == SQLITE_DONE;
+        const auto insertSource = [&](const std::string& path) {
+            sqlite3_reset(insert);
+            sqlite3_bind_text(insert, 1, path.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(insert, 2, "forest.wav", -1, SQLITE_STATIC);
+            sqlite3_bind_int64(insert, 3, 64);
+            return sqlite3_step(insert) == SQLITE_DONE;
+        };
+        inserted = insertSource(missingPath.string()) &&
+                   insertSource(candidatePath.string()) &&
+                   insertSource("");
     }
     if (insert) sqlite3_finalize(insert);
 
     std::atomic<bool> cancel{false};
     std::atomic<uint64_t> scannedEntries{0};
+    Database::RelinkSearchProgress progress;
     const auto matched = db.findRelinkCandidatesDetailed(
-        {searchRoot.string()}, &cancel, &scannedEntries);
+        {searchRoot.string()}, &cancel, &scannedEntries, &progress);
     const bool exactMatch = inserted &&
         matched.status == Database::RelinkSearchStatus::Completed &&
         matched.candidates.size() == 1 &&
@@ -5084,6 +5252,17 @@ static int testRelinkSearchReportsStatusReasonAndProgress() {
             Database::RelinkMatchReason::ExactFileNameAndSize &&
         matched.scannedEntries > 0 &&
         scannedEntries.load(std::memory_order_acquire) == matched.scannedEntries;
+    // Progress must describe what the search actually did, not an estimate:
+    // one missing record, one searched folder, one live counter, one match.
+    const bool progressIsLive =
+        progress.Stage() == Database::RelinkSearchStage::ScanningRoots &&
+        progress.missingRecords.load(std::memory_order_acquire) == 1 &&
+        progress.rootTotal.load(std::memory_order_acquire) == 1 &&
+        progress.rootIndex.load(std::memory_order_acquire) == 1 &&
+        progress.scannedEntries.load(std::memory_order_acquire) ==
+            matched.scannedEntries &&
+        progress.matchedCandidates.load(std::memory_order_acquire) == 1 &&
+        progress.CurrentRoot() == searchRoot.string();
 
     const auto noRoots = db.findRelinkCandidatesDetailed({}, &cancel);
     const bool emptySearchIsComplete =
@@ -5096,20 +5275,436 @@ static int testRelinkSearchReportsStatusReasonAndProgress() {
         missingRoot.status == Database::RelinkSearchStatus::Failed &&
         missingRoot.failedRoots.size() == 1;
 
+    const auto changesBeforeInspection = sqlite3_total_changes(db.db());
+    const auto inventory = db.inspectMissingRelinkSources(&cancel, &scannedEntries, &progress);
+    const bool inspectionIsReadOnly =
+        inserted && inventory.status == Database::RelinkSearchStatus::Completed &&
+        inventory.candidates.size() == 1 &&
+        inventory.candidates.front().first.dbPath == missingPath.string() &&
+        inventory.candidates.front().second.empty() &&
+        inventory.unverifiedSources == 1 && inventory.scannedEntries == 3 &&
+        scannedEntries.load(std::memory_order_acquire) == 3 &&
+        progress.Stage() == Database::RelinkSearchStage::CollectingMissing &&
+        progress.scannedEntries.load(std::memory_order_acquire) == 3 &&
+        progress.missingRecords.load(std::memory_order_acquire) == 1 &&
+        progress.rootTotal.load(std::memory_order_acquire) == 0 &&
+        sqlite3_total_changes(db.db()) == changesBeforeInspection;
+
     cancel.store(true, std::memory_order_release);
     const auto cancelled = db.findRelinkCandidatesDetailed(
         {searchRoot.string()}, &cancel);
     const bool cancellationIsDistinct =
         cancelled.status == Database::RelinkSearchStatus::Cancelled;
+    const auto stoppedInventory = db.inspectMissingRelinkSources(&cancel, &scannedEntries);
+    const bool inspectionCanStop =
+        stoppedInventory.status == Database::RelinkSearchStatus::Cancelled &&
+        stoppedInventory.candidates.empty() &&
+        scannedEntries.load(std::memory_order_acquire) == 0;
 
-    const bool passed = exactMatch && emptySearchIsComplete &&
-                        unreadableRootIsFailure && cancellationIsDistinct;
+    const bool searchPassed = exactMatch && progressIsLive && emptySearchIsComplete &&
+                              unreadableRootIsFailure && cancellationIsDistinct;
+    const bool inventoryPassed = inspectionIsReadOnly && inspectionCanStop;
+    const bool passed = searchPassed && inventoryPassed;
+    std::cout << (inventoryPassed ? "PASS" : "FAIL")
+              << ": relink inventory counts checked and unverified sources without matching or writing and supports cancellation\n";
     std::cout << (passed ? "PASS" : "FAIL")
-              << ": relink search reports exact matches, progress, empty, failed, and cancelled outcomes\n";
+              << ": relink search reports exact matches, live progress, empty, failed, and cancelled outcomes\n";
     db.close();
     fs::remove_all(root);
     return passed ? 0 : 1;
 }
+
+static int testRelinkReplacementRootKeepsUncertainMatchesManual() {
+    const fs::path root = fs::temp_directory_path() /
+        ("harken-relink-replacement-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto oldRoot = root / "old";
+    const auto otherRoot = root / "retired";
+    const auto watchedRoot = oldRoot / "watched";
+    const auto replacementRoot = root / "replacement";
+    const auto writeClip = [](const fs::path& path, size_t size = 64) {
+        fs::create_directories(path.parent_path());
+        std::ofstream stream(path, std::ios::binary);
+        stream << std::string(size, 'R');
+        stream.close();
+        return !stream.fail();
+    };
+    Database db;
+    if (!writeClip(replacementRoot / "fx" / "exact.wav") ||
+        !writeClip(replacementRoot / "wrapped" / "fx" / "suffix.wav") ||
+        !writeClip(replacementRoot / "elsewhere" / "changed.wav") ||
+        !writeClip(replacementRoot / "wrong-size" / "changed.wav", 32) ||
+        !writeClip(replacementRoot / "fx" / "duplicate.wav") ||
+        !writeClip(replacementRoot / "elsewhere" / "duplicate.wav") ||
+        !writeClip(replacementRoot / "fx" / "shared.wav") ||
+        !writeClip(replacementRoot / "fx" / "wrong-size-only.wav", 32) ||
+        !writeClip(root / "outside" / "fx" / "outside.wav") ||
+        !db.open(PathToUtf8(root / "library.db"), true)) {
+        fs::remove_all(root);
+        return 1;
+    }
+    db.mergeLibraryRoots({PathToUtf8(oldRoot), PathToUtf8(otherRoot)});
+    sqlite3_stmt* insertRoot = nullptr;
+    bool seeded = sqlite3_exec(db.db(),
+        "CREATE TABLE IF NOT EXISTS directories(folder_path TEXT, parent_id INTEGER)",
+        nullptr, nullptr, nullptr) == SQLITE_OK &&
+        sqlite3_prepare_v2(db.db(),
+            "INSERT INTO directories(folder_path, parent_id) VALUES(?1, NULL)",
+            -1, &insertRoot, nullptr) == SQLITE_OK;
+    const auto watchedRootUtf8 = PathToUtf8(watchedRoot);
+    if (seeded) {
+        sqlite3_bind_text(insertRoot, 1, watchedRootUtf8.c_str(), -1, SQLITE_TRANSIENT);
+        seeded = sqlite3_step(insertRoot) == SQLITE_DONE;
+    }
+    sqlite3_finalize(insertRoot);
+    sqlite3_stmt* insert = nullptr;
+    seeded = seeded && sqlite3_prepare_v2(db.db(),
+        "INSERT INTO audio_files(file_path,file_name,file_size) VALUES(?1,?2,64)",
+        -1, &insert, nullptr) == SQLITE_OK;
+    const auto addSource = [&](const fs::path& path) {
+        const auto storedPath = PathToUtf8(path);
+        const auto name = PathToUtf8(path.filename());
+        sqlite3_reset(insert);
+        sqlite3_bind_text(insert, 1, storedPath.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(insert, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+        return sqlite3_step(insert) == SQLITE_DONE;
+    };
+    const auto exact = watchedRoot / "fx" / "exact.wav";
+    const auto suffix = watchedRoot / "fx" / "suffix.wav";
+    const auto changed = oldRoot / "fx" / "changed.wav";
+    const auto duplicate = oldRoot / "fx" / "duplicate.wav";
+    const auto sharedFirst = oldRoot / "fx" / "shared.wav";
+    const auto sharedSecond = otherRoot / "fx" / "shared.wav";
+    const auto outside = oldRoot / "fx" / "outside.wav";
+    const auto wrongSizeOnly = oldRoot / "fx" / "wrong-size-only.wav";
+    seeded = seeded && addSource(exact) && addSource(suffix) && addSource(changed) &&
+        addSource(duplicate) && addSource(sharedFirst) && addSource(sharedSecond) &&
+        addSource(outside) && addSource(wrongSizeOnly);
+    sqlite3_finalize(insert);
+
+    Database::RelinkSearchProgress progress;
+    const auto report = db.findBatchRelinkCandidates(
+        PathToUtf8(replacementRoot / "."), nullptr, nullptr, &progress);
+    const auto rowMatches = [&](const fs::path& path, const fs::path& originalRoot,
+                                size_t matchCount, bool automatic) {
+        const auto storedPath = PathToUtf8(path);
+        const auto row = std::find_if(report.candidates.begin(), report.candidates.end(),
+            [&](const auto& entry) { return entry.first.dbPath == storedPath; });
+        return row != report.candidates.end() &&
+            Utf8ToPath(row->first.oldRoot) == originalRoot &&
+            row->second.size() == matchCount &&
+            std::all_of(row->second.begin(), row->second.end(), [automatic](const auto& match) {
+                return match.matchesRelativePath == automatic;
+            });
+    };
+    std::atomic<bool> cancel{true};
+    const auto stopped = db.findBatchRelinkCandidates(PathToUtf8(replacementRoot), &cancel);
+    const bool passed = seeded && report.status == Database::RelinkSearchStatus::Completed &&
+        report.candidates.size() == 8 &&
+        progress.rootTotal.load(std::memory_order_acquire) == 1 &&
+        rowMatches(exact, watchedRoot, 1, true) &&
+        rowMatches(suffix, watchedRoot, 1, true) &&
+        rowMatches(changed, oldRoot, 1, true) &&
+        rowMatches(duplicate, oldRoot, 2, false) &&
+        rowMatches(sharedFirst, oldRoot, 1, false) &&
+        rowMatches(sharedSecond, otherRoot, 1, false) &&
+        rowMatches(outside, oldRoot, 0, false) &&
+        rowMatches(wrongSizeOnly, oldRoot, 0, false) &&
+        stopped.status == Database::RelinkSearchStatus::Cancelled && stopped.candidates.empty();
+    std::cout << (passed ? "PASS" : "FAIL")
+              << ": relink auto-links a uniquely renamed folder and keeps duplicate and shared matches manual\n";
+    db.close();
+    fs::remove_all(root);
+    return passed ? 0 : 1;
+}
+
+struct RelinkWriteFixture {
+    const fs::path root = fs::temp_directory_path() /
+        ("harken-relink-write-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Database db;
+
+    ~RelinkWriteFixture() {
+        db.close();
+        std::error_code error;
+        fs::remove_all(root, error);
+    }
+
+    bool open(const char* name = "library.db") {
+        return db.open(PathToUtf8(root / name), false);
+    }
+
+    int add(const fs::path& path) {
+        const auto storedPath = PathToUtf8(path);
+        const auto name = PathToUtf8(path.filename());
+        sqlite3_stmt* stmt = nullptr;
+        int id = 0;
+        if (sqlite3_prepare_v2(db.db(),
+                "INSERT INTO audio_files(file_path,file_name,file_size,rating,title) "
+                "VALUES(?1,?2,42,4,'Preserved title')", -1, &stmt, nullptr) == SQLITE_OK) {
+            sqlite3_bind_text(stmt, 1, storedPath.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(stmt) == SQLITE_DONE) {
+                id = static_cast<int>(sqlite3_last_insert_rowid(db.db()));
+            }
+        }
+        sqlite3_finalize(stmt);
+        return id;
+    }
+
+    bool write(const fs::path& path, size_t bytes = 42) const {
+        fs::create_directories(path.parent_path());
+        std::ofstream output(path, std::ios::binary);
+        output << std::string(bytes, 'R');
+        output.close();
+        return !output.fail();
+    }
+};
+
+static int testBatchRelinkWritesOnlySelectedAndUndoesCommittedRows() {
+    using Status = Database::RelinkPathUpdateStatus;
+    RelinkWriteFixture fixture;
+    auto& db = fixture.db;
+    if (!fixture.open()) return 1;
+    const auto firstPath = fixture.root / "old" / "first.wav";
+    const auto unselectedPath = fixture.root / "old" / "unselected.wav";
+    const auto restoredPath = fixture.root / "old" / "restored.wav";
+    const auto collisionPath = fixture.root / "old" / "collision.wav";
+    const auto firstTarget = PathToUtf8(fixture.root / "new" / "renamed.wav");
+    const auto wrongTarget = PathToUtf8(fixture.root / "new" / "wrong-size.wav");
+    const auto occupiedPath = fixture.root / "new" / "occupied.wav";
+    const int firstId = fixture.add(firstPath);
+    const int unselectedId = fixture.add(unselectedPath);
+    const int restoredId = fixture.add(restoredPath);
+    const int collisionId = fixture.add(collisionPath);
+    const int occupiedId = fixture.add(occupiedPath);
+    if (firstId <= 0 || unselectedId <= 0 || restoredId <= 0 || collisionId <= 0 || occupiedId <= 0 ||
+        !fixture.write(Utf8ToPath(firstTarget)) || !fixture.write(Utf8ToPath(wrongTarget), 41) ||
+        !fixture.write(occupiedPath)) {
+        return 1;
+    }
+    const auto snapshot = db.inspectMissingRelinkSources();
+    const auto sourceFor = [&](int id) {
+        const auto found = std::find_if(snapshot.candidates.begin(), snapshot.candidates.end(),
+            [id](const auto& entry) { return entry.first.id == id; });
+        return found == snapshot.candidates.end() ? Database::RelinkCandidate{} : found->first;
+    };
+    const auto first = sourceFor(firstId);
+    const auto restored = sourceFor(restoredId);
+    const auto collision = sourceFor(collisionId);
+    if (first.id != firstId || restored.id != restoredId || collision.id != collisionId ||
+        !fixture.write(restoredPath)) return 1;
+    auto wrongRow = first;
+    wrongRow.id = unselectedId;
+    auto wrongMetadata = first;
+    wrongMetadata.fileSize = 41;
+    auto unbound = first;
+    unbound.databaseGeneration = 0;
+    const auto unsafe = db.applyRelinkBatch(
+        {{first, wrongTarget}, {restored, firstTarget}, {wrongRow, firstTarget}}, false);
+    const auto changedSize = db.applyRelinkBatch({{wrongMetadata, wrongTarget}}, false);
+    const auto missingIdentity = db.applyRelinkBatch({{unbound, firstTarget}}, false);
+    const bool unsafeRejected = unsafe.updated.empty() &&
+        unsafe.failures.at(firstId) == Status::TargetUnavailable &&
+        unsafe.failures.at(restoredId) == Status::SourceChanged &&
+        unsafe.failures.at(unselectedId) == Status::SourceChanged &&
+        changedSize.updated.empty() && changedSize.failures.at(firstId) == Status::SourceChanged &&
+        missingIdentity.updated.empty() && missingIdentity.failures.at(firstId) == Status::SourceChanged;
+
+    const std::vector<Database::RelinkPathUpdate> selection{{first, firstTarget}};
+    if (!db.beginTransaction()) return 1;
+    const auto nested = db.applyRelinkBatch(selection, false);
+    const bool nestedRejected = nested.updated.empty() && !sqlite3_get_autocommit(db.db());
+    if (!db.rollbackTransaction()) return 1;
+    sqlite3_commit_hook(db.db(), [](void*) { return 1; }, nullptr);
+    const auto failedCommit = db.applyRelinkBatch(selection, false);
+    sqlite3_commit_hook(db.db(), nullptr, nullptr);
+    const bool commitRolledBack = failedCommit.updated.empty() &&
+        failedCommit.failures.at(firstId) == Status::Failed && sqlite3_get_autocommit(db.db()) &&
+        db.getFileById(firstId).filePath == PathToUtf8(firstPath);
+
+    std::atomic<uint64_t> handled{0};
+    const auto applied = db.applyRelinkBatch(
+        {{collision, PathToUtf8(occupiedPath)}, {first, firstTarget}}, false, nullptr, &handled);
+    const auto row = db.getFileById(firstId);
+    const bool selectedOnly = applied.updated.size() == 1 && applied.failures.size() == 1 &&
+        applied.failures.at(collisionId) == Status::PathConflict &&
+        handled.load() == 2 && row.filePath == firstTarget && row.fileName == "renamed.wav" &&
+        row.rating == 4 && row.title == "Preserved title" &&
+        db.getFileById(unselectedId).filePath == PathToUtf8(unselectedPath) &&
+        db.getFileById(collisionId).filePath == PathToUtf8(collisionPath) &&
+        db.getFileById(occupiedId).filePath == PathToUtf8(occupiedPath);
+    const auto undone = db.applyRelinkBatch(applied.updated, true);
+    const auto original = db.getFileById(firstId);
+    const bool passed = unsafeRejected && nestedRejected && commitRolledBack && selectedOnly &&
+        undone.updated.size() == 1 && undone.failures.empty() &&
+        original.filePath == PathToUtf8(firstPath) && original.fileName == "first.wav" &&
+        original.rating == 4 && original.title == "Preserved title" &&
+        db.getFileById(unselectedId).filePath == PathToUtf8(unselectedPath);
+    std::cout << (passed ? "PASS" : "FAIL")
+              << ": relink validates identity, isolates collisions, preserves transactions and metadata, and only undoes committed selections\n";
+    return passed ? 0 : 1;
+}
+
+static int testBatchRelinkRejectsApplyAndUndoAfterLibrarySwitch() {
+    using Status = Database::RelinkPathUpdateStatus;
+    RelinkWriteFixture fixture;
+    auto& db = fixture.db;
+    const auto sourcePath = fixture.root / "old" / "sound.wav";
+    const auto replacement = fixture.root / "new";
+    const auto target = replacement / sourcePath.filename();
+    if (!fixture.open() || !fixture.write(target)) return 1;
+    const int firstId = fixture.add(sourcePath);
+    const auto snapshot = db.findBatchRelinkCandidates(PathToUtf8(replacement));
+    if (firstId <= 0 || snapshot.candidates.size() != 1 ||
+        snapshot.candidates.front().second.size() != 1) return 1;
+    const std::vector<Database::RelinkPathUpdate> changes{
+        {snapshot.candidates.front().first, PathToUtf8(target)}};
+    const auto applied = db.applyRelinkBatch(changes, false);
+    if (applied.updated.size() != 1 || !fixture.open("switched.db")) return 1;
+    const int otherId = fixture.add(sourcePath);
+    const auto staleApply = db.applyRelinkBatch(changes, false);
+    const bool rejectedApply = otherId == firstId && staleApply.updated.empty() &&
+        staleApply.failures.at(firstId) == Status::SourceChanged &&
+        db.getFileById(otherId).filePath == PathToUtf8(sourcePath);
+    if (!db.updateFilePath(PathToUtf8(sourcePath), PathToUtf8(target))) return 1;
+    const auto staleUndo = db.applyRelinkBatch(applied.updated, true);
+    const bool passed = rejectedApply && staleUndo.updated.empty() &&
+        staleUndo.failures.at(firstId) == Status::SourceChanged &&
+        db.getFileById(otherId).filePath == PathToUtf8(target);
+    std::cout << (passed ? "PASS" : "FAIL")
+              << ": relink rejects apply and undo on a different library even when row IDs and paths match\n";
+    return passed ? 0 : 1;
+}
+
+static int testBatchRelinkRollsBackOnlyTheInterruptedChunk() {
+    RelinkWriteFixture fixture;
+    auto& db = fixture.db;
+    if (!fixture.open() || !db.beginTransaction()) return 1;
+    for (int index = 0; index < 300; ++index) {
+        const auto name = "take-" + std::to_string(index) + ".wav";
+        if (fixture.add(fixture.root / "old" / name) <= 0 ||
+            !fixture.write(fixture.root / "new" / name)) return 1;
+    }
+    if (!db.commitTransaction()) return 1;
+    const auto snapshot = db.findBatchRelinkCandidates(PathToUtf8(fixture.root / "new"));
+    if (snapshot.candidates.size() != 300) return 1;
+    std::vector<Database::RelinkPathUpdate> changes;
+    for (const auto& [source, candidates] : snapshot.candidates) {
+        if (candidates.size() != 1) return 1;
+        changes.push_back({source, candidates.front().path});
+    }
+    struct WriteProbe {
+        std::atomic<bool> cancel{false};
+        int writes = 0;
+        int firstCommit = 0;
+    } probe;
+    sqlite3_update_hook(db.db(), [](void* context, int operation, const char*, const char* table,
+                                   sqlite3_int64) {
+        auto& counts = *static_cast<WriteProbe*>(context);
+        if (operation == SQLITE_UPDATE && std::string_view(table) == "audio_files") {
+            ++counts.writes;
+            if (counts.firstCommit > 0) counts.cancel.store(true);
+        }
+    }, &probe);
+    sqlite3_commit_hook(db.db(), [](void* context) {
+        auto& counts = *static_cast<WriteProbe*>(context);
+        if (counts.firstCommit == 0) counts.firstCommit = counts.writes;
+        return 0;
+    }, &probe);
+    std::atomic<uint64_t> handled{0};
+    const auto applied = db.applyRelinkBatch(changes, false, &probe.cancel, &handled);
+    sqlite3_commit_hook(db.db(), nullptr, nullptr);
+    sqlite3_update_hook(db.db(), nullptr, nullptr);
+    bool persistedOnly = probe.cancel.load() && probe.firstCommit == 128 && probe.writes == 129 &&
+        handled.load() == 128 && applied.updated.size() == 128 && applied.failures.empty() &&
+        sqlite3_get_autocommit(db.db());
+    for (size_t index = 0; index < changes.size(); ++index) {
+        const auto& change = changes[index];
+        const auto& expected = index < 128 ? change.targetPath : change.source.dbPath;
+        persistedOnly = persistedOnly && db.getFileById(change.source.id).filePath == expected;
+    }
+    const auto undone = db.applyRelinkBatch(applied.updated, true);
+    db.close();
+    bool passed = persistedOnly && undone.updated.size() == 128 && undone.failures.empty() &&
+        db.openReadOnly(PathToUtf8(fixture.root / "library.db"));
+    for (const auto& change : changes) {
+        passed = passed && db.getFileById(change.source.id).filePath == change.source.dbPath;
+    }
+    std::cout << (passed ? "PASS" : "FAIL")
+              << ": relink cancellation rolls back the interrupted chunk and the undo restores every path after a reopen\n";
+    return passed ? 0 : 1;
+}
+
+#ifdef __APPLE__
+static int testReadOnlyLegacySearchSuggestions(bool useWal) {
+    const auto root = fs::temp_directory_path() /
+        ("harken-readonly-suggestions-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto path = root / "archive" / "legacy.db";
+    fs::create_directories(path.parent_path());
+    const auto pathUtf8 = PathToUtf8(path);
+    Database writer;
+    if (!writer.open(pathUtf8, true)) {
+        std::cerr << "Fixture open: " << writer.getLastError() << '\n';
+        return 1;
+    }
+    const int seeded = sqlite3_exec(writer.db(),
+        "INSERT INTO audio_files(file_path, file_name, title, search_data) "
+        "VALUES('/fixture.wav', 'fixture.wav', 'orchidtitle', 'orchidtitle');"
+        "ALTER TABLE audio_files DROP COLUMN harken_meta;",
+        nullptr, nullptr, nullptr);
+    if (seeded != SQLITE_OK) {
+        std::cerr << "Fixture schema: " << sqlite3_errmsg(writer.db()) << '\n';
+        return 1;
+    }
+    writer.close();
+    sqlite3* legacy = nullptr;
+    const int opened = sqlite3_open(pathUtf8.c_str(), &legacy);
+    const int journal = opened == SQLITE_OK ? sqlite3_exec(legacy,
+        useWal ? "PRAGMA journal_mode=WAL;" : "PRAGMA journal_mode=DELETE;",
+        nullptr, nullptr, nullptr) : opened;
+    if (legacy) sqlite3_close(legacy);
+    if (journal != SQLITE_OK) {
+        std::cerr << "Fixture journal: " << sqlite3_errstr(journal) << '\n';
+        return 1;
+    }
+    const auto copyPath = root / "legacy #?.db";
+    fs::copy_file(path, copyPath);
+    fs::permissions(copyPath, fs::perms::owner_read);
+    const auto copyPathUtf8 = PathToUtf8(copyPath);
+    Database reader;
+    if (!reader.open(copyPathUtf8, true)) {
+        std::cerr << "Read-only library open: " << reader.getLastError() << '\n';
+        return 1;
+    }
+    const int readOnly = sqlite3_db_readonly(reader.db(), "main");
+    const auto suggestions = reader.getSearchSuggestions("orch", 8, 254);
+    SearchFilter filter;
+    filter.keyword = "orchidtitle ";
+    const auto records = reader.searchFiles(filter, 25);
+    reader.close();
+    for (const auto& entry : fs::directory_iterator(root)) {
+        if (entry.path() != copyPath && entry.path() != path.parent_path()) {
+            std::cerr << "Read-only open created " << entry.path() << '\n';
+            return 1;
+        }
+    }
+    std::cout << "Read-only=" << readOnly << ", suggestions=" << suggestions.size()
+              << ", selected rows=" << records.size()
+              << ", database message=" << reader.getLastError() << '\n';
+    const auto readBytes = [](const fs::path& file) {
+        std::ifstream stream(file, std::ios::binary);
+        std::ostringstream bytes;
+        bytes << stream.rdbuf();
+        return bytes.str();
+    };
+    const bool bytesMatch = readBytes(copyPath) == readBytes(path);
+    fs::remove_all(root);
+    return readOnly == 1 && suggestions == std::vector<std::string>{"orchidtitle"} &&
+        records.size() == 1 && records.front().fileName == "fixture.wav" && bytesMatch ? 0 : 1;
+}
+#endif
 
 int testReadOnlyOpenDoesNotCreateLegacySidecars() {
     const fs::path root = fs::temp_directory_path() /
@@ -5383,17 +5978,93 @@ int testFavoriteColumnMigrationReportsFailure() {
     return ok ? 0 : 1;
 }
 
+static int testLegacyMp3SearchMigration() {
+    const fs::path root = fs::temp_directory_path() /
+        ("harken-legacy-mp3-search-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root);
+    const int result = [&]() {
+        Database db;
+        const std::string dbPath = PathToUtf8(root / "library.db");
+        const auto check = [](bool condition, const char* message) {
+            std::cout << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+            return condition;
+        };
+        const auto scalar = [&db](const char* sql) {
+            const auto result = db.executeRawQuery(sql);
+            return result.success && result.rows.size() == 1 && result.rows.front().size() == 1
+                ? result.rows.front().front() : std::string{};
+        };
+        const auto execute = [&db](const char* sql) {
+            if (sqlite3_exec(db.db(), sql, nullptr, nullptr, nullptr) == SQLITE_OK) return true;
+            std::cerr << sqlite3_errmsg(db.db()) << '\n';
+            return false;
+        };
+        const auto marker = [&]() {
+            return scalar("SELECT value FROM app_meta WHERE key = 'search_data_migrated'");
+        };
+        const auto matchesOnly = [&db](const char* keyword, const char* name) {
+            SearchFilter filter;
+            filter.keyword = keyword;
+            const auto rows = db.searchFiles(filter, 10, 0);
+            return rows.size() == 1 && rows.front().fileName == name &&
+                sqlite3_errcode(db.db()) == SQLITE_OK;
+        };
+
+        if (!check(db.open(dbPath, false), "create isolated migration fixture")) return 1;
+        if (!check(
+                execute("ALTER TABLE audio_files DROP COLUMN id3_text_tags") &&
+                execute("INSERT OR REPLACE INTO app_meta(key, value) VALUES('search_data_migrated', '2')") &&
+                execute(
+                    "INSERT INTO audio_files(file_path, file_name, extension, keywords, search_data) VALUES"
+                    "('legacy.mp3', 'legacy.mp3', 'mp3', 'ambermp3keyword', 'oldmp3index'),"
+                    "('legacy.wav', 'legacy.wav', 'wav', 'cobaltstandardkeyword', 'oldwavindex')") &&
+                execute("CREATE TABLE migration_writes (file_id INTEGER)") &&
+                execute(
+                    "CREATE TRIGGER observe_search_migration AFTER UPDATE OF search_data ON audio_files "
+                    "BEGIN INSERT INTO migration_writes VALUES (new.id); END") &&
+                marker() == "2" &&
+                scalar("SELECT COUNT(*) FROM pragma_table_info('audio_files') WHERE name = 'id3_text_tags'") == "0",
+                "seed version 2 with MP3 and WAV rows and no ID3 column")) return 1;
+        db.close();
+
+        if (!check(db.open(dbPath, true), "open the old library through the primary writer")) return 1;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (marker() != "3" && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        bool passed = check(marker() == "3" &&
+            scalar("SELECT COUNT(*) FROM pragma_table_info('audio_files') WHERE name = 'id3_text_tags'") == "1" &&
+            scalar("SELECT COUNT(*) FROM migration_writes") == "2" &&
+            scalar("SELECT COUNT(DISTINCT file_id) FROM migration_writes") == "2" &&
+            scalar("SELECT COUNT(*) FROM audio_files WHERE search_data IN ('oldmp3index', 'oldwavindex')") == "0",
+            "version 3 adds the ID3 column and rebuilds each row once");
+        passed &= check(matchesOnly("ambermp3keyword", "legacy.mp3") &&
+            matchesOnly("cobaltstandardkeyword", "legacy.wav"),
+            "original MP3 and WAV keywords each find the correct row without SQL errors");
+        db.close();
+
+        if (!check(db.open(dbPath, true), "reopen the same writable library")) return 1;
+        db.stopCoverPhashBackfillWorker();
+        passed &= check(marker() == "3" &&
+            scalar("SELECT COUNT(*) FROM migration_writes") == "2" &&
+            matchesOnly("ambermp3keyword", "legacy.mp3") &&
+            matchesOnly("cobaltstandardkeyword", "legacy.wav"),
+            "reopen preserves the index and does not rewrite search data");
+        return passed ? 0 : 1;
+    }();
+    fs::remove_all(root);
+    return result;
+}
+
 int testLegacyDescriptionDisplay() {
-    char* qaRootRaw = nullptr;
-    size_t qaRootLength = 0;
-    _dupenv_s(&qaRootRaw, &qaRootLength, "HARKEN_DESCRIPTION_QA_ROOT");
-    const bool keepQaFixture = qaRootRaw && *qaRootRaw;
+    const auto qaRoot = readTestEnvironment("HARKEN_DESCRIPTION_QA_ROOT");
+    const bool keepQaFixture = qaRoot && !qaRoot->empty();
     const fs::path root = keepQaFixture
-        ? fs::u8path(qaRootRaw) / "Library"
+        ? fs::u8path(*qaRoot) / "Library"
         : fs::temp_directory_path() /
               ("harken-description-display-" +
                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::free(qaRootRaw);
     if (!fs::create_directories(root)) return 1;
     Database db;
     const std::string dbPath = PathToUtf8(root / "main.db");
@@ -5405,16 +6076,16 @@ int testLegacyDescriptionDisplay() {
     legacy.extension = ".mp3";
     legacy.description = "old";
     if (!db.addFile(legacy)) return 1;
-    const uint8_t oldBytes[] = {'e', 'n', 'g', 0xFF, 0xFE, 0, 0,
-                                0xFF, 0xFE, 'A', 0, 0xF3, 0x97, '6'};
+    constexpr char convertedLegacyPrefix[] = "eng\xEF\xBF\xBD\xEF\xBF\xBD\0\0";
+    const std::string convertedLegacy(convertedLegacyPrefix, sizeof(convertedLegacyPrefix) - 1);
     sqlite3_stmt* update = nullptr;
     const bool prepared = sqlite3_prepare_v2(
         db.db(), "UPDATE audio_files SET description=? WHERE file_path=?",
         -1, &update, nullptr) == SQLITE_OK;
     bool updated = false;
     if (prepared) {
-        sqlite3_bind_text(update, 1, reinterpret_cast<const char*>(oldBytes),
-                          sizeof(oldBytes), SQLITE_TRANSIENT);
+        sqlite3_bind_text(update, 1, convertedLegacy.data(),
+                          static_cast<int>(convertedLegacy.size()), SQLITE_TRANSIENT);
         sqlite3_bind_text(update, 2, legacy.filePath.c_str(), -1, SQLITE_TRANSIENT);
         updated = sqlite3_step(update) == SQLITE_DONE;
     }
@@ -5493,13 +6164,12 @@ int testLegacyDescriptionDisplay() {
     const bool convertedAdded = db.addFile(converted);
     sqlite3_stmt* convertedUpdate = nullptr;
     bool convertedUpdated = false;
-    const auto damagedBytes = fromHex(damagedDbHex);
     if (sqlite3_prepare_v2(db.db(),
             "UPDATE audio_files SET description=? WHERE file_path=?", -1,
             &convertedUpdate, nullptr) == SQLITE_OK) {
         sqlite3_bind_text(convertedUpdate, 1,
-                          reinterpret_cast<const char*>(damagedBytes.data()),
-                          static_cast<int>(damagedBytes.size()), SQLITE_TRANSIENT);
+                          convertedLegacy.data(),
+                          static_cast<int>(convertedLegacy.size()), SQLITE_TRANSIENT);
         sqlite3_bind_text(convertedUpdate, 2, converted.filePath.c_str(), -1,
                           SQLITE_TRANSIENT);
         convertedUpdated = sqlite3_step(convertedUpdate) == SQLITE_DONE;
@@ -5603,6 +6273,74 @@ int testLegacyDescriptionDisplay() {
                        << " collectionOverride=" << (collectionChinese
                            ? collectionChinese->databaseListDescriptionOverride : std::string());
     return ok ? 0 : 1;
+}
+
+static int testSearchWorkerRecountsAfterWatcherRevision() {
+    const fs::path root = makeTempRoot("search_worker_watcher_revision");
+    const std::string dbPath = PathToUtf8(root / "watcher_revision.db");
+    Database db;
+    int failures = 0;
+    auto expect = [&](bool ok, const char* label) {
+        std::cout << (ok ? "PASS: " : "FAIL: ") << label << "\n";
+        if (!ok) ++failures;
+        return ok;
+    };
+
+    if (expect(db.open(dbPath), "open watcher revision fixture")) {
+        AudioRecord seed;
+        seed.fileName = "seed.wav";
+        seed.filePath = PathToUtf8(root / seed.fileName);
+        seed.extension = ".wav";
+        AudioRecord hybrid;
+        hybrid.fileName = "hybrid.wv";
+        hybrid.filePath = PathToUtf8(root / hybrid.fileName);
+        hybrid.extension = ".wv";
+        hybrid.wavPackLossless = false;
+
+        if (expect(db.addFile(seed) && db.addFile(hybrid) && db.rebuildFolderIndex(),
+                   "store lossless seed and lossy hybrid in indexed library")) {
+            SearchWorker worker;
+            worker.start(dbPath);
+            AsyncSearchRequest request;
+            request.viewMode = 1;
+            request.limit = 16;
+            request.hasFileTypeFilter = true;
+            request.filter.losslessWavPackOnly = true;
+            const auto verify = [&](int total, const char* label) {
+                request.requestedAtDbRevision = db.dataRevision();
+                const auto requestId = worker.submitSearch(request);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                AsyncSearchResult result;
+                while (std::chrono::steady_clock::now() < deadline) {
+                    if (worker.pollResult(result, requestId)) {
+                        if (!expect(result.success && result.loadedCount == total &&
+                                    result.totalCount == total, label)) {
+                            std::cerr << "  expected " << total << " rows and total; received "
+                                      << result.loadedCount << " rows, total " << result.totalCount << "\n";
+                        }
+                        return;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                expect(false, label);
+            };
+
+            verify(1, "lossless search primes the read-only worker count");
+            hybrid.wavPackLossless = true;
+            expect(db.updateFile(hybrid) && db.invalidateFacetQueryCache(),
+                   "watcher writer updates hybrid losslessness and invalidates persisted count");
+            verify(2, "matching correction refreshes rows and the worker's total");
+            hybrid.wavPackLossless = false;
+            expect(db.updateFile(hybrid) && db.invalidateFacetQueryCache(),
+                   "watcher writer removes hybrid lossless classification");
+            verify(1, "removing correction drops the row and total");
+            worker.stop();
+        }
+    }
+    db.close();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return failures;
 }
 
 // BUG-20261119-LEGACY-WAVEFORM-MIGRATION: old builds kept waveform BLOBs in
@@ -5934,49 +6672,386 @@ int testLegacyWaveformMigrationFillsPartialSidecarRow() {
     return failures;
 }
 
+static bool writeLegacyVorbisFixture(const fs::path& path) {
+    std::string payload;
+    const auto appendLe32 = [&payload](std::uint32_t value) {
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            payload.push_back(static_cast<char>((value >> shift) & 0xff));
+    };
+    const auto appendField = [&](const std::string& value) {
+        appendLe32(static_cast<std::uint32_t>(value.size()));
+        payload += value;
+    };
+    appendField("Harken test");
+    appendLe32(7);
+    for (const char* field : {"TITLE=Embedded title", "DESCRIPTION=Embedded description",
+                             "COMPOSER=FileComposer", "BPM=145", "INITIALKEY=Dorian",
+                             "DATE=2034", "QA VENDOR LABEL=LegacyValue"})
+        appendField(field);
+
+    std::string bytes;
+    if (path.extension() == ".flac") {
+        bytes = "fLaC";
+        bytes.append("\0\0\0\x22", 4);
+        bytes.append(34, '\0');
+        bytes.append("\x84\0", 2);
+        bytes.push_back(static_cast<char>(payload.size() >> 8));
+        bytes.push_back(static_cast<char>(payload.size() & 0xff));
+    } else {
+        payload.insert(0, "\x03" "vorbis", 7);
+        if (payload.size() >= 255) return false;
+        bytes = "OggS";
+        bytes.append(22, '\0');
+        bytes.push_back(1);
+        bytes.push_back(static_cast<char>(payload.size()));
+    }
+    std::ofstream output(path, std::ios::binary);
+    output << bytes << payload;
+    output.close();
+    return static_cast<bool>(output);
+}
+
+static int testWritableLegacyHarkenMeta() {
+    const auto root = makeTempRoot("legacy_harken_meta_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto audioDir = root / "audio";
+    const auto audioPath = audioDir / "sampler.wav";
+    const auto dbPath = (root / "legacy.db").u8string();
+    writeSilentMonoWav(audioPath);
+
+    Database db;
+    const auto check = [](bool result, const std::string& message) {
+        std::cout << (result ? "PASS: " : "FAIL: ") << message << '\n';
+        return result;
+    };
+    const auto run = [&]() {
+        if (!check(db.open(dbPath), "create writable fixture")) return false;
+        db.stopCoverPhashBackfillWorker();
+        const auto scan = [&]() {
+            return db.scanDirectoryEx(audioDir.u8string(), false, true, false,
+                                      nullptr, nullptr, 1, false, false);
+        };
+        const auto initial = scan();
+        if (!check(initial.added == 1 && initial.failedFiles == 0, "index one PCM WAV")) return false;
+        const auto path = audioPath.u8string();
+        const auto id = db.getFileByPath(path).id;
+        if (!check(id > 0, "capture original record ID")) return false;
+
+        const auto drop = db.executeRawQuery("ALTER TABLE audio_files DROP COLUMN harken_meta");
+        if (!check(drop.success, "prepare old schema: " + drop.error)) return false;
+        const char* columnQuery = "SELECT name FROM pragma_table_info('audio_files') WHERE name='harken_meta'";
+        const auto before = db.executeRawQuery(columnQuery);
+        if (!check(before.success && before.rows.empty(), "old library lacks harken_meta")) return false;
+        db.close();
+        if (!check(db.open(dbPath), "reopen old library for writing")) return false;
+        db.stopCoverPhashBackfillWorker();
+        const auto after = db.executeRawQuery(columnQuery);
+        if (!check(after.success && after.rows.size() == 1, "writable open restores harken_meta")) return false;
+
+        MetadataEditPatch patch;
+        patch.set("harken_meta", R"({"category":"城市&交通","function":"回响&冲击","source":"manual"})");
+        if (!check(db.applyMetadataPatch(id, patch), "save both custom labels")) return false;
+        const auto checkLabels = [&](const std::string& phase) {
+            const auto row = db.getFileByPath(path);
+            const auto labels = HarkenMeta::Parse(row.getMeta("harken_meta"));
+            bool passed = check(row.id == id && labels.category == "城市&交通" &&
+                                labels.function == "回响&冲击" && labels.source == "manual",
+                                phase + ": original record holds both exact labels");
+            SearchFilter filter;
+            for (const auto* term : {"城市", "交通", "回响", "冲击"}) {
+                filter.keyword = term;
+                const auto rows = db.searchFiles(filter, 10);
+                passed &= check(rows.size() == 1 && rows.front().id == id,
+                                phase + ": " + term + " matches original record (hits=" +
+                                    std::to_string(rows.size()) + ")");
+            }
+            return passed;
+        };
+        const bool immediate = checkLabels("immediately after save");
+
+        fs::last_write_time(audioPath, fs::last_write_time(audioPath) - std::chrono::hours(2));
+        const auto rescan = scan();
+        const bool updated = check(rescan.updated == 1 && rescan.added == 0 && rescan.failedFiles == 0,
+                                   "rescan updates one existing WAV without adding a row");
+        const bool retained = checkLabels("after rescan");
+        return immediate && updated && retained;
+    };
+    const bool passed = run();
+    db.close();
+    std::error_code cleanupError;
+    fs::remove_all(root, cleanupError);
+    return check(!cleanupError, "remove test fixture: " + cleanupError.message()) && passed ? 0 : 1;
+}
+
+static int testLegacyVorbisRefresh() {
+    const auto root = makeTempRoot("legacy_vorbis_refresh_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto dbPath = (root / "legacy.db").u8string();
+    const auto flacPath = root / "legacy.flac";
+    const auto oggPath = root / "legacy.ogg";
+    const auto check = [](bool result, const char* message) {
+        std::cout << (result ? "PASS: " : "FAIL: ") << message << '\n';
+        return result;
+    };
+    Database db;
+    const auto scalar = [&db](const char* sql) {
+        const auto result = db.executeRawQuery(sql);
+        if (!result.success || result.rows.size() != 1 || result.rows.front().size() != 1)
+            return std::string{};
+        return result.rows.front().front();
+    };
+    const auto marker = [&]() {
+        return scalar("SELECT count(*) FROM app_meta "
+                      "WHERE key='legacy_vorbis_metadata_refresh' AND value='1'");
+    };
+    const auto updateCount = [&]() { return scalar("SELECT count(*) FROM refresh_audit"); };
+    const auto cursorCount = [&]() {
+        return scalar("SELECT count(*) FROM app_meta WHERE key='legacy_vorbis_metadata_refresh_cursor'");
+    };
+    if (!check(writeLegacyVorbisFixture(flacPath) && writeLegacyVorbisFixture(oggPath), "write FLAC and Ogg fixtures") ||
+        !check(db.open(dbPath, false), "create an isolated legacy library")) return 1;
+    for (const auto& path : {flacPath, oggPath}) {
+        AudioRecord row;
+        row.filePath = path.u8string();
+        row.fileName = path.filename().u8string();
+        row.extension = path.extension().u8string();
+        row.title = "Manual title";
+        row.description = "Manual description";
+        if (path == flacPath) row.meta["composer"] = "ManualComposer";
+        if (!check(db.addFile(row), "seed a legacy row")) return 1;
+        const auto seeded = db.getFileByPath(row.filePath);
+        if (!check(seeded.getMeta("bpm").empty() && seeded.getMeta("musical_key").empty() &&
+                   seeded.getMeta("track_year").empty() && seeded.id3TextTags.empty(),
+                   "seeded Vorbis columns are empty")) return 1;
+    }
+    if (!check(db.executeRawQuery("CREATE TABLE refresh_audit(row_id INTEGER NOT NULL)").success &&
+               db.executeRawQuery("CREATE TRIGGER audit_vorbis_refresh AFTER UPDATE OF "
+                   "composer,bpm,musical_key,track_year,id3_text_tags ON audio_files "
+                   "BEGIN INSERT INTO refresh_audit VALUES(new.id); END").success &&
+               marker() == "0" && updateCount() == "0", "refresh has not run")) return 1;
+    db.close();
+
+    if (!check(db.open(dbPath, true), "open legacy library on the primary connection")) return 1;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (marker() != "1" && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    db.stopCoverPhashBackfillWorker();
+    bool ok = check(marker() == "1" && cursorCount() == "0" && updateCount() == "2",
+                    "refresh updates each row once and records completion");
+    for (const auto& path : {flacPath, oggPath}) {
+        const auto row = db.getFileByPath(path.u8string());
+        const auto vendor = row.id3TextTags.find("QA VENDOR LABEL");
+        ok &= check(row.title == "Manual title" && row.description == "Manual description" &&
+                    row.getMeta("composer") == (path == flacPath ? "ManualComposer" : "FileComposer"),
+                    "preserve manual fields and fill only the empty composer");
+        ok &= check(row.getMeta("bpm") == "145.00" && row.getMeta("musical_key") == "Dorian" &&
+                    row.getMeta("track_year") == "2034" && vendor != row.id3TextTags.end() &&
+                    vendor->second == "LegacyValue", "fill the empty BPM, key, year and custom tag");
+    }
+    if (!ok || !check(db.executeRawQuery("UPDATE audio_files SET bpm='' WHERE file_name='legacy.ogg'").success &&
+                      db.executeRawQuery("DELETE FROM refresh_audit").success,
+                      "leave a qualifying empty BPM without removing the completion marker")) return 1;
+    db.close();
+
+    if (!check(db.open(dbPath, true), "reopen the completed library")) return 1;
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    db.stopCoverPhashBackfillWorker();
+    ok &= check(marker() == "1" && cursorCount() == "0" && updateCount() == "0" &&
+                db.getFileByPath(oggPath.u8string()).getMeta("bpm").empty(),
+                "reopening does not refresh or refill the qualifying row");
+    db.close();
+    if (ok) {
+        std::error_code error;
+        fs::remove_all(root, error);
+    }
+    return ok ? 0 : 1;
+}
+
+int testMusicOnlyFlacScan() {
+    constexpr char streamInfo[] =
+        "fLaC\x00\x00\x00\x22\x12\x00\x12\x00\x00\x00\x0b\x00"
+        "\x00\x0b\x0a\xc4\x40\xf0\x00\x00\x24\x00\xf9\xde\xbe\x3f\x07\xbe"
+        "\x68\x53\x3b\xf0\x29\x5e\x3d\x2b\xa6\x8a";
+    constexpr char musicComments[] =
+        "\x04\x00\x00\x44\x06\x00\x00\x00" "Harken\x03\x00\x00\x00"
+        "\x15\x00\x00\x00" "COMPOSER=FixtureScore"
+        "\x07\x00\x00\x00" "BPM=137"
+        "\x0e\x00\x00\x00" "INITIALKEY=C#m";
+    constexpr char emptyComments[] =
+        "\x04\x00\x00\x0e\x06\x00\x00\x00" "Harken\x00\x00\x00\x00";
+    constexpr char paddingHeader[] = "\x81\x00\x00\x40";
+    constexpr char padding[64] = {};
+    constexpr char silenceFrames[] =
+        "\xff\xf8\x59\x08\x00\x3c\x00\x00\x00\x0c\x8e"
+        "\xff\xf8\x59\x08\x01\x3b\x00\x00\x00\x60\xf6";
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("harken_music_only_flac_" + std::to_string(stamp));
+    const auto samples = root / "samples";
+    fs::create_directories(samples);
+    const auto tagged = samples / "music-only.flac";
+    const auto untagged = samples / "untagged.flac";
+    const auto makeFixture = [&](const fs::path& path, std::string_view comments) {
+        std::ofstream out(path, std::ios::binary);
+        out.write(streamInfo, sizeof(streamInfo) - 1);
+        out.write(comments.data(), comments.size());
+        out.write(paddingHeader, sizeof(paddingHeader) - 1);
+        out.write(padding, sizeof(padding));
+        out.write(silenceFrames, sizeof(silenceFrames) - 1);
+        out.close();
+        return out.good();
+    };
+
+    bool passed = false;
+    {
+        Database db;
+        if (makeFixture(tagged, {musicComments, sizeof(musicComments) - 1}) &&
+            makeFixture(untagged, {emptyComments, sizeof(emptyComments) - 1}) &&
+            db.open((root / "test.db").u8string())) {
+            const auto scan = db.scanDirectoryEx(samples.u8string(), false, false, false,
+                                                 nullptr, nullptr, 1, false, false);
+            const auto music = db.getFileByPath(tagged.u8string());
+            const auto control = db.getFileByPath(untagged.u8string());
+            passed = scan.total == 2 && scan.added == 2 && scan.errors == 0 &&
+                music.id > 0 && control.id > 0 && music.getMeta("composer") == "FixtureScore" &&
+                music.bpm == 137.0f && music.musicalKey == "C#m" &&
+                control.getMeta("composer").empty() && control.bpm == 0.0f &&
+                control.musicalKey.empty();
+            std::cout << "MusicOnlyFlacScan: total=" << scan.total << " added=" << scan.added
+                      << " errors=" << scan.errors << " tagged_id=" << music.id
+                      << " composer=" << music.getMeta("composer") << " bpm=" << music.bpm
+                      << " key=" << music.musicalKey << " control_id=" << control.id
+                      << " control_composer=" << control.getMeta("composer")
+                      << " control_bpm=" << control.bpm << " control_key=" << control.musicalKey << '\n';
+            for (const auto& message : scan.errorMessages)
+                std::cerr << "MusicOnlyFlacScan: " << message << '\n';
+        } else {
+            std::cerr << "MusicOnlyFlacScan: fixture setup failed: " << db.getLastError() << '\n';
+        }
+    }
+    std::error_code cleanupError;
+    fs::remove_all(root, cleanupError);
+    if (cleanupError)
+        std::cerr << "MusicOnlyFlacScan: fixture cleanup failed: " << cleanupError.message() << '\n';
+    return passed && !cleanupError ? 0 : 1;
+}
+
+static int testProbeFailureVsUnsupported() {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("harken_probe_diff_" + std::to_string(stamp));
+    const auto audioDir = root / "audio";
+    fs::create_directories(audioDir);
+    const auto dbPath = (root / "test.db").u8string();
+
+    // 1. Normal PCM WAV fixture
+    const auto normalWav = audioDir / "normal.wav";
+    writeSilentMonoWav(normalWav);
+
+    // 2. Normal FLAC fixture
+    constexpr char streamInfo[] =
+        "fLaC\x00\x00\x00\x22\x12\x00\x12\x00\x00\x00\x0b\x00"
+        "\x00\x0b\x0a\xc4\x40\xf0\x00\x00\x24\x00\xf9\xde\xbe\x3f\x07\xbe"
+        "\x68\x53\x3b\xf0\x29\x5e\x3d\x2b\xa6\x8a";
+    constexpr char emptyComments[] =
+        "\x04\x00\x00\x0e\x06\x00\x00\x00" "Harken\x00\x00\x00\x00";
+    constexpr char paddingHeader[] = "\x81\x00\x00\x40";
+    constexpr char padding[64] = {};
+    constexpr char silenceFrames[] =
+        "\xff\xf8\x59\x08\x00\x3c\x00\x00\x00\x0c\x8e"
+        "\xff\xf8\x59\x08\x01\x3b\x00\x00\x00\x60\xf6";
+    const auto normalFlac = audioDir / "normal.flac";
+    {
+        std::ofstream out(normalFlac, std::ios::binary);
+        out.write(streamInfo, sizeof(streamInfo) - 1);
+        out.write(emptyComments, sizeof(emptyComments) - 1);
+        out.write(paddingHeader, sizeof(paddingHeader) - 1);
+        out.write(padding, sizeof(padding));
+        out.write(silenceFrames, sizeof(silenceFrames) - 1);
+    }
+
+    // 3. Deliberately corrupt WAV fixture (size >= 128 bytes to pass min audio size check, but corrupted audio data)
+    const auto corruptWav = audioDir / "corrupt.wav";
+    {
+        std::ofstream out(corruptWav, std::ios::binary);
+        std::vector<char> badData(256, '\xff');
+        out.write(badData.data(), badData.size());
+    }
+
+    const auto check = [](bool result, const std::string& message) {
+        std::cout << (result ? "PASS: " : "FAIL: ") << message << '\n';
+        return result;
+    };
+
+    bool passed = false;
+    {
+        Database db;
+        if (check(db.open(dbPath), "open database for probe test")) {
+            const auto scan = db.scanDirectoryEx(audioDir.u8string(), false, false, false,
+                                                 nullptr, nullptr, 1, false, false);
+            const auto wavRow = db.getFileByPath(normalWav.u8string());
+            const auto flacRow = db.getFileByPath(normalFlac.u8string());
+            const auto corruptRow = db.getFileByPath(corruptWav.u8string());
+
+            bool ok = true;
+            ok &= check(scan.total == 3, "scan total is 3 (saw all 3 files)");
+            ok &= check(scan.added == 2, "scan added is 2 (normal WAV and FLAC added)");
+            ok &= check(scan.failedFiles == 1, "scan failedFiles is 1 (corrupt WAV failed)");
+            ok &= check(scan.errors == 1, "scan errors is 1");
+            ok &= check(wavRow.id > 0, "normal WAV stored in library");
+            ok &= check(flacRow.id > 0, "normal FLAC stored in library");
+            ok &= check(corruptRow.id == 0, "corrupt WAV has no row in library");
+            passed = ok;
+            db.close();
+        }
+    }
+
+    std::error_code cleanupError;
+    fs::remove_all(root, cleanupError);
+    return check(!cleanupError, "cleanup temp directory") && passed ? 0 : 1;
+}
+
 int testConcurrentFtsTriggerRefresh();
+int testUcsSubcategoryDatabase();
 
 int main(int argc, char* argv[]) {
+    if (argc == 2 && std::string(argv[1]) == "--probe-failure-vs-unsupported")
+        return testProbeFailureVsUnsupported();
+    if (argc == 2 && std::string(argv[1]) == "--legacy-mp3-search-migration")
+        return testLegacyMp3SearchMigration();
+    if (argc == 2 && std::string(argv[1]) == "--writable-legacy-harken-meta")
+        return testWritableLegacyHarkenMeta();
+    if (argc == 2 && std::string(argv[1]) == "--ucs-subcategory")
+        return testUcsSubcategoryDatabase();
+    if (argc == 2 && std::string(argv[1]) == "--music-only-flac-scan")
+        return testMusicOnlyFlacScan();
+#ifdef __APPLE__
+    if (argc == 2 && std::string(argv[1]) == "--readonly-legacy-suggestions")
+        return testReadOnlyLegacySearchSuggestions(false) ||
+               testReadOnlyLegacySearchSuggestions(true);
+#endif
+    if (argc == 2 && std::string(argv[1]) == "--watcher-search-count")
+        return testSearchWorkerRecountsAfterWatcherRevision() == 0 ? 0 : 1;
     if (argc == 2 && std::string(argv[1]) == "--fts-trigger-concurrency")
         return testConcurrentFtsTriggerRefresh();
-    char* descriptionOnlyRaw = nullptr;
-    size_t descriptionOnlyLen = 0;
-    const bool descriptionOnly =
-        _dupenv_s(&descriptionOnlyRaw, &descriptionOnlyLen,
-                   "HARKEN_DESCRIPTION_DISPLAY_ONLY") == 0 &&
-        descriptionOnlyRaw && std::string(descriptionOnlyRaw) == "1";
-    std::free(descriptionOnlyRaw);
-    if (descriptionOnly) return testLegacyDescriptionDisplay();
-    char* favoritesOnlyRaw = nullptr;
-    size_t favoritesOnlyLen = 0;
-    const bool favoritesOnly =
-        _dupenv_s(&favoritesOnlyRaw, &favoritesOnlyLen,
-                   "HARKEN_FAVORITES_MIGRATION_ONLY") == 0 && favoritesOnlyRaw;
-    std::free(favoritesOnlyRaw);
-    if (favoritesOnly) return testFavoriteColumnMigrationReportsFailure();
-    char* relinkUpdateOnlyRaw = nullptr;
-    size_t relinkUpdateOnlyLen = 0;
-    const bool relinkUpdateOnly =
-        _dupenv_s(&relinkUpdateOnlyRaw, &relinkUpdateOnlyLen,
-                   "HARKEN_RELINK_PATH_UPDATE_ONLY") == 0 && relinkUpdateOnlyRaw;
-    std::free(relinkUpdateOnlyRaw);
-    if (relinkUpdateOnly) return testRelinkUpdateRequiresExistingSource();
-    char* relinkSearchOnlyRaw = nullptr;
-    size_t relinkSearchOnlyLen = 0;
-    const bool relinkSearchOnly =
-        _dupenv_s(&relinkSearchOnlyRaw, &relinkSearchOnlyLen,
-                   "HARKEN_RELINK_SEARCH_REPORT_ONLY") == 0 && relinkSearchOnlyRaw;
-    std::free(relinkSearchOnlyRaw);
-    if (relinkSearchOnly) return testRelinkSearchReportsStatusReasonAndProgress();
+    if (argc == 2 && std::string(argv[1]) == "--legacy-vorbis-refresh")
+        return testLegacyVorbisRefresh();
+    if (readTestEnvironment("HARKEN_DESCRIPTION_DISPLAY_ONLY") == "1")
+        return testLegacyDescriptionDisplay();
+    if (readTestEnvironment("HARKEN_FAVORITES_MIGRATION_ONLY"))
+        return testFavoriteColumnMigrationReportsFailure();
+    if (readTestEnvironment("HARKEN_RELINK_PATH_UPDATE_ONLY"))
+        return testRelinkUpdateRequiresExistingSource();
+    if (readTestEnvironment("HARKEN_RELINK_BATCH_UPDATE_ONLY"))
+        return testBatchRelinkWritesOnlySelectedAndUndoesCommittedRows() +
+               testBatchRelinkRejectsApplyAndUndoAfterLibrarySwitch() +
+               testBatchRelinkRollsBackOnlyTheInterruptedChunk();
+    if (readTestEnvironment("HARKEN_RELINK_SEARCH_REPORT_ONLY"))
+        return testRelinkSearchReportsStatusReasonAndProgress() +
+               testRelinkReplacementRootKeepsUncertainMatchesManual();
     const int readOnlySidecarFailures = testReadOnlyOpenDoesNotCreateLegacySidecars() +
         testReadOnlyOpenSurvivesCorruptRebuildableSidecars();
-    char* focusedFallbackRaw = nullptr;
-    size_t focusedFallbackLen = 0;
-    const bool focusedFallback =
-        _dupenv_s(&focusedFallbackRaw, &focusedFallbackLen,
-                   "HARKEN_READ_ONLY_FALLBACK_ONLY") == 0 && focusedFallbackRaw;
-    std::free(focusedFallbackRaw);
-    if (focusedFallback) return readOnlySidecarFailures;
+    if (readTestEnvironment("HARKEN_READ_ONLY_FALLBACK_ONLY"))
+        return readOnlySidecarFailures;
     std::cout << "============================================================\n";
     std::cout << "  数据库拆分和路径索引功能测试程序\n";
     std::cout << "============================================================\n";
@@ -6010,11 +7085,8 @@ int main(int argc, char* argv[]) {
     // 关闭数据库
     db.close();
 
-    char* focusedCaseRaw = nullptr;
-    size_t focusedCaseLen = 0;
-    if (_dupenv_s(&focusedCaseRaw, &focusedCaseLen, "AURA_TEST_DATABASE_FEATURES_CASE") == 0 && focusedCaseRaw) {
-        const std::string focused(focusedCaseRaw);
-        std::free(focusedCaseRaw);
+    if (const auto focusedCase = readTestEnvironment("AURA_TEST_DATABASE_FEATURES_CASE")) {
+        const std::string& focused = *focusedCase;
         if (focused == "cover_tile_membership") {
             int focusedFailures = 0;
             focusedFailures += testCoverWallGroupedSelectionIncludesAllFoldersWithoutFuzzyNeighbors();
@@ -6127,6 +7199,7 @@ int main(int argc, char* argv[]) {
     int coverThumbMaintenanceContractFailures = testCoverThumbMaintenanceSourceContract();
     int coverSamenessFailures = testCoverIdentitySamenessAcrossWallFacetAndPreview();
     int pureFolderFastPathFailures = testPureFolderSearchFastPathRespectsFolderBoundary();
+    int folderPlainKeywordFailures = testFolderPlainKeywordUsesFolderIndex();
     int naturalFilenameSortFailures = testFilenameSortingUsesNaturalNumericOrder();
     int playlistNaturalSortFailures = testPlaylistSortingUsesNaturalNumericOrder();
     int coverSparseRegistryFailures = testGlobalCoverFacetFallsBackWhenRegistrySparse();
@@ -6156,13 +7229,15 @@ int main(int argc, char* argv[]) {
     int waveformCompressionFailures = testWaveformCompressionRoundTripAndLegacyRawCompatibility();
     int tagFacetIndexFailures = testTagFacetIndexPrestoreAndFallback();
     int readOnlyPinyinFailures = testReadOnlyPinyinRecomputeStops();
+    int watcherSearchCountFailures = testSearchWorkerRecountsAfterWatcherRevision();
     int legacyWaveformBlobMigrationFailures =
         testLegacyWaveformBlobMigrationRunsOncePerLibrary() +
         testLegacyWaveformMigrationRetriesWhenCopyIsSkipped() +
         testLegacyWaveformMigrationFillsPartialSidecarRow();
 
     printSeparator("测试完成");
-    if (channelFailures == 0 && audioBoundaryFailures == 0 && coverDedupFailures == 0 &&
+    if (watcherSearchCountFailures == 0 &&
+        channelFailures == 0 && audioBoundaryFailures == 0 && coverDedupFailures == 0 &&
         coverDeferredFailures == 0 && largeCoverWallFailures == 0 &&
         coverWallPageFailures == 0 && coverWallSparsePageFailures == 0 &&
         smallCoverWallPageFailures == 0 &&
@@ -6177,6 +7252,7 @@ int main(int argc, char* argv[]) {
         coverThumbTerminalFailureFailures == 0 &&
         coverThumbMaintenanceContractFailures == 0 &&
         coverSamenessFailures == 0 && pureFolderFastPathFailures == 0 &&
+        folderPlainKeywordFailures == 0 &&
         naturalFilenameSortFailures == 0 &&
         playlistNaturalSortFailures == 0 &&
         coverSparseRegistryFailures == 0 &&
@@ -6231,6 +7307,7 @@ int main(int argc, char* argv[]) {
     std::cerr << "CoverThumbMaintenanceContract: " << coverThumbMaintenanceContractFailures << " assertion(s) failed.\n";
     std::cerr << "CoverIdentitySameness: " << coverSamenessFailures << " assertion(s) failed.\n";
     std::cerr << "PureFolderFastPathBoundary: " << pureFolderFastPathFailures << " assertion(s) failed.\n";
+    std::cerr << "FolderPlainKeywordIndex: " << folderPlainKeywordFailures << " assertion(s) failed.\n";
     std::cerr << "NaturalFilenameSort: " << naturalFilenameSortFailures << " assertion(s) failed.\n";
     std::cerr << "PlaylistNaturalSort: " << playlistNaturalSortFailures << " assertion(s) failed.\n";
     std::cerr << "CoverSparseRegistryFallback: " << coverSparseRegistryFailures << " assertion(s) failed.\n";

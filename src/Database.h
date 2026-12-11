@@ -143,6 +143,8 @@ struct AudioRecord {
     //    Key = DB column name (e.g., "subcategory", "library", "designer", "composer")
     //    All extended professional-audio/BWF/iXML fields stored here; kept off hot path.
     std::unordered_map<std::string, std::string> meta;
+    std::unordered_map<std::string, std::string> id3TextTags;
+    bool id3TextTagsRead = false;
 
     // Convenience accessor for extended meta (returns empty string if missing)
     const std::string& getMeta(const std::string& key) const {
@@ -150,6 +152,12 @@ struct AudioRecord {
         auto it = meta.find(key);
         return it != meta.end() ? it->second : kEmpty;
     }
+};
+
+struct SearchMetadataFieldMatch {
+    std::string field;
+    std::string value;
+    bool custom = false;
 };
 
 // F-006 metadata patch: only fields present in the maps are updated.
@@ -170,10 +178,21 @@ struct MetadataEditPatch {
     bool isEmpty() const { return fields.empty() && intFields.empty(); }
 };
 
+// 批量改元数据的增量进度：先对所有条目做网络库/路径预检（verifying），再逐条写入。
+// done/total 各自在自己的阶段内计数，调用方据此区分「准备」与「写入」。
+struct MetadataPatchProgress {
+    int done = 0;
+    int total = 0;
+    bool verifying = false;
+};
+using MetadataPatchProgressCallback = std::function<void(const MetadataPatchProgress&)>;
+
 struct BatchMetadataApplyResult {
     int total = 0;
     int success = 0;
     int failed = 0;
+    // 用户取消：整批回滚，success/failed 都保持 0，错误列表只留一条取消原因。
+    bool cancelled = false;
     std::vector<int64_t> failedFileIds;
     std::vector<std::string> errors;
 };
@@ -360,6 +379,9 @@ struct Playlist {
 struct SearchFilter {
     std::string keyword;
     std::string category;
+    std::string ucsSubcategoryValue;       // Exact normalized facet; matches either source.
+    std::string ucsSubcategoryPrefix;      // Canonical prefix; queried with indexed GLOB.
+    bool ucsSubcategoryEmptyOnly = false;  // Rows without either source.
     std::string folderPath;  // Filter by folder
     float minDuration = 0.0f;
     float maxDuration = 0.0f;
@@ -419,6 +441,14 @@ struct SearchFilter {
     // Sort fields consumed by query construction.
     int sortColumn = 0;      // 对应 SortColumn 枚举
     bool sortAscending = true;
+
+    // Keyset paging cursor: when `useAfterCursor` is set, "load more" continues
+    // after (afterFileName, afterId) instead of paying LIMIT ... OFFSET N, which
+    // has to walk and re-read every skipped row. Only the natural name ordering
+    // uses it; every other shape keeps the offset path.
+    bool useAfterCursor = false;
+    std::string afterFileName;   // file_name of the last row already on screen
+    int64_t afterId = 0;         // id of that row, as the tie-breaker
 
     // F-033: smart collection preset filters
     bool unplayedOnly = false;       // play_count = 0
@@ -515,6 +545,8 @@ public:
         int64_t     fileSize   = 0;
         int64_t     totalFrames = 0;
         int         sampleRate = 0;
+        std::string oldRoot;
+        uint64_t    databaseGeneration = 0;
     };
 
     enum class RelinkPathUpdateStatus : uint8_t {
@@ -541,6 +573,7 @@ public:
     struct RelinkCandidatePath {
         std::string path;
         RelinkMatchReason reason = RelinkMatchReason::ExactFileNameAndSize;
+        bool matchesRelativePath = false;
     };
 
     using RelinkCandidateMatches = std::vector<std::pair<
@@ -553,6 +586,68 @@ public:
         std::vector<std::string> failedRoots;
         std::string errorMessage;
         uint64_t scannedEntries = 0;
+        uint64_t unverifiedSources = 0;
+    };
+
+    struct RelinkPathUpdate {
+        RelinkCandidate source;
+        std::string targetPath;
+    };
+
+    struct RelinkBatchResult {
+        std::vector<RelinkPathUpdate> updated;
+        std::unordered_map<int, RelinkPathUpdateStatus> failures;
+    };
+
+    // 批量重新关联搜索的实时阶段，界面上用来说明“正在做什么”。
+    enum class RelinkSearchStage : uint8_t {
+        Idle,
+        CollectingMissing,  // 载入缺失记录
+        Indexing,           // 建立文件名+大小索引
+        ScanningRoots,      // 逐目录扫描
+    };
+
+    // 批量重新关联的实时进度。worker 线程写、界面每帧读：
+    // 计数器用原子量，当前目录字符串只在换目录时改写，但仍加锁，
+    // 保证界面读到的是一整条路径而不是被改了一半的字符串。
+    struct RelinkSearchProgress {
+        std::atomic<uint8_t>  stage{static_cast<uint8_t>(RelinkSearchStage::Idle)};
+        std::atomic<uint32_t> rootIndex{0};        // 正在扫描的目录序号，1 起
+        std::atomic<uint32_t> rootTotal{0};        // 本次要扫描的目录总数
+        std::atomic<uint64_t> missingRecords{0};   // 已收集到的缺失记录条数
+        std::atomic<uint64_t> scannedEntries{0};   // 已扫描目录项
+        std::atomic<uint64_t> matchedCandidates{0};// 已有候选的缺失记录条数
+        mutable std::mutex    currentRootMutex;
+        std::string           currentRoot;         // 正在扫描的目录
+
+        void Reset() {
+            stage.store(static_cast<uint8_t>(RelinkSearchStage::Idle),
+                        std::memory_order_release);
+            rootIndex.store(0, std::memory_order_release);
+            rootTotal.store(0, std::memory_order_release);
+            missingRecords.store(0, std::memory_order_release);
+            scannedEntries.store(0, std::memory_order_release);
+            matchedCandidates.store(0, std::memory_order_release);
+            SetCurrentRoot(std::string());
+        }
+
+        void SetStage(RelinkSearchStage value) {
+            stage.store(static_cast<uint8_t>(value), std::memory_order_release);
+        }
+
+        RelinkSearchStage Stage() const {
+            return static_cast<RelinkSearchStage>(stage.load(std::memory_order_acquire));
+        }
+
+        void SetCurrentRoot(std::string path) {
+            std::lock_guard<std::mutex> lock(currentRootMutex);
+            currentRoot = std::move(path);
+        }
+
+        std::string CurrentRoot() const {
+            std::lock_guard<std::mutex> lock(currentRootMutex);
+            return currentRoot;
+        }
     };
 
     /// 扫描/清理进度回调类型，用于 scanDirectory、scanDirectoryEx、removeMissingFilesDatabaseWide
@@ -560,7 +655,17 @@ public:
 
     // Initialize database.  Pass isPrimary=true for the single app-owned connection;
     // worker-thread local connections leave it false to skip one-time migrations.
-    bool open(const std::string& dbPath, bool isPrimary = false);
+    enum class UcsIndexOpenPolicy { Synchronous, DeferDirtyRepair };
+    enum class UcsIndexStartupState { Ready, Pending, Failed };
+    bool open(const std::string& dbPath, bool isPrimary = false,
+              UcsIndexOpenPolicy ucsIndexPolicy = UcsIndexOpenPolicy::Synchronous);
+    bool openForScan(const std::string& dbPath, const Database& library,
+                     const std::function<bool()>& isCancelled);
+    UcsIndexStartupState ucsIndexStartupState() const {
+        return m_ucsStartupState.load(std::memory_order_acquire);
+    }
+    void startDeferredUcsIndexRepair();
+    bool openForCoverKeyCachePersistence(const std::string& dbPath);
     // 打开只读连接（WAL 模式下不阻塞写操作，用于 SearchWorker 等纯读场景）
     bool openReadOnly(const std::string& dbPath);
     void close();
@@ -655,11 +760,26 @@ public:
 
     /// 仅更新 patch 中标记的字段（覆盖 / 清空 / 不修改）；会刷新 search_data
     bool applyMetadataPatch(int64_t fileId, const MetadataEditPatch& patch);
+    /// progress 每隔若干条回调一次；cancelFlag 置位后整批回滚并返回 cancelled=true。
+    /// 两个可选参数都可省略，同步调用点的行为不变。
     BatchMetadataApplyResult applyMetadataPatchBatch(const std::vector<int64_t>& fileIds,
-                                                     const MetadataEditPatch& patch);
+                                                     const MetadataEditPatch& patch,
+                                                     MetadataPatchProgressCallback progress = nullptr,
+                                                     std::atomic<bool>* cancelFlag = nullptr);
     /// 每条记录可使用不同 patch；按「更新字段掩码」分组，每组仅 prepare 一次再 bind/step
     BatchMetadataApplyResult applyMetadataPatchMany(
-        const std::vector<std::pair<int64_t, MetadataEditPatch>>& items);
+        const std::vector<std::pair<int64_t, MetadataEditPatch>>& items,
+        MetadataPatchProgressCallback progress = nullptr,
+        std::atomic<bool>* cancelFlag = nullptr);
+    /// 单列原值复核后整批写入：每条 patch 只能含 expectedColumn 一个字段，
+    /// 且该记录当前值必须仍等于 expectedValues；任一不符则整批不写（独立事务）。
+    /// expectedColumn 必须是 EditableTextColumns() 中的列。
+    BatchMetadataApplyResult applyMetadataPatchManyGuarded(
+        const std::vector<std::pair<int64_t, MetadataEditPatch>>& items,
+        const std::string& expectedColumn,
+        const std::unordered_map<int64_t, std::string>& expectedValues,
+        MetadataPatchProgressCallback progress = nullptr,
+        std::atomic<bool>* cancelFlag = nullptr);
 
     bool removeFile(int64_t id);
     bool removeFileByPath(const std::string& filePath);
@@ -684,11 +804,17 @@ public:
     /// 全库清理缺失：遍历 audio_files，检查磁盘存在性，删除不存在的记录。支持进度与取消。
     /// 与 docs/plans/2026-03-17-全库清理缺失功能设计.md 一致。
     int removeMissingFilesDatabaseWide(ScanProgressCallback callback = nullptr, std::atomic<bool>* cancelFlag = nullptr);
+    /// 统计全库缺失条数（只读探测，不改库）。供清理前二次确认框显示影响范围。
+    /// NAS 断开 / 凭据过期（Unreachable）不计入缺失，与被清理逻辑保持一致。
+    int countMissingFilesOnDisk(ScanProgressCallback callback = nullptr, std::atomic<bool>* cancelFlag = nullptr);
     AudioRecord getFileByPath(const std::string& filePath);
     AudioRecord getFileById(int64_t id);
 
     // Search and query
+    static std::string searchQuerySyntaxError(const SearchFilter& filter);
     std::vector<AudioRecord> searchFiles(const SearchFilter& filter, int limit = 1000, int offset = 0);
+    static std::vector<SearchMetadataFieldMatch> findOptionalMetadataMatches(
+        const AudioRecord& record, const std::string& query);
     int64_t searchFilesCount(const SearchFilter& filter);
     std::vector<AudioRecord> searchFilesRandom(const SearchFilter& filter, int limit = 500);
     std::vector<AudioRecord> getAllFiles(int limit = 10000, int offset = 0);
@@ -746,6 +872,18 @@ public:
     int countAudioCoverKeyCandidates();
     bool isCoverTileMembershipMaintenancePending();
     int repairCoverTileMembershipBatch(int batchSize);
+    // One-time FLAC/OGG backfill: returns >0 processed rows, 0 when idle
+    // without progress, -1 when it has completed or cannot run.
+    int refreshLegacyVorbisMetadataBatch(int batchSize);
+    // Fill-only write used by the backfill: a target column is written only
+    // while it is still empty, in the same statement, so a concurrent manual
+    // edit survives. Values left empty and a null tag pointer are not written.
+    bool fillLegacyVorbisColumns(int64_t fileId,
+                                 const std::string& composer,
+                                 const std::string& bpm,
+                                 const std::string& musicalKey,
+                                 const std::string& trackYear,
+                                 const std::unordered_map<std::string, std::string>* customTags);
     int64_t countAudioCoverPresenceCandidates();
     int countCoverRegistryEntries();
     int pruneOrphanCoverCaches();
@@ -925,6 +1063,7 @@ public:
     int64_t countFilesEligibleForPersistentDetailCache();
     
     int64_t getFolderFileCount(const std::string& folderPath);
+    int64_t countFolderPathRange(const std::string& folderPath);
     int64_t getFolderFileCountById(int64_t folderId); // 使用DirectoryID查询，速度更快
 
     // Folder hierarchy
@@ -945,7 +1084,37 @@ public:
     // Metadata value lists (for filter UI)
     std::vector<std::string> getUniqueArtists(int limit = 2000);
     std::vector<std::string> getUniqueAlbums(int limit = 2000);
+    struct UcsSubcategoryFacetValue {
+        std::string rawValue;
+        std::string source; // "vendor" or "user"
+        int64_t fileCount = 0;
+    };
+    struct UcsSubcategoryFacet {
+        std::string normalizedValue;
+        int64_t fileCount = 0; // Distinct files across either source.
+        bool unassigned = false;
+        std::vector<std::string> sources; // Distinct sources present, in index order.
+        std::vector<UcsSubcategoryFacetValue> values;
+    };
+    struct UcsCsvImportResult {
+        bool success = false;
+        int written = 0;
+        int skipped = 0;
+        int conflicts = 0;
+        int inserted = 0; // Metadata import never creates audio_files rows.
+        std::string error;
+    };
     std::vector<std::string> getUniqueCategories(int limit = 2000);
+    std::vector<UcsSubcategoryFacet> getUcsSubcategoryFacets(int limit);
+    // Index-only rows for the picker (counts + sources); no audio_files join, safe to load
+    // from a worker with its own read-only connection.
+    static bool loadUcsSubcategoryFacetSummaryFromFile(const std::string& dbPath, int limit,
+                                                       std::vector<UcsSubcategoryFacet>* facets,
+                                                       std::string* error);
+    // Original spellings for one normalized value, fetched on demand by the picker tooltip.
+    std::vector<UcsSubcategoryFacetValue> getUcsSubcategoryFacetValues(const std::string& normalizedValue);
+    std::string exportUcsMetadataCsv() const;
+    UcsCsvImportResult importUcsMetadataCsv(const std::string& csvText);
 
 // Music Mode: Album Grid (F-033)
     struct AlbumEntry {
@@ -1191,7 +1360,7 @@ public:
     std::vector<std::string> getDistinctFolderPaths();
 
     /** 极速搜索联想词，基于 FTS5 Vocab 树状索引，百万级库 <1ms */
-    std::vector<std::string> getSearchSuggestions(const std::string& query, int limit = 10);
+    std::vector<std::string> getSearchSuggestions(const std::string& query, int limit, int maxTermBytes);
 
     /** 设置 AppSettings 指针，用于访问性能模式设置 */
     void setSettings(struct AppSettings* settings);
@@ -1208,6 +1377,11 @@ public:
     bool rebuildFolderIndex();
     /** 删除/移动文件后调用，使 facet 总数与文件夹树数量下次从数据库重算 */
     bool invalidateFacetQueryCache();
+    std::optional<std::string> externalAiMetadataRevision() const;
+    void clearSearchCountMemoryCache() {
+        std::lock_guard<std::mutex> lock(m_searchCountCacheMutex);
+        m_countMemCache.clear();
+    }
     bool rebuildTagFacetIndex();
     bool invalidateTagFacetIndex();
     bool isTagFacetIndexValid() const;
@@ -1265,7 +1439,22 @@ public:
     RelinkSearchResult findRelinkCandidatesDetailed(
         const std::vector<std::string>& searchRoots,
         std::atomic<bool>* cancelFlag = nullptr,
-        std::atomic<uint64_t>* scannedEntries = nullptr);
+        std::atomic<uint64_t>* scannedEntries = nullptr,
+        RelinkSearchProgress* progress = nullptr);
+    RelinkSearchResult inspectMissingRelinkSources(
+        std::atomic<bool>* cancelFlag = nullptr,
+        std::atomic<uint64_t>* scannedEntries = nullptr,
+        RelinkSearchProgress* progress = nullptr);
+    RelinkSearchResult findBatchRelinkCandidates(
+        const std::string& replacementRoot,
+        std::atomic<bool>* cancelFlag = nullptr,
+        std::atomic<uint64_t>* scannedEntries = nullptr,
+        RelinkSearchProgress* progress = nullptr);
+    RelinkBatchResult applyRelinkBatch(
+        const std::vector<RelinkPathUpdate>& changes,
+        bool undo,
+        std::atomic<bool>* cancelFlag = nullptr,
+        std::atomic<uint64_t>* handled = nullptr);
 
     void mergeLibraryRoots(const std::vector<std::string>& roots);
     std::vector<std::string> getLibraryRoots() const;
@@ -1278,6 +1467,7 @@ public:
 
 // 文件系统监听（VFS监听）
     void startFileSystemWatcher(const std::vector<std::string>& watchDirectories);
+    void refreshFileSystemWatcher();
     void stopFileSystemWatcher();
     void handleFileSystemEvent(const std::string& filePath, bool isAdded, bool isDeleted, bool isModified);
 
@@ -1418,10 +1608,16 @@ private:
     static bool startsWithPathPrefix(const std::string& pathNorm, const std::string& prefixNorm);
     void pruneFsDedupeLocked(uint64_t nowMs);
     bool shouldSuppressWatcherEvent(const FileSystemWatcher::FileEvent& event);
+    AudioRecord getWatcherFileByPath(const std::string& filePath);
+    bool upsertFile(const AudioRecord& record, bool refreshFolderCount);
+    void refreshIndexedFolderCounts(const std::string& folder, const std::string& otherFolder = {});
+    void refreshWavPackCorrection(const std::string& correctionPath);
+    void notifyWatcherChange(WatcherChangeType type, const std::string& path);
 
     std::vector<std::string> getNetworkLibraryRoots() const;
     bool setFileTagsInTransaction(int64_t fileId, const std::vector<std::string>& tagNames);
-    bool createTables();
+    bool createTables(UcsIndexOpenPolicy ucsIndexPolicy);
+    bool rebuildUcsSubcategoryIndexIfDirty();
     bool executeSQL(const std::string& sql);
     int64_t getLastInsertId();
     bool requireFts5();
@@ -1558,6 +1754,24 @@ public:
         int limit, int64_t lastClaimedFileId, bool incrementalOnly);
     bool saveWaveformDetailBatch(const std::vector<WaveformDetailBatchEntry>& batch);
 private:
+    bool openReadOnlyConnection(const std::string& dbPath);
+    void closeConnection();
+    struct RelinkPathStatement;
+    bool updateFilePathImpl(
+        const std::string& oldPath,
+        const std::string& newPath,
+        const std::string& newFileName,
+        RelinkPathUpdateStatus* relinkResult,
+        int expectedId,
+        std::optional<int64_t> expectedSize,
+        RelinkPathStatement* batchStatement = nullptr);
+    RelinkSearchResult collectRelinkSources(
+        const std::vector<std::string>& searchRoots,
+        bool inspectionOnly,
+        std::atomic<bool>* cancelFlag,
+        std::atomic<uint64_t>* scannedEntries,
+        RelinkSearchProgress* progress,
+        std::vector<std::string>* sourceRoots = nullptr);
     FolderSubtreeRemovalResult removeFolderSubtreeFromDbImpl(const std::string& folderPath, bool deleteFilesFromDisk);
     void onOrphanCoverCachesPruned(int removed);
     // Caller holds m_writerSerializeMutex.
@@ -1674,12 +1888,20 @@ public:
     void clearQueryProgressHandler();
 
     sqlite3* m_db = nullptr;
+    std::mutex m_connectionLifecycleMutex;
+    uint64_t m_relinkDatabaseGeneration = 0;
     // T-295: tab-sync revision counter. Initialized to 1 so a fresh tab
     // with resultsBuiltAtRevision=0 always reads as stale on first activation.
     std::atomic<uint64_t> m_dataRevision{1};
     std::string m_lastError;
     std::string m_mainDbPath;  // 主数据库路径（meta.db）
+    bool m_hasId3TextTags = false;
+    bool m_hasHarkenMeta = false;
+    bool m_hasUserSubcategory = false;
     bool m_isPrimaryConnection = false;  // true only for the single app-owned DB connection
+    std::atomic<UcsIndexStartupState> m_ucsStartupState{UcsIndexStartupState::Ready};
+    std::atomic<bool> m_cancelUcsStartupRepair{false};
+    std::thread m_ucsStartupRepair;
     // True only for databases created fresh under the adaptive mini-waveform regime
     // (app_meta 'mini_waveform_density' == "adaptive"). Legacy DBs stay on the fixed
     // 128/160 peak budget so existing waveform caches are not invalidated. Set in createTables().
@@ -1694,13 +1916,17 @@ public:
     // Cleared by invalidateFacetQueryCache().
     struct CountMemCacheEntry { int64_t count; int64_t expirySec; };
     std::unordered_map<std::string, CountMemCacheEntry> m_countMemCache;
+    std::mutex m_searchCountCacheMutex;
     int64_t m_cachedFileCount = -1;
     uint64_t m_cachedFileCountRevision = 0;
     std::chrono::steady_clock::time_point m_cachedFileCountTime{};
     std::string m_blobsDbPath; // 封面数据库路径（blobs.db）
     std::string m_waveformsDbPath; // 波形数据库路径（waveforms.db）
 
-    FileSystemWatcher* m_fileSystemWatcher = nullptr;
+    std::unique_ptr<FileSystemWatcher> m_fileSystemWatcher;
+    std::vector<std::string> m_watcherLibraryRoots;
+    std::thread m_watcherRootRefreshThread;
+    std::atomic<bool> m_watcherRootsRefreshing{false};
     WatcherChangeCallback m_watcherChangeCallback;
 
     struct AppSettings* m_settings = nullptr;  // 指向 AppSettings 的指针，用于访问性能模式设置

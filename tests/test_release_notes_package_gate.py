@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import sys
+import unicodedata
 import zipfile
 
 import pytest
@@ -17,8 +18,14 @@ def history(version="1.2.3", **changes):
         "version": version,
         "release_date": "2026-10-19",
         "headline": "修复自动更新",
+        "headline_en": "Automatic update fixes",
         "contributors": ["Harken Search Team"],
-        "items": [{"category": "fix", "text": "更新成功后正确显示状态"}],
+        "items": [{
+            "category": "fix",
+            "text": "更新成功后正确显示状态",
+            "title_en": "Update status",
+            "text_en": "Shows the correct status after an update.",
+        }],
     }
     entry.update(changes)
     return {"schema_version": 2, "releases": [entry]}
@@ -46,6 +53,72 @@ def test_package_gate_writes_current_version_notes_to_release_directory(tmp_path
     target = pack_engine.prepare_release_notes("1.2.3", tmp_path / "release", source)
     assert target.name == "aris_release_notes.json"
     assert json.loads(target.read_text(encoding="utf-8"))["releases"][0]["contributors"] == ["Harken Search Team"]
+
+
+@pytest.mark.parametrize(("missing", "patch"), [
+    ("headline_en", {"headline_en": "  "}),
+    ("title_en", {"items": [{"category": "fix", "text": "修复", "text_en": "Fixed"}]}),
+    ("text_en", {"items": [{"category": "fix", "text": "修复", "title_en": "Fix"}]}),
+])
+def test_package_gate_rejects_missing_flat_english(tmp_path, missing, patch):
+    source = tmp_path / "history.json"
+    source.write_text(json.dumps(history(**patch)), encoding="utf-8")
+    output = tmp_path / "release"
+    with pytest.raises(ValueError, match=missing):
+        pack_engine.prepare_release_notes("1.2.3", output, source)
+    assert not (output / pack_engine.RELEASE_NOTES_FILENAME).exists()
+
+
+@pytest.mark.parametrize(("missing", "section_fields", "group"), [
+    ("title_en", {}, {"list": ["修复"], "list_en": {"修复": "Fixed"}}),
+    ("list_en", {"title_en": "Fixes"}, {
+        "list": ["新增", "修复"], "list_en": {"新增": "Added", "旧原文": "Old translation"}
+    }),
+    ("title_en", {"title_en": "Fixes"}, {
+        "list": [{"title": "更新", "description": "修复", "description_en": "Fixed"}]
+    }),
+    ("description_en", {"title_en": "Fixes"}, {
+        "list": [{"title": "更新", "description": "修复", "title_en": "Update"}]
+    }),
+])
+def test_package_gate_rejects_missing_grouped_english(tmp_path, missing, section_fields, group):
+    source = tmp_path / "history.json"
+    sections = [{"title": "问题修复", "items": [{"name": "Team", **group}], **section_fields}]
+    source.write_text(json.dumps(history(items=[], sections=sections)), encoding="utf-8")
+    output = tmp_path / "release"
+    with pytest.raises(ValueError, match=missing):
+        pack_engine.prepare_release_notes("1.2.3", output, source)
+    assert not (output / pack_engine.RELEASE_NOTES_FILENAME).exists()
+
+
+def test_desktop_history_has_complete_english_in_supported_formats():
+    document = json.loads((ROOT / "installer/harken_release_history.json").read_text(encoding="utf-8"))
+    releases = {record["version"]: record for record in document["releases"]}
+    expected_counts = (3, 7, 2, 7, 5, 16, 11, 3, 63, 33)
+    for patch_number, expected_count in enumerate(expected_counts, start=38):
+        version = f"1.0.{patch_number}"
+        record = releases[version]
+        translations = [record.get("headline_en")]
+        item_count = 0
+        for section in record["sections"]:
+            translations.append(section.get("title_en"))
+            for group in section["items"]:
+                for entry in group["list"]:
+                    item_count += 1
+                    if isinstance(entry, str):
+                        translations.append(group.get("list_en", {}).get(entry))
+                    else:
+                        if entry["title"]:
+                            translations.append(entry.get("title_en"))
+                        translations.append(entry.get("description_en"))
+        assert item_count == expected_count, version
+        for translation in translations:
+            assert isinstance(translation, str) and translation.strip(), version
+            assert not any(
+                unicodedata.name(character, "").startswith("CJK UNIFIED IDEOGRAPH")
+                or unicodedata.name(character, "").startswith("CJK COMPATIBILITY IDEOGRAPH")
+                for character in translation
+            ), (version, translation)
 
 
 def test_package_gate_rejects_duplicate_version_before_writing(tmp_path):
@@ -133,12 +206,20 @@ def test_package_gate_rejects_invalid_dates(tmp_path, release_date):
 
 def test_update_payload_replaces_old_notes_and_preserves_readable_history(tmp_path):
     old = history(version="1.2.2")["releases"][0]
+    del old["headline_en"]
+    del old["items"][0]["title_en"]
+    del old["items"][0]["text_en"]
     document = history(
         items=[],
         contributors=["HarkenDeveloper-zhongziyu"],
-        sections=[{"title": "本次更新", "items": [{
+        sections=[{"title": "本次更新", "title_en": "This update", "items": [{
             "name": "HarkenDeveloper-zhongziyu",
-            "list": [{"title": "更新说明", "description": "更新后可阅读本次改动。"}],
+            "list": [{
+                "title": "更新说明",
+                "description": "更新后可阅读本次改动。",
+                "title_en": "Release notes",
+                "description_en": "Read the changes after updating.",
+            }],
         }]}],
     )
     document["releases"].append(old)

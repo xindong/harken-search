@@ -10,12 +10,14 @@
 #endif
 #include "DockTabGroups.h"
 #include "DawSendFeedback.h"
+#include "FolderAutoplayWait.h"
 // SoundManager - 应用状态模块
 // AppState.h - 应用状态、设置、标签页结构
 // 注意：这是权威定义，main.cpp 中不再重复定义这些类型
 
 #include <string>
 #include <cstdio>  // H2b: getScanFile snprintf
+#include <functional>
 #include <vector>
 #include <set>
 #include <map>
@@ -43,15 +45,18 @@ typedef unsigned int GLuint;
 #include <cctype>
 
 #include "imgui.h"
+#include "TooltipHoverDelay.h"
 #include "Localization.h"
 #include "AudioEngine.h"
 #include "BackfillQueue.h"
 #include "SpectrogramMath.h"
+#include "WaveformSpectralColor.h"
 #include "WaveformPresentationPolicy.h"
 #include "FolderTreePathModePolicy.h"
 #include "AIEngine.h"
 #include "NamingScript.h"
 #include "BatchRenamePolicy.h"
+#include "BatchMetadataRuleEdit.h"
 #include "SendToTargetSurfaceModel.h"
 #include "ScanWorkflow.h"
 #include "ScanDialogPresentation.h"
@@ -196,25 +201,7 @@ inline bool HoveredForLabel() {
     return g_showGuidedTooltips && ImGui::IsItemHovered();
 }
 
-// Gated wrappers for ImGui tooltip entry points.
-// Callers use these wrappers so the setting is applied consistently.
-
-namespace HarkenSearch {
-    inline void SetTooltip(const char* fmt, ...) IM_FMTARGS(1);
-    inline void SetTooltip(const char* fmt, ...) {
-        if (!g_showGuidedTooltips) return;
-        va_list args;
-        va_start(args, fmt);
-        ImGui::SetTooltipV(fmt, args);
-        va_end(args);
-    }
-    inline bool BeginTooltip() {
-        if (!g_showGuidedTooltips) return false;
-        ImGui::BeginTooltip();
-        return true;
-    }
-    inline void EndTooltip() { ImGui::EndTooltip(); }
-}
+// Gated tooltip wrappers live in TooltipHoverDelay.h so every TU can use them.
 #include "FileBrowser.h"
 #include "Database.h"
 #include "PlaylistCollectionIndex.h"
@@ -630,6 +617,9 @@ struct ListTab {
     // Search/filter state
     char searchBuffer[256] = "";
     std::string lastAppliedSearchText;
+    FilterQueryState filterQueryState = FilterQueryState::Idle;
+    std::string filterQueryError;
+    bool filterQuerySyntaxError = false;
     bool focusSearchBar = false;
     std::string selectedFolderPath;
     bool folderFilterActive = false;
@@ -640,6 +630,9 @@ struct ListTab {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterText;
     std::string categoryFilterText;
+    std::string subcategoryPrefixFilterText;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int formatFilterIndex = 0;
     int channelFilterIndex = 0;
     float minDurationFilter = 0.0f;
@@ -662,6 +655,8 @@ struct ListTab {
     bool showWMA = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
+    bool showWv = true;
+    bool showClipPackage = true;
     
     // Pagination
     int64_t totalFileCount = 0;
@@ -763,6 +758,9 @@ struct TabPresetEntry {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterText;
     std::string categoryFilterText;
+    std::string subcategoryPrefixFilterText;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int         formatFilterIndex = 0;
     int         channelFilterIndex = 0;
     float       minDurationFilter = 0.0f;
@@ -785,6 +783,8 @@ struct TabPresetEntry {
     bool        showWMA = true;
     bool        showOther = true;
     bool        showLosslessWavPack = false;
+    bool        showWv = true;
+    bool        showClipPackage = true;
     std::string findSameFilenameQuery;
     bool        findSameFilenameActive = false;
     int64_t     selectedPlaylistId = -1;
@@ -807,6 +807,20 @@ struct SavedSearchEntry {
     bool pinned = false;
 };
 
+struct UiFontFamilies {
+    static constexpr const char* SourceHanSans = "source-han-sans-sc";
+    static constexpr const char* Inter = "inter";
+    static constexpr const char* JetBrainsMono = "jetbrains-mono";
+
+    bool chinese = false;
+    bool english = false;
+    bool numerals = false;
+
+    bool operator==(const UiFontFamilies& other) const {
+        return chinese == other.chinese && english == other.english && numerals == other.numerals;
+    }
+};
+
 // Application Settings
 
 struct AppSettings {
@@ -825,6 +839,7 @@ struct AppSettings {
     bool autoplayOnSelect = true;      // Both compatibility flags derive from listeningMode.
     bool continuousPlayback = false;
     bool shufflePlayback = false;
+    bool autoplayFolderOnClick = false; // REQ-20261209: 点击文件夹自动播放该目录下第一个音频（默认关，独立于 autoplayOnSelect）
 
     // Sync autoplayOnSelect/continuousPlayback from listeningMode
     void syncFromListeningMode() {
@@ -872,11 +887,18 @@ struct AppSettings {
     int fontSize = 13;
     int listFontSize = kDefaultListFontPx;
     int readingFontSize = kDefaultReadingFontPx;   // unified reading-surface font size (replaces listFontSize for reading)
+    UiFontFamilies uiFontFamilies;
     // Application-level interface scale (80-200). Multiplies the monitor DPI so the
     // whole UI can grow or shrink without changing Windows scaling.
     int uiScalePercent = 100;
+#ifdef __APPLE__
+    static constexpr float kMacSettingsDialogMinWidth = 760.f;
+    float settingsDialogWidth = 1120.0f;
+    float settingsDialogHeight = 800.0f;
+#else
     float settingsDialogWidth = 860.0f;
     float settingsDialogHeight = 560.0f;
+#endif
     float waveformPanelHeight = 200.0f;
     float sidebarRelatedPathsHeight = 104.0f;
     float meterWidth = 68.0f;  // Loudness meter width (px); user-draggable, clamp [40, 300]
@@ -1043,6 +1065,9 @@ struct AppSettings {
     int thumbnailMaxResolution = 512; // 封面缩略图精度：128, 256, 512
     int threadLimit = -1;             // 后台线程策略：0=自动, 1=单线程, -1=满载
     int similarityAnalysisConcurrency = 4; // 相似分析/索引构建并发数 1-16，下次运行生效
+    // 相似分析「分析结果」弹窗尺寸：用户拖过边缘后沿用上次结果
+    float similarAnalysisReportWidth = 1180.0f;
+    float similarAnalysisReportHeight = 780.0f;
 
     // --- Send to DAW ---
     std::vector<DawTarget> dawTargets;  // 数据层不限数量，UI/快捷键只暴露前 3 槽位
@@ -1620,6 +1645,20 @@ struct AppState {
     FileBrowser fileBrowser;
     Database database;
     HarkenSearch::FolderRemovalTask<FolderSubtreeRemovalResult> folderRemoval;
+    // 批量改元数据的后台会话：一次只跑一批，完成后由界面线程取走结果回填。
+    HarkenSearch::BatchBackgroundTask<BatchMetadataApplyResult> metadataBatch;
+    std::function<void(const BatchMetadataApplyResult&, bool)> metadataBatchDone;
+    std::string metadataBatchMessage;
+    bool metadataBatchMessageFailed = false;
+    using MetadataBatchSink =
+        HarkenSearch::BatchBackgroundTask<BatchMetadataApplyResult>::ProgressSink;
+    using MetadataBatchWork =
+        std::function<BatchMetadataApplyResult(MetadataBatchSink&, std::atomic<bool>*)>;
+    // 把一批元数据写入挪到后台；已有一批在跑时不排队也不合并，直接返回 false。
+    bool StartMetadataBatch(MetadataBatchWork work, std::function<void(const BatchMetadataApplyResult&, bool)> done);
+    // 每帧开头调用：完成后在界面线程取一次结果并交给提交点自己的收尾。
+    void PumpMetadataBatch();
+    void RequestMetadataBatchCancel();
     HarkenSearch::LibraryTaskNotice folderRemovalNotice;
     HarkenSearch::LibraryTaskNotice scanTaskNotice;
     HarkenSearch::LibraryTaskNotice manualSimilarityNotice;
@@ -1675,6 +1714,7 @@ struct AppState {
     std::string currentDbPathUtf8;
     std::vector<std::string> recentDbPathsUtf8;
     bool startupNeedsDatabaseSetup = false;
+    bool ucsStartupSearchDeferred = false;
     StartupDatabaseSetupReason startupDatabaseSetupReason =
         StartupDatabaseSetupReason::None;
 
@@ -1704,6 +1744,7 @@ struct AppState {
     bool showCreateFolderDialog = false;
     bool showSettingsDialog = false;
     bool openDawIntegrationSettings = false;
+    bool openRelinkMaintenanceSettings = false;
 
     // 子播放列表 dialog state (transient, F-017 v2)
     bool   pendingNewSubDialog = false;
@@ -1741,6 +1782,14 @@ struct AppState {
     std::string dbManagerSelectedPath;       // 当前在数据网格中选中的数据库路径
     bool showDbDestroyConfirmDialog = false; // 控制高危操作：销毁二次确认弹窗
     std::string dbDestroyErrorMsg;           // 销毁失败时的错误回显
+    // 清理全库缺失记录：二次确认（TASK-20261127-DBF8AD）。条数在弹窗前异步探测一次并缓存。
+    bool showCleanMissingConfirmDialog = false;
+    std::atomic<int> cleanMissingCandidateCount{-1};  // -1 = 尚未探测/探测中，>=0 = 可移除条数
+    std::atomic<bool> cleanMissingCountActive{false};
+    std::atomic<bool> cleanMissingCountCancel{false};
+    std::thread cleanMissingCountThread;   // 可 join：切库/退出前必须收掉，不能让它碰到已关闭的连接
+    // 完全重建波形缓存：二次确认（入口仍在文件菜单，TASK-20261127-DBF8AD）。
+    bool showWaveformRebuildConfirm = false;
 
     bool showCloseChoicePopup = false;
     bool closeChoiceRemember = false;
@@ -2107,7 +2156,10 @@ struct AppState {
     std::mutex scanTaskMutex;
     std::shared_ptr<std::atomic<bool>> scanTaskCancelToken;
     std::atomic<uint64_t> scanTaskGeneration{0};
-    bool needsDatabaseRefresh = false;
+#ifdef __APPLE__
+    std::atomic<uint64_t> macMissingRecordsRefreshGeneration{0};
+#endif
+    std::atomic<bool> needsDatabaseRefresh{false};
     bool needsCoverWallReload = false;
     bool coverWallDisplayRefreshRequested = false;
     bool coverWallDatabaseInvalidationRequested = false;
@@ -2349,26 +2401,50 @@ struct AppState {
 
     struct RelinkToolState {
         bool        scanning  = false;
-        std::string searchRoot;    // extra search dir (empty = watched dirs only)
+        bool        writing = false;
+        bool        undoing = false;
+        bool        onlyPending = true;
+        std::string databasePath;
+        std::string searchRoot;
+        std::string scanningRoot;
+        std::string auditionPath;
+        uint64_t    auditionLoadToken = 0;
+        char        folderInput[2048] = {};
         Database::RelinkCandidateMatches results;
         Database::RelinkSearchResult searchReport;
         std::unordered_map<int, int> selectedByOrphanId; // cand.id → chosen path index
         std::unordered_map<int, Database::RelinkPathUpdateStatus> updateFailures;
+        std::unordered_set<int> updatedIds;
+        std::vector<Database::RelinkPathUpdate> lastBatch;
+        std::vector<std::string> oldRoots;
+        std::vector<int> visibleRows;
+        int         oldRootIndex = 0;
+        int         ready = 0;
+        int         automatic = 0;
+        int         pending = 0;
+        int         missing = 0;
+        int         lastSuccess = -1;
+        int         lastUnchanged = 0;
+        uint64_t    writeTotal = 0;
+        bool        cancelled = false;
         bool        failedRootsExpanded = false;
-        bool        confirmed = false;
     };
     RelinkToolState relinkTool;
-    Database::RelinkPathUpdateStatus relinkPathUpdateStatus =
-        Database::RelinkPathUpdateStatus::Failed;
     Database::RelinkCandidateMatches pendingRelinkToolResults;
     Database::RelinkSearchResult pendingRelinkToolSearchReport;
     uint64_t                 pendingRelinkToolGeneration = 0;
     std::atomic<uint64_t>    relinkToolSearchGeneration{0};
-    std::atomic<uint64_t>    relinkToolSearchScannedEntries{0};
+    // 工具面板的实时扫描进度：阶段、目录序号/总数、已扫描项、已匹配条数。
+    Database::RelinkSearchProgress relinkToolProgress;
     std::thread              relinkToolSearchThread;
     std::atomic<bool> relinkToolSearchDone{false};
     std::atomic<bool> relinkBannerSearchCancel{false};
     std::atomic<bool> relinkToolSearchCancel{false};
+    std::atomic<bool> relinkToolWriteCancel{false};
+    std::atomic<bool> relinkToolWriteDone{false};
+    std::atomic<uint64_t> relinkToolWriteHandled{0};
+    std::thread relinkToolWriteThread;
+    Database::RelinkBatchResult pendingRelinkToolWrite;
     std::mutex relinkWorkflowResultMutex;
     std::vector<std::thread> retiredRelinkSearchThreads;
 
@@ -2589,6 +2665,9 @@ struct AppState {
     std::vector<std::string> artistFilterAlternates;
     std::string albumFilterBuffer;
     std::string categoryFilterBuffer;
+    std::string subcategoryPrefixFilterBuffer;
+    std::string subcategoryFilterNormalized;
+    bool subcategoryEmptyFilterActive = false;
     int formatFilterIndex = 0;
     int channelFilterIndex = 0;
     float minDurationFilter = 0.0f;
@@ -2620,6 +2699,8 @@ struct AppState {
     bool showWMA = true;
     bool showOther = true;
     bool showLosslessWavPack = false;
+    bool showWv = true;
+    bool showClipPackage = true;
     
     bool shouldShowFile(const AudioRecord& record) const;
 
@@ -2641,7 +2722,7 @@ struct AppState {
     int64_t randomTotalPool = 0;
     std::set<int64_t> playedFileIds;
     bool randomAllPlayed = false;
-    static const int RANDOM_PAGE_SIZE = 50;
+    static constexpr int RANDOM_PAGE_SIZE = 50;
     
     void resetRandomSampling();
 
@@ -2666,7 +2747,7 @@ struct AppState {
     // 主波形默认高精度
     // Main waveform default precision. Higher zoom-only detail is generated
     // on demand and should not be treated as the persistent default cache tier.
-    static const int WAVEFORM_DEFAULT_DETAIL_PEAKS = 3000;
+    static constexpr int WAVEFORM_DEFAULT_DETAIL_PEAKS = 3000;
     
 // 内存预算管理器（字节预算）
     class MemoryBudget* memoryBudget = nullptr;  // 全局内存预算管理器
@@ -2760,14 +2841,11 @@ struct AppState {
     double waveformTaskDoneAt = 0.0;
     bool coverTaskWasActive = false;
     double coverTaskDoneAt = 0.0;
-    bool backfillTaskWasActive = false;
-    double backfillTaskDoneAt = 0.0;
     bool updateTaskWasActive = false;
     double updateTaskDoneAt = 0.0;
     bool updateTaskDismissed = false;
     HarkenSearch::LibraryTaskPhase waveformTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
     HarkenSearch::LibraryTaskPhase coverTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
-    HarkenSearch::LibraryTaskPhase backfillTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
     bool exportTaskWasActive = false;
     double exportTaskDoneAt = 0.0;
     bool pauseBackfillResumeDone = false;
@@ -2781,6 +2859,16 @@ struct AppState {
     bool wwiseTaskWasActive = false;
     double wwiseTaskDoneAt = 0.0;
     bool wwiseTaskDismissed = false;
+    bool metadataTaskWasActive = false;
+    double metadataTaskDoneAt = 0.0;
+    bool metadataTaskDismissed = false;
+    // 批量编辑弹窗的会话号：提交保存时记下来，完成时只关“同一次弹窗”，不关后来新开的草稿。
+    int metadataEditDialogGeneration = 0;
+    // 批量编辑弹窗：写入完成后由它下一帧自己关掉。
+    bool metadataEditDialogCloseRequested = false;
+    HarkenSearch::LibraryTaskPhase metadataTaskLastPhase = HarkenSearch::LibraryTaskPhase::Succeeded;
+    // 完成时的读法：写入成功／取消／失败各记一次，供浮层说明这次到底改没改库。
+    int metadataTaskAppliedCount = 0;
     int waveformMenuVisibleFrame = -1;
 
     bool coverRebuildActive = false;
@@ -2886,6 +2974,38 @@ struct AppState {
         panel.floatH = 600.0f;
         return panel;
     }();
+    PanelState panelBatchEdit = [] {
+        PanelState panel;
+        panel.visible = false;
+        panel.floating = true;
+        panel.dockSide = DockSide::Right;
+        panel.dockedWidth = 560.0f;
+        panel.dockedHeight = 480.0f;
+        panel.floatW = 1040.0f;
+        panel.floatH = 700.0f;
+        return panel;
+    }();
+    PanelState panelRelink = [] {
+        PanelState panel;
+        panel.visible = false;
+        panel.dockSide = DockSide::Right;
+        panel.dockedWidth = 560.0f;
+        panel.floatW = 760.0f;
+        panel.floatH = 620.0f;
+        return panel;
+    }();
+    bool showRelinkDialog = false;
+    // Docked like the other function windows; the timeline is wide and short,
+    // so its home is the band below the result list.
+    PanelState panelClipTracks = [] {
+        PanelState panel;
+        panel.visible = false;
+        panel.dockSide = DockSide::Bottom;
+        panel.dockedHeight = 220.0f;
+        panel.floatW = 720.0f;
+        panel.floatH = 320.0f;
+        return panel;
+    }();
     std::vector<ModulePanelInstanceState> modulePanels;
     ModulePanelLayoutState modulePanelLayout;
     
@@ -2897,6 +3017,7 @@ struct AppState {
 
     // Folder auto-rename
     bool showFolderAutoRenameDialog = false;
+    aura::ui::StandaloneWindowState folderAutoRenameWindow;
     char folderRenameRoot[512] = "";
     bool folderRenameRecursiveFolders = false;
     bool folderRenameScanRecursive = true;
@@ -2913,7 +3034,8 @@ struct AppState {
     std::unordered_set<std::string> meterFollowupPending;
 
     // Waveform visualization options
-    WaveformColorMode waveformColorMode = WaveformColorMode::FrequencyColored;
+    WaveformColorMode waveformColorMode = WaveformColorMode::Classic;
+    WaveformSpectralColor::PaletteRange waveformPalette;
     bool showLoudnessMeter = true;
     bool showSpectrogram = true;
     bool showLoudnessOverlay = false;
@@ -2969,9 +3091,15 @@ struct AppState {
     int64_t metadataEditFileId = -1;
     bool metadataBatchMode = false;
     std::vector<int64_t> metadataBatchIds;
+    bool showUcsCsvImportConfirm = false;
+    bool showUcsCsvResultPopup = false;
+    std::string ucsCsvImportPath;
+    std::string ucsCsvImportFeedback;
     char metadataDescBuffer[1024] = "";
     char metadataKeywordsBuffer[512] = "";
     char metadataCategoryBuffer[256] = "";
+    char metadataHarkenCategoryBuffer[256] = "";
+    char metadataHarkenFunctionBuffer[256] = "";
     
     // Delete confirmation
     bool showDeleteConfirmDialog = false;
@@ -3009,6 +3137,14 @@ struct AppState {
     std::string browserLocateAnchorPath;               // file to highlight after DB->browser jump
     std::string browserLocateSourceLabel;              // e.g. "from database result: Kick_01.wav"
     double browserLocateSourceUntilMs = 0.0;           // auto-dismiss timestamp for source label
+    // REQ-20261209: folder click → audition the folder's first audio once the
+    // clicked view really lands (database filter results / browser dir scan).
+    // One slot for both views: newest click wins, stale generations are dropped.
+    aura::folder_autoplay::WaitSlot folderAutoplayPending;
+    // Click-scope epoch for folder autoplay: advances only on a new folder click
+    // or a scope change, so a same-scope refresh that supersedes the original
+    // search request can still satisfy the intent (distinct from requestId).
+    uint64_t folderAutoplayClickEpoch = 0;
 
     // Browser DB metadata cache — populated when current directory changes.
     // Reuse the complete database record so Browser follows new metadata fields
@@ -3019,8 +3155,37 @@ struct AppState {
     std::string browserMetaCacheDir;   // which directory the cache was built for
     
     // Batch rename dialog
-    bool showBatchRenameDialog = false;
-    int batchDialogTab = 0;
+    void openBatchEdit() {
+        if (!panelBatchEdit.visible) {
+            renamePreviewList.clear();
+            batchRuleEditPreview = {};
+            batchRuleEditStale = false;
+            batchRuleEditMessage.clear();
+        }
+        panelBatchEdit.visible = true;
+        if (const auto* group = dockTabGroups.Find("mod-batch-edit")) {
+            dockTabGroups.Select(group->id, "mod-batch-edit");
+        }
+        batchEditFocusRequested = true;
+    }
+    bool batchEditFocusRequested = false;
+    // Unified batch edit (REQ-20261126-UNIFIED-BATCH-EDIT)
+    int batchEditTarget = 0;           // 0 file name, 1 title, 2 description, 3 keywords, 4 category
+    int batchRuleEditModeIndex = 0;
+    int batchRuleEditSelectedIndex = -1;
+    char batchRuleEditSearch[256] = "";
+    char batchRuleEditReplace[256] = "";
+    char batchRuleEditSeparator[64] = "";
+    std::vector<aura::metadata::RuleEditRule> batchRuleEditRules;
+    aura::metadata::RuleEditPreview batchRuleEditPreview;
+    std::string batchRuleEditPreviewDbPath;
+    std::set<int> batchRuleEditPreviewSelection;
+    uint64_t batchRuleEditPreviewResultsGeneration = 0;
+    uint64_t batchRuleEditPreviewDataRevision = 0;
+    bool batchRuleEditPreviewAllSelected = false;
+    std::string batchRuleEditMessage;
+    bool batchRuleEditFailed = false;
+    bool batchRuleEditStale = false;
     
     // Batch metadata editing
     char batchMetaDescription[512] = "";
@@ -3036,6 +3201,7 @@ struct AppState {
     int renameDeleteToEndOccurrence = 0; // 0 = first match, 1 = last match
     int renameRuleSelectedIndex = -1;
     std::vector<RenamePreview> renamePreviewList;
+    std::string renamePreviewDbPath;
 
     // F-012: 重命名历史（最多保留 20 批次）
     std::deque<RenameHistoryBatch> renameHistory;
@@ -3201,6 +3367,10 @@ struct AppState {
     uint64_t pendingSearchRequestId = 0;
     uint64_t pendingFacetRequestId = 0;
     bool asyncSearchInProgress = false;
+    // Monotonic start of the newest async search request. The results pane
+    // uses it to suppress a "searching" hint for fast queries instead of
+    // flashing it on every keystroke.
+    std::chrono::steady_clock::time_point lastSearchStartedAt{};
     bool pendingCountFollowUp = false;  // 滚动/输入中曾用 deferCount，稳定后需补 count+facets
     std::string lastSearchSubmitted; // 上次提交的搜索关键字（用于检测变化）
     std::string lastAppliedSearchText; // 上次实际执行搜索的关键词（用于去重）
@@ -3209,6 +3379,7 @@ struct AppState {
     uint64_t filterQueryAppliedGeneration = 0;
     FilterQueryState filterQueryState = FilterQueryState::Idle;
     std::string filterQueryError;
+    bool filterQuerySyntaxError = false;
     double lastFilterQueryMs = 0.0;
 
     // 当前筛选结果对应的 Facet（封面/路径）
@@ -3399,13 +3570,50 @@ struct AppState {
         std::vector<float> listRowOrigins, listRowHitHeights;
         std::vector<std::string> listRawNames, listRenderedNames;
         std::vector<bool> listRowDirectories;
+        // Draw-time geometry of the database results table, so a QA driver can
+        // address real column headers and rows without guessing pixels.
+        struct ListColumnProbe {
+            std::string name;
+            int index = 0;
+            int displayOrder = 0;
+            bool enabled = false;
+            bool resizable = false;
+            bool hideable = false;
+            float x0 = 0, y0 = 0, x1 = 0, y1 = 0, width = 0;
+        };
+        struct ListRowProbe {
+            std::string name;
+            int playCount = 0;
+            float y0 = 0, y1 = 0;
+        };
+        std::vector<ListColumnProbe> listColumns;
+        std::vector<ListRowProbe> listRows;
+        int listColumnsFrame = -1;
+        int listRowsFrame = -1;
+        float listTableOuterX0 = 0, listTableOuterX1 = 0;
+        float listTableInnerWidth = 0, listTableOuterWidth = 0;
+        float listTableScrollX = 0, listTableScrollMaxX = 0;
+        // Text the audition-heat dot would show while the pointer rests on it,
+        // plus the cell box it belongs to.
+        std::string listHeatTooltip;
+        float listHeatCellX0 = 0, listHeatCellY0 = 0, listHeatCellX1 = 0, listHeatCellY1 = 0;
+        // One-shot horizontal scroll request used by the results-table QA
+        // driver; -1 means "nothing pending".
+        float listPendingScrollX = -1.0f;
         int waveDrawFrame=-1, waveDrawStyle=-1, spectrumDrawFrame=-1;
+        int waveOriginalWhileColorFrames = 0, waveColoredDrawFrame = -1;
         int menuBarFrame = -1, workspaceTopFrame = -1;
         struct MenuBarItemProbe { std::string label; float x0, y0, x1, y1; };
         std::vector<MenuBarItemProbe> menuBarItems;
         float menuBarFontPixels = 0, menuBarHeight = 0, menuBarRight = 0, menuBarTop = 0, menuBarLastItemRight = 0;
         float workspaceTop = 0;
         ImVec4 waveDrawBounds{};
+        // Results-pane empty/progress feedback, client-relative, updated only
+        // when the feedback is actually rendered in the current frame.
+        int resultsFeedbackFrame = -1;
+        bool resultsFeedbackEmptyVisible = false;
+        bool resultsFeedbackSearchingVisible = false;
+        ImVec4 resultsFeedbackSearchingText{};
 #endif
     } qaRegions;
 };

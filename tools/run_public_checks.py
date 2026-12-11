@@ -33,7 +33,9 @@ TESTS = (
     "tests/test_build_update_manifest.py",
     "tests/test_update_product_composition.py",
     "tests/test_sidebar_metadata_picker_contract.py",
+    "tests/test_release_history_website_contract.py",
     "tests/test_update_legacy_asset_layout.py",
+    "tests/test_imgui_wide_codepoint_contract.py",
 )
 
 

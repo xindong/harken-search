@@ -235,7 +235,7 @@ void NotifyShellAssociationsChanged();
 // this executable with its default icon. Read-only: never rewrites a shortcut,
 // never touches a pin with a user-chosen icon, never clears the icon cache.
 // Returns how many pins were refreshed; 0 when unsupported or nothing matched.
-std::uint32_t RefreshPinnedTaskbarIcons();
+std::uint32_t RefreshPinnedTaskbarIcons(bool refreshShellIconsAfterUpgrade = false);
 
 RegistryStringResult QueryEffectiveFileAssociation(const std::string& extensionUtf8);
 bool LaunchDefaultAppsSettings();
@@ -312,8 +312,11 @@ void SetThreadBackgroundMode(bool enable);
 
 std::string OpenFileDialog(void* ownerWindow, const std::string& title,
                            const std::string& filter = "");
+// `filter` may name one file type as "label|*.ext". `initialName` pre-fills
+// the file name field.
 std::string SaveFileDialog(void* ownerWindow, const std::string& title,
-                           const std::string& filter = "");
+                           const std::string& filter = "", const std::string& initialDirectory = "",
+                           bool confirmOverwrite = true, const std::string& initialName = "");
 std::string BrowseFolderDialog(void* ownerWindow, const std::string& title = "",
                                const std::string& initialPathUtf8 = "");
 std::string BrowseFolderDialogModern(void* ownerWindow, const std::string& title);

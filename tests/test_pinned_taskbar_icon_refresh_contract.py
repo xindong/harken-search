@@ -21,20 +21,51 @@ def function_body(source: str, signature: str) -> str:
 
 class PinnedTaskbarIconRefreshContract(unittest.TestCase):
     def setUp(self) -> None:
-        self.refresh = function_body(PLATFORM, "std::uint32_t RefreshPinnedTaskbarIcons()")
+        self.refresh = function_body(
+            PLATFORM, "std::uint32_t RefreshPinnedTaskbarIcons(bool refreshShellIconsAfterUpgrade)")
 
     def test_platform_api_is_declared_for_the_client_and_the_installer_entry(self) -> None:
-        self.assertIn("std::uint32_t RefreshPinnedTaskbarIcons();", SYSTEM_H)
-        self.assertIn("std::uint32_t RefreshPinnedTaskbarIcons()", PLATFORM)
-        self.assertIn(b"std::uint32_t RefreshPinnedTaskbarIcons()", MACOS)
+        self.assertIn(
+            "std::uint32_t RefreshPinnedTaskbarIcons(bool refreshShellIconsAfterUpgrade = false);",
+            SYSTEM_H)
+        self.assertIn("std::uint32_t RefreshPinnedTaskbarIcons(bool refreshShellIconsAfterUpgrade)",
+                      PLATFORM)
+        self.assertIn("std::uint32_t RefreshPinnedTaskbarIcons(bool)", MACOS.decode("utf-8"))
 
-    def test_refresh_is_targeted_and_never_wipes_the_icon_cache(self) -> None:
-        # 恢复旧图标只允许对单个固定项发更新通知；清空或重建整个图标缓存会波及别的应用。
+    def test_refresh_notifies_only_the_matching_pin_and_its_executable(self) -> None:
+        # 命中一个固定项时只对那一条快捷方式和程序本身发通知，不动别的应用。
         self.assertIn("SHCNE_UPDATEITEM", self.refresh)
         self.assertIn("SHCNF_PATHW", self.refresh)
-        self.assertNotIn("SHCNE_ASSOCCHANGED", self.refresh)
         self.assertNotIn("SHCNE_ASSOCCHANGED", HEADER)
-        self.assertLessEqual(self.refresh.count("SHChangeNotify("), 2)
+        self.assertLessEqual(self.refresh.count("SHChangeNotify(SHCNE_UPDATEITEM"), 2)
+
+    def test_full_shell_icon_refresh_runs_only_for_the_upgrade_entry(self) -> None:
+        # 2026-11-30 沙盒实测（Win11）：窄通知不会让任务栏重读固定项图标，
+        # SHCNE_UPDATEDIR / SHCNE_UPDATEIMAGE 也不行，只有全量图标刷新有效。
+        # 因此全量刷新只在“确实命中固定项”且调用方声明是覆盖升级时发一次，
+        # 启动路径仍然只用窄通知，避免每次启动都让 shell 重读全部图标。
+        self.assertEqual(1, self.refresh.count("SHCNE_ASSOCCHANGED"))
+        assoc = self.refresh.index("SHCNE_ASSOCCHANGED")
+        guard = self.refresh.index("if (refreshShellIconsAfterUpgrade)")
+        matched = self.refresh.index("if (executableNotified)")
+        self.assertLess(matched, guard)
+        self.assertLess(guard, assoc)
+        # 两个通知都在同一个“命中过固定项”的分支里。
+        self.assertLess(self.refresh.index("SHChangeNotify(SHCNE_UPDATEITEM"), guard)
+
+    def test_startup_refresh_keeps_the_narrow_notifications_only(self) -> None:
+        icon_block = MAIN.index("SendMessageW(hwnd, WM_SETICON, ICON_SMALL")
+        startup = MAIN[icon_block:]
+        self.assertIn("Platform::RefreshPinnedTaskbarIcons();", startup)
+        self.assertNotIn("RefreshPinnedTaskbarIcons(true)", MAIN)
+
+    def test_installer_entry_asks_for_the_upgrade_refresh_and_leaves_a_receipt(self) -> None:
+        flag = MAIN.index("--refresh-pinned-taskbar-icons")
+        entry = MAIN[flag:MAIN.index("Platform::HarkenUserData::ApplyPreviewIsolationProcessEnvironment", flag)]
+        self.assertIn("RefreshPinnedTaskbarIcons(/*refreshShellIconsAfterUpgrade=*/true)", entry)
+        # 命中数量要能回读，否则“没命中”和“命中但没生效”分不清。
+        self.assertIn("harken-pinned-refresh.log", entry)
+        self.assertIn("refreshed=%u", entry)
 
     def test_only_pins_using_the_app_default_icon_are_refreshed(self) -> None:
         # 命中判定必须先过纯函数；用户自选图标和别的应用的固定项在通知前就被排除。
@@ -68,7 +99,7 @@ class PinnedTaskbarIconRefreshContract(unittest.TestCase):
         broker = MAIN.index("CreateMutexW(nullptr, FALSE, auroMutexName.c_str())")
         self.assertLess(flag, broker)
         entry = MAIN[flag:broker]
-        self.assertIn("Platform::RefreshPinnedTaskbarIcons();", entry)
+        self.assertIn("Platform::RefreshPinnedTaskbarIcons(", entry)
         self.assertIn("return 0;", entry)
 
     def test_installer_entry_does_not_hash_the_exe_first(self) -> None:
@@ -104,25 +135,30 @@ class PinnedTaskbarIconRefreshContract(unittest.TestCase):
             r"#if !ARIS_PREVIEW_ISOLATION\n(?:[^\n]*\n){0,6}\s*std::thread\(\[\] \{ \(void\)Platform::RefreshPinnedTaskbarIcons\(\); \}\)\.detach\(\);\n#endif",
         )
 
-    def test_installer_refreshes_as_the_original_non_elevated_user(self) -> None:
-        entries = [line for line in INSTALLER.splitlines()
-                   if "--refresh-pinned-taskbar-icons" in line]
-        self.assertEqual(1, len(entries), entries)
-        entry = entries[0]
-        self.assertIn('Filename: "{app}\\{#MyAppExeName}"', entry)
-        # 提权进程发 Shell 通知会被 UIPI 挡住，必须以安装前的当前用户身份执行。
-        self.assertIn("runasoriginaluser", entry)
-        # 应用内静默升级同样要在首次启动前刷新，因此不能跳过静默安装。
-        self.assertNotIn("skipifsilent", entry)
-        # 结束页可以立即启动程序：刷新没跑完就点启动会先看到旧图标。
-        self.assertIn("waituntilterminated", entry)
-        self.assertNotIn("nowait", entry)
+    def test_installer_icon_refresh_failure_does_not_interrupt_installation(self) -> None:
+        self.assertNotRegex(INSTALLER, r"(?m)^Filename:.*--refresh-pinned-taskbar-icons")
+        self.assertIn("procedure RefreshPinnedIconsAfterInstall;", INSTALLER)
+        refresh = INSTALLER.split("procedure RefreshPinnedIconsAfterInstall;", 1)[1]
+        refresh = refresh.split("procedure CurStepChanged", 1)[0]
+        self.assertIn("if not ExecAsOriginalUser", refresh)
+        self.assertIn("'--refresh-pinned-taskbar-icons'", refresh)
+        self.assertIn("ewWaitUntilTerminated", refresh)
+        self.assertIn("except", refresh)
+        self.assertIn("Log(", refresh)
+        self.assertNotIn("MsgBox(", refresh)
+        self.assertIn("RefreshPinnedIconsAfterInstall;", INSTALLER.split("procedure CurStepChanged", 1)[1])
 
-    def test_installer_launch_entry_keeps_its_existing_behaviour(self) -> None:
-        launches = [line for line in INSTALLER.splitlines()
-                    if "LaunchProgram" in line and "Filename:" in line]
-        self.assertEqual(1, len(launches))
-        self.assertIn("postinstall skipifsilent", launches[0])
+    def test_installer_only_launches_from_checked_interactive_finish(self) -> None:
+        self.assertIn("WizardForm.RunList.AddCheckBox", INSTALLER)
+        self.assertIn("WizardForm.RunList.Checked[FinishedLaunchIndex]", INSTALLER)
+        self.assertIn("WizardForm.RunList.Items.Delete(FinishedLaunchIndex);", INSTALLER)
+        self.assertIn("not WizardSilent", INSTALLER)
+        self.assertIn("procedure LaunchInstalledHarken;", INSTALLER)
+        launch = INSTALLER.split("procedure LaunchInstalledHarken;", 1)[1]
+        launch = launch.split("function NextButtonClick", 1)[0]
+        self.assertIn("ShellExecAsOriginalUser('runas'", launch)
+        self.assertIn("CustomMessage('PostInstallLaunchFailed')", launch)
+        self.assertIn("ewNoWait", launch)
 
 
 if __name__ == "__main__":

@@ -75,6 +75,7 @@ int main() {
     const fs::path mainPath = repoRoot / "src" / "main.cpp";
     const fs::path utilsPath = repoRoot / "src" / "Utils.cpp";
     const std::string windowsMain = readTextFile(windowsMainPath);
+    const std::string startupWebUi = readTextFile(repoRoot / "src" / "StartupWebUi.cpp");
     const std::string mainSource = readTextFile(mainPath);
     const std::string utilsSource = readTextFile(utilsPath);
     check(!windowsMain.empty(), "WindowsMain.cpp source can be read for startup diagnostics contract");
@@ -96,27 +97,27 @@ int main() {
           "Startup welcome entry no longer depends on the old post-login preference gate");
     check(windowsMain.find("welcome_continue") != std::string::npos,
           "Startup welcome entry uses the continue message protocol");
-    check(windowsMain.find("AppendStartupMascotCss") != std::string::npos &&
-              windowsMain.find("BuildStartupAvatarMarkup") != std::string::npos &&
-              windowsMain.find("StartupHasPersonalAvatar") != std::string::npos &&
-              windowsMain.find("BuildLocalDiceBearAvatarDataUri") == std::string::npos,
+    check(startupWebUi.find("AppendStartupMascotCss") != std::string::npos &&
+              startupWebUi.find("BuildStartupAvatarMarkup") != std::string::npos &&
+              startupWebUi.find("StartupHasPersonalAvatar") != std::string::npos &&
+              startupWebUi.find("BuildLocalDiceBearAvatarDataUri") == std::string::npos,
           "Startup loading and welcome entries share the brand mascot and hand the slot to the personal avatar once one is set");
-    check(windowsMain.find("HarkenSearch::kStartupLoadingMascotArtwork") != std::string::npos &&
-              windowsMain.find("spinner-container{display:none!important;}") != std::string::npos &&
-              windowsMain.find(".glass-card{width:min(312px,calc(100vw - 48px));min-height:300px") != std::string::npos,
+    check(startupWebUi.find("HarkenSearch::kStartupLoadingMascotArtwork") != std::string::npos &&
+              startupWebUi.find("spinner-container{display:none!important;}") != std::string::npos &&
+              startupWebUi.find(".glass-card{width:min(312px,calc(100vw - 48px));min-height:300px") != std::string::npos,
           "Startup loading/preheat screen uses the mascot in the existing compact loading card");
-    check(windowsMain.find("Preparing your sound workspace...") != std::string::npos,
+    check(startupWebUi.find("Preparing your sound workspace...") != std::string::npos,
           "Startup welcome entry includes the sound-workspace warmup copy");
-    check(windowsMain.find("\"Inter\", \"Noto Sans SC\", \"Noto Sans CJK SC\"") != std::string::npos,
+    check(startupWebUi.find("\"Inter\", \"Noto Sans SC\", \"Noto Sans CJK SC\"") != std::string::npos,
           "Startup welcome entry uses an international font stack with CJK fallback");
     check(windowsMain.find("password.empty()") != std::string::npos &&
-              windowsMain.find("const std::string displayNameUtf8") != std::string::npos,
+              startupWebUi.find("const std::string displayNameUtf8") != std::string::npos,
           "Startup welcome entry displays backend user identity while legacy credential handling stays non-primary");
-    check(windowsMain.find("switch (greeting.band)") != std::string::npos &&
-              windowsMain.find("const std::string titleUtf8 = GetLocalizedString(greetKey);") != std::string::npos &&
-              windowsMain.find("const std::string displayNameUtf8 = greeting.name.empty() ? std::string(L(Splash_DefaultUser)) : greeting.name;") != std::string::npos &&
-              windowsMain.find("titleEl.textContent = welcomeTitle;") != std::string::npos &&
-              windowsMain.find("nameLine.textContent = displayName;") != std::string::npos,
+    check(startupWebUi.find("switch (greeting.band)") != std::string::npos &&
+              startupWebUi.find("const std::string titleUtf8 = GetLocalizedString(greetKey);") != std::string::npos &&
+              startupWebUi.find("const std::string displayNameUtf8 = greeting.name.empty() ? std::string(L(Splash_DefaultUser)) : greeting.name;") != std::string::npos &&
+              startupWebUi.find("titleEl.textContent = welcomeTitle;") != std::string::npos &&
+              startupWebUi.find("nameLine.textContent = displayName;") != std::string::npos,
           "Startup welcome entry preserves the localized greeting phrase and user name");
     check(windowsMain.find("Startup welcome entry shown.") != std::string::npos,
           "Startup diagnostics include the welcome-entry marker");
@@ -137,11 +138,10 @@ int main() {
           "First-library setup reuses one new-database modal, without a second empty-state panel");
     check(mainSource.find("state.startupNeedsDatabaseSetup && !state.database.isOpen()") != std::string::npos,
           "No-database empty state is gated by explicit startup state");
-    check(mainSource.find("DatabaseSetupButton(createLabel, ImVec2(setupButtonWidth, 32), setupPalette, DatabaseSetupAction::Create)") != std::string::npos &&
+    check(mainSource.find("DatabaseSetupButton(createLabel, setupRow.create, setupPalette, DatabaseSetupAction::Create)") != std::string::npos &&
               mainSource.find("SwitchDatabase(state, fullPath, true, &newDbError, newDbCacheMode, confirmOverwrite, deferredStart)") != std::string::npos,
           "First-library setup creates the named database through the guarded switch flow");
-    check(mainSource.find("OpenDatabaseAndRestart(state, openPath);") != std::string::npos ||
-              mainSource.find("SwitchDatabase(state, openPath);") != std::string::npos,
+    check(mainSource.find("!openPath.empty() && SwitchDatabase(state, openPath, false, &newDbError)") != std::string::npos,
           "No-database empty state opens the selected database through the guarded open/switch flow");
     check(windowsMain.find("title = Lw(WinTitle_NoDatabase);") != std::string::npos &&
               windowsMain.find("SetWindowTextW(hwnd, title.c_str());") != std::string::npos,
@@ -246,10 +246,6 @@ int main() {
           "Cache size report includes package and main DB bytes");
     check(cacheReport.mainPageCount > 0,
           "Cache size report includes SQLite page counts");
-    std::string compactError;
-    check(db.compactCachePackage(compactError),
-          "Manual cache package compaction succeeds on a temp DB");
-
     // Startup reconciliation is explicit opt-in: normal startup must not
     // silently rescan roots and redo cover/waveform maintenance.
     setEnvFlag("AURA_ENABLE_STARTUP_RECONCILIATION", "0");
@@ -274,18 +270,33 @@ int main() {
     int nSkip = db.enqueueStartupReconciliation();
     check(nSkip == 2, "Empty path in roots is skipped, count remains 2");
 
+    db.close();
+    setEnvFlag("AURA_ENABLE_STARTUP_RECONCILIATION", "0");
+    const bool reopened = db.open(dbPath, false);
+    check(reopened, "Database reopens after stopping startup reconciliation");
+    if (!reopened) return 1;
+    // Exercise compaction after closing the primary connection and its startup workers.
+    std::string compactError;
+    const bool compacted = db.compactCachePackage(compactError);
+    check(compacted, "Manual cache package compaction succeeds on a temp DB");
+    if (!compacted) std::fprintf(stderr, "Compaction error: %s\n", compactError.c_str());
+
     fs::path missingRoot = fs::temp_directory_path() / "auro_t296_missing_root";
     std::error_code missingRootEc;
     fs::remove_all(missingRoot, missingRootEc);
     db.mergeLibraryRoots({missingRoot.string()});
-    db.executeRawQuery(
+    const auto waveformInsert = db.executeRawQuery(
         "INSERT OR REPLACE INTO waveforms_db.waveforms"
         "(file_id, status, error_code, retry_count, updated_at, cache_key) "
         "VALUES (987654321, 'failed', 'decode_failed', 1, 0, 'repair-test')");
-    db.executeRawQuery(
+    check(waveformInsert.success && waveformInsert.rowsAffected == 1,
+          "Repair fixture writes the failed waveform row");
+    const auto coverInsert = db.executeRawQuery(
         "INSERT OR REPLACE INTO cover_cache_registry"
         "(cover_key, rep_path, is_embedded, normalized_key) "
         "VALUES ('E|repair_missing_thumb', 'missing.wav', 1, 'E|repair_missing_thumb')");
+    check(coverInsert.success && coverInsert.rowsAffected == 1,
+          "Repair fixture writes the cover registry row");
     RepairCenterSnapshot repair = db.getRepairCenterSnapshot(
         (std::numeric_limits<uint64_t>::max)());
     check(repair.libraryRootCount == 3,

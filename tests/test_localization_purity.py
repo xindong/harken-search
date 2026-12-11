@@ -92,6 +92,14 @@ class LocalizationPurityBaselineTests(unittest.TestCase):
     def test_parenthetical_english_in_chinese_is_a_mix(self) -> None:
         self.assertTrue(localization_purity.is_language_mix("描述 (Description):"))
 
+    def test_source_han_sans_region_tag_is_protected_only_for_its_family_name(self) -> None:
+        family = {"id": "Set_BuiltinSourceHanSans", "zh": "思源黑体 SC"}
+        self.assertEqual(localization_purity.find_ledger_mixes({"entries": [family]}), [])
+        added_prose = dict(family, zh="思源黑体 SC sample")
+        other_row = dict(family, id="ZZ_UnrelatedRow")
+        findings = localization_purity.find_ledger_mixes({"entries": [added_prose, other_row]})
+        self.assertEqual({item["id"] for item in findings}, {family["id"], other_row["id"]})
+
     def test_imgui_id_suffix_is_not_a_fake_mix(self) -> None:
         # Knife-5 precondition: ##/### id suffix is never visible; pure-CJK
         # labels must not be flagged mixed by the suffix ASCII...
@@ -769,8 +777,6 @@ class LocalizationPurityBaselineTests(unittest.TestCase):
             ("src/AudioEngine.h", "Streaming (Spotify/YT)", "流媒体 (Spotify/YT)"),
                                                                                                                                     ("src/main.cpp", "fix", "更新中心"),
             ("src/main.cpp", "fix", "安装"),
-                                                                                                                                                                                                                                                                                    ("src/update/HarkenSearchUpdateNoticeUi.cpp", "history", "更新历史"),
-            ("src/update/HarkenSearchUpdateNoticeUi.cpp", "history-dismiss", "知道了"),
         ])
         self.assertEqual(expected, actual)
 
@@ -1119,7 +1125,8 @@ class LocalizationPurityBaselineTests(unittest.TestCase):
         self.assertIsInstance(stored, set)
         # The nine QA-narrator strings remain frozen in stockKeys, but are no
         # longer present in the main-only product source or active baseline.
-        self.assertEqual(len(stored), 73)
+        # C-1 (TASK-20261127-35D3CA) removed four DBflow/FTS5 mixed entries.
+        self.assertEqual(len(stored), 69)
 
 
 if __name__ == "__main__":
