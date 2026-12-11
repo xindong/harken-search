@@ -129,8 +129,10 @@ std::vector<uint8_t> AcousticAnalysis::Serialize(bool includeFrames) const {
     if (!IsValid()) return {};
     std::vector<uint8_t> data;
     auto put = [&](const auto& value) {
-        const auto* bytes = reinterpret_cast<const uint8_t*>(&value);
-        data.insert(data.end(), bytes, bytes + sizeof(value));
+        const std::size_t width = sizeof(value);
+        const std::size_t offset = data.size();
+        data.resize(offset + width);
+        std::memcpy(data.data() + offset, &value, width);
     };
     put(kMagic); const uint32_t version = VERSION; put(version);
     put(sourceSeconds); put(activeStart); put(activeSeconds);

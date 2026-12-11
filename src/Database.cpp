@@ -363,9 +363,10 @@ static void StartCoverWallOrderIndexBuild(const std::string& dbPath);
 
 template<typename T>
 static void AppendPod(std::vector<uint8_t>& out, const T& value) {
-    const auto* first = reinterpret_cast<const uint8_t*>(&value);
-    const auto* last = first + sizeof(T);
-    out.insert(out.end(), first, last);
+    const std::size_t width = sizeof(T);
+    const std::size_t offset = out.size();
+    out.resize(offset + width);
+    std::memcpy(out.data() + offset, &value, width);
 }
 
 template<typename T>
