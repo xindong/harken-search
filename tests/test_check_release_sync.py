@@ -155,6 +155,21 @@ class ReleaseNotesChecks(unittest.TestCase):
         self.assertEqual(sync.capture_notes(strings).sections[0].items[0].author, 'HarkenDeveloper-zhongziyu')
         self.assertEqual(sync.content_issues(sync.capture_notes(strings)), [])
 
+    def test_swapped_authors_fail_the_cross_source_comparison(self):
+        summary = ['Cindy', 'AesoVita', 'zqm-web']
+        original = sync.capture_notes(credited_release(('AesoVita', 'zqm-web'), summary))
+        swapped = sync.capture_notes(credited_release(('zqm-web', 'AesoVita'), summary))
+        self.assertEqual(sync.content_issues(original), [])
+        self.assertEqual(sync.content_issues(swapped), [])
+        self.assertEqual(sync.note_differences(original, swapped, language='zh'), [
+            {'field': 'sections[0].items[0].author', 'expected': 'AesoVita', 'actual': 'zqm-web'},
+            {'field': 'sections[0].items[1].author', 'expected': 'zqm-web', 'actual': 'AesoVita'},
+        ])
+        legacy = release()
+        legacy['sections'][0]['items'][0]['name'] = 'Cindy'
+        moved = release()
+        self.assertEqual(sync.note_differences(sync.capture_notes(legacy), sync.capture_notes(moved), language='zh'), [])
+
     def test_1_0_48_without_an_item_author_fails(self):
         data = credited_release(('AesoVita',))
         data['sections'][0]['items'][0]['name'] = ''

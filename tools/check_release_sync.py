@@ -263,9 +263,11 @@ def english_issues(notes):
     ]
 
 
-def note_differences(expected, actual, *, language, compare_headline=True):
+def note_differences(expected, actual, *, language, compare_headline=True, compare_author=None):
     issues = []
     suffix = '_en' if language == 'en' else ''
+    if compare_author is None:
+        compare_author = uses_item_authors(expected) or uses_item_authors(actual)
 
     def compare(field, first, second):
         if first != second:
@@ -280,7 +282,10 @@ def note_differences(expected, actual, *, language, compare_headline=True):
         compare(f'{prefix}.title{suffix}', getattr(left, 'title' + suffix), getattr(right, 'title' + suffix))
         compare(f'{prefix}.item_count', len(left.items), len(right.items))
         for offset, (first, second) in enumerate(zip(left.items, right.items)):
-            for field in ('title' + suffix, 'text' + suffix):
+            fields = ['title' + suffix, 'text' + suffix]
+            if compare_author:
+                fields.append('author')
+            for field in fields:
                 compare(f'{prefix}.items[{offset}].{field}', getattr(first, field), getattr(second, field))
     return issues
 
@@ -732,9 +737,10 @@ def check_notes(report, name, notes, source):
                translated=notes.translated_count, items=notes.item_count)
 
 
-def compare_notes(report, name, expected, actual, evidence, language='zh', *, headline=True):
+def compare_notes(report, name, expected, actual, evidence, language='zh', *, headline=True, author=None):
     report.compare(name, evidence, expected, actual,
-                   lambda left, right: note_differences(left, right, language=language, compare_headline=headline))
+                   lambda left, right: note_differences(
+                       left, right, language=language, compare_headline=headline, compare_author=author))
 
 
 def check_online_notes(report, args, version, zip_notes, manifest):
@@ -781,7 +787,7 @@ def check_online_notes(report, args, version, zip_notes, manifest):
                                       lambda: capture_website(version_entry(document, target),
                                                               translated=language == 'en')) if document else None
             compare_notes(report, f'site.static.{target}.{language}.sync', readings['repository'],
-                          site_record, [str(args.history), *evidence], language, headline=False)
+                          site_record, [str(args.history), *evidence], language, headline=False, author=False)
     return reference, locations
 
 
@@ -801,7 +807,8 @@ def verify_website(report, reference, locations, output):
             report.add(name + '.clipping', evidence, website_clipping_issues(geometry),
                        measured_text_rects=len(geometry['text']))
             actual = capture_website(geometry['record'], translated=language == 'en')
-            compare_notes(report, name + '.sync', notes, actual, evidence, language, headline=False)
+            compare_notes(report, name + '.sync', notes, actual, evidence, language, headline=False,
+                          author=False)
             shown_headline = clean(geometry['record'].get('headline'))
             if not shown_headline or notes is None:
                 report.add(name + '.headline', evidence, status='not_verified',
@@ -1030,7 +1037,7 @@ def verify_candidate(report, args):
                           records['package'], [str(args.history), str(args.candidate_package)], language)
             compare_notes(report, f'candidate.{version}.site.{language}.sync', expected,
                           records[f'site.{language}'], [str(args.history), str(args.candidate_website_feed)],
-                          language, headline=False)
+                          language, headline=False, author=False)
 
 
 def verify(args):
