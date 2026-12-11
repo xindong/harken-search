@@ -19,6 +19,21 @@ bool HasGlyph(ImFont* font, ImWchar codepoint) {
     return font && font->GetFontBaked(font->LegacySize)->FindGlyphNoFallback(codepoint);
 }
 
+bool HasColoredEmoji(ImFont* font, ImWchar codepoint) {
+    const auto* glyph = font->GetFontBaked(font->LegacySize)->FindGlyphNoFallback(codepoint);
+    if (!glyph || !glyph->Visible || !glyph->Colored || glyph->AdvanceX <= 0) return false;
+    auto* atlas = font->OwnerAtlas;
+    const auto* rect = ImFontAtlasPackGetRect(atlas, glyph->PackId);
+    if (!rect || atlas->TexData->Format != ImTextureFormat_RGBA32) return false;
+    for (int y = 0; y < rect->h; ++y) {
+        for (int x = 0; x < rect->w; ++x) {
+            const auto* pixel = static_cast<const unsigned char*>(atlas->TexData->GetPixelsAt(rect->x + x, rect->y + y));
+            if (pixel[3] > 128 && (pixel[0] != pixel[1] || pixel[1] != pixel[2])) return true;
+        }
+    }
+    return false;
+}
+
 bool HasCaptionGlyphs(ImFont* font) {
     const char* const icons[] = {ICON_LC_MINUS, ICON_LC_STOP, ICON_LC_COPY, ICON_LC_X};
     for (const char* icon : icons) {
@@ -113,6 +128,12 @@ int main() {
     passed &= Check(supplementaryVerb == japaneseVerbGlyph &&
                     HasGlyph(list, supplementaryVerb) && HasGlyph(GetUIListEmphasis(), supplementaryVerb),
                     "U+20B9F is available in regular and selected rows");
+    for (auto* face : {chrome, reading, list, GetUIFontEmphasis(),
+                       GetMenuUIFontEmphasis(), GetUIListEmphasis()}) {
+        passed &= Check(HasColoredEmoji(face, 0x1F3B5) && HasColoredEmoji(face, 0x1F4A5),
+                        "supplementary emoji has colored pixels in the atlas");
+        passed &= Check(HasGlyph(face, 0x1D11E), "supplementary musical symbol has a glyph");
+    }
     passed &= Check(GetUIFontEmphasis() != chrome && GetUIFontMono() != chrome &&
                     HasGlyph(GetUIListEmphasis(), 0x58F0) && HasGlyph(GetUIListMono(), '9') &&
                     GetUIWaveformTimecodeFont() && GetUIWaveformTimecodeFont() != GetUIFontMono() &&
@@ -156,6 +177,8 @@ int main() {
                     HasGlyph(GetUIListFont(), filenameGlyph) && HasGlyph(GetUIListEmphasis(), supplementaryVerb) &&
                     HasGlyph(GetUIListFont(), 'A') && HasGlyph(GetUIListFont(), '9'),
                     "atlas rebuild preserves Chinese, Japanese, Latin and digit glyphs");
+    passed &= Check(HasColoredEmoji(GetUIListFont(), 0x1F4A5) && HasGlyph(GetUIListEmphasis(), 0x1D11E),
+                    "atlas rebuild preserves emoji and supplementary symbols");
     ImGui::EndFrame();
     passed &= CheckLocalizedFixedHeightButtons();
     ImGui::DestroyContext();
