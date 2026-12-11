@@ -39,7 +39,7 @@ static void JoinRelinkThreadWithTimeout(std::thread& worker) {
     }
     worker.detach();
 #elif defined(__APPLE__)
-    // Relink workers borrow AppState, so cancellation must be followed by a join.
+    // Tool searches borrow AppState until they exit.
     worker.join();
 #else
     const auto deadline =
@@ -224,9 +224,57 @@ void StartRelinkWrite(AppState& state, bool undo) {
 
 }  // namespace
 
+static void StartRelinkBannerSearch(AppState& state, const std::string& mp, uint64_t generation) {
+    state.relinkBannerSearchScannedEntries.store(0, std::memory_order_release);
+    ArmRelinkSearch(state.relinkBannerSearchCancel);
+    auto search = [&state, mp, generation]() {
+        if (state.relinkBannerSearchFn) {
+            state.relinkBannerSearchFn(state, mp, generation);
+            return;
+        }
+        auto roots = state.database.getWatchedRoots();
+        auto report = state.database.findRelinkCandidatesDetailed(
+            roots,
+            &state.relinkBannerSearchCancel,
+            &state.relinkBannerSearchScannedEntries);
+        std::vector<std::string> cands;
+        Database::RelinkCandidateMatches targetMatches;
+        for (auto& [cand, paths] : report.candidates) {
+            if (cand.dbPath == mp) {
+                cands.reserve(paths.size());
+                for (const auto& path : paths) cands.push_back(path.path);
+                targetMatches.emplace_back(std::move(cand), std::move(paths));
+                break;
+            }
+        }
+        report.candidates = std::move(targetMatches);
+        if (state.relinkBannerSearchGeneration.load(std::memory_order_acquire) !=
+            generation) {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(state.relinkWorkflowResultMutex);
+        if (state.relinkBannerSearchGeneration.load(std::memory_order_acquire) !=
+            generation) {
+            return;
+        }
+        state.pendingRelinkCandidates = std::move(cands);
+        state.pendingRelinkBannerSearchReport = std::move(report);
+        state.pendingRelinkBannerGeneration = generation;
+        state.relinkBannerSearchDone.store(true, std::memory_order_release);
+    };
+#ifdef __APPLE__
+    state.relinkBannerSearchTask = std::async(std::launch::async, std::move(search));
+#else
+    state.relinkBannerSearchThread = std::thread(std::move(search));
+#endif
+}
+
 void EvaluateRelinkForRecord(AppState& state, const AudioRecord& record) {
+#ifdef __APPLE__
+    state.relinkBannerSearchQueued = false;
+#endif
     RequestRelinkSearchCancel(state.relinkBannerSearchCancel);
-    const uint64_t generation =
+    [[maybe_unused]] const uint64_t generation =
         state.relinkBannerSearchGeneration.fetch_add(
             1, std::memory_order_acq_rel) + 1;
     if (state.relinkIgnoredThisSession.count(record.filePath) ||
@@ -259,7 +307,6 @@ void EvaluateRelinkForRecord(AppState& state, const AudioRecord& record) {
     state.relinkBanner.candidates.clear();
     state.relinkBanner.searchReport = {};
     state.relinkBanner.searchReport.status = Database::RelinkSearchStatus::Searching;
-    state.relinkBannerSearchScannedEntries.store(0, std::memory_order_release);
     state.relinkBanner.selectedCandidate = 0;
     state.relinkBannerSearchDone.store(false, std::memory_order_relaxed);
     {
@@ -269,48 +316,26 @@ void EvaluateRelinkForRecord(AppState& state, const AudioRecord& record) {
         state.pendingRelinkBannerGeneration = 0;
     }
 
-    const std::string mp = record.filePath;
+#ifdef __APPLE__
+    // The render loop starts the newest request once the cancelled search exits.
+    state.relinkBannerSearchQueued = true;
+#else
     RetireRelinkThread(state, state.relinkBannerSearchThread);
     DrainRetiredRelinkThreads(state);
-    ArmRelinkSearch(state.relinkBannerSearchCancel);
-    if (state.relinkBannerSearchFn) {
-        state.relinkBannerSearchThread = std::thread(state.relinkBannerSearchFn, std::ref(state), mp, generation);
-    } else {
-        state.relinkBannerSearchThread = std::thread([&state, mp, generation]() {
-            auto roots = state.database.getWatchedRoots();
-            auto report = state.database.findRelinkCandidatesDetailed(
-                roots,
-                &state.relinkBannerSearchCancel,
-                &state.relinkBannerSearchScannedEntries);
-            std::vector<std::string> cands;
-            Database::RelinkCandidateMatches targetMatches;
-            for (auto& [cand, paths] : report.candidates) {
-                if (cand.dbPath == mp) {
-                    cands.reserve(paths.size());
-                    for (const auto& path : paths) cands.push_back(path.path);
-                    targetMatches.emplace_back(std::move(cand), std::move(paths));
-                    break;
-                }
-            }
-            report.candidates = std::move(targetMatches);
-            if (state.relinkBannerSearchGeneration.load(std::memory_order_acquire) !=
-                generation) {
-                return;
-            }
-            std::lock_guard<std::mutex> lock(state.relinkWorkflowResultMutex);
-            if (state.relinkBannerSearchGeneration.load(std::memory_order_acquire) !=
-                generation) {
-                return;
-            }
-            state.pendingRelinkCandidates = std::move(cands);
-            state.pendingRelinkBannerSearchReport = std::move(report);
-            state.pendingRelinkBannerGeneration = generation;
-            state.relinkBannerSearchDone.store(true, std::memory_order_release);
-        });
-    }
+    StartRelinkBannerSearch(state, record.filePath, generation);
+#endif
 }
 
 bool PumpRelinkWorkflow(AppState& state) {
+#ifdef __APPLE__
+    if (state.relinkBannerSearchQueued && state.relinkBanner.visible &&
+        (!state.relinkBannerSearchTask.valid() ||
+         state.relinkBannerSearchTask.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+        state.relinkBannerSearchQueued = false;
+        StartRelinkBannerSearch(state, state.relinkBanner.missingPath,
+                                state.relinkBannerSearchGeneration.load(std::memory_order_acquire));
+    }
+#endif
     auto& tool = state.relinkTool;
     bool refreshSearch = false;
     if (state.panelRelink.visible || tool.scanning || tool.writing) {
@@ -430,7 +455,14 @@ void ShutdownRelinkWorkflow(AppState& state) {
     RequestRelinkSearchCancel(state.relinkToolWriteCancel);
     if (state.relinkToolWriteThread.joinable()) state.relinkToolWriteThread.join();
 
+#ifdef __APPLE__
+    state.relinkBannerSearchQueued = false;
+    if (state.relinkBannerSearchTask.valid()) {
+        state.relinkBannerSearchTask.wait();
+    }
+#else
     RetireRelinkThread(state, state.relinkBannerSearchThread);
+#endif
     RetireRelinkThread(state, state.relinkToolSearchThread);
     DrainRetiredRelinkThreads(state);
     {

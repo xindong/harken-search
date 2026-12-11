@@ -140,8 +140,8 @@ assert "state.relinkToolProgress.scannedEntries.load" in source
 assert "Relink_InspectionResultFmt" in source
 assert "Relink_UnverifiedFmt" in source
 banner_worker = source.split(
-    "state.relinkBannerSearchThread = std::thread([&state, mp, generation]() {", 1
-)[1].split("        });", 1)[0]
+    "auto search = [&state, mp, generation]() {", 1
+)[1].split("\n    };", 1)[0]
 assert "findRelinkCandidatesDetailed(" in banner_worker
 assert "&state.relinkBannerSearchCancel" in banner_worker
 assert "state.pendingRelinkBannerSearchReport = std::move(report)" in banner_worker
@@ -282,8 +282,28 @@ def test_late_relink_result_does_not_publish_after_shutdown() -> None:
     assert "relinkToolSearchCancel" in shutdown
 
 
+def test_macos_relink_waits_only_at_shutdown() -> None:
+    evaluate = source.split("void EvaluateRelinkForRecord(", 1)[1].split(
+        "bool PumpRelinkWorkflow(", 1
+    )[0]
+    mac_evaluate = evaluate.partition("#ifdef __APPLE__")[2].partition("#else")[0]
+    assert "state.relinkBannerSearchQueued = true;" in mac_evaluate
+    assert "DrainRetiredRelinkThreads" not in mac_evaluate
+
+    mac_pump = pump.split("#ifdef __APPLE__", 1)[1].split("#endif", 1)[0]
+    assert "wait_for(std::chrono::seconds(0))" in mac_pump
+    assert "std::future_status::ready" in mac_pump
+    assert "StartRelinkBannerSearch(" in mac_pump
+
+    text = _extract_shutdown()
+    assert text.index("RequestRelinkSearchCancel(state.relinkBannerSearchCancel)") < text.index(
+        "state.relinkBannerSearchTask.wait()"
+    )
+
+
 if __name__ == "__main__":
     test_relink_workflow_boundary()
     test_relink_shutdown_is_idempotent()
     test_relink_cancel_reaches_both_workers()
     test_late_relink_result_does_not_publish_after_shutdown()
+    test_macos_relink_waits_only_at_shutdown()
