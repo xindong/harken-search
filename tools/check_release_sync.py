@@ -47,7 +47,7 @@ HAN = re.compile(r'[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af]')
 PR_NUMBER = re.compile(r'(?:\b(?:PR|pull request)\s*#?\s*|/pull/|(?<!\w)#)\d+\b', re.I)
 SHA256 = re.compile(r'[0-9a-f]{64}', re.I)
 VERSION = re.compile(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)')
-CONTRIBUTORS = {'Cindy', 'HarkenDeveloper-zhongziyu'}
+CONTRIBUTORS = {'Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web'}
 
 
 def clean(value):
@@ -170,7 +170,11 @@ def content_issues(notes):
         issues.append(issue('release_date', 'YYYY-MM-DD', notes.release_date))
     names = notes.contributors
     if 'Cindy' not in names or set(names) - CONTRIBUTORS or len(names) != len(set(names)):
-        issues.append(issue('contributors', 'Cindy once; optional HarkenDeveloper-zhongziyu once', names))
+        issues.append(issue(
+            'contributors',
+            'Cindy once; optional HarkenDeveloper-zhongziyu, AesoVita, zqm-web once each; no other names',
+            names,
+        ))
     if not notes.sections or any(not section.items for section in notes.sections):
         issues.append(issue('sections', 'one or more nonempty sections', notes.item_count))
     for field, chinese, _, required in iter_notes_text(notes):
