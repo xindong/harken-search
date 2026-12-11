@@ -156,6 +156,7 @@ jobs:
           TestWaveformSpectralColor
           TestWaveformSpectralOgg
           TestBrowserSearch
+          TestSearchKeysetPagination
           TestFolderAutoplay
           TestScanFailureDiagnostics
           TestScanWaveformCacheContract
@@ -183,6 +184,8 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^Test(BrowserSearch|FolderAutoplay)$"
+      - name: Run search keyset pagination regression
+        run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^TestSearchKeysetPagination$"
       - name: Run scan ingest and failure diagnostics regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
