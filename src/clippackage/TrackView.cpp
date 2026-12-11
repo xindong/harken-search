@@ -585,17 +585,24 @@ struct DraftPlaylistKey {
     }
 };
 
+using PackageRevision = std::pair<std::uint64_t, std::uint64_t>;
+
+PackageRevision PackageEditRevision(const Draft& editor)
+{
+    return {editor.Revision(), editor.ViewRevision()};
+}
+
 struct OpenPackageEdits {
     std::filesystem::path path;
     PackageFileStamp stamp;
-    std::uint64_t savedRevision = 0;
-    std::uint64_t observedRevision = 0;
-    std::uint64_t writingRevision = 0;
+    PackageRevision savedRevision;
+    PackageRevision observedRevision;
+    PackageRevision writingRevision;
     std::chrono::steady_clock::time_point nextAttempt;
     std::future<PackOutcome> job;
     bool failed = false;
 
-    OpenPackageEdits(std::filesystem::path file, PackageFileStamp opened, std::uint64_t revision)
+    OpenPackageEdits(std::filesystem::path file, PackageFileStamp opened, PackageRevision revision)
         : path(std::move(file)), stamp(opened), savedRevision(revision), observedRevision(revision) {}
 };
 
@@ -678,7 +685,7 @@ struct DraftWorkbench {
 
 bool OpenPackageIsDirty(const DraftWorkbench& workbench)
 {
-    return workbench.openPackage && workbench.openPackage->savedRevision != workbench.editor.Revision();
+    return workbench.openPackage && workbench.openPackage->savedRevision != PackageEditRevision(workbench.editor);
 }
 
 bool CanSaveOpenPackage(const DraftWorkbench& workbench)
@@ -722,7 +729,7 @@ bool StartOpenPackageWrite(DraftWorkbench& workbench)
     } catch (...) {
         return false;
     }
-    package.writingRevision = workbench.editor.Revision();
+    package.writingRevision = PackageEditRevision(workbench.editor);
     return true;
 }
 
@@ -808,8 +815,9 @@ void PollOpenPackageWrite(AppState& state, DraftWorkbench& workbench)
         }
     }
     const auto now = std::chrono::steady_clock::now();
-    if (package.observedRevision != workbench.editor.Revision()) {
-        package.observedRevision = workbench.editor.Revision();
+    const auto revision = PackageEditRevision(workbench.editor);
+    if (package.observedRevision != revision) {
+        package.observedRevision = revision;
         package.nextAttempt = now + std::chrono::milliseconds(350);
     }
     if (!workbench.gesture && CanSaveOpenPackage(workbench) && now >= package.nextAttempt &&
@@ -894,7 +902,7 @@ bool OpenPackageAsDraft(AppState& state, DraftWorkbench& workbench, const std::s
     }
     if (!SwitchDraft(state, workbench, std::move(*content)))
         return false;
-    workbench.openPackage.emplace(path, *stamp, workbench.editor.Revision());
+    workbench.openPackage.emplace(path, *stamp, PackageEditRevision(workbench.editor));
     workbench.exportName = workbench.editor.Content().title;
     workbench.viewerPackage = package;
     workbench.status.clear();

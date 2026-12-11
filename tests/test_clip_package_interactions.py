@@ -7,6 +7,15 @@ TRACK_VIEW = (ROOT / "src/clippackage/TrackView.cpp").read_text(encoding="utf-8"
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
 
 
+def test_package_writeback_tracks_folder_folding_through_completion():
+    assert 'return {editor.Revision(), editor.ViewRevision()};' in TRACK_VIEW
+    assert 'savedRevision != PackageEditRevision(workbench.editor)' in TRACK_VIEW
+    assert 'writingRevision = PackageEditRevision(workbench.editor)' in TRACK_VIEW
+    assert 'package.savedRevision = package.writingRevision;' in TRACK_VIEW
+    assert 'observedRevision != revision' in TRACK_VIEW
+    assert 'openPackage.emplace(path, *stamp, PackageEditRevision(workbench.editor))' in TRACK_VIEW
+
+
 def test_main_audio_lists_keep_drag_inside_app_for_track_drops():
     assert MAIN.count("dragDist > 10.0f && !KeepAudioRowDragInApplication(state)") == 2
     assert 'ImGui::SetDragDropPayload("AUDIO_FILES"' in MAIN
