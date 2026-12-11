@@ -42496,7 +42496,9 @@ void RenderUI(AppState& state) {
 
     const auto renderIndependentSimilarSounds = [&](const ImVec2& outerSize, const ImVec2& contentMin,
                                                      const ImVec2& contentMax) {
-        constexpr float padding = aura::ui::workspace::kCoreWorkspaceMetrics.space4;
+        // Content sits inside the dock frame. 4px is only the icon-and-label
+        // gap; the shared section inset is 12px, same as this panel's own padding.
+        constexpr float padding = aura::ui::workspace::kCoreWorkspaceMetrics.space12;
         ImGui::SetCursorScreenPos(ImVec2(contentMin.x + padding, contentMin.y + padding));
         const ImVec2 bodySize((std::max)(1.0f, contentMax.x - contentMin.x - 2.0f * padding),
                               (std::max)(1.0f, contentMax.y - contentMin.y - 2.0f * padding));
