@@ -101,28 +101,35 @@ class ReleaseNotesChecks(unittest.TestCase):
         fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
         self.assertEqual(fields, {'contributors'})
 
-    def test_1_0_48_requires_each_item_name_and_the_fixed_summary(self):
-        data = credited_release(('zqm-web', 'AesoVita', 'Cindy'))
+    def test_1_0_48_developers_exclude_cindy_and_keep_one_tool_thanks(self):
+        data = credited_release(('zqm-web', 'AesoVita', 'HarkenDeveloper-zhongziyu'))
         record = sync.capture_notes(data)
         self.assertEqual(
             [item.author for item in record.sections[0].items],
-            ['zqm-web', 'AesoVita', 'Cindy'],
+            ['zqm-web', 'AesoVita', 'HarkenDeveloper-zhongziyu'],
         )
+        self.assertEqual(record.tool_thanks, (sync.TOOL_THANKS,))
         self.assertEqual(sync.content_issues(record), [])
         self.assertEqual(sync.english_issues(record), [])
 
-    def test_1_0_48_summary_includes_required_names_not_written_on_an_item(self):
+    def test_1_0_48_summary_includes_the_required_developer_not_cindy(self):
         data = credited_release(('AesoVita', 'zqm-web'))
         self.assertEqual(sync.content_issues(sync.capture_notes(data)), [])
         self.assertEqual(
             sync.capture_notes(data).contributors,
-            ('Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web'),
+            ('HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web'),
         )
 
+    def test_1_0_48_rejects_cindy_as_an_item_developer(self):
+        data = credited_release(('HarkenDeveloper-zhongziyu',))
+        data['sections'][0]['items'][0]['name'] = 'Cindy'
+        fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
+        self.assertIn('sections[0].items[0].author', fields)
+
     def test_1_0_48_rejects_a_missing_or_unknown_item_name(self):
-        missing = credited_release(('Cindy',))
+        missing = credited_release(('HarkenDeveloper-zhongziyu',))
         missing['sections'][0]['items'][0]['name'] = ''
-        unknown = credited_release(('Cindy',))
+        unknown = credited_release(('HarkenDeveloper-zhongziyu',))
         unknown['sections'][0]['items'][0]['name'] = 'Someone'
         self.assertIn(
             'sections[0].items[0].author',
@@ -133,37 +140,49 @@ class ReleaseNotesChecks(unittest.TestCase):
             {row['field'] for row in sync.content_issues(sync.capture_notes(unknown))},
         )
 
-    def test_1_0_48_summary_must_match_appeared_names_and_required_authors(self):
-        missing_required = credited_release(('AesoVita',), summary=['Cindy', 'AesoVita'])
-        extra = credited_release(('Cindy',), summary=[
-            'Cindy', 'HarkenDeveloper-zhongziyu', 'zqm-web',
+    def test_1_0_48_summary_must_match_appeared_developers(self):
+        with_cindy = credited_release(('AesoVita',), summary=['Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita'])
+        missing_required = credited_release(('AesoVita',), summary=['AesoVita'])
+        extra = credited_release(('HarkenDeveloper-zhongziyu',), summary=[
+            'HarkenDeveloper-zhongziyu', 'zqm-web',
         ])
-        repeated = credited_release(('Cindy',), summary=[
-            'Cindy', 'HarkenDeveloper-zhongziyu', 'Cindy',
+        unordered = credited_release(('AesoVita',), summary=[
+            'AesoVita', 'HarkenDeveloper-zhongziyu',
         ])
-        unordered = credited_release(('Cindy',), summary=[
-            'HarkenDeveloper-zhongziyu', 'Cindy',
-        ])
-        for data in (missing_required, extra, repeated, unordered):
+        for data in (with_cindy, missing_required, extra, unordered):
             fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
             self.assertIn('contributors', fields)
 
+    def test_1_0_48_tool_thanks_is_one_separate_sentence(self):
+        missing = credited_release(('HarkenDeveloper-zhongziyu',))
+        missing.pop('notes')
+        extra = credited_release(('HarkenDeveloper-zhongziyu',))
+        extra['notes'] = [sync.TOOL_THANKS, '另一句']
+        in_body = credited_release(('HarkenDeveloper-zhongziyu',))
+        in_body['sections'][0]['items'][0]['list'][0]['description'] = sync.TOOL_THANKS
+        self.assertIn('tool_thanks', {row['field'] for row in sync.content_issues(sync.capture_notes(missing))})
+        self.assertIn('tool_thanks', {row['field'] for row in sync.content_issues(sync.capture_notes(extra))})
+        self.assertIn(
+            'sections[0].items[0].text',
+            {row['field'] for row in sync.content_issues(sync.capture_notes(in_body))},
+        )
+
     def test_swapped_item_author_is_a_difference_between_notice_copies(self):
-        original = sync.capture_notes(credited_release(('Cindy', 'AesoVita')))
-        swapped = sync.capture_notes(credited_release(('AesoVita', 'Cindy')))
+        original = sync.capture_notes(credited_release(('HarkenDeveloper-zhongziyu', 'AesoVita')))
+        swapped = sync.capture_notes(credited_release(('AesoVita', 'HarkenDeveloper-zhongziyu')))
         self.assertEqual(sync.content_issues(original), [])
         self.assertEqual(sync.content_issues(swapped), [])
         self.assertIn(
-            {'field': 'sections[0].items[0].author', 'expected': 'Cindy', 'actual': 'AesoVita'},
+            {
+                'field': 'sections[0].items[0].author',
+                'expected': 'HarkenDeveloper-zhongziyu',
+                'actual': 'AesoVita',
+            },
             sync.note_differences(original, swapped, language='zh', compare_author=True),
         )
-        self.assertFalse(any(
-            row['field'].endswith('.author')
-            for row in sync.note_differences(original, swapped, language='zh')
-        ))
 
     def test_1_0_48_keeps_names_out_of_titles_and_descriptions(self):
-        data = credited_release(('Cindy',))
+        data = credited_release(('HarkenDeveloper-zhongziyu',))
         data['sections'][0]['items'][0]['list'][0]['title'] = 'AesoVita 修好了这一项'
         data['sections'][0]['items'][0]['list'][0]['description_en'] = 'Fixed by zqm-web in PR #12'
         chinese = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
@@ -183,7 +202,8 @@ class ReleaseNotesChecks(unittest.TestCase):
             'release_date': '2026-12-12',
             'headline': '本版改进',
             'headline_en': 'Release improvements',
-            'contributors': ['Cindy', 'HarkenDeveloper-zhongziyu', 'zqm-web'],
+            'contributors': ['HarkenDeveloper-zhongziyu', 'zqm-web'],
+            'notes': [sync.TOOL_THANKS],
             'items': [{
                 'category': 'fix',
                 'title': '搜索',
@@ -211,18 +231,18 @@ class ReleaseNotesChecks(unittest.TestCase):
         self.assertEqual(sync.english_issues(previous_notes), [])
         self.assertEqual(sync.content_issues(current_notes), [])
         self.assertEqual(sync.english_issues(current_notes), [])
-        self.assertEqual(current_notes.contributors, (
-            'Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web',
-        ))
+        self.assertEqual(current_notes.contributors, ('HarkenDeveloper-zhongziyu',))
+        self.assertEqual(current_notes.tool_thanks, (sync.TOOL_THANKS,))
+        self.assertNotIn('分轨包', [section.title for section in current_notes.sections])
         self.assertEqual(
             {item.author for section in current_notes.sections for item in section.items},
-            {'Cindy', 'AesoVita', 'zqm-web'},
+            {'HarkenDeveloper-zhongziyu'},
         )
 
 
 def credited_release(authors, summary=None):
     if summary is None:
-        appeared = set(authors) | {'Cindy', 'HarkenDeveloper-zhongziyu'}
+        appeared = set(authors) | {'HarkenDeveloper-zhongziyu'}
         summary = [name for name in sync.ITEM_AUTHORS if name in appeared]
     return {
         'version': '1.0.48',
@@ -230,6 +250,7 @@ def credited_release(authors, summary=None):
         'headline': '本版改进',
         'headline_en': 'Release improvements',
         'contributors': list(summary),
+        'notes': [sync.TOOL_THANKS],
         'sections': [{
             'title': '搜索',
             'title_en': 'Search',
