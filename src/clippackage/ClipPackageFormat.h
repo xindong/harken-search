@@ -8,6 +8,7 @@
 // the archive reader.
 namespace harken::clippackage {
 
+inline constexpr bool AppEnabled = false;
 inline constexpr char Extension[] = ".clippackage";
 // Format label stored in the library and shown in the format column/filter.
 // Upper-case extension, like the labels of the other formats.
@@ -28,5 +29,9 @@ template <class Char> bool IsPackagePath(std::basic_string_view<Char> path) noex
     return true;
 }
 inline bool IsPackagePath(std::string_view path) noexcept { return IsPackagePath<char>(path); }
+
+inline bool IsOfflinePath(std::string_view path) noexcept {
+    return !AppEnabled && IsPackagePath(path);
+}
 
 } // namespace harken::clippackage

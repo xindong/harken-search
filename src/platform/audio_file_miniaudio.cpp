@@ -111,7 +111,7 @@ Status MonoFloatReader::Open(const std::string& utf8Path,
     auto next = std::make_unique<Impl>();
     auto config = ma_decoder_config_init(
         ma_format_f32, 1, static_cast<ma_uint32>(sampleRate));
-    Platform::Audio::ApplyDecodingBackends(config);
+    Platform::Audio::ApplyApplicationDecodingBackends(config);
     ma_result result = MA_ERROR;
 #ifdef _WIN32
     std::wstring widePath;

@@ -3623,6 +3623,7 @@ void OpenRecordsInWorkbench(AppState& state, const std::vector<AudioRecord>& rec
 }
 
 void OpenTrackWindow(AppState& state) {
+    if (!AppEnabled) return;
     constexpr char moduleId[] = "mod-clip-tracks";
     state.panelClipTracks.visible = true;
     // Opens docked like the other function windows; inside a tab group it
@@ -3633,6 +3634,7 @@ void OpenTrackWindow(AppState& state) {
 }
 
 void RenderTrackWindowContent(AppState& state) {
+    if (!AppEnabled) return;
     auto& workbench = Workbench();
     PollDraftExport(state, workbench);
     const auto previous = workbench.editor.Revision();
@@ -3681,7 +3683,7 @@ void RenderTrackWindowContent(AppState& state) {
 
 void DrawDraftContextItems(AppState& state, const std::vector<AudioRecord>& records)
 {
-    if (records.empty())
+    if (!AppEnabled || records.empty())
         return;
     auto& workbench = Workbench();
     // Several sounds also take a folder track.
