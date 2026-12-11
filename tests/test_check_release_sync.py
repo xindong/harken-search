@@ -181,7 +181,7 @@ class ReleaseNotesChecks(unittest.TestCase):
             sync.note_differences(original, swapped, language='zh', compare_author=True),
         )
 
-    def test_1_0_48_keeps_names_out_of_titles_and_descriptions(self):
+    def test_1_0_48_keeps_unrelated_names_out_of_titles_and_descriptions(self):
         data = credited_release(('HarkenDeveloper-zhongziyu',))
         data['sections'][0]['items'][0]['list'][0]['title'] = 'AesoVita 修好了这一项'
         data['sections'][0]['items'][0]['list'][0]['description_en'] = 'Fixed by zqm-web in PR #12'
@@ -189,6 +189,19 @@ class ReleaseNotesChecks(unittest.TestCase):
         english = {row['field'] for row in sync.english_issues(sync.capture_notes(data))}
         self.assertIn('sections[0].items[0].title', chinese)
         self.assertEqual(english, {'sections[0].items[0].text_en'})
+
+    def test_item_text_may_name_only_its_own_developers(self):
+        data = credited_release(
+            ('HarkenDeveloper-zhongziyu · AesoVita',),
+            summary=['HarkenDeveloper-zhongziyu', 'AesoVita'],
+        )
+        data['sections'][0]['items'][0]['list'][0]['description'] = 'AesoVita 提供问题定位。'
+        data['sections'][0]['items'][0]['list'][0]['description_en'] = 'AesoVita located the problem.'
+        self.assertEqual(sync.content_issues(sync.capture_notes(data)), [])
+        self.assertEqual(sync.english_issues(sync.capture_notes(data)), [])
+        data['sections'][0]['items'][0]['list'][0]['description'] = 'zqm-web 提供问题定位。'
+        fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
+        self.assertIn('sections[0].items[0].text', fields)
 
     def test_section_submitters_do_not_replace_the_item_name(self):
         data = credited_release(('AesoVita',))
@@ -231,13 +244,21 @@ class ReleaseNotesChecks(unittest.TestCase):
         self.assertEqual(sync.english_issues(previous_notes), [])
         self.assertEqual(sync.content_issues(current_notes), [])
         self.assertEqual(sync.english_issues(current_notes), [])
-        self.assertEqual(current_notes.contributors, ('HarkenDeveloper-zhongziyu',))
+        self.assertEqual(current_notes.contributors, ('HarkenDeveloper-zhongziyu', 'AesoVita'))
         self.assertEqual(current_notes.tool_thanks, (sync.TOOL_THANKS,))
         self.assertNotIn('分轨包', [section.title for section in current_notes.sections])
-        self.assertEqual(
-            {item.author for section in current_notes.sections for item in section.items},
-            {'HarkenDeveloper-zhongziyu'},
+        cover = next(
+            item for section in current_notes.sections if section.title == '封面' for item in section.items
         )
+        self.assertEqual(cover.author, 'HarkenDeveloper-zhongziyu · AesoVita')
+        self.assertNotIn('#', cover.text)
+        self.assertNotIn('#', cover.text_en)
+        others = {
+            item.author
+            for section in current_notes.sections if section.title != '封面'
+            for item in section.items
+        }
+        self.assertEqual(others, {'HarkenDeveloper-zhongziyu'})
 
 
 def credited_release(authors, summary=None):
