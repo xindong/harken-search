@@ -19997,9 +19997,12 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             }
 
             // Apply immediately
-            if (typesChanged && state.viewMode != ViewMode::Browser) {
-                RefreshSearchResults(state, true);
-                state.syncToTab();  // Save updated results to current tab
+            if (typesChanged) {
+                MarkSettingsDirty(state);
+                if (state.viewMode != ViewMode::Browser) {
+                    RefreshSearchResults(state, true);
+                    state.syncToTab();
+                }
             }
             ImGui::PopStyleVar(3);
             ImGui::PopStyleColor(9);
