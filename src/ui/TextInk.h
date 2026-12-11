@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstring>
+
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -131,7 +133,7 @@ inline float SlotShift() {
     const float size = ImGui::GetFontSize();
     if (cache.font == font && cache.size == size) return cache.shift;
     const char probe[] = "\xE6\xA3\x80\xE6\x9F\xA5" "Ag0";
-    const Ink ink = Measure(probe, probe + sizeof(probe) - 1);
+    const Ink ink = Measure(probe, probe + std::strlen(probe));
     const float line = ImGui::GetTextLineHeight();
     cache.font = font;
     cache.size = size;

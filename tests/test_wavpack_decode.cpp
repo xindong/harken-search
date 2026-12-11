@@ -474,7 +474,7 @@ int main() {
               tags.replayGainTrack == -3.25f, "map APEv2 extra fields and ReplayGain");
         AlbumArt cover;
         check(MetadataReader::readAlbumArt(unicodePath.u8string(), cover) &&
-              cover.mimeType == "image/png" && cover.data == std::vector<uint8_t>(kPngCover, kPngCover + sizeof(kPngCover)),
+              cover.mimeType == "image/png" && cover.data == std::vector<uint8_t>(std::begin(kPngCover), std::end(kPngCover)),
               "read APEv2 front cover bytes without the embedded filename");
     }
 
