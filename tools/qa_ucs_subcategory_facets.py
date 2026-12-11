@@ -150,20 +150,20 @@ def run(args):
                        "screenshot": capture("state-3-unassigned")})
 
         prefix = user_value[:2]
-        prefixed = driver.command({"cmd": "ucs_subcategory", "action": "filter", "prefix": prefix})
+        driver.command({"cmd": "ucs_subcategory", "action": "filter", "prefix": prefix})
         prefixed = settle()
         assert 0 < prefixed["total_count"] < baseline["total_count"], prefixed
         states.append({"state": "prefix", "payload": prefixed,
                        "screenshot": capture("state-4-prefix")})
 
-        nothing = driver.command({"cmd": "ucs_subcategory", "action": "filter",
+        driver.command({"cmd": "ucs_subcategory", "action": "filter",
                                   "prefix": "__QA_NOTHING__"})
         nothing = settle()
         assert nothing["total_count"] == 0, nothing
         states.append({"state": "empty", "payload": nothing,
                        "screenshot": capture("state-5-no-match")})
 
-        restored = driver.command({"cmd": "ucs_subcategory", "action": "filter"})
+        driver.command({"cmd": "ucs_subcategory", "action": "filter"})
         restored = settle()
         assert restored["total_count"] == baseline["total_count"], restored
         states.append({"state": "restored", "payload": restored,
