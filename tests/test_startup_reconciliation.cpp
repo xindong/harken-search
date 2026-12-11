@@ -245,10 +245,6 @@ int main() {
           "Cache size report includes package and main DB bytes");
     check(cacheReport.mainPageCount > 0,
           "Cache size report includes SQLite page counts");
-    std::string compactError;
-    check(db.compactCachePackage(compactError),
-          "Manual cache package compaction succeeds on a temp DB");
-
     // Startup reconciliation is explicit opt-in: normal startup must not
     // silently rescan roots and redo cover/waveform maintenance.
     setEnvFlag("AURA_ENABLE_STARTUP_RECONCILIATION", "0");
@@ -278,6 +274,11 @@ int main() {
     const bool reopened = db.open(dbPath, false);
     check(reopened, "Database reopens after stopping startup reconciliation");
     if (!reopened) return 1;
+    // Exercise compaction after closing the primary connection and its startup workers.
+    std::string compactError;
+    const bool compacted = db.compactCachePackage(compactError);
+    check(compacted, "Manual cache package compaction succeeds on a temp DB");
+    if (!compacted) std::fprintf(stderr, "Compaction error: %s\n", compactError.c_str());
 
     fs::path missingRoot = fs::temp_directory_path() / "auro_t296_missing_root";
     std::error_code missingRootEc;
