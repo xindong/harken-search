@@ -576,6 +576,7 @@ set(APP_SOURCES
     ${AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE}
     ${AURO_AUDIO_FILE_DIALOG_SOURCE}
     src/AppState.cpp
+    src/StartupWebUi.cpp
     src/Utils.cpp
     src/PathUtils.cpp
     # L1 [RQ-20260911-04]: Localization.cpp now ships through the HarkenSearchLocalization
@@ -1964,6 +1965,7 @@ elseif(APPLE)
     target_link_libraries(HarkenSearch PRIVATE
         Threads::Threads
         "-framework Cocoa"
+        "-framework WebKit"
         "-framework CoreServices"      # FSEvents
         "-framework OpenGL"
         "-framework ImageIO"           # Image encode/decode

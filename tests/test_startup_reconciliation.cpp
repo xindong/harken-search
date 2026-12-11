@@ -75,6 +75,7 @@ int main() {
     const fs::path mainPath = repoRoot / "src" / "main.cpp";
     const fs::path utilsPath = repoRoot / "src" / "Utils.cpp";
     const std::string windowsMain = readTextFile(windowsMainPath);
+    const std::string startupWebUi = readTextFile(repoRoot / "src" / "StartupWebUi.cpp");
     const std::string mainSource = readTextFile(mainPath);
     const std::string utilsSource = readTextFile(utilsPath);
     check(!windowsMain.empty(), "WindowsMain.cpp source can be read for startup diagnostics contract");
@@ -96,27 +97,27 @@ int main() {
           "Startup welcome entry no longer depends on the old post-login preference gate");
     check(windowsMain.find("welcome_continue") != std::string::npos,
           "Startup welcome entry uses the continue message protocol");
-    check(windowsMain.find("AppendStartupMascotCss") != std::string::npos &&
-              windowsMain.find("BuildStartupAvatarMarkup") != std::string::npos &&
-              windowsMain.find("StartupHasPersonalAvatar") != std::string::npos &&
-              windowsMain.find("BuildLocalDiceBearAvatarDataUri") == std::string::npos,
+    check(startupWebUi.find("AppendStartupMascotCss") != std::string::npos &&
+              startupWebUi.find("BuildStartupAvatarMarkup") != std::string::npos &&
+              startupWebUi.find("StartupHasPersonalAvatar") != std::string::npos &&
+              startupWebUi.find("BuildLocalDiceBearAvatarDataUri") == std::string::npos,
           "Startup loading and welcome entries share the brand mascot and hand the slot to the personal avatar once one is set");
-    check(windowsMain.find("HarkenSearch::kStartupLoadingMascotArtwork") != std::string::npos &&
-              windowsMain.find("spinner-container{display:none!important;}") != std::string::npos &&
-              windowsMain.find(".glass-card{width:min(312px,calc(100vw - 48px));min-height:300px") != std::string::npos,
+    check(startupWebUi.find("HarkenSearch::kStartupLoadingMascotArtwork") != std::string::npos &&
+              startupWebUi.find("spinner-container{display:none!important;}") != std::string::npos &&
+              startupWebUi.find(".glass-card{width:min(312px,calc(100vw - 48px));min-height:300px") != std::string::npos,
           "Startup loading/preheat screen uses the mascot in the existing compact loading card");
-    check(windowsMain.find("Preparing your sound workspace...") != std::string::npos,
+    check(startupWebUi.find("Preparing your sound workspace...") != std::string::npos,
           "Startup welcome entry includes the sound-workspace warmup copy");
-    check(windowsMain.find("\"Inter\", \"Noto Sans SC\", \"Noto Sans CJK SC\"") != std::string::npos,
+    check(startupWebUi.find("\"Inter\", \"Noto Sans SC\", \"Noto Sans CJK SC\"") != std::string::npos,
           "Startup welcome entry uses an international font stack with CJK fallback");
     check(windowsMain.find("password.empty()") != std::string::npos &&
-              windowsMain.find("const std::string displayNameUtf8") != std::string::npos,
+              startupWebUi.find("const std::string displayNameUtf8") != std::string::npos,
           "Startup welcome entry displays backend user identity while legacy credential handling stays non-primary");
-    check(windowsMain.find("switch (greeting.band)") != std::string::npos &&
-              windowsMain.find("const std::string titleUtf8 = GetLocalizedString(greetKey);") != std::string::npos &&
-              windowsMain.find("const std::string displayNameUtf8 = greeting.name.empty() ? std::string(L(Splash_DefaultUser)) : greeting.name;") != std::string::npos &&
-              windowsMain.find("titleEl.textContent = welcomeTitle;") != std::string::npos &&
-              windowsMain.find("nameLine.textContent = displayName;") != std::string::npos,
+    check(startupWebUi.find("switch (greeting.band)") != std::string::npos &&
+              startupWebUi.find("const std::string titleUtf8 = GetLocalizedString(greetKey);") != std::string::npos &&
+              startupWebUi.find("const std::string displayNameUtf8 = greeting.name.empty() ? std::string(L(Splash_DefaultUser)) : greeting.name;") != std::string::npos &&
+              startupWebUi.find("titleEl.textContent = welcomeTitle;") != std::string::npos &&
+              startupWebUi.find("nameLine.textContent = displayName;") != std::string::npos,
           "Startup welcome entry preserves the localized greeting phrase and user name");
     check(windowsMain.find("Startup welcome entry shown.") != std::string::npos,
           "Startup diagnostics include the welcome-entry marker");

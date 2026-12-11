@@ -1,7 +1,7 @@
 // Behavioral test for the startup loading page progress contract.
 // Usage: node startup_progress_behavior.js <extracted-snippet.js>
 //
-// Runs the real updateProgress() from src/WindowsMain.cpp against fake DOM
+// Runs the real updateProgress() from src/StartupWebUi.cpp against fake DOM
 // elements and a fake clock, so the five-second hint, repeated reports and
 // stage switches are exercised instead of only grepping the source.
 const fs = require('fs');
