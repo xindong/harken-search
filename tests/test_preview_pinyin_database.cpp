@@ -332,7 +332,6 @@ int main(int argc, char** argv) {
     fs::create_directories(root);
     const fs::path audioDir = root / "audio";
 
-    ok &= TestExtendedSearchDataWriters(root);
     if (argc == 2 && std::string(argv[1]) == "--mp3-search") {
         Database database;
         if (!Expect(database.open((root / "mp3.db").u8string(), false), "open an isolated MP3 library")) return 1;
@@ -416,6 +415,7 @@ int main(int argc, char** argv) {
         }
         return ok ? 0 : 1;
     }
+    ok &= TestExtendedSearchDataWriters(root);
 
     if (argc == 2 && std::string(argv[1]) == "--flac-search") {
         const fs::path flacPath = root / "Synthetic.flac";
