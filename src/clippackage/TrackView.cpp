@@ -644,6 +644,8 @@ struct DraftWorkbench {
     std::uint32_t outputRate = 0;
     std::string status;
     std::string viewerPackage;
+    std::string selectedPackage;
+    bool followPackageSelection = false;
     std::optional<OpenPackageEdits> openPackage;
     std::string auditionId;
     std::string writtenPath;
@@ -832,6 +834,7 @@ bool SwitchDraft(AppState& state, DraftWorkbench& workbench, DraftContent conten
     }
     if (!workbench.editor.Reset(std::move(content)))
         return false;
+    workbench.followPackageSelection = false;
     workbench.openPackage.reset();
     if (state.audioEngine.getLoadedFilePath() == workbench.auditionId)
         state.audioEngine.stop();
@@ -899,6 +902,19 @@ bool OpenPackageAsDraft(AppState& state, DraftWorkbench& workbench, const std::s
     workbench.viewerPackage = package;
     workbench.status.clear();
     return true;
+}
+
+void FollowSelectedPackage(AppState& state, DraftWorkbench& workbench, const PackageKey& selected)
+{
+    if (selected.path != workbench.selectedPackage) {
+        workbench.selectedPackage = selected.path;
+        workbench.followPackageSelection = !selected.path.empty() && selected.path != workbench.viewerPackage;
+    }
+    if (!workbench.followPackageSelection || (workbench.editing && !workbench.openPackage) ||
+        workbench.gesture || workbench.exportJob.valid() || OpenPackageIsDirty(workbench))
+        return;
+    workbench.followPackageSelection = false;
+    OpenPackageAsDraft(state, workbench, selected.path);
 }
 
 DraftTime SecondsToDraft(double seconds)
@@ -2276,6 +2292,7 @@ void DrawDraftFileItems(AppState& state, DraftWorkbench& workbench)
             state.audioEngine.stop();
         workbench.editing = false;
         workbench.gesture.reset();
+        workbench.followPackageSelection = false;
         // Stay on the read-only view even though the package is still selected.
         workbench.viewerPackage = SelectedPackage(state).path;
     }
@@ -3665,22 +3682,16 @@ void RenderTrackWindowContent(AppState& state) {
     PollDraftExport(state, workbench);
     const auto previous = workbench.editor.Revision();
     PollDraftDrop(state, workbench);
+    const PackageKey selected = SelectedPackage(state);
+    FollowSelectedPackage(state, workbench, selected);
     DrawDraftMenuBar(state, workbench);
     if (workbench.editing) {
         DrawWorkbench(state, workbench, previous);
         return;
     }
-    // Selecting a package opens it for editing, so the panel never strands the
-    // user in the read-only view of the very thing they picked.
-    if (!OpenPackageIsDirty(workbench)) {
-        const PackageKey selected = SelectedPackage(state);
-        if (!selected.path.empty() && selected.path != workbench.viewerPackage &&
-            OpenPackageAsDraft(state, workbench, selected.path))
-            return;
-    }
     ReadingTextScope reading;
     ArrangementLoader& loader = Loader();
-    loader.Poll(SelectedPackage(state));
+    loader.Poll(selected);
     const PackageKey& package = loader.Wanted();
     const Palette palette = ResolvePalette();
 

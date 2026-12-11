@@ -144,6 +144,16 @@ def test_editor_writeback_is_bound_only_after_a_package_opens_successfully():
     assert "PackDraft(path, content, {}, 0, stamp)" in writeback
 
 
+def test_workbench_follows_new_package_selection_before_drawing_editor():
+    render = TRACK_VIEW.split('void RenderTrackWindowContent(', 1)[1]
+    assert render.index('FollowSelectedPackage(state, workbench, selected)') < render.index('DrawWorkbench(')
+    follow = TRACK_VIEW.split('void FollowSelectedPackage(', 1)[1].split('DraftTime SecondsToDraft', 1)[0]
+    assert 'selected.path != workbench.selectedPackage' in follow
+    assert 'workbench.editing && !workbench.openPackage' in follow
+    assert follow.index('OpenPackageIsDirty(workbench)') < follow.index('OpenPackageAsDraft(')
+    assert follow.index('workbench.followPackageSelection = false;') < follow.index('OpenPackageAsDraft(')
+
+
 def test_package_save_ticks_without_the_workbench_panel_and_has_no_draft_dialog():
     render = MAIN.split("void RenderUI(AppState& state) {", 1)[1]
     assert render.index("TickTrackWindowEdits(state)") < render.index("RenderTrackWindowContent(state)")
