@@ -410,7 +410,11 @@ void TestCommandLine(const ExternalAiLinkTarget& target)
 void TestConfigLocations(const fs::path& root)
 {
     const auto home = root / "locations" / "home";
+#ifdef __APPLE__
+    const auto appData = home / "Library" / "Application Support";
+#else
     const auto appData = home / "AppData" / "Roaming";
+#endif
     const auto desktop = appData / "Cindy" / "codex-home";
     const auto standalone = home / ".codex";
     const auto overrideHome = home / "cli-override";
@@ -420,7 +424,13 @@ void TestConfigLocations(const fs::path& root)
     fs::create_directories(overrideHome);
     fs::create_directories(unrelated);
     fs::create_directories(home / ".pi" / "agent");
-    HarkenSearch::ExternalAiClientConfigInputs inputs{home.u8string(), appData.u8string()};
+    HarkenSearch::ExternalAiClientConfigInputs inputs{home.u8string(),
+#ifdef __APPLE__
+        {}
+#else
+        appData.u8string()
+#endif
+    };
     const auto resolve = [&](ExternalAiClient client) {
         return HarkenSearch::ResolveExternalAiClientConfigLocation(client, inputs);
     };
@@ -439,6 +449,7 @@ void TestConfigLocations(const fs::path& root)
     Check(isConfig(resolve(ExternalAiClient::Cindy), desktop), "location: arbitrary Cindy subdirectory is not a managed Codex home");
     inputs.codexHome = (home / "missing-override").u8string();
     Check(resolve(ExternalAiClient::Codex).configPath.empty(), "location: invalid explicit override does not fall back");
+    inputs.userHome = (home / "without-cindy").u8string();
     inputs.appData = (home / "without-cindy").u8string();
     Check(!resolve(ExternalAiClient::Cindy).detected, "location: standalone Pi is not Cindy desktop");
     inputs.isolated = true;
