@@ -652,7 +652,7 @@ struct DraftWorkbench {
     std::shared_ptr<std::atomic<bool>> stopWaveform;
     std::future<PackOutcome> exportJob;
     std::shared_ptr<std::atomic<bool>> cancel;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     struct ReaperMedia {
         DraftContent content;
         std::shared_ptr<TemporaryWave> transfer;
@@ -666,7 +666,7 @@ struct DraftWorkbench {
     ~DraftWorkbench() {
         if (cancel) cancel->store(true);
         if (stopWaveform) stopWaveform->store(true);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         if (cancelReaperMedia) cancelReaperMedia->store(true);
 #endif
     }
@@ -2327,7 +2327,7 @@ const char* ExportNameProblem(const std::string& name)
     return nullptr;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 void UpdateReaperMedia(DraftWorkbench& workbench, bool enabled)
 {
     const auto key = std::make_pair(workbench.editor.Revision(), DraftExportRate(workbench));
@@ -2402,7 +2402,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
     ImGui::SetNextWindowSize(ImVec2(std::min(width, ImGui::GetWindowViewport()->WorkSize.x - 2 * metrics::kGap8), 0),
                              ImGuiCond_Always);
     if (!aura::ui::BeginAlertDialog(title, title)) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         UpdateReaperMedia(workbench, false);
 #endif
         return;
@@ -2424,7 +2424,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
     ImGui::SameLine(labelWidth);
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##draft-target", workbench.reaperTarget ? L(ClipDraft_TargetReaper) : L(ClipDraft_TargetNuendo))) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         if (ImGui::Selectable(L(ClipDraft_TargetReaper), workbench.reaperTarget))
             workbench.reaperTarget = true;
 #endif
@@ -2432,7 +2432,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
             workbench.reaperTarget = false;
         ImGui::EndCombo();
     }
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
     workbench.reaperTarget = false;
 #endif
     ImGui::AlignTextToFramePadding();
@@ -2448,7 +2448,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
     }
     ImGui::Separator();
     const bool hasAudio = DraftEnd(content) > 0 && workbench.missing.empty() && !problem;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     UpdateReaperMedia(workbench, workbench.reaperTarget && DraftEnd(content) > 0 && workbench.missing.empty());
 #endif
     if (!workbench.missing.empty()) {
@@ -2458,7 +2458,16 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
         ImGui::PopStyleColor();
     }
     if (workbench.reaperTarget) {
-#ifdef _WIN32
+#ifdef __APPLE__
+        if (DraftButton(L(Main_InstallReaperBridge))) {
+            const auto result = InstallMacReaperClipDrop();
+            const auto* message = result == MacReaperClipDropInstall::Installed ? L(ClipDraft_ReaperInstallDone)
+                : result == MacReaperClipDropInstall::ReaperRunning ? L(ClipDraft_ReaperInstallClose)
+                : L(ClipDraft_ReaperInstallFailed);
+            ReportDraft(state, workbench, message);
+        }
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
         auto* media = workbench.reaperMedia ? &*workbench.reaperMedia : nullptr;
         const bool ready = hasAudio && media && media->transfer;
         DraftButton(L(ClipDraft_DragReaper), ICON_LC_UPLOAD, false, ready, L(ClipDraft_ReaperDropHint),
@@ -2467,7 +2476,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
             const auto transfer = media->transfer;
             media->content.title = workbench.exportName;
             if (SaveDraft(transfer->file, media->content))
-                StartClipPackageDrag(transfer->file.u8string(), true);
+                StartClipPackageDrag(transfer->file.u8string(), true, transfer);
             else
                 ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
         }

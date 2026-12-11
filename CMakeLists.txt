@@ -1764,9 +1764,17 @@ endif()
 
 # REAPER extension DLL (reaper_harken.dll): Named Pipe bridge for "Send to DAW".
 # Build explicitly: cmake --build build_dbg --config Debug --target reaper_harken
-if(WIN32)
+if(WIN32 OR APPLE)
     add_subdirectory(reaper_extension)
     add_dependencies(HarkenSearch reaper_harken)
+endif()
+if(APPLE)
+    set_property(TARGET HarkenSearch APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:reaper_harken>")
+    add_custom_command(TARGET HarkenSearch POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/PlugIns"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:reaper_harken>" "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/PlugIns/"
+        VERBATIM)
 endif()
 
 set(AURO_PROTOOLS_PTSL_SDK_ROOT "" CACHE PATH "Optional local Avid Pro Tools Scripting SDK root or built PTSLC_CPP drop folder; not vendored")

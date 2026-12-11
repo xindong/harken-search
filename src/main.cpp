@@ -4226,14 +4226,23 @@ void StartOriginalWaveDrag(std::shared_ptr<const std::string> wavePath) {
     StartFileDrag({*wavePath}, nullptr);
 }
 
-void StartClipPackageDrag(const std::string& path, bool reaperTransfer) {
-    if (path.empty() || g_isDragging || !kExternalFileDragAvailable) return;
+#ifdef __APPLE__
+bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
+                            std::shared_ptr<const void> transfer);
+#endif
+
+void StartClipPackageDrag(const std::string& path, bool reaperTransfer,
+                          std::shared_ptr<const void> transfer) {
+    if (path.empty() || g_isDragging) return;
+#ifdef __APPLE__
+    if (StartMacClipPackageDrag(path, reaperTransfer, std::move(transfer)))
+        ImGui::ClearActiveID();
+#elif defined(_WIN32)
     ImGui::ClearActiveID();
     if (!reaperTransfer) {
         StartFileDrag({path}, nullptr);
         return;
     }
-#ifdef _WIN32
     const auto format = RegisterClipboardFormatW(harken::clippackage::ReaperDropClipboardFormat);
     if (format)
         StartFileDrag({path}, nullptr, static_cast<CLIPFORMAT>(format));
@@ -19988,9 +19997,12 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
             }
 
             // Apply immediately
-            if (typesChanged && state.viewMode != ViewMode::Browser) {
-                RefreshSearchResults(state, true);
-                state.syncToTab();  // Save updated results to current tab
+            if (typesChanged) {
+                MarkSettingsDirty(state);
+                if (state.viewMode != ViewMode::Browser) {
+                    RefreshSearchResults(state, true);
+                    state.syncToTab();
+                }
             }
             ImGui::PopStyleVar(3);
             ImGui::PopStyleColor(9);

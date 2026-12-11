@@ -50,3 +50,11 @@ def test_clip_packages_are_a_checkable_file_type() -> None:
     assert "Filter_ClipPackages" in main
     assert "&state.showClipPackage" in main
     assert "onlyClipPackages" not in main
+
+
+def test_file_type_changes_request_settings_save() -> None:
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    controls = main.split('typesChanged |= ImGui::Checkbox(L(Filter_ClipPackages)', 1)[1]
+    controls = controls.split("// Filters apply immediately", 1)[0]
+    assert "if (typesChanged) {" in controls
+    assert "MarkSettingsDirty(state);" in controls
