@@ -33723,6 +33723,7 @@ static std::string RenderUndoMenuLabel(LStr emptyLabel, LStr actionFormat, std::
 }
 
 void RenderUI(AppState& state) {
+    harken::clippackage::TickTrackWindowEdits(state);
 #ifdef __APPLE__
     if (!state.isScanning.load(std::memory_order_acquire)) {
         const auto cleanupGeneration =

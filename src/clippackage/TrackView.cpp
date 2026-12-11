@@ -585,6 +585,20 @@ struct DraftPlaylistKey {
     }
 };
 
+struct OpenPackageEdits {
+    std::filesystem::path path;
+    PackageFileStamp stamp;
+    std::uint64_t savedRevision = 0;
+    std::uint64_t observedRevision = 0;
+    std::uint64_t writingRevision = 0;
+    std::chrono::steady_clock::time_point nextAttempt;
+    std::future<PackOutcome> job;
+    bool failed = false;
+
+    OpenPackageEdits(std::filesystem::path file, PackageFileStamp opened, std::uint64_t revision)
+        : path(std::move(file)), stamp(opened), savedRevision(revision), observedRevision(revision) {}
+};
+
 struct DraftWorkbench {
     Draft editor;
     ClipId selected = 0;
@@ -623,18 +637,14 @@ struct DraftWorkbench {
     std::string trackName;
     std::string exportName;
     double nextMissingCheck = 0;
-    double nextRecoveryAttempt = 0;
-    std::uint64_t persisted = 0;
-    std::uint64_t persistedView = 0;
     std::uint64_t outputRevision = 0;
     std::uint64_t auditionRevision = 0;
     std::uint64_t exportingRevision = 0;
     std::uint32_t exportingRate = 0;
     std::uint32_t outputRate = 0;
     std::string status;
-    // Package the panel is showing read-only; selecting the same package again
-    // does not reopen it as a draft.
     std::string viewerPackage;
+    std::optional<OpenPackageEdits> openPackage;
     std::string auditionId;
     std::string writtenPath;
     std::string exportingPath;
@@ -663,18 +673,17 @@ struct DraftWorkbench {
     std::optional<ReaperMedia> reaperMedia;
     std::shared_ptr<std::atomic<bool>> cancelReaperMedia;
 #endif
-    ~DraftWorkbench() {
-        if (cancel) cancel->store(true);
-        if (stopWaveform) stopWaveform->store(true);
-#ifdef _WIN32
-        if (cancelReaperMedia) cancelReaperMedia->store(true);
-#endif
-    }
+    ~DraftWorkbench();
 };
 
-std::filesystem::path RecoveryPath()
+bool OpenPackageIsDirty(const DraftWorkbench& workbench)
 {
-    return Utf8ToPath(Platform::GetAppDataDir()) / "clip-drafts" / "current.harkendraft";
+    return workbench.openPackage && workbench.openPackage->savedRevision != workbench.editor.Revision();
+}
+
+bool CanSaveOpenPackage(const DraftWorkbench& workbench)
+{
+    return OpenPackageIsDirty(workbench) && !workbench.openPackage->job.valid();
 }
 
 void CheckMissing(DraftWorkbench& workbench)
@@ -691,40 +700,55 @@ void CheckMissing(DraftWorkbench& workbench)
 DraftWorkbench& Workbench()
 {
     static DraftWorkbench workbench;
-    static bool restored = false;
-    if (!restored) {
-        restored = true;
-        if (auto loaded = LoadDraft(RecoveryPath())) {
-            workbench.editor.Reset(std::move(*loaded));
-            workbench.persisted = workbench.editor.Revision();
-            workbench.persistedView = workbench.editor.ViewRevision();
-            workbench.editing = true;
-            CheckMissing(workbench);
-        }
-        workbench.auditionId = RecoveryPath().u8string();
-    }
+    if (workbench.auditionId.empty())
+        workbench.auditionId = (Utf8ToPath(Platform::GetAppDataDir()) / "clip-edits" / "audition").u8string();
     return workbench;
 }
 
-bool RecoverDraft(DraftWorkbench& workbench, bool archive = false)
+bool StartOpenPackageWrite(DraftWorkbench& workbench)
 {
-    const auto recovery = RecoveryPath();
-    std::error_code error;
-    std::filesystem::create_directories(recovery.parent_path(), error);
-    if (error)
+    if (!CanSaveOpenPackage(workbench))
         return false;
-    auto destination = recovery;
-    if (archive) {
-        const auto index = std::chrono::system_clock::now().time_since_epoch().count();
-        destination = recovery.parent_path() / ("draft-" + std::to_string(index) + ".harkendraft");
-    }
-    if (!SaveDraft(destination, workbench.editor.Content()))
+    auto& package = *workbench.openPackage;
+    try {
+        package.job = std::async(std::launch::async, [path = package.path, stamp = package.stamp,
+                                                       content = workbench.editor.Content()] {
+            try {
+                return PackDraft(path, content, {}, 0, stamp);
+            } catch (...) {
+                return PackOutcome{PackResult::WriteFailed, {}};
+            }
+        });
+    } catch (...) {
         return false;
-    if (!archive) {
-        workbench.persisted = workbench.editor.Revision();
-        workbench.persistedView = workbench.editor.ViewRevision();
     }
+    package.writingRevision = workbench.editor.Revision();
     return true;
+}
+
+bool FinishOpenPackageWrite(OpenPackageEdits& package)
+{
+    const auto result = package.job.get();
+    if (result.result != PackResult::Ok || !result.writtenStamp)
+        return false;
+    package.stamp = *result.writtenStamp;
+    package.savedRevision = package.writingRevision;
+    return true;
+}
+
+DraftWorkbench::~DraftWorkbench()
+{
+    if (cancel) cancel->store(true);
+    if (stopWaveform) stopWaveform->store(true);
+#ifdef _WIN32
+    if (cancelReaperMedia) cancelReaperMedia->store(true);
+#endif
+    while (OpenPackageIsDirty(*this)) {
+        if (!openPackage->job.valid() && !StartOpenPackageWrite(*this))
+            break;
+        if (!FinishOpenPackageWrite(*openPackage))
+            break;
+    }
 }
 
 void ReportDraft(AppState& state, DraftWorkbench& workbench, const char* status, const std::string& detail = {})
@@ -759,15 +783,58 @@ void SetDraftAudition(AppState& state, DraftWorkbench& workbench, bool play)
         audio.seekToPosition(static_cast<float>(double(workbench.playhead) / end));
 }
 
+void ReportOpenPackageWriteFailed(AppState& state, DraftWorkbench& workbench)
+{
+    auto& package = *workbench.openPackage;
+    if (!package.failed)
+        ReportDraft(state, workbench, L(ClipDraft_SaveFailed), package.path.filename().u8string());
+    package.failed = true;
+    package.nextAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+}
+
+void PollOpenPackageWrite(AppState& state, DraftWorkbench& workbench)
+{
+    if (!workbench.openPackage)
+        return;
+    auto& package = *workbench.openPackage;
+    if (package.job.valid() && package.job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        if (FinishOpenPackageWrite(package)) {
+            if (workbench.status == L(ClipDraft_SavingPackage) ||
+                (package.failed && workbench.status.find(L(ClipDraft_SaveFailed)) == 0))
+                workbench.status.clear();
+            package.failed = false;
+        } else {
+            ReportOpenPackageWriteFailed(state, workbench);
+        }
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (package.observedRevision != workbench.editor.Revision()) {
+        package.observedRevision = workbench.editor.Revision();
+        package.nextAttempt = now + std::chrono::milliseconds(350);
+    }
+    if (!workbench.gesture && CanSaveOpenPackage(workbench) && now >= package.nextAttempt &&
+        !StartOpenPackageWrite(workbench))
+        ReportOpenPackageWriteFailed(state, workbench);
+}
+
 bool SwitchDraft(AppState& state, DraftWorkbench& workbench, DraftContent content)
 {
-    if (!workbench.editor.Content().tracks.empty() && !RecoverDraft(workbench, true)) {
-        ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
+    if (workbench.exportJob.valid()) {
+        ReportDraft(state, workbench, L(ClipDraft_Exporting));
         return false;
     }
+    if (OpenPackageIsDirty(workbench)) {
+        auto& package = *workbench.openPackage;
+        if (!package.job.valid() && !package.failed && !StartOpenPackageWrite(workbench))
+            ReportOpenPackageWriteFailed(state, workbench);
+        ReportDraft(state, workbench, package.failed ? L(ClipDraft_SaveFailed) : L(ClipDraft_SavingPackage));
+        return false;
+    }
+    if (!workbench.editor.Reset(std::move(content)))
+        return false;
+    workbench.openPackage.reset();
     if (state.audioEngine.getLoadedFilePath() == workbench.auditionId)
         state.audioEngine.stop();
-    workbench.editor.Reset(std::move(content));
     workbench.selected = 0;
     workbench.track = 0;
     workbench.trackSelected = false;
@@ -808,26 +875,26 @@ std::string PackageMediaKey(const std::filesystem::path& package)
 std::filesystem::path PackageMediaDir(const std::string& package)
 {
     const auto path = Utf8ToPath(package);
-    return Utf8ToPath(Platform::GetAppDataDir()) / "clip-drafts" / "media" /
+    return Utf8ToPath(Platform::GetAppDataDir()) / "clip-edits" / "media" /
            (path.stem().u8string() + "-" + PackageMediaKey(path));
 }
 
-// Opens a clip package as an editable draft: its audio is unpacked next to the
-// drafts and the arrangement is restored from the package.
 bool OpenPackageAsDraft(AppState& state, DraftWorkbench& workbench, const std::string& package)
 {
-    if (package.empty())
+    if (!IsPackagePath(std::string_view(package)))
         return false;
-    std::string error;
-    auto content = ReadDraftFromPackage(Utf8ToPath(package), PackageMediaDir(package), &error);
-    if (!content) {
-        workbench.viewerPackage = package;
-        ReportDraft(state, workbench, L(ClipDraft_OpenFailed), Utf8ToPath(package).filename().u8string());
+    const auto path = Utf8ToPath(package);
+    const auto stamp = ReadPackageStamp(path);
+    auto content = stamp ? ReadDraftFromPackage(path, PackageMediaDir(package)) : std::nullopt;
+    if (!content || !(ReadPackageStamp(path) == stamp)) {
+        if (!workbench.editing)
+            workbench.viewerPackage = package;
+        ReportDraft(state, workbench, L(ClipDraft_OpenFailed), path.filename().u8string());
         return false;
     }
-    content->title = Utf8ToPath(package).stem().u8string();
     if (!SwitchDraft(state, workbench, std::move(*content)))
         return false;
+    workbench.openPackage.emplace(path, *stamp, workbench.editor.Revision());
     workbench.exportName = workbench.editor.Content().title;
     workbench.viewerPackage = package;
     workbench.status.clear();
@@ -891,8 +958,8 @@ bool AddRecordsToDraft(AppState& state, const std::vector<AudioRecord>& records,
     auto& workbench = Workbench();
     if (!ApplyDraftSources(state, workbench, ProbeDraftRecords(records), makeNew, start, singleTrack))
         return false;
-    if (!RecoverDraft(workbench))
-        ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
+    if (makeNew)
+        workbench.viewerPackage.clear();
     OpenTrackWindow(state);
     return true;
 }
@@ -2150,11 +2217,6 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
 }
 
 
-std::string DraftFilter()
-{
-    return std::string(L(ClipDraft_FileType)) + "|*.harkendraft";
-}
-
 void ToggleDraftPlayback(AppState& state, DraftWorkbench& workbench)
 {
     auto& audio = state.audioEngine;
@@ -2181,38 +2243,10 @@ std::string DraftFileStem(const std::string& title)
     return stem.empty() ? std::string("clip-package") : stem;
 }
 
-void SaveDraftFromWindow(AppState& state, DraftWorkbench& workbench)
-{
-    const auto chosen = Platform::SaveFileDialog(g_hwnd, L(ClipDraft_Save), DraftFilter(), {}, true,
-                                                 DraftFileStem(workbench.editor.Content().title) + ".harkendraft");
-    if (chosen.empty())
-        return;
-    auto path = Utf8ToPath(chosen);
-    if (path.extension() != ".harkendraft")
-        path += ".harkendraft";
-    if (!SaveDraft(path, workbench.editor.Content()))
-        ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
-    else
-        workbench.status.clear();
-}
-
 void DrawDraftFileItems(AppState& state, DraftWorkbench& workbench)
 {
-    if (ImGui::MenuItem(L(ClipDraft_New))) {
-        DraftContent blank;
-        blank.title = L(ClipDraft_Untitled);
-        SwitchDraft(state, workbench, std::move(blank));
-    }
-    if (ImGui::MenuItem(L(ClipDraft_Open))) {
-        const auto path = Platform::OpenFileDialog(g_hwnd, L(ClipDraft_Open), DraftFilter());
-        if (!path.empty()) {
-            const auto content = LoadDraft(Utf8ToPath(path));
-            if (content)
-                SwitchDraft(state, workbench, *content);
-            else
-                ReportDraft(state, workbench, L(ClipDraft_OpenFailed));
-        }
-    }
+    if (ImGui::MenuItem(L(ClipDraft_New)))
+        SwitchDraft(state, workbench, {L(ClipDraft_Untitled), {}});
     if (ImGui::MenuItem(L(ClipDraft_OpenPackage))) {
         const auto filter = std::string(L(ClipPack_FileType)) + "|*" + Extension;
         const auto path = Platform::OpenFileDialog(g_hwnd, L(ClipDraft_OpenPackage), filter);
@@ -2223,8 +2257,10 @@ void DrawDraftFileItems(AppState& state, DraftWorkbench& workbench)
         workbench.editing = true;
         CheckMissing(workbench);
     }
-    if (ImGui::MenuItem(L(ClipDraft_Save), nullptr, false, workbench.editing))
-        SaveDraftFromWindow(state, workbench);
+    if (ImGui::MenuItem(L(ClipDraft_ActionSave), nullptr, false, workbench.editing && CanSaveOpenPackage(workbench))) {
+        if (!StartOpenPackageWrite(workbench))
+            ReportOpenPackageWriteFailed(state, workbench);
+    }
     {
 #ifdef __APPLE__
         constexpr auto shortcut = "Cmd+Shift+E";
@@ -3467,8 +3503,10 @@ float DrawDraftToolbar(AppState& state, DraftWorkbench& workbench, const DraftSt
         workbench.libraryOpen = !workbench.libraryOpen;
     advance(metrics::kGap8);
     at(m.control);
-    if (DraftButton(L(ClipDraft_ActionSave), ICON_LC_SAVE))
-        SaveDraftFromWindow(state, workbench);
+    if (DraftButton(L(ClipDraft_ActionSave), ICON_LC_SAVE, false, CanSaveOpenPackage(workbench))) {
+        if (!StartOpenPackageWrite(workbench))
+            ReportOpenPackageWriteFailed(state, workbench);
+    }
     advance(metrics::kGap8);
     at(m.control);
     if (DraftButton(L(ClipDraft_ActionExport), ICON_LC_DOWNLOAD, false, DraftEnd(workbench.editor.Content()) > 0,
@@ -3596,12 +3634,6 @@ void DrawWorkbench(AppState& state, DraftWorkbench& workbench, std::uint64_t pre
         }
     }
     DraftFollowEdit(state, workbench, previous);
-    if ((workbench.persisted != workbench.editor.Revision() ||
-         workbench.persistedView != workbench.editor.ViewRevision()) &&
-        ImGui::GetTime() >= workbench.nextRecoveryAttempt && !RecoverDraft(workbench)) {
-        workbench.nextRecoveryAttempt = ImGui::GetTime() + 3;
-        workbench.status = L(ClipDraft_SaveFailed);
-    }
 }
 
 } // namespace
@@ -3611,6 +3643,11 @@ void OpenRecordsInWorkbench(AppState& state, const std::vector<AudioRecord>& rec
     if (records.empty())
         return;
     AddRecordsToDraft(state, records, true, 0);
+}
+
+void TickTrackWindowEdits(AppState& state)
+{
+    PollOpenPackageWrite(state, Workbench());
 }
 
 void OpenTrackWindow(AppState& state) {
@@ -3635,7 +3672,7 @@ void RenderTrackWindowContent(AppState& state) {
     }
     // Selecting a package opens it for editing, so the panel never strands the
     // user in the read-only view of the very thing they picked.
-    {
+    if (!OpenPackageIsDirty(workbench)) {
         const PackageKey selected = SelectedPackage(state);
         if (!selected.path.empty() && selected.path != workbench.viewerPackage &&
             OpenPackageAsDraft(state, workbench, selected.path))

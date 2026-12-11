@@ -362,6 +362,86 @@ int main(int argc, char **argv) {
             std::cout << "Adjacent split " << first.duration << " + " << second.duration << "\n";
             return 0;
         }
+        if (mode == "write-back") {
+            // A new export still refuses an existing file. Writing the open
+            // package back is allowed, and reopening that same file shows the edit.
+            auto source = path;
+            source += ".source.wav";
+            WriteSilentWave(source, 48000, 48000);
+            DraftContent draft{"Write back", {{"Lane", {
+                {1, source.u8string(), "Before", 0, 0, 24000, 48000, 0, 0, 0}
+            }}}};
+            std::filesystem::remove(path);
+            Check(PackDraft(path, draft).result == PackResult::Ok, "First package failed");
+            const auto opened = ReadPackageStamp(path);
+            Check(opened.has_value(), "Could not identify the open package");
+            draft.tracks[0].clips[0].name = "After";
+            draft.tracks[0].clips[0].length = 12000;
+            draft.tracks[0].clips[0].sourceIn = 4000;
+            draft.tracks[0].clips[0].fadeIn = 2000;
+            draft.tracks[0].clips[0].gainDb = -3;
+            draft.tracks[0].color = 0xa06020;
+            Check(PackDraft(path, draft).result == PackResult::DestinationExists,
+                  "A new export replaced an existing package");
+            auto missingPackage = path;
+            missingPackage += ".missing.clippackage";
+            std::filesystem::remove(missingPackage);
+            Check(PackDraft(missingPackage, draft, {}, 0, opened).result == PackResult::WriteFailed &&
+                      !std::filesystem::exists(missingPackage),
+                  "Write-back recreated a package that no longer exists");
+            auto directoryAtPackagePath = path;
+            directoryAtPackagePath += ".directory.clippackage";
+            std::filesystem::create_directory(directoryAtPackagePath);
+            Check(PackDraft(directoryAtPackagePath, draft, {}, 0, opened).result == PackResult::WriteFailed &&
+                      std::filesystem::is_directory(directoryAtPackagePath),
+                  "Write-back moved a directory out of the package path");
+            std::filesystem::remove(directoryAtPackagePath);
+            auto stale = opened;
+            ++stale->bytes;
+            Check(PackDraft(path, draft, {}, 0, stale).result == PackResult::WriteFailed &&
+                      ReadPackageStamp(path) == opened,
+                  "Write-back replaced a package that changed after opening");
+            Check(PackDraft(path, draft, [] { return true; }, 0, opened).result == PackResult::Cancelled &&
+                      ReadPackageStamp(path) == opened,
+                  "Cancelled write-back changed the open package");
+            const auto saved = PackDraft(path, draft, {}, 0, opened);
+            Check(saved.result == PackResult::Ok && saved.writtenStamp &&
+                      saved.writtenStamp == ReadPackageStamp(path),
+                  "Writing the open package back failed");
+            auto media = path;
+            media += ".media";
+            std::filesystem::remove_all(media);
+            std::filesystem::remove(source);
+            const auto reopened = ReadDraftFromPackage(path, media);
+            Check(reopened && reopened->tracks.size() == 1 && reopened->tracks[0].color == 0xa06020 &&
+                      reopened->tracks[0].clips.at(0).name == "After" &&
+                      reopened->tracks[0].clips[0].length == 12000 &&
+                      reopened->tracks[0].clips[0].sourceIn == 4000 &&
+                      reopened->tracks[0].clips[0].sourceLength == 48000 &&
+                      reopened->tracks[0].clips[0].fadeIn == 2000 &&
+                      reopened->tracks[0].clips[0].gainDb == -3,
+                  "Reopening the same package lost the editable arrangement");
+            const auto layout = ReadTimeline(path);
+            Check(layout.hasPreview && !layout.incomplete && layout.tracks.size() == 1 &&
+                      layout.tracks[0].events.at(0).name == "After",
+                  "Writing back the editor state changed the standard preview or DAW layout");
+            ma_decoder decoder{};
+            Check(OpenThroughProductDecoder(path, decoder) == MA_SUCCESS,
+                  "Write-back package could not be opened by the playback decoder");
+            ma_uint64 previewFrames = 0;
+            ma_decoder_get_length_in_pcm_frames(&decoder, &previewFrames);
+            ma_decoder_uninit(&decoder);
+            Check(previewFrames > 0, "Write-back package had no playback frames");
+            DraftContent empty{"Empty", {{"Lane", {}}}};
+            Check(PackDraft(path, empty, {}, 0, saved.writtenStamp).result == PackResult::Ok &&
+                      PackDraft(missingPackage, empty).result == PackResult::NoSources,
+                  "An open package cannot save an empty edit, or a new empty export was allowed");
+            const auto emptyReopen = ReadDraftFromPackage(path, media);
+            Check(emptyReopen && emptyReopen->tracks.size() == 1 && emptyReopen->tracks[0].clips.empty(),
+                  "Reopening the same package lost the empty edit");
+            std::filesystem::remove_all(media);
+            return 0;
+        }
         if (mode == "pack" || mode == "pack-layers") {
             std::vector<std::string> names;
             PackOutcome outcome;
