@@ -55033,6 +55033,7 @@ void RenderUI(AppState& state) {
             ImGui::PopStyleColor();
         }
         if (!similarOpen) {
+            aura::ui::InvalidateSimilarSoundsWindow(state);
             state.panelSimilarSounds.visible = false;
             state.similarSoundsWindow.open = false;
             state.similarSoundsWindow.minimized = false;
@@ -55306,6 +55307,7 @@ void RenderUI(AppState& state) {
                     similarShell.contentMin, similarShell.contentMax);
             }
             if (!open) {
+                aura::ui::InvalidateSimilarSoundsWindow(state);
                 FloatDockedPanel("similar-sounds", state.panelSimilarSounds, leaf.rect);
                 state.panelSimilarSounds.visible = false;
             }
