@@ -133,3 +133,20 @@ def test_the_export_package_label_exists_in_all_three_languages():
     entry = next(item for item in rows if item["id"] == "ClipDraft_ExportPackage")
     for key in ("zh", "en", "ja"):
         assert entry[key].strip()
+
+
+def test_editor_writeback_is_bound_only_after_a_package_opens_successfully():
+    open_package = TRACK_VIEW.split("bool OpenPackageAsDraft(", 1)[1].split("DraftTime SecondsToDraft", 1)[0]
+    assert open_package.index("if (!SwitchDraft(") < open_package.index("workbench.openPackage.emplace")
+    assert "workbench.openPackage" not in open_package.split("if (!SwitchDraft(", 1)[0]
+    writeback = TRACK_VIEW.split("bool StartOpenPackageWrite(", 1)[1].split("void PollOpenPackageWrite", 1)[0]
+    assert "viewerPackage" not in writeback
+    assert "PackDraft(path, content, {}, 0, stamp)" in writeback
+
+
+def test_package_save_ticks_without_the_workbench_panel_and_has_no_draft_dialog():
+    render = MAIN.split("void RenderUI(AppState& state) {", 1)[1]
+    assert render.index("TickTrackWindowEdits(state)") < render.index("RenderTrackWindowContent(state)")
+    assert ".harkendraft" not in TRACK_VIEW
+    assert "SaveDraftFromWindow" not in TRACK_VIEW
+    assert "ClipDraft_FileType" not in (ROOT / "locale/harken.ui.strings.json").read_text(encoding="utf-8")

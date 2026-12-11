@@ -14,6 +14,7 @@ inline constexpr char kBrowserAudioPathPayload[] = "HARKEN_BROWSER_AUDIO_PATHS";
 
 // Shows the clip package track window through the shared function-window shell.
 void OpenTrackWindow(AppState& state);
+void TickTrackWindowEdits(AppState& state);
 
 // Body of the track window. The workspace host supplies the shell, title,
 // close control and padding; this draws no top-level window of its own.
