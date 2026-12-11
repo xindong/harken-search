@@ -1,4 +1,11 @@
 add_library(HarkenExternalAiFileSystem STATIC EXCLUDE_FROM_ALL src/platform/filesystem_std.cpp)
+# Exported into the build directory by default, which lands the .lib in the
+# release payload. Keep every internal static library in one archive folder.
+set_target_properties(HarkenExternalAiFileSystem PROPERTIES
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/internal-archive"
+    ARCHIVE_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/internal-archive/Debug"
+    ARCHIVE_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/internal-archive/Release"
+)
 if(WIN32)
     target_sources(HarkenExternalAiFileSystem PRIVATE
         src/platform/filesystem_win32.cpp src/platform/text_encoding_win32.cpp
