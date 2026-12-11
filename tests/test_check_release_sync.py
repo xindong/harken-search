@@ -33,6 +33,36 @@ def release():
     }
 
 
+def credited_release(authors=('AesoVita',), summary=None):
+    if summary is None:
+        summary = ['Cindy', *(name for name in dict.fromkeys(authors) if name != 'Cindy')]
+    return {
+        'version': '1.0.48',
+        'release_date': '2026-12-11',
+        'headline': '本版改进',
+        'headline_en': 'Release improvements',
+        'contributors': list(summary),
+        'sections': [
+            {
+                'title': '搜索',
+                'title_en': 'Search',
+                'items': [
+                    {
+                        'name': author,
+                        'list': [{
+                            'title': f'第{index + 1}项',
+                            'description': '修复这一项',
+                            'title_en': f'Item {index + 1}',
+                            'description_en': 'Fixed this item',
+                        }],
+                    }
+                    for index, author in enumerate(authors)
+                ],
+            }
+        ],
+    }
+
+
 class ReleaseNotesChecks(unittest.TestCase):
     def test_valid_notes_pass(self):
         record = sync.capture_notes(release())
@@ -94,6 +124,100 @@ class ReleaseNotesChecks(unittest.TestCase):
         self.assertEqual(record.sections[0].items[-1].title, '重要')
         self.assertEqual(record.sections[0].items[-1].title_en, 'Important')
         self.assertEqual(record.translated_count, 3)
+
+    def test_current_history_keeps_whole_version_credit(self):
+        history = json.loads(
+            (Path(__file__).resolve().parents[1] / 'installer' / 'harken_release_history.json')
+            .read_text(encoding='utf-8')
+        )
+        entry = next(row for row in history['releases'] if row['version'] == '1.0.47')
+        record = sync.capture_notes(entry)
+        self.assertEqual(sync.content_issues(record), [])
+        self.assertEqual(sync.english_issues(record), [])
+
+    def test_legacy_credit_list_stays_closed(self):
+        data = release()
+        data['contributors'] = ['Cindy', 'AesoVita']
+        fields = {issue['field'] for issue in sync.content_issues(sync.capture_notes(data))}
+        self.assertEqual(fields, {'contributors'})
+
+    def test_item_author_matches_the_summary_from_1_0_48(self):
+        record = sync.capture_notes(credited_release(('AesoVita', 'zqm-web', 'AesoVita')))
+        self.assertEqual([item.author for item in record.sections[0].items], ['AesoVita', 'zqm-web', 'AesoVita'])
+        self.assertEqual(sync.content_issues(record), [])
+        self.assertEqual(sync.english_issues(record), [])
+        strings = credited_release(('HarkenDeveloper-zhongziyu',))
+        strings['sections'][0]['items'] = [{
+            'name': 'HarkenDeveloper-zhongziyu',
+            'list': ['修复这一项'],
+            'list_en': {'修复这一项': 'Fixed this item'},
+        }]
+        self.assertEqual(sync.capture_notes(strings).sections[0].items[0].author, 'HarkenDeveloper-zhongziyu')
+        self.assertEqual(sync.content_issues(sync.capture_notes(strings)), [])
+
+    def test_1_0_48_without_an_item_author_fails(self):
+        data = credited_release(('AesoVita',))
+        data['sections'][0]['items'][0]['name'] = ''
+        data['sections'][0]['items'][0]['list'][0]['developer'] = 'AesoVita'
+        data['contributors'] = ['Cindy']
+        fields = {issue['field'] for issue in sync.content_issues(sync.capture_notes(data))}
+        self.assertEqual(fields, {'sections[0].items[0].author'})
+
+    def test_section_submitters_do_not_count_as_the_item_author(self):
+        data = credited_release(('AesoVita',))
+        data['sections'][0]['contributors'] = ['AesoVita']
+        fields = {issue['field'] for issue in sync.content_issues(sync.capture_notes(data))}
+        self.assertIn('sections[0].items[0].author', fields)
+
+    def test_summary_must_name_cindy_and_only_the_people_on_items(self):
+        missing_cindy = credited_release(('AesoVita',), summary=['AesoVita'])
+        extra_person = credited_release(('Cindy',), summary=['Cindy', 'zqm-web'])
+        outsider = credited_release(('AesoVita',), summary=['Cindy', 'AesoVita', 'Someone'])
+        repeated = credited_release(('Cindy',), summary=['Cindy', 'Cindy'])
+        self.assertIn('contributors', {issue['field'] for issue in sync.content_issues(sync.capture_notes(missing_cindy))})
+        self.assertIn('contributors', {issue['field'] for issue in sync.content_issues(sync.capture_notes(extra_person))})
+        self.assertIn('contributors', {issue['field'] for issue in sync.content_issues(sync.capture_notes(outsider))})
+        self.assertIn('contributors', {issue['field'] for issue in sync.content_issues(sync.capture_notes(repeated))})
+        appended = credited_release(('AesoVita',), summary=['Cindy'])
+        self.assertEqual(sync.content_issues(sync.capture_notes(appended)), [])
+        extra_section = credited_release(('AesoVita',))
+        extra_section['sections'][0]['items'] = [{
+            'name': 'AesoVita',
+            'list': ['修复这一项'],
+            'list_en': {'修复这一项': 'Fixed this item'},
+        }]
+        extra_section['sections'][0]['contributors'] = ['zqm-web']
+        self.assertIn('contributors', {
+            issue['field'] for issue in sync.content_issues(sync.capture_notes(extra_section))
+        })
+
+    def test_names_and_pr_numbers_stay_out_of_the_description(self):
+        data = credited_release(('HarkenDeveloper-zhongziyu',))
+        data['sections'][0]['items'][0]['list'][0]['description'] = '修复 PR #12'
+        data['sections'][0]['items'][0]['list'][0]['description_en'] = 'Fixed by AesoVita'
+        issues = sync.content_issues(sync.capture_notes(data))
+        english = sync.english_issues(sync.capture_notes(data))
+        self.assertEqual({issue['field'] for issue in issues}, {'sections[0].items[0].text'})
+        self.assertEqual({issue['field'] for issue in english}, {'sections[0].items[0].text_en'})
+
+    def test_flat_items_use_the_existing_by_field(self):
+        data = {
+            'version': '1.0.48',
+            'release_date': '2026-12-11',
+            'headline': '本版改进',
+            'headline_en': 'Release improvements',
+            'contributors': ['Cindy', 'zqm-web'],
+            'items': [{
+                'category': 'fix', 'title': '搜索', 'text': '修复这一项', 'text_en': 'Fixed this item', 'by': 'zqm-web',
+            }],
+        }
+        record = sync.capture_notes(data)
+        self.assertEqual(record.sections[0].items[0].author, 'zqm-web')
+        self.assertEqual(sync.content_issues(record), [])
+        data['items'][0].pop('by')
+        data['contributors'] = ['Cindy']
+        fields = {issue['field'] for issue in sync.content_issues(sync.capture_notes(data))}
+        self.assertEqual(fields, {'sections[0].items[0].author'})
 
 
 class ArtifactChecks(unittest.TestCase):

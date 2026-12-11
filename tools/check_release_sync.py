@@ -48,6 +48,8 @@ PR_NUMBER = re.compile(r'(?:\b(?:PR|pull request)\s*#?\s*|/pull/|(?<!\w)#)\d+\b'
 SHA256 = re.compile(r'[0-9a-f]{64}', re.I)
 VERSION = re.compile(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)')
 CONTRIBUTORS = {'Cindy', 'HarkenDeveloper-zhongziyu'}
+ITEM_AUTHORS = ('Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web')
+PER_ITEM_AUTHOR_VERSION = (1, 0, 48)
 
 
 def clean(value):
@@ -64,6 +66,7 @@ class NoteItem:
     text_en: str = ''
     title: str = ''
     title_en: str = ''
+    author: str = ''
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,7 @@ class Notes:
     headline_en: str
     contributors: tuple[str, ...]
     sections: tuple[NoteSection, ...]
+    shown_contributors: tuple[str, ...] = ()
 
     @property
     def item_count(self):
@@ -105,15 +109,17 @@ def capture_notes(entry):
         for group in section.get('items', []):
             localized = group.get('list_en', {})
             for item in group.get('list', []):
+                author = displayed_author(section, group, item)
                 if isinstance(item, str):
                     translation = localized.get(item) if isinstance(localized, dict) else None
-                    items.append(NoteItem(clean(item), clean(translation)))
+                    items.append(NoteItem(clean(item), clean(translation), author=author))
                 elif isinstance(item, dict):
                     items.append(NoteItem(
                         clean(item.get('description', item.get('text'))),
                         clean(item.get('description_en', item.get('text_en'))),
                         clean(item.get('title')),
                         clean(item.get('title_en')),
+                        author,
                     ))
                 else:
                     raise ValueError('release-notes item must be a string or object')
@@ -124,14 +130,16 @@ def capture_notes(entry):
             (categories[item['category']], '', NoteItem(
                 clean(item.get('text')), clean(item.get('text_en')),
                 clean(item.get('title', item.get('area'))), clean(item.get('title_en')),
+                clean(item.get('by')),
             ))
             for item in record['items']
         ]
         sections = group_rows(rows)
+    names = tuple(clean(name) for name in record.get('contributors', []))
     return Notes(
         clean(record.get('version')), clean(record.get('release_date')),
         clean(record.get('headline')), clean(record.get('headline_en')),
-        tuple(clean(name) for name in record.get('contributors', [])), tuple(sections),
+        names, tuple(sections), shown_contributor_names(record, names),
     )
 
 
@@ -144,8 +152,66 @@ def group_rows(rows):
     return [NoteSection(title, title_en, tuple(items)) for title, title_en, items in sections]
 
 
+def version_parts(version):
+    if not VERSION.fullmatch(version or ''):
+        return None
+    return tuple(int(part) for part in version.split('.'))
+
+
+def uses_item_authors(notes):
+    parts = version_parts(notes.version)
+    return parts is None or parts >= PER_ITEM_AUTHOR_VERSION
+
+
+def displayed_author(section, group, item):
+    '''The notice row reads the group name. A section submitter list replaces that name on object rows and leaves them blank.'''
+    name = clean(group.get('name')) if isinstance(group, dict) else ''
+    if isinstance(item, dict) and section.get('contributors'):
+        return ''
+    return name
+
+
+def shown_contributor_names(record, names):
+    '''Match the notice parser: section submitters and group names join the bottom line once.'''
+    shown = list(names)
+    for section in record.get('sections', []):
+        extras = list(section.get('contributors') or [])
+        extras.extend(
+            group.get('name') for group in section.get('items') or [] if isinstance(group, dict)
+        )
+        for name in extras:
+            name = clean(name)
+            if name and name not in shown:
+                shown.append(name)
+    return tuple(shown)
+
+
 def issue(field, expected, actual):
     return {'field': field, 'expected': expected, 'actual': actual}
+
+
+def item_author_issues(notes):
+    issues = []
+    seen = []
+    for index, section in enumerate(notes.sections):
+        for offset, item in enumerate(section.items):
+            if item.author not in ITEM_AUTHORS:
+                issues.append(issue(
+                    f'sections[{index}].items[{offset}].author',
+                    'one of ' + ', '.join(ITEM_AUTHORS),
+                    item.author,
+                ))
+            else:
+                seen.append(item.author)
+    expected = {'Cindy', *(name for name in ITEM_AUTHORS if name != 'Cindy' and name in seen)}
+    names = notes.shown_contributors or notes.contributors
+    if names.count('Cindy') != 1 or len(names) != len(set(names)) or set(names) != expected:
+        issues.append(issue(
+            'contributors',
+            'Cindy once; each other allowed name once only when an item names that person',
+            names,
+        ))
+    return issues
 
 
 def iter_notes_text(notes):
@@ -168,26 +234,32 @@ def content_issues(notes):
         valid_date = False
     if not valid_date:
         issues.append(issue('release_date', 'YYYY-MM-DD', notes.release_date))
-    names = notes.contributors
-    if 'Cindy' not in names or set(names) - CONTRIBUTORS or len(names) != len(set(names)):
-        issues.append(issue('contributors', 'Cindy once; optional HarkenDeveloper-zhongziyu once', names))
+    if uses_item_authors(notes):
+        issues.extend(item_author_issues(notes))
+        allowed_in_prose = ITEM_AUTHORS
+    else:
+        names = notes.contributors
+        if 'Cindy' not in names or set(names) - CONTRIBUTORS or len(names) != len(set(names)):
+            issues.append(issue('contributors', 'Cindy once; optional HarkenDeveloper-zhongziyu once', names))
+        allowed_in_prose = CONTRIBUTORS
     if not notes.sections or any(not section.items for section in notes.sections):
         issues.append(issue('sections', 'one or more nonempty sections', notes.item_count))
     for field, chinese, _, required in iter_notes_text(notes):
         if (required and not chinese) or PR_NUMBER.search(chinese) or any(
-            name in chinese for name in CONTRIBUTORS
+            name in chinese for name in allowed_in_prose
         ):
-            issues.append(issue(field, 'nonempty, no PR number or repeated contributor', chinese))
+            issues.append(issue(field, 'nonempty, no PR number or contributor name', chinese))
     return issues
 
 
 def english_issues(notes):
+    allowed_in_prose = ITEM_AUTHORS if uses_item_authors(notes) else CONTRIBUTORS
     return [
-        issue(field + '_en', 'nonempty English without Han text, PR number or repeated contributor', translation)
+        issue(field + '_en', 'nonempty English without Han text, PR number or contributor name', translation)
         for field, _, translation, required in iter_notes_text(notes)
         if (required and not english(translation))
         or PR_NUMBER.search(translation)
-        or any(name in translation for name in CONTRIBUTORS)
+        or any(name in translation for name in allowed_in_prose)
     ]
 
 
