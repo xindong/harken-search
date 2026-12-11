@@ -8,7 +8,8 @@
       "headline_en": "Relink, metadata and clearer scan failures",
       "source": "Harken Search",
       "contributors": [
-        "HarkenDeveloper-zhongziyu"
+        "HarkenDeveloper-zhongziyu",
+        "AesoVita"
       ],
       "notes": [
         "感谢 Cindy 提供开发辅助"
@@ -235,13 +236,13 @@
           "title_en": "Covers",
           "items": [
             {
-              "name": "HarkenDeveloper-zhongziyu",
+              "name": "HarkenDeveloper-zhongziyu · AesoVita",
               "list": [
                 {
                   "title": "快速切换文件夹时，封面识别不再卡住界面",
-                  "description": "入口：数据库里连续点不同的文件夹。封面改在后台写，界面还能滚动、点选。封面缓存的写入如果启动失败，程序继续跑，不再退出。",
+                  "description": "入口：数据库里连续点不同的文件夹。封面改在后台写，界面还能滚动、点选。封面缓存的写入如果启动失败，程序继续跑，不再退出。这一条的实现已经合入。AesoVita 提供问题定位和参考补丁，该材料没有作为代码合入。",
                   "title_en": "Cover matching no longer stalls the interface while switching folders",
-                  "description_en": "Cover matching is written in the background, so clicking quickly between folders no longer stalls the interface. If the cover-cache writer cannot start, the app keeps running.",
+                  "description_en": "Cover matching is written in the background, so clicking quickly between folders no longer stalls the interface. If the cover-cache writer cannot start, the app keeps running. The implementation in this item is merged. AesoVita located the problem and supplied a reference patch; that material was not added as code.",
                   "source": "Harken Search"
                 }
               ]

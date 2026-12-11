@@ -191,19 +191,24 @@ def expected_contributor_list(authors):
     return tuple(name for name in ITEM_AUTHORS if name in present)
 
 
+def author_names(value):
+    return tuple(part for part in (clean(part) for part in value.split(' · ')) if part)
+
+
 def item_author_issues(notes):
     issues = []
     seen = []
     for index, section in enumerate(notes.sections):
         for offset, item in enumerate(section.items):
-            if item.author not in ITEM_AUTHORS:
+            names = author_names(item.author)
+            if not names or any(name not in ITEM_AUTHORS for name in names) or len(names) != len(set(names)):
                 issues.append(issue(
                     f'sections[{index}].items[{offset}].author',
-                    'one of ' + ', '.join(ITEM_AUTHORS),
+                    'one or more of ' + ', '.join(ITEM_AUTHORS),
                     item.author,
                 ))
             else:
-                seen.append(item.author)
+                seen.extend(names)
     expected = expected_contributor_list(seen)
     if notes.contributors != expected:
         issues.append(issue(
@@ -250,23 +255,44 @@ def content_issues(notes):
         blocked_names = CONTRIBUTORS
     if not notes.sections or any(not section.items for section in notes.sections):
         issues.append(issue('sections', 'one or more nonempty sections', notes.item_count))
-    for field, chinese, _, required in iter_notes_text(notes):
-        if (required and not chinese) or PR_NUMBER.search(chinese) or any(
-            name in chinese for name in blocked_names
-        ):
-            issues.append(issue(field, 'nonempty, no PR number or contributor name', chinese))
+    issues.extend(prose_name_issues(notes, blocked_names, english_text=False))
     return issues
 
 
 def english_issues(notes):
     blocked_names = (*ITEM_AUTHORS, 'Cindy') if per_item_authors(notes.version) else CONTRIBUTORS
-    return [
-        issue(field + '_en', 'nonempty English without Han text, PR number or contributor name', translation)
-        for field, _, translation, required in iter_notes_text(notes)
-        if (required and not english(translation))
-        or PR_NUMBER.search(translation)
-        or any(name in translation for name in blocked_names)
-    ]
+    return prose_name_issues(notes, blocked_names, english_text=True)
+
+
+def prose_name_issues(notes, blocked_names, *, english_text):
+    '''Item text may name only the developers already listed on that item. Titles may not.'''
+    issues = []
+    field_suffix = '_en' if english_text else ''
+
+    def check(field, value, allowed):
+        blocked = tuple(name for name in blocked_names if name not in allowed)
+        if english_text:
+            invalid = not english(value) or PR_NUMBER.search(value) or any(name in value for name in blocked)
+            expected = 'nonempty English without Han text, PR number or unrelated name'
+        else:
+            invalid = not value or PR_NUMBER.search(value) or any(name in value for name in blocked)
+            expected = 'nonempty, no PR number or unrelated name'
+        if invalid:
+            issues.append(issue(field, expected, value))
+
+    check('headline' + field_suffix, notes.headline_en if english_text else notes.headline, ())
+    for index, section in enumerate(notes.sections):
+        check(f'sections[{index}].title{field_suffix}', section.title_en if english_text else section.title, ())
+        for offset, item in enumerate(section.items):
+            prefix = f'sections[{index}].items[{offset}]'
+            if item.title or item.title_en:
+                check(f'{prefix}.title{field_suffix}', item.title_en if english_text else item.title, ())
+            check(
+                f'{prefix}.text{field_suffix}',
+                item.text_en if english_text else item.text,
+                author_names(item.author) if per_item_authors(notes.version) else (),
+            )
+    return issues
 
 
 def note_differences(expected, actual, *, language, compare_headline=True, compare_author=False):
