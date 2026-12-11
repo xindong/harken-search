@@ -1630,8 +1630,42 @@ int testInFlightByKindAndRelease() {
     return failures;
 }
 
-int testAssetBackfillNoticeUsesExecutingCount() {
+int testAssetBackfillNoticeUsesRemainingCount() {
     int failures = 0;
+    using namespace aura;
+    BackfillQueue queue;
+    queue.onDbOpened("notice-count.db", 22);
+    const auto wave = BackfillJobKind::WaveformL1Overview;
+    const auto cover = BackfillJobKind::CoverResolveAndThumb;
+    queue.enqueue(801, wave, BackfillPriority::RecentScan);
+    queue.enqueue(802, wave, BackfillPriority::RecentScan);
+    queue.enqueue(803, cover, BackfillPriority::VisibleRow);
+
+    // Claiming work changes the queue counters but does not complete an item.
+    const auto queued = ui::BuildBackfillNotice(queue.snapshot());
+    check(queued.visible && queued.queued == 3 && queued.inFlight == 0 &&
+              queued.remaining == 3 && queued.title == ui::BackfillNoticeTitle::Assets,
+          "three queued assets show three remaining before any worker claim", failures);
+    BackfillJob first{};
+    BackfillJob second{};
+    check(queue.tryDequeueKind(wave, first), "claim first waveform", failures);
+    check(queue.tryDequeueKind(cover, second), "claim cover", failures);
+    const auto active = ui::BuildBackfillNotice(queue.snapshot());
+    check(active.visible && active.queued == 1 && active.inFlight == 2 &&
+              active.remaining == 3 && active.title == ui::BackfillNoticeTitle::Assets,
+          "one queued and two executing assets still show three remaining", failures);
+    queue.reportOutcome(first, BackfillCompletionOutcome::Success);
+    queue.reportOutcome(second, BackfillCompletionOutcome::Success);
+    const auto last = ui::BuildBackfillNotice(queue.snapshot());
+    check(last.visible && last.remaining == 1 && last.title == ui::BackfillNoticeTitle::Waveforms,
+          "after two completions only one waveform remains", failures);
+    BackfillJob finalJob{};
+    check(queue.tryDequeueKind(wave, finalJob), "claim remaining waveform", failures);
+    queue.reportOutcome(finalJob, BackfillCompletionOutcome::Success);
+    const auto drained = ui::BuildBackfillNotice(queue.snapshot());
+    check(!drained.visible && drained.remaining == 0, "drained queue hides the notice", failures);
+    queue.shutdown();
+
     const std::string source = readSourceFile("src/main.cpp");
     check(!source.empty() &&
               source.find("BuildBackfillNotice(state.backfillQueue.snapshot())") != std::string::npos,
@@ -1650,7 +1684,7 @@ int testAssetBackfillNoticeUsesExecutingCount() {
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--asset-progress") {
         const int coverFailures = testWorkerPoolMarksForegroundCoverNoSourceTerminal(true);
-        return coverFailures + testAssetBackfillNoticeUsesExecutingCount() == 0 ? 0 : 1;
+        return coverFailures + testAssetBackfillNoticeUsesRemainingCount() == 0 ? 0 : 1;
     }
     if (argc == 2 && std::string(argv[1]) == "--kind-index") {
         return testPendingKindLookupUsesIndex() == 0 ? 0 : 1;
@@ -1679,7 +1713,7 @@ int main(int argc, char** argv) {
     std::cout << "-- testWorkerPoolMarksForegroundCoverNoSourceTerminal\n";
     failures += testWorkerPoolMarksForegroundCoverNoSourceTerminal();
     failures += testWorkerPoolMarksForegroundCoverNoSourceTerminal(true);
-    failures += testAssetBackfillNoticeUsesExecutingCount();
+    failures += testAssetBackfillNoticeUsesRemainingCount();
     std::cout << "-- testWorkerPoolMarksForegroundWaveformCachedTerminal\n";
     failures += testWorkerPoolMarksForegroundWaveformCachedTerminal();
     std::cout << "-- testWorkerPoolDoesNotMarkDifferentForegroundSession\n";
