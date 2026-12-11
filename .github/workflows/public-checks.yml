@@ -137,7 +137,9 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install Python test deps
-        run: python -m pip install pytest
+        run: python -m pip install pytest cryptography==46.0.3
+      - name: Run release notes packaging checks
+        run: python -m pytest -q tests/test_release_notes_package_gate.py
       - name: Configure a clean macOS build
         run: cmake -S . -B build/macos -DCMAKE_BUILD_TYPE=Debug
       - name: Build Mac app and core regression tests
@@ -160,9 +162,13 @@ jobs:
           TestScanFailureDiagnostics
           TestScanWaveformCacheContract
           HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary
+          TestUpdateNoticePresentation
           TestUpdateNoticeContent
           TestUpdateNoticeBundledHistory
-          TestUpdateNoticePresentation
+      - name: Run update history and bundled release notes regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(UpdateNoticePresentation|UpdateNoticeContent|UpdateNoticeBundledHistory|MacBundledUpdateNoticeContent)$"
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
@@ -187,7 +193,3 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^TestExternalAi(Authorization|ClientLink|Library|Mcp)$"
-      - name: Run update notice history regressions
-        run: >-
-          ctest --test-dir build/macos --no-tests=error --output-on-failure
-          -R "^UpdateNotice(Content|BundledHistory|Presentation)$"
