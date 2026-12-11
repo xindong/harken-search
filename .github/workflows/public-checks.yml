@@ -160,6 +160,13 @@ jobs:
           TestScanFailureDiagnostics
           TestScanWaveformCacheContract
           HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary
+          TestUpdateNoticePresentation
+          TestUpdateNoticeContent
+          TestUpdateNoticeBundledHistory
+      - name: Run update history and bundled release notes regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(UpdateNoticePresentation|UpdateNoticeContent|UpdateNoticeBundledHistory|MacBundledUpdateNoticeContent)$"
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
