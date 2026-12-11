@@ -42679,10 +42679,14 @@ void RenderUI(AppState& state) {
                                           float shellHeight, bool similarPerimeter, const char* sidebarScope) {
         const bool isFilter = module == "filter";
         const bool isInfo = module == "info";
-        const float inset = similarPerimeter ? 4.0f : 0.0f;
-        const float pad = shell.innerPad + inset;
-        const float top = (isInfo ? 8.0f : 4.0f) + inset;
-        const float bottom = (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
+        const bool isSimilar = module == "similar-sounds";
+        // Docked tabs share this shell. Its 4px pad is the icon gap, not the
+        // content inset. Similar Sounds must keep 12px from the frame here too.
+        const float similarInset = aura::ui::workspace::kCoreWorkspaceMetrics.space12;
+        const float inset = isSimilar ? similarInset : (similarPerimeter ? 4.0f : 0.0f);
+        const float pad = isSimilar ? similarInset : shell.innerPad + inset;
+        const float top = isSimilar ? similarInset : (isInfo ? 8.0f : 4.0f) + inset;
+        const float bottom = isSimilar ? similarInset : (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
         const ImVec2 bodySize(
             std::max(1.0f, shell.shellWidth - 2.0f * pad),
             std::max(1.0f, shellHeight - shell.titleHeight - shell.insetT - shell.insetB - top - bottom));
