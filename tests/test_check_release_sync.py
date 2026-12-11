@@ -153,6 +153,21 @@ class ReleaseNotesChecks(unittest.TestCase):
             fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
             self.assertIn('contributors', fields)
 
+    def test_website_without_the_tool_thanks_fails_the_sync(self):
+        source = sync.capture_notes(credited_release(('HarkenDeveloper-zhongziyu',)))
+        website = sync.capture_website({
+            'version': '1.0.48', 'date': '2026-12-12', 'contributors': ['HarkenDeveloper-zhongziyu'],
+            'items': [{'section': '搜索', 'area': '', 'text': '修好这一项'}],
+        })
+        fields = {row['field'] for row in sync.note_differences(source, website, language='zh', compare_headline=False)}
+        self.assertIn('tool_thanks', fields)
+
+    def test_chinese_inside_the_english_tool_thanks_fails(self):
+        data = credited_release(('HarkenDeveloper-zhongziyu',))
+        data['notes_en'] = ['Thanks to Cindy 提供开发辅助']
+        fields = {row['field'] for row in sync.english_issues(sync.capture_notes(data))}
+        self.assertIn('tool_thanks_en', fields)
+
     def test_1_0_48_tool_thanks_is_one_separate_sentence(self):
         missing = credited_release(('HarkenDeveloper-zhongziyu',))
         missing.pop('notes')
@@ -217,6 +232,7 @@ class ReleaseNotesChecks(unittest.TestCase):
             'headline_en': 'Release improvements',
             'contributors': ['HarkenDeveloper-zhongziyu', 'zqm-web'],
             'notes': [sync.TOOL_THANKS],
+            'notes_en': [sync.TOOL_THANKS_EN],
             'items': [{
                 'category': 'fix',
                 'title': '搜索',
@@ -246,6 +262,7 @@ class ReleaseNotesChecks(unittest.TestCase):
         self.assertEqual(sync.english_issues(current_notes), [])
         self.assertEqual(current_notes.contributors, ('HarkenDeveloper-zhongziyu', 'AesoVita'))
         self.assertEqual(current_notes.tool_thanks, (sync.TOOL_THANKS,))
+        self.assertEqual(current_notes.tool_thanks_en, (sync.TOOL_THANKS_EN,))
         self.assertNotIn('分轨包', [section.title for section in current_notes.sections])
         cover = next(
             item for section in current_notes.sections if section.title == '封面' for item in section.items
@@ -274,6 +291,7 @@ def credited_release(authors, summary=None):
         'headline_en': 'Release improvements',
         'contributors': list(summary),
         'notes': [sync.TOOL_THANKS],
+        'notes_en': [sync.TOOL_THANKS_EN],
         'sections': [{
             'title': '搜索',
             'title_en': 'Search',
