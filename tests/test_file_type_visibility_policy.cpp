@@ -6,7 +6,7 @@
 int main() {
     using namespace aura::file_types;
 
-    // Default state: every type visible and All includes WV.
+    // Default state: ordinary types stay visible.
     {
         const FileTypeVisibility all;
         const auto policy = BuildPolicy(all);
@@ -26,7 +26,8 @@ int main() {
         const auto policy = BuildPolicy(visibility);
         assert(!policy.allVisible);
         assert(policy.includeOnlyKnownExtensions);
-        assert(policy.excludedExtensions.size() == 3);  // .wav .wave .wv
+        assert((policy.excludedExtensions ==
+                std::vector<std::string>{".wav", ".wave", ".wv", ".clippackage"}));
         assert(!policy.losslessWavPackOnly);
         assert(!isVisible(visibility, ".wav"));
         assert(!isVisible(visibility, "WAVE"));
