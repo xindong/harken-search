@@ -1,0 +1,95 @@
+{
+  "build_id": "edb15e7474e6737c87448dd9f1ca3c50eeed236c",
+  "channel": "stable",
+  "files": [
+    {
+      "name": "Aris-1.0.48-win-x64-update.zip",
+      "sha256": "9c5942739184f72d03b46d1cdfa15fbb7b54da8ae1a13ce6e945b2371e99ea84",
+      "size": 150250685
+    },
+    {
+      "name": "ArisBootstrap.package.stable.json",
+      "sha256": "a7dc54ce72fb65203ac1fa49bb04e0232f19c39972acaa10889d152f299a32f7",
+      "size": 23827
+    },
+    {
+      "name": "ArisBootstrap.package.stable.json.sig",
+      "sha256": "a2aae430724615900a7c3134695080405258a3a72eaaaa9916d90ba9b20175d0",
+      "size": 128
+    },
+    {
+      "name": "HarkenSearch-1.0.48-win-x64-setup.exe",
+      "sha256": "7b8987691c9f6b28dd00b207ec2def90a7dda36f45da99adb08ac6eab190561a",
+      "size": 142853736
+    },
+    {
+      "name": "HarkenSearchBootstrap.exe",
+      "sha256": "a374cf807e31a96a5988f905e981b8d18038c6ca358331123c1e5ffc97624f99",
+      "size": 1552824
+    },
+    {
+      "name": "manifest-harken-search-win-x64-stable.json",
+      "sha256": "8a0842aa84e37bb42caf2bcd9dce3e355d7a13a275731a644fe6958d51382ea2",
+      "size": 530
+    },
+    {
+      "name": "manifest-harken-search-win-x64-stable.json.sig",
+      "sha256": "46ee445f7e345867df9c29c7d514fd581431f29dadb5eeb94b3dce59e74f28cd",
+      "size": 128
+    },
+    {
+      "name": "manifest-win-x64-stable.json",
+      "sha256": "cc6988d0fafb2fa47c08d97909fc498d368e7c38513b06cab222697928d3eaf8",
+      "size": 521
+    },
+    {
+      "name": "manifest-win-x64-stable.json.sig",
+      "sha256": "0f0575453c2506452625f5a87e7135a73d5eb301341ffa148a9b3f5f4f61b4bf",
+      "size": 128
+    }
+  ],
+  "github": {
+    "repository": "xindong/harken-search",
+    "tag": "v1.0.48"
+  },
+  "installer": {
+    "name": "HarkenSearch-1.0.48-win-x64-setup.exe",
+    "sha256": "7b8987691c9f6b28dd00b207ec2def90a7dda36f45da99adb08ac6eab190561a",
+    "size": 142853736
+  },
+  "manifests": {
+    "canonical": {
+      "name": "manifest-harken-search-win-x64-stable.json",
+      "sha256": "8a0842aa84e37bb42caf2bcd9dce3e355d7a13a275731a644fe6958d51382ea2",
+      "signature_sha256": "46ee445f7e345867df9c29c7d514fd581431f29dadb5eeb94b3dce59e74f28cd"
+    },
+    "legacy": {
+      "name": "manifest-win-x64-stable.json",
+      "sha256": "cc6988d0fafb2fa47c08d97909fc498d368e7c38513b06cab222697928d3eaf8",
+      "signature_sha256": "0f0575453c2506452625f5a87e7135a73d5eb301341ffa148a9b3f5f4f61b4bf"
+    }
+  },
+  "notes": {
+    "key": "aris/releases/notes.json",
+    "sha256": "1136c9c3b3b34d368b30bc67ee2c0bf1eeba1a0ea5c8526ce0101ff727719cdd"
+  },
+  "prepared_at": "2026-12-11T21:02:30Z",
+  "product": "aris",
+  "published_from": {
+    "machine": "A-AAA-202511-23"
+  },
+  "released_at": "2026-12-11T21:05:21Z",
+  "run_id": 48862550368,
+  "schema_version": 1,
+  "signer": {
+    "subject": "X.D. Network Inc.",
+    "thumbprint": "BA77DEFE4143D6943407C08CAF2C75D5C9164239"
+  },
+  "source_commit": "edb15e7474e6737c87448dd9f1ca3c50eeed236c",
+  "update": {
+    "name": "Aris-1.0.48-win-x64-update.zip",
+    "sha256": "9c5942739184f72d03b46d1cdfa15fbb7b54da8ae1a13ce6e945b2371e99ea84",
+    "size": 150250685
+  },
+  "version": "1.0.48"
+}
