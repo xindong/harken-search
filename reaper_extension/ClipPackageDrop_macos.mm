@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 
 #include "reaper_plugin.h"
+#include "clippackage/ClipPackageFormat.h"
 #include "ClipPackageImport.inl"
 
 #include <algorithm>
@@ -146,6 +147,7 @@ void AddDropTarget()
 
 extern "C" int ReaperPluginEntry(void*, reaper_plugin_info_t* host)
 {
+    if (!harken::clippackage::AppEnabled) return 0;
     using namespace harken::reaper;
     if (!host) {
         if (reaperHost) reaperHost->Register("-timer", reinterpret_cast<void*>(AddDropTarget));
