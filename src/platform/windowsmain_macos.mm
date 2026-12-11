@@ -18,6 +18,7 @@
 #ifndef _WIN32
 
 #include "AppState.h"
+#include "clippackage/TrackView.h"
 #include "DiagnosticFileLifecycle.h"
 #include "platform/shim_window.h"
 #include "platform/system.h"
@@ -202,6 +203,8 @@ void MaybeShowTrayMinimizeHint(AppState& state, HWND hwnd) {
 void RequestHarkenSearchExit(HWND hwnd, const wchar_t* reason) {
     (void)hwnd;
     AppendDiagLogF(L"ExitRequested: reason=%s", reason ? reason : L"(unknown)");
+    if (g_appState && !harken::clippackage::FlushOpenPackageBeforeExit(*g_appState))
+        return;
     static constexpr int kExitSettingsSaveAttempts = 3;
     if (g_appState) {
         for (int attempt = 0; attempt < kExitSettingsSaveAttempts; ++attempt) {

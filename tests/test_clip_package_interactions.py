@@ -154,6 +154,33 @@ def test_workbench_follows_new_package_selection_before_drawing_editor():
     assert follow.index('workbench.followPackageSelection = false;') < follow.index('OpenPackageAsDraft(')
 
 
+def test_exit_stays_open_when_open_package_write_fails():
+    assert TRACK_VIEW.index("} // namespace") < TRACK_VIEW.index("bool FlushOpenPackageBeforeExit(")
+    flush = TRACK_VIEW.split("bool FlushOpenPackageBeforeExit(", 1)[1].split(
+        "void OpenRecordsInWorkbench", 1)[0]
+    assert "discardIfStillUnsaved" in flush
+    assert "L(ClipDraft_ExitBlocked)" in flush
+    assert flush.index("return false") > flush.index("L(ClipDraft_ExitBlocked)")
+    windows = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
+    request = windows.split("void RequestHarkenSearchExit(", 1)[1].split(
+        "void MaybeShowTrayMinimizeHint", 1)[0]
+    assert request.index("FlushOpenPackageBeforeExit(") < request.index("DestroyWindow(")
+    mac = (ROOT / "src/platform/windowsmain_macos.mm").read_text(encoding="utf-8")
+    mac_request = mac.split("void RequestHarkenSearchExit(", 1)[1].split(
+        "void ApplyShowManagerGlobalHotkey", 1)[0]
+    assert mac_request.index("FlushOpenPackageBeforeExit(") < mac_request.index("[NSApp terminate:nil]")
+    host = (ROOT / "src/platform/macos_app_host.mm").read_text(encoding="utf-8")
+    close = host.split("- (BOOL)windowShouldClose:", 1)[1].split("- (void)applicationWillTerminate:", 1)[0]
+    assert close.index("FlushOpenPackageBeforeExit(") < close.index("[NSApp terminate:nil]")
+    assert "return NO" in close
+    should = host.split("- (NSApplicationTerminateReply)applicationShouldTerminate:", 1)[1].split(
+        "- (void)applicationWillTerminate:", 1)[0]
+    assert "FlushOpenPackageBeforeExit(" in should
+    assert "NSTerminateCancel" in should
+    strings = (ROOT / "locale/harken.ui.strings.json").read_text(encoding="utf-8")
+    assert "ClipDraft_ExitBlocked" in strings
+
+
 def test_package_save_ticks_without_the_workbench_panel_and_has_no_draft_dialog():
     render = MAIN.split("void RenderUI(AppState& state) {", 1)[1]
     assert render.index("TickTrackWindowEdits(state)") < render.index("RenderTrackWindowContent(state)")

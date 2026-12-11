@@ -594,6 +594,8 @@ struct OpenPackageEdits {
     std::chrono::steady_clock::time_point nextAttempt;
     std::future<PackOutcome> job;
     bool failed = false;
+    bool discardIfStillUnsaved = false;
+    bool exitAccepted = false;
 
     OpenPackageEdits(std::filesystem::path file, PackageFileStamp opened, std::uint64_t revision)
         : path(std::move(file)), stamp(opened), savedRevision(revision), observedRevision(revision) {}
@@ -3654,6 +3656,33 @@ void DrawWorkbench(AppState& state, DraftWorkbench& workbench, std::uint64_t pre
 }
 
 } // namespace
+
+bool FlushOpenPackageBeforeExit(AppState& state)
+{
+    auto& workbench = Workbench();
+    if (!workbench.openPackage || workbench.openPackage->exitAccepted || !OpenPackageIsDirty(workbench))
+        return true;
+    auto& package = *workbench.openPackage;
+    const bool discard = package.discardIfStillUnsaved;
+    package.discardIfStillUnsaved = false;
+    while (OpenPackageIsDirty(workbench)) {
+        if (!package.job.valid() && !StartOpenPackageWrite(workbench))
+            break;
+        if (!FinishOpenPackageWrite(package))
+            break;
+    }
+    if (!OpenPackageIsDirty(workbench))
+        return true;
+    if (discard) {
+        package.exitAccepted = true;
+        return true;
+    }
+    package.failed = true;
+    package.discardIfStillUnsaved = true;
+    package.nextAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    ReportDraft(state, workbench, L(ClipDraft_ExitBlocked), package.path.filename().u8string());
+    return false;
+}
 
 void OpenRecordsInWorkbench(AppState& state, const std::vector<AudioRecord>& records)
 {

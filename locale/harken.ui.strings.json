@@ -15694,6 +15694,7 @@
     {"id":"ClipDraft_Untitled","type":"ui","zh":"未命名分轨包","en":"Untitled package","ja":"名称未設定のパッケージ"},
     {"id":"ClipDraft_OpenFailed","type":"ui","zh":"无法打开分轨包","en":"Could not open clip package","ja":"クリップパッケージを開けません"},
     {"id":"ClipDraft_SaveFailed","type":"ui","zh":"无法保存分轨包","en":"Could not save clip package","ja":"クリップパッケージを保存できません"},
+    {"id":"ClipDraft_ExitBlocked","type":"ui","zh":"没能写回原文件，这次不退出。再退出一次如果还是写不回去，未保存的修改会丢掉。","en":"Could not write the original package, so this exit was cancelled. Exiting again drops edits that still cannot be written.","ja":"元のパッケージに書き戻せなかったため、今回は終了しません。もう一度終了しても書き戻せない場合、未保存の編集は破棄されます。"},
     {"id":"ClipDraft_InvalidSource","type":"ui","zh":"无法读取素材","en":"Source could not be read","ja":"素材を読み込めません"},
     {"id":"ClipDraft_InvalidEdit","type":"ui","zh":"超出素材范围或与同轨片段重叠","en":"Outside source bounds or overlaps another clip","ja":"素材範囲外、または同一トラックのクリップと重複"},
     {"id":"ClipDraft_Missing","type":"ui","zh":"素材缺失","en":"Source missing","ja":"素材が見つかりません"},

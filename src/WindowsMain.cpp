@@ -56,6 +56,7 @@
 #endif
 
 #include "AppState.h"
+#include "clippackage/TrackView.h"
 #if defined(HARKEN_YAMNET_QA_SCAN)
 #include "YamnetQaScan.h"
 #endif
@@ -9875,6 +9876,12 @@ void RequestHarkenSearchExit(HWND hwnd, const wchar_t* reason) {
     })) {
         // A tray exit can arrive while the main window is minimized. The
         // confirmation needs a visible frame before shutdown can continue.
+        if (hwnd && Platform::WindowIsValid(hwnd) &&
+            (IsIconic(hwnd) || !Platform::WindowIsVisible(hwnd)))
+            ShowManagerWindowNow();
+        return;
+    }
+    if (g_appState && !harken::clippackage::FlushOpenPackageBeforeExit(*g_appState)) {
         if (hwnd && Platform::WindowIsValid(hwnd) &&
             (IsIconic(hwnd) || !Platform::WindowIsVisible(hwnd)))
             ShowManagerWindowNow();

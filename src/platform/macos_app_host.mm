@@ -22,6 +22,7 @@
 #include "imgui_impl_osx.h"
 
 #include "AppState.h"
+#include "clippackage/TrackView.h"
 #include "BackfillWorkerPool.h"
 #include "CoverCachedKeyItemBuilder.h"
 #include "CoverModule.h"
@@ -621,10 +622,19 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 }
 
 - (BOOL)windowShouldClose:(NSWindow*)sender {
+    if (_appState && !harken::clippackage::FlushOpenPackageBeforeExit(*_appState))
+        return NO;
     self.shouldClose = YES;
     Platform::Shim::RegisterMainWindow(nullptr);
     [NSApp terminate:nil];
     return YES;
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
+    (void)sender;
+    if (_appState && !harken::clippackage::FlushOpenPackageBeforeExit(*_appState))
+        return NSTerminateCancel;
+    return NSTerminateNow;
 }
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
