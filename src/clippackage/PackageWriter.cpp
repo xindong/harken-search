@@ -5,11 +5,13 @@
 
 #include "../../thirdparty/miniaudio.h"
 #include "../platform/audio_decoding_backends.h"
+#include "../platform/filesystem.h"
 
 #define XXH_INLINE_ALL
 #include "../../thirdparty/xxhash.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -18,6 +20,8 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
+#include <string_view>
 #include <system_error>
 
 namespace harken::clippackage {
@@ -44,6 +48,9 @@ constexpr size_t kMaxLayerFrames = (MaxResourceBytes - kWaveHeaderBytes) / kByte
 // All layers are held decoded while the package is written.
 constexpr size_t kMaxPackageFrames = kMaxLayerFrames * 4;
 constexpr size_t kMaxNameBytes = 80;
+constexpr size_t kEditLayoutLimit = 8 * 1024 * 1024;
+constexpr char kEditDirectory[] = "HarkenEdit";
+constexpr char kEditLayout[] = "HarkenEdit/arrangement.xml";
 
 bool Cancelled(const std::function<bool()> &cancelled) { return cancelled && cancelled(); }
 
@@ -234,6 +241,24 @@ class ContainerWriter {
         out_.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         position_ += bytes.size();
     }
+    bool File(const std::string& name, const fs::path& path, std::uintmax_t bytes,
+              const std::function<bool()>& cancelled) {
+        std::ifstream input(path, std::ios::binary);
+        if (!input)
+            return false;
+        Record(kEntryStored, position_, bytes, name);
+        std::array<char, 64 * 1024> buffer;
+        while (bytes > 0) {
+            if (Cancelled(cancelled))
+                return false;
+            const auto count = static_cast<std::streamsize>(std::min<std::uintmax_t>(bytes, buffer.size()));
+            if (!input.read(buffer.data(), count) || !out_.write(buffer.data(), count))
+                return false;
+            bytes -= count;
+            position_ += count;
+        }
+        return input.peek() == std::char_traits<char>::eof();
+    }
     bool Finish() {
         out_.write(index_.data(), static_cast<std::streamsize>(index_.size()));
         std::string trailer(32, '\0');
@@ -366,10 +391,103 @@ Decoded DecodeSource(const fs::path &file, uint32_t rate, const std::function<bo
     return out;
 }
 
+struct EditMedia {
+    std::string name;
+    fs::path source;
+    std::uintmax_t bytes;
+};
+
+struct EditSnapshot {
+    std::string layout;
+    std::vector<EditMedia> media;
+};
+
+bool EditSourceName(std::string_view name) {
+    constexpr std::string_view prefix = "source-";
+    if (name.substr(0, prefix.size()) != prefix)
+        return false;
+    const auto dot = name.find('.', prefix.size());
+    if (dot == std::string_view::npos || dot == prefix.size() ||
+        dot + 1 == name.size() || name.size() - dot > 12)
+        return false;
+    const auto number = name.substr(prefix.size(), dot - prefix.size());
+    const auto extension = name.substr(dot + 1);
+    return std::all_of(number.begin(), number.end(), [](char digit) {
+        return digit >= '0' && digit <= '9';
+    }) && std::all_of(extension.begin(), extension.end(), [](char letter) {
+        return (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z') ||
+               (letter >= '0' && letter <= '9');
+    });
+}
+
+std::optional<EditSnapshot> SnapshotEdits(DraftContent content) {
+    if (!ValidDraft(content))
+        return std::nullopt;
+    EditSnapshot edits;
+    std::map<std::string, std::string> memberNames;
+    std::uintmax_t bytes = 0;
+    for (auto& track : content.tracks) {
+        for (auto& clip : track.clips) {
+            auto found = memberNames.find(clip.path);
+            if (found == memberNames.end()) {
+                const auto file = fs::u8path(clip.path);
+                const auto number = "source-" + std::to_string(edits.media.size() + 1);
+                auto name = number + file.extension().u8string();
+                if (!EditSourceName(name))
+                    name = number + ".audio";
+                std::error_code error;
+                const auto size = fs::file_size(file, error);
+                if (error || !size || size > MaxResourceBytes || bytes + size > kMaxPackageFrames * kBytesPerFrame)
+                    return std::nullopt;
+                bytes += size;
+                found = memberNames.emplace(clip.path, name).first;
+                edits.media.push_back({std::move(name), file, size});
+            }
+            clip.path = found->second;
+        }
+    }
+    edits.layout = SerializeDraft(content);
+    if (edits.layout.empty() || edits.layout.size() > kEditLayoutLimit)
+        return std::nullopt;
+    return edits;
+}
+
+std::optional<DraftContent> ReadEditSnapshot(Archive& archive, const std::vector<uint8_t>& layout,
+                                             const fs::path& directory) {
+    auto content = ParseDraft({reinterpret_cast<const char*>(layout.data()), layout.size()});
+    if (!content)
+        return std::nullopt;
+    std::set<std::string> extracted;
+    std::uintmax_t bytes = 0;
+    for (auto& track : content->tracks) {
+        for (auto& clip : track.clips) {
+            if (!EditSourceName(clip.path))
+                return std::nullopt;
+            const auto target = directory / fs::u8path(clip.path);
+            if (extracted.insert(clip.path).second) {
+                std::vector<uint8_t> source;
+                if (!archive.Read(std::string(kEditDirectory) + "/" + clip.path, MaxResourceBytes, source) ||
+                    bytes + source.size() > kMaxPackageFrames * kBytesPerFrame)
+                    return std::nullopt;
+                bytes += source.size();
+                Platform::FileSystem::StreamWriter output;
+                if (!output.Open(target.u8string(), false, true) ||
+                    !output.Write({reinterpret_cast<const char*>(source.data()), source.size()}) ||
+                    !output.CloseChecked() || !ProbeDraftSource(target))
+                    return std::nullopt;
+            }
+            clip.path = target.u8string();
+        }
+    }
+    return content;
+}
+
 PackOutcome WriteTracks(const fs::path &destination, const std::string &title, uint32_t rate,
                         const std::vector<TrackView> &tracks, bool arrangement,
-                        const std::function<bool()> &cancelled) {
-    if (tracks.empty())
+                        const std::function<bool()> &cancelled,
+                        const std::optional<PackageFileStamp>& openedStamp = {},
+                        const EditSnapshot* edits = nullptr) {
+    if (tracks.empty() && !edits)
         return {PackResult::NoSources, {}};
     if (tracks.size() > MaxPackLayers)
         return {PackResult::TooManySources, {}};
@@ -391,8 +509,10 @@ PackOutcome WriteTracks(const fs::path &destination, const std::string &title, u
             totalFrames = std::max(totalFrames, end);
         }
     }
-    if (!clipCount)
+    if (!clipCount && !edits)
         return {PackResult::NoSources, {}};
+    if (!clipCount)
+        totalFrames = 1;
 
     // Nuendo treats members that share a package identity and a name as the
     // same media, so each member name carries a hash of its audio. Layers with
@@ -440,10 +560,12 @@ PackOutcome WriteTracks(const fs::path &destination, const std::string &title, u
     partial += ".part-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
                "-" + std::to_string(++sequence);
     std::error_code error;
-    if (arrangement && fs::exists(destination, error))
+    const bool occupied = arrangement && !openedStamp && fs::exists(destination, error);
+    if (occupied)
         return {PackResult::DestinationExists, destination.filename().u8string()};
     if (error)
         return {PackResult::WriteFailed, destination.filename().u8string()};
+    bool finished = false;
     {
         ContainerWriter container(partial);
         container.Directory("Audio");
@@ -454,14 +576,35 @@ PackOutcome WriteTracks(const fs::path &destination, const std::string &title, u
         container.File("audiopreview.ogg", preview);
         container.Directory("..");
         container.File("package.xml", xml);
-        if (!container.Finish()) {
-            fs::remove(partial, error);
-            return {PackResult::WriteFailed, {}};
+        bool mediaWritten = true;
+        if (edits) {
+            container.Directory(kEditDirectory);
+            container.File("arrangement.xml", edits->layout);
+            for (const auto& file : edits->media) {
+                if (!container.File(file.name, file.source, file.bytes, cancelled)) {
+                    mediaWritten = false;
+                    break;
+                }
+            }
+            container.Directory("..");
         }
+        finished = container.Finish() && mediaWritten;
     }
     if (Cancelled(cancelled)) {
         fs::remove(partial, error);
         return {PackResult::Cancelled, {}};
+    }
+    if (!finished) {
+        fs::remove(partial, error);
+        return {PackResult::WriteFailed, {}};
+    }
+    if (openedStamp) {
+        const auto writtenStamp = ReadPackageStamp(partial);
+        if (writtenStamp && ReadPackageStamp(destination) == openedStamp &&
+            Platform::FileSystem::AtomicFileReplace(destination.u8string(), partial.u8string()))
+            return {PackResult::Ok, {}, writtenStamp};
+        fs::remove(partial, error);
+        return {PackResult::WriteFailed, destination.filename().u8string()};
     }
     if (arrangement) {
         // Prefer a hard link so the destination appears only once the package is
@@ -474,8 +617,10 @@ PackOutcome WriteTracks(const fs::path &destination, const std::string &title, u
             error.clear();
             const bool occupied = fs::exists(destination, error);
             error.clear();
-            if (occupied)
+            if (occupied) {
+                fs::remove(partial, error);
                 return {PackResult::DestinationExists, destination.filename().u8string()};
+            }
             fs::rename(partial, destination, error);
         }
     } else {
@@ -576,8 +721,24 @@ PackOutcome WriteArrangement(const fs::path& destination, const std::string& tit
     return WriteTracks(destination, title, rate, view, true, cancelled);
 }
 
+std::optional<PackageFileStamp> ReadPackageStamp(const fs::path& path) {
+    std::error_code error;
+    if (!fs::is_regular_file(fs::symlink_status(path, error)) || error)
+        return std::nullopt;
+    const auto bytes = fs::file_size(path, error);
+    if (error)
+        return std::nullopt;
+    const auto modified = fs::last_write_time(path, error);
+    if (error)
+        return std::nullopt;
+    return PackageFileStamp{bytes, modified};
+}
+
 PackOutcome PackDraft(const fs::path& destination, const DraftContent& content,
-                      const std::function<bool()>& cancelled, uint32_t sampleRate) {
+                      const std::function<bool()>& cancelled, uint32_t sampleRate,
+                      std::optional<PackageFileStamp> openedStamp) {
+    if (openedStamp && !(ReadPackageStamp(destination) == openedStamp))
+        return {PackResult::WriteFailed, destination.filename().u8string()};
     uint32_t sourceRate = 0;
     for (const auto& track : content.tracks)
         for (const auto& clip : track.clips) {
@@ -588,12 +749,19 @@ PackOutcome PackDraft(const fs::path& destination, const DraftContent& content,
                 return {PackResult::DecodeFailed, clip.name};
             sourceRate = std::max(sourceRate, native);
         }
-    if (!sourceRate)
+    if (!sourceRate && !openedStamp)
         return {PackResult::NoSources, {}};
-    const auto rate = std::clamp(sampleRate ? sampleRate : sourceRate, kMinRate, kMaxRate);
+    const auto rate = std::clamp(sampleRate ? sampleRate : (sourceRate ? sourceRate : 48000u),
+                                 kMinRate, kMaxRate);
+    std::optional<EditSnapshot> edits;
+    if (openedStamp) {
+        edits = SnapshotEdits(content);
+        if (!edits)
+            return {PackResult::WriteFailed, destination.filename().u8string()};
+    }
     std::vector<PackTrack> tracks;
     const auto result = RenderDraft(content, rate, tracks, {}, cancelled);
-    if (result.result != PackResult::Ok)
+    if (result.result != PackResult::Ok && !(edits && result.result == PackResult::NoSources))
         return result;
     std::vector<TrackView> view;
     for (const auto& track : tracks) {
@@ -602,7 +770,8 @@ PackOutcome PackDraft(const fs::path& destination, const DraftContent& content,
             lane.clips.push_back(&clip);
         view.push_back(std::move(lane));
     }
-    return WriteTracks(destination, content.title, rate, view, true, cancelled);
+    return WriteTracks(destination, content.title, rate, view, true, cancelled, openedStamp,
+                       edits ? &*edits : nullptr);
 }
 
 PackOutcome PrepareReaperMedia(DraftContent& content, const fs::path& directory,
@@ -696,14 +865,24 @@ std::optional<DraftContent> ReadDraftFromPackage(const fs::path& package, const 
     if (ec)
         return fail("media-folder-unavailable");
 
-    // The package's own arrangement is the only source: audio, positions and
-    // lengths. Fades and gain live in the stored audio already.
     Timeline timeline;
     try {
+        {
+            Archive archive(package);
+            std::vector<uint8_t> layout;
+            if (archive.Read(kEditLayout, kEditLayoutLimit, layout)) {
+                auto edits = ReadEditSnapshot(archive, layout, mediaDir);
+                if (!edits)
+                    return fail("editor-arrangement-unreadable");
+                return edits;
+            }
+        }
         timeline = ReadTimeline(package);
     } catch (const std::exception&) {
         return fail("timeline-unreadable");
     }
+    if (timeline.incomplete)
+        return fail("arrangement-incomplete");
     DraftContent content;
     content.title = package.stem().u8string();
     DraftTime id = 1;

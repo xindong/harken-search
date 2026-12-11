@@ -3479,6 +3479,8 @@ add_test(NAME ClipPackageRoundTrip COMMAND TestClipPackage package-roundtrip
 
 add_test(NAME ClipPackageAdjacentSplit COMMAND TestClipPackage adjacent-split
     "${CMAKE_CURRENT_BINARY_DIR}/clip-package-adjacent.clippackage")
+add_test(NAME ClipPackageWriteBack COMMAND TestClipPackage write-back
+    "${CMAKE_CURRENT_BINARY_DIR}/clip-package-writeback.clippackage")
 add_test(NAME ClipPackageVorbisDraft COMMAND TestClipPackage vorbis-draft
     "${CMAKE_CURRENT_BINARY_DIR}/clip-package-vorbis.clippackage"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/synthetic-vorbis.ogg")

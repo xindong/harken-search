@@ -48,9 +48,21 @@ enum class PackResult {
     DestinationExists,
 };
 
+struct PackageFileStamp {
+    std::uintmax_t bytes;
+    std::filesystem::file_time_type modified;
+
+    bool operator==(const PackageFileStamp& other) const {
+        return bytes == other.bytes && modified == other.modified;
+    }
+};
+
+std::optional<PackageFileStamp> ReadPackageStamp(const std::filesystem::path& path);
+
 struct PackOutcome {
     PackResult result = PackResult::Ok;
     std::string detail;
+    std::optional<PackageFileStamp> writtenStamp{};
 };
 
 // Writes a new package in which every layer plays from its first frame at the
@@ -68,7 +80,8 @@ PackOutcome WriteArrangement(const std::filesystem::path& destination, const std
                              uint32_t rate, const std::vector<PackTrack>& tracks,
                              const std::function<bool()>& cancelled = {});
 PackOutcome PackDraft(const std::filesystem::path& destination, const DraftContent& content,
-                      const std::function<bool()>& cancelled = {}, std::uint32_t sampleRate = 0);
+                      const std::function<bool()>& cancelled = {}, std::uint32_t sampleRate = 0,
+                      std::optional<PackageFileStamp> openedStamp = {});
 PackOutcome PrepareReaperMedia(DraftContent& content, const std::filesystem::path& directory,
                                std::vector<std::filesystem::path>& created,
                                const std::function<bool()>& cancelled, std::uint32_t sampleRate);
