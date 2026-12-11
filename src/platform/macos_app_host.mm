@@ -36,6 +36,7 @@
 #include "Utils.h"
 #include "WindowsMain.h"
 #include "clippackage/ReaperDropPlan.h"
+#include "clippackage/ClipPackageFormat.h"
 #include "platform/harken_user_data_layout.h"
 #include "macos_startup_progress.h"
 #include "platform/shim_window.h"
@@ -207,6 +208,7 @@ static void ProbeTheme(const AppState& state) {
 
 bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
                             std::shared_ptr<const void> transfer) {
+    if (!harken::clippackage::AppEnabled) return false;
     NSEvent* event = NSApp.currentEvent;
     NSView* view = event.window.contentView;
     if (event.type != NSEventTypeLeftMouseDragged ||
@@ -219,6 +221,7 @@ bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
 }
 
 MacReaperClipDropInstall InstallMacReaperClipDrop() {
+    if (!harken::clippackage::AppEnabled) return MacReaperClipDropInstall::Failed;
     if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.cockos.reaper"].count)
         return MacReaperClipDropInstall::ReaperRunning;
     NSURL* source = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"reaper_harken.dylib"];

@@ -1,6 +1,7 @@
 #include "reaper_plugin.h"
 #include "ReaperBridgeProtocol.h"
 #include "ClipPackageDrop.h"
+#include "clippackage/ClipPackageFormat.h"
 
 #include <windows.h>
 
@@ -416,7 +417,7 @@ int ReaperPluginEntry(HINSTANCE instance, reaper_plugin_info_t* rec) {
     rec->Register("timer", (void*)OnTimer);
     g_pipeRunning = true;
     g_pipeThread = CreateThread(nullptr, 0, PipeServerThread, nullptr, 0, nullptr);
-    if (g_pipeThread)
+    if (harken::clippackage::AppEnabled && g_pipeThread)
         harken::reaper::RegisterClipPackageDrop(instance, rec);
 
     if (ShowConsoleMsg_fn) {
