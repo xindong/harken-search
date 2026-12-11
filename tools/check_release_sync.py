@@ -51,6 +51,7 @@ CONTRIBUTORS = {'Cindy', 'HarkenDeveloper-zhongziyu'}
 ITEM_AUTHORS = ('HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web')
 REQUIRED_ITEM_AUTHORS = ('HarkenDeveloper-zhongziyu',)
 TOOL_THANKS = '感谢 Cindy 提供开发辅助'
+TOOL_THANKS_EN = 'Thanks to Cindy for development assistance.'
 PER_ITEM_AUTHOR_VERSION = (1, 0, 48)
 
 
@@ -87,6 +88,7 @@ class Notes:
     contributors: tuple[str, ...]
     sections: tuple[NoteSection, ...]
     tool_thanks: tuple[str, ...] = ()
+    tool_thanks_en: tuple[str, ...] = ()
 
     @property
     def item_count(self):
@@ -137,18 +139,11 @@ def capture_notes(entry):
             for item in record['items']
         ]
         sections = group_rows(rows)
-    raw_thanks = record.get('notes')
-    if raw_thanks is None:
-        thanks = ()
-    elif isinstance(raw_thanks, list):
-        thanks = tuple(clean(line) for line in raw_thanks)
-    else:
-        thanks = ('<invalid>',)
     return Notes(
         clean(record.get('version')), clean(record.get('release_date')),
         clean(record.get('headline')), clean(record.get('headline_en')),
         tuple(clean(name) for name in record.get('contributors', [])), tuple(sections),
-        thanks,
+        text_lines(record.get('notes')), text_lines(record.get('notes_en')),
     )
 
 
@@ -221,6 +216,16 @@ def item_author_issues(notes):
     return issues
 
 
+def text_lines(value):
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (clean(value),) if clean(value) else ()
+    if not isinstance(value, list):
+        return ('<invalid>',)
+    return tuple(line for line in (clean(item) for item in value) if line)
+
+
 def issue(field, expected, actual):
     return {'field': field, 'expected': expected, 'actual': actual}
 
@@ -261,7 +266,12 @@ def content_issues(notes):
 
 def english_issues(notes):
     blocked_names = (*ITEM_AUTHORS, 'Cindy') if per_item_authors(notes.version) else CONTRIBUTORS
-    return prose_name_issues(notes, blocked_names, english_text=True)
+    issues = prose_name_issues(notes, blocked_names, english_text=True)
+    if per_item_authors(notes.version) and (
+        notes.tool_thanks_en != (TOOL_THANKS_EN,) or not english(TOOL_THANKS_EN)
+    ):
+        issues.append(issue('tool_thanks_en', TOOL_THANKS_EN, notes.tool_thanks_en))
+    return issues
 
 
 def prose_name_issues(notes, blocked_names, *, english_text):
@@ -305,6 +315,9 @@ def note_differences(expected, actual, *, language, compare_headline=True, compa
 
     for field in ['version', 'release_date', 'contributors'] + (['headline' + suffix] if compare_headline else []):
         compare(field, getattr(expected, field), getattr(actual, field))
+    thanks_field = 'tool_thanks_en' if language == 'en' else 'tool_thanks'
+    if per_item_authors(expected.version) or per_item_authors(actual.version):
+        compare(thanks_field, getattr(expected, thanks_field), getattr(actual, thanks_field))
     compare('group_count', len(expected.sections), len(actual.sections))
     compare('item_count', expected.item_count, actual.item_count)
     for index, (left, right) in enumerate(zip(expected.sections, actual.sections)):
@@ -506,9 +519,12 @@ def capture_website(record, *, translated=False):
             ))
         else:
             rows.append((title, '', NoteItem(body, '', area)))
+    thanks = text_lines(record.get('thanks', record.get('notes')))
+    thanks_en = text_lines(record.get('thanks_en', record.get('thanksEn', record.get('notes_en'))))
     return Notes(
         clean(record.get('version')), clean(record.get('date')), '', '',
         tuple(clean(value) for value in record.get('contributors', [])), tuple(group_rows(rows)),
+        () if translated else thanks, thanks_en if translated else (),
     )
 
 
@@ -534,7 +550,7 @@ expectedVersion => {
   if (!release || release.hidden || !release.getClientRects().length) throw Error('Requested release is not rendered');
   const text = [];
   for (const [index, element] of Array.from(release.querySelectorAll(
-    'h2,h3,time,[data-update-headline],[data-update-credits],.update-area,.update-description'
+    'h2,h3,time,[data-update-headline],[data-update-thanks],[data-update-credits],.update-area,.update-description'
   )).entries()) {
     if (!element.getClientRects().length || !element.innerText.trim()) continue;
     const range = document.createRange();
@@ -564,6 +580,8 @@ expectedVersion => {
   if (!count || !text.length) throw Error('Rendered announcement has no measurable text');
   const footer = release.querySelector('[data-update-credits]');
   const credits = footer?.innerText.trim().split(' · ').filter(Boolean) ?? [];
+  const thanks = release.querySelector('[data-update-thanks]')?.innerText.trim() ?? '';
+  const englishPage = document.documentElement.dataset.locale !== 'zh';
   const items = groups.flatMap(group => {
     const heading = group.querySelector('h3');
     return Array.from(group.querySelectorAll('[data-update-item]')).map(item => ({
@@ -579,6 +597,7 @@ expectedVersion => {
              version: expectedVersion, date: release.querySelector('time')?.dateTime ?? '',
              headline: release.querySelector('[data-update-headline]')?.innerText ?? '',
              items, contributors: credits,
+             thanks: englishPage ? '' : thanks, thanks_en: englishPage ? thanks : '',
            } };
 }
 '''
