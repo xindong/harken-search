@@ -15,6 +15,13 @@ namespace fs = std::filesystem;
 using Result = HarkenSearch::DiagnosticLogBundleResult;
 using Status = HarkenSearch::DiagnosticLogBundleStatus;
 
+Status writeStatus(const std::error_code& error, Status otherwise) {
+    return error == std::errc::permission_denied ||
+                   error == std::errc::operation_not_permitted ||
+                   error == std::errc::read_only_file_system
+               ? Status::PermissionDenied : otherwise;
+}
+
 struct TemporaryArchive {
     fs::path path;
     bool owned = false;
@@ -59,7 +66,8 @@ Result writeArchive(const fs::path& directory, int64_t clickMs,
         std::FILE* file = nullptr;
         const auto error = openExclusive(temporary.path, file);
         if (error == EEXIST) continue;
-        if (error != 0 || !file) return {Status::WriteFailed, {}};
+        if (error != 0 || !file)
+            return {writeStatus({error, std::generic_category()}, Status::WriteFailed), {}};
         temporary.owned = true;
         const bool written = std::fwrite(bytes, 1, size, file) == size;
         const bool closed = std::fclose(file) == 0;
@@ -77,7 +85,8 @@ Result writeArchive(const fs::path& directory, int64_t clickMs,
 #endif
             return {Status::Written, std::move(target), empty};
         }
-        if (error != std::errc::file_exists) return {Status::PublishFailed, {}};
+        if (error != std::errc::file_exists)
+            return {writeStatus(error, Status::PublishFailed), {}};
     }
     return {Status::NameUnavailable, {}};
 }
@@ -91,7 +100,7 @@ Result Publish(const fs::path& root, int64_t clickMs, const void* bytes, size_t 
         const auto directory = fs::absolute(root, error);
         if (error) return {failure, {}};
         fs::create_directories(directory, error);
-        if (error || !fs::is_directory(directory, error)) return {failure, {}};
+        if (error || !fs::is_directory(directory, error)) return {writeStatus(error, failure), {}};
 
         failure = Status::WriteFailed;
         return writeArchive(directory, clickMs, bytes, size, empty);

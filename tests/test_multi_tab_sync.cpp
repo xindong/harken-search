@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <chrono>
@@ -58,6 +60,56 @@ static bool tabNeedsRefresh(TabSnapshot& tab, const Database& db) {
         return true;
     }
     return false;
+}
+
+static void checkTitleBatch(Database& db, const fs::path& directory) {
+    const std::vector<unsigned char> wave = {
+        'R', 'I', 'F', 'F', 38, 0, 0, 0, 'W', 'A', 'V', 'E',
+        'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0, 64, 31, 0, 0,
+        128, 62, 0, 0, 2, 0, 16, 0, 'd', 'a', 't', 'a', 2, 0, 0, 0, 0, 0,
+    };
+    std::vector<AudioRecord> originals;
+    std::vector<std::pair<int64_t, MetadataEditPatch>> patches;
+    std::unordered_map<int64_t, std::string> expectedTitles;
+    for (const std::string suffix : {"a", "b", "c"}) {
+        AudioRecord fixture;
+        fixture.fileName = "title-batch-" + suffix + ".wav";
+        fixture.filePath = (directory / fixture.fileName).string();
+        fixture.extension = "wav";
+        fixture.title = "Old " + suffix;
+        fixture.description = "Old " + suffix + " description";
+        fixture.keywords = "Old " + suffix + " keyword";
+        std::ofstream stream(fixture.filePath, std::ios::binary);
+        stream.write(reinterpret_cast<const char*>(wave.data()), wave.size());
+        stream.close();
+        const bool seeded = stream.good() && db.addFile(fixture);
+        check(seeded, "seed title batch fixture and its source WAV");
+        if (!seeded) return;
+        const auto stored = db.getFileByPath(fixture.filePath);
+        check(stored.id > 0 && stored.title == fixture.title &&
+                  stored.description == fixture.description && stored.keywords == fixture.keywords,
+              "title batch fixture retains its initial metadata");
+        if (stored.id <= 0) return;
+        originals.push_back(stored);
+        expectedTitles.emplace(stored.id, fixture.title);
+        MetadataEditPatch patch;
+        patch.set("title", "New " + suffix);
+        patches.emplace_back(stored.id, std::move(patch));
+    }
+
+    const auto result = db.applyMetadataPatchManyGuarded(patches, "title", expectedTitles);
+    check(result.success == 3 && result.failed == 0, "guarded title batch writes exactly three rows");
+    for (const auto& original : originals) {
+        const auto changed = db.getFileById(original.id);
+        check(changed.title == "New " + original.title.substr(4) &&
+                  changed.fileName == original.fileName && changed.filePath == original.filePath &&
+                  changed.keywords == original.keywords && changed.description == original.description,
+              "guarded title batch changes only the selected title column");
+        std::ifstream stream(original.filePath, std::ios::binary);
+        const auto bytes = std::vector<unsigned char>(
+            std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+        check(bytes == wave, "guarded title batch leaves source WAV bytes unchanged");
+    }
 }
 
 int main() {
@@ -267,6 +319,8 @@ int main() {
           "Tab B activation after revision bump is stale -> refresh");
     check(!tabNeedsRefresh(tabB, db),
           "Second activation without further writes is NOT stale");
+
+    checkTitleBatch(db, dbDir);
 
     db.close();
     diag.setEnabled(false);

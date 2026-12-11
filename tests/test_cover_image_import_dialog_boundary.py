@@ -5,6 +5,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HEADER_PATH = ROOT / "src/platform/cover_image_import_dialog.h"
 WIN32_PATH = ROOT / "src/platform/cover_image_import_dialog_win32.cpp"
 PORTABLE_PATH = ROOT / "src/platform/cover_image_import_dialog_std.cpp"
+MACOS_PATH = ROOT / "src/platform/cover_image_import_dialog_macos.mm"
 
 assert HEADER_PATH.is_file()
 assert WIN32_PATH.is_file()
@@ -20,6 +21,25 @@ RULES = (ROOT / "docs/architecture/stage-4-dependency-rules.json").read_text(
     encoding="utf-8"
 )
 STAGE7 = (ROOT / "tools/stage7_api_contract_audit.py").read_text(encoding="utf-8")
+
+assert MACOS_PATH.is_file(), "macOS cover import must not use the cancel-only stub"
+MACOS = MACOS_PATH.read_text(encoding="utf-8")
+for required in (
+    "[NSOpenPanel openPanel]",
+    "L(Dlg_TitleChooseCover)",
+    "[panel setCanChooseFiles:YES]",
+    "[panel setCanChooseDirectories:NO]",
+    "[panel setAllowsMultipleSelection:NO]",
+    '@[ @"jpg", @"jpeg", @"png" ]',
+    "[panel runModal] != NSModalResponseOK",
+    "[[url path] UTF8String]",
+):
+    assert required in MACOS, required
+assert (
+    "if(APPLE)\n"
+    "        set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE "
+    "src/platform/cover_image_import_dialog_macos.mm)"
+) in CMAKE
 
 assert "std::string OpenCoverImageImportFileDialogUtf8(void* ownerWindow);" in HEADER
 for token in ("windows.h", "commdlg.h", "HWND", "OPENFILENAMEW"):

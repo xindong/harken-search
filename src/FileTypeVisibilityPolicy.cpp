@@ -26,7 +26,8 @@ FileTypeVisibilityPolicy BuildPolicy(const FileTypeVisibility& visibility) {
     FileTypeVisibilityPolicy policy;
     policy.allVisible = visibility.showWav && visibility.showMp3 &&
         visibility.showFlac && visibility.showOgg && visibility.showAiff &&
-        visibility.showM4a && visibility.showWma && visibility.showOther;
+        visibility.showM4a && visibility.showWma && visibility.showOther &&
+        visibility.showClipPackage && visibility.showWv;
     if (policy.allVisible) return policy;
     AddExcluded(policy.excludedExtensions, visibility.showWav, {".wav", ".wave"});
     AddExcluded(policy.excludedExtensions, visibility.showMp3, {".mp3"});
@@ -35,15 +36,17 @@ FileTypeVisibilityPolicy BuildPolicy(const FileTypeVisibility& visibility) {
     AddExcluded(policy.excludedExtensions, visibility.showAiff, {".aiff", ".aif"});
     AddExcluded(policy.excludedExtensions, visibility.showM4a, {".m4a"});
     AddExcluded(policy.excludedExtensions, visibility.showWma, {".wma"});
-    AddExcluded(policy.excludedExtensions, visibility.showOther || visibility.showLosslessWavPack, {".wv"});
+    AddExcluded(policy.excludedExtensions, visibility.showWv, {".wv"});
+    AddExcluded(policy.excludedExtensions, visibility.showClipPackage, {".clippackage"});
     policy.includeOnlyKnownExtensions = !visibility.showOther;
-    policy.losslessWavPackOnly = !visibility.showOther && visibility.showLosslessWavPack;
+    policy.losslessWavPackOnly = visibility.showWv && visibility.showLosslessWavPack;
     return policy;
 }
 
 bool isVisible(const FileTypeVisibility& visibility, const std::string& extension,
                bool wavPackLossless) {
     const std::string normalized = Normalize(extension);
+    if (normalized == "clippackage") return visibility.showClipPackage;
     if (normalized == "wav" || normalized == "wave") return visibility.showWav;
     if (normalized == "mp3") return visibility.showMp3;
     if (normalized == "flac") return visibility.showFlac;
@@ -51,8 +54,8 @@ bool isVisible(const FileTypeVisibility& visibility, const std::string& extensio
     if (normalized == "aiff" || normalized == "aif") return visibility.showAiff;
     if (normalized == "m4a") return visibility.showM4a;
     if (normalized == "wma") return visibility.showWma;
-    if (normalized == "wv") return visibility.showOther ||
-        (visibility.showLosslessWavPack && wavPackLossless);
+    if (normalized == "wv") return visibility.showWv &&
+        (!visibility.showLosslessWavPack || wavPackLossless);
     return visibility.showOther;
 }
 

@@ -26,6 +26,7 @@
 #include "AppState.h"
 #include "CenterSenseDataSource.h"
 #include "CenterSenseDsp.h"
+#include "clippackage/ClipPackageFormat.h"
 #include "DiagnosticsLogger.h"
 #include "MediaFoundationAudioDecoder.h"
 #include "Utils.h"
@@ -551,6 +552,7 @@ void AudioEngine::resetState(bool clearVisualWaveform) {
     // No sound survives a reset, so a pending stop must not leak into the next
     // file and force it back to 0 when its first position query runs.
     m_stopResetPending.store(false, std::memory_order_release);
+    m_stopResetSeekFrame.store(AudioStopReset::kNoPendingSeekFrame, std::memory_order_release);
     m_reverseBuffer.clear();
     m_reverseBufferValid = false;
     m_reverse = false;
@@ -2547,6 +2549,10 @@ void AudioEngine::waveformWorkerLoop() {
 }
 
 bool AudioEngine::loadFile(const std::string& filePath) {
+    return loadFileWithAudition(filePath, {});
+}
+
+bool AudioEngine::loadFileWithAudition(const std::string& filePath, AuditionFile auditionFile) {
     DIAG_SCOPED_DETAIL("Audio", "loadFile");
     DIAG_ACTION_FMT("Audio", "LoadFile: %s", filePath.c_str());
     std::unique_lock<std::mutex> lock(m_mutex);
@@ -2574,6 +2580,7 @@ bool AudioEngine::loadFile(const std::string& filePath) {
             DeferredCleanup dc;
             dc.sound = std::move(oldSound);
             dc.decoder = std::move(oldDecoder);
+            dc.auditionFile = m_fileInfo.auditionFile;
             dc.pcm = oldPcm;
             dc.csds = oldCSDS;
             dc.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(fadeMs + 20);
@@ -2625,7 +2632,7 @@ bool AudioEngine::loadFile(const std::string& filePath) {
     // Solo modes output as mono (centered), forceMono also outputs mono
     uint32_t outChannels = (m_forceMono || m_channelSolo != 0) ? 1 : 2;
     const auto decoderInit = Platform::AudioDataSource::InitializeDecoderFromFileWithFormatAndChannelMap(
-        *m_decoder, filePath, outChannels, engineSR, m_channelSolo);
+        *m_decoder, auditionFile ? *auditionFile : filePath, outChannels, engineSR, m_channelSolo);
     int result = decoderInit.backendCode;
     if (result != MA_SUCCESS) {
         m_decoder.reset();
@@ -2708,6 +2715,7 @@ bool AudioEngine::loadFile(const std::string& filePath) {
     }
 
     m_fileInfo.filePath = filePath;
+    m_fileInfo.auditionFile = std::move(auditionFile);
 
 #ifdef _WIN32
     std::wstring wpath = Utf8ToWide(filePath);
@@ -2765,6 +2773,7 @@ bool AudioEngine::loadFile(const std::string& filePath) {
     else if (ext == ".m4a") m_fileInfo.format = "M4A";
     else if (ext == ".aac") m_fileInfo.format = "AAC";
     else if (ext == ".wma") m_fileInfo.format = "WMA";
+    else if (ext == harken::clippackage::Extension) m_fileInfo.format = harken::clippackage::Format;
     else if (ext == ".wv") m_fileInfo.format = "WV";
     else m_fileInfo.format = "Unknown";
 
@@ -2975,6 +2984,7 @@ void AudioEngine::stopLoadFileWorker() {
 void AudioEngine::loadFileWorkerLoop() {
     for (;;) {
         std::string path;
+        PrepareAuditionFile prepare;
         uint64_t token = 0;
         uint32_t sampleRate = 48000;
         bool forceMono = false;
@@ -2986,6 +2996,7 @@ void AudioEngine::loadFileWorkerLoop() {
                 m_loadAsyncRequestCv.wait(lock);
             if (m_loadAsyncExit.load()) break;
             path = m_loadAsyncRequestPath;
+            prepare = std::move(m_loadAsyncPrepareAudition);
             token = m_loadAsyncRequestToken;
             sampleRate = m_loadAsyncRequestSampleRate;
             forceMono = m_loadAsyncRequestForceMono;
@@ -3002,6 +3013,23 @@ void AudioEngine::loadFileWorkerLoop() {
         LoadFileAsyncResult result;
         result.token = token;
         result.filePath = path;
+        if (prepare) {
+            if (token != m_loadAsyncCurrentToken.load()) continue;
+            // The callback is caller code; nothing it throws may end the worker.
+            try {
+                result.fileInfo.auditionFile = prepare();
+            } catch (...) {
+                result.fileInfo.auditionFile.reset();
+            }
+            if (token != m_loadAsyncCurrentToken.load()) continue;
+            if (!result.fileInfo.auditionFile) {
+                result.errorCode = MA_INVALID_FILE;
+                std::lock_guard<std::mutex> lock(m_loadAsyncResultMutex);
+                m_loadAsyncResultQueue.push(std::move(result));
+                continue;
+            }
+        }
+        const auto& decoderPath = result.fileInfo.auditionFile ? *result.fileInfo.auditionFile : path;
         result.requestStartedAt = requestStartedAt;
         DiagScopedTimer loadDecodeTimer("Audio", "loadFileAsyncDecode");
         auto dec = std::make_unique<Platform::AudioDataSource::Decoder>();
@@ -3034,7 +3062,7 @@ void AudioEngine::loadFileWorkerLoop() {
         }
         const auto initStartedAt = std::chrono::steady_clock::now();
         const auto decoderInit = Platform::AudioDataSource::InitializeDecoderFromFileWithFormatAndChannelMap(
-            *dec, path, outChannels, sampleRate, channelSolo);
+            *dec, decoderPath, outChannels, sampleRate, channelSolo);
         int maRes = decoderInit.backendCode;
         DiagnosticsLogger::instance().logPerformance(
             "Audio",
@@ -3044,7 +3072,7 @@ void AudioEngine::loadFileWorkerLoop() {
 #else
         const auto initStartedAt = std::chrono::steady_clock::now();
         const auto decoderInit = Platform::AudioDataSource::InitializeDecoderFromFileWithFormatAndChannelMap(
-            *dec, path, outChannels, sampleRate, channelSolo);
+            *dec, decoderPath, outChannels, sampleRate, channelSolo);
         int maRes = decoderInit.backendCode;
         DiagnosticsLogger::instance().logPerformance(
             "Audio",
@@ -3181,6 +3209,7 @@ void AudioEngine::loadFileWorkerLoop() {
             else if (ext == ".m4a") result.fileInfo.format = "M4A";
             else if (ext == ".aac") result.fileInfo.format = "AAC";
             else if (ext == ".wma") result.fileInfo.format = "WMA";
+            else if (ext == harken::clippackage::Extension) result.fileInfo.format = harken::clippackage::Format;
             else if (ext == ".wv") result.fileInfo.format = "WV";
             else result.fileInfo.format = "Unknown";
             result.decodeCompletedAt = std::chrono::steady_clock::now();
@@ -3239,6 +3268,7 @@ bool AudioEngine::applyLoadFileResult(
             DeferredCleanup dc;
             dc.sound = std::move(oldSound);
             dc.decoder = std::move(oldDecoder);
+            dc.auditionFile = m_fileInfo.auditionFile;
             dc.pcm = oldPcm;
             dc.csds = oldCSDS;
             dc.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(fadeMs + 20);
@@ -3372,6 +3402,7 @@ bool AudioEngine::applyDecodedPcmLoadFileResult(LoadFileAsyncResult& result) {
             DeferredCleanup dc;
             dc.sound = std::move(oldSound);
             dc.decoder = std::move(oldDecoder);
+            dc.auditionFile = m_fileInfo.auditionFile;
             dc.pcm = oldPcm;
             dc.csds = oldCSDS;
             dc.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(fadeMs + 20);
@@ -3439,6 +3470,11 @@ bool AudioEngine::applyDecodedPcmLoadFileResult(LoadFileAsyncResult& result) {
 }
 
 void AudioEngine::loadFileAsync(const std::string& filePath, bool playWhenReady) {
+    loadFileWithAuditionAsync(filePath, {}, playWhenReady);
+}
+
+void AudioEngine::loadFileWithAuditionAsync(const std::string& filePath, PrepareAuditionFile prepare,
+                                            bool playWhenReady) {
     if (filePath.empty()) return;
 
     MarkPlaybackStartWorkGuardActive();
@@ -3497,6 +3533,7 @@ void AudioEngine::loadFileAsync(const std::string& filePath, bool playWhenReady)
     {
         std::lock_guard<std::mutex> reqLock(m_loadAsyncRequestMutex);
         m_loadAsyncRequestPath = filePath;
+        m_loadAsyncPrepareAudition = std::move(prepare);
         m_loadAsyncRequestToken = token;
         m_loadAsyncRequestSampleRate = sampleRate;
         m_loadAsyncRequestForceMono = m_forceMono;
@@ -3625,6 +3662,11 @@ bool AudioEngine::pumpLoadFileIfPending() {
     return ok;
 }
 
+void AudioEngine::cancelPendingAutoplay() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_loadAsyncPlayWhenReady = false;
+}
+
 void AudioEngine::playIfLoadReady() {
     if (!m_loadAsyncPlayWhenReady) return;
     m_loadAsyncPlayWhenReady = false;
@@ -3697,15 +3739,20 @@ void AudioEngine::play() {
     MarkPlaybackStartWorkGuardActive();
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_sound && m_isLoaded) {
+        bool restartedDuringStopFade = false;
         if (m_stopResetPending.load(std::memory_order_acquire)) {
-            // Stop 的淡出已结束但尚未归零：从 0 秒重新开始，别从淡出位置续播。
+            // Stop 的淡出尚未归零：从停止归零位置（默认 0 秒，淡出期间用户 seek 过则为该位置）
+            // 重新开始，别从淡出位置续播。
             auto sound = m_sound->Borrow();
-            if (!Platform::AudioPlayback::IsPlaying(sound)) {
-                (void)Platform::AudioPlayback::SeekToFrame(sound, 0);
-                // 淡出把 fader 停在了 0；不还原的话，关掉淡入时下一次 play 是静音的。
-                Platform::AudioPlayback::SetFadeInMilliseconds(sound, 1.0f, 1.0f, 0);
-            }
+            const bool stillFading = Platform::AudioPlayback::IsPlaying(sound);
+            const std::uint64_t resetFrame = AudioStopReset::ResolveStopResetFrame(
+                m_stopResetSeekFrame.load(std::memory_order_acquire));
+            (void)Platform::AudioPlayback::SeekToFrame(sound, resetFrame);
+            // 淡出把 fader 压到了 0（或正压向 0）；还原，否则关掉淡入时下一次 play 是静音的。
+            Platform::AudioPlayback::SetFadeInMilliseconds(sound, 1.0f, 1.0f, 0);
+            restartedDuringStopFade = AudioStopReset::ShouldRestartDuringFade(true, stillFading);
             m_stopResetPending.store(false, std::memory_order_release);
+            m_stopResetSeekFrame.store(AudioStopReset::kNoPendingSeekFrame, std::memory_order_release);
         }
         // Capture playing state BEFORE any stop_time modifications.
         // pause() uses a scheduled stop (not the immediate stop API), so after it fires,
@@ -3770,7 +3817,7 @@ void AudioEngine::play() {
         int fadeMs = m_seekFadeMs.load();
         if (fadeMs < 0) fadeMs = 0;
         if (fadeMs > 60) fadeMs = 60;
-        if (fadeEnabled && fadeMs > 0 && !soundWasPlaying) {
+        if (fadeEnabled && fadeMs > 0 && (!soundWasPlaying || restartedDuringStopFade)) {
             // Fade from silence only for a fresh start. Applying a fade to a
             // playing sound resets its gain and produces a double-start artifact.
             // Capture soundWasPlaying before clearing stop_time; the cleared value
@@ -3806,7 +3853,12 @@ void AudioEngine::pause() {
     if (!m_sound || !m_isLoaded) return;
     m_playIntent = false;
     // Pause keeps the cursor; a pending stop reset belongs to stop(), not here.
-    m_stopResetPending.store(false, std::memory_order_release);
+    // A seek the user made inside the stop window must still land, and only after
+    // the backend has really stopped: keep the pending reset (its completion
+    // applies the recorded frame). Without a recorded seek pause just drops it.
+    if (m_stopResetSeekFrame.load(std::memory_order_acquire) == AudioStopReset::kNoPendingSeekFrame) {
+        m_stopResetPending.store(false, std::memory_order_release);
+    }
 
     const bool fadeEnabled = m_fadeEnabled.load();
     int fadeMs = m_seekFadeMs.load();
@@ -3850,6 +3902,7 @@ void AudioEngine::stop() {
         Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), engineNow + fadeSamples);
         // 淡出期间还不能归零：先等后端真正停下，再由 getPlaybackPosition()
         // 或 play() 完成归零，避免随后的 seek 清掉停止时间后继续出声。
+        m_stopResetSeekFrame.store(AudioStopReset::kNoPendingSeekFrame, std::memory_order_release);
         m_stopResetPending.store(true, std::memory_order_release);
         return;
     }
@@ -4062,6 +4115,7 @@ void AudioEngine::setBassMonoFreq(float hz) {
 
 void AudioEngine::setChannelSolo(int mode) {
     std::string path;
+    AuditionFile auditionFile;
     bool shouldReload = false;
     bool wasPlaying = false;
     float pos = 0.0f;
@@ -4084,6 +4138,7 @@ void AudioEngine::setChannelSolo(int mode) {
 
         if (loadedWithFile) {
             path = m_fileInfo.filePath;
+            auditionFile = m_fileInfo.auditionFile;
             shouldReload = true;
             wasPlaying = (m_sound != nullptr) ? Platform::AudioPlayback::IsPlaying(m_sound->Borrow()) : false;
             if (m_sound && m_fileInfo.totalFrames > 0) {
@@ -4100,7 +4155,7 @@ void AudioEngine::setChannelSolo(int mode) {
     }
 
     if (shouldReload && !path.empty()) {
-        loadFile(path);
+        loadFileWithAudition(path, std::move(auditionFile));
         setInPoint(inPt);
         setOutPoint(outPt);
         if (pos > 0.0f) {
@@ -4123,6 +4178,7 @@ void AudioEngine::setChannelSolo(int mode) {
 
 void AudioEngine::setMono(bool mono) {
     std::string path;
+    AuditionFile auditionFile;
     bool shouldReload = false;
     bool wasReversed = false;
     bool wasPlaying = false;
@@ -4147,6 +4203,7 @@ void AudioEngine::setMono(bool mono) {
         m_forceMono = mono;
         if (m_isLoaded && !m_fileInfo.filePath.empty()) {
             path = m_fileInfo.filePath;
+            auditionFile = m_fileInfo.auditionFile;
             shouldReload = true;
             wasPlaying = (m_sound != nullptr) ? Platform::AudioPlayback::IsPlaying(m_sound->Borrow()) : false;
             if (m_sound && m_fileInfo.totalFrames > 0) {
@@ -4163,7 +4220,7 @@ void AudioEngine::setMono(bool mono) {
     }
 
     if (shouldReload) {
-        loadFile(path);
+        loadFileWithAudition(path, std::move(auditionFile));
         setInPoint(inPt);
         setOutPoint(outPt);
         // loadFile resets reverse playback. Keep the requested direction when
@@ -4295,7 +4352,7 @@ bool AudioEngine::loadReversedAudio() {
     std::uint32_t engineSR = Platform::AudioPlayback::QueryEngineSampleRate(m_engine->Borrow());
     std::uint32_t channels = m_forceMono ? 1 : 2;
     const auto initResult = Platform::AudioDataSource::InitializeDecoderFromFileWithFormat(
-        decoder, m_fileInfo.filePath, channels, engineSR);
+        decoder, m_fileInfo.auditionFile ? *m_fileInfo.auditionFile : m_fileInfo.filePath, channels, engineSR);
     if (!initResult.Succeeded()) return false;
     
     // OGG/Vorbis 等 push 模式解码后端无法预先报告总长度：QueryLength 恒为 0，
@@ -4365,7 +4422,7 @@ bool AudioEngine::reloadWithReverseState() {
     
     if (!m_isInitialized || m_fileInfo.filePath.empty()) return false;
     
-    std::string path = m_fileInfo.filePath;
+    std::string path = m_fileInfo.auditionFile ? *m_fileInfo.auditionFile : m_fileInfo.filePath;
     
     if (m_sound) {
         (void)Platform::AudioPlayback::Stop(m_sound->Borrow());
@@ -4582,7 +4639,11 @@ void AudioEngine::clearInOutPoints() {
     }
     if (m_sound) {
         Platform::AudioPlayback::SetVolume(m_sound->Borrow(), std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)));
-        Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        // The waveform clears region state before seeking. Let an active Stop
+        // finish its fade so the deferred seek can land at the clicked position.
+        if (!m_stopResetPending.load(std::memory_order_relaxed)) {
+            Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        }
     }
 }
 
@@ -4839,7 +4900,11 @@ void AudioEngine::stopRegionPlaybackMode() {
     }
     if (m_sound) {
         Platform::AudioPlayback::SetVolume(m_sound->Borrow(), std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)));
-        Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        // The waveform clears region state before seeking. Let an active Stop
+        // finish its fade so the deferred seek can land at the clicked position.
+        if (!m_stopResetPending.load(std::memory_order_relaxed)) {
+            Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
+        }
     }
 }
 
@@ -5482,20 +5547,31 @@ void AudioEngine::seekWorkerLoop() {
 void AudioEngine::seekToPosition(float normalizedPos) {
     normalizedPos = std::clamp(normalizedPos, 0.0f, 1.0f);
 
-    // stop() 安排淡出停机后，归零必须等后端真正停止；此刻的 seek(0) 不能
-    // 清除停止时间，否则淡出会被取消并从 0 秒继续播放。用户主动跳到其它
-    // 位置时视为取消这次停止归零。
-    if (m_stopResetPending.load(std::memory_order_acquire)) {
-        if (AudioStopReset::ShouldDeferSeekWhileStopPending(true, normalizedPos)) return;
-        m_stopResetPending.store(false, std::memory_order_release);
-    }
-
     // 只要当前有"新文件正在加载"，seek 就一律预约给新文件，
     // 不要错误地先去跳旧文件。
     if (isLoadFilePending()) {
         m_pendingNormalizedSeek.store(normalizedPos, std::memory_order_relaxed);
         return;
     }
+
+    // stop() 安排淡出停机后，归零必须等后端真正停止；此刻的任何 seek 都不能
+    // 清除停止时间（新文件加载中的 seek 已在上面预约给新文件）。
+    if (m_stopResetPending.load(std::memory_order_acquire)) {
+        // 淡出窗口内的任何 seek 都不能清掉停止时间（否则停止被取消、重新出声）：
+        // 只记下目标，等后端真正停下后再落到该位置。
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_stopResetPending.load(std::memory_order_relaxed) &&
+            AudioStopReset::ShouldDeferSeekWhileStopPending(true, normalizedPos)) {
+            if (m_fileInfo.totalFrames > 0) {
+                const std::uint64_t maxFrame = m_fileInfo.totalFrames - 1;
+                m_stopResetSeekFrame.store(
+                    (std::uint64_t)std::llround((double)normalizedPos * (double)maxFrame),
+                    std::memory_order_release);
+            }
+            return;
+        }
+    }
+
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -5592,13 +5668,16 @@ float AudioEngine::getPlaybackPosition() const {
                 m_stopResetPending.load(std::memory_order_acquire),
                 Platform::AudioPlayback::IsPlaying(sound))) {
             std::lock_guard<std::mutex> lock(m_mutex);
+            std::uint64_t resetFrame = 0;
             // Re-validate under the lock: the sound seen above may have been
             // replaced by a load since then, and the reset must not be applied
             // to a different file (or to a null unique_ptr).
             if (m_stopResetPending.load(std::memory_order_relaxed) && m_sound && m_isLoaded) {
                 auto current = m_sound->Borrow();
                 if (!Platform::AudioPlayback::IsPlaying(current)) {
-                    (void)Platform::AudioPlayback::SeekToFrame(current, 0);
+                    resetFrame = AudioStopReset::ResolveStopResetFrame(
+                        m_stopResetSeekFrame.load(std::memory_order_acquire));
+                    (void)Platform::AudioPlayback::SeekToFrame(current, resetFrame);
                     // The fade-out stopped at 0 gain; set_volume alone does not
                     // clear that fader, so restore it or the next play is silent
                     // (notably when the click-protection fade is disabled).
@@ -5607,8 +5686,9 @@ float AudioEngine::getPlaybackPosition() const {
                         current, std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)));
                 }
                 m_stopResetPending.store(false, std::memory_order_release);
+                m_stopResetSeekFrame.store(AudioStopReset::kNoPendingSeekFrame, std::memory_order_release);
             }
-            return 0.0f;
+            return (float)resetFrame / (float)totalFrames;
         }
         uint64_t cursor = 0;
         cursor = Platform::AudioPlayback::QueryCursor(sound);

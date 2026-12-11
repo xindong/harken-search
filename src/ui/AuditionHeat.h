@@ -17,6 +17,15 @@ inline constexpr float AuditionHeatDotRadius(float cellWidth, float listFontPixe
     return (std::min)((std::max)(listFontPixels, 0.0f) * 0.25f, (std::max)(cellWidth, 0.0f) * 0.5f);
 }
 
+// Cell box inside one table row. The table itself adds CellPadding.y above and
+// below every cell, so a cell as tall as the full row grows the row past the
+// RowMinHeight handed to the list clipper; the fixed-pitch clipper then
+// disagrees with the rows it draws and the list shifts by that surplus whenever
+// the first visible row changes while scrolling.
+inline constexpr float AuditionHeatCellHeight(float rowMinHeight, float rowCellPaddingY) noexcept {
+    return (std::max)(0.0f, (std::max)(rowMinHeight, 0.0f) - (std::max)(rowCellPaddingY, 0.0f) * 2.0f);
+}
+
 inline constexpr std::uint32_t AuditionHeatRgb(int playCount, bool lightBackground = false) noexcept {
     if (playCount >= 1000) return lightBackground ? 0x9A4E12 : 0xEBA56B;
     if (playCount >= 200) return lightBackground ? 0x6743A9 : 0xAA93E8;

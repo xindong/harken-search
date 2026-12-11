@@ -379,6 +379,9 @@ struct Playlist {
 struct SearchFilter {
     std::string keyword;
     std::string category;
+    std::string ucsSubcategoryValue;       // Exact normalized facet; matches either source.
+    std::string ucsSubcategoryPrefix;      // Canonical prefix; queried with indexed GLOB.
+    bool ucsSubcategoryEmptyOnly = false;  // Rows without either source.
     std::string folderPath;  // Filter by folder
     float minDuration = 0.0f;
     float maxDuration = 0.0f;
@@ -438,6 +441,14 @@ struct SearchFilter {
     // Sort fields consumed by query construction.
     int sortColumn = 0;      // 对应 SortColumn 枚举
     bool sortAscending = true;
+
+    // Keyset paging cursor: when `useAfterCursor` is set, "load more" continues
+    // after (afterFileName, afterId) instead of paying LIMIT ... OFFSET N, which
+    // has to walk and re-read every skipped row. Only the natural name ordering
+    // uses it; every other shape keeps the offset path.
+    bool useAfterCursor = false;
+    std::string afterFileName;   // file_name of the last row already on screen
+    int64_t afterId = 0;         // id of that row, as the tie-breaker
 
     // F-033: smart collection preset filters
     bool unplayedOnly = false;       // play_count = 0
@@ -534,6 +545,8 @@ public:
         int64_t     fileSize   = 0;
         int64_t     totalFrames = 0;
         int         sampleRate = 0;
+        std::string oldRoot;
+        uint64_t    databaseGeneration = 0;
     };
 
     enum class RelinkPathUpdateStatus : uint8_t {
@@ -560,6 +573,7 @@ public:
     struct RelinkCandidatePath {
         std::string path;
         RelinkMatchReason reason = RelinkMatchReason::ExactFileNameAndSize;
+        bool matchesRelativePath = false;
     };
 
     using RelinkCandidateMatches = std::vector<std::pair<
@@ -572,6 +586,17 @@ public:
         std::vector<std::string> failedRoots;
         std::string errorMessage;
         uint64_t scannedEntries = 0;
+        uint64_t unverifiedSources = 0;
+    };
+
+    struct RelinkPathUpdate {
+        RelinkCandidate source;
+        std::string targetPath;
+    };
+
+    struct RelinkBatchResult {
+        std::vector<RelinkPathUpdate> updated;
+        std::unordered_map<int, RelinkPathUpdateStatus> failures;
     };
 
     // 批量重新关联搜索的实时阶段，界面上用来说明“正在做什么”。
@@ -630,7 +655,16 @@ public:
 
     // Initialize database.  Pass isPrimary=true for the single app-owned connection;
     // worker-thread local connections leave it false to skip one-time migrations.
-    bool open(const std::string& dbPath, bool isPrimary = false);
+    enum class UcsIndexOpenPolicy { Synchronous, DeferDirtyRepair };
+    enum class UcsIndexStartupState { Ready, Pending, Failed };
+    bool open(const std::string& dbPath, bool isPrimary = false,
+              UcsIndexOpenPolicy ucsIndexPolicy = UcsIndexOpenPolicy::Synchronous);
+    bool openForScan(const std::string& dbPath, const Database& library,
+                     const std::function<bool()>& isCancelled);
+    UcsIndexStartupState ucsIndexStartupState() const {
+        return m_ucsStartupState.load(std::memory_order_acquire);
+    }
+    void startDeferredUcsIndexRepair();
     bool openForCoverKeyCachePersistence(const std::string& dbPath);
     // 打开只读连接（WAL 模式下不阻塞写操作，用于 SearchWorker 等纯读场景）
     bool openReadOnly(const std::string& dbPath);
@@ -777,6 +811,7 @@ public:
     AudioRecord getFileById(int64_t id);
 
     // Search and query
+    static std::string searchQuerySyntaxError(const SearchFilter& filter);
     std::vector<AudioRecord> searchFiles(const SearchFilter& filter, int limit = 1000, int offset = 0);
     static std::vector<SearchMetadataFieldMatch> findOptionalMetadataMatches(
         const AudioRecord& record, const std::string& query);
@@ -1028,6 +1063,7 @@ public:
     int64_t countFilesEligibleForPersistentDetailCache();
     
     int64_t getFolderFileCount(const std::string& folderPath);
+    int64_t countFolderPathRange(const std::string& folderPath);
     int64_t getFolderFileCountById(int64_t folderId); // 使用DirectoryID查询，速度更快
 
     // Folder hierarchy
@@ -1048,7 +1084,37 @@ public:
     // Metadata value lists (for filter UI)
     std::vector<std::string> getUniqueArtists(int limit = 2000);
     std::vector<std::string> getUniqueAlbums(int limit = 2000);
+    struct UcsSubcategoryFacetValue {
+        std::string rawValue;
+        std::string source; // "vendor" or "user"
+        int64_t fileCount = 0;
+    };
+    struct UcsSubcategoryFacet {
+        std::string normalizedValue;
+        int64_t fileCount = 0; // Distinct files across either source.
+        bool unassigned = false;
+        std::vector<std::string> sources; // Distinct sources present, in index order.
+        std::vector<UcsSubcategoryFacetValue> values;
+    };
+    struct UcsCsvImportResult {
+        bool success = false;
+        int written = 0;
+        int skipped = 0;
+        int conflicts = 0;
+        int inserted = 0; // Metadata import never creates audio_files rows.
+        std::string error;
+    };
     std::vector<std::string> getUniqueCategories(int limit = 2000);
+    std::vector<UcsSubcategoryFacet> getUcsSubcategoryFacets(int limit);
+    // Index-only rows for the picker (counts + sources); no audio_files join, safe to load
+    // from a worker with its own read-only connection.
+    static bool loadUcsSubcategoryFacetSummaryFromFile(const std::string& dbPath, int limit,
+                                                       std::vector<UcsSubcategoryFacet>* facets,
+                                                       std::string* error);
+    // Original spellings for one normalized value, fetched on demand by the picker tooltip.
+    std::vector<UcsSubcategoryFacetValue> getUcsSubcategoryFacetValues(const std::string& normalizedValue);
+    std::string exportUcsMetadataCsv() const;
+    UcsCsvImportResult importUcsMetadataCsv(const std::string& csvText);
 
 // Music Mode: Album Grid (F-033)
     struct AlbumEntry {
@@ -1311,6 +1377,7 @@ public:
     bool rebuildFolderIndex();
     /** 删除/移动文件后调用，使 facet 总数与文件夹树数量下次从数据库重算 */
     bool invalidateFacetQueryCache();
+    std::optional<std::string> externalAiMetadataRevision() const;
     void clearSearchCountMemoryCache() {
         std::lock_guard<std::mutex> lock(m_searchCountCacheMutex);
         m_countMemCache.clear();
@@ -1374,6 +1441,20 @@ public:
         std::atomic<bool>* cancelFlag = nullptr,
         std::atomic<uint64_t>* scannedEntries = nullptr,
         RelinkSearchProgress* progress = nullptr);
+    RelinkSearchResult inspectMissingRelinkSources(
+        std::atomic<bool>* cancelFlag = nullptr,
+        std::atomic<uint64_t>* scannedEntries = nullptr,
+        RelinkSearchProgress* progress = nullptr);
+    RelinkSearchResult findBatchRelinkCandidates(
+        const std::string& replacementRoot,
+        std::atomic<bool>* cancelFlag = nullptr,
+        std::atomic<uint64_t>* scannedEntries = nullptr,
+        RelinkSearchProgress* progress = nullptr);
+    RelinkBatchResult applyRelinkBatch(
+        const std::vector<RelinkPathUpdate>& changes,
+        bool undo,
+        std::atomic<bool>* cancelFlag = nullptr,
+        std::atomic<uint64_t>* handled = nullptr);
 
     void mergeLibraryRoots(const std::vector<std::string>& roots);
     std::vector<std::string> getLibraryRoots() const;
@@ -1535,7 +1616,8 @@ private:
 
     std::vector<std::string> getNetworkLibraryRoots() const;
     bool setFileTagsInTransaction(int64_t fileId, const std::vector<std::string>& tagNames);
-    bool createTables();
+    bool createTables(UcsIndexOpenPolicy ucsIndexPolicy);
+    bool rebuildUcsSubcategoryIndexIfDirty();
     bool executeSQL(const std::string& sql);
     int64_t getLastInsertId();
     bool requireFts5();
@@ -1662,6 +1744,24 @@ public:
         int limit, int64_t lastClaimedFileId, bool incrementalOnly);
     bool saveWaveformDetailBatch(const std::vector<WaveformDetailBatchEntry>& batch);
 private:
+    bool openReadOnlyConnection(const std::string& dbPath);
+    void closeConnection();
+    struct RelinkPathStatement;
+    bool updateFilePathImpl(
+        const std::string& oldPath,
+        const std::string& newPath,
+        const std::string& newFileName,
+        RelinkPathUpdateStatus* relinkResult,
+        int expectedId,
+        std::optional<int64_t> expectedSize,
+        RelinkPathStatement* batchStatement = nullptr);
+    RelinkSearchResult collectRelinkSources(
+        const std::vector<std::string>& searchRoots,
+        bool inspectionOnly,
+        std::atomic<bool>* cancelFlag,
+        std::atomic<uint64_t>* scannedEntries,
+        RelinkSearchProgress* progress,
+        std::vector<std::string>* sourceRoots = nullptr);
     FolderSubtreeRemovalResult removeFolderSubtreeFromDbImpl(const std::string& folderPath, bool deleteFilesFromDisk);
     void onOrphanCoverCachesPruned(int removed);
     // Caller holds m_writerSerializeMutex.
@@ -1778,13 +1878,19 @@ public:
     void clearQueryProgressHandler();
 
     sqlite3* m_db = nullptr;
+    std::mutex m_connectionLifecycleMutex;
+    uint64_t m_relinkDatabaseGeneration = 0;
     // T-295: tab-sync revision counter. Initialized to 1 so a fresh tab
     // with resultsBuiltAtRevision=0 always reads as stale on first activation.
     std::atomic<uint64_t> m_dataRevision{1};
     std::string m_lastError;
     std::string m_mainDbPath;  // 主数据库路径（meta.db）
     bool m_hasId3TextTags = false;
+    bool m_hasHarkenMeta = false;
     bool m_isPrimaryConnection = false;  // true only for the single app-owned DB connection
+    std::atomic<UcsIndexStartupState> m_ucsStartupState{UcsIndexStartupState::Ready};
+    std::atomic<bool> m_cancelUcsStartupRepair{false};
+    std::thread m_ucsStartupRepair;
     // True only for databases created fresh under the adaptive mini-waveform regime
     // (app_meta 'mini_waveform_density' == "adaptive"). Legacy DBs stay on the fixed
     // 128/160 peak budget so existing waveform caches are not invalidated. Set in createTables().

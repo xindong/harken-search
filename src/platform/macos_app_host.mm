@@ -5,7 +5,7 @@
 // and each frame it calls the product UI that the Windows build calls:
 // RenderUI(AppState&) from src/main.cpp.
 //
-// The startup screen is hosted here; the application UI stays in main.cpp.
+// Product UI belongs in main.cpp, which both platforms share.
 
 #ifdef __APPLE__
 
@@ -25,7 +25,9 @@
 #include "BackfillWorkerPool.h"
 #include "CoverCachedKeyItemBuilder.h"
 #include "CoverModule.h"
+#include "FileBrowser.h"
 #include "Localization.h"
+#include "PlaybackHistoryStateAdapter.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
 #include "UIRenderer.h"
@@ -41,6 +43,7 @@
 #include <cfloat>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -159,6 +162,70 @@ static void ProbeTheme(const AppState& state) {
 
 @end
 
+@interface HarkenAppWindow : NSWindow <NSDraggingDestination>
+@property (nonatomic, assign, readonly) BOOL finderDropHover;
+@end
+
+@interface HarkenAppWindow ()
+@property (nonatomic, assign, readwrite) BOOL finderDropHover;
+@end
+
+@implementation HarkenAppWindow
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return [self draggingUpdated:sender];
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = ([sender draggingSourceOperationMask] & NSDragOperationCopy) != 0 &&
+        [[sender draggingPasteboard] availableTypeFromArray:@[NSPasteboardTypeFileURL]] != nil;
+    return self.finderDropHover ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = NO;
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = NO;
+}
+
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    return [self draggingUpdated:sender] == NSDragOperationCopy;
+}
+
+- (void)showFinderDropNotice:(const char*)message {
+    if (self.attachedSheet) return;
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = [NSString stringWithUTF8String:message];
+    [alert addButtonWithTitle:[NSString stringWithUTF8String:L(Close)]];
+    [alert beginSheetModalForWindow:self completionHandler:nil];
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    self.finderDropHover = NO;
+    if (!g_appState || ([sender draggingSourceOperationMask] & NSDragOperationCopy) == 0) return NO;
+    NSArray<NSURL*>* urls = [[sender draggingPasteboard] readObjectsForClasses:@[[NSURL class]]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    if (urls.count == 0) return NO;
+    if (g_appState->isScanning.load()) {
+        [self showFinderDropNotice:L(ScanUi_FinderDropBusy)];
+        return NO;
+    }
+    for (NSURL* url in urls) {
+        NSNumber* isDirectory = nil;
+        if ([url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil] && isDirectory.boolValue) {
+            return NO;
+        }
+        const char* extension = url.pathExtension.UTF8String;
+        if (extension && *extension && FileBrowser::isAudioFile(std::string(".") + extension)) return NO;
+    }
+    [self showFinderDropNotice:L(ScanUi_FinderDropUnsupported)];
+    return NO;
+}
+
+@end
+
 using Platform::MacOS::StartupProgress;
 using StartupPhase = StartupProgress::Phase;
 
@@ -176,7 +243,8 @@ static LStr StartupPhaseText(StartupPhase phase, bool hasCovers) {
     }
 }
 
-static void RenderStartupProgress(const StartupProgress& progress, bool hasCovers) {
+static void RenderStartupProgress(const StartupProgress& progress, bool hasCovers,
+                                  StartupProgress::Clock::time_point now) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(viewport->Size.x - 32.0f, 420.0f);
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -188,11 +256,14 @@ static void RenderStartupProgress(const StartupProgress& progress, bool hasCover
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::TextUnformatted(GetLocalizedString(StartupPhaseText(progress.phase(), hasCovers)));
-    char label[32];
-    std::snprintf(label, sizeof(label), "%d/%d", progress.completed(), StartupProgress::total);
+    std::string label = std::to_string(progress.completed()) + "/" + std::to_string(StartupProgress::total);
+    if (progress.showSlowHint(now)) {
+        label += " · ";
+        label += GetLocalizedString(LStr::Splash_StageSlowHint);
+    }
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ThemeColors::current().toolbarAccent);
     ImGui::ProgressBar(static_cast<float>(progress.completed()) / StartupProgress::total,
-                       ImVec2(-FLT_MIN, 0.0f), label);
+                       ImVec2(-FLT_MIN, 0.0f), label.c_str());
     ImGui::PopStyleColor();
     ImGui::End();
 }
@@ -226,12 +297,14 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
 @interface HarkenAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate> {
     std::unique_ptr<AppState> _appState;
+    aura::playback::PlayStatsGate _playStatsGate;
+    std::uint64_t _playStatsLoadToken;
     StartupProgress _startup;
     StartupProgress::Clock::time_point _startupDeadline;
     std::vector<CoverModule::CoverItem> _startupCovers;
     int _reportedStartupPhase;
 }
-@property (nonatomic, strong) NSWindow* window;
+@property (nonatomic, strong) HarkenAppWindow* window;
 @property (nonatomic, strong) HarkenAppOpenGLView* glView;
 @property (nonatomic, strong) NSTimer* renderTimer;
 @property (nonatomic, assign) BOOL shouldClose;
@@ -243,7 +316,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     const NSRect frame = NSMakeRect(0, 0, 1180, 760);
     const NSUInteger styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                  NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-    self.window = [[NSWindow alloc] initWithContentRect:frame
+    self.window = [[HarkenAppWindow alloc] initWithContentRect:frame
                                               styleMask:styleMask
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
@@ -260,6 +333,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     [self.window center];
     [self.window setDelegate:self];
     [self.window setReleasedWhenClosed:NO];
+    [self.window registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
     // The ImGui macOS backend updates the pointer position only from
     // mouse-moved events, and AppKit delivers those only when the window asks
     // for them. Without this the UI renders but every click lands nowhere
@@ -346,6 +420,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
                                                      selector:@selector(renderFrame)
                                                      userInfo:nil
                                                       repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.renderTimer forMode:NSEventTrackingRunLoopMode];
 }
 
 - (void)advanceStartupAfterPresent {
@@ -431,7 +506,8 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
 - (void)renderFrame {
     if (self.shouldClose) return;
-    if (!_startup.canRender(StartupProgress::Clock::now())) return;
+    const auto now = StartupProgress::Clock::now();
+    if (!_startup.canRender(now)) return;
     [[self.glView openGLContext] makeCurrentContext];
 
     if (g_appState) UpdateThemeForFrame(*g_appState);
@@ -444,7 +520,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     if (std::getenv("HARKEN_UI_INPUT_PROBE")) ProbeInput(ImGui::GetIO());
 
     if (_startup.active()) {
-        RenderStartupProgress(_startup, !_startupCovers.empty());
+        RenderStartupProgress(_startup, !_startupCovers.empty(), now);
     } else if (_appState) {
         AppState& state = *_appState;
         if (state.dbSwitchNeedsRefresh) {
@@ -454,6 +530,14 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         PumpDatabaseSwitchIfPending(state);
         if (state.dbSwitchSettleFramesRemaining > 0) {
             --state.dbSwitchSettleFramesRemaining;
+        }
+
+        if (state.needsDatabaseRefresh.load() && !state.dbSwitchInProgress &&
+            !state.isScanning.load() && !ImGui::IsPopupOpen(L(Dlg_ScanFolder)) &&
+            state.needsDatabaseRefresh.exchange(false)) {
+            state.invalidateCoverWallAfterDatabaseContentChange();
+            state.viewMode = ViewMode::Database;
+            RefreshSearchResults(state, true);
         }
 
         const double watcherNow = ImGui::GetTime();
@@ -469,6 +553,23 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             state.loadErrorToastUntil = 0.0;
             OnAudioLoadPumped(state);
             state.audioEngine.playIfLoadReady();
+            const auto playedFileId = state.currentFileId;
+            if (aura::playback::RecordSuccessfulPlayStats(
+                    state.database, _playStatsGate,
+                    {true, state.audioEngine.isPlaying(), playedFileId, ++_playStatsLoadToken})) {
+                const auto updateCachedCount = [playedFileId](std::vector<AudioRecord>& rows) {
+                    for (auto& record : rows) {
+                        if (record.id == playedFileId && record.playCount < (std::numeric_limits<int>::max)()) {
+                            ++record.playCount;
+                        }
+                    }
+                };
+                updateCachedCount(state.searchResults);
+                updateCachedCount(state.albumGrid.expandedTracks);
+                for (auto& tab : state.listTabs) {
+                    if (tab.searchResultsSnapshotValid) updateCachedCount(tab.searchResults);
+                }
+            }
         }
 
         if (state.dbSwitchSettleFramesRemaining > 0) {
@@ -476,6 +577,16 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         }
         RenderUI(state);
         FlushSettingsDirty(state);
+    }
+
+    if (self.window.finderDropHover) {
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const float inset = 3.0f;
+        ImGui::GetForegroundDrawList()->AddRect(
+            ImVec2(viewport->Pos.x + inset, viewport->Pos.y + inset),
+            ImVec2(viewport->Pos.x + viewport->Size.x - inset,
+                   viewport->Pos.y + viewport->Size.y - inset),
+            ImGui::GetColorU32(ImGuiCol_DragDropTarget), 0.0f, 0, 3.0f);
     }
 
     ImGui::Render();
@@ -523,10 +634,16 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     if (_appState && _appState->settingsDirty) {
         SaveAppSettings(*_appState);
     }
-    WaitForDatabaseSwitchThread();
+    [[self.glView openGLContext] makeCurrentContext];
     if (_appState) {
+        WaitForDatabaseSwitchThread();
         _appState->waveformWorker.stop();
         _appState->searchWorker.stop();
+        _appState->requestCancelScanTask();
+        if (_appState->scanThread.joinable()) {
+            _appState->scanThread.join();
+        }
+        _appState->joinRetiredScanThreads();
         aura::GlobalBackfillWorkerPool().stop();
         _appState->database.stopFileSystemWatcher();
     }

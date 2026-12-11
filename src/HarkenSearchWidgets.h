@@ -5,6 +5,7 @@
 #pragma once
 
 #include "imgui.h"
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <functional>
@@ -49,7 +50,12 @@ struct ButtonOptions {
     bool          loading  = false;
     bool          disabled = false;
     const char*   tooltip  = nullptr;
+    bool          centerInk = false;
+    bool          centerIconPixels = false;
 };
+
+float CenteredInkY(ImFont* font, float size, const char* begin, const char* end, float center);
+ImVec2 CenteredInkPosition(ImFont* font, float size, const char* begin, const char* end, ImVec2 center);
 
 // Returns true on click. Renders focus ring automatically.
 bool Button(const char* label, const ButtonOptions& opts = {});
@@ -59,6 +65,12 @@ bool Button(const char* label, const ButtonOptions& opts = {});
 // as Button without imposing ButtonSize padding. Not for tabs or graphic tools.
 bool ActionButton(const char* label, const ImVec2& size = ImVec2(0, 0),
                   ButtonVariant variant = ButtonVariant::Secondary);
+inline ImVec2 FittedActionButtonSize(const char* label, const ImVec2& minimum = ImVec2(0, 0)) {
+    const ImVec2 text = ImGui::CalcTextSize(label, nullptr, true);
+    const ImVec2 padding = ImGui::GetStyle().FramePadding;
+    return ImVec2((std::max)(minimum.x, text.x + padding.x * 2.0f),
+                  (std::max)(minimum.y, text.y + padding.y * 2.0f));
+}
 // Inline text action: retains SmallButton's compact baseline and dimensions.
 bool SmallActionButton(const char* label, ButtonVariant variant = ButtonVariant::Secondary);
 
@@ -207,6 +219,11 @@ void CloseStandaloneWindow(StandaloneWindowState* state);
 bool BeginStandaloneWindow(const char* title, const char* stableId,
                            StandaloneWindowState* state,
                            const StandaloneWindowOptions& options = {});
+float StandaloneCaptionHeight();
+// Title, drag strip, and the minimize / maximize / close buttons shared by
+// standalone windows. The caller applies the returned action.
+StandaloneWindowAction DrawStandaloneCaptionStrip(const char* title, bool maximized,
+                                                   bool* titleDragging);
 void EndStandaloneWindow();
 
 // Bottom action bar of a standalone window.

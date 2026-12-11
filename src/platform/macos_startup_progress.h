@@ -25,19 +25,28 @@ public:
     int completed() const { return static_cast<int>(phase_); }
     bool active() const { return phase_ != Phase::Inactive; }
 
-    void start() {
+    bool showSlowHint(Clock::time_point now) const {
+        return active() && phase_ != Phase::Ready &&
+               now - phaseSince_ >= std::chrono::seconds(5);
+    }
+
+    void start(Clock::time_point now = Clock::now()) {
         cancel();
         phase_ = Phase::OpenDatabase;
+        phaseSince_ = now;
     }
 
-    void advance() {
-        if (active() && completed() < static_cast<int>(Phase::WarmCovers))
+    void advance(Clock::time_point now = Clock::now()) {
+        if (active() && completed() < static_cast<int>(Phase::WarmCovers)) {
             phase_ = static_cast<Phase>(completed() + 1);
+            phaseSince_ = now;
+        }
     }
 
-    bool finishWarmup(bool settled, bool timedOut) {
+    bool finishWarmup(bool settled, bool timedOut, Clock::time_point now = Clock::now()) {
         if (phase_ != Phase::WarmCovers || (!settled && !timedOut)) return false;
         phase_ = Phase::Ready;
+        phaseSince_ = now;
         return true;
     }
 
@@ -65,6 +74,7 @@ public:
 
 private:
     Phase phase_ = Phase::Inactive;
+    Clock::time_point phaseSince_{};
     std::optional<Clock::time_point> openingFrame_;
     std::optional<Clock::time_point> finalFrame_;
 };

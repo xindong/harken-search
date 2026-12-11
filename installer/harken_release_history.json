@@ -2,9 +2,709 @@
   "schema_version": 2,
   "releases": [
     {
+      "version": "1.0.48",
+      "release_date": "2026-12-12",
+      "headline": "分轨包、重新关联、元数据与扫描失败说明",
+      "headline_en": "Clip packages, relink, metadata and clearer scan failures",
+      "source": "Harken Search",
+      "contributors": [
+        "Cindy",
+        "HarkenDeveloper-zhongziyu",
+        "AesoVita",
+        "zqm-web"
+      ],
+      "sections": [
+        {
+          "title": "分轨包",
+          "title_en": "Clip packages",
+          "items": [
+            {
+              "name": "zqm-web",
+              "list": [
+                {
+                  "title": "剪辑包可以入库、试听、分轨，并拖出 WAV",
+                  "description": "入口：音效列表的文件类型里打开剪辑包。工作台显示各分轨，可以听整条、单独听一条、把一条拖成 WAV，也可以把选中的声音重新打包。导出采样率只有一项，几条分轨共用。",
+                  "title_en": "A clip package can be imported, auditioned, split and dragged out as WAV",
+                  "description_en": "The file-type filter opens a clip package. Its bench plays the mix or one track, drags a track out as WAV, and packs the selected sounds back into a clip package. Export sample rate is one shared setting.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "搜索与素材库",
+          "title_en": "Search and library",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "点击文件夹可以自动播放该目录第一个音频",
+                  "description": "入口：设置里的「点击文件夹自动播放」，默认关闭。打开后，在数据库、播放列表、文件浏览器里点一个文件夹，播放该目录第一个音频。相关路径行和库型快捷方式也一样。",
+                  "title_en": "Clicking a folder can play its first audio file",
+                  "description_en": "The folder click-to-play switch is off by default. When it is on, clicking a folder in the database, a playlist or the file browser plays that folder’s first audio file. Related-path rows and library shortcuts do the same.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "选中文件夹后再搜，只在这个文件夹里找",
+                  "description": "入口：先点选一个文件夹，再在搜索框输入关键词。结果限在这个文件夹里。带排除符的搜索和结果总数不再算错。",
+                  "title_en": "Searching after selecting a folder stays inside that folder",
+                  "description_en": "A keyword typed after selecting a folder searches only that folder. Exclusion syntax and the result total stay correct.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "使用次数列",
+                  "description": "入口：音效列表的列。拖进已配置且对方接收了的 DAW，计一次；一次 Wwise 传输完成，计一次。可以按这一列排序。拖到没有接收的地方不计。",
+                  "title_en": "Use count column",
+                  "description_en": "The results list can show use count. A drop into a configured DAW that accepts it counts once, and a finished Wwise transfer counts once. The column sorts. A drop nothing accepts does not count.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "UCS 子类列、筛选和 CSV",
+                  "description": "入口：结果列表的 UCS 子类列。可以按子类筛选，未归类单独一项。这些值可以导出 CSV，再导入回来。",
+                  "title_en": "UCS subcategory column, filter and CSV",
+                  "description_en": "A UCS subcategory column filters, including an unassigned choice, and those values import and export through CSV.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "MP3、FLAC、OGG 的描述进主搜索",
+                  "description": "入口：主搜索框。MP3 的 ID3、FLAC 和 OGG 的注释里写的描述能被搜到，结果里也能看到。旧库打开或重新扫描时补上，不用先做库升级。",
+                  "title_en": "MP3, FLAC and OGG descriptions join main search",
+                  "description_en": "Main search matches descriptions in MP3 ID3 tags and in FLAC and OGG comments, and the results show them. Older libraries fill these in on open or rescan, without a library upgrade.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "Harken 元数据列，和文件里原有的描述分开",
+                  "description": "入口：结果列表的 Harken 列，以及单条信息。AI 整理写的标签进这一列，能搜索；导出写成 HARKEN。文件里原来的描述留在原来的列。",
+                  "title_en": "A Harken metadata column, separate from the file description",
+                  "description_en": "A Harken column, also in the info panel, keeps AI organisation labels separate from the file’s description. They are searchable and export as HARKEN.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "相关路径只显示文件夹名",
+                  "description": "入口：结果里的相关路径。以前带父目录，现在只显示文件夹自己的名字。",
+                  "title_en": "A related path shows only the folder name",
+                  "description_en": "A related path shows the folder name only, without its parent.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "只有列头能调列宽",
+                  "description": "入口：音效列表。拖列头之间的边界能改列宽。在列表正文的列缝上拖，列宽不动。",
+                  "title_en": "Only a column header resizes a column",
+                  "description_en": "Only a header edge resizes a column. Dragging a gap inside the rows does nothing.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "滚动、搜索时整行不再上下跳",
+                  "description": "入口：音效列表。滚动、改搜索词、结果刷新时，行距不变，视线里的行不突然跳一下。",
+                  "title_en": "Rows no longer jump while scrolling or searching",
+                  "description_en": "Scrolling, editing the search or refreshing results no longer makes whole rows jump.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "试听热度是普通列",
+                  "description": "入口：音效列表的列。试听热度可以拖到别的位置，点上能看到播放了几次。",
+                  "title_en": "Audition heat is an ordinary column",
+                  "description_en": "Audition heat is an ordinary column. Its dot shows how many times the file played.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "没有结果、还在搜索，都只在列表里说一句",
+                  "description": "入口：主搜索。没有命中时列表里有一行说明。还在搜索时，同一位置说明正在搜索，不再另占一块。",
+                  "title_en": "No matches, and a search still running, each leave one line in the list",
+                  "description_en": "No matches, and a search still running, each leave one line inside the results list.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "搜索建议更干净，只读库里也还在",
+                  "description": "入口：主搜索框。输入时给的建议去掉了杂项。库是只读的，建议仍然出现。",
+                  "title_en": "Cleaner search suggestions, including for a read-only library",
+                  "description_en": "Suggestions drop noisy entries and still appear when the library is read-only.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "数据库路径条保持一行，靠边可以滚",
+                  "description": "入口：数据库顶部的路径。路径再长也是一行。鼠标停在右端，路径往右滚。",
+                  "title_en": "The database path stays on one row and scrolls at the edge",
+                  "description_en": "The database path stays on one row and scrolls while the pointer rests at an edge.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "从库里移除目录，不再做整库压缩",
+                  "description": "入口：从库中移除一个目录。库里的记录和缓存清掉，磁盘上的文件还在。要回收空间，仍走原来的数据库维护。",
+                  "title_en": "Removing a folder from the library no longer compacts the whole library",
+                  "description_en": "Removing a folder from the library clears its records and cache. The files stay on disk. Reclaiming space stays in database maintenance.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "清理失效索引只动这次扫描的目录",
+                  "description": "入口：一次扫描结束后的清理。只清理刚扫描的那个目录，其他目录不动。",
+                  "title_en": "Clearing a stale index stays inside the directory just scanned",
+                  "description_en": "Cleanup after a scan stays inside the directory just scanned.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "重新关联",
+          "title_en": "Relink",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "缺失文件可以成批重新关联",
+                  "description": "入口：数据库维护里的批量重新关联，窗口可以停靠。能看到匹配到哪一步、当前目录和实时数量，可以预览、试听，关联错了可以撤销。点缺失文件的提示，直接打开这个窗口。",
+                  "title_en": "Missing files can be relinked in a batch",
+                  "description_en": "Database maintenance opens a dockable batch relink window with the match stage, current folder and a live count, plus preview, audition and undo. The missing-file notice opens it.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "文件夹改名后，唯一的同名文件自动接上",
+                  "description": "入口：在磁盘上把文件夹改名，回到库里。这个文件名在库里只有一个时，路径自动改到新位置。",
+                  "title_en": "After a folder is renamed, a uniquely named file links itself",
+                  "description_en": "After a folder is renamed on disk, a file that is unique in the library links to the new path on its own.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "封面",
+          "title_en": "Covers",
+          "items": [
+            {
+              "name": "AesoVita",
+              "list": [
+                {
+                  "title": "快速切换文件夹时，封面识别不再卡住界面",
+                  "description": "入口：数据库里连续点不同的文件夹。封面改在后台写，界面还能滚动、点选。封面缓存的写入如果启动失败，程序继续跑，不再退出。",
+                  "title_en": "Cover matching no longer stalls the interface while switching folders",
+                  "description_en": "Cover matching is written in the background, so clicking quickly between folders no longer stalls the interface. If the cover-cache writer cannot start, the app keeps running.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "扫描与入库",
+          "title_en": "Scanning and import",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "扫描失败写明原因，空文件不进库",
+                  "description": "入口：扫描旁边的失败明细。没有音频、文件太小、解码失败、格式不支持，分开写，并写出大小和建议。没有音频的文件不会进库。失败记录在这台电脑留 30 天，可以导出 CSV。",
+                  "title_en": "Scan failures state the reason, and empty files stay out of the library",
+                  "description_en": "Failures separately explain no audio, a file that is too small, a decode failure and an unsupported format, with the size and what to do. A file with no audio is not added. Reports stay on this computer for 30 days and export to CSV.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "中文和其他非英文文件名不再被跳过",
+                  "description": "入口：扫描一个含中文或日文文件名的目录。文件进库，名字和磁盘上一样。",
+                  "title_en": "Chinese and other non-English file names are no longer skipped",
+                  "description_en": "Files with Chinese, Japanese or other non-English names are imported with those names.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "目录里的文件有变动，库里的数量跟着变",
+                  "description": "入口：库开着的时候，往已监听的目录里加一个音频。数量随后增加，新文件能搜到。WavPack 的修正文件变了，也会重新识别。",
+                  "title_en": "Library counts follow file changes in a watched folder",
+                  "description_en": "Adding or removing audio in a watched folder updates the count. A changed WavPack correction file is picked up too.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "只读库也能清理这台电脑上的失效索引",
+                  "description": "入口：数据库维护。库是只读的，仍然可以清掉本机已经失效的索引。够不着的磁盘会跳过，库本身不被改写。",
+                  "title_en": "A read-only library can still clear stale indexes on this computer",
+                  "description_en": "Database maintenance can clear stale local index entries for a read-only library, skips disks it cannot reach, and does not write the library.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "文件类型里可以开关 WV",
+                  "description": "入口：结果列表的文件类型。WV 可以单独隐藏或显示。",
+                  "title_en": "WV can be shown or hidden in the file-type filter",
+                  "description_en": "The file-type filter shows or hides WV on its own.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "再次扫描会说明要跳过已入库的文件",
+                  "description": "入口：对一个扫过的目录再开一次扫描。按钮旁边写着这次会跳过已经入库的文件。",
+                  "title_en": "Scanning again says that imported files will be skipped",
+                  "description_en": "Running a scan again says that files already in the library will be skipped.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "补全浮层只报还没做完的数量",
+                  "description": "入口：扫描暂停或结束后的补全浮层。波形和封面各自只报还没做完的数量。停止扫描后，半路上的数量退回，不再一直停在「正在处理」。",
+                  "title_en": "The backfill card reports only work still left",
+                  "description_en": "The backfill card counts only the waveform and cover work still left. Stopping a scan returns the in-flight count.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "打开大库时先补索引，再扫描",
+                  "description": "入口：冷启动打开一个要整理索引的大库。启动进度一直往前走，待整理的索引补完才开始扫描，进主界面后不会立刻被一次全库扫描堵住。",
+                  "title_en": "Opening a large library repairs the index before scanning",
+                  "description_en": "Opening a library that needs index repair shows one forward-moving startup sequence and finishes that repair before scanning.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "播放与波形",
+          "title_en": "Playback and waveform",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "停止之后从头播放，暂停仍停在原地",
+                  "description": "入口：播放控制。播放中按停止，淡出结束，游标回到开头，再播放从头开始。暂停后再播放，从停下的位置继续。",
+                  "title_en": "After stop, playback starts from the beginning; pause stays put",
+                  "description_en": "Stop returns to the start after its fade, and the next play starts there. Pause still continues from where it stopped.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "主波形按频谱上色，能看到重音",
+                  "description": "入口：主波形底栏的上色开关，色带可以调。OGG 也会上色。嘈杂的地方能看出重音和瞬态。换一条素材，第一帧就是彩色。",
+                  "title_en": "The main waveform colours by spectrum and shows accents",
+                  "description_en": "The main waveform can be coloured by spectrum, including OGG, with an adjustable band. Noisy parts show accents and transients. The first frame of a new file is already coloured.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "拖动选区时，跟手卡片显示的是这一段",
+                  "description": "入口：在主波形上圈出一段再拖走。卡片上画的是这一段，很短的一段也不会被切掉。",
+                  "title_en": "While dragging a selection, the card shows that selection",
+                  "description_en": "Dragging a selection shows that selection on the card, including a very short one.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "波形提示写明鼠标怎么操作",
+                  "description": "入口：鼠标停在主波形上。提示里写着点、拖、滚轮各自做什么。",
+                  "title_en": "The waveform tooltip names the mouse actions",
+                  "description_en": "The waveform tooltip says what click, drag and the wheel do.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "相似音效",
+          "title_en": "Similar sounds",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "查找相似音效留在搜索参数旁边",
+                  "description": "入口：搜索参数区。按钮在参数旁边。窗口拉窄后，换到参数下面，不跑到底栏。",
+                  "title_en": "Find similar sounds stays beside the search parameters",
+                  "description_en": "Find similar sounds stays beside the search parameters and moves under them when the window is narrow.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "重新核对相似音效能看到进度",
+                  "description": "入口：对已经分析过的素材再核对一次。核对期间有一条进度，结束就消失，不再看起来像停住。",
+                  "title_en": "Rechecking similar sounds shows progress",
+                  "description_en": "Rechecking similar sounds shows one live progress line until it finishes.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "分析报告窗口记住大小",
+                  "description": "入口：相似音效的分析报告。拉大后关掉，再打开还是这个尺寸。",
+                  "title_en": "The analysis report window remembers its size",
+                  "description_en": "The analysis report window opens again at the size it was given.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "批量编辑",
+          "title_en": "Batch edit",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "文件名和元数据在一处改，可以撤销",
+                  "description": "入口：批量编辑。文件名和元数据在同一个窗口里改。元数据在后台写，进度在右下角。这次保存只关掉这次打开的窗口。撤销回到改之前。",
+                  "title_en": "File names and metadata are edited in one place and can be undone",
+                  "description_en": "Batch edit changes file names and metadata in one window, writes metadata in the background with progress in the bottom-right card, closes only that window, and can undo.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "规则按钮跟着界面缩放，键盘也能到",
+                  "description": "入口：批量编辑的规则队列。按钮是图标，界面放到 150% 时跟着变大，Tab 能移到这些按钮上。",
+                  "title_en": "Rule buttons follow the interface scale and can be reached by keyboard",
+                  "description_en": "Rule-queue buttons grow with the interface scale and can be reached with Tab.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "外观、窗口与字体",
+          "title_en": "Appearance, windows and fonts",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "日夜主题可以选择已导入的主题",
+                  "description": "入口：设置 → 外观 → 日夜主题。白天和黑夜的下拉里都有已导入的主题。导入后马上换上；到了下一个时段，仍按原来的安排切换。",
+                  "title_en": "Day and night themes can use an imported theme",
+                  "description_en": "Day and night menus include imported themes. An import applies at once; the next period still switches as scheduled.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "中文、英文、数字可以分开选字体",
+                  "description": "入口：设置 → 外观 → 字体。三项分开选。列表用列表字号，别的窗口用系统字号。",
+                  "title_en": "Chinese, English and numerals can use separate fonts",
+                  "description_en": "Chinese, English and numeral fonts are separate. Lists use the list size; other windows use the system size.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "表情符号和冷僻字不再是方框",
+                  "description": "入口：文件名里带表情符号，或带特别冷僻的字。结果列表里显示成字形，不是空心方框。",
+                  "title_en": "Emoji and rare characters are no longer boxes",
+                  "description_en": "Emoji and rare characters show as glyphs, not boxes.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "放到 200% 时，文字不被切掉",
+                  "description": "入口：界面缩放调到 200%，打开关于页和更新说明。标题、正文和固定高度按钮上的字都完整。",
+                  "title_en": "Text is not cut off at 200% scale",
+                  "description_en": "At 200% scale, text in About, the release notes and fixed-height buttons stays fully visible.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "工业灰里，播放过的文件名能看出来",
+                  "description": "入口：换成工业灰，播放一条再停止。这一行的文件名颜色和没播放过的不同。",
+                  "title_en": "In industrial gray, a played file name stays distinct",
+                  "description_en": "In industrial gray, a file that has played keeps a different name colour once it is idle.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "独立工具窗记住大小",
+                  "description": "入口：文件夹重命名这类独立窗口。拉大，关掉，再打开还是这个尺寸。标题栏按钮和其他独立窗一样。",
+                  "title_en": "Standalone tool windows remember their size",
+                  "description_en": "A standalone tool window opens again at the size it was given, and its caption buttons match the others.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "文件浏览器的文件夹树和数据库一样",
+                  "description": "入口：文件浏览器侧栏。行的样子与数据库侧栏一致。从停靠拖成浮动，展开的层级还在。",
+                  "title_en": "The file browser folder tree matches the database",
+                  "description_en": "The file browser tree matches the database tree and keeps its expanded folders when it is floated.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "文字提示停大约一秒才出现",
+                  "description": "入口：任意带文字提示的按钮。刚移上去不出现，停住大约一秒才出现，移开就消失。",
+                  "title_en": "A text tooltip appears after about one second",
+                  "description_en": "A plain-text tooltip appears after about one second and disappears when the pointer leaves.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "任务进度",
+          "title_en": "Task progress",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "长时间任务的进度在右下角",
+                  "description": "入口：主窗口右下角。扫描、手动相似分析、移除路径、重建波形或封面、单通道导出、Wwise 导入、下载更新，进度都在这里。原来的窗口自己已经显示进度时，这里不重复。做完一会儿淡出，失败留着，可以关掉。",
+                  "title_en": "Long-running tasks show progress at the bottom right",
+                  "description_en": "Long tasks report in the bottom-right card: scan, manual similar-sound analysis, removing a path, rebuilding waveforms or covers, single-channel export, Wwise import and update downloads. The card stays quiet when that window already shows the progress. Success fades; a failure stays until it is closed.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "外部 AI",
+          "title_en": "External AI",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "外部 AI 先授权，再按项连接",
+                  "description": "入口：设置里的外部 AI。连接前有授权页。搜索、找相似、读文件名、读写元数据、读写播放列表，分开授权。旧的授权可以撤销，撤销后下次要重新同意。",
+                  "title_en": "External AI asks for access, then connects one action at a time",
+                  "description_en": "External AI asks for access first. Search, similar sounds, file names, metadata and playlists are granted separately. An old grant can be revoked, and the next connection asks again.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "更新与安装",
+          "title_en": "Updates and installation",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "检查更新失败时，不再说正在下载",
+                  "description": "入口：设置里的检查更新。断网或清单读不到时，提示的是检查失败，不是下载失败。新的清单没有时，会再试旧的清单。",
+                  "title_en": "A failed update check no longer says a download is in progress",
+                  "description_en": "A failed update check says the check failed, not that a download failed. If the new manifest is missing, the previous one is tried.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "可以导出这次检查更新的诊断",
+                  "description": "入口：设置 → 更新 → 导出诊断。文件里写着这次检查的结果。",
+                  "title_en": "This update check can be exported as a diagnostic",
+                  "description_en": "Settings → Updates exports a file describing the latest update check.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "安装按同意页和最后一页的勾选走",
+                  "description": "入口：安装程序。不同意不能继续。装完是否打开软件，看最后一页有没有勾选。",
+                  "title_en": "Installation follows the consent page and the checkbox on the last page",
+                  "description_en": "The installer does not continue without consent, and it opens the app afterward only when that box is checked.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "覆盖安装后，任务栏固定的图标换成新的",
+                  "description": "入口：把 Harken 固定到任务栏，再覆盖安装。固定项换成新图标，不用取消再固定。自己另外选过的图标不动。",
+                  "title_en": "After an upgrade, a pinned taskbar icon changes to the new one",
+                  "description_en": "After an upgrade, a pinned taskbar icon refreshes to the new one. An icon chosen by hand stays as it is.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "这一版的更新说明有中文和英文",
+                  "description": "入口：更新窗口和版本历史。中文、英文都能读到这一版。英文没有译文时，不当成已经翻译。历史里能看到 1.0.48。",
+                  "title_en": "This version's release notes are available in Chinese and English",
+                  "description_en": "The update window and version history show this version in Chinese and English. A blank English field is treated as missing. History includes 1.0.48.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.0.47",
       "release_date": "2026-11-25",
       "headline": "工作区与停靠、相似音效与主题改进",
+      "headline_en": "Workspace and docking, Similar sounds and theme improvements",
       "source": "Harken Search",
       "contributors": [
         "HarkenDeveloper-zhongziyu",
@@ -148,211 +848,501 @@
       "version": "1.0.46",
       "release_date": "2026-11-23",
       "headline": "任务进度看得见，界面缩放与后台执行",
+      "headline_en": "Visible task progress, UI scaling and background execution",
       "source": "Harken Search",
       "sections": [
         {
-          "title": "新增内容",
-          "title_en": "Added",
+          "title": "界面 / 字体 / 主题",
+          "title_en": "Interface, fonts and themes",
           "items": [
             {
               "name": "Cindy",
               "list": [
                 {
-                  "title": "DAW 设置与发送",
-                  "description": "设置中新增 DAW 模块，四款 DAW 同一张卡片；REAPER 可一键安装 Harken 组件并把音效发送到工程。",
-                  "title_en": "DAW settings and sending",
-                  "description_en": "Settings gain a DAW section with all four DAWs on one card; REAPER can install the Harken components in one click and receive sounds into the project.",
-                  "source": "Harken Search"
+                  "title": "应用内界面缩放 80%–200%",
+                  "description": "入口：设置 → 外观与显示 → 界面缩放（80 / 90 / 100 / 125 / 150 / 175 / 200）。这个比例乘在显示器 DPI 上，界面布局与文字始终同一系数；上限从 4x 提到 8x，300% 屏再叠 200% 不会被静默截断。以前只能改 Windows 系统缩放。",
+                  "title_en": "Interface scaling from 80% to 200%",
+                  "description_en": "Settings → Appearance → Interface scale (80 / 90 / 100 / 125 / 150 / 175 / 200). The ratio multiplies the monitor DPI, so layout and text always use the same factor; the cap went from 4x to 8x, and a 300% display with 200% on top is no longer silently clipped. Before this, only the Windows system scale could change the interface size."
                 },
                 {
-                  "title": "本机 AI 查找",
-                  "description": "外部 AI 通过本机连接器查找音效、目录和同类替代，只读取已授权的库与路径。",
-                  "title_en": "Local AI search",
-                  "description_en": "External AI tools can find sounds, folders and similar alternatives through the local connector, reading only authorised libraries and paths.",
-                  "source": "Harken Search"
+                  "title": "缩放到 200% 时设置页底栏按钮不再裁字",
+                  "description": "触发：界面缩放调到 200%，看设置页底栏「恢复 / 应用 / 完成」。以前按钮固定 38px 高、上下 8px 内边距，36px 文字底部被裁；现在按钮高度取 max(38 × 缩放, 当前行高)，宽度、边距与底栏高度一起跟随。",
+                  "title_en": "Settings footer buttons no longer clip their text at 200%",
+                  "description_en": "Set the interface scale to 200% and look at the Reset / Apply / Done footer in Settings. The buttons were fixed at 38px tall with 8px padding, clipping the bottom of 36px text; the height now takes max(38 × scale, current line height), and width, padding and footer height follow together."
                 },
                 {
-                  "title": "性能监视器",
-                  "description": "原 F10 诊断浮窗改为性能与日志两个页签，可缩放查看帧率、单帧时间和进程占用，并一键导出日志。",
-                  "title_en": "Performance monitor",
-                  "description_en": "The former F10 diagnostics window now has Performance and Log tabs, with zoomable views of frame rate, frame time and process usage, plus one-click log export.",
-                  "source": "Harken Search"
+                  "title": "系统字体与列表字体上限提高到 36 px",
+                  "description": "入口：设置 → 外观与显示 → 字体。两条字体上限都从旧上限提到 36 px，设置项与列表分别生效。",
+                  "title_en": "System and list font sizes go up to 36 px",
+                  "description_en": "Settings → Appearance → Fonts. Both font size caps rise to 36 px, and the setting and the list apply them separately."
                 },
                 {
-                  "title": "WavPack 格式",
-                  "description": "支持 WavPack 无损音效的扫描与播放。",
-                  "title_en": "WavPack format",
-                  "description_en": "Lossless WavPack sounds can be scanned and played.",
-                  "source": "Harken Search"
+                  "title": "列表数字列与列头跟随「列表字体大小」",
+                  "description": "触发：把列表字体调大后看时长、采样率、BPM 这些数字列。改前数字列仍按固定字号绘制、列头不跟；现在列头与单元格都用当前列表字号测量，默认列宽也按同一个字号算，放大后不再挤在一起。",
+                  "title_en": "Numeric list columns and headers follow the list font size",
+                  "description_en": "Raise the list font size, then look at the duration, sample rate and BPM columns. The numeric columns used to be drawn at a fixed size with headers that did not follow; headers and cells are now both measured with the current list font, and default column widths use the same size, so nothing is squeezed after enlarging."
                 },
                 {
-                  "title": "任务进度浮层",
-                  "description": "扫描、相似分析、移除路径、波形与封面重建、导出、Wwise 导入和更新下载的进度统一到主窗口右下角小浮层：最多 3 条，运行中带进度条与百分比，完成后自动收起；失败的会给出原因。原窗口进度可见时不重复显示。",
-                  "title_en": "Task progress overlay",
-                  "description_en": "Progress for scans, similarity analysis, path removal, waveform and cover rebuilds, exports, Wwise imports and update downloads is gathered in a small overlay at the bottom right of the main window: up to 3 tasks, running tasks show a bar and percentage, finished ones close on their own, and failures show the reason. Progress already visible in its own window is not repeated.",
-                  "source": "Harken Search"
+                  "title": "结果行高容纳三整行文件名，第三行不再被裁",
+                  "description": "触发：长文件名换行到第三行。改前第三行只露出半行、被行高裁掉；现在行高按三整行给足，折行只落在整行边界。",
+                  "title_en": "Result rows fit three full lines of a file name",
+                  "description_en": "Let a long file name wrap onto a third line. The third line used to show only half a line before the row height clipped it; the row now measures three full lines and wraps only on whole-line boundaries."
                 },
                 {
-                  "title": "应用内界面缩放",
-                  "description": "设置里可把应用界面缩放到 80%–200%，独立于 Windows 系统缩放，窄屏与高分屏不必再改系统设置。",
-                  "title_en": "In-app interface zoom",
-                  "description_en": "Settings can scale the interface from 80% to 200%, independent of Windows display scaling, so narrow and high-DPI screens no longer need system changes.",
-                  "source": "Harken Search"
+                  "title": "窄窗口与高 DPI 下的停靠和控件几何",
+                  "description": "触发：高 DPI 缩放下收窄窗口、拖动停靠面板。统一 DPI 缩放后，停靠面板不再被压扁，结果中栏不再错位，缩放后布局与列宽保持。",
+                  "title_en": "Docking and control geometry in narrow windows at high DPI",
+                  "description_en": "Narrow the window and drag docked panels under a high DPI scale. With the shared DPI scaling the docked panels are no longer flattened, the results column is no longer misaligned, and layout and column widths survive scaling."
+                },
+                {
+                  "title": "音量条按整条宽度分配",
+                  "description": "触发：调整界面缩放后看播放控制条的音量条。改前音量条跟着缩放独大、挤掉相邻控件；现在按整条宽度分配。",
+                  "title_en": "The volume slider shares the full bar width",
+                  "description_en": "Change the interface scale, then look at the volume slider on the playback bar. It used to grow with the scale and push the neighbouring controls aside; it now takes its share of the whole bar."
+                },
+                {
+                  "title": "主搜索框与前进后退胶囊等厚",
+                  "description": "触发：看顶部搜索框与它两侧的前进/后退胶囊。三者高度改为一致。",
+                  "title_en": "The main search box matches the navigation capsules",
+                  "description_en": "Look at the search box and the back and forward capsules beside it. All three now share the same height."
+                },
+                {
+                  "title": "顶栏紧凑布局与菜单字标",
+                  "description": "触发：看顶部菜单栏。菜单改为紧凑布局，字号跟随系统字体，字标固定橙色，系统字号只影响字标大小；页面菜单与结果右键菜单外观统一；紧凑顶栏恢复搜索提示。",
+                  "title_en": "Compact top bar and orange menu wordmark",
+                  "description_en": "Look at the top menu bar. The menu is now compact, its font size follows the system font, the wordmark stays orange, and the system font size only affects wordmark size; the page menu and the results context menu share one look, and the compact top bar has the search hint back."
+                },
+                {
+                  "title": "导入的主题存到用户数据目录",
+                  "description": "入口：设置 → 外观与显示 → 主题 → 导入。改前导入主题放在程序目录，升级或换安装位置后就丢；现在存到用户数据目录，重启与升级后仍然保留。",
+                  "title_en": "Imported themes live in the user data folder",
+                  "description_en": "Settings → Appearance → Themes → Import. Imported themes used to sit in the program folder and were lost on upgrade or after moving the install; they now live in the user data folder and survive restarts and upgrades."
+                },
+                {
+                  "title": "外观页新增主题下载入口",
+                  "description": "入口：设置 → 外观与显示 → 「编辑主题」旁的下载链接，点开为官方主题下载页。",
+                  "title_en": "Appearance page links to the theme download page",
+                  "description_en": "Settings → Appearance → the download link beside Edit theme opens the official theme download page."
+                },
+                {
+                  "title": "主题配色与导入校验",
+                  "description": "改前内置主题的色块关系分层不一致、导入主题只做浅校验；现在色块按层级关系归类、内置主题配色修正，导入时校验来源与格式，重载覆盖、配色存档与撤销都按新规则走。",
+                  "title_en": "Theme colours and import validation",
+                  "description_en": "Built-in themes used to layer their colour blocks inconsistently and imported themes were only lightly checked; colour blocks are now grouped by layer, built-in palettes are corrected, and imports validate source and format, with reload, palette archive and undo following the new rules."
+                },
+                {
+                  "title": "开屏与欢迎页头像统一",
+                  "description": "触发：设置过头像后启动。改前欢迎页固定显示默认机器人；现在欢迎页换成开屏机器人并共用同一套动效，设置过头像的用户在开屏直接看到自己的头像。",
+                  "title_en": "One avatar across splash and welcome page",
+                  "description_en": "Start the app after setting an avatar. The welcome page used to show the default robot; it now uses the splash robot and shares the same animation, and a user with an avatar sees that avatar on the splash screen."
+                },
+                {
+                  "title": "品牌字标与机器人图标统一为橙色",
+                  "description": "触发：启动、开屏回退画面、菜单栏。统一使用橙色字标与橙色机器人图标，启动回退画面也换成橙色。",
+                  "title_en": "Orange wordmark and robot icon everywhere",
+                  "description_en": "Startup, the splash fallback and the menu bar. All of them now use the orange wordmark and the orange robot icon, including the startup fallback screen."
+                },
+                {
+                  "title": "设置项数值居中、主题色块对齐",
+                  "description": "触发：看设置页下拉/数值项与主题色块行。数值改为居中，色块行基线与间距对齐。",
+                  "title_en": "Centred setting values and aligned theme swatches",
+                  "description_en": "Look at the dropdowns and number fields in Settings and at the theme swatch rows. Values are centred, and swatch baselines and spacing are aligned."
+                },
+                {
+                  "title": "AI 语音识别面板收敛",
+                  "description": "入口：设置 → AI 语音识别。模型行宽度收紧、页签 ID 与说明文案统一，低可信结果加标记；复制菜单改走应用主题弹层。",
+                  "title_en": "Tighter AI speech recognition panel",
+                  "description_en": "Settings → AI speech recognition. The model rows are narrower, tab IDs and explanatory copy are unified, low-confidence results are marked, and the copy menu now uses the app-themed popup."
+                },
+                {
+                  "title": "正式版菜单隐藏开发自测入口",
+                  "description": "触发：看「视图」「工具」菜单。不再显示 Demo 窗口、Dock 测试窗口与恢复布局入口；窗口本体与重置逻辑保留，只隐藏菜单入口。",
+                  "title_en": "Release menu hides the developer self-test entries",
+                  "description_en": "Look at the View and Tools menus. The Demo window, the Dock test window and the reset-layout entry are gone; the windows and the reset logic stay, only the menu entries are hidden."
                 }
               ]
             }
+          ],
+          "contributors": [
+            "HarkenDeveloper-zhongziyu"
           ]
         },
         {
-          "title": "体验优化",
-          "title_en": "Refinements",
+          "title": "任务进度",
+          "title_en": "Task progress",
           "items": [
             {
               "name": "Cindy",
               "list": [
                 {
-                  "title": "拖出音效",
-                  "description": "从结果里拖出音效时主波形缩成跟手小卡，落点轻轻下沉后迅速淡出。",
-                  "title_en": "Dragging sounds out",
-                  "description_en": "When a sound is dragged out of the results, the main waveform shrinks into a small card that follows the pointer, settles gently at the drop point and fades quickly.",
-                  "source": "Harken Search"
+                  "title": "右下角任务进度浮层",
+                  "description": "改前进度在底栏占一行高度，空闲也留着空档；现在统一到主窗口右下角小浮层：宽 300、单条 46、最多 3 条叠放，运行中带进度条与百分比，成功 3 秒淡出，失败常驻并可关闭。原窗口自己能看到进度时不重复显示。",
+                  "title_en": "Task progress moves to a floating card in the bottom-right corner",
+                  "description_en": "Progress used to take a row in the footer and reserve the space even when idle; it now lives in one card at the bottom-right of the main window: 300 wide, 46 per row, up to three stacked, with a bar and percentage while running, a 3-second fade after success, and a persistent, closable row after failure. When the original window already shows that progress, it is not repeated."
                 },
                 {
-                  "title": "顶栏与菜单",
-                  "description": "顶部导航改为紧凑布局，菜单字号跟随系统字体，页面菜单与结果右键菜单外观统一。",
-                  "title_en": "Top bar and menus",
-                  "description_en": "The top navigation uses a compact layout, menu text follows the system font size, and page menus match the results context menu.",
-                  "source": "Harken Search"
+                  "title": "浮层覆盖的任务",
+                  "description": "已接入：扫描与路径查新、手动相似分析、移除路径、波形重建、封面重建、补全波形与封面、单通道导出、Wwise 导入、下载更新。自动相似分析不占行，只有手动启动才显示。",
+                  "title_en": "What the floating card covers",
+                  "description_en": "Connected so far: scanning and path refresh, manual similar-sound analysis, removing paths, waveform rebuild, cover rebuild, waveform and cover filling, single-channel export, Wwise import, and update downloads. Automatic similar-sound analysis takes no row; only a manual run shows one."
                 },
                 {
-                  "title": "文件夹树与侧栏",
-                  "description": "侧栏按新的规格局重排，刷新、定位和收起都有明确反馈。",
-                  "title_en": "Folder tree and sidebar",
-                  "description_en": "The sidebar is rearranged to the new layout, with clear feedback for refresh, locate and collapse.",
-                  "source": "Harken Search"
+                  "title": "单通道导出显示写样本进度",
+                  "description": "触发：导出时勾选单通道。导出过程中按已写样本数上报进度到浮层，结束补发最终进度，通道名走本地化。",
+                  "title_en": "Single-channel export reports sample progress",
+                  "description_en": "Tick single-channel when exporting. Progress is reported by samples written to the floating card, the final state is sent at the end, and the channel name is localised."
                 },
                 {
-                  "title": "开屏与设置",
-                  "description": "欢迎页与开屏共用同一套机器人头像动效，设置过头像的用户直接看到自己的头像；设置项数值居中，主题色块对齐，AI 语音识别面板的模型区与页签更简洁。",
-                  "title_en": "Splash screen and settings",
-                  "description_en": "The welcome page and splash screen share the same robot avatar animation, and users with a custom avatar see their own; setting values are centred, theme swatches aligned, and the model area and tabs of the AI speech recognition panel are simpler.",
-                  "source": "Harken Search"
+                  "title": "浮层区分「排队」与「正在处理」",
+                  "description": "触发：暂停扫描后看「补全波形与封面」。改前只要队列有数就显示「正在处理」，实际没有任务在跑；现在有任务在跑显示「正在处理 N 项」，只是排着显示「排队 N 项」。",
+                  "title_en": "The card separates queued from running",
+                  "description_en": "Pause a scan, then look at Fill waveforms and covers. It used to say working whenever the queue had items, even with nothing running; it now says working on N items when work is running and queued N items when the rows only wait."
                 },
                 {
-                  "title": "后台执行",
-                  "description": "移除路径、扫描与路径查新、单通道导出、Wwise 传输都改到后台执行：主界面不再卡顿，Wwise 传输显示「传输中 N / M」并禁止中途切换工程。",
-                  "title_en": "Background tasks",
-                  "description_en": "Path removal, scanning and path checks, single-channel export and Wwise transfer now run in the background: the main window no longer stalls, and Wwise transfer shows “Transferring N / M” and blocks switching projects midway.",
-                  "source": "Harken Search"
+                  "title": "浮层失败行的 × 现在能点",
+                  "description": "触发：任务失败后点那一行的 ×。改前 × 与整行按钮共用同一块矩形，点击先命中整行按钮；现在 × 先于整行按钮提交命中。",
+                  "title_en": "The cross on a failed card row is clickable again",
+                  "description_en": "Click the cross on a failed task row. The cross and the row button used to share one rectangle, so the click hit the row first; the cross now submits before the row button."
                 },
                 {
-                  "title": "主题保存位置",
-                  "description": "导入的主题改存到用户数据目录，重启与升级后仍然保留；外观页新增主题下载入口。",
-                  "title_en": "Theme storage",
-                  "description_en": "Imported themes are stored in the user data folder and survive restarts and upgrades; the Appearance page adds a link to download themes.",
-                  "source": "Harken Search"
+                  "title": "Wwise 失败提示的 × 能关掉",
+                  "description": "触发：Wwise 传输失败后点提示右上角 ×。改前点了没反应，现在正常关闭。",
+                  "title_en": "The cross on a Wwise failure notice closes it",
+                  "description_en": "Click the cross at the top-right of a Wwise transfer failure. It used to do nothing; it now closes the notice."
                 },
                 {
-                  "title": "字体与缩放统一",
-                  "description": "顶部菜单与列表字体上限提高到 36 px，界面 DPI 缩放统一处理，缩放后布局与列宽保持。",
-                  "title_en": "Fonts and scaling",
-                  "description_en": "The top menu and list fonts go up to 36 px, interface DPI scaling is handled in one place, and layout and column widths are kept after scaling.",
-                  "source": "Harken Search"
+                  "title": "移除路径与扫描改后台执行",
+                  "description": "触发：移除路径、扫描、目录树右键「路径查新」。改前这些操作阻塞界面；现在在后台执行，界面不再卡，扫描保留实时速度与用时、原停止确认与独立暂停结果，移除失败保留原状态并可查看原因。",
+                  "title_en": "Removing paths and scanning run in the background",
+                  "description_en": "Remove a path, run a scan, or use Refresh paths in the folder tree context menu. These used to block the interface; they now run in the background, the interface stays responsive, scanning keeps its live speed and elapsed time plus the original stop confirmation and the separate pause result, and a failed removal keeps its previous state and reports why."
                 }
               ]
             }
+          ],
+          "contributors": [
+            "HarkenDeveloper-zhongziyu",
+            "Cindy"
           ]
         },
         {
-          "title": "性能优化",
-          "title_en": "Performance",
+          "title": "扫描 / 路径查新 / 移除",
+          "title_en": "Scanning, path refresh and removal",
           "items": [
             {
               "name": "Cindy",
               "list": [
                 {
-                  "title": "大库首屏",
-                  "description": "封面墙首屏改读文件序物化索引，波形回写移出界面线程，消除百万级音效库进入主界面后的秒级停顿。",
-                  "title_en": "First screen of large libraries",
-                  "description_en": "The cover wall’s first screen reads a file-ordered materialised index and waveform write-back leaves the UI thread, removing second-long pauses when entering the main window with a library of a million sounds.",
-                  "source": "Harken Search"
+                  "title": "暂停扫描后补全会自己接棒",
+                  "description": "触发：扫描中途暂停并选择保留已入库结果。改前暂停只停掉后台池，已入库但缺波形/封面的行要等下一次扫描或重启应用才补；现在每帧检查：不在扫描、工作池没在跑、队列或待补表还有活，就按当前库重建队列并以 2 线程启动，队列有活 1 秒内接棒、计数未知时每 10 秒探一次库。隔离库实测（预置 800 条待补）：暂停后看门狗启动 1 次、池在跑，队列 448 → 归零，未重启扫描。",
+                  "title_en": "Filling after a paused scan picks up by itself",
+                  "description_en": "Pause mid-scan and choose to keep what is already imported. Pausing used to stop only the worker pool, so rows already imported but missing waveforms or covers waited for the next scan or a restart; a per-frame check now rebuilds the queue for the current library and starts two threads whenever no scan is running, the pool is idle, and the queue or backfill table still has work, picking up within a second and probing the library every 10 seconds when the count is unknown. Measured on an isolated library with 800 rows to fill: the watchdog started once after the pause, the pool ran, and the queue went from 448 to zero without restarting the scan."
                 },
                 {
-                  "title": "大目录浏览",
-                  "description": "文件浏览器按输入缓存排序结果，大目录改为分帧建索引，扫描期间不再反复全量排序。",
-                  "title_en": "Large folder browsing",
-                  "description_en": "The file browser caches sorted results per input, and large folders are indexed across frames, so scans no longer trigger repeated full sorts.",
-                  "source": "Harken Search"
+                  "title": "看门狗只在「暂停过扫描」后才启用",
+                  "description": "触发：切库、手动停止后台补全、待补表为空。切库期间不重绑旧库、不启动池；用户主动停止的空闲补全不会被重新拉起；待补表为 0 时不再每 10 秒开库探测。",
+                  "title_en": "The watchdog only arms after a paused scan",
+                  "description_en": "Switch libraries, stop background filling by hand, or empty the backfill table. Switching does not rebind the old library or start the pool; an idle fill stopped by the user is not restarted; with an empty backfill table the library is no longer probed every 10 seconds."
                 },
                 {
-                  "title": "旧库打开",
-                  "description": "旧波形数据迁移按库只执行一次，减少旧库首次打开等待。",
-                  "title_en": "Opening older libraries",
-                  "description_en": "Old waveform data is migrated only once per library, shortening the first open of older libraries.",
-                  "source": "Harken Search"
+                  "title": "大写扩展名的音频不再重复入库",
+                  "description": "触发：扫描含 .WAV / .WaV 的目录。改前扩展名按原样保存，同一文件可能存成两种拼写、筛选也漏项；现在每次写库都把扩展名折叠成小写，与元数据刷新、文件类型筛选用同一张键。",
+                  "title_en": "Uppercase extensions no longer import twice",
+                  "description_en": "Scan a folder containing .WAV or .WaV files. Extensions used to be stored as written, so one file could be saved under two spellings and filters missed it; every write now folds extensions to lowercase and shares one key with metadata refresh and the file-type filter."
                 },
                 {
-                  "title": "播放列表",
-                  "description": "计数与排序改用集合索引，打开与更新流程分段可诊断。",
-                  "title_en": "Playlists",
-                  "description_en": "Counting and sorting use set indexes, and opening and updating are split into stages that can be diagnosed.",
-                  "source": "Harken Search"
+                  "title": "单个文件名转码失败不再毁掉整个目录",
+                  "description": "触发：目录里有 macOS 残留的无配对代字符等无法转码的文件名。改前异常抛到 scanOneDirectory 外层，整个根目录 total=0、errors=1，看起来像整库漏收；现在每条目独立处理，失败只跳过该条并记录具体路径与原因。",
+                  "title_en": "One unconvertible file name no longer ruins the folder",
+                  "description_en": "A folder holds a name that cannot be transcoded, such as an unpaired surrogate left by macOS. The error used to escape scanOneDirectory, so the whole root ended at total=0, errors=1 and looked like nothing was imported; each entry is now handled on its own, a failure skips only that entry and records the exact path and reason."
+                },
+                {
+                  "title": "目录读取失败不再一律当成网络不可达",
+                  "description": "触发：目录条目读取偶发失败。改前一次失败就判本目录不可达并中断；现在只有本目录一条都没读出来、且连续失败时才判定不可达；大目录的条目错误计数也改成连续计数，成功读到条目就清零，不会累计到 201 次提前终止。",
+                  "title_en": "A failed directory read is no longer always unreachable",
+                  "description_en": "Directory entry reads fail now and then. One failure used to mark the directory unreachable and stop the scan; a directory is now only judged unreachable when not a single entry could be read and failures keep coming, and the error counter for large directories counts consecutive failures, reset on a successful read, so it no longer ends the scan early at 201."
+                },
+                {
+                  "title": "移除路径遇到损坏索引时先重建再重试",
+                  "description": "触发：库索引与主表不一致时移除路径。改前报 database disk image is malformed 并静默失败；现在先 REINDEX 再重试一次，仍失败会把具体错误写进结果。",
+                  "title_en": "Removing a path rebuilds a damaged index before retrying",
+                  "description_en": "Remove a path while the library index and the main table disagree. It used to report database disk image is malformed and fail quietly; it now runs REINDEX first and retries once, and a second failure writes the exact error into the result."
+                },
+                {
+                  "title": "移除路径一次清干净 UNC 与长路径两种写法",
+                  "description": "触发：同一库里同时存在普通 UNC 与 \\\\?\\UNC\\ 长路径前缀（盘符大小写变体同理）。现在子树匹配同时接受两种写法，一次清干净，不再漏删。",
+                  "title_en": "Removing a path clears both UNC and long-path spellings",
+                  "description_en": "One library holds both a plain UNC prefix and a \\?\\UNC\\ long-path prefix, or drive letters in different case. Subtree matching now accepts both spellings and clears them in one pass without leaving rows behind."
+                },
+                {
+                  "title": "移除路径只移出库，不删磁盘文件",
+                  "description": "入口：目录树右键移除路径 / 移除失效记录。只删除索引、波形缓存与封面缩略图，不删除源音频；失效记录的提示也写明「不删除原文件」。",
+                  "title_en": "Removing a path only leaves the library",
+                  "description_en": "Remove path and Remove missing records in the folder tree context menu. Only the index, waveform cache and cover thumbnails are deleted, never the source audio, and the missing-record notice says so as well."
+                },
+                {
+                  "title": "盘符根作为库目录时不再被判成库外",
+                  "description": "触发：把 Z:\\ 这类盘符根拖进库，再取消导入。改前取消会把已汇总结果清零、提示「导入已回退」，剪枝与树过滤还把盘符根当成「没有子目录在库里」；现在保留已提交条数、按统一的停止方案处理、树与剪枝比较盘符根时忽略结尾分隔符。",
+                  "title_en": "A drive root as the library folder is no longer judged outside",
+                  "description_en": "Drag a drive root such as Z:\\ into the library and cancel the import. Cancelling used to zero the collected results and report that the import was rolled back, and pruning and tree filtering treated the drive root as having no subfolder in the library; the committed count is now kept, the shared stop plan applies, and tree and pruning comparisons ignore the trailing separator on a drive root."
+                },
+                {
+                  "title": "回滚取消后空库的目录树仍显示库根",
+                  "description": "触发：拖入盘符或文件夹后选择回滚。改前音频行与目录索引为空、库根仍登记在 app_meta，但树只渲染有文件的目录，于是整棵树空白；现在已登记的库根始终可见。",
+                  "title_en": "An empty library still shows its root after a rolled-back import",
+                  "description_en": "Drag in a drive or folder, then choose to roll back. The audio rows and folder index were empty while the library root stayed registered in app_meta, but the tree only drew folders with files, so the whole tree was blank; a registered library root is now always visible."
                 }
               ]
             }
+          ],
+          "contributors": [
+            "HarkenDeveloper-zhongziyu",
+            "Cindy"
           ]
         },
         {
-          "title": "问题修复",
-          "title_en": "Bug fixes",
+          "title": "素材库 / 播放列表 / 性能",
+          "title_en": "Library, playlists and performance",
           "items": [
             {
               "name": "Cindy",
               "list": [
                 {
-                  "title": "盘符库根",
-                  "description": "以盘符根作为库目录时不再被判成库外，取消扫描保留已汇总的结果。",
-                  "title_en": "Drive root libraries",
-                  "description_en": "A drive root used as the library folder is no longer treated as outside the library, and cancelling a scan keeps the results already gathered.",
-                  "source": "Harken Search"
+                  "title": "封面墙首屏改读文件序物化索引",
+                  "description": "触发：打开百万级素材库。首屏不再现算排序，改读文件序物化索引；索引在后台维护，游标切换时补页，首屏不再卡。",
+                  "title_en": "The cover wall reads a file-order materialised index",
+                  "description_en": "Open a library with a million files. The first page no longer sorts on the spot but reads a file-order materialised index kept in the background and topped up as the cursor moves, so the first screen no longer stalls."
                 },
                 {
-                  "title": "面板与对齐",
-                  "description": "修复停靠面板被压扁、结果中栏错位和名称第三行被裁切。",
-                  "title_en": "Panels and alignment",
-                  "description_en": "Fixed squashed docked panels, misaligned middle columns in results, and cut-off third lines of names.",
-                  "source": "Harken Search"
+                  "title": "波形失败回写移出界面线程",
+                  "description": "触发：百万库首屏加载后。改前失败回写占界面线程，出现秒级停顿；现在回写到后台线程，并做了库绑定与停止丢弃处理。",
+                  "title_en": "Waveform failure writes leave the interface thread",
+                  "description_en": "Load the first page of a million-file library. Failure writes used to occupy the interface thread and caused a pause of about a second; they now go to a background thread with library binding and discard-on-stop handling."
                 },
                 {
-                  "title": "诊断与切换",
-                  "description": "修复页签切换卡顿与分段计时不准，F10 导出不再丢字段。",
-                  "title_en": "Diagnostics and switching",
-                  "description_en": "Fixed sluggish tab switching and inaccurate stage timing; F10 export no longer drops fields.",
-                  "source": "Harken Search"
+                  "title": "大目录排序改为分帧建索引",
+                  "description": "触发：浏览上万文件的目录。排序结果按输入缓存，分帧建索引，扫描期间不再反复全量排序；扫描结束必定重排一次，筛选循环校验索引长度。",
+                  "title_en": "Large folder sorting builds its index frame by frame",
+                  "description_en": "Browse a folder with tens of thousands of files. Sorted results are cached per input and the index is built across frames, so a scan no longer re-sorts everything; the end of a scan always re-sorts once, and filter loops check the index length."
                 },
                 {
-                  "title": "扫描不再整目录中断",
-                  "description": "单个文件名编码异常（常见于 macOS 残留文件）以前会让整个目录扫描中断，现在只跳过该条并记录具体路径与原因。",
-                  "title_en": "Scans no longer stop on a whole folder",
-                  "description_en": "A single file name with a bad encoding (common in leftover macOS files) used to stop the scan of the whole folder; now only that file is skipped, with its path and the reason logged.",
-                  "source": "Harken Search"
+                  "title": "移除目录后按前缀一次性清波形缓存",
+                  "description": "触发：从库里移除一个大目录。改前逐条清，目录越大越久；现在按路径前缀一次清完。",
+                  "title_en": "Removing a folder clears its waveform cache by prefix",
+                  "description_en": "Remove a large folder from the library. The cache used to be cleared row by row, slower as the folder grew; it is now cleared in one pass by path prefix."
                 },
                 {
-                  "title": "移除路径容错",
-                  "description": "库索引与主表不一致时先重建索引再重试，不再报 database disk image is malformed；同一库里普通 UNC 与 \\\\?\\UNC\\ 两种写法能一次清干净。",
-                  "title_en": "More tolerant path removal",
-                  "description_en": "When the library index and main table disagree, the index is rebuilt and the removal retried, instead of reporting “database disk image is malformed”; plain UNC and \\\\?\\UNC\\ forms in the same library are both cleared in one pass.",
-                  "source": "Harken Search"
+                  "title": "旧波形数据迁移只做一次，且不丢数据",
+                  "description": "触发：打开旧版本建的库。迁移按库只执行一次，完成标记只在数据真正落地后写；侧车只存了一个 blob 的库不再无限重试，重新扫描也不会再卡住；被阻挡的部分不会清掉源数据。",
+                  "title_en": "Legacy waveform migration runs once and loses nothing",
+                  "description_en": "Open a library created by an older version. The migration runs once per library, and the completion mark is written only after the data has landed; a library whose sidecar holds a single blob is no longer retried forever, a rescan no longer gets stuck, and blocked parts never clear the source data."
                 },
                 {
-                  "title": "细节修正",
-                  "description": "音量条按整条宽度分配；正式版菜单隐藏开发自测入口；紧凑顶栏恢复搜索提示。",
-                  "title_en": "Small fixes",
-                  "description_en": "The volume bar uses its full width; release builds hide the developer self-test menu; the compact top bar shows the search hint again.",
-                  "source": "Harken Search"
+                  "title": "播放列表打开与更新流程可诊断",
+                  "description": "触发：打开播放列表、下载并应用更新。流程分段打点，等结果真正应用后才收尾，下载计时从候选被接受开始，探针不再提前结束。",
+                  "title_en": "Playlist opening and updates can be diagnosed",
+                  "description_en": "Open a playlist, or download and apply an update. Both flows are instrumented by stage, finishing only once the result has really been applied, download timing starts when the candidate is accepted, and the probe no longer ends early."
+                },
+                {
+                  "title": "封面索引预热移出界面线程且可中止",
+                  "description": "触发：切库后预热封面索引。改前占界面线程；现在在后台预热，停止时可中止，测试同时校验索引定义。",
+                  "title_en": "Cover index warm-up leaves the interface thread and can stop",
+                  "description_en": "Warm the cover index after switching libraries. It used to occupy the interface thread; it now warms in the background and can be stopped, and the test checks the index definition at the same time."
                 }
               ]
             }
+          ],
+          "contributors": [
+            "HarkenDeveloper-zhongziyu",
+            "Cindy"
+          ]
+        },
+        {
+          "title": "音频格式 / 相似分析",
+          "title_en": "Audio formats and similarity",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "新的 WavPack（.wv）格式",
+                  "description": "支持 WavPack 无损音效的扫描与播放，解码后端按需链接。",
+                  "title_en": "New WavPack (.wv) format",
+                  "description_en": "WavPack lossless audio can be scanned and played, with the decoder backend linked on demand."
+                },
+                {
+                  "title": "WavPack 读取 APEv2 元数据与封面",
+                  "description": "触发：库里放入 .wv 文件。标题、艺人等标签与内嵌封面会被读出，格式筛选把 .wv 当独立格式处理；更新流程不会覆盖用户的 .wv 文件。",
+                  "title_en": "WavPack reads APEv2 metadata and cover art",
+                  "description_en": "Put .wv files into the library. Title, artist and other tags plus embedded covers are read, the format filter treats .wv as its own format, and updates never overwrite the user's .wv files."
+                },
+                {
+                  "title": "WavPack 定位、声道路由与浮点归一化",
+                  "description": "触发：拖动播放 .wv、多声道与浮点源。修正了跳转定位、声道路由与浮点归一化，无损 WV 的格式筛选也一并对齐。",
+                  "title_en": "WavPack seeking, channel routing and float normalisation",
+                  "description_en": "Scrub through .wv files, multichannel sources and float sources. Seeking, channel routing and float normalisation are corrected, and the lossless WV format filter follows the same rules."
+                },
+                {
+                  "title": "相似分析的结果计数与清除",
+                  "description": "计数改为一次快照取齐，只统计有效分析记录；「清除相似分析」改为需要确认，手动分析与自动分析分开计行，自动运行不再占用进度行。",
+                  "title_en": "Similar-sound counts and clearing",
+                  "description_en": "Counts now take one snapshot and only count valid analyses; Clear similar-sound analysis asks for confirmation, manual and automatic runs are counted on separate rows, and automatic runs no longer take the progress row."
+                },
+                {
+                  "title": "相似分析运行时换成官方签名运行时",
+                  "description": "CLAP 模型三件套与 ONNX Runtime 1.20.1 固定版本、固定哈希随包发布，运行时来自微软签名的 NuGet 包；打包会校验模型与运行时哈希，缺一个就不出包。",
+                  "title_en": "Similar-sound runs on the officially signed runtime",
+                  "description_en": "The three CLAP model files and ONNX Runtime 1.20.1 ship at pinned versions and hashes, the runtime comes from the Microsoft-signed NuGet package, and packaging verifies the model and runtime hashes, refusing to produce a package if either is missing."
+                }
+              ]
+            }
+          ],
+          "contributors": [
+            "HarkenDeveloper-zhongziyu"
+          ]
+        },
+        {
+          "title": "外部 AI / MCP",
+          "title_en": "External AI and MCP",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "设置里一键连接 Cindy / Codex",
+                  "description": "入口：设置 → 外部 AI。支持一键连接与断开，连接后本机 AI 可以查找音效、目录和同类替代。",
+                  "title_en": "One-click connection to Cindy and Codex in Settings",
+                  "description_en": "Settings → External AI. Connect and disconnect in one click; once connected, a local AI can look up sounds, folders and similar alternatives."
+                },
+                {
+                  "title": "每个库独立的授权",
+                  "description": "触发：外部 AI 第一次访问某个库。每个库有自己的授权文档，MCP 只能读已授权的库与路径；授权文档与库一一绑定，换库不会沿用上一份授权。",
+                  "title_en": "Each library has its own authorization",
+                  "description_en": "External AI touches a library for the first time. Every library carries its own authorization document, and MCP can only read libraries and paths that were authorized; the document is bound to one library, so switching libraries never reuses a previous grant."
+                },
+                {
+                  "title": "外部 AI 设置页模块化版面",
+                  "description": "目录逐条勾选、按定稿原型对齐版面，横条与折叠行收尾；复制菜单走应用主题弹层。",
+                  "title_en": "Modular layout for the external AI settings page",
+                  "description_en": "Folders are ticked one by one, the layout follows the approved mock-up, and the bars and collapsible rows are finished; the copy menu uses the app-themed popup."
+                },
+                {
+                  "title": "Playlist 写入：连接器经 Harken 写入桥",
+                  "description": "触发：外部 AI 请求把音效写进播放列表。连接器不再直接改库，改为交给 Harken 的写入桥执行，去重与排序按 Harken 规则；设置页显示最近一次写入。",
+                  "title_en": "Playlist writes go through the Harken write bridge",
+                  "description_en": "External AI asks to write sounds into a playlist. The connector no longer changes the library itself but hands the request to the Harken write bridge, which deduplicates and sorts by Harken rules; the settings page shows the latest write."
+                },
+                {
+                  "title": "游戏音效 Playlist 先预览再确认写入",
+                  "description": "触发：外部 AI 传 domain=game_sfx。先出分类与提案（harken_preview_playlist_pack），确认后才写（harken_apply_playlist_pack）；写入前校验参数、确认、授权、提案有效期，以及路径与元数据没变，变了返回 proposal_stale。Harken 没开着时返回 playlist_write_unavailable 并提示先打开。",
+                  "title_en": "Game SFX playlists preview before writing",
+                  "description_en": "External AI passes domain=game_sfx. Categories and a proposal come first (harken_preview_playlist_pack) and nothing is written until it is confirmed (harken_apply_playlist_pack); before writing, arguments, confirmation, authorization, proposal lifetime, and unchanged paths and metadata are checked, and a changed input returns proposal_stale. If Harken is not running, the call returns playlist_write_unavailable and asks to open it first."
+                },
+                {
+                  "title": "写入评审修正：不占死写入口、不偷偷改用户列表",
+                  "description": "写入不再长期占用写入口，不改动用户已有列表，也不破坏 Codex 的配置文件；请求号按进程/库/提案唯一，子分类落地，坏请求不崩，客户端退出时停桥。",
+                  "title_en": "Review fixes for playlist writes",
+                  "description_en": "A write no longer holds the write entry open, does not touch the user's existing playlists, and leaves the Codex configuration intact; request ids are unique per process, library and proposal, subcategories land, a bad request does not crash anything, and the bridge stops when the client exits."
+                },
+                {
+                  "title": "外部 AI 权限与客户端配置修正",
+                  "description": "权限列表不再漏名字，跨盘授权在界面与手册里说清楚；MCP 配置的语法与访问规则保持原样。补齐短词、目录与同类替代查询。",
+                  "title_en": "External AI permissions and client configuration fixes",
+                  "description_en": "The permission list no longer drops names, cross-drive grants are explained in both the interface and the manual, and the MCP configuration keeps its syntax and access rules. Short-word, folder and similar-alternative lookups are covered as well."
+                }
+              ]
+            }
+          ],
+          "contributors": [
+            "HarkenDeveloper-zhongziyu"
+          ]
+        },
+        {
+          "title": "拖拽 / 导出 / DAW",
+          "title_en": "Drag and drop, export, DAW",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "拖出音效改用跟手波形小卡",
+                  "description": "触发：从结果里把音效拖到 DAW 或资源管理器。改前拖出的是整块主波形；现在缩成跟手小卡，落点轻轻下沉后迅速淡出，并等接收方结果再播放落地。",
+                  "title_en": "Dragging a sound shows a waveform card that follows the pointer",
+                  "description_en": "Drag a sound from the results into a DAW or Explorer. The whole main waveform used to be dragged; it now shrinks to a small card that follows the pointer, dips gently at the drop point, fades out at once, and only confirms the drop after the receiver answers."
+                },
+                {
+                  "title": "DAW 设置与 REAPER 发送",
+                  "description": "入口：设置 → DAW。四款 DAW 在同一张卡片里，REAPER 可一键安装 Harken 组件，并把音效发送到当前工程。",
+                  "title_en": "DAW settings and sending to REAPER",
+                  "description_en": "Settings → DAW. Four DAWs share one card; REAPER can install the Harken component in one click and send sounds to the current project."
+                },
+                {
+                  "title": "非 REAPER 卡片也保留安装同意",
+                  "description": "触发：在非 REAPER 的 DAW 卡片上切换。改前切换会丢掉已给的安装同意；现在保留。",
+                  "title_en": "Install consent survives switching away from REAPER",
+                  "description_en": "Switch to a DAW card other than REAPER. Switching used to drop an install consent already given; it is now kept."
+                },
+                {
+                  "title": "Wwise 传输改后台线程并上报进度",
+                  "description": "触发：向 Wwise 传输音效。改前占界面；现在在后台线程跑，显示「传输中 N / M」，传输期间禁止中途切换工程。",
+                  "title_en": "Wwise transfer moves to a background thread and reports progress",
+                  "description_en": "Send sounds to Wwise. The transfer used to block the interface; it now runs on a background thread, shows transferring N of M, and refuses to switch projects mid-transfer."
+                },
+                {
+                  "title": "Wwise 五项评审问题",
+                  "description": "线程收尾、工程串台、失败误报、进度倒退与文案硬编码逐项修掉，二次传输前先收上一轮线程。",
+                  "title_en": "Five review issues in the Wwise transfer",
+                  "description_en": "Thread cleanup, projects crossing over, false failure reports, progress going backwards and hard-coded copy are all fixed one by one, and a second transfer collects the previous thread first."
+                },
+                {
+                  "title": "对话框统一成圆角面板",
+                  "description": "关闭、删除、移除、重命名、新建播放列表、新建文件夹、删库等对话框统一 12px 圆角面板，标题画在面板内；重复文案缩短，破坏性提示与不可恢复说明保留。",
+                  "title_en": "Dialogs share one rounded panel",
+                  "description_en": "Close, delete, remove, rename, new playlist, new folder and delete library dialogs all use a 12px rounded panel with the title drawn inside it; repeated copy is shortened while destructive and irreversible warnings stay."
+                }
+              ]
+            }
+          ],
+          "contributors": [
+            "HarkenDeveloper-zhongziyu",
+            "Cindy"
+          ]
+        },
+        {
+          "title": "诊断 / 安装 / 更新",
+          "title_en": "Diagnostics, install and updates",
+          "items": [
+            {
+              "name": "Cindy",
+              "list": [
+                {
+                  "title": "性能监视器（原 F10 诊断浮窗）",
+                  "description": "入口：F10。改成「性能」「日志」两个页签，可缩放查看帧率、单帧时间与进程占用，并一键导出日志。",
+                  "title_en": "Performance monitor (the former F10 diagnostics overlay)",
+                  "description_en": "Press F10. It now has Performance and Log tabs, can be resized and shows frame rate, frame time and process usage, and exports the log in one click."
+                },
+                {
+                  "title": "诊断页签切换卡顿与分段计时",
+                  "description": "触发：在性能监视器里来回切页签。各段各自计时、Total 单独计全程，CPU 数值不再与本地化标签重叠，F10 导出不再丢字段。",
+                  "title_en": "Tab switching stalls and per-stage timing in diagnostics",
+                  "description_en": "Switch back and forth between the tabs in the performance monitor. Each stage is timed on its own and Total covers the whole switch, CPU values no longer overlap localised labels, and the F10 export no longer drops fields."
+                },
+                {
+                  "title": "安装器保留安装路径，运行中拦截替换",
+                  "description": "触发：已装在自定义目录后再跑安装包 / 程序正在运行时再装。改前会回到默认目录或直接替换运行中的文件；现在保留原安装位置，运行中拒绝替换。",
+                  "title_en": "The installer keeps its folder and refuses to replace a running app",
+                  "description_en": "Run the installer again after installing to a custom folder, or install while the app is running. It used to fall back to the default folder or replace files in use; it now keeps the original location and refuses to replace a running app."
+                },
+                {
+                  "title": "更新重试不中断，处理退出竞态",
+                  "description": "触发：更新时旧进程迟迟不退出。改前重试会中断并报错；现在重试保持、记录旧进程的 PID 与创建时间，处理退出竞态。",
+                  "title_en": "Update retries keep going and handle the exit race",
+                  "description_en": "The old process does not exit promptly during an update. A retry used to abort with an error; it now keeps retrying, records the old process PID and creation time, and handles the exit race."
+                }
+              ]
+            }
+          ],
+          "contributors": [
+            "HarkenDeveloper-zhongziyu"
           ]
         }
       ],
@@ -365,6 +1355,7 @@
       "version": "1.0.45",
       "release_date": "2026-11-09",
       "headline": "同类替代模型就绪，升级确认与分析入口更稳",
+      "headline_en": "Similar-sound replacement model ready; steadier upgrade confirmation and analysis entry",
       "source": "Harken Search",
       "sections": [
         {
@@ -409,6 +1400,7 @@
       "version": "1.0.44",
       "release_date": "2026-11-08",
       "headline": "设置更顺手，扫描与更新更稳，相似音效和播放操作更灵活",
+      "headline_en": "Smoother settings, steadier scanning and updates, more flexible similar sounds and playback",
       "source": "Harken Search",
       "sections": [
         {
@@ -531,6 +1523,7 @@
       "version": "1.0.43",
       "release_date": "2026-10-31",
       "headline": "完善日夜主题、独立筛选、扫描与更新体验",
+      "headline_en": "Refined day/night themes, independent filters, scanning and update experience",
       "source": "Harken Search",
       "sections": [
         {
@@ -688,6 +1681,7 @@
       "version": "1.0.42",
       "release_date": "2026-10-29",
       "headline": "优化竖屏停靠、封面墙与相似音效入口",
+      "headline_en": "Better portrait docking, cover wall and similar-sound entry",
       "source": "Harken Search",
       "sections": [
         {
@@ -756,6 +1750,7 @@
       "version": "1.0.41",
       "release_date": "2026-10-29",
       "headline": "改善窗口停靠、Info 编辑与五主题显示",
+      "headline_en": "Improved window docking, Info editing and five-theme display",
       "source": "Harken Search",
       "sections": [
         {
@@ -839,6 +1834,7 @@
       "version": "1.0.40",
       "release_date": "2026-10-28",
       "headline": "开源仓库与更新入口迁移",
+      "headline_en": "Open-source repository and update entry migrated",
       "source": "Harken Search",
       "sections": [
         {
@@ -875,6 +1871,7 @@
       "version": "1.0.39",
       "release_date": "2026-10-28",
       "headline": "更新应用图标，完善窗口停靠与安装体验",
+      "headline_en": "New app icon, refined window docking and installation experience",
       "source": "Harken Search",
       "sections": [
         {
@@ -957,6 +1954,7 @@
       "version": "1.0.38",
       "release_date": "2026-10-23",
       "headline": "恢复安装版欢迎页并修复自动更新",
+      "headline_en": "Restored the installer welcome page and fixed automatic updates",
       "pull_request_count": 2,
       "commit_count": 2,
       "source": "Harken Search",

@@ -9,6 +9,8 @@
 #include "AppState.h"
 #include "Database.h"
 #include "imgui.h"
+#include "HarkenSearchMetrics.h"
+#include "ui/TextInk.h"
 #include "HarkenSearchWidgets.h"
 
 #include "UCSCategory.h"
@@ -35,6 +37,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
+#include <cfloat>
 #include <cstring>
 #include <cstdio>
 #include <ctime>
@@ -102,6 +105,9 @@ static std::unordered_map<std::string, std::string> BuildMetadataMap(const Audio
     m["Duration"] = std::to_string(rec.durationSeconds);
     m["Extension"] = rec.extension;
     m["SubCategory"] = GetExtendedNamingField(rec, "subcategory");
+    m["UserSubCategory"] = GetExtendedNamingField(rec, "user_subcategory");
+    m["UserCategory"] = GetExtendedNamingField(rec, "user_category");
+    m["VendorCategory"] = GetExtendedNamingField(rec, "vendor_category");
     m["Library"] = GetExtendedNamingField(rec, "library");
     m["Designer"] = GetExtendedNamingField(rec, "designer");
     m["Show"] = GetExtendedNamingField(rec, "show_name", "show");
@@ -400,9 +406,19 @@ void RenderUCSBrowserContent(AppState& state) {
             ImGui::OpenPopup(u8"##UCSOverwriteConfirm");
             s_ucsConfirmOverwrite = false;
         }
+        if (ImGui::IsPopupOpen(u8"##UCSOverwriteConfirm")) {
+            const auto& style = ImGui::GetStyle();
+            const float workWidth = ImGui::GetMainViewport()->WorkSize.x - style.DisplaySafeAreaPadding.x * 2.0f;
+            const float normalWidth = 120.0f + 120.0f + 100.0f + 80.0f +
+                aura::ui::metrics::kGap12 * 3.0f + aura::ui::metrics::kGap24 * 2.0f;
+            ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(normalWidth, workWidth), 0.0f),
+                ImVec2(FLT_MAX, FLT_MAX));
+        }
         if (aura::ui::BeginAlertDialog(u8"##UCSOverwriteConfirm", L(ModuleUI_UcsWriteTitle))) {
+            ImGui::PushTextWrapPos(0.0f);
             ImGui::Text(L(ModuleUI_UcsPendingCatCount), s_ucsPendingTotal, s_ucsPendingWithCat);
             ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), L(ModuleUI_UcsNewCategoryFmt), s_ucsPendingCatValue.c_str());
+            ImGui::PopTextWrapPos();
             ImGui::Spacing();
 
             // mode: 0=overwrite all, 1=fill empty only, 2=append suffix
@@ -449,24 +465,30 @@ void RenderUCSBrowserContent(AppState& state) {
                 RefreshSearchResults(state, false);
             };
 
-            if (aura::ui::ActionButton(L(ModuleUI_OverwriteAll), ImVec2(120, 0))) {
+            const ImVec2 overwriteSize = aura::ui::FittedActionButtonSize(L(ModuleUI_OverwriteAll), ImVec2(120, 0));
+            const ImVec2 fillSize = aura::ui::FittedActionButtonSize(L(ModuleUI_FillBlankOnly), ImVec2(120, 0));
+            const ImVec2 appendSize = aura::ui::FittedActionButtonSize(L(ModuleUI_AppendSuffix), ImVec2(100, 0));
+            const ImVec2 cancelSize = aura::ui::FittedActionButtonSize(L(ModuleUI_Cancel), ImVec2(80, 0));
+            const float actionsRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            if (aura::ui::ActionButton(L(ModuleUI_OverwriteAll), overwriteSize)) {
                 applyUcs(0);
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(ModuleUI_FillBlankOnly), ImVec2(120, 0))) {
+            if (ImGui::GetItemRectMax().x + gap + fillSize.x <= actionsRight) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(ModuleUI_FillBlankOnly), fillSize)) {
                 applyUcs(1);
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(ModuleUI_AppendSuffix), ImVec2(100, 0))) {
+            if (ImGui::GetItemRectMax().x + gap + appendSize.x <= actionsRight) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(ModuleUI_AppendSuffix), appendSize)) {
                 applyUcs(2);
                 ImGui::CloseCurrentPopup();
             }
             if (HoveredForHelp())
                 HarkenSearch::SetTooltip(L(ModuleUI_CategoryAppendTip));
-            ImGui::SameLine();
-            if (aura::ui::ActionButton(L(ModuleUI_Cancel), ImVec2(80, 0), aura::ui::ButtonVariant::Quiet)) {
+            if (ImGui::GetItemRectMax().x + gap + cancelSize.x <= actionsRight) ImGui::SameLine();
+            if (aura::ui::ActionButton(L(ModuleUI_Cancel), cancelSize, aura::ui::ButtonVariant::Quiet)) {
                 s_ucsApplyMsg.clear();
                 ImGui::CloseCurrentPopup();
             }
@@ -576,7 +598,7 @@ void RenderTagBrowserContent(AppState& state) {
 
             // 清除本维度
             if (facet.hasFilter()) {
-                if (ImGui::SmallButton(L(ModuleUI_Clear))) {
+                if (aura::ui::TextInk::SmallButton(L(ModuleUI_Clear))) {
                     facet.clear();
                 }
             }
@@ -889,7 +911,7 @@ static void RenderNamingDialog(AppState& state) {
             if (col > 0) ImGui::SameLine(0, 10);
             char btnLabel[128];
             snprintf(btnLabel, sizeof(btnLabel), "<%s>", f.c_str());
-            if (ImGui::SmallButton(btnLabel)) {
+            if (aura::ui::TextInk::SmallButton(btnLabel)) {
                 // 插入到模板末尾
                 std::string cur = state.namingPatternBuffer;
                 cur += "<" + f + ">";
@@ -1203,11 +1225,21 @@ void RenderTransferDialogContent(AppState& state) {
                 }
 
                 // 复制文件 (当前版本直接复制，不做格式转换)
+                const std::string destinationPath = PathToUtf8(destPath);
                 if (!(Platform::FileSystem::CopyFile)(
-                        PathToUtf8(srcPath), PathToUtf8(destPath), true)) {
+                        PathToUtf8(srcPath), destinationPath, true)) {
                     s_transferFailCount++;
                     continue;
                 }
+#ifdef __APPLE__
+                const std::string harkenMeta = rec.getMeta("harken_meta");
+                std::string harkenError;
+                if (!harkenMeta.empty() &&
+                    !MetadataWriter::writeHarkenMetadata(destinationPath, harkenMeta, harkenError)) {
+                    s_transferFailCount++;
+                    continue;
+                }
+#endif
                 s_transferSuccessCount++;
             } catch (...) {
                 s_transferFailCount++;
@@ -1394,11 +1426,11 @@ void RenderWorkflowDialogContent(AppState& state) {
 
         // 上/下/删除按钮
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 80);
-        if (ImGui::SmallButton(u8"↑") && i > 0) moveUpIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"↑") && i > 0) moveUpIdx = i;
         ImGui::SameLine();
-        if (ImGui::SmallButton(u8"↓") && i < (int)s_currentWorkflow.nodes.size() - 1) moveDownIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"↓") && i < (int)s_currentWorkflow.nodes.size() - 1) moveDownIdx = i;
         ImGui::SameLine();
-        if (ImGui::SmallButton(u8"×")) deleteIdx = i;
+        if (aura::ui::TextInk::SmallButton(u8"×")) deleteIdx = i;
 
         if (nodeOpen) {
             // 根据节点类型显示不同参数 (使用临时 buffer 避免 std::string 直接操作)
@@ -1549,7 +1581,8 @@ void RenderWorkflowDialogContent(AppState& state) {
                         {"Location","location"}, {"Microphone","microphone"}, {"MicPerspective","mic_perspective"},
                         {"RecType","rec_type"}, {"RecMedium","rec_medium"}, {"Scene","scene"},
                         {"Take","take_num"}, {"Tape","tape"}, {"UserComments","user_comments"},
-                        {"UserCategory","user_category"}, {"VendorCategory","vendor_category"},
+                        {"UserCategory","user_category"}, {"UserSubCategory","user_subcategory"},
+                        {"VendorCategory","vendor_category"},
                         {"OpenTier","open_tier"}, {"Source","source"}, {"CatID","cat_id"},
                         {"CategoryFull","category_full"}, {"URL","url"}, {"Copyright","copyright"},
                         {"ShowCategory","show_category"}, {"ShowSubCategory","show_subcategory"},

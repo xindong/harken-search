@@ -11,22 +11,24 @@ bool HasVisualRegion(float inPoint, float outPoint) noexcept {
 
 void AuditionNativeIntentWorkflow::toggleVisibleFooterPlayback(
     AuditionNativeTransportEffects& effects) {
-    if (effects.isPlaying()) {
-        effects.pause();
-        return;
-    }
+    if (!effects.hasPendingStopReset()) {
+        if (effects.isPlaying()) {
+            effects.pause();
+            return;
+        }
 
-    const float inPoint = effects.regionIn();
-    const float outPoint = effects.regionOut();
-    const bool hasRegion = HasVisualRegion(inPoint, outPoint);
-    const bool hasFade = effects.regionFadeIn() > 1.0e-6f ||
-                         effects.regionFadeOut() > 1.0e-6f;
-    if ((hasRegion && hasFade) || effects.regionLoopEnabled()) {
-        effects.playRegion(
-            effects.regionLoopEnabled(),
-            effects.regionFadeIn(),
-            effects.regionFadeOut());
-        return;
+        const float inPoint = effects.regionIn();
+        const float outPoint = effects.regionOut();
+        const bool hasRegion = HasVisualRegion(inPoint, outPoint);
+        const bool hasFade = effects.regionFadeIn() > 1.0e-6f ||
+                             effects.regionFadeOut() > 1.0e-6f;
+        if ((hasRegion && hasFade) || effects.regionLoopEnabled()) {
+            effects.playRegion(
+                effects.regionLoopEnabled(),
+                effects.regionFadeIn(),
+                effects.regionFadeOut());
+            return;
+        }
     }
     effects.play();
 }
