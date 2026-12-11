@@ -29,6 +29,7 @@
 #include "FileBrowser.h"
 #include "Localization.h"
 #include "PlaybackHistoryStateAdapter.h"
+#include "RelinkWorkflow.h"
 #include "StartupWebUi.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
@@ -883,6 +884,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             _appState->scanThread.join();
         }
         _appState->joinRetiredScanThreads();
+        aura::ui::ShutdownRelinkWorkflow(*_appState);
         aura::GlobalBackfillWorkerPool().stop();
         _appState->database.stopFileSystemWatcher();
     }

@@ -25,7 +25,7 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
             r"--state\.dbSwitchSettleFramesRemaining; \} .*RenderUI\(state\);",
         )
 
-    def test_database_and_cover_workers_stop_before_app_state_is_destroyed(self):
+    def test_workers_stop_before_app_state_is_destroyed(self):
         host = HOST.read_text(encoding="utf-8")
         shutdown = host.split("- (void)applicationWillTerminate:", 1)[1].split("\n}", 1)[0]
         shutdown_steps = (
@@ -37,6 +37,7 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
             "_appState->requestCancelScanTask();",
             "_appState->scanThread.join();",
             "_appState->joinRetiredScanThreads();",
+            "aura::ui::ShutdownRelinkWorkflow(*_appState);",
             "aura::GlobalBackfillWorkerPool().stop();",
             "_appState->database.stopFileSystemWatcher();",
             "CoverModule::ShutdownCoverWallPrecache();",
