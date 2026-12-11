@@ -250,7 +250,9 @@ class ReleaseNotesChecks(unittest.TestCase):
         cover = next(
             item for section in current_notes.sections if section.title == '封面' for item in section.items
         )
-        self.assertEqual(cover.author, 'HarkenDeveloper-zhongziyu · AesoVita')
+        self.assertEqual(cover.author, 'AesoVita')
+        self.assertNotIn('AesoVita', cover.text)
+        self.assertNotIn('AesoVita', cover.text_en)
         self.assertNotIn('#', cover.text)
         self.assertNotIn('#', cover.text_en)
         others = {
