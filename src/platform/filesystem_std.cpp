@@ -47,6 +47,16 @@ void fillDirectoryEntry(const std::filesystem::directory_entry& native,
     outEntry.pathUtf8 = native.path().u8string();
 #endif
     outEntry.isDirectory = native.is_directory(ec);
+#ifdef __APPLE__
+    // A dangling link (such as /.VolumeIcon.icns) is an entry with no target type.
+    if (ec == std::errc::no_such_file_or_directory) {
+        std::error_code linkError;
+        if (native.is_symlink(linkError)) {
+            ec.clear();
+            return;
+        }
+    }
+#endif
     if (ec) return;
     outEntry.isRegularFile = native.is_regular_file(ec);
     if (ec || !outEntry.isRegularFile) return;

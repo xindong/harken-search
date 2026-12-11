@@ -652,7 +652,7 @@ struct DraftWorkbench {
     std::shared_ptr<std::atomic<bool>> stopWaveform;
     std::future<PackOutcome> exportJob;
     std::shared_ptr<std::atomic<bool>> cancel;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     struct ReaperMedia {
         DraftContent content;
         std::shared_ptr<TemporaryWave> transfer;
@@ -666,7 +666,7 @@ struct DraftWorkbench {
     ~DraftWorkbench() {
         if (cancel) cancel->store(true);
         if (stopWaveform) stopWaveform->store(true);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         if (cancelReaperMedia) cancelReaperMedia->store(true);
 #endif
     }
@@ -2327,7 +2327,7 @@ const char* ExportNameProblem(const std::string& name)
     return nullptr;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 void UpdateReaperMedia(DraftWorkbench& workbench, bool enabled)
 {
     const auto key = std::make_pair(workbench.editor.Revision(), DraftExportRate(workbench));
@@ -2368,6 +2368,27 @@ void UpdateReaperMedia(DraftWorkbench& workbench, bool enabled)
 }
 #endif
 
+// The package file written to disk, with the actions that belong to it. Both
+// targets show the same row so the exported result reads the same everywhere.
+void DrawWrittenPackage(DraftWorkbench& workbench, bool dragToNuendo)
+{
+    if (workbench.outputRevision != workbench.editor.Revision() ||
+        workbench.outputRate != DraftExportRate(workbench) || workbench.writtenPath.empty() ||
+        workbench.exportJob.valid())
+        return;
+    std::error_code error;
+    const bool exists = std::filesystem::is_regular_file(Utf8ToPath(workbench.writtenPath), error);
+    ImGui::TextUnformatted(FileNameOf(workbench.writtenPath));
+    if (dragToNuendo) {
+        DraftButton(L(ClipDraft_DragNuendo), ICON_LC_UPLOAD, false, exists);
+        if (exists && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+            StartClipPackageDrag(workbench.writtenPath);
+        ImGui::SameLine();
+    }
+    if (DraftButton(L(ClipDraft_Reveal), ICON_LC_FOLDER_OPEN, false, exists))
+        Platform::OpenInFileManager(workbench.writtenPath);
+}
+
 void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
 {
     ReadingTextScope reading;
@@ -2381,7 +2402,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
     ImGui::SetNextWindowSize(ImVec2(std::min(width, ImGui::GetWindowViewport()->WorkSize.x - 2 * metrics::kGap8), 0),
                              ImGuiCond_Always);
     if (!aura::ui::BeginAlertDialog(title, title)) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         UpdateReaperMedia(workbench, false);
 #endif
         return;
@@ -2403,7 +2424,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
     ImGui::SameLine(labelWidth);
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##draft-target", workbench.reaperTarget ? L(ClipDraft_TargetReaper) : L(ClipDraft_TargetNuendo))) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         if (ImGui::Selectable(L(ClipDraft_TargetReaper), workbench.reaperTarget))
             workbench.reaperTarget = true;
 #endif
@@ -2411,7 +2432,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
             workbench.reaperTarget = false;
         ImGui::EndCombo();
     }
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
     workbench.reaperTarget = false;
 #endif
     ImGui::AlignTextToFramePadding();
@@ -2427,7 +2448,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
     }
     ImGui::Separator();
     const bool hasAudio = DraftEnd(content) > 0 && workbench.missing.empty() && !problem;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     UpdateReaperMedia(workbench, workbench.reaperTarget && DraftEnd(content) > 0 && workbench.missing.empty());
 #endif
     if (!workbench.missing.empty()) {
@@ -2437,7 +2458,16 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
         ImGui::PopStyleColor();
     }
     if (workbench.reaperTarget) {
-#ifdef _WIN32
+#ifdef __APPLE__
+        if (DraftButton(L(Main_InstallReaperBridge))) {
+            const auto result = InstallMacReaperClipDrop();
+            const auto* message = result == MacReaperClipDropInstall::Installed ? L(ClipDraft_ReaperInstallDone)
+                : result == MacReaperClipDropInstall::ReaperRunning ? L(ClipDraft_ReaperInstallClose)
+                : L(ClipDraft_ReaperInstallFailed);
+            ReportDraft(state, workbench, message);
+        }
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
         auto* media = workbench.reaperMedia ? &*workbench.reaperMedia : nullptr;
         const bool ready = hasAudio && media && media->transfer;
         DraftButton(L(ClipDraft_DragReaper), ICON_LC_UPLOAD, false, ready, L(ClipDraft_ReaperDropHint),
@@ -2446,9 +2476,20 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
             const auto transfer = media->transfer;
             media->content.title = workbench.exportName;
             if (SaveDraft(transfer->file, media->content))
-                StartClipPackageDrag(transfer->file.u8string(), true);
+                StartClipPackageDrag(transfer->file.u8string(), true, transfer);
             else
                 ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
+        }
+        ImGui::SameLine();
+        if (workbench.exportJob.valid()) {
+            if (DraftButton(L(ClipDraft_CancelExport)))
+                workbench.cancel->store(true);
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(L(ClipDraft_Exporting));
+        } else if (DraftButton(L(ClipDraft_ExportPackage), ICON_LC_DOWNLOAD, false, hasAudio, nullptr,
+                               aura::ui::ButtonVariant::Secondary)) {
+            StartDraftExport(state, workbench);
         }
         if (hasAudio && !media)
             ImGui::TextUnformatted(L(ClipDraft_Exporting));
@@ -2459,6 +2500,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
             ImGui::TextWrapped("%s%s%s", reason, media->outcome.detail.empty() ? "" : ": ",
                                media->outcome.detail.c_str());
         }
+        DrawWrittenPackage(workbench, false);
 #endif
     } else {
         if (workbench.exportJob.valid()) {
@@ -2471,19 +2513,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
                                aura::ui::ButtonVariant::PrimaryTransfer)) {
             StartDraftExport(state, workbench);
         }
-        if (workbench.outputRevision == workbench.editor.Revision() &&
-            workbench.outputRate == DraftExportRate(workbench) && !workbench.writtenPath.empty() &&
-            !workbench.exportJob.valid()) {
-            std::error_code error;
-            const bool exists = std::filesystem::is_regular_file(Utf8ToPath(workbench.writtenPath), error);
-            ImGui::TextUnformatted(FileNameOf(workbench.writtenPath));
-            DraftButton(L(ClipDraft_DragNuendo), ICON_LC_UPLOAD, false, exists);
-            if (exists && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
-                StartClipPackageDrag(workbench.writtenPath);
-            ImGui::SameLine();
-            if (DraftButton(L(ClipDraft_Reveal), ICON_LC_FOLDER_OPEN, false, exists))
-                Platform::OpenInFileManager(workbench.writtenPath);
-        }
+        DrawWrittenPackage(workbench, true);
     }
     aura::ui::EndAlertDialog();
 }
@@ -3593,6 +3623,7 @@ void OpenRecordsInWorkbench(AppState& state, const std::vector<AudioRecord>& rec
 }
 
 void OpenTrackWindow(AppState& state) {
+    if (!AppEnabled) return;
     constexpr char moduleId[] = "mod-clip-tracks";
     state.panelClipTracks.visible = true;
     // Opens docked like the other function windows; inside a tab group it
@@ -3603,6 +3634,7 @@ void OpenTrackWindow(AppState& state) {
 }
 
 void RenderTrackWindowContent(AppState& state) {
+    if (!AppEnabled) return;
     auto& workbench = Workbench();
     PollDraftExport(state, workbench);
     const auto previous = workbench.editor.Revision();
@@ -3651,7 +3683,7 @@ void RenderTrackWindowContent(AppState& state) {
 
 void DrawDraftContextItems(AppState& state, const std::vector<AudioRecord>& records)
 {
-    if (records.empty())
+    if (!AppEnabled || records.empty())
         return;
     auto& workbench = Workbench();
     // Several sounds also take a folder track.

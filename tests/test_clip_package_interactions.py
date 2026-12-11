@@ -87,8 +87,9 @@ def test_clip_package_filter_is_persisted_and_clears_with_file_type_chips():
     assert '{"showClipPackage", state.showClipPackage ? "1" : "0"}' in MAIN
     assert "state.showClipPackage = true;" in MAIN  # All / clear paths
     chip = MAIN.split("// Check file-type visibility filter.", 1)[1].split("// Check channel filter", 1)[0]
-    assert "{state.showClipPackage, L(Filter_ClipPackages)}" in chip
-    assert "state.showWv && state.showClipPackage;" in chip
+    assert "AppEnabled ? L(Filter_ClipPackages) : nullptr" in chip
+    assert "if (!ft.label) continue;" in chip
+    assert "if (HasFileTypeFilter(state))" in chip
 
 
 def test_package_import_keeps_source_start_and_uses_a_unique_media_dir():
@@ -110,3 +111,26 @@ def test_playlist_cache_key_tracks_database_revision():
     key = TRACK_VIEW.split("struct DraftPlaylistKey {", 1)[1].split("};", 1)[0]
     assert "std::uint64_t revision" in key
     assert "state.database.dataRevision()" in TRACK_VIEW
+
+
+def test_each_target_can_export_the_clip_package_to_disk():
+    dialog = TRACK_VIEW.split("void DrawDraftExport(", 1)[1].split("void DraftFollowEdit", 1)[0]
+    reaper = dialog.split("if (workbench.reaperTarget) {", 1)[1].split("} else {", 1)[0]
+    assert 'L(ClipDraft_ExportPackage)' in reaper
+    assert "StartDraftExport(state, workbench)" in reaper
+    assert "DrawWrittenPackage(workbench, false)" in reaper
+    assert "DrawWrittenPackage(workbench, true)" in dialog
+    # One shared row draws the exported file for both targets.
+    row = TRACK_VIEW.split("void DrawWrittenPackage(", 1)[1].split("void DrawDraftExport(", 1)[0]
+    assert "L(ClipDraft_Reveal)" in row
+    assert "workbench.writtenPath" in row
+
+
+def test_the_export_package_label_exists_in_all_three_languages():
+    import json
+
+    ledger = json.loads((ROOT / "locale/harken.ui.strings.json").read_text(encoding="utf-8"))
+    rows = ledger["entries"]
+    entry = next(item for item in rows if item["id"] == "ClipDraft_ExportPackage")
+    for key in ("zh", "en", "ja"):
+        assert entry[key].strip()

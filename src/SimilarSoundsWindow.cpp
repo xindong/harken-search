@@ -727,53 +727,11 @@ void RenderSimilarSoundsContent(AppState& state, bool independentLayout) {
 }
 
 void RenderSimilarSoundsWindow(AppState& state) {
-    if (!state.similarSoundsWorkflow) return;
-    if (!state.panelSimilarSounds.floating) return;
-    PollSimilarSoundsWorkflow(state);
-    HarkenSearch::SimilarityWorkflow& workflow = *state.similarSoundsWorkflow;
-
-    const bool windowWasOpen = state.similarSoundsWindow.open;
-    aura::ui::StandaloneWindowOptions windowOptions;
-    const bool customTheme = state.settings.theme == AppTheme::Custom ||
-        state.settings.useCustomColors || ThemeColors::customized();
-    if (customTheme) {
-        const auto& theme = ThemeColors::current();
-        windowOptions.windowBackground = ImLerp(
-            theme.metadataPanelBG, theme.resultsBG, 0.45f);
-    }
-    if (!aura::ui::BeginStandaloneWindow(
-            L(Similar_Title), "##SimilarSoundsWindow", &state.similarSoundsWindow,
-            windowOptions)) {
-        if (windowWasOpen && !state.similarSoundsWindow.open) {
-            workflow.Invalidate();
-            state.similarSoundsSelectedRow = -1;
-            state.similarSoundsLocalReference.reset();
-            state.panelSimilarSounds.visible = false;
-        }
+    if (!state.similarSoundsWorkflow || state.panelSimilarSounds.visible ||
+        !state.panelSimilarSounds.floating) {
         return;
     }
-    const bool windowFocused =
-        ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-    // Host RenderUI calls driveFloatingDockDrag("similar-sounds") for native caption
-    // and inner-strip docking; this window only binds the extra viewport HWND.
-    if (ImGuiViewport* vp = ImGui::GetWindowViewport()) {
-        aura::ui::dock::BindNativeCaptionModule(vp->PlatformHandle, "similar-sounds");
-        const bool nativeHeld = aura::ui::dock::NativeCaptionDragging() &&
-            aura::ui::dock::NativeCaptionModuleId() == "similar-sounds";
-        if (aura::ui::dock::ShouldRequestStandaloneMoveFromNativeDrag(
-                nativeHeld, state.panelSimilarSounds.floating)) {
-            const ImVec2 pos = ImGui::GetWindowPos();
-            state.similarSoundsWindow.restorePos = pos;
-            state.similarSoundsWindow.requestMove = true;
-        }
-    }
-    const bool IsTitleBarHovered = ImGui::GetCurrentWindowRead() &&
-        ImGui::GetCurrentWindowRead()->TitleBarRect().Contains(ImGui::GetMousePos());
-    if (IsTitleBarHovered && ImGui::IsMouseDragging(0)) {
-        state.panelSimilarSounds.wasDragging = true;
-    }
-    DrawSimilarSoundsBody(state, windowFocused);
-    aura::ui::EndStandaloneWindow();
+    PollSimilarSoundsWorkflow(state);
 }
 
 } // namespace aura::ui
