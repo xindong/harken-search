@@ -49,6 +49,7 @@ SHA256 = re.compile(r'[0-9a-f]{64}', re.I)
 VERSION = re.compile(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)')
 CONTRIBUTORS = {'Cindy', 'HarkenDeveloper-zhongziyu'}
 ITEM_AUTHORS = ('Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web')
+REQUIRED_ITEM_AUTHORS = ('Cindy', 'HarkenDeveloper-zhongziyu')
 PER_ITEM_AUTHOR_VERSION = (1, 0, 48)
 
 
@@ -84,7 +85,6 @@ class Notes:
     headline_en: str
     contributors: tuple[str, ...]
     sections: tuple[NoteSection, ...]
-    shown_contributors: tuple[str, ...] = ()
 
     @property
     def item_count(self):
@@ -135,11 +135,10 @@ def capture_notes(entry):
             for item in record['items']
         ]
         sections = group_rows(rows)
-    names = tuple(clean(name) for name in record.get('contributors', []))
     return Notes(
         clean(record.get('version')), clean(record.get('release_date')),
         clean(record.get('headline')), clean(record.get('headline_en')),
-        names, tuple(sections), shown_contributor_names(record, names),
+        tuple(clean(name) for name in record.get('contributors', [])), tuple(sections),
     )
 
 
@@ -158,36 +157,28 @@ def version_parts(version):
     return tuple(int(part) for part in version.split('.'))
 
 
-def uses_item_authors(notes):
-    parts = version_parts(notes.version)
-    return parts is None or parts >= PER_ITEM_AUTHOR_VERSION
+def per_item_authors(version):
+    parts = version_parts(version)
+    return parts is not None and parts >= PER_ITEM_AUTHOR_VERSION
+
+
+def section_has_contributors(section):
+    names = section.get('contributors') if isinstance(section, dict) else None
+    return isinstance(names, list) and any(clean(name) for name in names)
 
 
 def displayed_author(section, group, item):
-    '''The notice row reads the group name. A section submitter list replaces that name on object rows and leaves them blank.'''
-    name = clean(group.get('name')) if isinstance(group, dict) else ''
-    if isinstance(item, dict) and section.get('contributors'):
+    '''The notice shows the group name beside an item title. A section submitter list replaces that name.'''
+    if not isinstance(group, dict):
         return ''
-    return name
+    if isinstance(item, dict) and section_has_contributors(section):
+        return ''
+    return clean(group.get('name'))
 
 
-def shown_contributor_names(record, names):
-    '''Match the notice parser: section submitters and group names join the bottom line once.'''
-    shown = list(names)
-    for section in record.get('sections', []):
-        extras = list(section.get('contributors') or [])
-        extras.extend(
-            group.get('name') for group in section.get('items') or [] if isinstance(group, dict)
-        )
-        for name in extras:
-            name = clean(name)
-            if name and name not in shown:
-                shown.append(name)
-    return tuple(shown)
-
-
-def issue(field, expected, actual):
-    return {'field': field, 'expected': expected, 'actual': actual}
+def expected_contributor_list(authors):
+    present = set(authors) | set(REQUIRED_ITEM_AUTHORS)
+    return tuple(name for name in ITEM_AUTHORS if name in present)
 
 
 def item_author_issues(notes):
@@ -203,15 +194,18 @@ def item_author_issues(notes):
                 ))
             else:
                 seen.append(item.author)
-    expected = {'Cindy', *(name for name in ITEM_AUTHORS if name != 'Cindy' and name in seen)}
-    names = notes.shown_contributors or notes.contributors
-    if names.count('Cindy') != 1 or len(names) != len(set(names)) or set(names) != expected:
+    expected = expected_contributor_list(seen)
+    if notes.contributors != expected:
         issues.append(issue(
             'contributors',
-            'Cindy once; each other allowed name once only when an item names that person',
-            names,
+            'appeared names once, fixed order, including Cindy and HarkenDeveloper-zhongziyu',
+            notes.contributors,
         ))
     return issues
+
+
+def issue(field, expected, actual):
+    return {'field': field, 'expected': expected, 'actual': actual}
 
 
 def iter_notes_text(notes):
@@ -234,40 +228,38 @@ def content_issues(notes):
         valid_date = False
     if not valid_date:
         issues.append(issue('release_date', 'YYYY-MM-DD', notes.release_date))
-    if uses_item_authors(notes):
+    if per_item_authors(notes.version):
         issues.extend(item_author_issues(notes))
-        allowed_in_prose = ITEM_AUTHORS
+        blocked_names = ITEM_AUTHORS
     else:
         names = notes.contributors
         if 'Cindy' not in names or set(names) - CONTRIBUTORS or len(names) != len(set(names)):
             issues.append(issue('contributors', 'Cindy once; optional HarkenDeveloper-zhongziyu once', names))
-        allowed_in_prose = CONTRIBUTORS
+        blocked_names = CONTRIBUTORS
     if not notes.sections or any(not section.items for section in notes.sections):
         issues.append(issue('sections', 'one or more nonempty sections', notes.item_count))
     for field, chinese, _, required in iter_notes_text(notes):
         if (required and not chinese) or PR_NUMBER.search(chinese) or any(
-            name in chinese for name in allowed_in_prose
+            name in chinese for name in blocked_names
         ):
             issues.append(issue(field, 'nonempty, no PR number or contributor name', chinese))
     return issues
 
 
 def english_issues(notes):
-    allowed_in_prose = ITEM_AUTHORS if uses_item_authors(notes) else CONTRIBUTORS
+    blocked_names = ITEM_AUTHORS if per_item_authors(notes.version) else CONTRIBUTORS
     return [
         issue(field + '_en', 'nonempty English without Han text, PR number or contributor name', translation)
         for field, _, translation, required in iter_notes_text(notes)
         if (required and not english(translation))
         or PR_NUMBER.search(translation)
-        or any(name in translation for name in allowed_in_prose)
+        or any(name in translation for name in blocked_names)
     ]
 
 
-def note_differences(expected, actual, *, language, compare_headline=True, compare_author=None):
+def note_differences(expected, actual, *, language, compare_headline=True, compare_author=False):
     issues = []
     suffix = '_en' if language == 'en' else ''
-    if compare_author is None:
-        compare_author = uses_item_authors(expected) or uses_item_authors(actual)
 
     def compare(field, first, second):
         if first != second:
@@ -283,7 +275,7 @@ def note_differences(expected, actual, *, language, compare_headline=True, compa
         compare(f'{prefix}.item_count', len(left.items), len(right.items))
         for offset, (first, second) in enumerate(zip(left.items, right.items)):
             fields = ['title' + suffix, 'text' + suffix]
-            if compare_author:
+            if compare_author and language != 'en':
                 fields.append('author')
             for field in fields:
                 compare(f'{prefix}.items[{offset}].{field}', getattr(first, field), getattr(second, field))
@@ -737,10 +729,10 @@ def check_notes(report, name, notes, source):
                translated=notes.translated_count, items=notes.item_count)
 
 
-def compare_notes(report, name, expected, actual, evidence, language='zh', *, headline=True, author=None):
+def compare_notes(report, name, expected, actual, evidence, language='zh', *, headline=True, authors=False):
     report.compare(name, evidence, expected, actual,
                    lambda left, right: note_differences(
-                       left, right, language=language, compare_headline=headline, compare_author=author))
+                       left, right, language=language, compare_headline=headline, compare_author=authors))
 
 
 def check_online_notes(report, args, version, zip_notes, manifest):
@@ -772,7 +764,7 @@ def check_online_notes(report, args, version, zip_notes, manifest):
             for language in ('zh', 'en'):
                 label = f'{target}.{left}_vs_{right}.{language}'
                 compare_notes(report, label, readings[left], readings[right],
-                              [sources[left][1], sources[right][1]], language)
+                              [sources[left][1], sources[right][1]], language, authors=True)
         if online and target == version:
             entry = report.read('online.identity_read', online_path, lambda: version_entry(online, target))
             if entry:
@@ -787,7 +779,7 @@ def check_online_notes(report, args, version, zip_notes, manifest):
                                       lambda: capture_website(version_entry(document, target),
                                                               translated=language == 'en')) if document else None
             compare_notes(report, f'site.static.{target}.{language}.sync', readings['repository'],
-                          site_record, [str(args.history), *evidence], language, headline=False, author=False)
+                          site_record, [str(args.history), *evidence], language, headline=False)
     return reference, locations
 
 
@@ -807,8 +799,7 @@ def verify_website(report, reference, locations, output):
             report.add(name + '.clipping', evidence, website_clipping_issues(geometry),
                        measured_text_rects=len(geometry['text']))
             actual = capture_website(geometry['record'], translated=language == 'en')
-            compare_notes(report, name + '.sync', notes, actual, evidence, language, headline=False,
-                          author=False)
+            compare_notes(report, name + '.sync', notes, actual, evidence, language, headline=False)
             shown_headline = clean(geometry['record'].get('headline'))
             if not shown_headline or notes is None:
                 report.add(name + '.headline', evidence, status='not_verified',
@@ -1034,10 +1025,11 @@ def verify_candidate(report, args):
         expected = records['repository']
         for language in ('zh', 'en'):
             compare_notes(report, f'candidate.{version}.package.{language}.sync', expected,
-                          records['package'], [str(args.history), str(args.candidate_package)], language)
+                          records['package'], [str(args.history), str(args.candidate_package)], language,
+                          authors=True)
             compare_notes(report, f'candidate.{version}.site.{language}.sync', expected,
                           records[f'site.{language}'], [str(args.history), str(args.candidate_website_feed)],
-                          language, headline=False, author=False)
+                          language, headline=False)
 
 
 def verify(args):
