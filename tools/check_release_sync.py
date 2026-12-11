@@ -48,6 +48,9 @@ PR_NUMBER = re.compile(r'(?:\b(?:PR|pull request)\s*#?\s*|/pull/|(?<!\w)#)\d+\b'
 SHA256 = re.compile(r'[0-9a-f]{64}', re.I)
 VERSION = re.compile(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)')
 CONTRIBUTORS = {'Cindy', 'HarkenDeveloper-zhongziyu'}
+ITEM_AUTHORS = ('Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web')
+REQUIRED_ITEM_AUTHORS = ('Cindy', 'HarkenDeveloper-zhongziyu')
+PER_ITEM_AUTHOR_VERSION = (1, 0, 48)
 
 
 def clean(value):
@@ -64,6 +67,7 @@ class NoteItem:
     text_en: str = ''
     title: str = ''
     title_en: str = ''
+    author: str = ''
 
 
 @dataclass(frozen=True)
@@ -105,15 +109,17 @@ def capture_notes(entry):
         for group in section.get('items', []):
             localized = group.get('list_en', {})
             for item in group.get('list', []):
+                author = displayed_author(section, group, item)
                 if isinstance(item, str):
                     translation = localized.get(item) if isinstance(localized, dict) else None
-                    items.append(NoteItem(clean(item), clean(translation)))
+                    items.append(NoteItem(clean(item), clean(translation), author=author))
                 elif isinstance(item, dict):
                     items.append(NoteItem(
                         clean(item.get('description', item.get('text'))),
                         clean(item.get('description_en', item.get('text_en'))),
                         clean(item.get('title')),
                         clean(item.get('title_en')),
+                        author,
                     ))
                 else:
                     raise ValueError('release-notes item must be a string or object')
@@ -124,6 +130,7 @@ def capture_notes(entry):
             (categories[item['category']], '', NoteItem(
                 clean(item.get('text')), clean(item.get('text_en')),
                 clean(item.get('title', item.get('area'))), clean(item.get('title_en')),
+                clean(item.get('by')),
             ))
             for item in record['items']
         ]
@@ -142,6 +149,59 @@ def group_rows(rows):
             sections.append((title, title_en, []))
         sections[-1][2].append(item)
     return [NoteSection(title, title_en, tuple(items)) for title, title_en, items in sections]
+
+
+def version_parts(version):
+    if not VERSION.fullmatch(version or ''):
+        return None
+    return tuple(int(part) for part in version.split('.'))
+
+
+def per_item_authors(version):
+    parts = version_parts(version)
+    return parts is not None and parts >= PER_ITEM_AUTHOR_VERSION
+
+
+def section_has_contributors(section):
+    names = section.get('contributors') if isinstance(section, dict) else None
+    return isinstance(names, list) and any(clean(name) for name in names)
+
+
+def displayed_author(section, group, item):
+    '''The notice shows the group name beside an item title. A section submitter list replaces that name.'''
+    if not isinstance(group, dict):
+        return ''
+    if isinstance(item, dict) and section_has_contributors(section):
+        return ''
+    return clean(group.get('name'))
+
+
+def expected_contributor_list(authors):
+    present = set(authors) | set(REQUIRED_ITEM_AUTHORS)
+    return tuple(name for name in ITEM_AUTHORS if name in present)
+
+
+def item_author_issues(notes):
+    issues = []
+    seen = []
+    for index, section in enumerate(notes.sections):
+        for offset, item in enumerate(section.items):
+            if item.author not in ITEM_AUTHORS:
+                issues.append(issue(
+                    f'sections[{index}].items[{offset}].author',
+                    'one of ' + ', '.join(ITEM_AUTHORS),
+                    item.author,
+                ))
+            else:
+                seen.append(item.author)
+    expected = expected_contributor_list(seen)
+    if notes.contributors != expected:
+        issues.append(issue(
+            'contributors',
+            'appeared names once, fixed order, including Cindy and HarkenDeveloper-zhongziyu',
+            notes.contributors,
+        ))
+    return issues
 
 
 def issue(field, expected, actual):
@@ -168,26 +228,32 @@ def content_issues(notes):
         valid_date = False
     if not valid_date:
         issues.append(issue('release_date', 'YYYY-MM-DD', notes.release_date))
-    names = notes.contributors
-    if 'Cindy' not in names or set(names) - CONTRIBUTORS or len(names) != len(set(names)):
-        issues.append(issue('contributors', 'Cindy once; optional HarkenDeveloper-zhongziyu once', names))
+    if per_item_authors(notes.version):
+        issues.extend(item_author_issues(notes))
+        blocked_names = ITEM_AUTHORS
+    else:
+        names = notes.contributors
+        if 'Cindy' not in names or set(names) - CONTRIBUTORS or len(names) != len(set(names)):
+            issues.append(issue('contributors', 'Cindy once; optional HarkenDeveloper-zhongziyu once', names))
+        blocked_names = CONTRIBUTORS
     if not notes.sections or any(not section.items for section in notes.sections):
         issues.append(issue('sections', 'one or more nonempty sections', notes.item_count))
     for field, chinese, _, required in iter_notes_text(notes):
         if (required and not chinese) or PR_NUMBER.search(chinese) or any(
-            name in chinese for name in CONTRIBUTORS
+            name in chinese for name in blocked_names
         ):
-            issues.append(issue(field, 'nonempty, no PR number or repeated contributor', chinese))
+            issues.append(issue(field, 'nonempty, no PR number or contributor name', chinese))
     return issues
 
 
 def english_issues(notes):
+    blocked_names = ITEM_AUTHORS if per_item_authors(notes.version) else CONTRIBUTORS
     return [
-        issue(field + '_en', 'nonempty English without Han text, PR number or repeated contributor', translation)
+        issue(field + '_en', 'nonempty English without Han text, PR number or contributor name', translation)
         for field, _, translation, required in iter_notes_text(notes)
         if (required and not english(translation))
         or PR_NUMBER.search(translation)
-        or any(name in translation for name in CONTRIBUTORS)
+        or any(name in translation for name in blocked_names)
     ]
 
 
