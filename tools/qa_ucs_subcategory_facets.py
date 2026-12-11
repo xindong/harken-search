@@ -133,15 +133,15 @@ def run(args):
                 user_value = normalized
                 break
         assert user_value, "no user-source value to filter"
-        exact = driver.command({"cmd": "ucs_subcategory", "action": "filter", "value": user_value})
+        driver.command({"cmd": "ucs_subcategory", "action": "filter", "value": user_value})
         exact = settle()
         assert exact["total_count"] == next(row["count"] for row in exact["facets"]
                                             if row["normalized"] == user_value), exact
         assert driver.command({"cmd": "get_results", "offset": 0, "limit": 50})["total"] > 0
         states.append({"state": "exact", "payload": exact, "screenshot": capture("state-2-exact")})
 
-        empty_only = driver.command({"cmd": "ucs_subcategory", "action": "filter",
-                                     "unassigned": True})
+        driver.command({"cmd": "ucs_subcategory", "action": "filter",
+                        "unassigned": True})
         empty_only = settle()
         unassigned_count = next(row["count"] for row in empty_only["facets"] if row["unassigned"])
         assert empty_only["total_count"] == unassigned_count, empty_only

@@ -155,7 +155,7 @@ def run(args):
         done()
 
 
-        state = failing_scan('many', 5, 221)
+        failing_scan('many', 5, 221)
         opened, shot = open_and_return('many', 221, expand=True)
         remember('221-failures-open-and-return', opened, shot)
         # Same finished scan: unreadable per-file records. Counts must survive.
