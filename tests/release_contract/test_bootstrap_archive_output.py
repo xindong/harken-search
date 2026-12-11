@@ -102,7 +102,11 @@ def test_bootstrap_core_link_relationships_remain_unchanged() -> None:
 
 @pytest.mark.parametrize(
     ("path", "target"),
-    ((CMAKE_PATH, "harken_wavpack"), (MCP_CMAKE_PATH, "HarkenExternalAiLibrary")),
+    (
+        (CMAKE_PATH, "harken_wavpack"),
+        (MCP_CMAKE_PATH, "HarkenExternalAiLibrary"),
+        (MCP_CMAKE_PATH, "HarkenExternalAiFileSystem"),
+    ),
 )
 def test_internal_static_libraries_are_outside_release_payload_directory(
     path: Path, target: str
