@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +71,16 @@ assert clicked < call < export < fade_in < fade_out < error < message
 
 assert "AURO_REGION_WAV_EXPORT_DIALOG_SOURCE" in CMAKE
 assert CMAKE.count("${AURO_REGION_WAV_EXPORT_DIALOG_SOURCE}") == 1
+dialog_sources = re.findall(
+    r"^\s*set\(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE\s+(\S+?)\s*\)",
+    CMAKE,
+    flags=re.MULTILINE | re.IGNORECASE,
+)
+assert dialog_sources == [
+    "src/platform/region_wav_export_dialog_win32.cpp",
+    "src/platform/region_wav_export_dialog_macos.mm",
+    "src/platform/region_wav_export_dialog_std.cpp",
+]
 assert "NAME TestRegionWavExportDialogBoundary" in BEHAVIOR
 assert "tests/test_region_wav_export_dialog_boundary.py" in BEHAVIOR
 assert '"src/platform/region_wav_export_dialog.h"' in RULES
