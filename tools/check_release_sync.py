@@ -48,8 +48,9 @@ PR_NUMBER = re.compile(r'(?:\b(?:PR|pull request)\s*#?\s*|/pull/|(?<!\w)#)\d+\b'
 SHA256 = re.compile(r'[0-9a-f]{64}', re.I)
 VERSION = re.compile(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)')
 CONTRIBUTORS = {'Cindy', 'HarkenDeveloper-zhongziyu'}
-ITEM_AUTHORS = ('Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web')
-REQUIRED_ITEM_AUTHORS = ('Cindy', 'HarkenDeveloper-zhongziyu')
+ITEM_AUTHORS = ('HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web')
+REQUIRED_ITEM_AUTHORS = ('HarkenDeveloper-zhongziyu',)
+TOOL_THANKS = '感谢 Cindy 提供开发辅助'
 PER_ITEM_AUTHOR_VERSION = (1, 0, 48)
 
 
@@ -85,6 +86,7 @@ class Notes:
     headline_en: str
     contributors: tuple[str, ...]
     sections: tuple[NoteSection, ...]
+    tool_thanks: tuple[str, ...] = ()
 
     @property
     def item_count(self):
@@ -135,10 +137,18 @@ def capture_notes(entry):
             for item in record['items']
         ]
         sections = group_rows(rows)
+    raw_thanks = record.get('notes')
+    if raw_thanks is None:
+        thanks = ()
+    elif isinstance(raw_thanks, list):
+        thanks = tuple(clean(line) for line in raw_thanks)
+    else:
+        thanks = ('<invalid>',)
     return Notes(
         clean(record.get('version')), clean(record.get('release_date')),
         clean(record.get('headline')), clean(record.get('headline_en')),
         tuple(clean(name) for name in record.get('contributors', [])), tuple(sections),
+        thanks,
     )
 
 
@@ -198,9 +208,11 @@ def item_author_issues(notes):
     if notes.contributors != expected:
         issues.append(issue(
             'contributors',
-            'appeared names once, fixed order, including Cindy and HarkenDeveloper-zhongziyu',
+            'developers once, fixed order, including HarkenDeveloper-zhongziyu; Cindy is not a developer',
             notes.contributors,
         ))
+    if notes.tool_thanks != (TOOL_THANKS,):
+        issues.append(issue('tool_thanks', TOOL_THANKS, notes.tool_thanks))
     return issues
 
 
@@ -230,7 +242,7 @@ def content_issues(notes):
         issues.append(issue('release_date', 'YYYY-MM-DD', notes.release_date))
     if per_item_authors(notes.version):
         issues.extend(item_author_issues(notes))
-        blocked_names = ITEM_AUTHORS
+        blocked_names = (*ITEM_AUTHORS, 'Cindy')
     else:
         names = notes.contributors
         if 'Cindy' not in names or set(names) - CONTRIBUTORS or len(names) != len(set(names)):
@@ -247,7 +259,7 @@ def content_issues(notes):
 
 
 def english_issues(notes):
-    blocked_names = ITEM_AUTHORS if per_item_authors(notes.version) else CONTRIBUTORS
+    blocked_names = (*ITEM_AUTHORS, 'Cindy') if per_item_authors(notes.version) else CONTRIBUTORS
     return [
         issue(field + '_en', 'nonempty English without Han text, PR number or contributor name', translation)
         for field, _, translation, required in iter_notes_text(notes)
