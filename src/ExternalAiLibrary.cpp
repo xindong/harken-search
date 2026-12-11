@@ -1366,6 +1366,9 @@ bool ExternalAiLibrary::ApplyMetadata(std::int64_t fileId, const Json& fields, s
     constexpr const char* searchableColumns[] = {
         "subcategory", "fx_name", "user_comments", "library", "cd_title", "composer",
         "bpm", "musical_key", "mood", "show_name", "designer", "short_id",
+        // The desktop app indexes track_year too; dropping it here would make an
+        // MCP metadata edit silently remove the year from the search text.
+        "track_year",
     };
     std::vector<std::string> presentColumns;
     for (const char* column : searchableColumns) {

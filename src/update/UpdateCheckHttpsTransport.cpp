@@ -109,7 +109,7 @@ bool IsCompanyCloudStableManifestUrl(const std::string& url) {
         url.find('#') != std::string::npos) {
         return false;
     }
-    const std::string preferred(PreferredStableManifestUrl());
+    const std::string preferred(ActivePreferredStableManifestUrl());
     if (!preferred.empty() && (url == preferred || url == preferred + ".sig")) {
         return true;
     }

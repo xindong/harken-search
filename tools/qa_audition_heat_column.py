@@ -619,8 +619,6 @@ def run_after(runner, root, out, fixtures, facts, check, report):
     time.sleep(0.5)
     columns = runner.columns()
     heat = heat_column(columns)
-    file_name, waveform = columns[0], columns[1]
-    header_y = heat["y1"] - 4
     before_width = heat["width"]
     neighbours = {c["name"]: c["width"] for c in (file_name, waveform)}
     runner.drag((heat["x1"] - 2, heat["y1"] - 4), (heat["x1"] + 70, heat["y1"] - 4),

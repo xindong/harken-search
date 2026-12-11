@@ -212,16 +212,13 @@ def main() -> int:
         time.sleep(1.2)
         theme(LIGHT_THEME, settle=1.0)
         # ---- state 2: pointer resting on a heat cell ------------------------
-        value = results()
         command(cmd="results_table", scroll_x=5000.0)
         time.sleep(0.4)
         value = results()
-        heat = next(c for c in value["columns"] if c["name"] in HEAT_NAMES)
         cell = value["heat_cell"]
         pointer((cell[0] + cell[2]) * 0.5, (cell[1] + cell[3]) * 0.5 - 10)
         time.sleep(0.6)
         value = results()
-        heat = next(c for c in value["columns"] if c["name"] in HEAT_NAMES)
         crop = crop_of(value)
         frames, diffs, settle_diff = settle_frames("hover-light", crop, args.settle)
         check("list stays identical while the pointer rests on a heat cell", not any(diffs),

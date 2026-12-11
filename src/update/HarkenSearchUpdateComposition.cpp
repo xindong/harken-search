@@ -210,7 +210,7 @@ void StartHarkenSearchAutomaticUpdate() {
             // Stable discovery uses manifest-win-x64-stable.json from the
             // company-cloud mirror; the signed asset identity remains GitHub.
             config.check.manifestUrl = CompanyCloudStableManifestUrl();
-            const std::string_view preferred = PreferredStableManifestUrl();
+            const std::string_view preferred = ActivePreferredStableManifestUrl();
             if (!preferred.empty() && preferred != config.check.manifestUrl) {
                 config.check.fallbackManifestUrl = config.check.manifestUrl;
                 config.check.manifestUrl = preferred;

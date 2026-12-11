@@ -1128,15 +1128,22 @@ static const char* kRecordColumnsAf =
     "af.musical_key_camelot, af.key_confidence, af.key_source, af.bpm_confidence, af.bpm_source, "
     "af.mood_valence, af.mood_arousal, af.mood_source";
 
-static const char* SearchRecordColumns(bool hasHarkenMeta) {
-    if (hasHarkenMeta) return kRecordColumnsAf;
-    static const std::string legacyColumns = [] {
-        constexpr std::string_view column = "af.harken_meta";
-        std::string columns = kRecordColumnsAf;
-        columns.replace(columns.find(column), column.size(), "NULL");
-        return columns;
-    }();
-    return legacyColumns.c_str();
+static const char* SearchRecordColumns(bool hasHarkenMeta, bool hasUserSubcategory) {
+    if (hasHarkenMeta && hasUserSubcategory) return kRecordColumnsAf;
+    // Older libraries are opened read-only without a schema upgrade, so an
+    // optional column degrades to a placeholder instead of failing the whole
+    // search. Keep this list in step with the columns added to kRecordColumnsAf.
+    static thread_local std::string variant;
+    variant = kRecordColumnsAf;
+    const auto substitute = [](std::string& sql, std::string_view column, std::string_view replacement) {
+        const auto position = sql.find(column);
+        if (position != std::string::npos) {
+            sql.replace(position, column.size(), replacement);
+        }
+    };
+    if (!hasHarkenMeta) substitute(variant, "af.harken_meta", "NULL");
+    if (!hasUserSubcategory) substitute(variant, "af.user_subcategory", "''");
+    return variant.c_str();
 }
 
 // Forward declaration (used by schema helpers below)
@@ -3130,6 +3137,7 @@ bool Database::openReadOnlyConnection(const std::string& dbPath) {
     const auto audioColumns = getTableColumns(m_db, "audio_files");
     m_hasId3TextTags = std::find(audioColumns.begin(), audioColumns.end(), "id3_text_tags") != audioColumns.end();
     m_hasHarkenMeta = std::find(audioColumns.begin(), audioColumns.end(), "harken_meta") != audioColumns.end();
+    m_hasUserSubcategory = std::find(audioColumns.begin(), audioColumns.end(), "user_subcategory") != audioColumns.end();
     ensureSearchSuggestionVocabulary(m_db, nullptr);
 
     // Read-only connections must not create missing sidecars beside the source DB.
@@ -3556,6 +3564,7 @@ bool Database::createTables(UcsIndexOpenPolicy ucsIndexPolicy) {
     ensureColumn(m_db, "audio_files", "track_colour", "TEXT");
     // Harken-owned AI classification JSON; preserved across rescans.
     m_hasHarkenMeta = ensureColumn(m_db, "audio_files", "harken_meta", "TEXT DEFAULT ''");
+    m_hasUserSubcategory = ensureColumn(m_db, "audio_files", "user_subcategory", "TEXT");
 
     // Audio similarity features (F-028)
     ensureColumn(m_db, "audio_files", "audio_features", "BLOB");
@@ -8032,13 +8041,13 @@ std::vector<AudioRecord> Database::searchFilesRandom(const SearchFilter& filter,
         : " AND af.id IN (" + bq.coverKeySubquery + ")";
     std::string sql;
     if (bq.hasFtsJoin) {
-        sql = "SELECT " + std::string(kRecordColumnsAf) + " FROM audio_files af "
+        sql = "SELECT " + std::string(SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory)) + " FROM audio_files af "
               "JOIN ("
               "  SELECT af.id AS id " + bq.fromClause + " " + bq.whereClause + coverInClause +
               "  ORDER BY RANDOM() LIMIT " + std::to_string(limit) +
               ") temp ON af.id = temp.id";
     } else {
-        sql = "SELECT " + std::string(kRecordColumnsAf) + " FROM audio_files af "
+        sql = "SELECT " + std::string(SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory)) + " FROM audio_files af "
               "JOIN ("
               "  SELECT af.id AS id " + bq.fromClause + " " + bq.whereClause +
               "  ORDER BY RANDOM() LIMIT " + std::to_string(limit) +
@@ -8222,7 +8231,7 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         // and sorting a million candidates in a temp B-tree.
         fromClauseForSearch = "FROM audio_files af INDEXED BY idx_files_name_natural";
     }
-    const std::string searchColumns = std::string(SearchRecordColumns(m_hasHarkenMeta)) +
+    const std::string searchColumns = std::string(SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory)) +
         (m_hasId3TextTags ? ", af.id3_text_tags" : "");
     if (bq.canUseFtsSnippet) {
         sql =
@@ -15774,7 +15783,7 @@ std::vector<AudioRecord> Database::getPlaylistFiles(int64_t playlistId) {
     std::vector<AudioRecord> results;
     if (!m_db) return results;
 
-    std::string sql = std::string("SELECT ") + kRecordColumnsAf +
+    std::string sql = std::string("SELECT ") + SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory) +
         " FROM audio_files af"
         " INNER JOIN playlist_items pi ON af.id = pi.file_id"
         " WHERE pi.playlist_id = ?"
@@ -15804,7 +15813,7 @@ std::vector<AudioRecord> Database::getPlaylistFilesPage(int64_t playlistId, int 
     if (!m_db) return results;
     if (offset < 0) offset = 0;
 
-    std::string sql = std::string("SELECT ") + kRecordColumnsAf +
+    std::string sql = std::string("SELECT ") + SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory) +
         " FROM audio_files af"
         " INNER JOIN playlist_items pi ON af.id = pi.file_id"
         " WHERE pi.playlist_id = ?"
@@ -15957,7 +15966,7 @@ std::vector<AudioRecord> Database::searchPlaylistFilesPage(int64_t playlistId,
     const std::string sql =
         "WITH search_candidates AS ("
         " SELECT af.id AS id " + bq.fromClause + " " + bq.whereClause + coverInClause +
-        ") SELECT " + std::string(kRecordColumnsAf) +
+        ") SELECT " + SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory) +
         " FROM playlist_items pi"
         " JOIN search_candidates sc ON sc.id = pi.file_id"
         " JOIN audio_files af ON af.id = pi.file_id"
@@ -16077,7 +16086,7 @@ std::vector<AudioRecord> Database::getAllPlaylistFilesPage(int limit, int offset
         " SELECT pi.file_id AS file_id"
         " FROM playlist_items pi"
         " GROUP BY pi.file_id"
-        ") SELECT ") + kRecordColumnsAf +
+        ") SELECT ") + SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory) +
         " FROM ranked r"
         " JOIN audio_files af ON af.id = r.file_id"
         " ORDER BY af.file_name COLLATE AURA_NATURAL"
@@ -16120,7 +16129,7 @@ std::vector<AudioRecord> Database::searchAllPlaylistFilesPage(const SearchFilter
         " FROM playlist_items pi"
         " JOIN search_candidates sc ON sc.id = pi.file_id"
         " GROUP BY pi.file_id"
-        ") SELECT " + std::string(kRecordColumnsAf) +
+        ") SELECT " + SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory) +
         " FROM ranked r"
         " JOIN audio_files af ON af.id = r.file_id"
         " ORDER BY af.file_name COLLATE AURA_NATURAL"
@@ -16195,7 +16204,7 @@ std::vector<AudioRecord> Database::getAggregatedPlaylistFiles(int64_t parentFold
     if (!m_db) return result;
     if (!isFolder(parentFolderId)) return result;
 
-    std::string sql = std::string("SELECT DISTINCT ") + kRecordColumnsAf +
+    std::string sql = std::string("SELECT DISTINCT ") + SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory) +
         " FROM audio_files af"
         " JOIN playlist_items pi ON af.id = pi.file_id"
         " WHERE pi.playlist_id IN (SELECT id FROM playlists WHERE parent_id = ?)"
@@ -16241,7 +16250,7 @@ std::vector<AudioRecord> Database::searchAggregatedPlaylistFilesPage(int64_t par
         " JOIN search_candidates sc ON sc.id = pi.file_id"
         " WHERE p.parent_id = ?"
         " GROUP BY pi.file_id"
-        ") SELECT " + std::string(kRecordColumnsAf) +
+        ") SELECT " + SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory) +
         " FROM ranked r"
         " JOIN audio_files af ON af.id = r.file_id"
         " ORDER BY af.file_name COLLATE AURA_NATURAL"
@@ -16376,7 +16385,7 @@ std::vector<AudioRecord> Database::getAggregatedPlaylistFilesPage(int64_t parent
         " JOIN playlists p ON p.id = pi.playlist_id"
         " WHERE p.parent_id = ?"
         " GROUP BY pi.file_id"
-        ") SELECT ") + kRecordColumnsAf +
+        ") SELECT ") + SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory) +
         " FROM ranked r"
         " JOIN audio_files af ON af.id = r.file_id"
         " ORDER BY af.file_name COLLATE AURA_NATURAL"
@@ -19184,7 +19193,7 @@ std::vector<AudioRecord> Database::getFilesByFolder(const std::string& folderPat
     const std::string childPrefix = MakeFolderChildPrefix(folderPath);
     const std::string upper = MakeFolderPathUpperBound(childPrefix);
     // Range query returns IDs first; the delayed join fetches full rows by primary key.
-    std::string sql = "SELECT " + std::string(kRecordColumnsAf) + " FROM audio_files af "
+    std::string sql = "SELECT " + std::string(SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory)) + " FROM audio_files af "
                       "JOIN ("
                       "  SELECT id FROM audio_files INDEXED BY idx_files_folder_name_natural "
                       "  WHERE folder_path = ? OR (folder_path >= ? AND folder_path < ?) "
@@ -19217,7 +19226,7 @@ std::vector<AudioRecord> Database::getFilesByExactFolder(const std::string& fold
     const std::string canonicalFolderPath = HarkenSearch::CanonicalFolderPath(folderPath);
     if (canonicalFolderPath.empty()) return results;
 
-    std::string sql = "SELECT " + std::string(kRecordColumnsAf) + " FROM audio_files af "
+    std::string sql = "SELECT " + std::string(SearchRecordColumns(m_hasHarkenMeta, m_hasUserSubcategory)) + " FROM audio_files af "
                       "JOIN ("
                       "  SELECT id FROM audio_files INDEXED BY idx_files_folder_name_natural "
                       "  WHERE folder_path = ? "
