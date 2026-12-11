@@ -15718,6 +15718,7 @@
     {"id":"ClipDraft_NewFromSelection","type":"ui","zh":"用所选素材新建分轨包","en":"New clip package from selection","ja":"選択素材から新規クリップパッケージ"},
     {"id":"ClipDraft_AddSelected","type":"ui","zh":"加入当前分轨包","en":"Add to current clip package","ja":"現在のクリップパッケージに追加"},
     {"id":"ClipDraft_ExportNuendo","type":"ui","zh":"生成 Nuendo 剪辑包…","en":"Create Nuendo clip package…","ja":"Nuendo クリップパッケージを作成…"},
+    {"id":"ClipDraft_ExportPackage","type":"ui","zh":"导出剪辑包…","en":"Export clip package…","ja":"クリップパッケージを書き出し…"},
     {"id":"ClipDraft_Exporting","type":"ui","zh":"正在生成剪辑包…","en":"Creating clip package…","ja":"パッケージを作成中…"},
     {"id":"ClipDraft_CancelExport","type":"ui","zh":"取消生成","en":"Cancel export","ja":"書き出しをキャンセル"},
     {"id":"ClipDraft_NoOverwrite","type":"ui","zh":"成品已存在，请另选文件名","en":"File already exists; choose another name","ja":"ファイルが既に存在します。別の名前を指定してください"},
