@@ -1938,6 +1938,21 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
     target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
     add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestPlatformMacFloatingWindowSize EXCLUDE_FROM_ALL
+        tests/test_platform_mac_floating_window_size.cpp
+        src/HarkenSearchWidgets.cpp
+        src/HarkenSearchWidgetsFocus.cpp
+        src/Theme.cpp
+        src/platform/search_text_gb2312_std.cpp
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacFloatingWindowSize PRIVATE src thirdparty ${IMGUI_DIR})
+    target_compile_features(TestPlatformMacFloatingWindowSize PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacFloatingWindowSize PRIVATE IMGUI_USE_WCHAR32)
+    target_link_options(TestPlatformMacFloatingWindowSize PRIVATE LINKER:-dead_strip)
+    add_test(NAME TestPlatformMacFloatingWindowSize COMMAND TestPlatformMacFloatingWindowSize)
+    aura_set_test_labels(TestPlatformMacFloatingWindowSize core)
     add_executable(TestPlatformMacOpenShortcutInput EXCLUDE_FROM_ALL
         tests/test_platform_mac_open_shortcut_input.mm
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
