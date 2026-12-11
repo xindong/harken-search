@@ -2368,6 +2368,27 @@ void UpdateReaperMedia(DraftWorkbench& workbench, bool enabled)
 }
 #endif
 
+// The package file written to disk, with the actions that belong to it. Both
+// targets show the same row so the exported result reads the same everywhere.
+void DrawWrittenPackage(DraftWorkbench& workbench, bool dragToNuendo)
+{
+    if (workbench.outputRevision != workbench.editor.Revision() ||
+        workbench.outputRate != DraftExportRate(workbench) || workbench.writtenPath.empty() ||
+        workbench.exportJob.valid())
+        return;
+    std::error_code error;
+    const bool exists = std::filesystem::is_regular_file(Utf8ToPath(workbench.writtenPath), error);
+    ImGui::TextUnformatted(FileNameOf(workbench.writtenPath));
+    if (dragToNuendo) {
+        DraftButton(L(ClipDraft_DragNuendo), ICON_LC_UPLOAD, false, exists);
+        if (exists && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+            StartClipPackageDrag(workbench.writtenPath);
+        ImGui::SameLine();
+    }
+    if (DraftButton(L(ClipDraft_Reveal), ICON_LC_FOLDER_OPEN, false, exists))
+        Platform::OpenInFileManager(workbench.writtenPath);
+}
+
 void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
 {
     ReadingTextScope reading;
@@ -2450,6 +2471,17 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
             else
                 ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
         }
+        ImGui::SameLine();
+        if (workbench.exportJob.valid()) {
+            if (DraftButton(L(ClipDraft_CancelExport)))
+                workbench.cancel->store(true);
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(L(ClipDraft_Exporting));
+        } else if (DraftButton(L(ClipDraft_ExportPackage), ICON_LC_DOWNLOAD, false, hasAudio, nullptr,
+                               aura::ui::ButtonVariant::Secondary)) {
+            StartDraftExport(state, workbench);
+        }
         if (hasAudio && !media)
             ImGui::TextUnformatted(L(ClipDraft_Exporting));
         if (hasAudio && media && !media->transfer) {
@@ -2459,6 +2491,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
             ImGui::TextWrapped("%s%s%s", reason, media->outcome.detail.empty() ? "" : ": ",
                                media->outcome.detail.c_str());
         }
+        DrawWrittenPackage(workbench, false);
 #endif
     } else {
         if (workbench.exportJob.valid()) {
@@ -2471,19 +2504,7 @@ void DrawDraftExport(AppState& state, DraftWorkbench& workbench)
                                aura::ui::ButtonVariant::PrimaryTransfer)) {
             StartDraftExport(state, workbench);
         }
-        if (workbench.outputRevision == workbench.editor.Revision() &&
-            workbench.outputRate == DraftExportRate(workbench) && !workbench.writtenPath.empty() &&
-            !workbench.exportJob.valid()) {
-            std::error_code error;
-            const bool exists = std::filesystem::is_regular_file(Utf8ToPath(workbench.writtenPath), error);
-            ImGui::TextUnformatted(FileNameOf(workbench.writtenPath));
-            DraftButton(L(ClipDraft_DragNuendo), ICON_LC_UPLOAD, false, exists);
-            if (exists && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
-                StartClipPackageDrag(workbench.writtenPath);
-            ImGui::SameLine();
-            if (DraftButton(L(ClipDraft_Reveal), ICON_LC_FOLDER_OPEN, false, exists))
-                Platform::OpenInFileManager(workbench.writtenPath);
-        }
+        DrawWrittenPackage(workbench, true);
     }
     aura::ui::EndAlertDialog();
 }
