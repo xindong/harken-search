@@ -148,6 +148,20 @@ class ReleaseNotesChecks(unittest.TestCase):
             fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
             self.assertIn('contributors', fields)
 
+    def test_swapped_item_author_is_a_difference_between_notice_copies(self):
+        original = sync.capture_notes(credited_release(('Cindy', 'AesoVita')))
+        swapped = sync.capture_notes(credited_release(('AesoVita', 'Cindy')))
+        self.assertEqual(sync.content_issues(original), [])
+        self.assertEqual(sync.content_issues(swapped), [])
+        self.assertIn(
+            {'field': 'sections[0].items[0].author', 'expected': 'Cindy', 'actual': 'AesoVita'},
+            sync.note_differences(original, swapped, language='zh', compare_author=True),
+        )
+        self.assertFalse(any(
+            row['field'].endswith('.author')
+            for row in sync.note_differences(original, swapped, language='zh')
+        ))
+
     def test_1_0_48_keeps_names_out_of_titles_and_descriptions(self):
         data = credited_release(('Cindy',))
         data['sections'][0]['items'][0]['list'][0]['title'] = 'AesoVita 修好了这一项'
