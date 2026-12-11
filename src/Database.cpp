@@ -7663,9 +7663,9 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
         }
     }
 
-    // Extension exclusion
+    // Treat missing extension metadata the same as an empty extension.
     if (!filter.excludeExtensions.empty()) {
-        bq.whereClause += " AND " + col_sec("extension") + " COLLATE NOCASE NOT IN (";
+        bq.whereClause += " AND COALESCE(" + col_sec("extension") + ", '') COLLATE NOCASE NOT IN (";
         for (size_t i = 0; i < filter.excludeExtensions.size(); ++i) {
             if (i > 0) bq.whereClause += ",";
             bq.whereClause += "?";

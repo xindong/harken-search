@@ -1,6 +1,7 @@
 #include "Database.h"
 #include "FileTypeVisibilityPolicy.h"
 #include "PathUtils.h"
+#include "sqlite3.h"
 
 #include <filesystem>
 #include <fstream>
@@ -330,6 +331,26 @@ int main() {
         expect(!hasFile(rows, package.fileName) && hasFile(rows, "cinematic_boom.wav") &&
                db.searchFilesCount(known) == static_cast<int64_t>(rows.size()),
                "application filter hides a legacy package but keeps WAV results and counts");
+
+        const auto legacyAudio = makeRec(folder, "legacy_no_extension.wav", "", "");
+        expect(db.addFile(legacyAudio), "fixture add legacy WAV");
+        expect(sqlite3_exec(db.db(),
+                   "UPDATE audio_files SET extension = NULL WHERE file_name = 'legacy_no_extension.wav'",
+                   nullptr, nullptr, nullptr) == SQLITE_OK,
+               "fixture restore missing extension as in legacy libraries");
+
+        SearchFilter startup;
+        startup.excludeExtensions = policy.excludedExtensions;
+        rows = db.searchFiles(startup, 20, 0);
+        expect(hasFile(rows, legacyAudio.fileName) && !hasFile(rows, package.fileName),
+               "extension exclusions retain unclassified legacy rows and hide packages");
+        expect(db.searchFilesCount(startup) == static_cast<int64_t>(rows.size()),
+               "extension exclusion count matches listed rows with missing metadata");
+
+        rows = db.searchFiles(known, 20, 0);
+        expect(!hasFile(rows, legacyAudio.fileName) && !hasFile(rows, package.fileName) &&
+               hasFile(rows, "cinematic_boom.wav"),
+               "known-only still hides unclassified rows alongside excluded packages");
     }
 
     {
