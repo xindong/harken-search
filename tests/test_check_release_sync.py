@@ -85,6 +85,58 @@ class ReleaseNotesChecks(unittest.TestCase):
         fields = {issue['field'] for issue in sync.content_issues(sync.capture_notes(data))}
         self.assertEqual(fields, {'contributors', 'sections[0].items[0].text'})
 
+    def test_new_optional_credits_pass_once_each(self):
+        cases = (
+            ['Cindy', 'AesoVita'],
+            ['Cindy', 'zqm-web'],
+            ['Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web'],
+        )
+        for names in cases:
+            with self.subTest(names=names):
+                data = release()
+                data['contributors'] = list(names)
+                record = sync.capture_notes(data)
+                self.assertEqual(sync.content_issues(record), [])
+                self.assertEqual(sync.english_issues(record), [])
+
+    def test_new_optional_credits_reject_repeats_and_missing_cindy(self):
+        cases = (
+            ['AesoVita'],
+            ['zqm-web'],
+            ['Cindy', 'Cindy'],
+            ['Cindy', 'AesoVita', 'AesoVita'],
+            ['Cindy', 'zqm-web', 'zqm-web'],
+            ['Cindy', 'AesoVita', 'zqm-web', 'Someone'],
+        )
+        for names in cases:
+            with self.subTest(names=names):
+                data = release()
+                data['contributors'] = list(names)
+                issues = sync.content_issues(sync.capture_notes(data))
+                credit = next(issue for issue in issues if issue['field'] == 'contributors')
+                self.assertIn('AesoVita', credit['expected'])
+                self.assertIn('zqm-web', credit['expected'])
+
+    def test_body_cannot_repeat_new_contributor_names(self):
+        for name in ('AesoVita', 'zqm-web'):
+            with self.subTest(name=name):
+                data = release()
+                group = data['sections'][0]['items'][0]
+                original = group['list'][0]
+                chinese = f'{original} {name}'
+                english = f"{group['list_en'].pop(original)} {name}"
+                group['list'][0] = chinese
+                group['list_en'][chinese] = english
+                record = sync.capture_notes(data)
+                self.assertIn(
+                    'sections[0].items[0].text',
+                    {issue['field'] for issue in sync.content_issues(record)},
+                )
+                self.assertIn(
+                    'sections[0].items[0].text_en',
+                    {issue['field'] for issue in sync.english_issues(record)},
+                )
+
     def test_online_envelope_and_object_items_keep_their_heading(self):
         data = release()
         data['sections'][0]['items'][0]['list'].append(
