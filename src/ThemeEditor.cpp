@@ -19,6 +19,7 @@
 #include "platform/filesystem.h"
 #include "platform/theme_json_dialogs.h"
 #include "imgui.h"
+#include "ui/TextInk.h"
 #include "HarkenSearchWidgets.h"
 #include "nlohmann_json.hpp"
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
@@ -526,7 +527,7 @@ static ThemeEditorRowResult DrawColorItem(const ThemeEditorItem& item) {
             : L(ThemeEditor_RelationRelink);
         const float actionWidth = ImGui::CalcTextSize(actionLabel).x + 20.0f;
         ImGui::SetCursorScreenPos(ImVec2(rowMax.x - actionWidth - 8.0f, rowOrigin.y + 5.0f));
-        if (ImGui::SmallButton(actionLabel)) {
+        if (aura::ui::TextInk::SmallButton(actionLabel)) {
             result.relationAction = linked
                 ? ThemeEditorRelationAction::Detach
                 : ThemeEditorRelationAction::Relink;
@@ -567,7 +568,9 @@ static void DrawWelcomeColorPreview(const ThemeColorScheme& scheme) {
     draw->AddRectFilled(start, ImVec2(start.x + size.x, start.y + size.y),
                         ImGui::ColorConvertFloat4ToU32(background), ImGui::GetStyle().FrameRounding);
     draw->PushClipRect(start, ImVec2(start.x + size.x, start.y + size.y), true);
-    draw->AddText(ImVec2(center - textSize.x * 0.5f, start.y + (size.y - textSize.y) * 0.5f),
+    const float greetingY = aura::ui::TextInk::LabelOrigin(
+        ImRect(start, ImVec2(start.x + size.x, start.y + size.y)), greeting, ImVec2(0.5f, 0.5f)).y;
+    draw->AddText(ImVec2(center - textSize.x * 0.5f, greetingY),
                   ImGui::ColorConvertFloat4ToU32(textColor), greeting);
     draw->AddLine(ImVec2(center - textSize.x * 0.5f, start.y + size.y * 0.8f),
                   ImVec2(center + textSize.x * 0.5f, start.y + size.y * 0.8f),
@@ -1008,7 +1011,7 @@ void RenderThemeEditor(AppState& state) {
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ThemeEditorWithAlpha(inspectOn, 0.85f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ThemeEditorWithAlpha(inspectOn, 0.70f));
         }
-        if (ImGui::Button(g_ed.inspectMode ? L(TE_InspectOn) : L(TE_InspectBtn))) {
+        if (aura::ui::TextInk::Button(g_ed.inspectMode ? L(TE_InspectOn) : L(TE_InspectBtn))) {
             g_ed.inspectMode = !g_ed.inspectMode;
             ThemeInspector::SetActive(g_ed.inspectMode);
         }
@@ -1075,7 +1078,7 @@ void RenderThemeEditor(AppState& state) {
                     g_ed.importMsg = L(TE_ImportFail);
                 }
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", themePath.c_str());
+            if (ImGui::IsItemHovered()) HarkenSearch::SetTooltipUngated("%s", themePath.c_str());
             ImGui::PopID();
         }
         ImGui::EndChild();

@@ -34,6 +34,8 @@ def test_zero_result_lists_reserve_no_standalone_empty_surface() -> None:
 
 def test_zero_result_table_keeps_full_height() -> None:
     surface = _file_table_surface_block()
+    # The results table now owns the whole list width (audition heat is a real
+    # column); the empty result list still keeps its full vertical height.
     assert "tableFlags, ImVec2(0.0f, 0.0f), resultsTableInnerWidth" in surface
 
 

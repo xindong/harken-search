@@ -28,6 +28,9 @@ inline const std::vector<Entry>& Catalog() {
         {u8"uiScale",Page::Appearance,0,LStr::Set_InterfaceScale,u8"界面 缩放 放大 缩小 scale zoom"},
         {u8"systemFont",Page::Appearance,0,LStr::Set_SystemFontSize,u8"界面 字体 大小 font"},
         {u8"listFont",Page::Appearance,0,LStr::Set_ListFontSize,u8"列表 字体 大小 font"},
+        {u8"chineseFontFamily",Page::Appearance,0,LStr::Set_ChineseFontFamily,u8"中文 字族 chinese font"},
+        {u8"englishFontFamily",Page::Appearance,0,LStr::Set_EnglishFontFamily,u8"英文 字族 english font"},
+        {u8"numeralFontFamily",Page::Appearance,0,LStr::Set_NumeralFontFamily,u8"数字 字族 numeral font"},
         {u8"rowHeight",Page::Appearance,0,LStr::Set_RowHeight,u8"密度 紧凑 行高"},
         {u8"extension",Page::Appearance,0,LStr::Set_ShowFileExt,u8"文件 扩展 后缀"},
         {u8"waveMode",Page::Appearance,1,LStr::Set_DefaultDisplayMode,u8"波形 音量 响度 频谱 waveform"},
@@ -48,6 +51,7 @@ inline const std::vector<Entry>& Catalog() {
         {u8"resetSize",Page::Appearance,2,LStr::Set_ResetDefaultSize,u8"恢复 默认 尺寸 布局"},
         {u8"device",Page::Audio,0,LStr::Set_AudioOutputDevice,u8"声卡 声音 耳机 没声音 output device"},
         {u8"listening",Page::Audio,0,LStr::Set_PreviewMode,u8"浏览 连续 试听"},
+        {u8"autoplayFolderClick",Page::Audio,0,LStr::Set_AutoplayFolderOnClick,u8"文件夹 点击 自动播放 第一个 folder autoplay first"},
         {u8"volume",Page::Audio,0,LStr::Set_DefaultVolume,u8"音量 声音 volume"},
         {u8"normalize",Page::Audio,0,LStr::Set_EnableLoudnessNorm,u8"统一 试听 响度 归一 化 loudness normalize LUFS"},
         {u8"target",Page::Audio,0,LStr::Set_TargetLUFS,u8"参考 电平 响度 target LUFS"},
@@ -108,6 +112,7 @@ inline const std::vector<Entry>& Catalog() {
         {u8"import",Page::Backup,0,LStr::Set_ImportSettings,u8"导入 恢复 配置"},
         {u8"resetTheme",Page::Backup,0,LStr::Set_RestoreDefaultTheme,u8"恢复 默认 主题"},
         {u8"resetAll",Page::Backup,0,LStr::Set_ResetAllDefaults,u8"恢复 默认 全部 重置"},
+        {u8"diagnosticExport",Page::Diagnostics,0,LStr::SetUX_DiagnosticExport,u8"诊断 导出 日志 更新 状态 diagnostics export support update"},
         {u8"logging",Page::Diagnostics,0,LStr::Set_EnableDiag,u8"诊断 日志 logging debug"},
         {u8"overlay",Page::Diagnostics,0,LStr::Set_DiagShowOverlay,u8"诊断 浮层"},
         {u8"diagnosticTools",Page::Diagnostics,0,LStr::Set_DiagnosticsLogging,u8"诊断 日志 导出 清理 开发"},
@@ -122,7 +127,7 @@ inline std::string FoldAscii(std::string value) {
 inline bool Available(const Entry& entry, bool diagnostics, bool schedule, bool lufs) {
     // Keep legacy field/translation identities, but expose only the unified mode.
     return entry.id != "waveStyle" && entry.id != "miniRms" &&
-           (diagnostics || entry.page != Page::Diagnostics) &&
+           (diagnostics || entry.page != Page::Diagnostics || entry.id == "diagnosticExport") &&
            (!schedule || entry.id != "theme") &&
            (schedule || (entry.id != "day" && entry.id != "night")) &&
            (lufs || entry.id != "showLufs");

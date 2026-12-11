@@ -1,5 +1,6 @@
 #include "platform/update_persistence_port.h"
 #include "platform/update_bootstrap_authority_port.h"
+#include "HarkenSearchUpdateProductIdentity.h"
 #include "update/UpdateReleaseConfig.h"
 
 #ifdef ARIS_UPDATE_PERSISTENCE_TESTING
@@ -626,10 +627,13 @@ public:
         };
         if (!mz_zip_reader_init(&zip, expectedSize, 0)) return false;
         constexpr mz_uint caseSensitive = 0x0100;
-        const int index = mz_zip_reader_locate_file(&zip, "aris_release_notes.json", nullptr, caseSensitive);
+        const char* notesFilename = aris::update::kUpdateReleaseNotesFilename;
+        if (mz_zip_reader_locate_file(&zip, notesFilename, nullptr, caseSensitive) < 0) {
+            notesFilename = aris::update::kLegacyUpdateReleaseNotesFilename;
+        }
         bool ok = false;
-        if (index >= 0 && zip.m_total_files <= 8192U) {
-            ok = mz_zip_reader_extract_file_to_callback(&zip, "aris_release_notes.json",
+        if (zip.m_total_files <= 8192U) {
+            ok = mz_zip_reader_extract_file_to_callback(&zip, notesFilename,
                 [](void* opaque, mz_uint64 offset, const void* bytes, size_t count) -> size_t {
                     auto& output = *static_cast<Context*>(opaque);
                     constexpr size_t limit = 8U * 1024U * 1024U;
@@ -1385,29 +1389,29 @@ CreateResult CreateFromBaseRoot(const std::string& basePathUtf8,
     return result;
 }
 
-}  // namespace
+struct UpdateRootLocation {
+    std::string path;
+    CreateStatus status = CreateStatus::Success;
+    std::uint32_t systemError = 0;
+};
 
-CreateResult CreateUpdatePersistencePort() {
+UpdateRootLocation FindUpdateRoot(DWORD folderFlags) {
 #if defined(ARIS_UPDATE_LOCAL_DEMO) && ARIS_UPDATE_LOCAL_DEMO
-    return CreateFromBaseRoot(ARIS_UPDATE_LOCAL_DEMO_ROOT, {});
+    (void)folderFlags;
+    return {ARIS_UPDATE_LOCAL_DEMO_ROOT};
 #else
     PWSTR localAppData = nullptr;
     const HRESULT status = SHGetKnownFolderPath(
-        FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &localAppData);
+        FOLDERID_LocalAppData, folderFlags, nullptr, &localAppData);
     if (FAILED(status) || localAppData == nullptr) {
         if (localAppData) CoTaskMemFree(localAppData);
-        CreateResult result;
-        result.status = CreateStatus::RootUnavailable;
-        result.systemError = static_cast<std::uint32_t>(status);
-        return result;
+        return {{}, CreateStatus::RootUnavailable, static_cast<std::uint32_t>(status)};
     }
     const std::string base =
         Platform::TextEncoding::WideToUtf8Strict(localAppData);
     CoTaskMemFree(localAppData);
     if (base.empty()) {
-        CreateResult result;
-        result.status = CreateStatus::EncodingFailed;
-        return result;
+        return {{}, CreateStatus::EncodingFailed};
     }
     // The downloaded archive has to end up under the same root the Bootstrap
     // authority later reads from, and that root follows the install volume so
@@ -1431,12 +1435,51 @@ CreateResult CreateUpdatePersistencePort() {
             }
         }
     }
-    const std::string root =
-        Platform::UpdateBootstrapAuthority::ResolveUpdaterOwnedBaseForInstall(
-            installDirectory, base);
-    if (root.empty()) return CreateFromBaseRoot(base, {"HarkenSearch", "updates"});
-    return CreateFromBaseRoot(root, {});
+    return {Platform::UpdateBootstrapAuthority::ResolveUpdaterOwnedBaseForInstall(
+        installDirectory, base)};
 #endif
+}
+
+}  // namespace
+
+CreateResult CreateUpdatePersistencePort() {
+    const auto root = FindUpdateRoot(KF_FLAG_CREATE);
+    if (root.status != CreateStatus::Success) return {root.status, nullptr, root.systemError};
+    return CreateFromBaseRoot(root.path, {});
+}
+
+aris::update::PersistedUpdateState ReadPersistedUpdateStateForDiagnostics() {
+    using State = aris::update::PersistedUpdateStateStatus;
+    using Store = aris::update::UpdateStateStore;
+    const auto root = FindUpdateRoot(KF_FLAG_DONT_VERIFY);
+    if (root.status != CreateStatus::Success || root.path.empty()) return {};
+    const auto wide = Platform::TextEncoding::Utf8ToWideStrict(root.path);
+    if (wide.empty()) return {};
+    ScopedHandle directory(CreateFileW(
+        wide.c_str(), FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!directory.valid()) {
+        const auto error = GetLastError();
+        return {error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
+                    ? State::Missing : State::Unavailable, {}};
+    }
+    if (!IsSafeDirectoryHandle(directory.get())) return {};
+    const auto file = OpenRelative(
+        directory.get(), Store::kFilename, GENERIC_READ | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_DELETE, kFileOpen,
+        kFileNonDirectoryFile | kFileSynchronousIoNonAlert);
+    if (!file.ok()) return {file.missing() ? State::Missing : State::Unavailable, {}};
+    if (!IsSafeRegularFileHandle(file.handle.get())) return {};
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file.handle.get(), &size) || size.QuadPart <= 0 ||
+        static_cast<std::uint64_t>(size.QuadPart) > Store::kMaximumRecordBytes) return {};
+    std::string bytes(static_cast<std::size_t>(size.QuadPart), '\0');
+    DWORD read = 0;
+    if (!ReadFile(file.handle.get(), bytes.data(), static_cast<DWORD>(bytes.size()),
+                  &read, nullptr) || read != bytes.size()) return {};
+    return {State::Present, std::move(bytes)};
 }
 
 namespace {
@@ -1552,6 +1595,14 @@ CreateResult CreateUpdatePersistencePort() {
     CreateResult result;
     result.status = CreateStatus::Unsupported;
     return result;
+}
+
+aris::update::PersistedUpdateState ReadPersistedUpdateStateForDiagnostics() {
+#if defined(__APPLE__)
+    return {aris::update::PersistedUpdateStateStatus::Missing, {}};
+#else
+    return {};
+#endif
 }
 
 void RecordBootstrapFailureDiagnostic(const char*, int, const char*) {

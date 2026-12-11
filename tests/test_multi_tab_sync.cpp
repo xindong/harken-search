@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <chrono>
@@ -58,6 +60,56 @@ static bool tabNeedsRefresh(TabSnapshot& tab, const Database& db) {
         return true;
     }
     return false;
+}
+
+static void checkTitleBatch(Database& db, const fs::path& directory) {
+    const std::vector<unsigned char> wave = {
+        'R', 'I', 'F', 'F', 38, 0, 0, 0, 'W', 'A', 'V', 'E',
+        'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0, 64, 31, 0, 0,
+        128, 62, 0, 0, 2, 0, 16, 0, 'd', 'a', 't', 'a', 2, 0, 0, 0, 0, 0,
+    };
+    std::vector<AudioRecord> originals;
+    std::vector<std::pair<int64_t, MetadataEditPatch>> patches;
+    std::unordered_map<int64_t, std::string> expectedTitles;
+    for (const std::string suffix : {"a", "b", "c"}) {
+        AudioRecord fixture;
+        fixture.fileName = "title-batch-" + suffix + ".wav";
+        fixture.filePath = (directory / fixture.fileName).string();
+        fixture.extension = "wav";
+        fixture.title = "Old " + suffix;
+        fixture.description = "Old " + suffix + " description";
+        fixture.keywords = "Old " + suffix + " keyword";
+        std::ofstream stream(fixture.filePath, std::ios::binary);
+        stream.write(reinterpret_cast<const char*>(wave.data()), wave.size());
+        stream.close();
+        const bool seeded = stream.good() && db.addFile(fixture);
+        check(seeded, "seed title batch fixture and its source WAV");
+        if (!seeded) return;
+        const auto stored = db.getFileByPath(fixture.filePath);
+        check(stored.id > 0 && stored.title == fixture.title &&
+                  stored.description == fixture.description && stored.keywords == fixture.keywords,
+              "title batch fixture retains its initial metadata");
+        if (stored.id <= 0) return;
+        originals.push_back(stored);
+        expectedTitles.emplace(stored.id, fixture.title);
+        MetadataEditPatch patch;
+        patch.set("title", "New " + suffix);
+        patches.emplace_back(stored.id, std::move(patch));
+    }
+
+    const auto result = db.applyMetadataPatchManyGuarded(patches, "title", expectedTitles);
+    check(result.success == 3 && result.failed == 0, "guarded title batch writes exactly three rows");
+    for (const auto& original : originals) {
+        const auto changed = db.getFileById(original.id);
+        check(changed.title == "New " + original.title.substr(4) &&
+                  changed.fileName == original.fileName && changed.filePath == original.filePath &&
+                  changed.keywords == original.keywords && changed.description == original.description,
+              "guarded title batch changes only the selected title column");
+        std::ifstream stream(original.filePath, std::ios::binary);
+        const auto bytes = std::vector<unsigned char>(
+            std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+        check(bytes == wave, "guarded title batch leaves source WAV bytes unchanged");
+    }
 }
 
 int main() {
@@ -163,6 +215,51 @@ int main() {
     check(metadataManyDiag.find("PatchManyComplete: total=2 success=0 failed=2") != std::string::npos,
           "failed patch-many emits diagnostics summary");
 
+    const auto originalFirst = db.getFileById(fileId);
+    const auto originalSecond = db.getFileById(secondFileId);
+    MetadataEditPatch firstGuardedPatch;
+    firstGuardedPatch.setDescription("first batch value");
+    MetadataEditPatch secondGuardedPatch;
+    secondGuardedPatch.setDescription("second batch value");
+    const std::vector<std::pair<int64_t, MetadataEditPatch>> guardedItems = {
+        {fileId, firstGuardedPatch}, {secondFileId, secondGuardedPatch}
+    };
+    const std::unordered_map<int64_t, std::string> expectedValues = {
+        {fileId, originalFirst.description}, {secondFileId, originalSecond.description}
+    };
+    auto staleValues = expectedValues;
+    staleValues[secondFileId] += "-stale";
+    const auto staleResult = db.applyMetadataPatchManyGuarded(guardedItems, "description", staleValues);
+    check(staleResult.success == 0 && staleResult.failed == 2,
+          "stale expected value rejects the entire guarded batch");
+    check(db.getFileById(fileId).description == originalFirst.description &&
+              db.getFileById(secondFileId).description == originalSecond.description,
+          "stale guarded batch leaves all rows unchanged");
+
+    check(db.executeRawQuery(
+        "CREATE TRIGGER fail_guarded_second BEFORE UPDATE OF description ON audio_files WHEN OLD.id = " +
+        std::to_string(secondFileId) + " BEGIN SELECT RAISE(ABORT, 'forced guarded failure'); END;").success,
+          "install a trigger that aborts only the second guarded update");
+    const auto failedGuarded = db.applyMetadataPatchManyGuarded(guardedItems, "description", expectedValues);
+    check(failedGuarded.success == 0 && failedGuarded.failed == 2,
+          "SQL failure on the second row rejects the entire guarded batch");
+    check(db.getFileById(fileId).description == originalFirst.description &&
+              db.getFileById(secondFileId).description == originalSecond.description,
+          "SQL failure rolls back the first guarded update");
+    check(db.executeRawQuery("DROP TRIGGER fail_guarded_second;").success,
+          "remove the guarded update failure trigger");
+
+    const auto appliedGuarded = db.applyMetadataPatchManyGuarded(guardedItems, "description", expectedValues);
+    const auto changedFirst = db.getFileById(fileId);
+    const auto changedSecond = db.getFileById(secondFileId);
+    check(appliedGuarded.success == 2 && appliedGuarded.failed == 0 &&
+              changedFirst.description == "first batch value" && changedSecond.description == "second batch value",
+          "guarded batch writes both requested descriptions");
+    check(changedFirst.title == originalFirst.title && changedSecond.title == originalSecond.title &&
+              changedFirst.keywords == originalFirst.keywords && changedSecond.keywords == originalSecond.keywords &&
+              changedFirst.category == originalFirst.category && changedSecond.category == originalSecond.category,
+          "guarded batch preserves the other metadata columns");
+
     // ----- Test 1c: project-list carts preserve insertion order and refresh
     // other tabs when membership changes.
     uint64_t beforeCreatePlaylistRev = db.dataRevision();
@@ -222,6 +319,8 @@ int main() {
           "Tab B activation after revision bump is stale -> refresh");
     check(!tabNeedsRefresh(tabB, db),
           "Second activation without further writes is NOT stale");
+
+    checkTitleBatch(db, dbDir);
 
     db.close();
     diag.setEnabled(false);

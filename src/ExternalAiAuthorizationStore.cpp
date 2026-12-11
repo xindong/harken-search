@@ -7,10 +7,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <random>
-#include <system_error>
 #include <utility>
+
+#ifdef __APPLE__
+#include <cerrno>
+#include <sys/mount.h>
+#endif
 
 namespace HarkenSearch {
 namespace {
@@ -218,29 +221,25 @@ bool LoadExternalAiSettings(const std::string& path, const std::string& libraryI
         error = "authorization document path must be an absolute file path";
         return false;
     }
-    std::error_code statusError;
-    const auto entry = fs::symlink_status(source, statusError);
-    if (entry.type() == fs::file_type::not_found &&
-        (!statusError || statusError == std::errc::no_such_file_or_directory)) {
+    namespace fileSystem = Platform::FileSystem;
+    using fileSystem::FilePathKind;
+    using fileSystem::PathLinkMode;
+    const auto entry = fileSystem::QueryFilePathKind(path, PathLinkMode::NoFollow);
+    if (entry == FilePathKind::Missing) {
         out = std::move(defaults);
         return true;
     }
     if (existed) {
-        *existed = fs::exists(entry);
+        *existed = entry != FilePathKind::Error;
     }
-    if (statusError || !fs::is_regular_file(source, statusError)) {
+    if (entry == FilePathKind::Error ||
+        fileSystem::QueryFilePathKind(path, PathLinkMode::Follow) != FilePathKind::RegularFile) {
         out = std::move(defaults);
         error = "authorization document is not a readable file";
         return false;
     }
-    std::ifstream input(source, std::ios::binary);
     std::string document;
-    char buffer[4096];
-    while (input) {
-        input.read(buffer, sizeof(buffer));
-        document.append(buffer, static_cast<std::size_t>(input.gcount()));
-    }
-    if (input.bad() || !input.eof()) {
+    if (!fileSystem::ReadFileBinaryText(path, document)) {
         out = std::move(defaults);
         error = "authorization document could not be read";
         return false;
@@ -300,25 +299,20 @@ bool SaveExternalAiSettings(const std::string& path, const ExternalAiSettings& s
         error = "authorization directory could not be created";
         return false;
     }
-    const fs::path pending = fs::u8path(target.u8string() + ".pending");
-    std::size_t written = 0;
-    {
-        std::ofstream stream(pending, std::ios::binary | std::ios::trunc);
-        if (!stream) {
-            error = "authorization document could not be written";
-            return false;
-        }
-        stream.write(document.data(), static_cast<std::streamsize>(document.size()));
-        stream.close();
-        written = stream.good() ? document.size() : 0;
+    const auto pending = target.u8string() + ".pending";
+    Platform::FileSystem::StreamWriter stream;
+    if (!stream.Open(pending, false, true)) {
+        error = "authorization document could not be written";
+        return false;
     }
-    if (written != document.size()) {
-        Platform::FileSystem::RemoveFile(pending.u8string());
+    const bool written = stream.Write(document);
+    if (!stream.CloseChecked() || !written) {
+        Platform::FileSystem::RemoveFile(pending);
         error = "authorization document could not be fully written";
         return false;
     }
-    if (!Platform::FileSystem::AtomicFileReplace(target.u8string(), pending.u8string())) {
-        Platform::FileSystem::RemoveFile(pending.u8string());
+    if (!Platform::FileSystem::AtomicFileReplace(target.u8string(), pending)) {
+        Platform::FileSystem::RemoveFile(pending);
         error = "authorization document could not be replaced atomically";
         return false;
     }
@@ -342,8 +336,53 @@ bool SetExternalAiMasterSwitch(const std::string& path, ExternalAiSettings& draf
 
 ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& roots)
 {
+#ifdef __APPLE__
+    fs::path firstRoot;
+    fs::path commonRoot;
+    std::string firstVolume;
+    bool spansVolumes = false;
+    for (const auto& root : roots) {
+        if (!root.enabled) continue;
+        const auto candidate = fs::u8path(root.path);
+        if (!candidate.is_absolute() || root.path.find('\0') != std::string::npos ||
+            Platform::FileSystem::IsNetworkPath(root.path)) {
+            return {};
+        }
+        for (const auto& part : candidate.relative_path()) {
+            if (part == "." || part == "..") return {};
+        }
+        struct statfs volume{};
+        if (statfs(candidate.c_str(), &volume) != 0) {
+            if (errno == ENOENT) continue;
+            return {};
+        }
+        if (!(volume.f_flags & MNT_LOCAL)) return {};
+        std::error_code error;
+        if (!fs::is_directory(candidate, error) || error) return {};
+        auto path = candidate.lexically_normal();
+        if (!path.has_filename() && path.has_relative_path()) path = path.parent_path();
+        if (firstRoot.empty()) {
+            firstRoot = commonRoot = path;
+            firstVolume = volume.f_mntonname;
+        } else if (firstVolume != volume.f_mntonname) {
+            spansVolumes = true;
+        } else if (!spansVolumes) {
+            const auto isAncestor = [&](const fs::path& parent) {
+                return std::mismatch(parent.begin(), parent.end(), path.begin(), path.end()).first == parent.end();
+            };
+            while (!isAncestor(commonRoot)) commonRoot = commonRoot.parent_path();
+        }
+    }
+    if (commonRoot.empty() || spansVolumes) return {firstRoot.u8string(), spansVolumes};
+    struct statfs commonVolume{};
+    if (statfs(commonRoot.c_str(), &commonVolume) != 0 || firstVolume != commonVolume.f_mntonname) {
+        return {firstRoot.u8string(), false};
+    }
+    return {commonRoot.u8string(), false};
+#else
     using namespace aura::folder_tree;
     ExternalAiLinkRoot result;
+    std::string firstRoot;
     std::string volume;
     for (const auto& root : roots) {
         if (!root.enabled) continue;
@@ -356,10 +395,11 @@ ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& root
         const auto candidateVolume = normalized.substr(0, 2);
         if (volume.empty()) {
             volume = candidateVolume;
+            firstRoot = candidate;
             result.path = candidate;
         } else if (volume != candidateVolume) {
-            return {{}, true};
-        } else {
+            result.spansVolumes = true;
+        } else if (!result.spansVolumes) {
             while (result.path.size() > 3 &&
                    !PathIsInsideRoot(normalized, NormalizeFolderPathForCompare(result.path))) {
                 const auto parent = result.path.find_last_of('\\');
@@ -368,7 +408,9 @@ ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& root
             }
         }
     }
+    if (result.spansVolumes) result.path = firstRoot;
     return result;
+#endif
 }
 
 }  // namespace HarkenSearch

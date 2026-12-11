@@ -1,4 +1,5 @@
 #include "update/UpdateStateStore.h"
+#include "HarkenSearchUpdateProductIdentity.h"
 #include "update/UpdateReleaseConfig.h"
 #include "nlohmann_json.hpp"
 
@@ -15,7 +16,6 @@ namespace {
 using Json = nlohmann::ordered_json;
 
 constexpr int kSchemaVersion = 1;
-constexpr std::size_t kMaximumRecordBytes = 1024 * 1024;
 constexpr std::size_t kMaximumRelativePathBytes = 4096;
 constexpr std::string_view kReleaseAssetPrefix =
     ARIS_UPDATE_GITHUB_RELEASE_DOWNLOAD_PREFIX;
@@ -305,7 +305,7 @@ StoreIntent Intent(StoreIntentKind kind,
 }
 
 std::string StatePath() {
-    return "patch-info.json";
+    return UpdateStateStore::kFilename;
 }
 
 }  // namespace
@@ -334,7 +334,7 @@ StoreSerializeResult UpdateStateStore::Serialize(const UpdateStoreRecord& record
 
         Json root = Json::object();
         root["schema_version"] = kSchemaVersion;
-        root["product"] = "aris";
+        root["product"] = kLegacyUpdateProduct;
         root["channel"] = ChannelName(record.channel);
         root["snapshot"] = std::move(snapshot);
         root["failure_count"] = record.failureCount;
@@ -375,7 +375,7 @@ StoreDeserializeResult UpdateStateStore::Deserialize(std::string_view bytes) {
         return result;
     }
     if (!root["product"].is_string() ||
-        root["product"].get<std::string>() != "aris") {
+        !IsSupportedUpdateProduct(root["product"].get<std::string>())) {
         result.error = StoreError::ProductMismatch;
         return result;
     }
@@ -441,6 +441,34 @@ StoreDeserializeResult UpdateStateStore::Deserialize(std::string_view bytes) {
 
     result.record = std::move(parsed);
     return result;
+}
+
+StoreSerializeResult UpdateStateStore::SerializeDiagnosticCopy(std::string_view bytes) {
+    const auto parsed = Deserialize(bytes);
+    if (!parsed.ok()) return {parsed.error, {}};
+    const auto& record = parsed.record;
+    const auto& snapshot = record.snapshot;
+    const auto summarize = [](const std::optional<UpdateCandidate>& candidate) -> Json {
+        if (!candidate) return nullptr;
+        return {{"version", candidate->version}, {"asset_size", candidate->assetSize}};
+    };
+    const Json copy = {
+        {"schema_version", kSchemaVersion},
+        {"channel", ChannelName(record.channel)},
+        {"snapshot", {
+            {"schema_version", snapshot.schemaVersion},
+            {"phase", PhaseName(snapshot.phase)},
+            {"candidate", summarize(snapshot.candidate)},
+            {"ready_patch", summarize(snapshot.readyPatch)},
+            {"downloaded_bytes", snapshot.downloadedBytes},
+            {"last_error_present", !snapshot.lastError.empty()},
+            {"restart_confirmed", snapshot.restartConfirmed},
+        }},
+        {"failure_count", record.failureCount},
+        {"apply_attempts", record.applyAttempts},
+        {"rollback", {{"pending", record.rollback.pending}, {"version", record.rollback.version}}},
+    };
+    return {StoreError::None, copy.dump()};
 }
 
 StoreWritePlan UpdateStateStore::PlanAtomicWrite(

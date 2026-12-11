@@ -57,7 +57,8 @@ class ScanQuickStartContract(unittest.TestCase):
         self.assertNotIn("state.scanDialogAutoStart = false;", MAIN[start:end])
 
     def test_manual_and_drag_flows_remain_confirmed(self):
-        self.assertIn("aura::ui::ActionButton(selected ? L(Scan_StartScan) : L(Scan_SelectAndScan)", SCAN)
+        self.assertIn("const char* primaryLabel = selected ? L(Scan_StartScan) : L(Scan_SelectAndScan);", SCAN)
+        self.assertIn("aura::ui::ActionButton(primaryLabel,", SCAN)
         self.assertIn("startScanForFolders(state.pendingScanFolders, false)", MAIN)
         self.assertIn("aura::ui::ActionButton(L(Cancel)", MAIN)
         self.assertIn("state.pendingScanFolders.clear();", MAIN)
@@ -71,12 +72,26 @@ class ScanQuickStartContract(unittest.TestCase):
         )
 
     def test_scan_completion_cancellation_and_autofilter_contract_remains(self):
+        start = MAIN.index("const HarkenSearch::ScanStopDisposition finalStopDisposition =")
+        end = MAIN.index("bool quickAutoStarted", start)
+        terminal = MAIN[start:end]
         self.assertIn("state.scanCancelRequested = false;", MAIN)
-        self.assertIn("state.scanWasPaused = paused;", MAIN)
-        self.assertIn("state.scanWasCancelled = rollbackCancelled;", MAIN)
-        self.assertIn("state.autoFilterToScannedPath = !rollbackCancelled;", MAIN)
-        self.assertIn("state.needsDatabaseRefresh = true;", MAIN)
-        self.assertIn("state.scanDataCommitted = false;", MAIN)
+        self.assertIn("const bool cancelled = interrupted && !pauseRequested;", terminal)
+        self.assertIn("state.scanWasPaused = paused;", terminal)
+        # The terminal flag records interruption without pause; rollback is still
+        # decided by `rollbackCancelled` below, so the contract keeps both signals.
+        self.assertIn("state.scanWasCancelled = cancelled;", terminal)
+        self.assertRegex(
+            terminal,
+            r"const bool rollbackCancelled = interrupted &&\s*"
+            r"!HarkenSearch::IsScanKeepCommitted\(finalStopDisposition\);",
+        )
+        self.assertRegex(
+            terminal,
+            r"state\.autoFilterToScannedPath = !rollbackCancelled;\s*\}\s*\}\);\s*\};\s*$",
+        )
+        self.assertIn("state.needsDatabaseRefresh = true;", terminal)
+        self.assertIn("state.scanDataCommitted = false;", terminal)
 
     def test_fast_completion_releases_optional_cover_work_to_background(self):
         self.assertIn("HarkenSearch::ShouldReleaseFastScanCompletionGate(", MAIN)
@@ -109,12 +124,21 @@ class ScanQuickStartContract(unittest.TestCase):
 
     def test_fast_completion_skips_redundant_queue_rebuild_and_honors_pause(self):
         resume_start = MAIN.index("const bool resumeBackground =")
-        resume_end = MAIN.index("// Full scans retain their foreground", resume_start)
+        resume_end = MAIN.index("if (!cancelled && !resumeBackground) {", resume_start)
         resume = MAIN[resume_start:resume_end]
-        self.assertIn("ShouldRebuildScanBackfillQueue", resume)
+        self.assertRegex(
+            resume,
+            r"if \(HarkenSearch::ShouldRebuildScanBackfillQueue\(\s*"
+            r"!precomputeWaveforms, queuedJobs, queueSnapshot\.inFlight\)\) \{\s*"
+            r"state\.backfillQueue\.rebuildFromDatabase\(&scanDb, \d+\);\s*\}",
+        )
         self.assertIn("state.isScanTaskCancelled(scanGeneration, scanCancelToken)", resume)
-        self.assertIn("finishInterruptedScanSession(paused);", resume)
-        self.assertLess(resume.index("finishInterruptedScanSession(paused);"),
+        # PlanScanStop resolves the stop disposition, so the finish call carries
+        # keepCommitted instead of the raw paused flag.
+        self.assertIn("HarkenSearch::PlanScanStop(disposition);", resume)
+        finish = "finishInterruptedScanSession(stopPlan.keepCommitted);"
+        self.assertEqual(resume.count(finish), 2)
+        self.assertLess(resume.rindex(finish),
                         resume.index("scanDb.discardScanRollbackSession();"))
 
     def test_isolated_qa_can_exercise_native_right_click_and_pause_path(self):

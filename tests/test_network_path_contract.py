@@ -44,29 +44,39 @@ class NetworkPathContract(unittest.TestCase):
         self.assertIn("network_library_roots", merge)
         self.assertIn("CREATE TABLE IF NOT EXISTS network_library_roots", DATABASE)
 
-    def test_scan_dialog_marks_readonly_network_library(self) -> None:
-        dialog = MAIN.split("ImGui::Checkbox(L(Main_IncludeSubfolders)", 1)[1].split(
+    def test_scan_dialog_offers_cleanup_on_readonly_network_library(self) -> None:
+        setup = MAIN.split("ScanDialogSurface::Setup", 1)[1].split(
             "auto startScanForFolders", 1
         )[0]
+        dialog = setup.split("ImGui::Checkbox(L(Main_IncludeSubfolders)", 1)[1]
         self.assertIn("Scan_NetworkLibraryReadonlyHint", dialog)
         self.assertIn("Scan_NetworkDualPathWarn", dialog)
-        self.assertIn("Scan_MappedDriveHiddenHint", dialog)
-        self.assertIn("IsNetworkPath", dialog)
-        self.assertIn("scanRemoveMissing = false", dialog)
-        self.assertIn("BeginDisabled", dialog)
+        # The mapped-drive help moved to the unreachable result surface; it is no longer
+        # part of the setup dialog, so assert it where it actually renders.
+        self.assertIn("Scan_MappedDriveHiddenHint", MAIN)
+        self.assertIn("IsNetworkPath", setup)
+        # Read-only libraries keep the option selectable and explain the safety rule
+        # instead of greying it out or silently forcing it off.
+        self.assertNotIn("BeginDisabled", dialog)
+        self.assertNotIn("scanRemoveMissing = false", dialog)
+        self.assertIn("ScanUi_ReadonlyCleanMissingHint", dialog)
         start = MAIN.split("auto startScanForFolders", 1)[1].split(
             "DIAG_SYSTEM_FMT(\"Scan\", \"ScanStart:", 1
         )[0]
-        self.assertIn("IsNetworkPath", start)
-        self.assertIn("removeMissing = false", start)
-        self.assertIn("IsNetworkPath", WINDOWS_MAIN)
-        self.assertIn("removeMissing = false", WINDOWS_MAIN)
+        # The cleanup gate is the scan layer's root probe and per-file probe, not the UI.
+        self.assertNotIn("removeMissing = false", start)
+        self.assertIn("bool removeMissing = lightweightInsert ? false : state.scanRemoveMissing;", start)
+        begin_folder_scan = WINDOWS_MAIN.split("static bool BeginFolderScan(", 1)[1].split(
+            "state.scanRecursive = recursive;", 1
+        )[0]
+        self.assertNotIn("removeMissing = false", begin_folder_scan)
         self.assertIn("mergeLibraryRoots", WINDOWS_MAIN)
         self.assertIn("Lib_ReadonlyNetwork", MAIN)
 
     def test_slice2_locale_keys_are_trilingual(self) -> None:
         expected_zh = {
             "Scan_NetworkLibraryReadonlyHint": "这是只读网络库，不会修改网络共享上的文件。",
+            "ScanUi_ReadonlyCleanMissingHint": "只读库只清理本地索引：网络不可达或没有访问权限时保留记录。",
             "Scan_NetworkDualPathWarn": "不要同时用盘符和网络地址添加同一共享，否则会当成两套库。",
             "Scan_MappedDriveHiddenHint": "当前以管理员运行，映射盘可能不可见，请改用网络地址。",
             "Lib_ReadonlyNetwork": "只读库",
@@ -194,7 +204,10 @@ class NetworkPathContract(unittest.TestCase):
         prompt = MAIN.split("void RenderInfoMetadataLeavePrompt(", 1)[1].split(
             "void RenderFileInfoPanelTabContents(", 1
         )[0]
-        self.assertIn("else if (state.infoEditError.empty())", prompt)
+        # 写入已改为后台会话：失败时的兜底文案仍在这里报，保存中不允许重复点。
+        self.assertIn("if (state.infoEditError.empty()) state.infoEditError=L(Info_SaveFailedKeepEditing);", prompt)
+        self.assertIn("const bool saving = state.metadataBatch.Active();", prompt)
+        self.assertIn("if (!saving && (yes || no))", prompt)
 
     def test_scan_directory_checks_cancel_around_network_root_probe(self) -> None:
         scan = DATABASE.split("ScanStats Database::scanDirectoryEx(", 1)[1].split(
@@ -229,7 +242,11 @@ class NetworkPathContract(unittest.TestCase):
     def test_scan_cancel_clears_scanning_flag(self) -> None:
         self.assertIn("requestCancelScanTask", MAIN)
         self.assertIn("scanWasCancelled", MAIN)
-        finish = MAIN.split("state.scanWasCancelled = rollbackCancelled", 1)[1]
+        # The finish block writes the terminal cancellation flag as `cancelled`
+        # (a pause leaves scanWasCancelled false and sets scanWasPaused) and then
+        # clears isScanning; anchor on that assignment so a moved or
+        # short-circuited finish still fails here.
+        finish = MAIN.split("state.scanWasCancelled = cancelled;", 1)[1]
         self.assertIn("isScanning = false", finish)
 
     def test_network_root_probe_timeout_does_not_destroy_unready_future(self) -> None:

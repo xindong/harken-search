@@ -10,6 +10,9 @@ bool HasAdvancedDbFilters(const AppState& state) {
     if (!state.artistFilterAlternates.empty()) return true;
     if (!state.albumFilterBuffer.empty()) return true;
     if (!state.categoryFilterBuffer.empty()) return true;
+    if (!state.subcategoryPrefixFilterBuffer.empty() ||
+        !state.subcategoryFilterNormalized.empty() ||
+        state.subcategoryEmptyFilterActive) return true;
     if (state.formatFilterIndex != 0) return true;
     if (state.channelFilterIndex != 0) return true;
     if (state.sampleRateFilterIndex != 0) return true;

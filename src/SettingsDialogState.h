@@ -13,6 +13,16 @@
 #include "BuiltinThemeScheme.h"
 #include "ThemeSchedule.h"
 #include "ThemeSchedulePaletteCodec.h"
+#include <atomic>
+#include "ThemeLibraryFiles.h"
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+extern std::string g_appSettingsPathUtf8;
 
 namespace harken::settings {
 inline unsigned avatarImageRevision=0;
@@ -52,12 +62,71 @@ inline const char* PageLabel(Page page) {
     return "";
 }
 inline const std::array<AppTheme,5> StockThemes{AppTheme::Dark, AppTheme::RoseCedar, AppTheme::LapisBlue, AppTheme::Ocean, AppTheme::JadeMist};
+
+// Imported themes are snapshotted from the same library folder used by theme
+// import; a broken or removed file is skipped, never fatal to the settings page.
+struct ImportedTheme {
+    std::string name;
+    ThemeColorScheme scheme;
+};
+inline std::vector<ImportedTheme>& ImportedThemes() {
+    static std::vector<ImportedTheme> themes;
+    return themes;
+}
+inline void RefreshImportedThemes() {
+    auto& themes = ImportedThemes();
+    themes.clear();
+    if (g_appSettingsPathUtf8.empty()) return;
+    const auto libraryDir = theme_library::LibraryDirectory(std::filesystem::u8path(g_appSettingsPathUtf8));
+    for (const auto& path : theme_library::ListThemes(libraryDir)) {
+        std::ifstream input(path, std::ios::binary);
+        if (!input) continue;
+        const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        std::string colorsJson;
+        if (!ThemeColors::filterImportColors(text, colorsJson)) continue;
+        ThemeColorScheme scheme{};
+        if (!ThemeColors::importFromJSON(colorsJson, scheme)) continue;
+        const std::string name = path.stem().u8string();
+        if (std::any_of(themes.begin(), themes.end(), [&](const ImportedTheme& theme) { return theme.name == name; }))
+            continue;
+        themes.push_back({name, scheme});
+    }
+}
 inline const char* StockLabel(int index) {
     const LStr labels[]{LStr::Set_ThemeDark,LStr::Set_ThemeRoseCedar,LStr::Set_ThemeLapisBlue,LStr::Set_ThemeOcean,LStr::Set_ThemeJadeMist};
-    return index >= 0 && index < 5 ? GetLocalizedString(labels[index]) : L(Set_ThemeCustom);
+    if (index >= 0 && index < 5) return GetLocalizedString(labels[index]);
+    const auto& imported = ImportedThemes();
+    const int importedIndex = index - 5;
+    if (importedIndex >= 0 && importedIndex < (int)imported.size()) return imported[importedIndex].name.c_str();
+    return L(Set_ThemeCustom);
+}
+inline bool ResolveSchedulePalette(int index, const std::string& importedName, ThemeColorScheme& out) {
+    if (index >= 0 && index < 5) {
+        out = MakeBuiltinScheme(StockThemes[index]);
+        return true;
+    }
+    if (!importedName.empty()) {
+        const auto& imported = ImportedThemes();
+        const auto found = std::find_if(imported.begin(), imported.end(), [&](const ImportedTheme& theme) { return theme.name == importedName; });
+        if (found == imported.end()) return false;
+        out = found->scheme;
+        return true;
+    }
+    return false;
 }
 inline int PaletteIndex(theme_schedule::Period period) {
-    for (int i=0;i<5;++i) if (theme_schedule::PalettesEqual(theme_schedule::Palette(period),MakeBuiltinScheme(StockThemes[i]))) return i;
+    const auto& palette = theme_schedule::Palette(period);
+    const auto& savedName = theme_schedule::ImportedThemeName(period);
+    const auto& imported = ImportedThemes();
+    // A named snapshot keeps its identity even when another theme has the same colors.
+    if (!savedName.empty()) {
+        for (int i=0;i<(int)imported.size();++i)
+            if (imported[i].name == savedName && theme_schedule::PalettesEqual(palette, imported[i].scheme)) return 5 + i;
+        return -1;
+    }
+    for (int i=0;i<5;++i) if (theme_schedule::PalettesEqual(palette,MakeBuiltinScheme(StockThemes[i]))) return i;
+    for (int i=0;i<(int)imported.size();++i)
+        if (theme_schedule::PalettesEqual(palette, imported[i].scheme)) return 5 + i;
     return -1;
 }
 struct RuntimeValues {
@@ -67,12 +136,18 @@ struct RuntimeValues {
     bool split = false;
     int threads = 0;
     int day = -1, night = -1;
+    std::string dayImported, nightImported;
 };
 inline RuntimeValues CaptureRuntime(const AppState& state) {
-    return {state.showSpectrogram, state.spectrogramFFTSize, state.spectrogramBlend,
+    RefreshImportedThemes();
+    RuntimeValues value{state.showSpectrogram, state.spectrogramFFTSize, state.spectrogramBlend,
         state.spectrogramSplit, state.scanWorkerThreads,
         theme_schedule::Ready() ? PaletteIndex(theme_schedule::Period::Day) : -1,
         theme_schedule::Ready() ? PaletteIndex(theme_schedule::Period::Night) : -1};
+    const auto& imported = ImportedThemes();
+    if (value.day >= 5 && value.day - 5 < (int)imported.size()) value.dayImported = imported[value.day - 5].name;
+    if (value.night >= 5 && value.night - 5 < (int)imported.size()) value.nightImported = imported[value.night - 5].name;
+    return value;
 }
 inline void WriteRuntime(AppState& state, const RuntimeValues& value) {
     state.showSpectrogram=value.spectrum; state.spectrogramFFTSize=value.fft;
@@ -84,6 +159,7 @@ inline PreferencePreview<AppSettings>& AppearancePreview() {
         {[](const AppSettings& a,const AppSettings& b){return a.theme==b.theme && a.useCustomColors==b.useCustomColors;},
          [](AppSettings& a,const AppSettings& b){a.theme=b.theme;a.useCustomColors=b.useCustomColors;}},
         Field(&AppSettings::readingFontSize),Field(&AppSettings::listFontSize),Field(&AppSettings::uiScalePercent),
+        Field(&AppSettings::uiFontFamilies),
         {[](const AppSettings& a,const AppSettings& b){return a.rowHeight==b.rowHeight && a.listDensity==b.listDensity;},
          [](AppSettings& a,const AppSettings& b){a.rowHeight=b.rowHeight;a.listDensity=b.listDensity;}}
     };
@@ -99,11 +175,12 @@ inline AppSettings CaptureSettings(const AppState& state) {
 struct Editor {
     PreferenceDraft<AppSettings> app{
 #define PREF(name) Field(&AppSettings::name)
-        PREF(audioOutputDeviceIndex),PREF(audioOutputDeviceName),PREF(audioPeriodSizeMs),PREF(transportEffectVisibility),PREF(listeningMode),
+        PREF(audioOutputDeviceIndex),PREF(audioOutputDeviceName),PREF(audioPeriodSizeMs),PREF(transportEffectVisibility),PREF(listeningMode),PREF(autoplayFolderOnClick),
         PREF(defaultVolume),PREF(loudnessNormEnabled),PREF(loudnessNormTargetLUFS),PREF(fadeInOutEnabled),PREF(fadeInOutMs),
         PREF(skipLeadingSilence),PREF(silenceThresholdDb),PREF(defaultPitch),PREF(pitchRange),
         PREF(monitorLayout),PREF(downmixMode),PREF(downmixCenterDb),PREF(downmixSurroundDb),PREF(binauralMonitor),
         PREF(theme),PREF(themeScheduleMode),PREF(useCustomColors),PREF(language),PREF(readingFontSize),PREF(listFontSize),PREF(uiScalePercent),PREF(rowHeight),PREF(listDensity),
+        PREF(uiFontFamilies),
         PREF(showFileExtension),PREF(waveformDisplayMode),PREF(waveformStyle),PREF(miniWaveformRmsBodyStyle),PREF(meterChannelLayout),
         PREF(showLoudnessMeter),PREF(showRMSMeter),PREF(showTruePeakMeter),PREF(showClickRipple),
         PREF(showMilliseconds),PREF(showFrameNumber),PREF(defaultFrameRate),PREF(searchRealtime),PREF(suggestSourceMode),PREF(autoRenameTabBySearch),
@@ -117,7 +194,8 @@ struct Editor {
 #undef PREF
     };
     PreferenceDraft<RuntimeValues> runtime{Field(&RuntimeValues::spectrum),Field(&RuntimeValues::fft),Field(&RuntimeValues::blend),
-        Field(&RuntimeValues::split),Field(&RuntimeValues::threads),Field(&RuntimeValues::day),Field(&RuntimeValues::night)};
+        Field(&RuntimeValues::split),Field(&RuntimeValues::threads),Field(&RuntimeValues::day),Field(&RuntimeValues::night),
+        Field(&RuntimeValues::dayImported),Field(&RuntimeValues::nightImported)};
     DawTargetDraft dawTargets;
     bool reaperInstallConsent=false;
 #if defined(_WIN32)
@@ -141,6 +219,7 @@ struct Editor {
     size_t ChangedCount() const { return app.ChangedCount()+runtime.ChangedCount()+dawTargets.ChangedCount()+(resetAll ? 1 : 0)+(deviceEdited&&deviceIdentity!=baselineDeviceIdentity ? 1 : 0); }
 };
 inline Editor& SettingsEditor() { static Editor editor; return editor; }
+inline std::atomic<int>& QaRequestedSettingsPage() { static std::atomic<int> page{-1}; return page; }
 #if defined(_WIN32)
 inline void AppendReaperFieldSearchResults(std::vector<const Entry*>& results,const char* query) {
     static const Entry fields[]{
@@ -183,9 +262,11 @@ struct Observation {
 };
 inline Observation observation;
 inline bool failSaveOnce=false;
-inline void ObserveText(const char* id,const char* text,ImVec2 pos,ImVec4 clip,ImFont* font,float size) {
-    const auto extent=font->CalcTextSizeA(size,FLT_MAX,0.f,text);
+inline void ObserveText(const char* id,const char* text,ImVec2 pos,ImVec4 clip,ImVec2 extent) {
     observation.texts.push_back({id,text,{pos.x,pos.y,pos.x+extent.x,pos.y+extent.y},clip});
+}
+inline void ObserveText(const char* id,const char* text,ImVec2 pos,ImVec4 clip,ImFont* font,float size) {
+    ObserveText(id,text,pos,clip,font->CalcTextSizeA(size,FLT_MAX,0.f,text));
 }
 inline void Observe(const char* id) {
     const auto a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
@@ -194,6 +275,7 @@ inline void Observe(const char* id) {
 }
 #else
 inline void Observe(const char*) {}
+inline void ObserveText(const char*,const char*,ImVec2,ImVec4,ImVec2) {}
 inline void ObserveText(const char*,const char*,ImVec2,ImVec4,ImFont*,float) {}
 #endif
 }

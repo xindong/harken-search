@@ -691,6 +691,118 @@ void TestBrowserNarrowRowsAndDefaultColumnBudget() {
           "wide Browser defaults allocate the visible remainder to the file name");
 }
 
+void TestResultsColumnResizeStartsInHeaderOnly() {
+    using namespace harken::results;
+    CreateResultsTestContext();
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 headerSeparator;
+    ImVec2 bodySeparator;
+    const auto drawFrame = [&]() {
+        BeginResultsTestFrame(720.0f);
+        float width = 0.0f;
+        if (BeginTransientScrollbarTable(TableName(false), 2,
+                kColumnResizeFlags | TableOuterFlags(false) |
+                ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY)) {
+            ImGui::TableSetupColumn("File name", ImGuiTableColumnFlags_WidthFixed, 240.0f);
+            ImGui::TableSetupColumn("Waveform", ImGuiTableColumnFlags_WidthFixed, 160.0f);
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+            for (int column = 0; column < 2; ++column) {
+                ImGui::TableSetColumnIndex(column);
+                ImGui::TableHeader(ImGui::TableGetColumnName(column));
+            }
+            const ImGuiTable* table = ImGui::GetCurrentTable();
+            width = table->Columns[0].WidthRequest;
+            const float separatorX = table->Columns[0].MaxX;
+            headerSeparator = ImVec2(separatorX, (table->RowPosY1 + table->RowPosY2) * 0.5f);
+            ImGui::TableNextRow(ImGuiTableRowFlags_None, 30.0f);
+            bodySeparator = ImVec2(separatorX, table->RowPosY1 + 15.0f);
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted("Example.wav");
+            ImGui::EndTable();
+        } else {
+            Check(false, "resize fixture renders the results table");
+        }
+        EndResultsTestFrame();
+        return width;
+    };
+
+    const auto dragSeparator = [&](ImVec2 origin) {
+        io.AddMousePosEvent(origin.x, origin.y);
+        drawFrame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        drawFrame();
+        io.AddMousePosEvent(origin.x + 48.0f, origin.y);
+        drawFrame();
+        drawFrame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        drawFrame();
+        return drawFrame();
+    };
+
+    drawFrame();
+    const float initialWidth = drawFrame();
+    const float afterBodyDrag = dragSeparator(bodySeparator);
+    Check(Near(afterBodyDrag, initialWidth), "dragging a body separator does not change the column width");
+    const float afterHeaderDrag = dragSeparator(headerSeparator);
+    Check(afterHeaderDrag > afterBodyDrag + 20.0f, "dragging a header separator still widens the column");
+    ImGui::DestroyContext();
+}
+
+#if defined(__APPLE__)
+void TestTrailingAuditionHeatResizeWithFilePath(float innerWidth) {
+    using namespace harken::results;
+    CreateResultsTestContext();
+    ImVec2 separator;
+    const auto drawFrame = [&]() {
+        BeginResultsTestFrame(720.0f);
+        float width = 0.0f;
+        if (BeginTransientScrollbarTable(TableName(false), 3,
+                kColumnResizeFlags | TableOuterFlags(false) | ImGuiTableFlags_SizingStretchProp |
+                ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY, ImVec2(0.0f, 0.0f), innerWidth)) {
+            ImGui::TableSetupColumn("File name", ImGuiTableColumnFlags_WidthFixed, 240.0f);
+            ImGui::TableSetupColumn("File path", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableSetupColumn("Audition heat", kAuditionHeatColumnFlags, 72.0f);
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableHeadersRow();
+            const ImGuiTable* table = ImGui::GetCurrentTable();
+            const ImGuiTableColumn& heat = table->Columns[2];
+            width = heat.WidthGiven;
+            separator = ImVec2(heat.MaxX - 1.0f, (table->RowPosY1 + table->RowPosY2) * 0.5f);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted("Example.wav");
+            ImGui::EndTable();
+        }
+        EndResultsTestFrame();
+        return width;
+    };
+
+    drawFrame();
+    const float initialWidth = drawFrame();
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(separator.x, separator.y);
+    drawFrame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    drawFrame();
+    io.AddMousePosEvent(separator.x + 39.0f, separator.y);
+    drawFrame();
+    drawFrame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    drawFrame();
+    const float resizedWidth = drawFrame();
+    Check(resizedWidth > initialWidth + 20.0f, "trailing audition heat resizes with file path visible");
+
+    const std::string saved = ImGui::SaveIniSettingsToMemory();
+    ImGui::DestroyContext();
+    CreateResultsTestContext();
+    ImGui::LoadIniSettingsFromMemory(saved.c_str(), saved.size());
+    drawFrame();
+    Check(Near(drawFrame(), resizedWidth), "trailing audition heat width survives settings reload");
+    ImGui::DestroyContext();
+}
+#endif
+
 void DrawResultsSettingsTestTable(bool browser, float replacement) {
     BeginResultsTestFrame(720.0f);
     const bool visible = BeginTransientScrollbarTable(harken::results::TableName(browser), 3,
@@ -711,16 +823,17 @@ void DrawResultsSettingsTestTable(bool browser, float replacement) {
 void TestBrowserSettingsDoNotOverwriteDatabaseAndPlaylist() {
     CreateResultsTestContext();
     BeginResultsTestFrame(720.0f);
-    const ImGuiID legacyId = ImGui::GetID("FileTableV6");
+    const ImGuiID legacyId = ImGui::GetID(harken::results::LegacyTableName(false));
+    const ImGuiID resultsId = ImGui::GetID(harken::results::TableName(false));
     const ImGuiID browserId = ImGui::GetID(harken::results::TableName(true));
-    Check(legacyId == ImGui::GetID(harken::results::TableName(false)) && legacyId != browserId,
-          "non-browser settings keep the exact legacy hash in the Results child");
+    Check(legacyId == ImGui::GetID("FileTableV6") && resultsId != legacyId && resultsId != browserId,
+          "results settings moved past the legacy hash while the import id stays stable");
     EndResultsTestFrame();
 
     char fixture[256]{};
     std::snprintf(fixture, sizeof(fixture),
         "[Table][0x%08X,3]\nColumn 0  Width=451 Order=1\nColumn 1  Width=199 Visible=0 Order=2\n"
-        "Column 2  Weight=0.7500 Order=0\n\n", static_cast<unsigned>(legacyId));
+        "Column 2  Weight=0.7500 Order=0\n\n", static_cast<unsigned>(resultsId));
     ImGui::LoadIniSettingsFromMemory(fixture);
     DrawResultsSettingsTestTable(true, 0.0f);
     DrawResultsSettingsTestTable(true, 499.0f);
@@ -732,7 +845,7 @@ void TestBrowserSettingsDoNotOverwriteDatabaseAndPlaylist() {
     ImGui::LoadIniSettingsFromMemory(saved.c_str(), saved.size());
     DrawResultsSettingsTestTable(false, 0.0f);
     DrawResultsSettingsTestTable(true, 0.0f);
-    const ImGuiTable* legacyTable = ImGui::TableFindByID(legacyId);
+    const ImGuiTable* legacyTable = ImGui::TableFindByID(resultsId);
     const ImGuiTable* browserTable = ImGui::TableFindByID(browserId);
     Check(legacyTable && Near(legacyTable->Columns[0].WidthRequest, 451.0f) &&
           Near(legacyTable->Columns[1].WidthRequest, 199.0f) &&
@@ -760,6 +873,11 @@ int main() {
     TestModuleShellScopeBalancesBeginEndAndStyles();
     TestResultsPanelPaddingAndBrowserPathAlignment();
     TestBrowserNarrowRowsAndDefaultColumnBudget();
+    TestResultsColumnResizeStartsInHeaderOnly();
+#if defined(__APPLE__)
+    TestTrailingAuditionHeatResizeWithFilePath(0.0f);
+    TestTrailingAuditionHeatResizeWithFilePath(650.0f);
+#endif
     TestBrowserSettingsDoNotOverwriteDatabaseAndPlaylist();
 
     if (g_failures == 0) {

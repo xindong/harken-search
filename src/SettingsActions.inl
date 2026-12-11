@@ -7,17 +7,32 @@ if (!editor.closePrompt && !editor.action.empty() && editor.action!="import-them
         editor.action.clear();editor.open=false;ImGui::CloseCurrentPopup();
     } else if (!ImGui::IsPopupOpen("###SettingsTool")) ImGui::OpenPopup("###SettingsTool");
 }
-ImGui::SetNextWindowSize(ImVec2(std::min(780.f,maxW-40),std::min(640.f,maxH-40)),ImGuiCond_Appearing);
-ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
+#ifdef __APPLE__
+if (editor.action == "maintenance") {
+    const float maintenanceWidth = std::clamp(viewport->WorkSize.x - 40.f, 1.f, 780.f);
+    const float maintenanceHeight = std::clamp(viewport->WorkSize.y - 40.f, 1.f, 640.f);
+    const ImVec2 maintenanceCenter(viewport->WorkPos.x + viewport->WorkSize.x * .5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * .5f);
+    ImGui::SetNextWindowSize(ImVec2(maintenanceWidth, maintenanceHeight), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(maintenanceCenter, ImGuiCond_Always, ImVec2(.5f, .5f));
+} else
+#endif
+{
+    ImGui::SetNextWindowSize(ImVec2(std::min(780.f,maxW-40),std::min(640.f,maxH-40)),ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
+}
 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(24,24));
-if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar)) {
+// One scroll surface only: the modal frame never scrolls, the body child does.
+if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {
     const auto& cs=ThemeColors::current();
     auto mixVec=[](const ImVec4& a,const ImVec4& b,float t){return ImVec4(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t,a.w+(b.w-a.w)*t);};
     const char* title=editor.action=="avatar"?L(SetUX_EditAvatarAction):editor.action=="dictionary"?su::PageLabel(su::Page::Search):editor.action=="maintenance"?L(Set_DBMaint2):editor.action=="diagnostics"?su::PageLabel(su::Page::Diagnostics):editor.action=="shell"?L(Set_ShellIntegration):editor.action=="reset-all"?L(Set_ResetAllDefaults):editor.action=="reset-size"?L(Set_ResetDefaultSize):su::PageLabel(su::Page::Backup);
     ImGui::PushFont(GetUIFontEmphasis(),settingsTitlePx);ImGui::TextUnformatted(title);ImGui::PopFont();
     ImGui::TextWrapped("%s",L(SetUX_ActionsHereSaveSeparately));
     ImGui::Separator();
-    ImGui::BeginChild("SettingsToolBody",ImVec2(0,-54),false);
+    const ImVec2 toolCloseSize = aura::ui::FittedActionButtonSize(L(Main_CloseBtn), ImVec2(100, 38));
+    const float toolFooterHeight = toolCloseSize.y + ImGui::GetStyle().ItemSpacing.y * 2.0f + 1.0f;
+    ImGui::BeginChild("SettingsToolBody",ImVec2(0,-toolFooterHeight),false);
     if(editor.action=="avatar") {
 #include "SettingsAvatarTools.inl"
     } else if(editor.action=="dictionary") {
@@ -88,7 +103,7 @@ if (ImGui::BeginPopupModal("###SettingsTool",nullptr,ImGuiWindowFlags_NoTitleBar
     if(!editor.error.empty())ImGui::TextWrapped("%s",editor.error.c_str());
     ImGui::EndChild();
     ImGui::Separator();
-    if(aura::ui::ActionButton(L(Main_CloseBtn),ImVec2(100,38),aura::ui::ButtonVariant::Quiet)) {
+    if(aura::ui::ActionButton(L(Main_CloseBtn),toolCloseSize,aura::ui::ButtonVariant::Quiet)) {
         editor.action.clear();editor.error.clear();
         editor.clearSimilarTarget.clear();editor.clearSimilarConfirm=false;editor.clearSimilarResult=-2;
         if(!editor.resetAll)editor.Reset(state);

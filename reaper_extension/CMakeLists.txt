@@ -3,18 +3,40 @@
 
 cmake_minimum_required(VERSION 3.16)
 
+if(APPLE)
+    add_library(reaper_harken MODULE
+        ClipPackageDrop_macos.mm
+        ${CMAKE_SOURCE_DIR}/src/clippackage/Draft.cpp
+        ${CMAKE_SOURCE_DIR}/thirdparty/tinyxml2/tinyxml2.cpp
+        ${CMAKE_SOURCE_DIR}/src/platform/filesystem_std.cpp
+    )
+    target_compile_features(reaper_harken PRIVATE cxx_std_17)
+    target_include_directories(reaper_harken PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/thirdparty)
+    target_link_libraries(reaper_harken PRIVATE "-framework Cocoa")
+    set_target_properties(reaper_harken PROPERTIES PREFIX "" SUFFIX ".dylib"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/reaper-plugin")
+    return()
+endif()
+
 add_library(reaper_harken SHARED
     reaper_harken.cpp
+    ClipPackageDrop.cpp
     reaper_harken.rc
+    ${CMAKE_SOURCE_DIR}/src/clippackage/Draft.cpp
+    ${CMAKE_SOURCE_DIR}/thirdparty/tinyxml2/tinyxml2.cpp
+    ${CMAKE_SOURCE_DIR}/src/platform/filesystem_std.cpp
+    ${CMAKE_SOURCE_DIR}/src/platform/filesystem_win32.cpp
+    ${CMAKE_SOURCE_DIR}/src/platform/text_encoding_win32.cpp
 )
 
 target_compile_features(reaper_harken PRIVATE cxx_std_17)
 target_include_directories(reaper_harken PRIVATE
     ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/thirdparty
 )
 
 # Windows-only, link kernel32 for Named Pipes + process APIs
-target_link_libraries(reaper_harken PRIVATE kernel32)
+target_link_libraries(reaper_harken PRIVATE kernel32 ole32 shell32 user32 gdi32)
 
 # Output name must be reaper_*.dll for REAPER to auto-load
 set_target_properties(reaper_harken PROPERTIES

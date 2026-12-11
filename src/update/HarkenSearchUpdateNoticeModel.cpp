@@ -32,21 +32,44 @@ bool ParseHarkenSearchReleaseNotes(std::string_view bytes, std::vector<ReleaseNo
             entry.version = record.version;
             entry.releaseDate = record.releaseDate;
             entry.headline = record.headline;
+            entry.headlineEn = record.headlineEn;
             entry.contributors = record.contributors;
             entry.notes = record.notes;
+            entry.notesEn = record.notesEn;
             for (const auto& item : record.entries) {
                 if (item.group.empty()) {
                     entry.items.push_back({{}, item.title, item.description,
-                                           JoinContributors(item.contributors)});
+                                           JoinContributors(item.contributors), item.titleEn, item.descriptionEn});
                     continue;
                 }
-                if (entry.items.empty() || entry.items.back().category != item.group) {
-                    entry.items.push_back({item.group, item.group, {}, {}});
+                if (item.objectItem) {
+                    if (item.opensObjectGroup) {
+                        entry.items.push_back({item.group, item.group, {}, {},
+                                               item.groupTitleEn, {}, true});
+                        entry.items.back().author = JoinContributors(item.groupContributors);
+                    }
+                    entry.items.push_back({item.group, item.title, item.description,
+                                           item.groupContributors.empty()
+                                               ? JoinContributors(item.contributors)
+                                               : std::string{},
+                                           item.titleEn, item.descriptionEn, false});
+                    continue;
                 }
-                auto& bullets = entry.items.back().text;
-                if (!bullets.empty()) bullets += '\n';
-                bullets += u8"• ";
-                bullets += item.description;
+                if (entry.items.empty() || entry.items.back().category != item.group ||
+                    !entry.items.back().bulletGroup) {
+                    entry.items.push_back({item.group, item.group, {}, {}, item.titleEn, {}});
+                    entry.items.back().author = JoinContributors(item.groupContributors);
+                    entry.items.back().bulletGroup = true;
+                }
+                auto& section = entry.items.back();
+                if (!section.text.empty()) {
+                    section.text += '\n';
+                    section.textEn += '\n';
+                }
+                section.text += u8"• ";
+                section.text += item.description;
+                section.textEn += u8"• ";
+                section.textEn += HarkenSearchReleaseNoteText(item.description, item.descriptionEn, true);
             }
             out.push_back(std::move(entry));
         }
@@ -57,6 +80,11 @@ bool ParseHarkenSearchReleaseNotes(std::string_view bytes, std::vector<ReleaseNo
     }
 }
 
+std::string_view HarkenSearchReleaseNoteText(std::string_view original, std::string_view english,
+    bool useEnglish) {
+    return useEnglish && !english.empty() ? english : original;
+}
+
 const ReleaseNotesEntry* FindHarkenSearchReleaseNotes(
     const std::vector<ReleaseNotesEntry>& releases, std::string_view version) {
     version = VersionWithoutPrefix(version);
@@ -65,6 +93,16 @@ const ReleaseNotesEntry* FindHarkenSearchReleaseNotes(
         if (VersionWithoutPrefix(release.version) == version) return &release;
     }
     return nullptr;
+}
+
+std::string_view HarkenSearchReleaseHistoryHeadline(const ReleaseNotesUiState& notes,
+    const ReleaseNotesEntry& release, bool useEnglish) {
+    if (!useEnglish) return release.headline;
+    if (!release.headlineEn.empty()) return release.headlineEn;
+    const auto* bundled = FindHarkenSearchReleaseNotes(notes.releases, release.version);
+    if (bundled && bundled->headline == release.headline)
+        return HarkenSearchReleaseNoteText(bundled->headline, bundled->headlineEn, true);
+    return release.headline;
 }
 
 void SyncHarkenSearchCandidateReleaseNotes(ReleaseNotesUiState& notes,

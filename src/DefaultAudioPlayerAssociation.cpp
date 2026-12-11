@@ -1,6 +1,7 @@
 #include "DefaultAudioPlayerAssociation.h"
 
 #include "platform/executable_path.h"
+#include "platform/harken_user_data_layout.h"
 #include "platform/system.h"
 #include "platform/text_encoding.h"
 
@@ -62,6 +63,7 @@ std::string ClassesRoot(const std::string& hkcuRootUtf8) {
 } // namespace
 
 bool RegisterDefaultProgramsCapabilitiesUnder(const std::string& hkcuRootUtf8) {
+    if (Platform::HarkenUserData::HostUserStateWritesSuppressed()) return false;
     const auto executablePath = Platform::GetExecutablePath();
     const std::string exeUtf8 =
         executablePath.status == Platform::ExecutablePathStatus::Success
@@ -128,6 +130,7 @@ bool RegisterDefaultProgramsCapabilitiesUnder(const std::string& hkcuRootUtf8) {
 }
 
 bool RemoveDefaultPlayerUnder(const std::string& fileExtsRootUtf8) {
+    if (Platform::HarkenUserData::HostUserStateWritesSuppressed()) return false;
     bool ok = true;
     for (int extensionIndex = 0; kAudioExts[extensionIndex]; ++extensionIndex) {
         for (int leaf = 0; kChoiceLeaves[leaf]; ++leaf) {

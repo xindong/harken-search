@@ -1,4 +1,6 @@
 #include "SimilarityAnalysisStore.h"
+#include "AcousticStorageCodec.h"
+#include "DatabaseWalPolicy.h"
 #include "platform/filesystem.h"
 #include "platform/file_hash.h"
 #include "sqlite3.h"
@@ -29,8 +31,11 @@ bool IdentityValid(const SimilarityFileIdentity& identity) {
 bool Row(sqlite3_stmt* s, SimilarityAnalysisEntry& out, bool detailed) {
     SimilarityAnalysisEntry e; e.file = File(s);
     e.identity = {uint64_t(sqlite3_column_int64(s,5)), sqlite3_column_int64(s,6), Text(s,7)};
-    if (!IdentityValid(e.identity) || !AcousticAnalysis::Deserialize(sqlite3_column_blob(s,8),
-        size_t(sqlite3_column_bytes(s,8)), e.acoustic, detailed)) return false;
+    if (!IdentityValid(e.identity)) return false;
+    const auto* acoustic = sqlite3_column_blob(s,8);
+    const auto acousticSize = static_cast<size_t>(sqlite3_column_bytes(s,8));
+    if (detailed ? !DecodeStoredAcoustic(acoustic, acousticSize, e.acoustic) :
+                   !AcousticAnalysis::Deserialize(acoustic, acousticSize, e.acoustic, false)) return false;
     if (Text(s,10) == kSimilarityModelRevision && sqlite3_column_bytes(s,9) == sizeof(AudioEmbedding)) {
         std::memcpy(e.embedding.data(), sqlite3_column_blob(s,9), sizeof(AudioEmbedding));
         e.hasSemantic = IsValidAudioEmbedding(e.embedding);
@@ -64,6 +69,7 @@ bool SimilarityAnalysisStore::Open(const std::string& path, const FeatureExtract
         const auto* self = static_cast<SimilarityAnalysisStore*>(context);
         return self->cancel_ && self->cancel_() ? 1 : 0;
     }, this);
+    SetWalRecycleLimit(database_, "main");
     const char* schema = R"SQL(
 CREATE TABLE IF NOT EXISTS harken_similarity_revision(singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL);
 INSERT OR IGNORE INTO harken_similarity_revision VALUES(1,0);
@@ -162,7 +168,9 @@ bool SimilarityAnalysisStore::Publish(const SimilarityAnalysisEntry& e) {
         }
         if (covered < e.acoustic.activeStart + e.acoustic.activeSeconds - 0.002f) return false;
     }
-    const auto acoustic = e.acoustic.Serialize(), summary = e.acoustic.Serialize(false);
+    const auto rawAcoustic = e.acoustic.Serialize(), summary = e.acoustic.Serialize(false);
+    const auto compressed = CompressAcoustic(rawAcoustic.data(), rawAcoustic.size());
+    const auto& acoustic = compressed.empty() ? rawAcoustic : compressed;
     if (sqlite3_exec(database_, "BEGIN IMMEDIATE",nullptr,nullptr,nullptr) != SQLITE_OK) return false;
     auto rollback = [&] { error_ = sqlite3_errmsg(database_); sqlite3_exec(database_,"ROLLBACK",nullptr,nullptr,nullptr); return false; };
     auto s = Prepare(database_, "INSERT INTO harken_similarity_v2(file_id,file_path,file_bytes,modified,fingerprint,version,summary,acoustic,embedding,model_version) VALUES(?,?,?,?,?,2,?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET file_path=excluded.file_path,file_bytes=excluded.file_bytes,modified=excluded.modified,fingerprint=excluded.fingerprint,version=excluded.version,summary=excluded.summary,acoustic=excluded.acoustic,embedding=excluded.embedding,model_version=excluded.model_version");
@@ -267,6 +275,80 @@ int64_t SimilarityAnalysisStore::ClearAll() {
     if ((cancel_ && cancel_()) || sqlite3_exec(database_,"COMMIT",nullptr,nullptr,nullptr) != SQLITE_OK) return rollback();
     error_.clear();
     return deleted;
+}
+int64_t SimilarityAnalysisStore::MigrateAcousticStorage(sqlite3* offlineCopy, std::string& error,
+                                                       const FeatureExtractionCancelCheck& cancel) {
+    error.clear();
+    if (!offlineCopy || sqlite3_get_autocommit(offlineCopy) == 0 ||
+        sqlite3_db_readonly(offlineCopy, "main") != 0) {
+        error = "migration requires a writable, offline copy";
+        return -1;
+    }
+    auto select = Prepare(offlineCopy,
+        "SELECT file_id, acoustic FROM main.harken_similarity_v2 "
+        "WHERE file_id>? AND version=2 ORDER BY file_id LIMIT 64");
+    auto update = Prepare(offlineCopy,
+        "UPDATE main.harken_similarity_v2 SET acoustic=? WHERE file_id=?");
+    if (!select || !update) {
+        error = sqlite3_errmsg(offlineCopy);
+        return -1;
+    }
+
+    int64_t migrated = 0;
+    int64_t lastId = std::numeric_limits<int64_t>::min();
+    auto rollback = [&](const std::string& message) -> int64_t {
+        error = message;
+        sqlite3_reset(select.get());
+        sqlite3_reset(update.get());
+        sqlite3_exec(offlineCopy, "ROLLBACK", nullptr, nullptr, nullptr);
+        return -1;
+    };
+    for (;;) {
+        if (cancel && cancel()) { error = "cancelled"; return -1; }
+        if (sqlite3_exec(offlineCopy, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK) {
+            error = sqlite3_errmsg(offlineCopy);
+            return -1;
+        }
+        if (sqlite3_bind_int64(select.get(), 1, lastId) != SQLITE_OK)
+            return rollback(sqlite3_errmsg(offlineCopy));
+
+        std::vector<std::pair<int64_t, std::vector<uint8_t>>> replacements;
+        size_t batchBytes = 0;
+        int status = SQLITE_OK;
+        bool visited = false;
+        while ((status = sqlite3_step(select.get())) == SQLITE_ROW) {
+            if (cancel && cancel()) return rollback("cancelled");
+            visited = true;
+            lastId = sqlite3_column_int64(select.get(), 0);
+            const auto* bytes = sqlite3_column_blob(select.get(), 1);
+            const auto size = static_cast<size_t>(sqlite3_column_bytes(select.get(), 1));
+            AcousticAnalysis analysis;
+            if (!DecodeStoredAcoustic(bytes, size, analysis))
+                return rollback("invalid acoustic data for file_id=" + std::to_string(lastId));
+            auto compressed = CompressAcoustic(bytes, size);
+            if (!compressed.empty()) {
+                batchBytes += compressed.size();
+                replacements.emplace_back(lastId, std::move(compressed));
+            }
+            if (batchBytes >= 8 * 1024 * 1024) break;
+        }
+        if (status != SQLITE_ROW && status != SQLITE_DONE) return rollback(sqlite3_errmsg(offlineCopy));
+        sqlite3_reset(select.get());
+        for (const auto& replacement : replacements) {
+            if (cancel && cancel()) return rollback("cancelled");
+            if (sqlite3_bind_blob(update.get(), 1, replacement.second.data(),
+                                  static_cast<int>(replacement.second.size()), SQLITE_STATIC) != SQLITE_OK ||
+                sqlite3_bind_int64(update.get(), 2, replacement.first) != SQLITE_OK ||
+                sqlite3_step(update.get()) != SQLITE_DONE)
+                return rollback(sqlite3_errmsg(offlineCopy));
+            sqlite3_reset(update.get());
+            sqlite3_clear_bindings(update.get());
+        }
+        if (sqlite3_exec(offlineCopy, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK)
+            return rollback(sqlite3_errmsg(offlineCopy));
+        migrated += static_cast<int64_t>(replacements.size());
+        if (!visited) return migrated;
+    }
 }
 int64_t SimilarityAnalysisStore::Revision() {
     auto s = Prepare(database_, "SELECT revision FROM harken_similarity_revision WHERE singleton=1");
