@@ -227,7 +227,7 @@ bool MetadataReader::readMetadata(const std::string& filePath, AudioMetadata& me
     metadata.customTextTagsRead = false;
     try {
     // Determine format from extension
-    if (filePath.empty() || filePath.find(' ') != std::string::npos) return false;
+    if (filePath.empty() || filePath.find('\0') != std::string::npos) return false;
     std::string ext = PathToUtf8(Utf8ToPath(filePath).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 
@@ -1221,7 +1221,7 @@ bool MetadataReader::readM4A(const std::string& filePath, AudioMetadata& metadat
 bool MetadataReader::readAlbumArt(const std::string& filePath, AlbumArt& art) {
     bool found = false;
     try {
-        if (filePath.empty() || filePath.find(' ') != std::string::npos) return false;
+        if (filePath.empty() || filePath.find('\0') != std::string::npos) return false;
         std::string ext = PathToUtf8(Utf8ToPath(filePath).extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 
