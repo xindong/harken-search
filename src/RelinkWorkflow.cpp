@@ -38,6 +38,9 @@ static void JoinRelinkThreadWithTimeout(std::thread& worker) {
         return;
     }
     worker.detach();
+#elif defined(__APPLE__)
+    // Relink workers borrow AppState, so cancellation must be followed by a join.
+    worker.join();
 #else
     const auto deadline =
         std::chrono::steady_clock::now() +
