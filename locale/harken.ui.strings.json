@@ -5428,6 +5428,20 @@
       "ja": "ジャケットインデックス"
     },
     {
+      "id": "Set_CleanInvalidDescription",
+      "type": "ui",
+      "zh": "检查当前素材库，移除确认对应文件已丢失的记录。此操作仅清理库内记录。",
+      "en": "Check the current library and remove records for files confirmed missing. This only changes library records.",
+      "ja": "現在のライブラリを確認し、ファイルの消失が確認されたレコードを削除します。変更されるのはライブラリ内のレコードのみです。"
+    },
+    {
+      "id": "Set_RebuildCoverDescription",
+      "type": "ui",
+      "zh": "重新读取当前素材库中素材的封面，更新封面缩略图和封面墙。",
+      "en": "Read cover art from the current library again to refresh thumbnails and the cover wall.",
+      "ja": "現在のライブラリのジャケット画像を読み直し、サムネイルとジャケットウォールを更新します。"
+    },
+    {
       "id": "Set_CleanProgressFmt",
       "type": "ui",
       "zh": "%d%%  %d / %d",

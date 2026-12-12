@@ -1,8 +1,6 @@
 // Existing native specialty UI, hosted by the settings action dialog.
-// Six tool blocks: each owns one heading and one action row, so cleanup,
-// rebuild and cache actions cannot be mistaken for one flat button list.
-// Cleanup and cover rebuild keep a permanently reserved status row, so
-// starting or cancelling a run never moves the buttons below it.
+// Cleanup and cover rebuild keep a reserved status row so starting or
+// cancelling a run never moves the buttons below it.
                     {
                     const float statusH = std::max(22.0f, ImGui::GetFrameHeight());
                     const float cancelW = 96.0f;
@@ -41,6 +39,9 @@
 
                     heading(L(Main_HealthCenterTitle));
                     su::Observe("maint-group-health");
+#ifdef __APPLE__
+                    ImGui::TextWrapped("%s", L(Main_HealthExplainHint));
+#endif
                     static RepairCenterSnapshot s_repairSnapshot;
                     static bool s_repairSnapshotReady = false;
                     if (aura::ui::ActionButton(L(Main_RefreshHealthBtn), ImVec2(actionW, actionH))) {
@@ -83,13 +84,19 @@
                                 ImGui::BulletText("%s", s_repairSnapshot.missingLibraryRoots[i].c_str());
                             }
                         }
-                    } else {
+                    }
+#ifndef __APPLE__
+                    else {
                         ImGui::TextDisabled(L(Main_HealthExplainHint));
                     }
+#endif
                     ImGui::Dummy(ImVec2(0, 6));
 
                     heading(L(Set_SimilarAnalysisMaintenance));
                     su::Observe("maint-group-similar");
+#ifdef __APPLE__
+                    ImGui::TextWrapped("%s", L(Set_ClearSimilarAnalysisHint));
+#endif
                     const bool similarClearReady = state.database.isOpen() &&
                         !state.currentDbPathUtf8.empty() && !state.dbSwitchInProgress &&
                         !state.isScanning.load() && !state.scanCompletionPending.load() &&
@@ -133,7 +140,9 @@
                     }
                     su::Observe("similar-clear-request");
                     ImGui::EndDisabled();
+#ifndef __APPLE__
                     if (HoveredForHelp()) aura::ui::Tooltip(L(Set_ClearSimilarAnalysisHint));
+#endif
                     if (editor.clearSimilarConfirm) {
                         const auto libraryName = GetDatabaseDisplayNameUtf8(editor.clearSimilarTarget);
                         ImGui::TextWrapped(L(Set_ClearSimilarConfirmFmt), libraryName.c_str());
@@ -241,6 +250,7 @@
 #ifdef __APPLE__
                     heading(L(Set_GroupInvalidRecords));
                     su::Observe("maint-group-invalid");
+                    ImGui::TextWrapped("%s", L(Set_CleanInvalidDescription));
                     const bool cleaning = IsMissingRecordsCleanupActive(state);
                     const bool canClean = state.database.isOpen() && !state.dbSwitchInProgress &&
                         !state.isScanning.load() && !state.scanCompletionPending.load() &&
@@ -272,6 +282,7 @@
                     su::Observe("maint-group-cover");
                     bool canRebuildCover = !state.coverRebuildActive;
 #ifdef __APPLE__
+                    ImGui::TextWrapped("%s", L(Set_RebuildCoverDescription));
                     canRebuildCover = canRebuildCover && !IsMissingRecordsCleanupActive(state);
 #endif
                     ImGui::BeginDisabled(!canRebuildCover);
@@ -300,11 +311,55 @@
                     }
                     ImGui::Dummy(ImVec2(0, 6));
 
-                    // 扫描失败记录：结果弹窗关掉后，失败明细仍能从本机查回。文件按
-                    // 产出时间留 30 天，只删报告，不动音频和库数据。
+                    const auto drawWaveCache = [&] {
+                        heading(L(Set_WaveCache));
+                        su::Observe("maint-group-wave");
+                        static int s_detailPurged = -1, s_miniPurged = -1;
+#ifdef __APPLE__
+                        ImGui::TextWrapped("%s", L(Set_ClearDetailHint));
+#endif
+                        if (aura::ui::ActionButton(L(Set_ClearDetailCache), ImVec2(actionW, actionH), aura::ui::ButtonVariant::Danger)) {
+                            s_detailPurged = state.database.purgeAllWaveformDetail();
+                            DIAG_ACTION_FMT("Database", "ManualPurgeWaveformDetail: rows=%d", s_detailPurged);
+                        }
+                        su::Observe("maint-clear-detail");
+#ifndef __APPLE__
+                        if (HoveredForHelp()) aura::ui::Tooltip(L(Set_ClearDetailHint));
+#endif
+                        if (s_detailPurged >= 0) {
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), L(Set_ClearedN), s_detailPurged);
+                        }
+#ifdef __APPLE__
+                        ImGui::TextWrapped("%s", L(Set_ClearMiniHint));
+#endif
+                        if (aura::ui::ActionButton(L(Set_ClearMiniCache), ImVec2(actionW, actionH), aura::ui::ButtonVariant::Danger)) {
+                            s_miniPurged = state.database.purgeAllMiniWaveform();
+                            DIAG_ACTION_FMT("Database", "ManualPurgeMiniWaveform: rows=%d", s_miniPurged);
+                        }
+                        su::Observe("maint-clear-mini");
+#ifndef __APPLE__
+                        if (HoveredForHelp()) aura::ui::Tooltip(L(Set_ClearMiniHint));
+#endif
+                        if (s_miniPurged >= 0) {
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), L(Set_ClearedN), s_miniPurged);
+                        }
+                    };
+#ifdef __APPLE__
+                    drawWaveCache();
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    ImGui::TextUnformatted(L(Set_ScanFailureHistory));
+#else
                     heading(L(Set_ScanFailureHistory));
+#endif
                     su::Observe("maint-group-scanfailures");
+#ifdef __APPLE__
+                    ImGui::TextWrapped("%s", L(Set_ScanFailureHistoryRetention));
+#else
                     ImGui::TextDisabled("%s", L(Set_ScanFailureHistoryRetention));
+#endif
                     static std::vector<HarkenSearch::ScanFailureReportSummary> s_scanFailureReports;
                     static HarkenSearch::ScanFailureReport s_scanFailureReport;
                     static int s_scanFailureSelected = -1;
@@ -538,33 +593,17 @@
                         ImGui::EndPopup();
                     }
                     ImGui::PopStyleVar();
+#ifndef __APPLE__
+                    drawWaveCache();
+#endif
 
-                    heading(L(Set_WaveCache));
-                    su::Observe("maint-group-wave");
-                    static int s_detailPurged = -1, s_miniPurged = -1;
-                    if (aura::ui::ActionButton(L(Set_ClearDetailCache), ImVec2(actionW, actionH), aura::ui::ButtonVariant::Danger)) {
-                        s_detailPurged = state.database.purgeAllWaveformDetail();
-                        DIAG_ACTION_FMT("Database", "ManualPurgeWaveformDetail: rows=%d", s_detailPurged);
-                    }
-                    su::Observe("maint-clear-detail");
-                    if (HoveredForHelp()) aura::ui::Tooltip(L(Set_ClearDetailHint));
-                    if (s_detailPurged >= 0) {
-                        ImGui::SameLine();
-                        ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), L(Set_ClearedN), s_detailPurged);
-                    }
-                    if (aura::ui::ActionButton(L(Set_ClearMiniCache), ImVec2(actionW, actionH), aura::ui::ButtonVariant::Danger)) {
-                        s_miniPurged = state.database.purgeAllMiniWaveform();
-                        DIAG_ACTION_FMT("Database", "ManualPurgeMiniWaveform: rows=%d", s_miniPurged);
-                    }
-                    su::Observe("maint-clear-mini");
-                    if (HoveredForHelp()) aura::ui::Tooltip(L(Set_ClearMiniHint));
-                    if (s_miniPurged >= 0) {
-                        ImGui::SameLine();
-                        ImGui::TextColored(ImVec4(0.3f,0.8f,0.3f,1), L(Set_ClearedN), s_miniPurged);
-                    }
                     ImGui::Spacing();
                     ImGui::Separator();
+#ifdef __APPLE__
+                    ImGui::TextUnformatted(L(Relink_Title));
+#else
                     ImGui::TextDisabled("%s", L(Relink_Title));
+#endif
                     if (state.openRelinkMaintenanceSettings) {
                         ImGui::SetScrollHereY(0.0f);
                         state.openRelinkMaintenanceSettings = false;
