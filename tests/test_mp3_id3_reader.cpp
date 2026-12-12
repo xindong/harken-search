@@ -1,4 +1,27 @@
 #include "MetadataReader.h"
+#include "platform/text_encoding.h"
+
+#include <filesystem>
+#include <string>
+
+namespace fs = std::filesystem;
+
+fs::path Utf8ToPath(const std::string& text) {
+#ifdef _WIN32
+    return fs::path(Platform::TextEncoding::Utf8ToWidePermissive(text));
+#else
+    return fs::path(text);
+#endif
+}
+
+std::string PathToUtf8(const fs::path& path) {
+#ifdef _WIN32
+    return Platform::TextEncoding::WideToUtf8Permissive(path.wstring());
+#else
+    return path.string();
+#endif
+}
+
 
 #include <chrono>
 #include <cstdint>

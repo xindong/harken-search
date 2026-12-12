@@ -226,6 +226,7 @@ endif()
 add_executable(TestMetadataReaderPathEncoding EXCLUDE_FROM_ALL
     tests/test_metadata_reader_path_encoding.cpp
     src/MetadataReader.cpp
+    src/Utils.cpp
     src/platform/filesystem_std.cpp
 )
 if(WIN32)
@@ -257,6 +258,7 @@ aura_set_test_labels(TestMetadataReaderPathEncoding core)
 add_executable(TestMetadataReaderContentEncoding EXCLUDE_FROM_ALL
     tests/test_metadata_reader_content_encoding.cpp
     src/MetadataReader.cpp
+    src/Utils.cpp
     src/platform/filesystem_std.cpp
 )
 if(WIN32)
@@ -9282,7 +9284,8 @@ aura_set_test_labels(TestCueviFeedbackCompletionWorkflowBoundary core stage4)
 foreach(_utils_isolated_target IN ITEMS
     TestBatchRenameExecutionWorkflow TestBatchRenamePolicy
     TestBrowserSystemFolderSearchRuntime TestCoverDiagnostics TestCoverPathNorm
-    TestCubaseDirectInsertContract TestOpenWith TestSearchQueryTrigram
+    TestCubaseDirectInsertContract TestMetadataReaderContentEncoding
+    TestMetadataReaderPathEncoding TestOpenWith TestSearchQueryTrigram
     TestSearchRecall TestThesaurusBidirectional TestUtilsTextEncoding)
     if(NOT TARGET ${_utils_isolated_target})
         continue()
