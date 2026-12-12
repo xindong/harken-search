@@ -76,6 +76,7 @@ inline Palette ResolveSearchPalette(const ThemeColorScheme& theme, ImVec4 surfac
 struct SearchFieldResult {
     bool submitted = false;
     bool cleared = false;
+    bool escaped = false;
     bool preciseToggled = false;
     bool preciseHovered = false;
     bool focused = false;
@@ -145,9 +146,9 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
             result.cleared = iconPressed(ImRect(clearStart, end), clearId, clearHovered);
     }
     if (result.cleared) {
-        buffer[0] = '\0';
-        if (auto* textState = ImGui::GetInputTextState(inputId))
-            textState->ReloadUserBufAndMoveToEnd();
+    buffer[0] = '\0';
+    if (auto* textState = ImGui::GetInputTextState(inputId))
+        textState->ReloadUserBufAndMoveToEnd();
     }
 
     ImGui::SetCursorScreenPos(textStart);
@@ -164,7 +165,7 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
         io.MouseDown[ImGuiMouseButton_Left] = false;
     }
     const bool hideHint = requestFocus || context.ActiveId == inputId || context.NavId == inputId
-        || (mouseClicked && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(textStart, ImVec2(editorRight, end.y)));
+    || (mouseClicked && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(textStart, ImVec2(editorRight, end.y)));
     ImVec4 transparent = palette.searchFill;
     transparent.w = 0.0f;
     const float textPadY = ImMax(0.0f, (height - ImGui::GetFontSize()) * 0.5f + aura::ui::TextInk::SlotShift());
@@ -178,15 +179,21 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
     ImGui::PushStyleColor(ImGuiCol_InputTextCursor, palette.text);
     const float inputRight = modeSlotWidth == 0.0f && !options.allowPrecise && !hideHint && buffer[0] == '\0'
         ? end.x - 10.0f : editorRight;
+    const bool escapePressed = context.ActiveId == inputId && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
     result.submitted = ImGui::InputTextEx("##in", hideHint ? "" : placeholder, buffer, static_cast<int>(capacity),
         ImVec2(inputRight - textStart.x, height), ImGuiInputTextFlags_EnterReturnsTrue);
+    result.escaped = escapePressed;
     result.active = enabled && ImGui::IsItemActive();
     result.focused = enabled && (ImGui::IsItemFocused() || result.active);
     ImGui::PopStyleColor(6);
     ImGui::PopStyleVar(2);
-    if (iconOwnsMouse) {
-        io.MouseClicked[ImGuiMouseButton_Left] = mouseClicked;
-        io.MouseDown[ImGuiMouseButton_Left] = mouseDown;
+    io.MouseClicked[ImGuiMouseButton_Left] = mouseClicked;
+    io.MouseDown[ImGuiMouseButton_Left] = mouseDown;
+
+    if (result.escaped && buffer[0] != '\0') {
+        buffer[0] = '\0';
+        if (auto* textState = ImGui::GetInputTextState(inputId))
+            textState->ReloadUserBufAndMoveToEnd();
     }
     ImGui::EndGroup();
     ImGui::PopID();
@@ -210,13 +217,13 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
             draw->AddText(font, fontSize,
                 ImVec2(clearStart.x - kSearchModeLabelPadding - labelSize.x, centerY - labelSize.y * 0.5f),
                 ImGui::GetColorU32(palette.hint), labelText, nullptr, 0.0f, &clip);
-        }
+    }
     }
     const auto iconSurface = [&](ImVec2 center, ImGuiID id, bool hovered) {
         if (hovered) {
             const ImVec4 fill = (mouseOwner == id) ? palette.iconActive : palette.iconHover;
             draw->AddCircleFilled(center, 9.0f, ImGui::GetColorU32(fill));
-        }
+    }
     };
     const ImVec2 lens(start.x + textInset * 0.5f, centerY);
     iconSurface(lens, lensId, lensHovered);
