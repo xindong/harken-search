@@ -22,8 +22,8 @@ def main() -> int:
     )
     naming = function_body(
         source,
-        "static std::wstring Utf8ToWideForNaming",
-        "// Validate file naming convention",
+        "NamingInfo ValidateNamingConvention(",
+        "static std::string GuessFolderNameByNamingTag(",
     )
     load_settings = function_body(
         source,
@@ -65,7 +65,7 @@ def main() -> int:
     assert "Platform::FileSystem::StreamReader file" in wav
     assert "Utf8ToPathMain(filePathUtf8)" not in wav
     assert "MultiByteToWideChar" not in wav
-    assert "Utf8ToWide(str)" in naming
+    assert "Platform::TextEncoding::Utf8ToWidePermissive(chineseDesc)" in naming
     assert "MultiByteToWideChar" not in naming
     assert not re.search(r"wstring\s+wFilePath\(wideLen\s*-\s*1", wav)
     assert "Platform::FileSystem::ReadFileText(pathUtf8, contents)" in load_settings
