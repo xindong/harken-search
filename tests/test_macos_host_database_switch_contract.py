@@ -15,6 +15,7 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
     def test_database_switch_completion_and_settling_precede_shared_ui(self):
         host = HOST.read_text(encoding="utf-8")
         frame = host.split("- (void)renderFrame {", 1)[1].split("ImGui::Render();", 1)[0]
+        self.assertEqual(frame.count("--state.dbSwitchSettleFramesRemaining;"), 1)
         self.assertRegex(
             re.sub(r"\s+", " ", frame),
             r"if \(state\.dbSwitchNeedsRefresh\) \{ "
