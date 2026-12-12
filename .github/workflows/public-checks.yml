@@ -179,6 +179,8 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^(TestWritableLegacyHarkenMeta|TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan|TestProbeFailureVsUnsupported)$"
+      - name: Check that switching libraries clears the folder rename preview
+        run: python -m pytest -q tests/test_alert_dialog_contract.py::test_database_switch_closes_folder_rename_preview
       - name: Run waveform spectral color regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
