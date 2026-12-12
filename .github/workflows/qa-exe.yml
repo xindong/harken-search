@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: aris-qa-exe
-  cancel-in-progress: true
+  # 每次合并都要留下本候选的云端 QA 包；并行会互相取消，改为排队执行。
+  cancel-in-progress: false
 
 jobs:
   build-qa-exe:
