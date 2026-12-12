@@ -44,6 +44,8 @@
 #include "platform/system.h"
 #include "platform/text_encoding.h"
 #include "ui/UiScale.h"
+#include "WorkerThreadPolicy.h"
+#include "sqlite3.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -361,6 +363,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     aura::playback::PlayStatsGate _playStatsGate;
     std::uint64_t _playStatsLoadToken;
     StartupProgress _startup;
+    int64_t _deferredUcsStartupGeneration;
     StartupProgress::Clock::time_point _startupDeadline;
     std::vector<CoverModule::CoverItem> _startupCovers;
     int _reportedStartupPhase;
@@ -636,7 +639,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
                 break;
             }
             AppendDiagLogF(L"STARTUP: reopening library %hs", state.currentDbPathUtf8.c_str());
-            if (BeginSwitchDatabase(state, state.currentDbPathUtf8))
+            if (BeginStartupDatabaseSwitch(state, state.currentDbPathUtf8))
                 _startup.advance();
             else
                 _startup.cancel();
@@ -648,10 +651,13 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             }
             PumpDatabaseSwitchIfPending(state);
             if (!state.dbSwitchInProgress) {
-                if (state.dbSwitchJustCompleted && state.database.isOpen())
+                if (state.dbSwitchJustCompleted && state.database.isOpen()) {
+                    if (state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending)
+                        _deferredUcsStartupGeneration = state.backfillDbGeneration;
                     _startup.advance();
-                else
+                } else {
                     _startup.cancel();
+                }
             }
             break;
         case StartupPhase::PrepareLibrary:
@@ -767,6 +773,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
         const double watcherNow = ImGui::GetTime();
         if (!state.dbSwitchInProgress && !state.isScanning.load() &&
+            state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Ready &&
             watcherNow - state.lastWatcherRefreshTime >= 1.0) {
             state.lastWatcherRefreshTime = watcherNow;
             state.database.refreshFileSystemWatcher();
@@ -835,6 +842,32 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         // The first ImGui frame is already in the drawable when WebKit leaves.
         [self dismissStartupPages];
         [self makeImGuiTextResponderFirstResponder];
+    }
+    if (_appState && !_startup.active() && _deferredUcsStartupGeneration != 0 &&
+        !_appState->dbSwitchInProgress) {
+        AppState& state = *_appState;
+        if (_deferredUcsStartupGeneration != state.backfillDbGeneration || !state.database.isOpen()) {
+            _deferredUcsStartupGeneration = 0;
+        } else {
+            const auto repair = state.database.ucsIndexStartupState();
+            if (repair == Database::UcsIndexStartupState::Pending) {
+                state.database.startDeferredUcsIndexRepair();
+            } else {
+                _deferredUcsStartupGeneration = 0;
+                if (repair == Database::UcsIndexStartupState::Ready) {
+                    const bool writable = sqlite3_db_readonly(state.database.db(), "main") == 0;
+                    if (writable) {
+                        state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
+                        aura::GlobalBackfillWorkerPool().start(
+                            state.currentDbPathUtf8, state.backfillDbGeneration,
+                            &state.backfillQueue, aura::RecommendedBackfillWorkerThreads());
+                    }
+                    if (state.settings.autoReconcileOnStartup)
+                        state.database.enqueueStartupReconciliation();
+                }
+                if (state.ucsStartupSearchDeferred) RefreshSearchResults(state, true);
+            }
+        }
     }
 }
 

@@ -273,6 +273,9 @@ void OnAudioLoadPumped(AppState& state);
 void MaybeSkipLeadingSilence(AppState& state);
 // 开始异步切库（大库不卡主线程）；返回 true 表示已开始
 bool BeginSwitchDatabase(AppState& state, const std::string& newDbPathUtf8);
+#ifdef __APPLE__
+bool BeginStartupDatabaseSwitch(AppState& state, const std::string& pathUtf8);
+#endif
 // Drag & Drop (defined in main.cpp)
 void StartFileDrag(const std::vector<std::string>& files);
 
