@@ -11,4 +11,9 @@ namespace Platform::ScanFailureDialogs {
 // name only pre-fills the dialog and never decides the destination by itself.
 std::string SaveScanFailureCsvFileDialogUtf8(void* ownerWindow, const std::string& suggestedNameUtf8);
 
+// Same dialog for the diagnostics bundle the "export diagnostics" button writes.
+// Separate entry point only because the native filter and default extension
+// differ from the CSV export.
+std::string SaveScanFailureDiagnosticsFileDialogUtf8(void* ownerWindow, const std::string& suggestedNameUtf8);
+
 }  // namespace Platform::ScanFailureDialogs

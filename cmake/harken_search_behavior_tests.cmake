@@ -288,7 +288,9 @@ aura_set_test_labels(TestMetadataReaderContentEncoding core)
 add_executable(TestMetadataWriterImageLoad EXCLUDE_FROM_ALL
     tests/test_metadata_writer_image_load.cpp
     src/MetadataWriter.cpp
+    src/MetadataReader.cpp
     src/platform/filesystem_std.cpp
+    ${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}
 )
 if(WIN32)
     target_sources(TestMetadataWriterImageLoad PRIVATE
@@ -6090,12 +6092,18 @@ add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy
 aura_set_test_labels(TestLegacyMp3SearchMigration db)
 add_test(NAME TestWritableLegacyHarkenMeta COMMAND TestDatabaseFeatures --writable-legacy-harken-meta)
 aura_set_test_labels(TestWritableLegacyHarkenMeta db)
+if(APPLE)
+    add_test(NAME TestReadOnlyLegacySearchSuggestions COMMAND TestDatabaseFeatures --readonly-legacy-suggestions)
+    aura_set_test_labels(TestReadOnlyLegacySearchSuggestions db)
+endif()
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
 add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)
 aura_set_test_labels(LegacyVorbisRefresh db)
 add_test(NAME MusicOnlyFlacScan COMMAND TestDatabaseFeatures --music-only-flac-scan)
 aura_set_test_labels(MusicOnlyFlacScan db)
+add_test(NAME TestProbeFailureVsUnsupported COMMAND TestDatabaseFeatures --probe-failure-vs-unsupported)
+aura_set_test_labels(TestProbeFailureVsUnsupported db)
 add_test(NAME TestLegacyDescriptionDisplay COMMAND TestDatabaseFeatures)
 set_tests_properties(TestLegacyDescriptionDisplay PROPERTIES
     ENVIRONMENT "HARKEN_DESCRIPTION_DISPLAY_ONLY=1")
@@ -6104,6 +6112,10 @@ add_test(NAME TestRelinkWorkflowPathUpdate COMMAND TestDatabaseFeatures)
 set_tests_properties(TestRelinkWorkflowPathUpdate PROPERTIES
     ENVIRONMENT "HARKEN_RELINK_PATH_UPDATE_ONLY=1")
 aura_set_test_labels(TestRelinkWorkflowPathUpdate db)
+add_test(NAME TestRelinkWorkflowBatchUpdate COMMAND TestDatabaseFeatures)
+set_tests_properties(TestRelinkWorkflowBatchUpdate PROPERTIES
+    ENVIRONMENT "HARKEN_RELINK_BATCH_UPDATE_ONLY=1")
+aura_set_test_labels(TestRelinkWorkflowBatchUpdate db)
 add_test(NAME TestRelinkWorkflowSearchReport COMMAND TestDatabaseFeatures)
 set_tests_properties(TestRelinkWorkflowSearchReport PROPERTIES
     ENVIRONMENT "HARKEN_RELINK_SEARCH_REPORT_ONLY=1")

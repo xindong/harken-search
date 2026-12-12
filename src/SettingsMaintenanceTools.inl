@@ -4,7 +4,7 @@
 // Cleanup and cover rebuild keep a permanently reserved status row, so
 // starting or cancelling a run never moves the buttons below it.
                     {
-                    const float statusH = 22.0f;
+                    const float statusH = std::max(22.0f, ImGui::GetFrameHeight());
                     const float cancelW = 96.0f;
                     const float actionGap = 8.0f;
                     // Action height follows the live frame height (font + vertical
@@ -564,26 +564,13 @@
                     }
                     ImGui::Spacing();
                     ImGui::Separator();
+                    ImGui::TextDisabled("%s", L(Relink_Title));
                     if (state.openRelinkMaintenanceSettings) {
                         ImGui::SetScrollHereY(0.0f);
                         state.openRelinkMaintenanceSettings = false;
                     }
-                    ImGui::TextDisabled("%s", L(Relink_Title));
                     if (aura::ui::ActionButton(relinkLabel, ImVec2(actionW, actionH))) {
                         state.showRelinkDialog = true;
                         state.panelRelink.visible = true;
                     }
                     }
-
-
-ImGui::Spacing();
-ImGui::Separator();
-ImGui::TextDisabled("%s", L(Relink_Title));
-if (state.openRelinkMaintenanceSettings) {
-    ImGui::SetScrollHereY(0.0f);
-    state.openRelinkMaintenanceSettings = false;
-}
-if (aura::ui::ActionButton(L(Relink_OpenWindowBtn))) {
-    state.showRelinkDialog = true;
-    state.panelRelink.visible = true;
-}

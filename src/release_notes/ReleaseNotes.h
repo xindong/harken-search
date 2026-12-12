@@ -50,6 +50,7 @@ struct ReleaseRecord {
     std::vector<std::string> contributors;
     std::vector<ReleaseNoteEntry> entries;
     std::vector<std::string> notes;
+    std::vector<std::string> notesEn;
     std::string headlineEn;
 };
 

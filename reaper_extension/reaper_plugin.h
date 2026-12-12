@@ -25,7 +25,9 @@
 // Upstream: https://github.com/justinfrankel/reaper-sdk/blob/main/sdk/reaper_plugin.h
 
 #pragma once
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 // Forward declarations used by REAPER SDK
 typedef struct MediaTrack MediaTrack;
@@ -37,13 +39,18 @@ typedef struct PCM_source PCM_source;
 // The main info structure passed to ReaperPluginEntry
 typedef struct reaper_plugin_info_t {
     int    caller_version;    // REAPER version code
+#ifdef _WIN32
     HWND   hwnd_main;         // Main REAPER window handle
+#else
+    void*  hwnd_main;         // SWELL window handle
+#endif
     // Register services (actions, hooks, etc.)
     int  (*Register)(const char* name, void* infostruct);
     // Get API function pointer by name
     void*(*GetFunc)(const char* name);
 } reaper_plugin_info_t;
 
+#ifdef _WIN32
 // Accelerator registration for custom actions
 typedef struct {
     ACCEL accel;        // Keyboard accelerator (fVirt, key, cmd)
@@ -59,4 +66,8 @@ extern "C" {
 __declspec(dllexport) int ReaperPluginEntry(HINSTANCE hInstance, reaper_plugin_info_t* rec);
 #ifdef __cplusplus
 }
+#endif
+#else
+extern "C" __attribute__((visibility("default")))
+int ReaperPluginEntry(void* instance, reaper_plugin_info_t* rec);
 #endif

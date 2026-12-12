@@ -87,6 +87,7 @@ jobs:
           TestUpdateCheckHttpsTransport TestUpdaterBaseVolume TestBootstrapExitExplanation
           TestUpdateFailureExplanation TestUpdateStaleError TestDetachedViewportInput TestSidebarMetadataPicker
           TestLibraryStatisticsWorker TestActionButtonStyle TestPreferenceDraft TestOutputDeviceComboItem TestSettingsFileAtomicSave TestAppSettingsDefaults
+          TestScanFailureDiagnostics
           TestAITaskQueueStop TestAITaskQueueStopLegacyWindow TestToolbarSearchControls
           TestLibraryTaskToastHitOrder
           TestMp3Id3Reader TestPreviewPinyinDatabase TestSelectedRecordRescanWorkflow
@@ -98,6 +99,10 @@ jobs:
           --output-junit test-results.xml
       - name: Run settings draft and device identity tests
         run: ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure -R "^(PreferenceDraft|TestOutputDeviceComboItem|SettingsFileAtomicSave|TestAppSettingsDefaults)$"
+      - name: Run scan failure diagnostics tests
+        run: >-
+          ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
+          -R "^ScanFailureDiagnostics$"
       - name: Run task toast hit-order tests
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
@@ -132,7 +137,9 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install Python test deps
-        run: python -m pip install pytest
+        run: python -m pip install pytest cryptography==46.0.3
+      - name: Run release notes packaging checks
+        run: python -m pytest -q tests/test_release_notes_package_gate.py
       - name: Configure a clean macOS build
         run: cmake -S . -B build/macos -DCMAKE_BUILD_TYPE=Debug
       - name: Build Mac app and core regression tests
@@ -143,6 +150,7 @@ jobs:
           TestPlatformMacSettingsShim
           TestPlatformMacPinnedTaskbarIconRefresh
           TestPlatformMacWindowCoordinates
+          TestPlatformMacFloatingWindowSize
           TestPlatformMacUiFonts
           TestStartupReconciliation
           TestSwitchDatabaseBoundary
@@ -151,15 +159,26 @@ jobs:
           TestWaveformSpectralColor
           TestWaveformSpectralOgg
           TestBrowserSearch
+          TestSearchKeysetPagination
           TestFolderAutoplay
+          TestScanFailureDiagnostics
+          TestScanWaveformCacheContract
+          HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary
+          TestUpdateNoticePresentation
+          TestUpdateNoticeContent
+          TestUpdateNoticeBundledHistory
+      - name: Run update history and bundled release notes regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(UpdateNoticePresentation|UpdateNoticeContent|UpdateNoticeBundledHistory|MacBundledUpdateNoticeContent)$"
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
-          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
+          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMacFloatingWindowSize|TestPlatformMac|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
       - name: Run database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
-          -R "^(TestWritableLegacyHarkenMeta|TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan)$"
+          -R "^(TestWritableLegacyHarkenMeta|TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan|TestProbeFailureVsUnsupported)$"
       - name: Run waveform spectral color regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
@@ -168,3 +187,13 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^Test(BrowserSearch|FolderAutoplay)$"
+      - name: Run search keyset pagination regression
+        run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^TestSearchKeysetPagination$"
+      - name: Run scan ingest and failure diagnostics regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(ScanFailureDiagnostics|TestScanWaveformCacheContract)$"
+      - name: Run shared external AI regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^TestExternalAi(Authorization|ClientLink|Library|Mcp)$"

@@ -48,6 +48,22 @@ class ModuleUiFilesystemContract(unittest.TestCase):
         self.assertLess(transfer.index("EnsureDirectoryExists"), transfer.index("ProbeUiPath(destPath)"))
         self.assertLess(transfer.index("ProbeUiPath(destPath)"), transfer.index("CopyFile"))
 
+    def test_mac_transfer_writes_harken_metadata_to_the_copy_before_counting_success(self):
+        transfer = MODULE_UI[
+            MODULE_UI.index("void RenderTransferDialogContent"):
+            MODULE_UI.index("void RenderModuleDialogs")
+        ]
+        self.assertRegex(
+            transfer,
+            r'(?s)CopyFile.*?#ifdef __APPLE__\s+'
+            r'const std::string harkenMeta = rec\.getMeta\("harken_meta"\);\s+'
+            r'std::string harkenError;\s+'
+            r'if \(!harkenMeta\.empty\(\) &&\s+'
+            r'!MetadataWriter::writeHarkenMetadata\(destinationPath, harkenMeta, harkenError\)\) \{\s+'
+            r's_transferFailCount\+\+;\s+continue;\s+\}\s+'
+            r'#endif\s+s_transferSuccessCount\+\+;',
+        )
+
     def test_direct_io_is_gone_while_ui_and_pure_path_contracts_stay_fixed(self):
         for token in ("fs::exists(", "fs::create_directories(", "fs::copy_file("):
             self.assertNotIn(token, MODULE_UI)

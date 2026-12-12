@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
-project(HarkenSearch VERSION 1.0.47 LANGUAGES C CXX)
+project(HarkenSearch VERSION 1.0.48 LANGUAGES C CXX)
+
+# ImGui codepoints are 32-bit on every platform.
+#
+# Windows was left on ImGui's 16-bit default while macOS defined this, so any
+# character above U+FFFF (emoji, rarer CJK) could not be addressed at all: a font
+# range written as 0x1F300 was stored as 0xF300 and the atlas never held those
+# glyphs, which is why names containing them drew as fallback boxes. Set it once,
+# globally, so every target compiles ImGui with the same ImWchar width.
+add_compile_definitions(IMGUI_USE_WCHAR32)
 
 enable_testing()
 add_executable(TestPerformanceMonitor EXCLUDE_FROM_ALL tests/test_performance_monitor.cpp)
@@ -413,6 +422,10 @@ endif()
 option(AURA_BUILD_DIAGNOSTICS "Include diagnostics & dev tools (disable for release)" ON)
 option(ARIS_ENABLE_IMGUI_VIEWPORTS "Enable Dear ImGui multi-viewport windows for floating self-Dock panels" ON)
 option(ARIS_PREVIEW_ISOLATION "Preview-only isolation guards for historical UI replay" OFF)
+option(ARIS_PORTABLE_PREVIEW "Use a data root beside the Windows preview executable" OFF)
+if(ARIS_PORTABLE_PREVIEW AND (NOT WIN32 OR NOT ARIS_PREVIEW_ISOLATION))
+    message(FATAL_ERROR "ARIS_PORTABLE_PREVIEW requires an isolated Windows preview")
+endif()
 set(ARIS_PREVIEW_ISOLATION_ROOT
     "D:/Aris-QA/RQ-20261010-NONDOCK-PREVIEW-preview-nondock-745"
     CACHE PATH "Compile-time fail-closed preview data root")
@@ -425,6 +438,10 @@ if(ARIS_PREVIEW_ISOLATION)
         ARIS_PREVIEW_ISOLATION=1
         ARIS_PREVIEW_ISOLATION_ROOT_UTF8="${_aris_preview_root}"
     )
+    if(ARIS_PORTABLE_PREVIEW)
+        set_property(SOURCE src/platform/harken_user_data_layout.cpp APPEND PROPERTY
+                     COMPILE_DEFINITIONS "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,HarkenSearch>:ARIS_PORTABLE_PREVIEW=1>")
+    endif()
 endif()
 # Internal beta removes developer UI entry points and the adjacent dev_mode.txt bypass; crash logs remain.
 option(AURA_INTERNAL_BETA "Internal beta: strip dev UI entries & seal dev_mode.txt bypass" OFF)
@@ -522,8 +539,10 @@ else()
         # The open-library picker is a native panel on macOS; the std source is a
         # cancel-only stub and would leave the product button dead.
         set(AURO_DATABASE_FILE_DIALOG_SOURCE src/platform/database_file_dialog_macos.mm)
+        set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_macos.mm)
         set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_macos.mm)
     else()
+        set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
         set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_std.cpp)
     endif()
     set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_std.cpp)
@@ -535,7 +554,6 @@ else()
     if(APPLE)
         set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_macos.mm)
     endif()
-    set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_std.cpp)
     set(AURO_PROTOOLS_PATH_ENCODING_SOURCE src/platform/pro_tools_path_encoding_std.cpp)
 endif()
@@ -559,6 +577,7 @@ set(APP_SOURCES
     ${AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE}
     ${AURO_AUDIO_FILE_DIALOG_SOURCE}
     src/AppState.cpp
+    src/StartupWebUi.cpp
     src/Utils.cpp
     src/PathUtils.cpp
     # L1 [RQ-20260911-04]: Localization.cpp now ships through the HarkenSearchLocalization
@@ -1246,6 +1265,22 @@ endif()
 add_test(NAME SettingsFileAtomicSave COMMAND TestSettingsFileAtomicSave
     "${CMAKE_CURRENT_BINARY_DIR}/Testing/settings-file-atomic-save")
 
+# The scan failure diagnostics bundle is pure string/JSON work plus one PAL
+# write, so it links without the app or Localization.
+add_executable(TestScanFailureDiagnostics EXCLUDE_FROM_ALL
+    tests/test_scan_failure_diagnostics.cpp src/platform/filesystem_std.cpp)
+if(WIN32)
+    target_sources(TestScanFailureDiagnostics PRIVATE src/platform/filesystem_win32.cpp
+        src/platform/text_encoding_win32.cpp src/platform/text_encoding_ascii.cpp)
+    target_link_libraries(TestScanFailureDiagnostics PRIVATE shlwapi)
+endif()
+target_include_directories(TestScanFailureDiagnostics PRIVATE src)
+target_compile_features(TestScanFailureDiagnostics PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestScanFailureDiagnostics PRIVATE /utf-8)
+endif()
+add_test(NAME ScanFailureDiagnostics COMMAND TestScanFailureDiagnostics)
+
 add_executable(TestUpdateNoticeContent EXCLUDE_FROM_ALL
     tests/test_update_notice_content.cpp
     src/update/HarkenSearchUpdateNoticeModel.cpp
@@ -1731,9 +1766,17 @@ endif()
 
 # REAPER extension DLL (reaper_harken.dll): Named Pipe bridge for "Send to DAW".
 # Build explicitly: cmake --build build_dbg --config Debug --target reaper_harken
-if(WIN32)
+if(WIN32 OR APPLE)
     add_subdirectory(reaper_extension)
     add_dependencies(HarkenSearch reaper_harken)
+endif()
+if(APPLE)
+    set_property(TARGET HarkenSearch APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:reaper_harken>")
+    add_custom_command(TARGET HarkenSearch POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/PlugIns"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:reaper_harken>" "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/PlugIns/"
+        VERBATIM)
 endif()
 
 set(AURO_PROTOOLS_PTSL_SDK_ROOT "" CACHE PATH "Optional local Avid Pro Tools Scripting SDK root or built PTSLC_CPP drop folder; not vendored")
@@ -1865,12 +1908,19 @@ if(WIN32)
     )
 elseif(APPLE)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
-    target_compile_definitions(HarkenSearch PRIVATE IMGUI_USE_WCHAR32)
     add_executable(TestPlatformMacSettingsShim EXCLUDE_FROM_ALL tests/test_platform_mac_settings_shim.cpp)
     target_include_directories(TestPlatformMacSettingsShim PRIVATE src)
     target_compile_features(TestPlatformMacSettingsShim PRIVATE cxx_std_17)
     add_test(NAME TestPlatformMacSettingsShim COMMAND TestPlatformMacSettingsShim)
     aura_set_test_labels(TestPlatformMacSettingsShim core)
+    add_executable(TestPlatformMacShimHeaders EXCLUDE_FROM_ALL
+        tests/test_platform_mac_shim_headers_ui.cpp
+        tests/test_platform_mac_shim_headers_settings.cpp
+    )
+    target_include_directories(TestPlatformMacShimHeaders PRIVATE src)
+    target_compile_features(TestPlatformMacShimHeaders PRIVATE cxx_std_17)
+    add_test(NAME TestPlatformMacShimHeaders COMMAND TestPlatformMacShimHeaders)
+    aura_set_test_labels(TestPlatformMacShimHeaders core)
     add_executable(TestPlatformMacPinnedTaskbarIconRefresh EXCLUDE_FROM_ALL
         tests/test_platform_mac_pinned_taskbar_icon_refresh.cpp
         src/platform/system_macos.mm
@@ -1889,6 +1939,21 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
     target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
     add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestPlatformMacFloatingWindowSize EXCLUDE_FROM_ALL
+        tests/test_platform_mac_floating_window_size.cpp
+        src/HarkenSearchWidgets.cpp
+        src/HarkenSearchWidgetsFocus.cpp
+        src/Theme.cpp
+        src/platform/search_text_gb2312_std.cpp
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacFloatingWindowSize PRIVATE src thirdparty ${IMGUI_DIR})
+    target_compile_features(TestPlatformMacFloatingWindowSize PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacFloatingWindowSize PRIVATE IMGUI_USE_WCHAR32)
+    target_link_options(TestPlatformMacFloatingWindowSize PRIVATE LINKER:-dead_strip)
+    add_test(NAME TestPlatformMacFloatingWindowSize COMMAND TestPlatformMacFloatingWindowSize)
+    aura_set_test_labels(TestPlatformMacFloatingWindowSize core)
     add_executable(TestPlatformMacOpenShortcutInput EXCLUDE_FROM_ALL
         tests/test_platform_mac_open_shortcut_input.mm
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
@@ -1896,7 +1961,6 @@ elseif(APPLE)
     )
     target_include_directories(TestPlatformMacOpenShortcutInput PRIVATE ${IMGUI_DIR})
     target_compile_features(TestPlatformMacOpenShortcutInput PRIVATE cxx_std_17)
-    target_compile_definitions(TestPlatformMacOpenShortcutInput PRIVATE IMGUI_USE_WCHAR32)
     target_link_libraries(TestPlatformMacOpenShortcutInput PRIVATE "-framework Cocoa" "-framework GameController")
     add_test(NAME TestPlatformMacOpenShortcutInput COMMAND TestPlatformMacOpenShortcutInput)
     aura_set_test_labels(TestPlatformMacOpenShortcutInput core)
@@ -1910,20 +1974,22 @@ elseif(APPLE)
     )
     target_include_directories(TestPlatformMacUiFonts PRIVATE src ${IMGUI_DIR})
     target_compile_features(TestPlatformMacUiFonts PRIVATE cxx_std_17)
-    target_compile_definitions(TestPlatformMacUiFonts PRIVATE IMGUI_USE_WCHAR32)
-    target_link_libraries(TestPlatformMacUiFonts PRIVATE "-framework Foundation")
+    target_link_libraries(TestPlatformMacUiFonts PRIVATE
+        "-framework Foundation" "-framework CoreText" "-framework CoreGraphics")
     add_test(NAME TestPlatformMacUiFonts COMMAND TestPlatformMacUiFonts)
     set_tests_properties(TestPlatformMacUiFonts PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     aura_set_test_labels(TestPlatformMacUiFonts core)
     target_link_libraries(HarkenSearch PRIVATE
         Threads::Threads
         "-framework Cocoa"
+        "-framework WebKit"
         "-framework CoreServices"      # FSEvents
         "-framework OpenGL"
         "-framework ImageIO"           # Image encode/decode
         "-framework IOKit"             # Machine UUID
         "-framework CoreFoundation"
         "-framework CoreGraphics"
+        "-framework CoreText"
         "-framework GameController"    # imgui_impl_osx uses GCController
         ixwebsocket
         # macOS builds omit Whisper/aubio until compatible libraries are supplied.
@@ -3396,8 +3462,65 @@ endif()
 add_test(NAME VorbisMetadataReader COMMAND TestVorbisMetadataReader)
 aura_set_test_labels(VorbisMetadataReader core)
 
-# WavPack decoding backend
-function(_harken_attach_wavpack_decoder target)
+# Clip package reader and mix-preview decoding backend. An INTERFACE
+# library compiles these sources with each consumer's CRT policy (the app uses
+# /MD in Debug).
+add_library(harken_clip_package INTERFACE)
+target_sources(harken_clip_package INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/clippackage/ClipPackage.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/clippackage/PreviewDecoder.cpp")
+set(HARKEN_CLIP_TIMELINE_SOURCES
+    src/clippackage/Timeline.cpp src/clippackage/PackageWriter.cpp thirdparty/tinyxml2/tinyxml2.cpp)
+target_sources(HarkenSearch PRIVATE ${HARKEN_CLIP_TIMELINE_SOURCES} src/clippackage/TrackView.cpp
+    src/clippackage/PackCommand.cpp src/clippackage/Draft.cpp)
+
+add_executable(TestClipPackageDraft EXCLUDE_FROM_ALL tests/test_clip_package_draft.cpp
+    src/clippackage/Draft.cpp thirdparty/tinyxml2/tinyxml2.cpp src/platform/filesystem_std.cpp)
+target_include_directories(TestClipPackageDraft PRIVATE src thirdparty)
+target_compile_features(TestClipPackageDraft PRIVATE cxx_std_17)
+if(WIN32)
+    target_sources(TestClipPackageDraft PRIVATE src/platform/filesystem_win32.cpp src/platform/text_encoding_win32.cpp)
+endif()
+if(MSVC)
+    target_compile_options(TestClipPackageDraft PRIVATE /utf-8)
+endif()
+add_test(NAME ClipPackageDraft COMMAND TestClipPackageDraft "${CMAKE_CURRENT_BINARY_DIR}/Testing/clip-package-draft")
+
+add_executable(TestClipPackage EXCLUDE_FROM_ALL tests/test_clip_package.cpp
+    tests/miniaudio_impl.cpp src/platform/wavpack_decoding_backend.cpp ${HARKEN_CLIP_TIMELINE_SOURCES}
+    src/clippackage/Draft.cpp src/platform/filesystem_std.cpp)
+if(WIN32)
+    target_sources(TestClipPackage PRIVATE src/platform/filesystem_win32.cpp src/platform/text_encoding_win32.cpp)
+endif()
+target_include_directories(TestClipPackage PRIVATE src thirdparty)
+target_compile_features(TestClipPackage PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestClipPackage PRIVATE /utf-8)
+endif()
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ClipPackageReadOnly COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_clip_package_fixtures.py" "$<TARGET_FILE:TestClipPackage>")
+endif()
+
+add_test(NAME ClipPackageRoundTrip COMMAND TestClipPackage package-roundtrip
+    "${CMAKE_CURRENT_BINARY_DIR}/clip-package-roundtrip.clippackage")
+
+add_test(NAME ClipPackageAdjacentSplit COMMAND TestClipPackage adjacent-split
+    "${CMAKE_CURRENT_BINARY_DIR}/clip-package-adjacent.clippackage")
+add_test(NAME ClipPackageVorbisDraft COMMAND TestClipPackage vorbis-draft
+    "${CMAKE_CURRENT_BINARY_DIR}/clip-package-vorbis.clippackage"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/synthetic-vorbis.ogg")
+add_test(NAME ClipPackageReaperMediaRates COMMAND TestClipPackage reaper-media-rates
+    "${CMAKE_CURRENT_BINARY_DIR}/Testing/clip-package-reaper-rates")
+
+# Sources that already compile the bundled miniz amalgamation for their
+# target, so miniz_impl.cpp must not be added a second time.
+set(HARKEN_MINIZ_DEFINING_SOURCES
+    Database.cpp test_diagnostic_log_bundle.cpp test_update_ready_release_notes.cpp
+    StandaloneMiniz.cpp miniz_impl.cpp)
+
+# Custom decoding backends (WavPack, clip package mix preview)
+function(_harken_attach_decoding_backends target)
     get_target_property(_harken_sources ${target} SOURCES)
     if(NOT _harken_sources)
         return()
@@ -3405,8 +3528,13 @@ function(_harken_attach_wavpack_decoder target)
     set(_harken_needs_decoder FALSE)
     set(_harken_reads_metadata FALSE)
     set(_harken_has_decoder_source FALSE)
+    set(_harken_defines_miniz FALSE)
     foreach(_harken_source IN LISTS _harken_sources)
         get_filename_component(_harken_source_name "${_harken_source}" NAME)
+        if(_harken_source_name IN_LIST HARKEN_MINIZ_DEFINING_SOURCES
+           OR _harken_source_name MATCHES "[Mm]iniz")
+            set(_harken_defines_miniz TRUE)
+        endif()
         if(_harken_source_name STREQUAL "audio_file_miniaudio.cpp"
            OR _harken_source_name STREQUAL "audio_data_source_miniaudio.cpp"
            OR _harken_source_name STREQUAL "database_audio_probe_miniaudio.cpp")
@@ -3420,6 +3548,13 @@ function(_harken_attach_wavpack_decoder target)
     if(NOT (_harken_needs_decoder OR _harken_reads_metadata OR _harken_has_decoder_source))
         return()
     endif()
+    if(_harken_needs_decoder OR _harken_has_decoder_source)
+        target_link_libraries(${target} PRIVATE harken_clip_package)
+        # The clip package reader unpacks zlib resources with miniz.
+        if(NOT _harken_defines_miniz)
+            target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/miniz_impl.cpp)
+        endif()
+    endif()
     if(_harken_needs_decoder AND NOT _harken_has_decoder_source)
         target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/wavpack_decoding_backend.cpp)
     endif()
@@ -3429,9 +3564,9 @@ function(_harken_attach_wavpack_decoder target)
     endif()
 endfunction()
 
-# Every miniaudio-based test or tool needs the WV decode backend that the shared
-# audio sources call, not just the main application.
+# Every miniaudio-based test or tool needs the decoding backends that the shared
+# audio sources register, not just the main application.
 get_property(_harken_build_targets DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_harken_wavpack_target IN LISTS _harken_build_targets)
-    _harken_attach_wavpack_decoder(${_harken_wavpack_target})
+    _harken_attach_decoding_backends(${_harken_wavpack_target})
 endforeach()

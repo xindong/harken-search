@@ -1,5 +1,7 @@
 #include "reaper_plugin.h"
 #include "ReaperBridgeProtocol.h"
+#include "ClipPackageDrop.h"
+#include "clippackage/ClipPackageFormat.h"
 
 #include <windows.h>
 
@@ -367,8 +369,9 @@ static void OnTimer() { ProcessInsertQueue(); }
 static bool HookCommand(int command, int flag) { return OnAction(command, flag); }
 
 extern "C" __declspec(dllexport)
-int ReaperPluginEntry(HINSTANCE, reaper_plugin_info_t* rec) {
+int ReaperPluginEntry(HINSTANCE instance, reaper_plugin_info_t* rec) {
     if (!rec) {
+        harken::reaper::UnregisterClipPackageDrop();
         g_pipeRunning = false;
         HANDLE wake = CreateFileW(g_pipeName.c_str(), GENERIC_READ | GENERIC_WRITE,
                                   0, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -414,6 +417,8 @@ int ReaperPluginEntry(HINSTANCE, reaper_plugin_info_t* rec) {
     rec->Register("timer", (void*)OnTimer);
     g_pipeRunning = true;
     g_pipeThread = CreateThread(nullptr, 0, PipeServerThread, nullptr, 0, nullptr);
+    if (harken::clippackage::AppEnabled && g_pipeThread)
+        harken::reaper::RegisterClipPackageDrop(instance, rec);
 
     if (ShowConsoleMsg_fn) {
         const std::string message = "[Harken Search] REAPER bridge " +

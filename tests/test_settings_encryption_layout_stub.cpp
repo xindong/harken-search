@@ -6,6 +6,10 @@ bool PreviewIsolationActive() {
     return true;
 }
 
+bool HostUserStateWritesSuppressed() {
+    return false;
+}
+
 Layout EnsureLayout() {
     return Layout{};
 }

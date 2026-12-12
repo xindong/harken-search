@@ -196,6 +196,90 @@ std::vector<std::int64_t> Ids(const Json& payload) {
     return result;
 }
 
+void TestMetadataEditKeepsExistingSearchTerms(const fs::path& scratch) {
+    for (const bool extendedSchema : {false, true}) {
+        Fixture fixture(scratch);
+        fixture.Seed();
+        const auto database = fixture.Connect();
+        Exec(database.get(), R"SQL(
+            ALTER TABLE audio_files ADD COLUMN description TEXT;
+            ALTER TABLE audio_files ADD COLUMN category TEXT;
+            ALTER TABLE audio_files ADD COLUMN keywords TEXT;
+            CREATE TRIGGER fixture_fts_update AFTER UPDATE ON audio_files BEGIN
+                INSERT INTO audio_files_fts(
+                    audio_files_fts,rowid,file_name,file_path,folder_path,title,search_data
+                ) VALUES('delete',old.id,old.file_name,old.file_path,old.folder_path,old.title,old.search_data);
+                INSERT INTO audio_files_fts(
+                    rowid,file_name,file_path,folder_path,title,search_data
+                ) VALUES(new.id,new.file_name,new.file_path,new.folder_path,new.title,new.search_data);
+            END;
+        )SQL");
+        if (extendedSchema) {
+            Exec(database.get(), R"SQL(
+                CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                ALTER TABLE audio_files ADD COLUMN designer TEXT;
+                ALTER TABLE audio_files ADD COLUMN subcategory TEXT;
+                ALTER TABLE audio_files ADD COLUMN composer TEXT;
+                ALTER TABLE audio_files ADD COLUMN mood TEXT;
+                ALTER TABLE audio_files ADD COLUMN id3_text_tags TEXT;
+                UPDATE audio_files SET designer='Nightsmith',subcategory='Timberchime',
+                    composer='Keptcomposer',mood='Keptmood',
+                    id3_text_tags='{"COMM":"Keptid3"}',
+                    search_data='Nightsmith Timberchime Keptcomposer Keptmood Keptid3' WHERE id=1;
+            )SQL");
+        }
+        const auto indexed = [&](const char* term) {
+            sqlite3_stmt* raw = nullptr;
+            const int prepared = sqlite3_prepare_v2(database.get(),
+                "SELECT 1 FROM audio_files_fts WHERE rowid=1 AND audio_files_fts MATCH ?1", -1, &raw, nullptr);
+            Statement statement(raw, sqlite3_finalize);
+            if (prepared != SQLITE_OK ||
+                sqlite3_bind_text(statement.get(), 1, term, -1, SQLITE_TRANSIENT) != SQLITE_OK) {
+                throw std::runtime_error(sqlite3_errmsg(database.get()));
+            }
+            return sqlite3_step(statement.get()) == SQLITE_ROW;
+        };
+        const auto metadataRevision = [&] {
+            sqlite3_stmt* raw = nullptr;
+            const int prepared = sqlite3_prepare_v2(database.get(),
+                "SELECT COALESCE((SELECT value FROM app_meta WHERE key='external_ai_metadata_revision'), '0')",
+                -1, &raw, nullptr);
+            Statement statement(raw, sqlite3_finalize);
+            if (prepared != SQLITE_OK || sqlite3_step(statement.get()) != SQLITE_ROW) {
+                throw std::runtime_error(sqlite3_errmsg(database.get()));
+            }
+            return sqlite3_column_int64(statement.get(), 0);
+        };
+        ExternalAiLibrary library;
+        std::string error;
+        Check(library.Open(fixture.path.u8string(), fixture.root.u8string(), error),
+            "opens the isolated metadata edit fixture");
+        if (extendedSchema) {
+            Check(metadataRevision() == 0, "no external edit notification before the first write");
+            Check(indexed("Nightsmith") && indexed("Timberchime"),
+                "desktop index has both fields before the external edit");
+        }
+        Check(library.ApplyMetadata(1, {{"title", "Revisedcaption"}, {"description", "Revisednotice"}}, error),
+            extendedSchema ? "external edit succeeds in the extended schema" : "external edit succeeds in the legacy schema");
+        Check(indexed("Revisedcaption") && indexed("Revisednotice") && !indexed("sea"),
+            "external edit indexes the new values without the old title");
+        if (extendedSchema) {
+            Check(metadataRevision() == 1, "the open desktop connection sees one committed external edit");
+            Check(indexed("Nightsmith") && indexed("Timberchime") &&
+                indexed("Keptcomposer") && indexed("Keptmood") && indexed("Keptid3"),
+                "external edit preserves the existing desktop index terms");
+            Check(Empty(library.SearchAudio("Nightsmith", 20), "ok") &&
+                Empty(library.SearchAudio("Timberchime", 20), "ok"),
+                "preserved desktop fields remain outside external search scope");
+            Check(!library.ApplyMetadata(1, {{"designer", "not allowed"}}, error),
+                "external edit cannot write the designer field");
+            Check(metadataRevision() == 1, "a rejected edit does not notify the desktop");
+            Check(library.ApplyMetadata(1, {{"title", "Nextcaption"}}, error) && metadataRevision() == 2,
+                "the next committed edit changes the notification again");
+        }
+    }
+}
+
 void TestReadOnlySearch(const fs::path& scratch) {
     Fixture fixture(scratch);
     fixture.Seed();
@@ -627,6 +711,7 @@ int main(int argc, char** argv) {
         TestWalShmRejectsUnverifiedCachedMapping(scratch);
 #endif
         TestReadOnlySearch(scratch);
+        TestMetadataEditKeepsExistingSearchTerms(scratch);
         TestShortMetadataAndLiteralSearch(scratch);
         TestFoldersWithStaleIndex(scratch);
         TestSimilarContentDeduplication(scratch);
