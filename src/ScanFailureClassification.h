@@ -17,6 +17,7 @@ using ScanFailureCategoryCounts = std::array<int, 5>;
 inline ScanFailureCategory ClassifyScanFailure(const std::string& error) {
     const auto starts = [&](const char* prefix) { return error.rfind(prefix, 0) == 0; };
     if (starts("Scan_NetworkLibraryUnreachable") || starts("Cannot read directory") ||
+        starts("Cannot read file entry") ||
         starts("Failed to scan directory") || starts("Path not found") || starts("File not found"))
         return ScanFailureCategory::Path;
     if (starts("Scan folder is unavailable")) return ScanFailureCategory::Path;
@@ -47,6 +48,13 @@ inline std::string ScanFailurePathText(const std::string& error) {
     if (detail != std::string::npos && path.back() == ')') path.resize(detail);
     while (!path.empty() && (path.back() == '/' || (!posixPath && path.back() == '\\'))) path.pop_back();
     return path;
+}
+
+// A scan hit one directory entry it could not read, so only that file (or that
+// subdirectory) is missing from the library. Recorded one entry at a time with
+// the entry's own path, unlike the folder-level "Cannot read directory" rows.
+inline bool IsScanFailureEntryRead(const std::string& error) {
+    return error.rfind("Cannot read file entry", 0) == 0;
 }
 
 inline std::string ScanFailureSubject(const std::string& error) {

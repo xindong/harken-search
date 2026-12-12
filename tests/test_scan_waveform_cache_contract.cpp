@@ -4119,6 +4119,45 @@ static int testScanStatsKeepCategoriesWhenDetailsAreCapped() {
     return failures;
 }
 
+static int testScanImportsUnicodeNamesAndReportsUndersizedFile() {
+    int failures = 0;
+    const fs::path root = makeTempRoot("unicode_ingest");
+    const fs::path dbPath = root / "scan.db";
+    const std::vector<std::string> names = {
+        u8"impact_💥.wav", u8"소리.wav", u8"风声.wav", "plain.wav",
+    };
+    for (const auto& name : names) {
+        writeSilentMonoWav(root / fs::u8path(name));
+    }
+    const fs::path placeholder = root / fs::u8path(u8"占位.wav");
+    std::ofstream(placeholder, std::ios::binary).write("placeholder!", 12);
+
+    Database db;
+    if (!db.open(dbPath.u8string())) {
+        std::cerr << "FAIL: open db: " << db.getLastError() << "\n";
+        fs::remove_all(root);
+        return 1;
+    }
+    const ScanStats stats = db.scanDirectoryEx(root.u8string(), true, false, false,
+                                               nullptr, nullptr, 1, false);
+    check(stats.total == 5 && stats.added == 4 && stats.failedFiles == 1,
+          "scanner finds four playable WAV files and one failure", failures);
+    check(db.getFileCount() == 4, "only playable files have library rows", failures);
+    for (const auto& name : names) {
+        const auto record = db.getFileByPath((root / fs::u8path(name)).u8string());
+        check(record.id > 0 && record.fileName == name && record.durationSeconds > 0,
+              "scanner stores the original filename and a positive duration", failures);
+    }
+    check(stats.errorMessages.size() == 1 &&
+          stats.errorMessages.front() ==
+              "Audio file too small to decode (12 bytes, minimum 128): " + placeholder.u8string(),
+          "12-byte placeholder appears once in the failure details", failures);
+    db.close();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    return failures;
+}
+
 static int testScanWriteFailureDoesNotRecountTerminalFailure() {
     int failures = 0;
     const fs::path root = makeTempRoot("write_failure_terminal");
@@ -4186,9 +4225,11 @@ static int testScanWriteFailureDrainsQueuedTerminalReasons() {
     int failures = 0;
     const fs::path root = makeTempRoot("write_failure_queued_terminal");
     const fs::path dbPath = root / "write_failure_queued_terminal.db";
+    const fs::path emptyFiles = root / "empty";
+    fs::create_directory(emptyFiles);
     for (int i = 0; i < 10; ++i) {
-        writeSilentMonoWav(root / fs::u8path("a_valid_" + std::to_string(i) + ".wav"));
-        std::ofstream(root / fs::u8path("z_empty_" + std::to_string(i) + ".wav"),
+        writeSilentMonoWav(root / fs::u8path("valid_" + std::to_string(i) + ".wav"));
+        std::ofstream(emptyFiles / fs::u8path("empty_" + std::to_string(i) + ".wav"),
                       std::ios::binary);
     }
     Database db;
@@ -4206,13 +4247,15 @@ static int testScanWriteFailureDrainsQueuedTerminalReasons() {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         while (produced.load() < total && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        queuedBarrierReached = total == 20 && consumed == 1 && produced.load() == 20;
+        // Root audio is discovered before the child directory. One worker
+        // preserves discovery order, so all 10 terminal results are still queued.
+        queuedBarrierReached = total == 20 && consumed == 1 && produced.load() == total;
     };
     const ScanStats stats = db.scanDirectoryEx(root.u8string(), true, false, false,
-                                               nullptr, nullptr, 4, false);
+                                               nullptr, nullptr, 1, false);
     g_scanBeforeFlushHook = {};
     g_scanCommitIntervalOverrideMs.store(-1);
-    check(queuedBarrierReached, "flush barrier held 19 produced results in the queue", failures);
+    check(queuedBarrierReached, "first write attempt leaves all ten terminal results queued", failures);
     check(stats.total == 20 && stats.failedFiles == 20 && stats.errors == 20,
           "write abort accounts every queued file exactly once", failures);
     check(stats.errorCategoryCounts[static_cast<size_t>(HarkenSearch::ScanFailureCategory::Empty)] == 10 &&
@@ -4226,7 +4269,7 @@ static int testScanWriteFailureDrainsQueuedTerminalReasons() {
     return failures;
 }
 
-static int testScanWriteFailurePreservesDiagnosticWhenEveryFileAlreadyFailed() {
+static int testScanDoesNotWriteWhenEveryFileIsTerminal() {
     int failures = 0;
     const fs::path root = makeTempRoot("write_failure_all_terminal");
     const fs::path dbPath = root / "write_failure_all_terminal.db";
@@ -4242,22 +4285,20 @@ static int testScanWriteFailurePreservesDiagnosticWhenEveryFileAlreadyFailed() {
     }
     check(execSqlite(db.db(), "CREATE TRIGGER qa_abort BEFORE INSERT ON audio_files "
                   "BEGIN SELECT RAISE(ABORT, 'forced write failure'); END;"),
-          "all-terminal fixture aborts database writes", failures);
+          "all-terminal fixture rejects any unexpected database writes", failures);
     const ScanStats stats = db.scanDirectoryEx(root.u8string(), true, false, false,
                                                nullptr, nullptr, 1, false);
     check(stats.total == 3 && stats.failedFiles == 3 && stats.errors == 3,
-          "all-terminal write failure does not count the same files twice", failures);
+          "all-terminal scan counts each file once", failures);
     check(stats.errorCategoryCounts[static_cast<size_t>(HarkenSearch::ScanFailureCategory::Empty)] == 3 &&
           stats.errorCategoryCounts[static_cast<size_t>(HarkenSearch::ScanFailureCategory::Save)] == 0,
-          "all-terminal write failure preserves the original file reasons", failures);
-    bool hasDiagnostic = false;
-    for (size_t i = 0; i < stats.errorMessages.size(); ++i) {
-        if (stats.errorMessages[i].find("Database write failed during scan") != std::string::npos &&
-            stats.errorMessageCounts[i] == 0) {
-            hasDiagnostic = true;
-        }
+          "all-terminal scan reports empty files without a save failure", failures);
+    check(stats.errorMessages.size() == 3 && db.getFileCount() == 0,
+          "all-terminal scan logs only the three file failures and leaves the library empty", failures);
+    for (const auto& message : stats.errorMessages) {
+        check(HarkenSearch::ClassifyScanFailure(message) == HarkenSearch::ScanFailureCategory::Empty,
+              "every failure detail describes an empty file", failures);
     }
-    check(hasDiagnostic, "write failure cause remains visible without adding a file", failures);
     db.close();
     removeDbArtifacts(dbPath);
     std::error_code ec;
@@ -5367,6 +5408,11 @@ static int testUnchangedFullScanWithConcurrentCacheWrite(bool cached) {
         std::cerr << "FAIL: open rescan fixture: " << db.getLastError() << '\n';
         return 1;
     }
+    Database writer;
+    if (!writer.open(dbPath.u8string())) {
+        std::cerr << "FAIL: open concurrent writer: " << writer.getLastError() << '\n';
+        return 1;
+    }
     const auto initial = db.scanDirectoryEx(audioRoot.u8string(), true, false, false,
                                             nullptr, nullptr, 1, false, false);
     check(initial.added == 51, "seed previously scanned audio files", failures);
@@ -5380,11 +5426,6 @@ static int testUnchangedFullScanWithConcurrentCacheWrite(bool cached) {
         check(db.upsertWaveformCacheStateByPath(record.filePath, cached ? "done" : "pending",
               "", 0, WaveformExtractor::BuildCacheKey(record.filePath, record.fileSize, record.fileMtime)),
               "seed existing waveform state", failures);
-    }
-    Database writer;
-    if (!writer.open(dbPath.u8string())) {
-        std::cerr << "FAIL: open concurrent writer: " << writer.getLastError() << '\n';
-        return failures + 1;
     }
     aura::BackfillQueue queue;
     queue.onDbOpened(dbPath.u8string(), 31);
@@ -5548,10 +5589,11 @@ int main(int argc, char** argv) {
     std::cout << "-- testScanWriteInfrastructureFailureCountsDiscoveredFiles\n";
     failures += testScanWriteInfrastructureFailureCountsDiscoveredFiles();
     failures += testScanStatsKeepCategoriesWhenDetailsAreCapped();
+    failures += testScanImportsUnicodeNamesAndReportsUndersizedFile();
     failures += testScanWriteFailureDoesNotRecountTerminalFailure();
     failures += testScanWriteFailureKeepsQueuedTerminalReasons();
     failures += testScanWriteFailureDrainsQueuedTerminalReasons();
-    failures += testScanWriteFailurePreservesDiagnosticWhenEveryFileAlreadyFailed();
+    failures += testScanDoesNotWriteWhenEveryFileIsTerminal();
     std::cout << "-- testScanBatchRetriesWhenDatabaseIsTemporarilyLocked\n";
     failures += testScanBatchRetriesWhenDatabaseIsTemporarilyLocked();
     std::cout << "-- testWaveformFailureWriterKeepsUiConnectionIndependent\n";

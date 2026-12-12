@@ -2,6 +2,7 @@
 // AppState.cpp - 应用状态、设置、标签页结构实现
 
 #include "AppState.h"
+#include "DatabaseSearchFilterBuilder.h"
 #include "FileTypeVisibilityPolicy.h"
 #include "Localization.h"   // L(id) used by shortcut preset names (knife-B explicit include)
 #include "Utils.h"
@@ -351,6 +352,7 @@ int AppState::saveTabPresetFromCurrent(const std::string& name) {
         e.showOther               = t.showOther;
         e.showLosslessWavPack      = t.showLosslessWavPack;
         e.showWv                  = t.showWv;
+        e.showClipPackage         = t.showClipPackage;
         e.findSameFilenameQuery   = t.findSameFilenameQuery;
         e.findSameFilenameActive  = t.findSameFilenameActive;
         e.selectedPlaylistId      = t.selectedPlaylistId;
@@ -431,6 +433,7 @@ bool AppState::loadTabPreset(int presetIdx) {
         t.showOther               = e.showOther;
         t.showLosslessWavPack      = e.showLosslessWavPack;
         t.showWv                  = e.showWv;
+        t.showClipPackage         = e.showClipPackage;
         t.findSameFilenameQuery   = e.findSameFilenameQuery;
         t.findSameFilenameActive  = e.findSameFilenameActive;
         t.selectedPlaylistId      = e.selectedPlaylistId;
@@ -623,6 +626,7 @@ void AppState::syncFromTab() {
     showOther = tab.showOther;
     showLosslessWavPack = tab.showLosslessWavPack;
     showWv = tab.showWv;
+    showClipPackage = tab.showClipPackage;
     if (!coverFilterActive) {
         coverFilterPath.clear();
         coverFilterMatchSig = 0;
@@ -700,6 +704,7 @@ void AppState::syncToTab() {
     tab.showOther = showOther;
     tab.showLosslessWavPack = showLosslessWavPack;
     tab.showWv = showWv;
+    tab.showClipPackage = showClipPackage;
     tab.totalFileCount = totalFileCount;
     tab.loadedCount = loadedCount;
     tab.hasMoreResults = hasMoreResults;
@@ -739,7 +744,7 @@ static bool AppStateHasActiveDbFilterForCoverWall(const AppState& state) {
     if (!state.artistFilterAlternates.empty()) return true;
     if (!state.albumFilterBuffer.empty()) return true;
     if (!state.categoryFilterBuffer.empty()) return true;
-    if (state.formatFilterIndex != 0) return true;
+    if (*aura::search::AudioFormatFilterAt(state.formatFilterIndex)) return true;
     if (state.channelFilterIndex != 0) return true;
     if (state.sampleRateFilterIndex != 0) return true;
     if (state.minDurationFilter > 0.0f) return true;
@@ -755,7 +760,7 @@ static bool AppStateHasActiveDbFilterForCoverWall(const AppState& state) {
     if (HasActivePillFilterState(state.instrumentPillState)) return true;
     if (!(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
           state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-          state.showWv)) return true;
+          state.showWv && (!harken::clippackage::AppEnabled || state.showClipPackage))) return true;
     return false;
 }
 
@@ -771,7 +776,7 @@ static bool ListTabHasActiveDbFilterForCoverWall(const ListTab& tab) {
     if (!tab.subcategoryPrefixFilterText.empty() ||
         !tab.subcategoryFilterNormalized.empty() ||
         tab.subcategoryEmptyFilterActive) return true;
-    if (tab.formatFilterIndex != 0) return true;
+    if (*aura::search::AudioFormatFilterAt(tab.formatFilterIndex)) return true;
     if (tab.channelFilterIndex != 0) return true;
     if (tab.sampleRateFilterIndex != 0) return true;
     if (tab.minDurationFilter > 0.0f) return true;
@@ -787,7 +792,7 @@ static bool ListTabHasActiveDbFilterForCoverWall(const ListTab& tab) {
     if (HasActivePillFilterState(tab.instrumentPillState)) return true;
     if (!(tab.showWAV && tab.showMP3 && tab.showFLAC && tab.showOGG &&
           tab.showAIFF && tab.showM4A && tab.showWMA && tab.showOther &&
-          tab.showWv)) return true;
+          tab.showWv && (!harken::clippackage::AppEnabled || tab.showClipPackage))) return true;
     return false;
 }
 
@@ -1325,7 +1330,7 @@ bool AppState::viewStateForward() {
 bool AppState::shouldShowFile(const AudioRecord& record) const {
     return aura::file_types::isVisible(
         {showWAV, showMP3, showFLAC, showOGG, showAIFF, showM4A, showWMA, showOther,
-         showLosslessWavPack, showWv},
+         showLosslessWavPack, showClipPackage, showWv},
         record.extension, record.wavPackLossless.value_or(false));
 }
 

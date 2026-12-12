@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Theme.h"
+#include "TextInk.h"
 #include "TransportContrast.h"
 #include "imgui_internal.h"
 
@@ -167,7 +168,8 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
     || (mouseClicked && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(textStart, ImVec2(editorRight, end.y)));
     ImVec4 transparent = palette.searchFill;
     transparent.w = 0.0f;
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, (height - ImGui::GetFontSize()) * 0.5f));
+    const float textPadY = ImMax(0.0f, (height - ImGui::GetFontSize()) * 0.5f + aura::ui::TextInk::SlotShift());
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, textPadY));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, transparent);
     ImGui::PushStyleColor(ImGuiCol_NavCursor, transparent);

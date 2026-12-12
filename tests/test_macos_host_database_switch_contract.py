@@ -25,24 +25,31 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
             r"--state\.dbSwitchSettleFramesRemaining; \} .*RenderUI\(state\);",
         )
 
-    def test_database_and_cover_workers_stop_before_app_state_is_destroyed(self):
+    def test_workers_stop_before_app_state_is_destroyed(self):
         host = HOST.read_text(encoding="utf-8")
         shutdown = host.split("- (void)applicationWillTerminate:", 1)[1].split("\n}", 1)[0]
-        self.assertRegex(
-            re.sub(r"\s+", " ", shutdown),
-            r"\[self\.renderTimer invalidate\]; self\.renderTimer = nil; .*"
-            r"WaitForDatabaseSwitchThread\(\); "
-            r"_appState->waveformWorker\.stop\(\); "
-            r"_appState->searchWorker\.stop\(\); "
-            r"_appState->requestCancelScanTask\(\); "
-            r"if \(_appState->scanThread\.joinable\(\)\) \{ "
-            r"_appState->scanThread\.join\(\); \} "
-            r"_appState->joinRetiredScanThreads\(\); "
-            r"aura::GlobalBackfillWorkerPool\(\)\.stop\(\); "
-            r"_appState->database\.stopFileSystemWatcher\(\); \} "
-            r"\[\[self\.glView openGLContext\] makeCurrentContext\]; "
-            r"CoverModule::ShutdownCoverWallPrecache\(\); .*_appState\.reset\(\);",
+        shutdown_steps = (
+            "[self.renderTimer invalidate];",
+            "self.renderTimer = nil;",
+            "WaitForDatabaseSwitchThread();",
+            "_appState->waveformWorker.stop();",
+            "_appState->searchWorker.stop();",
+            "_appState->requestCancelScanTask();",
+            "_appState->scanThread.join();",
+            "_appState->joinRetiredScanThreads();",
+            "aura::ui::ShutdownRelinkWorkflow(*_appState);",
+            "aura::GlobalBackfillWorkerPool().stop();",
+            "_appState->database.stopFileSystemWatcher();",
+            "CoverModule::ShutdownCoverWallPrecache();",
+            "CoverModule::ClearAllCoverCaches();",
+            "ImGui::DestroyContext();",
+            "_appState.reset();",
         )
+        positions = []
+        for step in shutdown_steps:
+            self.assertIn(step, shutdown)
+            positions.append(shutdown.index(step))
+        self.assertEqual(positions, sorted(positions), "Shutdown operations ran out of order")
 
     def test_scan_completion_requeries_before_rendering_the_database(self):
         host = HOST.read_text(encoding="utf-8")

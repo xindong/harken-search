@@ -131,7 +131,7 @@ int main() {
     {
         AudioRecord hiddenMeta = makeRec("E:\\Lib\\Stealth", "plain_tail.wav",
                                          "texture", "cloth", "", "");
-        hiddenMeta.meta["designer"] = "stealthhit";
+        hiddenMeta.meta["show_name"] = "stealthhit";
         expect(db.addFile(hiddenMeta),
                "fixture add plain_tail with hidden searchable metadata");
     }
@@ -428,6 +428,55 @@ int main() {
             filter.keyword = term;
             expect(db.searchFiles(filter, 10).empty(),
                    "Harken classification: replaced term is gone: " + filter.keyword);
+        }
+    }
+
+    {
+        const std::string filename = "ambient_bed.wav";
+        AudioRecord editable = makeRec("E:\\Lib\\Beds", filename, "", "", "", "Priornotice");
+        editable.title = "Priorcaption";
+        editable.meta = {{"designer", "Nightsmith"}, {"subcategory", "Timberchime"}};
+        expect(db.addFile(editable), "metadata edit: add fixture");
+        const auto fileId = db.getFileByPath(editable.filePath).id;
+
+        const auto checkRetainedMatch = [&](const std::string& field, const std::string& value,
+                                           const std::string& phase) {
+            SearchFilter filter;
+            filter.keyword = value;
+            const auto rows = db.searchFiles(filter, 10);
+            expect(rows.size() == 1 && hasMatchSource(rows, filename, SearchMatchSource::Metadata),
+                   "metadata edit: " + field + " returns only the fixture " + phase);
+            expect(db.searchFilesCount(filter) == 1,
+                   "metadata edit: " + field + " count matches the rows " + phase);
+            const auto matches = Database::findOptionalMetadataMatches(db.getFileByPath(editable.filePath), value);
+            expect(matches.size() == 1 && matches.front().field == field &&
+                       matches.front().value == value && !matches.front().custom,
+                   "metadata edit: " + field + " explains the hit " + phase);
+            filter.exactMode = true;
+            expect(db.searchFiles(filter, 10).empty(),
+                   "metadata edit: " + field + " does not widen precise search " + phase);
+        };
+
+        checkRetainedMatch("designer", "Nightsmith", "before edits");
+        checkRetainedMatch("subcategory", "Timberchime", "before edits");
+
+        MetadataEditPatch edit;
+        edit.set("title", "Revisedcaption");
+        edit.set("description", "Revisednotice");
+        expect(fileId > 0 && db.applyMetadataPatch(fileId, edit), "metadata edit: save title and description");
+
+        checkRetainedMatch("designer", "Nightsmith", "after edits");
+        checkRetainedMatch("subcategory", "Timberchime", "after edits");
+        SearchFilter filter;
+        for (const char* value : {"Revisedcaption", "Revisednotice"}) {
+            filter.keyword = value;
+            expect(db.searchFilesCount(filter) == 1 && hasFile(db.searchFiles(filter, 10), filename),
+                   std::string("metadata edit: find the fixture for ") + value);
+        }
+        for (const char* value : {"Priorcaption", "Priornotice"}) {
+            filter.keyword = value;
+            expect(db.searchFilesCount(filter) == 0 && db.searchFiles(filter, 10).empty(),
+                   std::string("metadata edit: no stale hit for ") + value);
         }
     }
 
