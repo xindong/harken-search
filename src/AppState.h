@@ -2397,7 +2397,12 @@ struct AppState {
     uint64_t                 pendingRelinkBannerGeneration = 0;
     std::atomic<uint64_t>    relinkBannerSearchGeneration{0};
     std::atomic<uint64_t>    relinkBannerSearchScannedEntries{0};
+#ifdef __APPLE__
+    std::future<void>        relinkBannerSearchTask;
+    bool                     relinkBannerSearchQueued = false;
+#else
     std::thread              relinkBannerSearchThread;
+#endif
 
     struct RelinkToolState {
         bool        scanning  = false;

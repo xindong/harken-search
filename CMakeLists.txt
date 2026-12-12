@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(HarkenSearch VERSION 1.0.47 LANGUAGES C CXX)
+project(HarkenSearch VERSION 1.0.48 LANGUAGES C CXX)
 
 # ImGui codepoints are 32-bit on every platform.
 #
@@ -539,8 +539,10 @@ else()
         # The open-library picker is a native panel on macOS; the std source is a
         # cancel-only stub and would leave the product button dead.
         set(AURO_DATABASE_FILE_DIALOG_SOURCE src/platform/database_file_dialog_macos.mm)
+        set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_macos.mm)
         set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_macos.mm)
     else()
+        set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
         set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_std.cpp)
     endif()
     set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_std.cpp)
@@ -552,7 +554,6 @@ else()
     if(APPLE)
         set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_macos.mm)
     endif()
-    set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_std.cpp)
     set(AURO_PROTOOLS_PATH_ENCODING_SOURCE src/platform/pro_tools_path_encoding_std.cpp)
 endif()
@@ -576,6 +577,7 @@ set(APP_SOURCES
     ${AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE}
     ${AURO_AUDIO_FILE_DIALOG_SOURCE}
     src/AppState.cpp
+    src/StartupWebUi.cpp
     src/Utils.cpp
     src/PathUtils.cpp
     # L1 [RQ-20260911-04]: Localization.cpp now ships through the HarkenSearchLocalization
@@ -1764,9 +1766,17 @@ endif()
 
 # REAPER extension DLL (reaper_harken.dll): Named Pipe bridge for "Send to DAW".
 # Build explicitly: cmake --build build_dbg --config Debug --target reaper_harken
-if(WIN32)
+if(WIN32 OR APPLE)
     add_subdirectory(reaper_extension)
     add_dependencies(HarkenSearch reaper_harken)
+endif()
+if(APPLE)
+    set_property(TARGET HarkenSearch APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:reaper_harken>")
+    add_custom_command(TARGET HarkenSearch POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/PlugIns"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:reaper_harken>" "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/PlugIns/"
+        VERBATIM)
 endif()
 
 set(AURO_PROTOOLS_PTSL_SDK_ROOT "" CACHE PATH "Optional local Avid Pro Tools Scripting SDK root or built PTSLC_CPP drop folder; not vendored")
@@ -1929,6 +1939,21 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
     target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
     add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestPlatformMacFloatingWindowSize EXCLUDE_FROM_ALL
+        tests/test_platform_mac_floating_window_size.cpp
+        src/HarkenSearchWidgets.cpp
+        src/HarkenSearchWidgetsFocus.cpp
+        src/Theme.cpp
+        src/platform/search_text_gb2312_std.cpp
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacFloatingWindowSize PRIVATE src thirdparty ${IMGUI_DIR})
+    target_compile_features(TestPlatformMacFloatingWindowSize PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacFloatingWindowSize PRIVATE IMGUI_USE_WCHAR32)
+    target_link_options(TestPlatformMacFloatingWindowSize PRIVATE LINKER:-dead_strip)
+    add_test(NAME TestPlatformMacFloatingWindowSize COMMAND TestPlatformMacFloatingWindowSize)
+    aura_set_test_labels(TestPlatformMacFloatingWindowSize core)
     add_executable(TestPlatformMacOpenShortcutInput EXCLUDE_FROM_ALL
         tests/test_platform_mac_open_shortcut_input.mm
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
@@ -1949,19 +1974,22 @@ elseif(APPLE)
     )
     target_include_directories(TestPlatformMacUiFonts PRIVATE src ${IMGUI_DIR})
     target_compile_features(TestPlatformMacUiFonts PRIVATE cxx_std_17)
-    target_link_libraries(TestPlatformMacUiFonts PRIVATE "-framework Foundation")
+    target_link_libraries(TestPlatformMacUiFonts PRIVATE
+        "-framework Foundation" "-framework CoreText" "-framework CoreGraphics")
     add_test(NAME TestPlatformMacUiFonts COMMAND TestPlatformMacUiFonts)
     set_tests_properties(TestPlatformMacUiFonts PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     aura_set_test_labels(TestPlatformMacUiFonts core)
     target_link_libraries(HarkenSearch PRIVATE
         Threads::Threads
         "-framework Cocoa"
+        "-framework WebKit"
         "-framework CoreServices"      # FSEvents
         "-framework OpenGL"
         "-framework ImageIO"           # Image encode/decode
         "-framework IOKit"             # Machine UUID
         "-framework CoreFoundation"
         "-framework CoreGraphics"
+        "-framework CoreText"
         "-framework GameController"    # imgui_impl_osx uses GCController
         ixwebsocket
         # macOS builds omit Whisper/aubio until compatible libraries are supplied.

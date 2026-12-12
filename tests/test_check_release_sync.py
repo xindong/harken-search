@@ -95,6 +95,219 @@ class ReleaseNotesChecks(unittest.TestCase):
         self.assertEqual(record.sections[0].items[-1].title_en, 'Important')
         self.assertEqual(record.translated_count, 3)
 
+    def test_versions_before_1_0_48_keep_the_closed_credit_list(self):
+        data = release()
+        data['contributors'] = ['Cindy', 'AesoVita']
+        fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
+        self.assertEqual(fields, {'contributors'})
+
+    def test_1_0_48_developers_exclude_cindy_and_keep_one_tool_thanks(self):
+        data = credited_release(('zqm-web', 'AesoVita', 'HarkenDeveloper-zhongziyu'))
+        record = sync.capture_notes(data)
+        self.assertEqual(
+            [item.author for item in record.sections[0].items],
+            ['zqm-web', 'AesoVita', 'HarkenDeveloper-zhongziyu'],
+        )
+        self.assertEqual(record.tool_thanks, (sync.TOOL_THANKS,))
+        self.assertEqual(sync.content_issues(record), [])
+        self.assertEqual(sync.english_issues(record), [])
+
+    def test_1_0_48_summary_includes_the_required_developer_not_cindy(self):
+        data = credited_release(('AesoVita', 'zqm-web'))
+        self.assertEqual(sync.content_issues(sync.capture_notes(data)), [])
+        self.assertEqual(
+            sync.capture_notes(data).contributors,
+            ('HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web'),
+        )
+
+    def test_1_0_48_rejects_cindy_as_an_item_developer(self):
+        data = credited_release(('HarkenDeveloper-zhongziyu',))
+        data['sections'][0]['items'][0]['name'] = 'Cindy'
+        fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
+        self.assertIn('sections[0].items[0].author', fields)
+
+    def test_1_0_48_rejects_a_missing_or_unknown_item_name(self):
+        missing = credited_release(('HarkenDeveloper-zhongziyu',))
+        missing['sections'][0]['items'][0]['name'] = ''
+        unknown = credited_release(('HarkenDeveloper-zhongziyu',))
+        unknown['sections'][0]['items'][0]['name'] = 'Someone'
+        self.assertIn(
+            'sections[0].items[0].author',
+            {row['field'] for row in sync.content_issues(sync.capture_notes(missing))},
+        )
+        self.assertIn(
+            'sections[0].items[0].author',
+            {row['field'] for row in sync.content_issues(sync.capture_notes(unknown))},
+        )
+
+    def test_1_0_48_summary_must_match_appeared_developers(self):
+        with_cindy = credited_release(('AesoVita',), summary=['Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita'])
+        missing_required = credited_release(('AesoVita',), summary=['AesoVita'])
+        extra = credited_release(('HarkenDeveloper-zhongziyu',), summary=[
+            'HarkenDeveloper-zhongziyu', 'zqm-web',
+        ])
+        unordered = credited_release(('AesoVita',), summary=[
+            'AesoVita', 'HarkenDeveloper-zhongziyu',
+        ])
+        for data in (with_cindy, missing_required, extra, unordered):
+            fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
+            self.assertIn('contributors', fields)
+
+    def test_website_without_the_tool_thanks_fails_the_sync(self):
+        source = sync.capture_notes(credited_release(('HarkenDeveloper-zhongziyu',)))
+        website = sync.capture_website({
+            'version': '1.0.48', 'date': '2026-12-12', 'contributors': ['HarkenDeveloper-zhongziyu'],
+            'items': [{'section': '搜索', 'area': '', 'text': '修好这一项'}],
+        })
+        fields = {row['field'] for row in sync.note_differences(source, website, language='zh', compare_headline=False)}
+        self.assertIn('tool_thanks', fields)
+
+    def test_chinese_inside_the_english_tool_thanks_fails(self):
+        data = credited_release(('HarkenDeveloper-zhongziyu',))
+        data['notes_en'] = ['Thanks to Cindy 提供开发辅助']
+        fields = {row['field'] for row in sync.english_issues(sync.capture_notes(data))}
+        self.assertIn('tool_thanks_en', fields)
+
+    def test_1_0_48_tool_thanks_is_one_separate_sentence(self):
+        missing = credited_release(('HarkenDeveloper-zhongziyu',))
+        missing.pop('notes')
+        extra = credited_release(('HarkenDeveloper-zhongziyu',))
+        extra['notes'] = [sync.TOOL_THANKS, '另一句']
+        in_body = credited_release(('HarkenDeveloper-zhongziyu',))
+        in_body['sections'][0]['items'][0]['list'][0]['description'] = sync.TOOL_THANKS
+        self.assertIn('tool_thanks', {row['field'] for row in sync.content_issues(sync.capture_notes(missing))})
+        self.assertIn('tool_thanks', {row['field'] for row in sync.content_issues(sync.capture_notes(extra))})
+        self.assertIn(
+            'sections[0].items[0].text',
+            {row['field'] for row in sync.content_issues(sync.capture_notes(in_body))},
+        )
+
+    def test_swapped_item_author_is_a_difference_between_notice_copies(self):
+        original = sync.capture_notes(credited_release(('HarkenDeveloper-zhongziyu', 'AesoVita')))
+        swapped = sync.capture_notes(credited_release(('AesoVita', 'HarkenDeveloper-zhongziyu')))
+        self.assertEqual(sync.content_issues(original), [])
+        self.assertEqual(sync.content_issues(swapped), [])
+        self.assertIn(
+            {
+                'field': 'sections[0].items[0].author',
+                'expected': 'HarkenDeveloper-zhongziyu',
+                'actual': 'AesoVita',
+            },
+            sync.note_differences(original, swapped, language='zh', compare_author=True),
+        )
+
+    def test_1_0_48_keeps_unrelated_names_out_of_titles_and_descriptions(self):
+        data = credited_release(('HarkenDeveloper-zhongziyu',))
+        data['sections'][0]['items'][0]['list'][0]['title'] = 'AesoVita 修好了这一项'
+        data['sections'][0]['items'][0]['list'][0]['description_en'] = 'Fixed by zqm-web in PR #12'
+        chinese = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
+        english = {row['field'] for row in sync.english_issues(sync.capture_notes(data))}
+        self.assertIn('sections[0].items[0].title', chinese)
+        self.assertEqual(english, {'sections[0].items[0].text_en'})
+
+    def test_item_text_may_name_only_its_own_developers(self):
+        data = credited_release(
+            ('HarkenDeveloper-zhongziyu · AesoVita',),
+            summary=['HarkenDeveloper-zhongziyu', 'AesoVita'],
+        )
+        data['sections'][0]['items'][0]['list'][0]['description'] = 'AesoVita 提供问题定位。'
+        data['sections'][0]['items'][0]['list'][0]['description_en'] = 'AesoVita located the problem.'
+        self.assertEqual(sync.content_issues(sync.capture_notes(data)), [])
+        self.assertEqual(sync.english_issues(sync.capture_notes(data)), [])
+        data['sections'][0]['items'][0]['list'][0]['description'] = 'zqm-web 提供问题定位。'
+        fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
+        self.assertIn('sections[0].items[0].text', fields)
+
+    def test_section_submitters_do_not_replace_the_item_name(self):
+        data = credited_release(('AesoVita',))
+        data['sections'][0]['contributors'] = ['AesoVita']
+        fields = {row['field'] for row in sync.content_issues(sync.capture_notes(data))}
+        self.assertIn('sections[0].items[0].author', fields)
+
+    def test_flat_items_keep_using_the_existing_by_field(self):
+        data = {
+            'version': '1.0.48',
+            'release_date': '2026-12-12',
+            'headline': '本版改进',
+            'headline_en': 'Release improvements',
+            'contributors': ['HarkenDeveloper-zhongziyu', 'zqm-web'],
+            'notes': [sync.TOOL_THANKS],
+            'notes_en': [sync.TOOL_THANKS_EN],
+            'items': [{
+                'category': 'fix',
+                'title': '搜索',
+                'title_en': 'Search',
+                'text': '修好这一项',
+                'text_en': 'Fixed this item',
+                'by': 'zqm-web',
+            }],
+        }
+        record = sync.capture_notes(data)
+        self.assertEqual(record.sections[0].items[0].author, 'zqm-web')
+        self.assertEqual(sync.content_issues(record), [])
+
+    def test_shipped_history_passes_both_credit_rules(self):
+        history = json.loads(
+            (Path(__file__).resolve().parents[1] / 'installer' / 'harken_release_history.json')
+            .read_text(encoding='utf-8')
+        )
+        current = history['releases'][0]
+        previous = next(row for row in history['releases'] if row['version'] == '1.0.47')
+        self.assertEqual(current['version'], '1.0.48')
+        previous_notes = sync.capture_notes(previous)
+        current_notes = sync.capture_notes(current)
+        self.assertEqual(sync.content_issues(previous_notes), [])
+        self.assertEqual(sync.english_issues(previous_notes), [])
+        self.assertEqual(sync.content_issues(current_notes), [])
+        self.assertEqual(sync.english_issues(current_notes), [])
+        self.assertEqual(current_notes.contributors, ('HarkenDeveloper-zhongziyu', 'AesoVita'))
+        self.assertEqual(current_notes.tool_thanks, (sync.TOOL_THANKS,))
+        self.assertEqual(current_notes.tool_thanks_en, (sync.TOOL_THANKS_EN,))
+        self.assertNotIn('分轨包', [section.title for section in current_notes.sections])
+        cover = next(
+            item for section in current_notes.sections if section.title == '封面' for item in section.items
+        )
+        self.assertEqual(cover.author, 'AesoVita')
+        self.assertNotIn('AesoVita', cover.text)
+        self.assertNotIn('AesoVita', cover.text_en)
+        self.assertNotIn('#', cover.text)
+        self.assertNotIn('#', cover.text_en)
+        others = {
+            item.author
+            for section in current_notes.sections if section.title != '封面'
+            for item in section.items
+        }
+        self.assertEqual(others, {'HarkenDeveloper-zhongziyu'})
+
+
+def credited_release(authors, summary=None):
+    if summary is None:
+        appeared = set(authors) | {'HarkenDeveloper-zhongziyu'}
+        summary = [name for name in sync.ITEM_AUTHORS if name in appeared]
+    return {
+        'version': '1.0.48',
+        'release_date': '2026-12-12',
+        'headline': '本版改进',
+        'headline_en': 'Release improvements',
+        'contributors': list(summary),
+        'notes': [sync.TOOL_THANKS],
+        'notes_en': [sync.TOOL_THANKS_EN],
+        'sections': [{
+            'title': '搜索',
+            'title_en': 'Search',
+            'items': [{
+                'name': author,
+                'list': [{
+                    'title': f'第{index + 1}项',
+                    'description': '修好这一项',
+                    'title_en': f'Item {index + 1}',
+                    'description_en': 'Fixed this item',
+                    'source': 'Harken Search',
+                }],
+            } for index, author in enumerate(authors)],
+        }],
+    }
+
 
 class ArtifactChecks(unittest.TestCase):
     def test_sha256_disagreement_is_not_a_pass_when_lengths_match(self):

@@ -1,5 +1,7 @@
 #include "Database.h"
+#include "FileTypeVisibilityPolicy.h"
 #include "PathUtils.h"
+#include "sqlite3.h"
 
 #include <filesystem>
 #include <fstream>
@@ -322,7 +324,62 @@ int main() {
         rows = db.searchFiles(known, 20, 0);
         expect(hasFile(rows, package.fileName) &&
                db.searchFilesCount(known) == static_cast<int64_t>(rows.size()),
-               "clip packages stay visible when only known types are shown");
+               "raw database access retains legacy clip packages");
+        const auto policy = aura::file_types::BuildPolicy({});
+        known.excludeExtensions = policy.excludedExtensions;
+        rows = db.searchFiles(known, 20, 0);
+        expect(!hasFile(rows, package.fileName) && hasFile(rows, "cinematic_boom.wav") &&
+               db.searchFilesCount(known) == static_cast<int64_t>(rows.size()),
+               "application filter hides a legacy package but keeps WAV results and counts");
+
+        const auto legacyAudio = makeRec(folder, "legacy_no_extension.wav", "", "");
+        expect(db.addFile(legacyAudio), "fixture add legacy WAV");
+        expect(sqlite3_exec(db.db(),
+                   "UPDATE audio_files SET extension = NULL WHERE file_name = 'legacy_no_extension.wav'",
+                   nullptr, nullptr, nullptr) == SQLITE_OK,
+               "fixture restore missing extension as in legacy libraries");
+
+        SearchFilter startup;
+        startup.excludeExtensions = policy.excludedExtensions;
+        rows = db.searchFiles(startup, 20, 0);
+        expect(hasFile(rows, legacyAudio.fileName) && !hasFile(rows, package.fileName),
+               "extension exclusions retain unclassified legacy rows and hide packages");
+        expect(db.searchFilesCount(startup) == static_cast<int64_t>(rows.size()),
+               "extension exclusion count matches listed rows with missing metadata");
+
+        rows = db.searchFiles(known, 20, 0);
+        expect(!hasFile(rows, legacyAudio.fileName) && !hasFile(rows, package.fileName) &&
+               hasFile(rows, "cinematic_boom.wav"),
+               "known-only still hides unclassified rows alongside excluded packages");
+    }
+
+    {
+        const auto fixture = tmpDir / "offline-packages";
+        fs::create_directories(fixture);
+        const auto oldPath = fixture / "legacy.CLIPPACKAGE";
+        const auto newPath = fixture / "new.clippackage";
+        const auto newUpper = fixture / "NEW.CLIPPACKAGE";
+        const std::string oldBytes = "legacy package bytes";
+        std::ofstream(oldPath, std::ios::binary) << oldBytes;
+        std::ofstream(newPath, std::ios::binary) << "new package bytes";
+        std::ofstream(newUpper, std::ios::binary) << "new uppercase package bytes";
+        auto legacy = makeRec(fixture.u8string(), oldPath.filename().u8string(), "", "");
+        legacy.filePath = oldPath.u8string();
+        legacy.extension = ".CLIPPACKAGE";
+        legacy.format = "CLIPPACKAGE";
+        expect(db.addFile(legacy), "seed legacy uppercase package before scanning");
+        const auto before = db.getFileByPath(legacy.filePath);
+        const auto scan = db.scanDirectoryEx(fixture.u8string(), true, true, true);
+        const auto after = db.getFileByPath(legacy.filePath);
+        expect(scan.total == 0 && db.getFileByPath(newPath.u8string()).id <= 0 &&
+               db.getFileByPath(newUpper.u8string()).id <= 0,
+               "scan does not ingest package files in either case");
+        expect(before.id > 0 && after.id == before.id && after.fileMtime == before.fileMtime &&
+               after.fileSize == before.fileSize && after.format == before.format,
+               "scan leaves the historical package row unchanged");
+        std::string readBack;
+        std::getline(std::ifstream(oldPath, std::ios::binary), readBack);
+        expect(readBack == oldBytes && fs::exists(newPath), "scan leaves the package files untouched");
     }
 
     {

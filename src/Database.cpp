@@ -1198,6 +1198,7 @@ static const std::set<std::string> AUDIO_EXTENSIONS = {
 };
 
 static bool isAudioFile(const std::string& ext) {
+    if (harken::clippackage::IsOfflinePath(ext)) return false;
     std::string lower = ext;
     std::transform(lower.begin(), lower.end(), lower.begin(),
                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
@@ -6027,6 +6028,7 @@ int Database::removeMissingFilesDatabaseWide(ScanProgressCallback callback, std:
     for (const auto& fp : allPaths) {
         if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
             break;
+        if (harken::clippackage::IsOfflinePath(fp)) continue;
         const auto pathStatus = Platform::FileSystem::ProbePath(fp);
         if (pathStatus == Platform::FileSystem::PathStatus::Missing) {
             missingPaths.push_back(fp);
@@ -7661,9 +7663,9 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
         }
     }
 
-    // Extension exclusion
+    // Treat missing extension metadata the same as an empty extension.
     if (!filter.excludeExtensions.empty()) {
-        bq.whereClause += " AND " + col_sec("extension") + " COLLATE NOCASE NOT IN (";
+        bq.whereClause += " AND COALESCE(" + col_sec("extension") + ", '') COLLATE NOCASE NOT IN (";
         for (size_t i = 0; i < filter.excludeExtensions.size(); ++i) {
             if (i > 0) bq.whereClause += ",";
             bq.whereClause += "?";
@@ -18866,6 +18868,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         int checked = 0;
        for (const auto& fp : pathsUnderPrefix) {
            if (isCancelled()) break;
+            if (harken::clippackage::IsOfflinePath(fp)) continue;
             const auto pathStatus = Platform::FileSystem::ProbePath(fp);
             if (pathStatus == Platform::FileSystem::PathStatus::Missing) {
                 missingUnderPrefix.push_back(fp);
@@ -24260,7 +24263,7 @@ void Database::notifyWatcherChange(WatcherChangeType type, const std::string& pa
 }
 
 void Database::handleFileSystemEvent(const std::string& filePath, bool isAdded, bool isDeleted, bool isModified) {
-    if (!m_db || filePath.empty()) return;
+    if (!m_db || filePath.empty() || harken::clippackage::IsOfflinePath(filePath)) return;
 
     const auto pathStatus = Platform::FileSystem::ProbePath(filePath);
     if (isDeleted) {

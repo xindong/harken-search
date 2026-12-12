@@ -448,6 +448,23 @@ int main(int argc, char** argv)
             !draft.enabled && !ParseOk(ReadText(fixtureDocument)).enabled(),
         "retry after the write fault is cleared persists the closed switch");
 
+#ifdef __APPLE__
+    const auto localParent = base / "launch roots";
+    const auto localFirst = localParent / "First";
+    const auto localSecond = localParent / "Second";
+    fs::create_directories(localFirst);
+    fs::create_directories(localSecond);
+    const auto same = HarkenSearch::ExternalAiLinkRootFor({
+        {"relative/disabled", false}, {localFirst.u8string(), true}, {localSecond.u8string(), true}});
+    Check(!same.spansVolumes && same.path == localParent.u8string(),
+        "Mac local siblings share their nearest ancestor and preserve POSIX paths");
+    const auto unavailable = HarkenSearch::ExternalAiLinkRootFor({
+        {localFirst.u8string(), true}, {(localParent / "Missing").u8string(), true}});
+    Check(unavailable.path == localFirst.u8string(),
+        "Mac keeps a connection available while a saved root is unmounted");
+    Check(HarkenSearch::ExternalAiLinkRootFor({{"relative/enabled", true}}).path.empty(),
+        "Mac needs an absolute launch root");
+#else
     const auto mixed = HarkenSearch::ExternalAiLinkRootFor({{"C:/Synthetic/Disabled", false},
         {"E:/Synthetic/First", true}, {"e:/Synthetic/Sibling", true}, {"D:/Synthetic/Second", true}});
     Check(mixed.spansVolumes && mixed.path == "E:\\Synthetic\\First",
@@ -469,6 +486,8 @@ int main(int argc, char** argv)
     Check(!drive.spansVolumes && drive.path == "E:\\", "drive root already contains same-volume descendants");
     const auto separate = HarkenSearch::ExternalAiLinkRootFor({{"E:/First", true}, {"E:/Second", true}});
     Check(!separate.spansVolumes && separate.path == "E:\\", "same-volume siblings terminate at the drive root");
+
+#endif
 
     {
         std::ofstream broken(libraryPath, std::ios::binary | std::ios::trunc);
