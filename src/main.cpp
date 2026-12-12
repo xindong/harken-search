@@ -39686,14 +39686,10 @@ void RenderUI(AppState& state) {
             ImGui::EndDisabled();
 
             if (ImGui::MenuItem(L(UcsCsv_Export))) {
-
-                std::filesystem::path suggested = std::filesystem::path(Utf8ToPath(state.currentDbPathUtf8)).parent_path() /
-
-                    "ucs-user-metadata.csv";
-
+                const auto exportDirectory = Utf8ToPath(state.currentDbPathUtf8).parent_path();
                 const std::string outputPath = Platform::SaveFileDialog(
-
-                    g_hwnd, L(UcsCsv_Export), suggested.u8string());
+                    g_hwnd, L(UcsCsv_Export), {}, exportDirectory.u8string(), true,
+                    "ucs-user-metadata.csv");
 
                 if (!outputPath.empty()) {
 
