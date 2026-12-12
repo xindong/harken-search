@@ -11263,6 +11263,13 @@
       "ja": "グラフィック表示環境（OpenGL）を作成できませんでした。グラフィックドライバーを更新して再試行してください。"
     },
     {
+      "id": "MB_GlRendererUnsupported",
+      "type": "ui",
+      "zh": "当前图形环境不受支持，应用无法启动。",
+      "en": "Your graphics environment does not support the OpenGL features Harken Search needs to start.",
+      "ja": "現在のグラフィック環境は、Harken Search の起動に必要な OpenGL に対応していません。"
+    },
+    {
       "id": "MB_AudioInitFail",
       "type": "ui",
       "zh": "音频引擎初始化失败。请检查音频设备是否被其他程序占用，然后重试。",
