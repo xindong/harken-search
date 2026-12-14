@@ -82,6 +82,8 @@ FilePathKind QueryFilePathKind(const std::string& pathUtf8, PathLinkMode linkMod
 bool IsNetworkPath(const std::string& pathUtf8);
 #ifdef __APPLE__
 bool IsNetworkScanPath(const std::string& pathUtf8);
+enum class LocalEntryStatus { Present, Missing, Rejected };
+LocalEntryStatus ProbeAppleLocalEntry(const std::string& pathUtf8, bool directory);
 #else
 inline bool IsNetworkScanPath(const std::string& pathUtf8) {
     return IsNetworkPath(pathUtf8);
@@ -113,6 +115,8 @@ bool Equivalent(const std::string& leftPathUtf8,
                 const std::string& rightPathUtf8);
 std::string CurrentDirectory();
 std::string WeaklyCanonical(const std::string& pathUtf8);
+std::string CanonicalPath(const std::string& pathUtf8);
+bool IsDirectoryNoFollow(const std::string& pathUtf8);
 std::string AbsolutePath(const std::string& pathUtf8);
 std::string RelativePath(const std::string& targetPathUtf8,
                          const std::string& basePathUtf8);

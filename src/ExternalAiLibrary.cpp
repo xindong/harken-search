@@ -1,4 +1,5 @@
 #include "ExternalAiLibrary.h"
+#include "platform/filesystem.h"
 #include "HarkenMeta.h"
 #include "SearchTextIndex.h"
 #include "SimilarityAnalysisStore.h"
@@ -20,8 +21,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#elif defined(__APPLE__)
-#include <sys/mount.h>
 #endif
 
 namespace HarkenSearch {
@@ -74,14 +73,12 @@ Entry CheckLocalEntry(const fs::path& path, bool directory) {
     return !(attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_DEVICE)) &&
         static_cast<bool>(attributes & FILE_ATTRIBUTE_DIRECTORY) == directory ? Entry::Present : Entry::Rejected;
 #elif defined(__APPLE__)
-    std::error_code error;
-    const auto status = fs::symlink_status(path, error);
-    if (status.type() == fs::file_type::not_found) {
-        return Entry::Missing;
+    switch (Platform::FileSystem::ProbeAppleLocalEntry(path.u8string(), directory)) {
+        case Platform::FileSystem::LocalEntryStatus::Missing: return Entry::Missing;
+        case Platform::FileSystem::LocalEntryStatus::Present: return Entry::Present;
+        case Platform::FileSystem::LocalEntryStatus::Rejected: return Entry::Rejected;
     }
-    struct statfs volume{};
-    return !error && (directory ? fs::is_directory(status) : fs::is_regular_file(status)) &&
-        statfs(path.c_str(), &volume) == 0 && (volume.f_flags & MNT_LOCAL) ? Entry::Present : Entry::Rejected;
+    return Entry::Rejected;
 #else
     return Entry::Rejected;
 #endif

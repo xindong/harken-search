@@ -292,6 +292,17 @@ bool IsNetworkPath(const std::string& pathUtf8) {
 }
 
 #ifdef __APPLE__
+LocalEntryStatus ProbeAppleLocalEntry(const std::string& pathUtf8, bool directory) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const auto path = fs::u8path(pathUtf8);
+    const auto status = fs::symlink_status(path, error);
+    if (status.type() == fs::file_type::not_found) return LocalEntryStatus::Missing;
+    struct statfs volume{};
+    const bool typeMatches = directory ? fs::is_directory(status) : fs::is_regular_file(status);
+    return !error && typeMatches && statfs(path.c_str(), &volume) == 0 && (volume.f_flags & MNT_LOCAL)
+        ? LocalEntryStatus::Present : LocalEntryStatus::Rejected;
+}
 bool IsNetworkScanPath(const std::string& pathUtf8) {
     if (IsNetworkPath(pathUtf8)) return true;
     if (pathUtf8.empty() || pathUtf8.front() != '/') return false;
@@ -500,6 +511,17 @@ std::string AbsolutePath(const std::string& pathUtf8) {
     std::error_code error;
     const auto path = std::filesystem::absolute(std::filesystem::u8path(pathUtf8), error);
     return error ? std::string() : path.u8string();
+}
+std::string CanonicalPath(const std::string& pathUtf8) {
+    std::error_code error;
+    const auto path = std::filesystem::canonical(std::filesystem::u8path(pathUtf8), error);
+    return error ? std::string() : path.u8string();
+}
+
+bool IsDirectoryNoFollow(const std::string& pathUtf8) {
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(std::filesystem::u8path(pathUtf8), error);
+    return !error && std::filesystem::is_directory(status);
 }
 std::string WeaklyCanonical(const std::string& pathUtf8) {
     std::error_code ec;

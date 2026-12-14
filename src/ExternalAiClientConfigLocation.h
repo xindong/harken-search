@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ExternalAiClientLink.h"
+#include "platform/filesystem.h"
 
 #include <filesystem>
 #include <string>
@@ -32,9 +33,8 @@ inline fs::path AbsolutePath(const std::string& utf8) {
 
 inline fs::path ExistingDirectory(const fs::path& path) {
     if (path.empty()) return {};
-    std::error_code error;
-    const auto resolved = fs::canonical(path, error);
-    return !error && fs::is_directory(resolved, error) && !error ? resolved : fs::path{};
+    const auto resolved = Platform::FileSystem::CanonicalPath(path.u8string());
+    return !resolved.empty() && Platform::FileSystem::IsDirectory(resolved) ? fs::u8path(resolved) : fs::path{};
 }
 
 inline bool WithinDirectory(const fs::path& path, const fs::path& directory) {
@@ -53,19 +53,19 @@ inline bool PlainDirectories(const fs::path& directory) {
         if (component.empty()) continue;
         if (component == "." || component == "..") return false;
         prefix /= component;
-        std::error_code error;
-        if (!fs::is_directory(fs::symlink_status(prefix, error)) || error) return false;
+        if (!Platform::FileSystem::IsDirectoryNoFollow(prefix.u8string())) return false;
     }
     return true;
 }
 
 inline bool PlainFileOrAbsent(const fs::path& path) {
+    using Platform::FileSystem::FilePathKind;
+    using Platform::FileSystem::PathLinkMode;
+    const auto kind = Platform::FileSystem::QueryFilePathKind(path.u8string(), PathLinkMode::NoFollow);
+    if (kind == FilePathKind::Missing) return true;
+    if (kind != FilePathKind::RegularFile) return false;
     std::error_code error;
-    const auto status = fs::symlink_status(path, error);
-    if (status.type() == fs::file_type::not_found) {
-        return !error || error == std::errc::no_such_file_or_directory;
-    }
-    return !error && fs::is_regular_file(status) && fs::hard_link_count(path, error) == 1 && !error;
+    return fs::hard_link_count(path, error) == 1 && !error;
 }
 
 inline ExternalAiClientConfigLocation ConfigInDirectory(const fs::path& directory, const char* filename) {
