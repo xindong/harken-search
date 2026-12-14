@@ -496,6 +496,11 @@ std::string CurrentDirectory() {
     return ec ? std::string() : path.u8string();
 }
 
+std::string AbsolutePath(const std::string& pathUtf8) {
+    std::error_code error;
+    const auto path = std::filesystem::absolute(std::filesystem::u8path(pathUtf8), error);
+    return error ? std::string() : path.u8string();
+}
 std::string WeaklyCanonical(const std::string& pathUtf8) {
     std::error_code ec;
     const auto path = std::filesystem::weakly_canonical(std::filesystem::u8path(pathUtf8), ec);

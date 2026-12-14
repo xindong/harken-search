@@ -10041,8 +10041,8 @@ struct BundledUiFont {
         if (!loaded) {
             loaded = true;
             const auto path = std::filesystem::u8path(GetExeDirUtf8()) / "assets" / "fonts" / filename;
-            std::ifstream file(path, std::ios::binary);
-            if (file) bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            const auto loaded = Platform::FileSystem::ReadFileBytes(path.u8string());
+            bytes.assign(loaded.begin(), loaded.end());
         }
         if (bytes.empty()) return nullptr;
         ImFontConfig config = base;

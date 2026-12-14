@@ -1,3 +1,4 @@
+#include "platform/filesystem.h"
 #include "DatabaseSwitchBlockingOperation.h"
 
 #include "AsyncWorker.h"
@@ -26,7 +27,7 @@ bool IsWriteProtected(const std::filesystem::path& path) {
 bool RequiresReadOnlyOpen(const std::string& pathUtf8) {
     const auto path = std::filesystem::u8path(pathUtf8);
     std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error)) return false;
+    if (!Platform::FileSystem::ProbeRegularFile(pathUtf8).isRegularFile) return false;
     return IsWriteProtected(path) ||
         IsWriteProtected(path.has_parent_path() ? path.parent_path() : ".");
 }

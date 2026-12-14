@@ -1,3 +1,4 @@
+#include "platform/filesystem.h"
 #include "ExternalAiAuthorization.h"
 #include "ExternalAiClientLink.h"
 #include "ExternalAiLibrary.h"
@@ -10,7 +11,6 @@
 #include <random>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <initializer_list>
 #include <iostream>
 #include <limits>
@@ -150,20 +150,21 @@ bool CapabilityGranted(const HarkenSearch::ExternalAiAuthorization& authorizatio
 
 bool LoadAuthorization(const LaunchConfig& config, HarkenSearch::ExternalAiAuthorization& authorization, std::string& error)
 {
-    std::ifstream stream(std::filesystem::u8path(config.settings), std::ios::binary);
-    if (!stream) {
+    const auto info = Platform::FileSystem::ProbeRegularFile(config.settings);
+    if (!info.isRegularFile || !info.sizeAvailable) {
         error = "authorization document is unreadable";
         return false;
     }
-    std::string document;
-    document.reserve(4096);
-    for (int byte = stream.get(); byte != std::char_traits<char>::eof(); byte = stream.get()) {
-        if (document.size() == MaxAuthorizationBytes) {
-            error = "authorization document is too large";
-            return false;
-        }
-        document.push_back(static_cast<char>(byte));
+    if (info.sizeBytes > MaxAuthorizationBytes) {
+        error = "authorization document is too large";
+        return false;
     }
+    const auto bytes = Platform::FileSystem::ReadFileBytes(config.settings);
+    if (bytes.size() != info.sizeBytes) {
+        error = "authorization document is unreadable";
+        return false;
+    }
+    std::string document(bytes.begin(), bytes.end());
     if (!HarkenSearch::ExternalAiAuthorization::Parse(document, authorization, error)) {
         return false;
     }
@@ -1487,7 +1488,7 @@ bool ReadLaunchPaths(int argc, Character** argv, LaunchConfig& config)
     if (argc != 9 && argc != 13) {
         return false;
     }
-    config.executable = std::filesystem::absolute(std::filesystem::path(argv[0])).u8string();
+    config.executable = Platform::FileSystem::AbsolutePath(std::filesystem::path(argv[0]).u8string());
     for (int index = 1; index < argc; index += 2) {
         const auto flag = std::filesystem::path(argv[index]).u8string();
         const std::filesystem::path value(argv[index + 1]);

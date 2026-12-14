@@ -113,6 +113,7 @@ bool Equivalent(const std::string& leftPathUtf8,
                 const std::string& rightPathUtf8);
 std::string CurrentDirectory();
 std::string WeaklyCanonical(const std::string& pathUtf8);
+std::string AbsolutePath(const std::string& pathUtf8);
 std::string RelativePath(const std::string& targetPathUtf8,
                          const std::string& basePathUtf8);
 enum class TemporaryDirectoryStatus {
