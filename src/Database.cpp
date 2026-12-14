@@ -6961,6 +6961,8 @@ struct NormalizedPowerFieldFilters {
     std::vector<std::string> excludeGenres;
     std::vector<std::string> includeInstruments;
     std::vector<std::string> excludeInstruments;
+    std::vector<std::string> includeCatIds;
+    std::vector<std::string> excludeCatIds;
 };
 
 static bool IsGenrePowerField(const std::string& field) {
@@ -7048,6 +7050,10 @@ static NormalizedPowerFieldFilters ExtractNormalizedPowerFieldFilters(const std:
             target = (chip.kind == SearchQueryChipKind::ExcludeField)
                 ? &out.excludeInstruments
                 : &out.includeInstruments;
+        } else if (chip.field == "catid" || chip.field == "cat_id") {
+            target = (chip.kind == SearchQueryChipKind::ExcludeField)
+                ? &out.excludeCatIds
+                : &out.includeCatIds;
         }
         if (!target) continue;
         target->push_back(chip.label);
@@ -7083,7 +7089,8 @@ static std::vector<std::string> SplitTopLevelPowerFieldOr(const std::string& key
     std::string expression = StripWrappingPowerFieldParentheses(keyword);
     const auto chips = BuildSearchQueryChips(expression);
     const bool hasPowerField = std::any_of(chips.begin(), chips.end(), [](const SearchQueryChip& chip) {
-        return IsGenrePowerField(chip.field) || IsInstrumentPowerField(chip.field);
+        return IsGenrePowerField(chip.field) || IsInstrumentPowerField(chip.field) ||
+               chip.field == "catid" || chip.field == "cat_id";
     });
     if (!hasPowerField) return {};
 
@@ -7451,6 +7458,15 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
     for (const auto& tag : powerFields.excludeInstruments) {
         bq.whereClause += " AND (" + col_sec("norm_instruments") + " NOT LIKE ? OR " + col_sec("norm_instruments") + " IS NULL OR " + col_sec("norm_instruments") + " = '')";
         bq.bindValues.push_back("%" + tag + "%");
+    }
+
+    for (const auto& catId : powerFields.includeCatIds) {
+        bq.whereClause += " AND " + col_sec("cat_id") + " COLLATE NOCASE = ?";
+        bq.bindValues.push_back(catId);
+    }
+    for (const auto& catId : powerFields.excludeCatIds) {
+        bq.whereClause += " AND " + col_sec("cat_id") + " COLLATE NOCASE IS NOT ?";
+        bq.bindValues.push_back(catId);
     }
 
     // Duration
@@ -8099,7 +8115,9 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         !explainPowerFields.includeGenres.empty() ||
         !explainPowerFields.excludeGenres.empty() ||
         !explainPowerFields.includeInstruments.empty() ||
-        !explainPowerFields.excludeInstruments.empty();
+        !explainPowerFields.excludeInstruments.empty() ||
+        !explainPowerFields.includeCatIds.empty() ||
+        !explainPowerFields.excludeCatIds.empty();
 
     double ftsFallbackMs = 0.0;
     if (bq.hasFtsJoin && !ftsHasRows(m_db)) {
@@ -16933,6 +16951,13 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         dir = std::move(longDir);
     }
 
+    // Let the previous scan's folder-index writer commit before reusing this
+    // connection. Interrupting it can roll back writes made since that scan.
+    if (m_postProcessThread.joinable()) {
+        m_postProcessThread.join();
+    }
+    if (cancelFlag && cancelFlag->load()) return markCancelledAndReturn();
+
     const bool sessionOwnedByThisCall =
         !m_scanRollbackSessionActive &&
         cancelFlag != nullptr &&
@@ -18974,6 +18999,13 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         }
     }
 
+    // The background folder-index refresh opens a transaction on this connection.
+    // Publish the UCS index before that worker can start writing.
+    if (!rebuildUcsSubcategoryIndexIfDirty()) {
+        fatalScanError = true;
+        stats.addError("Database write failed during scan: failed to reconcile UCS subcategory index: " + m_lastError);
+    }
+
     const bool needsHeavyPostProcess = (actualChangesCount >= 50);
 
     // Defer expensive post-processing to the background thread.
@@ -18994,12 +19026,6 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
             callback(completed.load(), stats.total, u8"扫描完毕！正在后台静默优化索引...", true);
         }
 
-        if (m_postProcessThread.joinable()) {
-            m_postProcessCancel.store(true, std::memory_order_release);
-            if (m_db)
-                sqlite3_interrupt(m_db);
-            m_postProcessThread.join();
-        }
         m_postProcessCancel.store(false, std::memory_order_release);
 
         m_postProcessRunning.store(true, std::memory_order_release);
@@ -19123,10 +19149,6 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         clearScanRollbackJournal();
     }
 
-    if (!rebuildUcsSubcategoryIndexIfDirty()) {
-        stats.fatalFailure = true;
-        stats.addError("Database write failed during scan: failed to reconcile UCS subcategory index: " + m_lastError);
-    }
     return stats;
 }
 

@@ -87,7 +87,8 @@ bool AddFile(Database& db, const std::string& path,
              const std::string& vendorSubcategory,
              const std::string& userSubcategory,
              const std::string& userCategory,
-             const std::string& vendorCategory) {
+             const std::string& vendorCategory,
+             const std::string& catId = {}) {
     AudioRecord record;
     record.filePath = path;
     record.fileName = fs::u8path(path).filename().u8string();
@@ -99,6 +100,7 @@ bool AddFile(Database& db, const std::string& path,
     record.meta["subcategory"] = vendorSubcategory;
     record.meta["user_category"] = userCategory;
     record.meta["vendor_category"] = vendorCategory;
+    if (!catId.empty()) record.meta["cat_id"] = catId;
     if (!userSubcategory.empty()) record.meta["user_subcategory"] = userSubcategory;
     return db.addFile(record);
 }
@@ -304,14 +306,30 @@ int testUcsSubcategoryDatabase() {
     const std::string vendorOnlyPath = (root / "library" / "vendor.wav").u8string();
     const std::string userOnlyPath = (root / "library" / "user.wav").u8string();
     const std::string neitherPath = (root / "library" / "empty.wav").u8string();
-    Check(AddFile(database, bothPath, " Forest,FOREST,, Metal ", "Custom, custom", "Props", "VendorOnly"),
+    Check(AddFile(database, bothPath, " Forest,FOREST,, Metal ", "Custom, custom", "Props", "VendorOnly", "DOORWood"),
           "inserts a file with vendor and user multi-values");
-    Check(AddFile(database, vendorOnlyPath, "Forest", "", "", "VendorOnly"),
+    Check(AddFile(database, vendorOnlyPath, "Forest", "", "", "VendorOnly", "DOORWood"),
           "inserts vendor-only state");
-    Check(AddFile(database, userOnlyPath, "", "Forest", "Props", "VendorOnly"),
+    Check(AddFile(database, userOnlyPath, "", "Forest", "Props", "VendorOnly", "FEETGrvl"),
           "inserts user-only state");
     Check(AddFile(database, neitherPath, "", "", "", "VendorOnly"),
           "inserts neither-source state");
+
+    SearchFilter catIdFilter;
+    catIdFilter.keyword = "catid:doorwood";
+    const auto catIdMatches = database.searchFiles(catIdFilter, 20, 0);
+    Check(database.searchFilesCount(catIdFilter) == 2 && catIdMatches.size() == 2 &&
+          std::all_of(catIdMatches.begin(), catIdMatches.end(), [&](const AudioRecord& record) {
+              return record.filePath == bothPath || record.filePath == vendorOnlyPath;
+          }), "CatID filters the stored code case-insensitively in both results and count");
+    catIdFilter.keyword = "catid:DOOR%";
+    Check(database.searchFilesCount(catIdFilter) == 0, "CatID treats wildcard characters as literals");
+    catIdFilter.keyword = "catid:DOORWood OR catid:FEETGrvl";
+    Check(database.searchFilesCount(catIdFilter) == 3, "CatID supports OR between field queries");
+    catIdFilter.keyword = "cat_id:DOORWood name:vendor";
+    Check(database.searchFilesCount(catIdFilter) == 1, "CatID combines with a text field filter");
+    catIdFilter.keyword = "NOT catid:DOORWood";
+    Check(database.searchFilesCount(catIdFilter) == 2, "CatID exclusion preserves files without a code");
 
     auto rows = database.executeRawQuery(
         "SELECT COUNT(*) FROM subcategory_index WHERE file_id=(SELECT id FROM audio_files WHERE file_path='" +
