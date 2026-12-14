@@ -8160,13 +8160,17 @@ static bool FolderHasNoDescendants(sqlite3* db, const std::string& folderPath) {
 }
 
 // Read a bounded set of populated directories from the same snapshot as the page.
-static std::vector<std::string> SearchPageFolders(sqlite3* db, const std::string& folder) {
-    constexpr int maxFolders = 8;
+static std::vector<std::string> SearchPageFolders(sqlite3* db, const std::string& folder, int rowsPerFolder) {
+    // Bound the work by the maximum number of results the merge can consume.
+    // A small child directory cannot contribute a full page.
+    constexpr int maxFolders = 64;
+    constexpr int maxMergedRows = 8192;
+    if (rowsPerFolder > maxMergedRows) return {};
     const auto childPrefix = MakeFolderChildPrefix(folder);
     const auto upper = MakeFolderPathUpperBound(childPrefix);
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db,
-            "SELECT folder_path FROM search_folder_counts "
+            "SELECT folder_path, file_count FROM search_folder_counts "
             "WHERE folder_path = ? OR (folder_path >= ? AND folder_path < ?) LIMIT ?",
             -1, &stmt, nullptr) != SQLITE_OK) return {};
     sqlite3_bind_text(stmt, 1, folder.c_str(), -1, SQLITE_TRANSIENT);
@@ -8174,8 +8178,13 @@ static std::vector<std::string> SearchPageFolders(sqlite3* db, const std::string
     sqlite3_bind_text(stmt, 3, upper.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt, 4, maxFolders + 1);
     std::vector<std::string> folders;
+    int64_t rows = 0;
     int rc;
-    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) folders.push_back(safeGetText(stmt, 0));
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        rows += (std::min<sqlite3_int64>)(rowsPerFolder, sqlite3_column_int64(stmt, 1));
+        if (rows > maxMergedRows) break;
+        folders.push_back(safeGetText(stmt, 0));
+    }
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE || folders.size() > maxFolders) return {};
     return folders;
@@ -8350,7 +8359,7 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     if (folderSnapshot && !exactFolder && limit > 0 && offset >= 0 && offset <= 4096 &&
         limit <= 1000 && bq.fromClause == "FROM audio_files af INDEXED BY idx_files_folder_name_natural" &&
         coverInClause.empty()) {
-        const auto folders = SearchPageFolders(m_db, filter.folderPath);
+        const auto folders = SearchPageFolders(m_db, filter.folderPath, limit + offset);
         std::string orderedFolders;
         std::vector<std::string> pageBinds;
         for (const auto& folder : folders) {
@@ -8363,7 +8372,7 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
             }
             if (!orderedFolders.empty()) orderedFolders += " UNION ALL ";
             orderedFolders +=
-                "SELECT * FROM (SELECT " + searchColumns + " " +
+                "SELECT * FROM (SELECT af.id, af.file_name " +
                 arm.fromClause + " " + arm.whereClause +
                 " ORDER BY af.file_name COLLATE AURA_NATURAL, af.id LIMIT " +
                 std::to_string(limit + offset) + ")";
@@ -8372,9 +8381,11 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         if (!orderedFolders.empty() &&
             pageBinds.size() <= static_cast<size_t>(sqlite3_limit(m_db, SQLITE_LIMIT_VARIABLE_NUMBER, -1))) {
             // No rows beyond the per-folder limit can reach the global page.
-            sql = "SELECT * FROM (" + orderedFolders +
-                  ") ORDER BY file_name COLLATE AURA_NATURAL, id LIMIT " + std::to_string(limit) +
-                  " OFFSET " + std::to_string(offset);
+            sql = "SELECT " + searchColumns + " FROM (SELECT id, file_name FROM (" +
+                  orderedFolders + ") ORDER BY file_name COLLATE AURA_NATURAL, id LIMIT " +
+                  std::to_string(limit) + " OFFSET " + std::to_string(offset) +
+                  ") page JOIN audio_files af ON af.id = page.id "
+                  "ORDER BY page.file_name COLLATE AURA_NATURAL, page.id";
             bq.bindValues = std::move(pageBinds);
         }
     }
