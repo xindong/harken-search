@@ -856,12 +856,20 @@ void WaveformWorker::workerThread() {
             continue;
         }
 
-        const bool deferDbWrites = m_db && ShouldDeferWaveformDbWrites(m_db);
-        if (req.fullRebuild && deferDbWrites) {
-            result.errorCode = "deferred_scan_db_write";
-            pushResult(std::move(result));
-            continue;
+        if (req.fullRebuild) {
+            // The foreground cursor has already advanced past this file. Keep
+            // the request pending while a scan owns the write path.
+            const auto cancelled = [&] {
+                return m_cancelRequested.load(std::memory_order_acquire) ||
+                    req.generation != m_generation.load(std::memory_order_relaxed);
+            };
+            while (!cancelled() && ShouldDeferWaveformDbWrites(m_db)) {
+                std::unique_lock<std::mutex> lock(m_requestMutex);
+                m_requestCv.wait_for(lock, std::chrono::milliseconds(50), cancelled);
+            }
+            if (cancelled()) continue;
         }
+        const bool deferDbWrites = !req.fullRebuild && m_db && ShouldDeferWaveformDbWrites(m_db);
 
         WaveformCachePolicy::PersistentMainDetailPolicy detailPolicy{false, 0};
         if (m_db && req.buildDetail && req.fileId > 0) {

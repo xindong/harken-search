@@ -2,6 +2,7 @@
 // Verifies that failure writes follow the mounted library binding and that a
 // stopped worker drops queued failures instead of writing them late.
 
+#include "AppState.h"
 #include "AsyncWorker.h"
 #include "Database.h"
 
@@ -221,6 +222,8 @@ static int testFullRebuildOverwritesValidShapedMini() {
         return failures;
     }
 
+    AppState scanState;
+    g_appState = &scanState;
     WaveformWorker worker;
     worker.start(&db, 1);
     for (const auto mode : {WaveformCachePolicy::Mode::MiniAndMain,
@@ -259,8 +262,17 @@ static int testFullRebuildOverwritesValidShapedMini() {
                   "normal browsing preserves the existing mini", failures);
 
             const auto indexed = db.getFileByPath(record.filePath);
+            const bool deferRebuild = !miniOnly && index == 0;
+            if (deferRebuild) scanState.scanPhase.store(AppState::ScanPhase::IncrementalScan);
             check(worker.submitFullRebuildRequest(record.filePath, indexed.id, miniOnly),
                   "full rebuild request accepted", failures);
+            if (deferRebuild) {
+                std::this_thread::sleep_for(200ms);
+                check(worker.pendingCount() == 1 &&
+                          db.getWaveformByPath(record.filePath) == seededMini,
+                      "full rebuild waits while scan defers waveform writes", failures);
+                scanState.scanPhase.store(AppState::ScanPhase::Idle);
+            }
             check(waitForIdle(), "full rebuild worker drains", failures);
             const auto peaks = db.getWaveformByPath(record.filePath);
             check(std::any_of(peaks.begin(), peaks.end(), [](float peak) { return peak > 0.15f; }),
@@ -273,6 +285,7 @@ static int testFullRebuildOverwritesValidShapedMini() {
               "independent source envelopes yield distinct mini payloads", failures);
     }
     worker.stop();
+    g_appState = nullptr;
     db.close();
     fs::remove_all(root);
     return failures;
