@@ -703,7 +703,7 @@ std::optional<std::string> ReadBinaryFileIfSizeAtMost(const std::filesystem::pat
     const auto size = std::filesystem::file_size(path, error);
     if (error || size == 0 || size > maxBytes) return std::nullopt;
     std::ifstream input(path, std::ios::binary);
-    std::string bytes(static_cast<std::size_t>(size), ' ');
+    std::string bytes(static_cast<std::size_t>(size), '\0');
     if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
         input.peek() != std::char_traits<char>::eof()) {
         return std::nullopt;
