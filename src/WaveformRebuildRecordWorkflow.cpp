@@ -40,7 +40,7 @@ WaveformRebuildRecordResult ProcessNextWaveformRebuildRecord(
 
     const auto submission = SubmitWaveformRebuildRequest(
         submissionPort,
-        {record.filePath, record.id, request.batchMiniOnly});
+        {record.filePath, record.id, request.batchMiniOnly, request.fullMode});
     if (submission == WaveformRebuildSubmissionResult::Submitted) {
         ++result.state.pending;
         result.outcome = WaveformRebuildRecordOutcome::Submitted;

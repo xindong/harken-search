@@ -4,6 +4,10 @@
 #include <string>
 #include <vector>
 
+bool WaveformWorker::submitFullRebuildRequest(const std::string&, int64_t, bool) {
+    return true;
+}
+
 bool WaveformWorker::submitVisibleRequest(const std::string&) {
     return true;
 }
@@ -30,6 +34,12 @@ class FakePort final
 public:
     bool returnValue = false;
     std::vector<std::string> calls;
+
+    bool submitFull(const std::string& filePath, int64_t fileId, bool miniOnly) override {
+        calls.push_back(std::string(miniOnly ? "fullMini:" : "fullDetail:") +
+                        filePath + ":" + std::to_string(fileId));
+        return returnValue;
+    }
 
     bool submitMini(const std::string& filePath) override {
         calls.push_back("mini:" + filePath);

@@ -78,6 +78,7 @@ public:
     bool submitRequest(const std::string& filePath);
     bool submitVisibleRequest(const std::string& filePath);
     bool submitVisibleCacheRequest(const std::string& filePath);
+    bool submitFullRebuildRequest(const std::string& filePath, int64_t fileId, bool miniOnly);
     bool submitDetailRequest(const std::string& filePath, int64_t fileId = 0);
     bool submitBackfillDetailRequest(const std::string& filePath, const aura::BackfillJob& job);
     // Submit a low-priority meter-only follow-up (deduped on the main thread).
@@ -130,6 +131,7 @@ private:
         bool miniPerChannel = false;
         bool wantMeterData = false;
         bool allowSourceDecode = true;
+        bool fullRebuild = false;
         bool hasBackfillJob = false;
         aura::BackfillJob backfillJob{};
         // meterOnly requests skip mini extraction: they read the cached mini
@@ -149,7 +151,8 @@ private:
                                bool pushFront,
                                const aura::BackfillJob* backfillJob = nullptr,
                                bool allowSourceDecode = true,
-                               bool meterOnly = false);
+                               bool meterOnly = false,
+                               bool fullRebuild = false);
 
     Database* m_db = nullptr;
 

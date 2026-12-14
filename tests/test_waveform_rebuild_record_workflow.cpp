@@ -26,6 +26,10 @@ std::string WaveformExtractor::BuildCacheKey(
         std::to_string(fileMtime);
 }
 
+bool WaveformWorker::submitFullRebuildRequest(const std::string&, int64_t, bool) {
+    return true;
+}
+
 bool WaveformWorker::submitVisibleRequest(const std::string&) {
     return true;
 }
@@ -75,6 +79,12 @@ public:
 
     explicit FakeSubmissionPort(std::vector<std::string>& value)
         : trace(value) {}
+
+    bool submitFull(const std::string& filePath, int64_t fileId, bool miniOnly) override {
+        trace.push_back(std::string(miniOnly ? "fullMini:" : "fullDetail:") +
+                        filePath + ":" + std::to_string(fileId));
+        return accepted;
+    }
 
     bool submitMini(const std::string& filePath) override {
         trace.push_back("mini:" + filePath);
@@ -255,6 +265,23 @@ int main() {
               "rejection increments progress and skipped only");
         Check(trace == std::vector<std::string>{"detail:path.wav:42"},
               "rejection still calls exactly one selected route");
+    }
+
+    for (const bool miniOnly : {false, true}) {
+        std::vector<std::string> trace;
+        FakeFailureSink failure(trace);
+        FakeSubmissionPort submission(trace);
+        submission.accepted = true;
+        std::set<int64_t> queued;
+        const std::set<std::string> previous{"path.wav"};
+        const auto result = ProcessNextWaveformRebuildRecord(
+            failure, submission, queued, previous,
+            Request(batch, InitialState(), true, false, miniOnly));
+        Check(result.outcome == WaveformRebuildRecordOutcome::Submitted,
+              "full rebuild retries a previously failed file");
+        const std::vector<std::string> expected{
+            miniOnly ? "fullMini:path.wav:42" : "fullDetail:path.wav:42"};
+        Check(trace == expected, "full rebuild forces the chosen cache mode");
     }
 
     std::printf(
