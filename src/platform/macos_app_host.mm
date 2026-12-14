@@ -804,9 +804,6 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             }
         }
 
-        if (state.dbSwitchSettleFramesRemaining > 0) {
-            --state.dbSwitchSettleFramesRemaining;
-        }
         RenderUI(state);
         FlushSettingsDirty(state);
     }
