@@ -169,6 +169,27 @@ int testRebuildAndRefillRecoverDurablePendingRows() {
     check(snapshot.pendingTableRows == 3, "rebuild records durable pending row count", failures);
     check(snapshot.byKind[static_cast<int>(aura::BackfillJobKind::WaveformL1Overview)] == 2,
           "rebuild only enqueues the requested recovery window", failures);
+    {
+        aura::BackfillQueue countProbe;
+        countProbe.onDbOpened(dbPath.u8string(), 43);
+        countProbe.rebuildFromDatabase(&db, 3);
+        aura::BackfillJob completed{};
+        const auto wave = aura::BackfillJobKind::WaveformL1Overview;
+        check(countProbe.tryDequeueKind(wave, completed), "probe claims one of three jobs", failures);
+        check(db.clearBackfillPending(completed.fileId, static_cast<int>(wave)),
+              "probe clears the completed job from durable pending", failures);
+        countProbe.reportOutcome(completed, aura::BackfillCompletionOutcome::Success);
+        countProbe.refillFromDatabaseIfBelowWaterMark(&db, 2, 2);
+        const int durable = db.countBackfillPending();
+        const int displayed = aura::ui::BuildBackfillNotice(countProbe.snapshot()).remaining;
+        std::cout << "remaining count above refill threshold: durable=" << durable
+                  << ", displayed=" << displayed << "\n";
+        check(durable == 2 && displayed == 2,
+              "remaining decreases even when two queued jobs keep refill at its threshold", failures);
+        check(db.markBackfillPending(completed.fileId, static_cast<int>(wave)),
+              "restore fixture row for existing assertions", failures);
+        countProbe.shutdown();
+    }
     const auto beforeRefillNotice = aura::ui::BuildBackfillNotice(snapshot);
     check(beforeRefillNotice.visible && beforeRefillNotice.remaining == 3 &&
               beforeRefillNotice.title == aura::ui::BackfillNoticeTitle::Waveforms,
