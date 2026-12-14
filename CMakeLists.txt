@@ -1403,7 +1403,9 @@ list(APPEND APP_SOURCES src/DiagnosticFileLifecycle.cpp
 list(APPEND APP_SOURCES src/ExternalAiAuthorization.cpp src/ExternalAiAuthorizationStore.cpp src/ExternalAiClientLink.cpp src/ExternalAiPlaylistBridge.cpp src/ExternalAiPlaylistService.cpp src/ExternalAiBridgeServer.cpp)
 # Folder-click autoplay wait slot (view + path + generation), shared by browser/database/playlist.
 list(APPEND APP_SOURCES src/FolderAutoplayWait.cpp)
-if(NOT WIN32)
+if(WIN32)
+    list(APPEND APP_SOURCES src/platform/protected_config_file_win32.cpp)
+else()
     list(APPEND APP_SOURCES src/platform/protected_config_file_posix.cpp)
 endif()
 if(AURA_BUILD_DIAGNOSTICS)

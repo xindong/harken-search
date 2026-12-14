@@ -2,8 +2,9 @@ add_library(HarkenExternalAiFileSystem STATIC EXCLUDE_FROM_ALL src/platform/file
 if(WIN32)
     target_sources(HarkenExternalAiFileSystem PRIVATE
         src/platform/filesystem_win32.cpp src/platform/text_encoding_win32.cpp
-        src/platform/text_encoding_ascii.cpp)
-    target_link_libraries(HarkenExternalAiFileSystem PRIVATE shlwapi)
+        src/platform/text_encoding_ascii.cpp
+        src/platform/protected_config_file_win32.cpp)
+    target_link_libraries(HarkenExternalAiFileSystem PRIVATE shlwapi advapi32)
 else()
     target_sources(HarkenExternalAiFileSystem PRIVATE src/platform/protected_config_file_posix.cpp)
 endif()
