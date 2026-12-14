@@ -885,7 +885,8 @@ if(WIN32)
     list(APPEND APP_SOURCES
         src/main.cpp
         src/WindowsMain.cpp
-        src/AudioDragCard.cpp
+        src/platform/audio_drag_card.cpp
+        src/platform/suppress_drag_image_win32.cpp
         src/DefaultAudioPlayerAssociation.cpp
         src/platform/filesystem_win32.cpp
         src/platform/floating_window_corners_win32.cpp
@@ -1081,7 +1082,7 @@ if(WIN32)
     set_tests_properties(DetachedViewportInput PROPERTIES LABELS "dock" TIMEOUT 30)
     add_executable(TestAudioDragCard EXCLUDE_FROM_ALL
         tests/test_audio_drag_card.cpp
-        src/AudioDragCard.cpp)
+        src/platform/audio_drag_card.cpp)
     target_include_directories(TestAudioDragCard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_features(TestAudioDragCard PRIVATE cxx_std_17)
     target_compile_definitions(TestAudioDragCard PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -1095,7 +1096,7 @@ if(WIN32)
     endif()
     add_executable(AudioDragCardLiveProbe EXCLUDE_FROM_ALL
         tests/audio_drag_card_live_probe.cpp
-        src/AudioDragCard.cpp)
+        src/platform/audio_drag_card.cpp)
     target_include_directories(AudioDragCardLiveProbe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_features(AudioDragCardLiveProbe PRIVATE cxx_std_17)
     target_compile_definitions(AudioDragCardLiveProbe PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -3330,6 +3331,7 @@ add_executable(TestWavPackDecode EXCLUDE_FROM_ALL
     tests/test_wavpack_decode.cpp
     tests/miniaudio_impl.cpp
     src/MetadataReader.cpp
+    tests/wavpack_path_utf8_stub.cpp
     src/platform/audio_data_source_miniaudio.cpp
     src/platform/wavpack_decoding_backend.cpp
     src/platform/filesystem_std.cpp

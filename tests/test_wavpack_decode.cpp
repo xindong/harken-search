@@ -10,6 +10,7 @@
 #include <condition_variable>
 #endif
 
+#include "../thirdparty/miniaudio.h"
 #include "../thirdparty/wavpack/include/wavpack.h"
 
 #include <algorithm>
@@ -107,14 +108,14 @@ bool EncodeWavPack(const fs::path& path, std::vector<int32_t> samples, int chann
 std::optional<bool> ReadWavPackLosslessness(const fs::path& path) {
     ma_decoder decoder;
     auto config = ma_decoder_config_init_default();
-    Platform::WavPack::ApplyDecodingBackend(config);
+    Platform::WavPack::ApplyDecodingBackend(&config);
 #ifdef _WIN32
     const auto opened = ma_decoder_init_file_w(path.c_str(), &config, &decoder);
 #else
     const auto opened = ma_decoder_init_file(path.c_str(), &config, &decoder);
 #endif
     if (opened != MA_SUCCESS) return std::nullopt;
-    const auto result = Platform::WavPack::IsLossless(decoder);
+    const auto result = Platform::WavPack::IsLossless(&decoder);
     ma_decoder_uninit(&decoder);
     return result;
 }
