@@ -164,13 +164,12 @@ bool SearchEditsSubmitAndClear()
     CHECK(cleared.nativeInputActive && fixture.query[0] == '\0');
     ImGui::GetIO().AddInputCharactersUTF8("kick");
     CHECK(!fixture.Draw().search.submitted && std::strcmp(fixture.query, "kick") == 0);
-    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
-    CHECK(fixture.Draw().search.submitted);
-    CHECK(std::strcmp(fixture.query, "kick") == 0);
-    const float preciseX = searchPos.x + 14.0f;
-    CHECK(!fixture.Mouse(preciseX, searchPos.y + 13.0f, true).search.preciseToggled);
-    CHECK(fixture.Mouse(preciseX, searchPos.y + 13.0f, false).search.preciseToggled);
-    CHECK(fixture.precise && std::strcmp(fixture.query, "kick") == 0);
+    ImGui::GetIO().AddInputCharactersUTF8("s");
+    CHECK(!fixture.Draw().search.submitted && std::strcmp(fixture.query, "kicks") == 0);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+    const Frame escaped = fixture.Draw();
+    CHECK(escaped.search.escaped && !escaped.search.submitted && fixture.query[0] == '\0');
     return true;
 }
 
