@@ -2,10 +2,13 @@
 // Verifies that failure writes follow the mounted library binding and that a
 // stopped worker drops queued failures instead of writing them late.
 
+#include "AppState.h"
 #include "AsyncWorker.h"
 #include "Database.h"
 
+#include <algorithm>
 #include <chrono>
+#include <fstream>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -190,12 +193,111 @@ static int testStoppedWorkerReturnsBackfillOwnership() {
     return failures;
 }
 
+static bool writeRebuildWav(const fs::path& path, bool lateSignal) {
+    // PCM16 mono, 8 kHz, 8,000 frames.
+    const unsigned char header[] = {
+        'R', 'I', 'F', 'F', 0xA4, 0x3E, 0, 0, 'W', 'A', 'V', 'E',
+        'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0,
+        0x40, 0x1F, 0, 0, 0x80, 0x3E, 0, 0, 2, 0, 16, 0,
+        'd', 'a', 't', 'a', 0x80, 0x3E, 0, 0
+    };
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(header), sizeof(header));
+    for (int frame = 0; frame < 8000; ++frame) {
+        const bool active = (frame >= 4000) == lateSignal;
+        const char sample[] = {0, static_cast<char>(active && frame % 2 ? 0x28 : 0)};
+        out.write(sample, sizeof(sample));
+    }
+    return static_cast<bool>(out);
+}
+
+static int testFullRebuildOverwritesValidShapedMini() {
+    using namespace std::chrono_literals;
+    int failures = 0;
+    const fs::path root = makeTempRoot("full_rebuild");
+    const fs::path dbPath = root / "waveforms.db";
+    Database db;
+    if (!check(db.open(dbPath.u8string()) && db.usesAdaptiveMiniWaveform(),
+               "new fixture uses adaptive mini waveforms", failures)) {
+        return failures;
+    }
+
+    AppState scanState;
+    g_appState = &scanState;
+    WaveformWorker worker;
+    worker.start(&db, 1);
+    for (const auto mode : {WaveformCachePolicy::Mode::MiniAndMain,
+                            WaveformCachePolicy::Mode::MiniOnly}) {
+        const bool miniOnly = mode == WaveformCachePolicy::Mode::MiniOnly;
+        check(db.setWaveformCacheMode(mode), "fixture cache mode is set", failures);
+        std::vector<std::vector<float>> regenerated;
+        const int fileCount = miniOnly ? 2 : 3;
+        for (int index = 0; index < fileCount; ++index) {
+            const bool overDetailLimit = index == 2;
+            const auto name = std::to_string(static_cast<int>(mode)) + "-" + std::to_string(index) + ".wav";
+            const fs::path path = root / name;
+            AudioRecord record;
+            record.filePath = path.u8string();
+            record.durationSeconds = overDetailLimit ? 301.0 : 1.0;
+            record.totalFrames = 8000;
+            record.sampleRate = 8000;
+            record.channels = 1;
+            const std::vector<float> seededMini(512, 0.0f);
+            if (!check(writeRebuildWav(path, index == 1) && db.addFile(record) &&
+                           db.saveWaveformByPath(record.filePath, seededMini, -200.0f, 1),
+                       "non-silent WAV has an existing shape-valid zero mini", failures)) {
+                continue;
+            }
+
+            check(worker.submitVisibleRequest(record.filePath),
+                  "normal browsing accepts the existing mini", failures);
+            const auto waitForIdle = [&] {
+                const auto deadline = std::chrono::steady_clock::now() + 8s;
+                while (worker.pendingCount() > 0 && std::chrono::steady_clock::now() < deadline) {
+                    std::this_thread::sleep_for(5ms);
+                }
+                return worker.pendingCount() == 0;
+            };
+            check(waitForIdle() && db.getWaveformByPath(record.filePath) == seededMini,
+                  "normal browsing preserves the existing mini", failures);
+
+            const auto indexed = db.getFileByPath(record.filePath);
+            const bool deferRebuild = !miniOnly && index == 0;
+            if (deferRebuild) scanState.scanPhase.store(AppState::ScanPhase::IncrementalScan);
+            check(worker.submitFullRebuildRequest(record.filePath, indexed.id, miniOnly),
+                  "full rebuild request accepted", failures);
+            if (deferRebuild) {
+                std::this_thread::sleep_for(200ms);
+                check(worker.pendingCount() == 1 &&
+                          db.getWaveformByPath(record.filePath) == seededMini,
+                      "full rebuild waits while scan defers waveform writes", failures);
+                scanState.scanPhase.store(AppState::ScanPhase::Idle);
+            }
+            check(waitForIdle(), "full rebuild worker drains", failures);
+            const auto peaks = db.getWaveformByPath(record.filePath);
+            check(std::any_of(peaks.begin(), peaks.end(), [](float peak) { return peak > 0.15f; }),
+                  "full rebuild persists non-zero peaks from the source WAV", failures);
+            check(db.hasWaveformDetailByPath(record.filePath) == (!miniOnly && !overDetailLimit),
+                  "full rebuild honours the detail persistence policy", failures);
+            regenerated.push_back(peaks);
+        }
+        check(regenerated.size() >= 2 && regenerated[0] != regenerated[1],
+              "independent source envelopes yield distinct mini payloads", failures);
+    }
+    worker.stop();
+    g_appState = nullptr;
+    db.close();
+    fs::remove_all(root);
+    return failures;
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "=== Waveform Failure Queue Tests ===\n";
     const int failures =
         testWaveformFailureQueueFollowsWorkerBindingAndStop() +
-        testStoppedWorkerReturnsBackfillOwnership();
+        testStoppedWorkerReturnsBackfillOwnership() +
+        testFullRebuildOverwritesValidShapedMini();
     std::cout << "\n=== Waveform Failure Queue: " << failures << " failure(s) ===\n";
     return failures == 0 ? 0 : 1;
 }
