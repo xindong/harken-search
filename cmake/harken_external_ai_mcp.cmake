@@ -18,6 +18,7 @@ add_library(HarkenExternalAiLibrary STATIC EXCLUDE_FROM_ALL
 target_include_directories(HarkenExternalAiLibrary PUBLIC src thirdparty PRIVATE "${SQLITE_DIR}")
 target_link_libraries(HarkenExternalAiLibrary PRIVATE Threads::Threads HarkenExternalAiFileSystem)
 if(WIN32)
+    target_sources(HarkenExternalAiLibrary PRIVATE src/platform/external_ai_library_win32.cpp)
     target_link_libraries(HarkenExternalAiLibrary PRIVATE bcrypt)
 endif()
 if(MSVC)
