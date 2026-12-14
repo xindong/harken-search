@@ -7883,7 +7883,7 @@ static bool StripGlobalTextIndexForFolder(Database::BuiltSearchQuery& bq) {
 
 // A bounded probe avoids scanning every row in a large folder for rare terms.
 static bool TextIndexHasManyMatches(sqlite3* db, const Database::BuiltSearchQuery& bq) {
-    constexpr int probeLimit = 2048;
+    constexpr int probeLimit = 512;
     const auto hasMany = [db](const char* query, const std::string& match) {
         sqlite3_stmt* stmt = nullptr;
         if (sqlite3_prepare_v2(db, query, -1, &stmt, nullptr) != SQLITE_OK) return true;
@@ -8159,6 +8159,28 @@ static bool FolderHasNoDescendants(sqlite3* db, const std::string& folderPath) {
     return noDescendants;
 }
 
+// Read a bounded set of populated directories from the same snapshot as the page.
+static std::vector<std::string> SearchPageFolders(sqlite3* db, const std::string& folder) {
+    constexpr int maxFolders = 8;
+    const auto childPrefix = MakeFolderChildPrefix(folder);
+    const auto upper = MakeFolderPathUpperBound(childPrefix);
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db,
+            "SELECT folder_path FROM search_folder_counts "
+            "WHERE folder_path = ? OR (folder_path >= ? AND folder_path < ?) LIMIT ?",
+            -1, &stmt, nullptr) != SQLITE_OK) return {};
+    sqlite3_bind_text(stmt, 1, folder.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, childPrefix.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, upper.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 4, maxFolders + 1);
+    std::vector<std::string> folders;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) folders.push_back(safeGetText(stmt, 0));
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE || folders.size() > maxFolders) return {};
+    return folders;
+}
+
 // ---------------------------------------------------------------------------
 // Paginated search using the shared buildSearchWhere result.
 // ---------------------------------------------------------------------------
@@ -8191,8 +8213,8 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
             if (owned) sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr);
         }
     } readSnapshot{m_db};
-    const bool exactFolder = PlainKeywordCanUseFolderIndex(filter) && readSnapshot.start() &&
-                             FolderHasNoDescendants(m_db, filter.folderPath);
+    const bool folderSnapshot = PlainKeywordCanUseFolderIndex(filter) && readSnapshot.start();
+    const bool exactFolder = folderSnapshot && FolderHasNoDescendants(m_db, filter.folderPath);
     BuiltSearchQuery bq = buildSearchWhere(filter, exactFolder);
     const double buildMs = MsSince(tBuild);
     if (bq.parseError) {
@@ -8325,38 +8347,71 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     }
     const std::string searchColumns = std::string(SearchRecordColumns(m_hasHarkenMeta)) +
         (m_hasId3TextTags ? ", af.id3_text_tags" : "");
-    if (exactFolder && !bq.hasFtsJoin && coverInClause.empty()) {
-        // A single folder's composite index already supplies the name order.
-        // Read selected columns directly instead of sorting and refetching IDs.
-        sql = "SELECT " + searchColumns + " " + fromClauseForSearch + " " +
-              bq.whereClause + " ORDER BY " + orderExpr + direction +
-              " LIMIT " + std::to_string(sqlLimit) + " OFFSET " + std::to_string(sqlOffset);
-    } else if (bq.canUseFtsSnippet) {
-        sql =
-            "SELECT " + searchColumns + ", temp.match_snippet "
-            "FROM audio_files af "
-            "JOIN ("
-            "  SELECT af.id AS id, "
-            "         snippet(audio_files_fts, -1, char(1), char(2), '...', 12) AS match_snippet, "
-            "         rank "
-            "  " + fromClauseForSearch + " " + bq.whereClause + coverInClause +
-            "  ORDER BY rank, af.id "
-            "  LIMIT " + std::to_string(limit) + " OFFSET " + std::to_string(offset) +
-            ") temp ON af.id = temp.id "
-            "ORDER BY temp.rank, " + orderClause + direction;
-    } else {
-        // Include coverInClause here too — without it, the FTS+Trigram path
-        // (canUseFtsSnippet=false but hasFtsJoin=true, e.g. keyword "horse"
-        // which matches both FTS and trigram) silently dropped the cover-key
-        // filter from the SQL, returning all keyword hits regardless of the
-        // user's clicked cover.
-        sql = "SELECT " + searchColumns + " FROM audio_files af "
-              "JOIN ("
-              "  SELECT af.id AS id " + fromClauseForSearch + " " + bq.whereClause + coverInClause +
-              "  ORDER BY " + orderExpr + direction +
-              "  LIMIT " + std::to_string(sqlLimit) + " OFFSET " + std::to_string(sqlOffset) +
-              ") temp ON af.id = temp.id "
-              "ORDER BY " + orderExpr + direction;
+    if (folderSnapshot && !exactFolder && limit > 0 && offset >= 0 && offset <= 4096 &&
+        limit <= 1000 && bq.fromClause == "FROM audio_files af INDEXED BY idx_files_folder_name_natural" &&
+        coverInClause.empty()) {
+        const auto folders = SearchPageFolders(m_db, filter.folderPath);
+        std::string orderedFolders;
+        std::vector<std::string> pageBinds;
+        for (const auto& folder : folders) {
+            SearchFilter folderFilter = filter;
+            folderFilter.folderPath = folder;
+            BuiltSearchQuery arm = buildSearchWhere(folderFilter, true);
+            if (!StripGlobalTextIndexForFolder(arm)) {
+                orderedFolders.clear();
+                break;
+            }
+            if (!orderedFolders.empty()) orderedFolders += " UNION ALL ";
+            orderedFolders +=
+                "SELECT * FROM (SELECT " + searchColumns + " " +
+                arm.fromClause + " " + arm.whereClause +
+                " ORDER BY af.file_name COLLATE AURA_NATURAL, af.id LIMIT " +
+                std::to_string(limit + offset) + ")";
+            pageBinds.insert(pageBinds.end(), arm.bindValues.begin(), arm.bindValues.end());
+        }
+        if (!orderedFolders.empty() &&
+            pageBinds.size() <= static_cast<size_t>(sqlite3_limit(m_db, SQLITE_LIMIT_VARIABLE_NUMBER, -1))) {
+            // No rows beyond the per-folder limit can reach the global page.
+            sql = "SELECT * FROM (" + orderedFolders +
+                  ") ORDER BY file_name COLLATE AURA_NATURAL, id LIMIT " + std::to_string(limit) +
+                  " OFFSET " + std::to_string(offset);
+            bq.bindValues = std::move(pageBinds);
+        }
+    }
+    if (sql.empty()) {
+        if (exactFolder && !bq.hasFtsJoin && coverInClause.empty()) {
+            // A single folder's composite index already supplies the name order.
+            // Read selected columns directly instead of sorting and refetching IDs.
+            sql = "SELECT " + searchColumns + " " + fromClauseForSearch + " " +
+                  bq.whereClause + " ORDER BY " + orderExpr + direction +
+                  " LIMIT " + std::to_string(sqlLimit) + " OFFSET " + std::to_string(sqlOffset);
+        } else if (bq.canUseFtsSnippet) {
+            sql =
+                "SELECT " + searchColumns + ", temp.match_snippet "
+                "FROM audio_files af "
+                "JOIN ("
+                "  SELECT af.id AS id, "
+                "         snippet(audio_files_fts, -1, char(1), char(2), '...', 12) AS match_snippet, "
+                "         rank "
+                "  " + fromClauseForSearch + " " + bq.whereClause + coverInClause +
+                "  ORDER BY rank, af.id "
+                "  LIMIT " + std::to_string(limit) + " OFFSET " + std::to_string(offset) +
+                ") temp ON af.id = temp.id "
+                "ORDER BY temp.rank, " + orderClause + direction;
+        } else {
+            // Include coverInClause here too — without it, the FTS+Trigram path
+            // (canUseFtsSnippet=false but hasFtsJoin=true, e.g. keyword "horse"
+            // which matches both FTS and trigram) silently dropped the cover-key
+            // filter from the SQL, returning all keyword hits regardless of the
+            // user's clicked cover.
+            sql = "SELECT " + searchColumns + " FROM audio_files af "
+                  "JOIN ("
+                  "  SELECT af.id AS id " + fromClauseForSearch + " " + bq.whereClause + coverInClause +
+                  "  ORDER BY " + orderExpr + direction +
+                  "  LIMIT " + std::to_string(sqlLimit) + " OFFSET " + std::to_string(sqlOffset) +
+                  ") temp ON af.id = temp.id "
+                  "ORDER BY " + orderExpr + direction;
+        }
     }
 
     sqlite3_stmt* stmt;
