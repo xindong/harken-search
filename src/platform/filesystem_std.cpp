@@ -1,5 +1,7 @@
 #include "filesystem.h"
 
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -660,6 +662,40 @@ bool AtomicFileReplace(const std::string& targetPathUtf8, const std::string& sou
 }
 #endif
 
+
+
+bool PathExists(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::exists(path, error);
+}
+bool RemovePath(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::remove(path, error);
+}
+bool RenamePath(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error) {
+    std::filesystem::rename(from, to, error);
+    return !error;
+}
+bool CreateHardLink(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error) {
+    std::filesystem::create_hard_link(from, to, error);
+    return !error;
+}
+std::uintmax_t FileByteSize(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::file_size(path, error);
+}
+bool IsRegularFile(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::is_regular_file(path, error);
+}
+void CreateDirectoryTree(const std::filesystem::path& path, std::error_code& error) {
+    std::filesystem::create_directories(path, error);
+}
+bool CreateSingleDirectory(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::create_directory(path, error);
+}
+bool LastWriteNanoseconds(const std::filesystem::path& path, std::int64_t& nanos, std::error_code& error) {
+    const auto stamp = std::filesystem::last_write_time(path, error);
+    if (error) return false;
+    nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(stamp.time_since_epoch()).count();
+    return true;
+}
 
 std::optional<std::string> ReadBinaryFileIfSizeAtMost(const std::filesystem::path& path,
                                                       std::uint64_t maxBytes) {

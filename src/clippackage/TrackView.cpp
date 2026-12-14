@@ -17,6 +17,7 @@
 #include "WaveformExtractor.h"
 #include "NativeFloatReader.h"
 #include "WindowsMain.h"
+#include "platform/filesystem.h"
 #include "platform/system.h"
 #include "ui/TransportContrast.h"
 #include "ui/ActionButtonStyle.h"
@@ -348,9 +349,9 @@ struct TemporaryWave {
     std::vector<std::filesystem::path> media;
     ~TemporaryWave() {
         std::error_code ec;
-        if (!file.empty()) std::filesystem::remove(file, ec);
-        for (const auto& source : media) std::filesystem::remove(source, ec);
-        if (!directory.empty()) std::filesystem::remove(directory, ec);
+        if (!file.empty()) Platform::FileSystem::RemovePath(file, ec);
+        for (const auto& source : media) Platform::FileSystem::RemovePath(source, ec);
+        if (!directory.empty()) Platform::FileSystem::RemovePath(directory, ec);
     }
 };
 
@@ -363,7 +364,7 @@ std::shared_ptr<TemporaryWave> NewWaveDirectory() {
     auto wave = std::make_shared<TemporaryWave>();
     auto dir = Utf8ToPath(root) / ("ClipTrack-" + id);
     std::error_code ec;
-    if (!std::filesystem::create_directory(dir, ec)) return {};
+    if (!Platform::FileSystem::CreateSingleDirectory(dir, ec)) return {};
     wave->directory = std::move(dir);
     return wave;
 }
@@ -683,7 +684,7 @@ void CheckMissing(DraftWorkbench& workbench)
     for (const auto& track : workbench.editor.Content().tracks)
         for (const auto& clip : track.clips) {
             std::error_code error;
-            if (!std::filesystem::is_regular_file(Utf8ToPath(clip.path), error))
+            if (!Platform::FileSystem::IsRegularFile(Utf8ToPath(clip.path), error))
                 workbench.missing.insert(clip.path);
         }
 }
@@ -710,7 +711,7 @@ bool RecoverDraft(DraftWorkbench& workbench, bool archive = false)
 {
     const auto recovery = RecoveryPath();
     std::error_code error;
-    std::filesystem::create_directories(recovery.parent_path(), error);
+    Platform::FileSystem::CreateDirectoryTree(recovery.parent_path(), error);
     if (error)
         return false;
     auto destination = recovery;
@@ -790,11 +791,10 @@ std::string PackageMediaKey(const std::filesystem::path& package)
     // reopened package keeps its media while a changed one gets a fresh copy.
     std::string key = package.u8string();
     std::error_code ec;
-    key += "|" + std::to_string(std::filesystem::file_size(package, ec));
-    const auto stamp = std::filesystem::last_write_time(package, ec);
-    if (!ec)
-        key += "|" + std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(
-            stamp.time_since_epoch()).count());
+    key += "|" + std::to_string(Platform::FileSystem::FileByteSize(package, ec));
+    std::int64_t nanos = 0;
+    if (Platform::FileSystem::LastWriteNanoseconds(package, nanos, ec))
+        key += "|" + std::to_string(nanos);
     std::uint64_t hash = 1469598103934665603ull;
     for (const unsigned char byte : key) {
         hash ^= byte;
@@ -849,7 +849,7 @@ DraftSourceProbe ProbeDraftRecords(const std::vector<AudioRecord>& records)
         const auto path = Utf8ToPath(record.filePath);
         std::error_code error;
         if (record.filePath.empty() || IsPackagePath(std::string_view(record.filePath)) ||
-            !std::filesystem::is_regular_file(path, error))
+            !Platform::FileSystem::IsRegularFile(path, error))
             return {{}, record.fileName};
         // The package writer decodes the source itself, so a file that only plays
         // through the Media Foundation fallback would fail later at export time.
@@ -2377,7 +2377,7 @@ void DrawWrittenPackage(DraftWorkbench& workbench, bool dragToNuendo)
         workbench.exportJob.valid())
         return;
     std::error_code error;
-    const bool exists = std::filesystem::is_regular_file(Utf8ToPath(workbench.writtenPath), error);
+    const bool exists = Platform::FileSystem::IsRegularFile(Utf8ToPath(workbench.writtenPath), error);
     ImGui::TextUnformatted(FileNameOf(workbench.writtenPath));
     if (dragToNuendo) {
         DraftButton(L(ClipDraft_DragNuendo), ICON_LC_UPLOAD, false, exists);

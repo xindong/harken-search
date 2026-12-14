@@ -219,4 +219,14 @@ AppleMount ProbeAppleLocalDirectory(const std::filesystem::path& path);
 bool AppleMountPoint(const std::filesystem::path& path, std::string& mountPoint);
 #endif
 
+bool PathExists(const std::filesystem::path& path, std::error_code& error);
+bool RemovePath(const std::filesystem::path& path, std::error_code& error);
+bool RenamePath(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error);
+bool CreateHardLink(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error);
+std::uintmax_t FileByteSize(const std::filesystem::path& path, std::error_code& error);
+bool IsRegularFile(const std::filesystem::path& path, std::error_code& error);
+void CreateDirectoryTree(const std::filesystem::path& path, std::error_code& error);
+bool CreateSingleDirectory(const std::filesystem::path& path, std::error_code& error);
+bool LastWriteNanoseconds(const std::filesystem::path& path, std::int64_t& nanos, std::error_code& error);
+
 } // namespace Platform::FileSystem

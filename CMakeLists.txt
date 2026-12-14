@@ -3475,7 +3475,7 @@ target_sources(harken_clip_package INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/clip_package_preview_decoder.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/audio_decoding_backends.cpp")
 set(HARKEN_CLIP_TIMELINE_SOURCES
-    src/clippackage/Timeline.cpp src/clippackage/PackageWriter.cpp thirdparty/tinyxml2/tinyxml2.cpp)
+    src/clippackage/Timeline.cpp src/clippackage/PackageWriter.cpp src/platform/clip_package_pcm.cpp thirdparty/tinyxml2/tinyxml2.cpp)
 target_sources(HarkenSearch PRIVATE ${HARKEN_CLIP_TIMELINE_SOURCES} src/clippackage/TrackView.cpp
     src/clippackage/PackCommand.cpp src/clippackage/Draft.cpp)
 
