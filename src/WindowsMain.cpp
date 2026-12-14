@@ -14396,16 +14396,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // ignored the notification" are indistinguishable when verifying an
         // upgrade after the fact.
         {
-            wchar_t tempPath[MAX_PATH * 2] = {};
-            const DWORD tempLength =
-                ::GetTempPathW(static_cast<DWORD>(std::size(tempPath)), tempPath);
-            if (tempLength > 0 && tempLength < std::size(tempPath)) {
-                std::wstring receiptPath(tempPath);
-                receiptPath += L"harken-pinned-refresh.log";
-                if (FILE* receipt = ::_wfopen(receiptPath.c_str(), L"a")) {
-                    std::fwprintf(receipt, L"refreshed=%u\n", refreshedCount);
-                    std::fclose(receipt);
-                }
+            const auto temp = Platform::FileSystem::QueryTemporaryDirectory();
+            if (temp.status == Platform::FileSystem::TemporaryDirectoryStatus::Success &&
+                !temp.pathUtf8.empty()) {
+                std::string receiptPath = temp.pathUtf8;
+                const char last = receiptPath.back();
+                if (last != '/' && last != '\\') receiptPath.push_back('/');
+                receiptPath += "harken-pinned-refresh.log";
+                Platform::FileSystem::AppendFileText(
+                    receiptPath, "refreshed=" + std::to_string(refreshedCount) + "\n");
             }
             std::printf("refreshed=%u\n", refreshedCount);
             std::fflush(stdout);

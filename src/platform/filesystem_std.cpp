@@ -9,6 +9,8 @@
 #ifdef __APPLE__
 #include <cstdlib>
 #include <string_view>
+#include <cerrno>
+#include <unistd.h>
 #include <sys/mount.h>
 #endif
 
@@ -367,6 +369,15 @@ PathAttributes QueryPathAttributes(const std::string&) {
 }
 #endif
 
+bool IsWriteDenied(const std::string& pathUtf8) {
+#ifdef __APPLE__
+    const auto native = std::filesystem::u8path(pathUtf8);
+    return access(native.c_str(), W_OK) != 0 && (errno == EACCES || errno == EROFS);
+#else
+    (void)pathUtf8;
+    return false;
+#endif
+}
 bool IsDirectory(const std::string& pathUtf8) {
     std::error_code ec;
     const bool isDirectory = std::filesystem::is_directory(std::filesystem::u8path(pathUtf8), ec);

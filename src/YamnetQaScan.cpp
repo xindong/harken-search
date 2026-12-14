@@ -8,7 +8,7 @@
 
 #include <onnxruntime_cxx_api.h>
 #include <sqlite3.h>
-#include <windows.h>
+#include "platform/system.h"
 
 #include <algorithm>
 #include <array>
@@ -205,7 +205,7 @@ bool YamnetQaScan::WaitForBackground() {
 }
 
 void YamnetQaScan::Run(const std::string& library) noexcept {
-    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    Platform::SetThreadBackgroundMode(true);
     const auto scan = [&] {
         if (!WaitForBackground()) return;
         const auto modelPath = Platform::HarkenUserData::PreviewIsolationRootUtf8() + "/qa-yamnet/yamnet.onnx";
@@ -331,7 +331,7 @@ void YamnetQaScan::Run(const std::string& library) noexcept {
     } catch (...) {
         failure = "unknown_scan_error";
     }
-    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+    Platform::SetThreadBackgroundMode(false);
     std::lock_guard<std::mutex> lock(mutex_);
     snapshot_.modelSessions = 0;
     snapshot_.error = std::move(failure);

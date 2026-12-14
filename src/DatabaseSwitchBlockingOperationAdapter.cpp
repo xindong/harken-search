@@ -13,7 +13,6 @@
 #include "sqlite3.h"
 #include <cerrno>
 #include <filesystem>
-#include <unistd.h>
 #endif
 
 namespace aura::database_switch {
@@ -21,7 +20,7 @@ namespace {
 
 #ifdef __APPLE__
 bool IsWriteProtected(const std::filesystem::path& path) {
-    return access(path.c_str(), W_OK) != 0 && (errno == EACCES || errno == EROFS);
+    return Platform::FileSystem::IsWriteDenied(path.u8string());
 }
 
 bool RequiresReadOnlyOpen(const std::string& pathUtf8) {
