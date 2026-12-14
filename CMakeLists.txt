@@ -1400,7 +1400,7 @@ aura_set_test_labels(DiagnosticLogBundle core)
 list(APPEND APP_SOURCES src/DiagnosticFileLifecycle.cpp
     src/DiagnosticLogBundle.cpp src/platform/diagnostic_log_bundle_file.cpp)
 # External AI authorization document: the settings page reads and writes it.
-list(APPEND APP_SOURCES src/ExternalAiAuthorization.cpp src/ExternalAiAuthorizationStore.cpp src/ExternalAiClientLink.cpp src/ExternalAiPlaylistBridge.cpp src/ExternalAiPlaylistService.cpp src/ExternalAiBridgeServer.cpp)
+list(APPEND APP_SOURCES src/ExternalAiAuthorization.cpp src/ExternalAiAuthorizationStore.cpp src/ExternalAiClientLink.cpp src/ExternalAiPlaylistBridge.cpp src/ExternalAiPlaylistService.cpp src/platform/external_ai_bridge_server.cpp)
 # Folder-click autoplay wait slot (view + path + generation), shared by browser/database/playlist.
 list(APPEND APP_SOURCES src/FolderAutoplayWait.cpp)
 if(WIN32)
