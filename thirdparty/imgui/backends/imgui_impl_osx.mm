@@ -125,6 +125,28 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view);
  and GLFW:
   https://github.com/glfw/glfw/blob/b55a517ae0c7b5127dffa79a64f5406021bf9076/src/cocoa_window.m#L722-L723
  */
+
+static char g_harkenPendingText[4096];
+static int g_harkenPendingLen = 0;
+
+static void HarkenQueueUtf8(const char* text)
+{
+    if (!text || !text[0])
+        return;
+    for (const char* cursor = text; *cursor && g_harkenPendingLen + 1 < (int)sizeof(g_harkenPendingText); ++cursor)
+        g_harkenPendingText[g_harkenPendingLen++] = *cursor;
+    g_harkenPendingText[g_harkenPendingLen] = 0;
+}
+
+extern "C" void HarkenOsxFlushPendingText()
+{
+    if (g_harkenPendingLen == 0)
+        return;
+    ImGui::GetIO().AddInputCharactersUTF8(g_harkenPendingText);
+    g_harkenPendingLen = 0;
+    g_harkenPendingText[0] = 0;
+}
+
 @interface KeyEventResponder: NSView<NSTextInputClient>
 @end
 
@@ -135,6 +157,7 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view);
     NSRect _imeRect;
     NSAttributedString* _markedText;
     NSRange _markedSelection;
+    BOOL _plainTextInserted;
 }
 
 #pragma mark - Public
@@ -172,9 +195,16 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view);
 - (void)keyDown:(NSEvent*)event
 {
     const BOOL wasComposing = [self hasMarkedText];
+    _plainTextInserted = NO;
     [self interpretKeyEvents:@[event]];
-    if (wasComposing || [self hasMarkedText])
+    const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    const BOOL plain = (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) == 0;
+    if (!_plainTextInserted && plain && event.characters.length != 0)
+        HarkenQueueUtf8(event.characters.UTF8String);
+    if (wasComposing || [self hasMarkedText]) {
+        [self unmarkText];
         return;
+    }
 
     if (!ImGui_ImplOSX_HandleEvent(event, self))
         [super keyDown:event];
@@ -188,8 +218,6 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view);
 
 - (void)insertText:(id)aString replacementRange:(NSRange)replacementRange
 {
-    ImGuiIO& io = ImGui::GetIO();
-
     NSString* characters;
     if ([aString isKindOfClass:[NSAttributedString class]])
         characters = [aString string];
@@ -197,8 +225,10 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view);
         characters = (NSString*)aString;
 
     [self unmarkText];
-    if (characters.length != 0)
-        io.AddInputCharactersUTF8(characters.UTF8String);
+    if (characters.length != 0) {
+        _plainTextInserted = YES;
+        HarkenQueueUtf8(characters.UTF8String);
+    }
 }
 
 - (BOOL)acceptsFirstResponder
@@ -705,11 +735,39 @@ static void ImGui_ImplOSX_UpdateKeyModifiers(ImGuiIO& io, NSEventModifierFlags m
     io.AddKeyEvent(ImGuiMod_Super, (modifier_flags & NSEventModifierFlagCommand) != 0);
 }
 
+static void ImGui_ImplOSX_UpdateMousePos(NSEvent* event, NSView* view, ImGuiIO& io)
+{
+    // Mouse-down and mouse-up do not imply a preceding move. A click that arrives
+    // without one would otherwise land at the last cursor position.
+    NSPoint mousePoint = event.locationInWindow;
+    if (event.window == nil)
+        mousePoint = [[view window] convertPointFromScreen:mousePoint];
+    mousePoint = [view convertPoint:mousePoint fromView:nil];
+    if (![view isFlipped])
+        mousePoint = NSMakePoint(mousePoint.x, view.bounds.size.height - mousePoint.y);
+    io.AddMouseSourceEvent(GetMouseSource(event));
+    io.AddMousePosEvent((float)mousePoint.x, (float)mousePoint.y);
+}
+
 static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view)
 {
     // Only process events from the window containing ImGui view
     if (event.window != view.window)
         return false;
+    // Posted keys on this machine also arrive with mouse clicks whose location is NaN.
+    // Feeding that position to ImGui clears the active text field.
+    const NSEventType type = event.type;
+    const bool isMouse = type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseUp
+        || type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp
+        || type == NSEventTypeOtherMouseDown || type == NSEventTypeOtherMouseUp
+        || type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged
+        || type == NSEventTypeRightMouseDragged || type == NSEventTypeOtherMouseDragged
+        || type == NSEventTypeScrollWheel;
+    if (isMouse) {
+        const NSPoint raw = event.locationInWindow;
+        if (!isfinite(raw.x) || !isfinite(raw.y))
+            return false;
+    }
     ImGuiIO& io = ImGui::GetIO();
 
     if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown || event.type == NSEventTypeOtherMouseDown)
@@ -717,7 +775,7 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view)
         int button = (int)[event buttonNumber];
         if (button >= 0 && button < ImGuiMouseButton_COUNT)
         {
-            io.AddMouseSourceEvent(GetMouseSource(event));
+            ImGui_ImplOSX_UpdateMousePos(event, view, io);
             io.AddMouseButtonEvent(button, true);
         }
         return io.WantCaptureMouse;
@@ -728,7 +786,7 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view)
         int button = (int)[event buttonNumber];
         if (button >= 0 && button < ImGuiMouseButton_COUNT)
         {
-            io.AddMouseSourceEvent(GetMouseSource(event));
+            ImGui_ImplOSX_UpdateMousePos(event, view, io);
             io.AddMouseButtonEvent(button, false);
         }
         return io.WantCaptureMouse;
@@ -736,16 +794,7 @@ static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view)
 
     if (event.type == NSEventTypeMouseMoved || event.type == NSEventTypeLeftMouseDragged || event.type == NSEventTypeRightMouseDragged || event.type == NSEventTypeOtherMouseDragged)
     {
-        NSPoint mousePoint = event.locationInWindow;
-        if (event.window == nil)
-            mousePoint = [[view window] convertPointFromScreen:mousePoint];
-        mousePoint = [view convertPoint:mousePoint fromView:nil];
-        if ([view isFlipped])
-            mousePoint = NSMakePoint(mousePoint.x, mousePoint.y);
-        else
-            mousePoint = NSMakePoint(mousePoint.x, view.bounds.size.height - mousePoint.y);
-        io.AddMouseSourceEvent(GetMouseSource(event));
-        io.AddMousePosEvent((float)mousePoint.x, (float)mousePoint.y);
+        ImGui_ImplOSX_UpdateMousePos(event, view, io);
         return io.WantCaptureMouse;
     }
 
