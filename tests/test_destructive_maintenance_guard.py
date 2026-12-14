@@ -38,9 +38,16 @@ def test_incremental_fill_has_no_prompt_and_full_rebuild_asks_first():
 
     rebuild = block[block.index("Main_MenuRebuildAllWave"):]
     rebuild = rebuild[: rebuild.index("ImGui::EndDisabled();")]
-    assert "showWaveformRebuildConfirm = true;" in rebuild
-    assert "suppressConfirmDialogs" in rebuild
-    assert "StartFullWaveformRebuild(state)" in rebuild
+    _, skip_confirmation = rebuild.split("if (state.settings.suppressConfirmDialogs) {", 1)
+    skip_confirmation, prompt = skip_confirmation.split("} else {", 1)
+    prompt = prompt.split("}", 1)[0]
+    assert prompt.strip() == "state.showWaveformRebuildConfirm = true;", (
+        "the File menu must only request the confirmation dialog"
+    )
+    for action in ("state.audioEngine.stop();", "StartFullWaveformRebuild(state);"):
+        assert action in skip_confirmation and rebuild.count(action) == 1, (
+            f"the File menu may call {action} only when confirmation is disabled"
+        )
 
     # The dialog is rendered at top level and starts the rebuild only on confirm.
     body = read("main.cpp")
