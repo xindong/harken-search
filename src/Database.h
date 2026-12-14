@@ -1508,6 +1508,7 @@ public:
         int coverKeyClauseKind = 0;
     };
     BuiltSearchQuery buildSearchWhere(const SearchFilter& filter);
+    BuiltSearchQuery buildSearchWhere(const SearchFilter& filter, bool exactFolder);
 
     // ------------------------------------------------------------------------
     // 数据库物理包管理 (Database Package Management)
