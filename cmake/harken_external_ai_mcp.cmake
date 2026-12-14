@@ -72,15 +72,18 @@ add_test(NAME TestExternalAiClientLink COMMAND TestExternalAiClientLink "${CMAKE
 set_tests_properties(TestExternalAiClientLink PROPERTIES TIMEOUT 30)
 aura_set_test_labels(TestExternalAiClientLink core)
 
-# The connector ships beside HarkenSearch.exe, so one-click links can point the
+# The connector ships beside the application executable, so one-click links can point the
 # client at a path that already exists on the user's machine.
-if(WIN32 AND TARGET HarkenSearch AND TARGET HarkenExternalAiMcp)
+if((WIN32 OR APPLE) AND TARGET HarkenSearch AND TARGET HarkenExternalAiMcp)
     add_dependencies(HarkenSearch HarkenExternalAiMcp)
+    if(APPLE)
+        set_property(TARGET HarkenSearch APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:HarkenExternalAiMcp>")
+    endif()
     add_custom_command(TARGET HarkenSearch POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:HarkenExternalAiMcp>"
-            "$<TARGET_FILE_DIR:HarkenSearch>/HarkenExternalAiMcp.exe"
-        COMMENT "Copying HarkenExternalAiMcp.exe beside HarkenSearch.exe..."
+            "$<TARGET_FILE_DIR:HarkenSearch>/$<TARGET_FILE_NAME:HarkenExternalAiMcp>"
+        COMMENT "Copying HarkenExternalAiMcp beside the application executable..."
         VERBATIM)
 endif()
 

@@ -1,5 +1,6 @@
 #include "PackCommand.h"
 
+#include "ClipPackageFormat.h"
 #include "TrackView.h"
 
 #include "../AppState.h"
@@ -15,6 +16,7 @@ std::size_t SelectedCount(const AppState& state) {
 } // namespace
 
 void DrawPackMenuItem(AppState& state) {
+    if (!AppEnabled) return;
     // Selecting sounds leads to arranging them, not straight to a file save:
     // the workbench opens with those sounds as the new draft, and the package
     // is written from its export dialog.

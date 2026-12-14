@@ -2553,6 +2553,7 @@ bool AudioEngine::loadFile(const std::string& filePath) {
 }
 
 bool AudioEngine::loadFileWithAudition(const std::string& filePath, AuditionFile auditionFile) {
+    if (harken::clippackage::IsOfflinePath(filePath)) return false;
     DIAG_SCOPED_DETAIL("Audio", "loadFile");
     DIAG_ACTION_FMT("Audio", "LoadFile: %s", filePath.c_str());
     std::unique_lock<std::mutex> lock(m_mutex);
@@ -3475,7 +3476,7 @@ void AudioEngine::loadFileAsync(const std::string& filePath, bool playWhenReady)
 
 void AudioEngine::loadFileWithAuditionAsync(const std::string& filePath, PrepareAuditionFile prepare,
                                             bool playWhenReady) {
-    if (filePath.empty()) return;
+    if (filePath.empty() || harken::clippackage::IsOfflinePath(filePath)) return;
 
     MarkPlaybackStartWorkGuardActive();
 

@@ -6,12 +6,12 @@
 int main() {
     using namespace aura::file_types;
 
-    // Default state: every type visible and All includes WV.
+    // Default state: ordinary types stay visible.
     {
         const FileTypeVisibility all;
         const auto policy = BuildPolicy(all);
-        assert(policy.allVisible);
-        assert(policy.excludedExtensions.empty());
+        assert(!policy.allVisible);
+        assert(policy.excludedExtensions == std::vector<std::string>{".clippackage"});
         assert(!policy.losslessWavPackOnly);
         assert(isVisible(all, ".wv", true));
         assert(isVisible(all, ".wv", false));
@@ -26,7 +26,8 @@ int main() {
         const auto policy = BuildPolicy(visibility);
         assert(!policy.allVisible);
         assert(policy.includeOnlyKnownExtensions);
-        assert(policy.excludedExtensions.size() == 3);  // .wav .wave .wv
+        assert((policy.excludedExtensions ==
+                std::vector<std::string>{".wav", ".wave", ".wv", ".clippackage"}));
         assert(!policy.losslessWavPackOnly);
         assert(!isVisible(visibility, ".wav"));
         assert(!isVisible(visibility, "WAVE"));
@@ -131,10 +132,14 @@ int main() {
     assert(isVisible(noClipPackages, ".wav"));
     assert(isVisible(noClipPackages, ".unknown"));
     const FileTypeVisibility withClipPackages;
-    assert(isVisible(withClipPackages, ".clippackage"));
+    assert(!isVisible(withClipPackages, ".clippackage"));
+    assert(!isVisible(withClipPackages, ".CLIPPACKAGE"));
+    assert(!BuildPolicy(withClipPackages).allVisible);
+    assert(isVisible(withClipPackages, ".wav"));
+    assert(isVisible(withClipPackages, ".WV"));
     FileTypeVisibility othersOff;
     othersOff.showOther = false;
-    assert(isVisible(othersOff, ".clippackage"));
+    assert(!isVisible(othersOff, ".clippackage"));
 
     FileTypeVisibility wavOnly = lossless;
     wavOnly.showFlac = wavOnly.showAiff = wavOnly.showLosslessWavPack = false;

@@ -60,7 +60,7 @@ for declaration in (
 assert '#include "SimilarSoundsWindow.h"' in main
 assert '#include "SimilarityQueryService.h"' not in main
 assert main.count("aura::ui::OpenSimilarSoundsWindow(infoState)") == 1
-assert main.count("aura::ui::InvalidateSimilarSoundsWindow(state)") == 1
+assert main.count("aura::ui::InvalidateSimilarSoundsWindow(state)") == 3
 assert main.count("aura::ui::RenderSimilarSoundsWindow(state)") == 1
 
 for forbidden in (
@@ -223,18 +223,23 @@ progress_copy = next(item for item in ledger["entries"] if item["id"] == "Main_S
 assert progress_copy["zh"].count("%d") == 4
 assert progress_copy["en"].count("%d") == 4
 
-# Closing the standalone window is a result-lifecycle boundary. Minimize keeps
-# the workflow alive, but an explicit close must invalidate rows so reopening
-# the window cannot present the previous search before a new Find action.
-assert "const bool windowWasOpen" in render
-close_branch = render[render.index("if (!aura::ui::BeginStandaloneWindow"):
-                      render.index("DrawSimilarSoundsBody")]
-assert "windowWasOpen && !state.similarSoundsWindow.open" in close_branch
-assert "workflow.Invalidate()" in close_branch
-assert "state.similarSoundsLocalReference.reset()" in close_branch
+# The dock host replaced the standalone title bar. Closing either the floating
+# dock window or the docked leaf still drops the previous search.
+assert "BeginStandaloneWindow" not in render
+assert "DrawStandaloneCaptionStrip" not in main[main.index("##FloatingSimilarSounds"):
+                                                 main.index("##FloatSimilarSoundsMenu")]
+floating_close = main[main.index("if (!similarOpen)"):main.index("if (!similarOpen)") + 500]
+docked_similar = main[main.index('leaf.id == "similar-sounds"'):main.index("##DockedUCSBrowser")]
+assert "InvalidateSimilarSoundsWindow(state)" in floating_close
+assert "InvalidateSimilarSoundsWindow(state)" in docked_similar
+invalidate_body = window[window.index("void InvalidateSimilarSoundsWindow"):
+                             window.index("static void DrawSimilarAnalysisReport")]
+assert "similarSoundsWorkflow->Invalidate()" in invalidate_body
+assert "state.similarSoundsLocalReference.reset()" in window
 
 assert "DrawSimilarSoundsActionRow(state, workflow, snapshot)" in body
-assert "DrawSimilarSoundsBody(state, windowFocused);" in render
+assert "DrawSimilarSoundsBody(state," in window[window.index("void RenderSimilarSoundsContent"):
+                                                 window.index("void RenderSimilarSoundsWindow")]
 assert "StandaloneWindowFooter" not in window
 
 # Repeated Find advances around the original reference. Audition/selection
@@ -412,7 +417,7 @@ def test_independent_similar_dock_and_float_share_one_content_viewport():
     assert "StandaloneWindowFooter" not in floating_full
     assert "useShellFooter" not in viewport
     assert "similarShell.contentMin" in docked and "similarShell.contentMax" in docked
-    assert ' &similarOpen, "similar-sounds", true)' in floating
+    assert '&similarOpen, "similar-sounds")' in floating
     assert "similarContentInset" not in docked
     assert "similarDl->AddRect(" not in docked
     assert main.count("aura::ui::RenderSimilarSoundsContent(state);") == 1

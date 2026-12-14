@@ -69,7 +69,11 @@
         const auto databaseRoots=state.database.getLibraryRoots();
         const auto displayRootPath=[&](const std::string& root) {
             if (state.settings.folderTreePathMode==aura::folder_tree::PathMode::Absolute) {
+#ifdef __APPLE__
+                return root;
+#else
                 return aura::folder_tree::NormalizeFolderPathPreserved(root);
+#endif
             }
             const auto layers=aura::folder_tree::BuildFolderTreeLayers(root,databaseRoots,state.settings.folderTreePathMode);
             std::string displayed;
@@ -79,9 +83,17 @@
             }
             return displayed.empty()?root:displayed;
         };
-        const bool hasConnector=Platform::FileSystem::Exists(GetExeDirUtf8()+"\\HarkenExternalAiMcp.exe");
         HarkenSearch::ExternalAiLinkTarget linkTarget;
+#ifdef __APPLE__
+        const auto executable=Platform::GetExecutablePath();
+        if (executable.status==Platform::ExecutablePathStatus::Success) {
+            linkTarget.executablePath=(std::filesystem::u8path(executable.pathUtf8).parent_path()/
+                "HarkenExternalAiMcp").u8string();
+        }
+#else
         linkTarget.executablePath=GetExeDirUtf8()+"\\HarkenExternalAiMcp.exe";
+#endif
+        const bool hasConnector=Platform::FileSystem::Exists(linkTarget.executablePath);
         linkTarget.libraryId=page.libraryId;
         linkTarget.databasePath=databasePath;
         const auto linkRoot=HarkenSearch::ExternalAiLinkRootFor(page.settings.roots);
@@ -200,8 +212,10 @@
             const std::string picked=OpenFolderDialog(g_hwnd);
             if (!picked.empty()) {
                 std::string root=picked;
+#ifdef _WIN32
                 for (char& unit : root) if (unit=='/') unit='\\';
                 while (root.size()>3 && root.back()=='\\') root.pop_back();
+#endif
                 const bool known=std::any_of(page.settings.roots.begin(),page.settings.roots.end(),
                     [&](const HarkenSearch::ExternalAiRoot& entry) { return entry.path==root; });
                 if (!known) {
@@ -266,7 +280,11 @@
             return environment.status==Platform::EnvironmentStringStatus::Success ? environment.valueUtf8 : std::string{};
         };
         const HarkenSearch::ExternalAiClientConfigInputs clientInputs{
+#ifdef __APPLE__
+            environmentValue("HOME"),{},environmentValue("CODEX_HOME"),
+#else
             environmentValue("USERPROFILE"),environmentValue("APPDATA"),environmentValue("CODEX_HOME"),
+#endif
             Platform::HarkenUserData::PreviewIsolationActive(),Platform::HarkenUserData::PreviewIsolationRootUtf8()};
         const bool linkReady=page.settings.enabled&&!page.dirty&&hasConnector&&
             !linkTarget.libraryId.empty()&&

@@ -11,5 +11,6 @@ void OpenSimilarSoundsWindow(AppState& state);
 void InvalidateSimilarSoundsWindow(AppState& state);
 void RenderSimilarSoundsContent(AppState& state, bool independentLayout = false);
 void RenderSimilarSoundsWindow(AppState& state);
+void ShowSimilarSoundsForAudit(AppState& state, bool docked);
 
 } // namespace aura::ui

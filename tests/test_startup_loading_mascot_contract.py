@@ -8,10 +8,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
-LOADING = SOURCE.split("static std::wstring BuildFlashUiLoadingHtml(", 1)[1].split("\n}\n", 1)[0]
+SOURCE = (ROOT / "src" / "StartupWebUi.cpp").read_text(encoding="utf-8")
+LOADING = SOURCE.split("std::wstring BuildFlashUiLoadingHtml(", 1)[1].split("\n}\n", 1)[0]
 WELCOME = SOURCE.split(
-    "static std::wstring BuildFlashUiWelcomeHtml(const AppSettings& settings, const std::string& userNameUtf8) {",
+    "std::wstring BuildFlashUiWelcomeHtml(const AppSettings& settings, const std::string& userNameUtf8) {",
     1,
 )[1].split("\n}\n", 1)[0]
 CSS = SOURCE.split("static void AppendStartupMascotCss(std::wstring& html) {", 1)[1].split("\n}\n", 1)[0]
@@ -34,7 +34,7 @@ def mount(section: str) -> str:
         re.escape(SLOT)
         + r'\n\)HTML_[LW]2";\n\s*const std::string (\w+) = BuildStartupAvatarMarkup\(settings\);'
         + r'\n\s*html \+= \1\.empty\(\) \? std::wstring\(HarkenSearch::kStartupLoadingMascotArtwork\)'
-        + r'\n\s*: Utf8ToWide\(\1\);',
+        + r'\n\s*: Utf8ToWidePermissive\(\1\);',
         section,
     )
     return match.group(1) if match else ""

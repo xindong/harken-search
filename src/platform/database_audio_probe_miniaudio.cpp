@@ -97,7 +97,7 @@ ma_result Init(const std::filesystem::path& path,
 bool ProbeMiniaudioCpp(const std::filesystem::path& path, Info& out) {
     ma_decoder decoder;
     ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
-    Platform::Audio::ApplyDecodingBackends(config);
+    Platform::Audio::ApplyApplicationDecodingBackends(config);
     if (Init(path, &config, &decoder) != MA_SUCCESS) {
         return false;
     }

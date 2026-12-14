@@ -9,6 +9,7 @@
 namespace harken::clippackage {
 
 inline constexpr wchar_t ReaperDropClipboardFormat[] = L"HarkenSearch.ReaperClipPackage.v1";
+inline constexpr char ReaperDropPasteboardType[] = "com.harken.search.reaper-clip-package";
 
 inline std::optional<double> ReaperDropTime(double first, double last, int x, int width)
 {

@@ -21,7 +21,7 @@ enum class ExternalAiLinkState {
 };
 
 struct ExternalAiLinkTarget {
-    std::string executablePath;  // HarkenExternalAiMcp.exe beside HarkenSearch.exe
+    std::string executablePath;  // Connector beside the Harken Search executable
     std::string libraryId;
     std::string databasePath;
     std::string rootPath;
