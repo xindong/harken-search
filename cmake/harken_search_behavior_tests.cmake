@@ -7043,7 +7043,8 @@ aura_set_test_labels(TestScanDialogPresentation core)
 
 add_executable(TestScanFailureHistory EXCLUDE_FROM_ALL
     tests/test_scan_failure_history.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/ScanFailureHistory.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ScanFailureHistory.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/filesystem_std.cpp)
 target_include_directories(TestScanFailureHistory PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty)
