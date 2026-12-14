@@ -481,6 +481,7 @@ static std::string BuildPersistentFacetCacheKey(const SearchFilter& filter,
         << filter.ucsSubcategoryValue << '|'
         << filter.ucsSubcategoryPrefix << '|'
         << filter.ucsSubcategoryEmptyOnly << '|'
+        << (filter.folderPath.empty() ? "" : "folder-boundary-v2:")
         << filter.folderPath << '|'
         << filter.minDuration << '|'
         << filter.maxDuration << '|'
@@ -3273,6 +3274,48 @@ void Database::closeConnection() {
     m_isPrimaryConnection = false;
 }
 
+// Keep this separate from folder_index, which is a rebuildable UI cache.
+static bool EnsureSearchFolderCounts(sqlite3* db, std::string* error) {
+    constexpr const char* key = "search_folder_counts_version";
+    if (ReadAppMetaInt(db, key) == 1) return true;
+    if (!execSqlite(db, "BEGIN IMMEDIATE", error)) return false;
+    if (ReadAppMetaInt(db, key) == 1) {
+        if (execSqlite(db, "COMMIT", error)) return true;
+        execSqlite(db, "ROLLBACK", nullptr);
+        return false;
+    }
+    const bool initialized = execSqlite(db, R"SQL(
+        CREATE TABLE IF NOT EXISTS search_folder_counts (
+            folder_path TEXT PRIMARY KEY,
+            file_count INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        DELETE FROM search_folder_counts;
+        INSERT INTO search_folder_counts
+        SELECT folder_path, COUNT(*) FROM audio_files
+        WHERE folder_path IS NOT NULL AND folder_path <> '' GROUP BY folder_path;
+
+        CREATE TRIGGER IF NOT EXISTS trg_search_folder_insert AFTER INSERT ON audio_files
+        WHEN new.folder_path <> '' BEGIN
+            INSERT INTO search_folder_counts VALUES (new.folder_path, 1)
+            ON CONFLICT(folder_path) DO UPDATE SET file_count = file_count + 1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_search_folder_delete AFTER DELETE ON audio_files
+        WHEN old.folder_path <> '' BEGIN
+            UPDATE search_folder_counts SET file_count = file_count - 1 WHERE folder_path = old.folder_path;
+            DELETE FROM search_folder_counts WHERE folder_path = old.folder_path AND file_count <= 0;
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_search_folder_move AFTER UPDATE OF folder_path ON audio_files
+        WHEN new.folder_path IS NOT old.folder_path BEGIN
+            UPDATE search_folder_counts SET file_count = file_count - 1 WHERE folder_path = old.folder_path;
+            DELETE FROM search_folder_counts WHERE folder_path = old.folder_path AND file_count <= 0;
+            INSERT INTO search_folder_counts SELECT new.folder_path, 1 WHERE new.folder_path <> ''
+            ON CONFLICT(folder_path) DO UPDATE SET file_count = file_count + 1;
+        END;
+    )SQL", error) && WriteAppMetaInt(db, key, 1) && execSqlite(db, "COMMIT", error);
+    if (!initialized) execSqlite(db, "ROLLBACK", nullptr);
+    return initialized;
+}
+
 bool Database::createTables(UcsIndexOpenPolicy ucsIndexPolicy) {
     // A database with no audio_files table yet is brand new. Only such fresh
     // databases adopt adaptive mini-waveform density; existing libraries keep the
@@ -4101,6 +4144,10 @@ bool Database::createTables(UcsIndexOpenPolicy ucsIndexPolicy) {
     executeSQL("INSERT OR IGNORE INTO app_meta(key, value) VALUES('library_type', 'SFX');");
 
     if (!ensureFtsSchema()) return false;
+    std::string folderCountError;
+    if (!EnsureSearchFolderCounts(m_db, &folderCountError)) {
+        DIAG_ACTION_FMT("Search", "Folder count initialization failed: %s", folderCountError.c_str());
+    }
 
     return true;
 }
@@ -7131,6 +7178,10 @@ std::string Database::searchQuerySyntaxError(const SearchFilter& filter) {
 }
 
 Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter) {
+    return buildSearchWhere(filter, false);
+}
+
+Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter, bool exactFolder) {
     const auto orArms = SplitTopLevelPowerFieldOr(filter.keyword);
     if (!orArms.empty()) {
         SearchFilter commonFilter = filter;
@@ -7347,12 +7398,18 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
         }
     }
 
-    // Folder range is the driving index and must not be masked with unary +.
     if (hasFolder) {
-        std::string upper = MakeFolderPathUpperBound(filter.folderPath);
-        bq.whereClause += " AND " + col("folder_path") + " >= ? AND " + col("folder_path") + " < ?";
+        const auto folderColumn = col("folder_path");
         bq.bindValues.push_back(filter.folderPath);
-        bq.bindValues.push_back(upper);
+        if (exactFolder) {
+            bq.whereClause += " AND " + folderColumn + " = ?";
+        } else {
+            const auto childPrefix = MakeFolderChildPrefix(filter.folderPath);
+            bq.whereClause += " AND (" + folderColumn + " = ? OR (" +
+                              folderColumn + " >= ? AND " + folderColumn + " < ?))";
+            bq.bindValues.push_back(childPrefix);
+            bq.bindValues.push_back(MakeFolderPathUpperBound(childPrefix));
+        }
     }
 
     // path:... filters
@@ -7824,12 +7881,35 @@ static bool StripGlobalTextIndexForFolder(Database::BuiltSearchQuery& bq) {
     return true;
 }
 
+// A bounded probe avoids scanning every row in a large folder for rare terms.
+static bool TextIndexHasManyMatches(sqlite3* db, const Database::BuiltSearchQuery& bq) {
+    constexpr int probeLimit = 2048;
+    const auto hasMany = [db](const char* query, const std::string& match) {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db, query, -1, &stmt, nullptr) != SQLITE_OK) return true;
+        sqlite3_bind_text(stmt, 1, match.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(stmt, 2, probeLimit - 1);
+        const int result = sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+        return result != SQLITE_DONE;
+    };
+    const bool isUnion = bq.fromClause.rfind("FROM (", 0) == 0;
+    const bool hasFts = isUnion || bq.fromClause.find("JOIN audio_files_fts") != std::string::npos;
+    if (hasFts && hasMany("SELECT 1 FROM audio_files_fts WHERE audio_files_fts MATCH ? LIMIT 1 OFFSET ?",
+                          bq.bindValues[0])) return true;
+    return bq.fromClause.find("audio_files_name_trigram") != std::string::npos &&
+           hasMany("SELECT 1 FROM audio_files_name_trigram WHERE audio_files_name_trigram MATCH ? LIMIT 1 OFFSET ?",
+                   bq.bindValues[isUnion ? 1 : 0]);
+}
+
 static void MaybeDrivePlainKeywordFromFolderIndex(Database& db,
+                                                   sqlite3* connection,
                                                    const SearchFilter& filter,
                                                    Database::BuiltSearchQuery& bq) {
     if (!bq.hasFtsJoin || bq.parseError || !PlainKeywordCanUseFolderIndex(filter)) return;
     const int64_t folderFiles = db.countFolderPathRange(filter.folderPath);
     if (folderFiles <= 0 || folderFiles > kFolderPlainKeywordIndexMaxFiles) return;
+    if (folderFiles > 4096 && !TextIndexHasManyMatches(connection, bq)) return;
     if (!StripGlobalTextIndexForFolder(bq)) return;
     DIAG_ACTION_FMT("Search", "FolderIndexPlainKeyword: files=%lld", (long long)folderFiles);
 }
@@ -7964,7 +8044,7 @@ int64_t Database::searchFilesCount(const SearchFilter& filter) {
             bq.hasFtsJoin = false;
         }
     }
-    MaybeDrivePlainKeywordFromFolderIndex(*this, filter, bq);
+    MaybeDrivePlainKeywordFromFolderIndex(*this, m_db, filter, bq);
 
     // Limit FTS5 counting to IDs returned by the cover-key index.
     const std::string coverInClause = bq.coverKeySubquery.empty() ? std::string()
@@ -8065,6 +8145,20 @@ std::vector<AudioRecord> Database::searchFilesRandom(const SearchFilter& filter,
     return results;
 }
 
+static bool FolderHasNoDescendants(sqlite3* db, const std::string& folderPath) {
+    const auto childPrefix = MakeFolderChildPrefix(folderPath);
+    if (childPrefix == folderPath) return false;
+    const auto upper = MakeFolderPathUpperBound(childPrefix);
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT 1 FROM audio_files WHERE folder_path >= ? AND folder_path < ? LIMIT 1",
+                           -1, &stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_text(stmt, 1, childPrefix.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, upper.c_str(), -1, SQLITE_TRANSIENT);
+    const bool noDescendants = sqlite3_step(stmt) == SQLITE_DONE;
+    sqlite3_finalize(stmt);
+    return noDescendants;
+}
+
 // ---------------------------------------------------------------------------
 // Paginated search using the shared buildSearchWhere result.
 // ---------------------------------------------------------------------------
@@ -8083,7 +8177,23 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     const bool traceCoverFilter = !filter.specificCoverKey.empty();
     const auto tTotal = std::chrono::steady_clock::now();
     auto tBuild = std::chrono::steady_clock::now();
-    BuiltSearchQuery bq = buildSearchWhere(filter);
+    // Keep the folder check and page query on one snapshot so concurrent scans
+    // cannot add a descendant between the check and the search.
+    struct ReadSnapshot {
+        sqlite3* db;
+        bool owned = false;
+        bool start() {
+            if (sqlite3_get_autocommit(db) == 0) return true;
+            owned = sqlite3_exec(db, "BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK;
+            return owned;
+        }
+        ~ReadSnapshot() {
+            if (owned) sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr);
+        }
+    } readSnapshot{m_db};
+    const bool exactFolder = PlainKeywordCanUseFolderIndex(filter) && readSnapshot.start() &&
+                             FolderHasNoDescendants(m_db, filter.folderPath);
+    BuiltSearchQuery bq = buildSearchWhere(filter, exactFolder);
     const double buildMs = MsSince(tBuild);
     if (bq.parseError) {
         m_lastError = bq.errorMsg;
@@ -8114,7 +8224,12 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         }
         ftsFallbackMs = MsSince(tFts);
     }
-    MaybeDrivePlainKeywordFromFolderIndex(*this, filter, bq);
+    MaybeDrivePlainKeywordFromFolderIndex(*this, m_db, filter, bq);
+    if (exactFolder && bq.hasFtsJoin) {
+        // The equality constraint is only for the folder-driven plan. On the
+        // FTS path it can make SQLite probe the text index once per folder row.
+        bq = buildSearchWhere(filter);
+    }
 
     std::string orderClause;
     switch ((SortColumn)filter.sortColumn) {
@@ -8146,22 +8261,10 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         filter.useAfterCursor && !filter.afterFileName.empty() &&
         (SortColumn)filter.sortColumn == SortColumn::FileName && !bq.hasFtsJoin &&
         bq.coverKeySubquery.empty() && filter.folderPath.empty();
-    // Boundary count and page fetch must see the same snapshot; a delete between
-    // them would shift the skip count and drop a row that was never shown.
-    struct ReadSnapshot {
-        sqlite3* db = nullptr;
-        bool active = false;
-        ~ReadSnapshot() {
-            if (active) sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr);
-        }
-    } readSnapshot;
-    if (cursorApplies && sqlite3_get_autocommit(m_db) != 0) {
-        readSnapshot.db = m_db;
-        readSnapshot.active =
-            sqlite3_exec(m_db, "BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK;
-    }
     int skippedRows = 0;
     if (cursorApplies) {
+        // Keep the boundary count and page fetch on the same snapshot.
+        readSnapshot.start();
         // `>=` keeps the index range usable (a row-value or OR form falls back
         // to a scan). The rows it re-reads are exactly the already-shown rows
         // whose name equals the boundary, so count them once and drop them
@@ -8222,7 +8325,13 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     }
     const std::string searchColumns = std::string(SearchRecordColumns(m_hasHarkenMeta)) +
         (m_hasId3TextTags ? ", af.id3_text_tags" : "");
-    if (bq.canUseFtsSnippet) {
+    if (exactFolder && !bq.hasFtsJoin && coverInClause.empty()) {
+        // A single folder's composite index already supplies the name order.
+        // Read selected columns directly instead of sorting and refetching IDs.
+        sql = "SELECT " + searchColumns + " " + fromClauseForSearch + " " +
+              bq.whereClause + " ORDER BY " + orderExpr + direction +
+              " LIMIT " + std::to_string(sqlLimit) + " OFFSET " + std::to_string(sqlOffset);
+    } else if (bq.canUseFtsSnippet) {
         sql =
             "SELECT " + searchColumns + ", temp.match_snippet "
             "FROM audio_files af "
@@ -8387,14 +8496,33 @@ int64_t Database::getFolderFileCount(const std::string& folderPath) {
 
 int64_t Database::countFolderPathRange(const std::string& folderPath) {
     if (!m_db || folderPath.empty()) return 0;
-    const std::string upper = MakeFolderPathUpperBound(folderPath);
+    const auto childPrefix = MakeFolderChildPrefix(folderPath);
+    const auto upper = MakeFolderPathUpperBound(childPrefix);
+    sqlite3_stmt* indexedCount = nullptr;
+    const char* indexedSql =
+        "SELECT COALESCE(SUM(file_count), 0) FROM search_folder_counts "
+        "WHERE folder_path = ? OR (folder_path >= ? AND folder_path < ?)";
+    if (sqlite3_prepare_v2(m_db, indexedSql, -1, &indexedCount, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(indexedCount, 1, folderPath.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(indexedCount, 2, childPrefix.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(indexedCount, 3, upper.c_str(), -1, SQLITE_TRANSIENT);
+        const int step = sqlite3_step(indexedCount);
+        const int64_t count = step == SQLITE_ROW ? sqlite3_column_int64(indexedCount, 0) : 0;
+        sqlite3_finalize(indexedCount);
+        if (step == SQLITE_ROW) return count;
+    }
+    // Older read-only libraries cannot initialize the summary.
     const char* sql =
-        "SELECT COUNT(*) FROM audio_files INDEXED BY idx_files_folder_name "
-        "WHERE folder_path >= ? AND folder_path < ?";
+        "SELECT (SELECT COUNT(*) FROM audio_files INDEXED BY idx_files_folder_name "
+        "WHERE folder_path = ? AND folder_path < ?) + "
+        "(SELECT COUNT(*) FROM audio_files INDEXED BY idx_files_folder_name "
+        "WHERE folder_path >= ? AND folder_path < ?)";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return 0;
     sqlite3_bind_text(stmt, 1, folderPath.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 2, upper.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, childPrefix.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, childPrefix.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 4, upper.c_str(), -1, SQLITE_TRANSIENT);
     int64_t count = 0;
     if (sqlite3_step(stmt) == SQLITE_ROW) count = sqlite3_column_int64(stmt, 0);
     sqlite3_finalize(stmt);

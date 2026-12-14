@@ -2285,7 +2285,7 @@ int testFolderPlainKeywordUsesFolderIndex() {
 #endif
     const std::string root = HarkenSearch::CanonicalFolderPath(library + "/Witchcraft");
     const std::string nested = HarkenSearch::CanonicalFolderPath(library + "/Witchcraft/Nested");
-    const std::string outside = HarkenSearch::CanonicalFolderPath(library + "/OtherLibrary");
+    const std::string outside = HarkenSearch::CanonicalFolderPath(library + "/Witchcraft-Sibling");
     if (!addFile(root, "noisezzwave.wav", "")) ++failures;
     if (!addFile(root, "plain.wav", "tail conjure")) ++failures;
     if (!addFile(root, "other.wav", "")) ++failures;
@@ -2398,6 +2398,28 @@ int testFolderPlainKeywordUsesFolderIndex() {
     std::cout << (recursiveRange ? "PASS" : "FAIL")
               << ": folder keyword pages include descendants in order and exclude other folders\n";
     if (!recursiveRange) ++failures;
+
+    const std::string nestedBell = nested + "/b nestedbell.wav";
+    const std::string movedBell = outside + "/b nestedbell.wav";
+    const auto initialCount = db.countFolderPathRange(root);
+    const auto outsideCount = db.countFolderPathRange(outside);
+    const bool folderCountsFollowMove =
+        initialCount == 8 && outsideCount == 2 &&
+        db.updateFilePath(nestedBell, movedBell) &&
+        db.countFolderPathRange(root) == initialCount - 1 &&
+        db.countFolderPathRange(outside) == outsideCount + 1;
+    std::cout << (folderCountsFollowMove ? "PASS" : "FAIL")
+              << ": folder search counts follow file moves across the scope boundary\n";
+    if (!folderCountsFollowMove) ++failures;
+
+    const bool folderCountsFollowDelete =
+        folderCountsFollowMove &&
+        db.removeFile(db.getFileByPath(movedBell).id) &&
+        db.countFolderPathRange(outside) == outsideCount;
+    std::cout << (folderCountsFollowDelete ? "PASS" : "FAIL")
+              << ": folder search counts follow file deletion\n";
+    if (!folderCountsFollowDelete) ++failures;
+
 
     db.close();
     removeDbFamily(dbPath);
