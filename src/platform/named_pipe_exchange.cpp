@@ -20,7 +20,6 @@ bool ExchangeNamedPipeLine(const std::string& pipeName, const std::string& reque
     if (pipe == INVALID_HANDLE_VALUE) return false;
     std::string payload = request;
     payload.push_back('\n');
-');
     DWORD written = 0;
     std::string incoming(8192, '\0');
     DWORD read = 0;
@@ -32,7 +31,6 @@ bool ExchangeNamedPipeLine(const std::string& pipeName, const std::string& reque
     if (received) {
         incoming.resize(read);
         const auto newline = incoming.find('\n');
-');
         if (newline != std::string::npos) incoming.resize(newline);
         response = incoming;
     }

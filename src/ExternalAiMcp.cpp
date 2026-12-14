@@ -1496,9 +1496,7 @@ bool IsLocalAbsolutePath(const std::filesystem::path& path)
     if (drive.size() != 2 || drive.back() != L':') {
         return false;
     }
-    const auto root = path.root_path().make_preferred();
-    const auto type = GetDriveTypeW(root.c_str());
-    return type == DRIVE_FIXED || type == DRIVE_REMOVABLE || type == DRIVE_CDROM || type == DRIVE_RAMDISK;
+    return Platform::FileSystem::IsLocalVolumeRoot(path.root_path().make_preferred());
 #else
     return true;
 #endif

@@ -765,4 +765,10 @@ bool AppleMountPoint(const std::filesystem::path& path, std::string& mountPoint)
     return true;
 }
 #endif
+#ifndef _WIN32
+bool IsLocalVolumeRoot(const std::filesystem::path&) {
+    return true;
+}
+#endif
+
 } // namespace Platform::FileSystem

@@ -93,6 +93,7 @@ inline bool IsNetworkScanPath(const std::string& pathUtf8) {
 #endif
 PathAttributes QueryPathAttributes(const std::string& pathUtf8);
 bool IsDirectory(const std::string& pathUtf8);
+bool IsLocalVolumeRoot(const std::filesystem::path& root);
 bool IsWriteDenied(const std::string& pathUtf8);
 bool CreateDirectories(const std::string& pathUtf8);
 bool EnsureDirectoryExists(const std::string& pathUtf8);
