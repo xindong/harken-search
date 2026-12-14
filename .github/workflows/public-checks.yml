@@ -155,6 +155,8 @@ jobs:
           TestStartupReconciliation
           TestSwitchDatabaseBoundary
           TestDatabaseFeatures
+          TestUcsSubcategory
+          TestUcsMetadataCsv
           TestPlayStatsRecorder
           TestWaveformSpectralColor
           TestWaveformSpectralOgg
@@ -179,6 +181,10 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           -R "^(TestWritableLegacyHarkenMeta|TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan|TestProbeFailureVsUnsupported)$"
+      - name: Run UCS metadata and scan regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(UcsSubcategory|UcsMetadataCsv|TestUcsSubcategoryDatabase)$"
       - name: Run waveform spectral color regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
