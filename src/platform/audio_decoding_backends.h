@@ -1,5 +1,6 @@
 #pragma once
 
+#include "clippackage/ClipPackageFormat.h"
 #include "wavpack_decoding_backend.h"
 
 namespace harken::clippackage {
@@ -17,5 +18,12 @@ inline void ApplyDecodingBackends(ma_decoder_config& config) {
     backends[1] = &harken::clippackage::PreviewBackend;
     config.ppCustomBackendVTables = const_cast<ma_decoding_backend_vtable**>(backends);
     config.customBackendCount = 2;
+}
+
+inline void ApplyApplicationDecodingBackends(ma_decoder_config& config) {
+    if constexpr (harken::clippackage::AppEnabled)
+        ApplyDecodingBackends(config);
+    else
+        WavPack::ApplyDecodingBackend(config);
 }
 }  // namespace Platform::Audio

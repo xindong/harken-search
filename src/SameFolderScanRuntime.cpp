@@ -85,7 +85,8 @@ struct SameFolderScanRuntime::Impl {
                     });
                 static const std::unordered_set<std::string> kAudioExtensions = {
                     ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension};
-                if (kAudioExtensions.find(extension) == kAudioExtensions.end()) {
+                if (harken::clippackage::IsOfflinePath(extension) ||
+                    kAudioExtensions.find(extension) == kAudioExtensions.end()) {
                     continue;
                 }
 

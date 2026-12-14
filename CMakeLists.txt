@@ -539,8 +539,10 @@ else()
         # The open-library picker is a native panel on macOS; the std source is a
         # cancel-only stub and would leave the product button dead.
         set(AURO_DATABASE_FILE_DIALOG_SOURCE src/platform/database_file_dialog_macos.mm)
+        set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_macos.mm)
         set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_macos.mm)
     else()
+        set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
         set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_std.cpp)
     endif()
     set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_std.cpp)
@@ -552,7 +554,6 @@ else()
     if(APPLE)
         set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_macos.mm)
     endif()
-    set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_std.cpp)
     set(AURO_PROTOOLS_PATH_ENCODING_SOURCE src/platform/pro_tools_path_encoding_std.cpp)
 endif()
@@ -1938,6 +1939,21 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
     target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
     add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestPlatformMacFloatingWindowSize EXCLUDE_FROM_ALL
+        tests/test_platform_mac_floating_window_size.cpp
+        src/HarkenSearchWidgets.cpp
+        src/HarkenSearchWidgetsFocus.cpp
+        src/Theme.cpp
+        src/platform/search_text_gb2312_std.cpp
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacFloatingWindowSize PRIVATE src thirdparty ${IMGUI_DIR})
+    target_compile_features(TestPlatformMacFloatingWindowSize PRIVATE cxx_std_17)
+    target_compile_definitions(TestPlatformMacFloatingWindowSize PRIVATE IMGUI_USE_WCHAR32)
+    target_link_options(TestPlatformMacFloatingWindowSize PRIVATE LINKER:-dead_strip)
+    add_test(NAME TestPlatformMacFloatingWindowSize COMMAND TestPlatformMacFloatingWindowSize)
+    aura_set_test_labels(TestPlatformMacFloatingWindowSize core)
     add_executable(TestPlatformMacOpenShortcutInput EXCLUDE_FROM_ALL
         tests/test_platform_mac_open_shortcut_input.mm
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp

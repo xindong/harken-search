@@ -166,7 +166,8 @@ void FileBrowser::startDirScan() {
                                 continue;
                         }
 
-                        if (audioFilter && !FileBrowser::isAudioFile(fe.extension))
+                        if (harken::clippackage::IsOfflinePath(fe.extension) ||
+                            (audioFilter && !FileBrowser::isAudioFile(fe.extension)))
                             continue;
 
                         fe.fileSize = entry.fileSize;
@@ -357,7 +358,8 @@ int FileBrowser::selectByPath(const std::string& path) {
 }
 
 bool FileBrowser::isAudioFile(const std::string& extension) {
-    return AUDIO_EXTENSIONS.find(extension) != AUDIO_EXTENSIONS.end();
+    return !harken::clippackage::IsOfflinePath(extension) &&
+        AUDIO_EXTENSIONS.find(extension) != AUDIO_EXTENSIONS.end();
 }
 
 std::string FileBrowser::formatFileSize(uint64_t bytes) {

@@ -48,8 +48,10 @@ PR_NUMBER = re.compile(r'(?:\b(?:PR|pull request)\s*#?\s*|/pull/|(?<!\w)#)\d+\b'
 SHA256 = re.compile(r'[0-9a-f]{64}', re.I)
 VERSION = re.compile(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)')
 CONTRIBUTORS = {'Cindy', 'HarkenDeveloper-zhongziyu'}
-ITEM_AUTHORS = ('Cindy', 'HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web')
-REQUIRED_ITEM_AUTHORS = ('Cindy', 'HarkenDeveloper-zhongziyu')
+ITEM_AUTHORS = ('HarkenDeveloper-zhongziyu', 'AesoVita', 'zqm-web')
+REQUIRED_ITEM_AUTHORS = ('HarkenDeveloper-zhongziyu',)
+TOOL_THANKS = '感谢 Cindy 提供开发辅助'
+TOOL_THANKS_EN = 'Thanks to Cindy for development assistance.'
 PER_ITEM_AUTHOR_VERSION = (1, 0, 48)
 
 
@@ -85,6 +87,8 @@ class Notes:
     headline_en: str
     contributors: tuple[str, ...]
     sections: tuple[NoteSection, ...]
+    tool_thanks: tuple[str, ...] = ()
+    tool_thanks_en: tuple[str, ...] = ()
 
     @property
     def item_count(self):
@@ -139,6 +143,7 @@ def capture_notes(entry):
         clean(record.get('version')), clean(record.get('release_date')),
         clean(record.get('headline')), clean(record.get('headline_en')),
         tuple(clean(name) for name in record.get('contributors', [])), tuple(sections),
+        text_lines(record.get('notes')), text_lines(record.get('notes_en')),
     )
 
 
@@ -181,27 +186,44 @@ def expected_contributor_list(authors):
     return tuple(name for name in ITEM_AUTHORS if name in present)
 
 
+def author_names(value):
+    return tuple(part for part in (clean(part) for part in value.split(' · ')) if part)
+
+
 def item_author_issues(notes):
     issues = []
     seen = []
     for index, section in enumerate(notes.sections):
         for offset, item in enumerate(section.items):
-            if item.author not in ITEM_AUTHORS:
+            names = author_names(item.author)
+            if not names or any(name not in ITEM_AUTHORS for name in names) or len(names) != len(set(names)):
                 issues.append(issue(
                     f'sections[{index}].items[{offset}].author',
-                    'one of ' + ', '.join(ITEM_AUTHORS),
+                    'one or more of ' + ', '.join(ITEM_AUTHORS),
                     item.author,
                 ))
             else:
-                seen.append(item.author)
+                seen.extend(names)
     expected = expected_contributor_list(seen)
     if notes.contributors != expected:
         issues.append(issue(
             'contributors',
-            'appeared names once, fixed order, including Cindy and HarkenDeveloper-zhongziyu',
+            'developers once, fixed order, including HarkenDeveloper-zhongziyu; Cindy is not a developer',
             notes.contributors,
         ))
+    if notes.tool_thanks != (TOOL_THANKS,):
+        issues.append(issue('tool_thanks', TOOL_THANKS, notes.tool_thanks))
     return issues
+
+
+def text_lines(value):
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (clean(value),) if clean(value) else ()
+    if not isinstance(value, list):
+        return ('<invalid>',)
+    return tuple(line for line in (clean(item) for item in value) if line)
 
 
 def issue(field, expected, actual):
@@ -230,7 +252,7 @@ def content_issues(notes):
         issues.append(issue('release_date', 'YYYY-MM-DD', notes.release_date))
     if per_item_authors(notes.version):
         issues.extend(item_author_issues(notes))
-        blocked_names = ITEM_AUTHORS
+        blocked_names = (*ITEM_AUTHORS, 'Cindy')
     else:
         names = notes.contributors
         if 'Cindy' not in names or set(names) - CONTRIBUTORS or len(names) != len(set(names)):
@@ -238,23 +260,49 @@ def content_issues(notes):
         blocked_names = CONTRIBUTORS
     if not notes.sections or any(not section.items for section in notes.sections):
         issues.append(issue('sections', 'one or more nonempty sections', notes.item_count))
-    for field, chinese, _, required in iter_notes_text(notes):
-        if (required and not chinese) or PR_NUMBER.search(chinese) or any(
-            name in chinese for name in blocked_names
-        ):
-            issues.append(issue(field, 'nonempty, no PR number or contributor name', chinese))
+    issues.extend(prose_name_issues(notes, blocked_names, english_text=False))
     return issues
 
 
 def english_issues(notes):
-    blocked_names = ITEM_AUTHORS if per_item_authors(notes.version) else CONTRIBUTORS
-    return [
-        issue(field + '_en', 'nonempty English without Han text, PR number or contributor name', translation)
-        for field, _, translation, required in iter_notes_text(notes)
-        if (required and not english(translation))
-        or PR_NUMBER.search(translation)
-        or any(name in translation for name in blocked_names)
-    ]
+    blocked_names = (*ITEM_AUTHORS, 'Cindy') if per_item_authors(notes.version) else CONTRIBUTORS
+    issues = prose_name_issues(notes, blocked_names, english_text=True)
+    if per_item_authors(notes.version) and (
+        notes.tool_thanks_en != (TOOL_THANKS_EN,) or not english(TOOL_THANKS_EN)
+    ):
+        issues.append(issue('tool_thanks_en', TOOL_THANKS_EN, notes.tool_thanks_en))
+    return issues
+
+
+def prose_name_issues(notes, blocked_names, *, english_text):
+    '''Item text may name only the developers already listed on that item. Titles may not.'''
+    issues = []
+    field_suffix = '_en' if english_text else ''
+
+    def check(field, value, allowed):
+        blocked = tuple(name for name in blocked_names if name not in allowed)
+        if english_text:
+            invalid = not english(value) or PR_NUMBER.search(value) or any(name in value for name in blocked)
+            expected = 'nonempty English without Han text, PR number or unrelated name'
+        else:
+            invalid = not value or PR_NUMBER.search(value) or any(name in value for name in blocked)
+            expected = 'nonempty, no PR number or unrelated name'
+        if invalid:
+            issues.append(issue(field, expected, value))
+
+    check('headline' + field_suffix, notes.headline_en if english_text else notes.headline, ())
+    for index, section in enumerate(notes.sections):
+        check(f'sections[{index}].title{field_suffix}', section.title_en if english_text else section.title, ())
+        for offset, item in enumerate(section.items):
+            prefix = f'sections[{index}].items[{offset}]'
+            if item.title or item.title_en:
+                check(f'{prefix}.title{field_suffix}', item.title_en if english_text else item.title, ())
+            check(
+                f'{prefix}.text{field_suffix}',
+                item.text_en if english_text else item.text,
+                author_names(item.author) if per_item_authors(notes.version) else (),
+            )
+    return issues
 
 
 def note_differences(expected, actual, *, language, compare_headline=True, compare_author=False):
@@ -267,6 +315,9 @@ def note_differences(expected, actual, *, language, compare_headline=True, compa
 
     for field in ['version', 'release_date', 'contributors'] + (['headline' + suffix] if compare_headline else []):
         compare(field, getattr(expected, field), getattr(actual, field))
+    thanks_field = 'tool_thanks_en' if language == 'en' else 'tool_thanks'
+    if per_item_authors(expected.version) or per_item_authors(actual.version):
+        compare(thanks_field, getattr(expected, thanks_field), getattr(actual, thanks_field))
     compare('group_count', len(expected.sections), len(actual.sections))
     compare('item_count', expected.item_count, actual.item_count)
     for index, (left, right) in enumerate(zip(expected.sections, actual.sections)):
@@ -468,9 +519,12 @@ def capture_website(record, *, translated=False):
             ))
         else:
             rows.append((title, '', NoteItem(body, '', area)))
+    thanks = text_lines(record.get('thanks', record.get('notes')))
+    thanks_en = text_lines(record.get('thanks_en', record.get('thanksEn', record.get('notes_en'))))
     return Notes(
         clean(record.get('version')), clean(record.get('date')), '', '',
         tuple(clean(value) for value in record.get('contributors', [])), tuple(group_rows(rows)),
+        () if translated else thanks, thanks_en if translated else (),
     )
 
 
@@ -496,7 +550,7 @@ expectedVersion => {
   if (!release || release.hidden || !release.getClientRects().length) throw Error('Requested release is not rendered');
   const text = [];
   for (const [index, element] of Array.from(release.querySelectorAll(
-    'h2,h3,time,[data-update-headline],[data-update-credits],.update-area,.update-description'
+    'h2,h3,time,[data-update-headline],[data-update-thanks],[data-update-credits],.update-area,.update-description'
   )).entries()) {
     if (!element.getClientRects().length || !element.innerText.trim()) continue;
     const range = document.createRange();
@@ -526,6 +580,8 @@ expectedVersion => {
   if (!count || !text.length) throw Error('Rendered announcement has no measurable text');
   const footer = release.querySelector('[data-update-credits]');
   const credits = footer?.innerText.trim().split(' · ').filter(Boolean) ?? [];
+  const thanks = release.querySelector('[data-update-thanks]')?.innerText.trim() ?? '';
+  const englishPage = document.documentElement.dataset.locale !== 'zh';
   const items = groups.flatMap(group => {
     const heading = group.querySelector('h3');
     return Array.from(group.querySelectorAll('[data-update-item]')).map(item => ({
@@ -541,6 +597,7 @@ expectedVersion => {
              version: expectedVersion, date: release.querySelector('time')?.dateTime ?? '',
              headline: release.querySelector('[data-update-headline]')?.innerText ?? '',
              items, contributors: credits,
+             thanks: englishPage ? '' : thanks, thanks_en: englishPage ? thanks : '',
            } };
 }
 '''

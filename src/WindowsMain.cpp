@@ -4411,7 +4411,7 @@ static void PollQaCommandFile(AppState& state) {
     auto formatFilterIndexFromValue = [&](std::string value) -> int {
         std::transform(value.begin(), value.end(), value.begin(), ::toupper);
         if (value == "AIF") value = "AIFF";
-        for (std::size_t index = 1; index < aura::search::kAudioFormatFilters.size(); ++index) {
+        for (std::size_t index = 1; index < aura::search::AudioFormatFilterCount(); ++index) {
             if (value == aura::search::kAudioFormatFilters[index]) return static_cast<int>(index);
         }
         return 0;
@@ -10674,7 +10674,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                             dbFiles.push_back(pathUtf8);
                         }
                         else if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg" ||
-                            ext == ".wv" || ext == harken::clippackage::Extension ||
+                            ext == ".wv" || (harken::clippackage::AppEnabled && ext == harken::clippackage::Extension) ||
                             ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".wma") {
                             files.push_back(pathUtf8);
                         }

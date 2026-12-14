@@ -2,6 +2,7 @@
 // AppState.cpp - 应用状态、设置、标签页结构实现
 
 #include "AppState.h"
+#include "DatabaseSearchFilterBuilder.h"
 #include "FileTypeVisibilityPolicy.h"
 #include "Localization.h"   // L(id) used by shortcut preset names (knife-B explicit include)
 #include "Utils.h"
@@ -743,7 +744,7 @@ static bool AppStateHasActiveDbFilterForCoverWall(const AppState& state) {
     if (!state.artistFilterAlternates.empty()) return true;
     if (!state.albumFilterBuffer.empty()) return true;
     if (!state.categoryFilterBuffer.empty()) return true;
-    if (state.formatFilterIndex != 0) return true;
+    if (*aura::search::AudioFormatFilterAt(state.formatFilterIndex)) return true;
     if (state.channelFilterIndex != 0) return true;
     if (state.sampleRateFilterIndex != 0) return true;
     if (state.minDurationFilter > 0.0f) return true;
@@ -759,7 +760,7 @@ static bool AppStateHasActiveDbFilterForCoverWall(const AppState& state) {
     if (HasActivePillFilterState(state.instrumentPillState)) return true;
     if (!(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
           state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-          state.showWv && state.showClipPackage)) return true;
+          state.showWv && (!harken::clippackage::AppEnabled || state.showClipPackage))) return true;
     return false;
 }
 
@@ -775,7 +776,7 @@ static bool ListTabHasActiveDbFilterForCoverWall(const ListTab& tab) {
     if (!tab.subcategoryPrefixFilterText.empty() ||
         !tab.subcategoryFilterNormalized.empty() ||
         tab.subcategoryEmptyFilterActive) return true;
-    if (tab.formatFilterIndex != 0) return true;
+    if (*aura::search::AudioFormatFilterAt(tab.formatFilterIndex)) return true;
     if (tab.channelFilterIndex != 0) return true;
     if (tab.sampleRateFilterIndex != 0) return true;
     if (tab.minDurationFilter > 0.0f) return true;
@@ -791,7 +792,7 @@ static bool ListTabHasActiveDbFilterForCoverWall(const ListTab& tab) {
     if (HasActivePillFilterState(tab.instrumentPillState)) return true;
     if (!(tab.showWAV && tab.showMP3 && tab.showFLAC && tab.showOGG &&
           tab.showAIFF && tab.showM4A && tab.showWMA && tab.showOther &&
-          tab.showWv && tab.showClipPackage)) return true;
+          tab.showWv && (!harken::clippackage::AppEnabled || tab.showClipPackage))) return true;
     return false;
 }
 

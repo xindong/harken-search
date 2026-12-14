@@ -4,40 +4,26 @@
     {
       "version": "1.0.48",
       "release_date": "2026-12-12",
-      "headline": "分轨包、重新关联、元数据与扫描失败说明",
-      "headline_en": "Clip packages, relink, metadata and clearer scan failures",
+      "headline": "重新关联、元数据与扫描失败说明",
+      "headline_en": "Relink, metadata and clearer scan failures",
       "source": "Harken Search",
       "contributors": [
-        "Cindy",
         "HarkenDeveloper-zhongziyu",
-        "AesoVita",
-        "zqm-web"
+        "AesoVita"
+      ],
+      "notes": [
+        "感谢 Cindy 提供开发辅助"
+      ],
+      "notes_en": [
+        "Thanks to Cindy for development assistance."
       ],
       "sections": [
-        {
-          "title": "分轨包",
-          "title_en": "Clip packages",
-          "items": [
-            {
-              "name": "zqm-web",
-              "list": [
-                {
-                  "title": "剪辑包可以入库、试听、分轨，并拖出 WAV",
-                  "description": "入口：音效列表的文件类型里打开剪辑包。工作台显示各分轨，可以听整条、单独听一条、把一条拖成 WAV，也可以把选中的声音重新打包。导出采样率只有一项，几条分轨共用。",
-                  "title_en": "A clip package can be imported, auditioned, split and dragged out as WAV",
-                  "description_en": "The file-type filter opens a clip package. Its bench plays the mix or one track, drags a track out as WAV, and packs the selected sounds back into a clip package. Export sample rate is one shared setting.",
-                  "source": "Harken Search"
-                }
-              ]
-            }
-          ]
-        },
         {
           "title": "搜索与素材库",
           "title_en": "Search and library",
           "items": [
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "点击文件夹可以自动播放该目录第一个音频",
@@ -49,7 +35,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "选中文件夹后再搜，只在这个文件夹里找",
@@ -61,7 +47,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "使用次数列",
@@ -73,7 +59,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "UCS 子类列、筛选和 CSV",
@@ -85,7 +71,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "MP3、FLAC、OGG 的描述进主搜索",
@@ -97,7 +83,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "Harken 元数据列，和文件里原有的描述分开",
@@ -109,7 +95,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "相关路径只显示文件夹名",
@@ -121,7 +107,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "只有列头能调列宽",
@@ -133,7 +119,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "滚动、搜索时整行不再上下跳",
@@ -145,7 +131,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "试听热度是普通列",
@@ -157,7 +143,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "没有结果、还在搜索，都只在列表里说一句",
@@ -169,7 +155,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "搜索建议更干净，只读库里也还在",
@@ -181,7 +167,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "数据库路径条保持一行，靠边可以滚",
@@ -193,7 +179,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "从库里移除目录，不再做整库压缩",
@@ -205,7 +191,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "清理失效索引只动这次扫描的目录",
@@ -223,7 +209,7 @@
           "title_en": "Relink",
           "items": [
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "缺失文件可以成批重新关联",
@@ -235,7 +221,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "文件夹改名后，唯一的同名文件自动接上",
@@ -271,7 +257,7 @@
           "title_en": "Scanning and import",
           "items": [
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "扫描失败写明原因，空文件不进库",
@@ -283,7 +269,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "中文和其他非英文文件名不再被跳过",
@@ -295,7 +281,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "目录里的文件有变动，库里的数量跟着变",
@@ -307,7 +293,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "只读库也能清理这台电脑上的失效索引",
@@ -319,7 +305,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "文件类型里可以开关 WV",
@@ -331,7 +317,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "再次扫描会说明要跳过已入库的文件",
@@ -343,7 +329,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "补全浮层只报还没做完的数量",
@@ -355,7 +341,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "打开大库时先补索引，再扫描",
@@ -373,7 +359,7 @@
           "title_en": "Playback and waveform",
           "items": [
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "停止之后从头播放，暂停仍停在原地",
@@ -385,7 +371,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "主波形按频谱上色，能看到重音",
@@ -397,7 +383,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "拖动选区时，跟手卡片显示的是这一段",
@@ -409,7 +395,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "波形提示写明鼠标怎么操作",
@@ -427,7 +413,7 @@
           "title_en": "Similar sounds",
           "items": [
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "查找相似音效留在搜索参数旁边",
@@ -439,7 +425,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "重新核对相似音效能看到进度",
@@ -451,7 +437,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "分析报告窗口记住大小",
@@ -469,7 +455,7 @@
           "title_en": "Batch edit",
           "items": [
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "文件名和元数据在一处改，可以撤销",
@@ -481,7 +467,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "规则按钮跟着界面缩放，键盘也能到",
@@ -499,7 +485,7 @@
           "title_en": "Appearance, windows and fonts",
           "items": [
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "日夜主题可以选择已导入的主题",
@@ -511,7 +497,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "中文、英文、数字可以分开选字体",
@@ -523,7 +509,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "表情符号和冷僻字不再是方框",
@@ -535,7 +521,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "放到 200% 时，文字不被切掉",
@@ -547,7 +533,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "工业灰里，播放过的文件名能看出来",
@@ -559,7 +545,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "独立工具窗记住大小",
@@ -571,7 +557,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "文件浏览器的文件夹树和数据库一样",
@@ -583,7 +569,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "文字提示停大约一秒才出现",
@@ -601,7 +587,7 @@
           "title_en": "Task progress",
           "items": [
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "长时间任务的进度在右下角",
@@ -619,7 +605,7 @@
           "title_en": "External AI",
           "items": [
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "外部 AI 先授权，再按项连接",
@@ -637,7 +623,7 @@
           "title_en": "Updates and installation",
           "items": [
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "检查更新失败时，不再说正在下载",
@@ -649,7 +635,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "可以导出这次检查更新的诊断",
@@ -661,7 +647,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "安装按同意页和最后一页的勾选走",
@@ -673,7 +659,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "覆盖安装后，任务栏固定的图标换成新的",
@@ -685,7 +671,7 @@
               ]
             },
             {
-              "name": "Cindy",
+              "name": "HarkenDeveloper-zhongziyu",
               "list": [
                 {
                   "title": "这一版的更新说明有中文和英文",

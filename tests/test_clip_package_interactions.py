@@ -87,8 +87,9 @@ def test_clip_package_filter_is_persisted_and_clears_with_file_type_chips():
     assert '{"showClipPackage", state.showClipPackage ? "1" : "0"}' in MAIN
     assert "state.showClipPackage = true;" in MAIN  # All / clear paths
     chip = MAIN.split("// Check file-type visibility filter.", 1)[1].split("// Check channel filter", 1)[0]
-    assert "{state.showClipPackage, L(Filter_ClipPackages)}" in chip
-    assert "state.showWv && state.showClipPackage;" in chip
+    assert "AppEnabled ? L(Filter_ClipPackages) : nullptr" in chip
+    assert "if (!ft.label) continue;" in chip
+    assert "if (HasFileTypeFilter(state))" in chip
 
 
 def test_package_import_keeps_source_start_and_uses_a_unique_media_dir():

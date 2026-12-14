@@ -3292,7 +3292,7 @@ static bool g_inScopeDragPauseLatched = false;
 
 static bool KeepAudioRowDragInApplication(const AppState& state)
 {
-    if (!state.panelClipTracks.visible)
+    if (!harken::clippackage::AppEnabled || !state.panelClipTracks.visible)
         return false;
     const auto& io = ImGui::GetIO();
     if ((io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) &&
@@ -4233,7 +4233,7 @@ bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
 
 void StartClipPackageDrag(const std::string& path, bool reaperTransfer,
                           std::shared_ptr<const void> transfer) {
-    if (path.empty() || g_isDragging) return;
+    if (!harken::clippackage::AppEnabled || path.empty() || g_isDragging) return;
 #ifdef __APPLE__
     if (StartMacClipPackageDrag(path, reaperTransfer, std::move(transfer)))
         ImGui::ClearActiveID();
@@ -10000,7 +10000,7 @@ static bool UseReplacementCoverWallIntegratedMode(const AppState& state) {
 static bool HasFileTypeFilter(const AppState& state) {
     return !(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
              state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-             state.showWv && state.showClipPackage);
+             state.showWv && (!harken::clippackage::AppEnabled || state.showClipPackage));
 }
 
 // Unified popup typography / hierarchy helpers
@@ -10688,9 +10688,7 @@ static uint64_t SubmitAsyncSearch(AppState& state, const SearchFilter& filter, A
     req.folderFilterActive = state.folderFilterActive;
     req.selectedFolderPath = state.selectedFolderPath;
     req.hasAdvancedFilters = HasAdvancedDbFilters(state);
-    req.hasFileTypeFilter = !(state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-                              state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-                              state.showWv && state.showClipPackage);
+    req.hasFileTypeFilter = HasFileTypeFilter(state);
     req.playlistAggregatedView = state.playlistAggregatedView;
     // Capture the database revision when the request is submitted.
     // Carry it with the result so the apply site records the revision
@@ -17406,23 +17404,9 @@ static void RenderFolderTreeNode(AppState& state,
 // Helper: apply all active filters and refresh results
 // Filter results by file type visibility settings
 void FilterResultsByFileType(AppState& state) {
-    if (state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-        state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-        state.showWv && state.showClipPackage) {
-        return;  // All types visible, no filtering needed
-    }
-
-    std::vector<AudioRecord> filtered;
-    filtered.reserve(state.searchResults.size());
-
-    for (const auto& record : state.searchResults) {
-        if (state.shouldShowFile(record)) {
-            filtered.push_back(record);
-        }
-    }
-
-    state.searchResults = std::move(filtered);
-    state.bumpSearchResultsGen();
+    const auto before = state.searchResults.size();
+    aura::search::FilterResultsByFileTypePolicy(state, state.searchResults);
+    if (state.searchResults.size() != before) state.bumpSearchResultsGen();
 }
 
 // Random Sampling - Show random subset of files without repeating
@@ -19603,7 +19587,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
         {
             auto formatItems = aura::search::kAudioFormatFilters;
             formatItems.front() = L(Filter_All);
-            DrawSidebarEnumFilter("Format", &state.formatFilterIndex, formatItems.data(), static_cast<int>(formatItems.size()),
+            DrawSidebarEnumFilter("Format", &state.formatFilterIndex, formatItems.data(), static_cast<int>(aura::search::AudioFormatFilterCount()),
                 [&]() { applyMetaFilters(); });
         }
 
@@ -19938,9 +19922,11 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 state.showLosslessWavPack = false;
                 typesChanged = true;
             }
-            ImGui::SameLine(160);
-            typesChanged |= ImGui::Checkbox(L(Filter_ClipPackages), &state.showClipPackage);
-            ImGui::SameLine(240);
+            if constexpr (harken::clippackage::AppEnabled) {
+                ImGui::SameLine(160);
+                typesChanged |= ImGui::Checkbox(L(Filter_ClipPackages), &state.showClipPackage);
+            }
+            ImGui::SameLine(harken::clippackage::AppEnabled ? 240 : 160);
             if (ImGui::Checkbox(L(Main_ExtWvCheck), &state.showWv)) {
                 state.showLosslessWavPack = false;
                 typesChanged = true;
@@ -39562,7 +39548,8 @@ void RenderUI(AppState& state) {
             }
             ImGui::MenuItem(L(View_Spectrogram), nullptr, &state.showSpectrogram);
             ImGui::MenuItem(L(View_LoudnessOverlay), nullptr, &state.showLoudnessOverlay);
-            if (ImGui::MenuItem(L(View_ClipPackageTracks), nullptr, state.panelClipTracks.visible)) {
+            if (harken::clippackage::AppEnabled &&
+                ImGui::MenuItem(L(View_ClipPackageTracks), nullptr, state.panelClipTracks.visible)) {
                 if (state.panelClipTracks.visible) {
                     state.panelClipTracks.visible = false;
                     MarkSettingsDirty(state);
@@ -40228,6 +40215,11 @@ void RenderUI(AppState& state) {
     // one horizontal geometry. The preset dial can then terminate at the real
     // Results edge instead of drifting over the docked Info panel.
     const float minReadableCenterWidth = layoutTinyWidth ? 360.0f : (layoutCompactWidth ? 460.0f : 520.0f);
+    if constexpr (!harken::clippackage::AppEnabled) {
+        state.panelClipTracks.visible = false;
+        state.dockTabGroups.Detach("mod-clip-tracks");
+        if (g_dockLayout.Find("mod-clip-tracks")) g_dockLayout.Detach("mod-clip-tracks");
+    }
     const auto tabPanel = [&](std::string_view id) -> PanelState* {
         if (id == "info") return &state.panelFileInfo;
         if (id == "filter") return &state.panelSidebar;
@@ -40238,7 +40230,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-transfer") return &state.panelTransfer;
         if (id == "mod-batch-edit") return &state.panelBatchEdit;
         if (id == "mod-relink") return &state.panelRelink;
-        if (id == "mod-clip-tracks") return &state.panelClipTracks;
+        if (harken::clippackage::AppEnabled && id == "mod-clip-tracks") return &state.panelClipTracks;
         return nullptr;
     };
     const auto tabAvailable = [&](std::string_view id) {
@@ -44795,11 +44787,7 @@ void RenderUI(AppState& state) {
             // an explicit chip because hidden file types can make a populated
             // library look empty or "FLAC only".
             {
-                const bool allFileTypesVisible =
-                    state.showWAV && state.showMP3 && state.showFLAC && state.showOGG &&
-                    state.showAIFF && state.showM4A && state.showWMA && state.showOther &&
-                    state.showWv && state.showClipPackage;
-                if (!allFileTypesVisible) {
+                if (HasFileTypeFilter(state)) {
                     struct FileTypeVisibilityLabel {
                         bool visible;
                         const char* label;
@@ -44813,12 +44801,13 @@ void RenderUI(AppState& state) {
                         {state.showM4A, "M4A"},
                         {state.showWMA, "WMA"},
                         {state.showWv, "WV"},
-                        {state.showClipPackage, L(Filter_ClipPackages)},
+                        {state.showClipPackage, harken::clippackage::AppEnabled ? L(Filter_ClipPackages) : nullptr},
                         {state.showOther, L(Filter_OtherType)},
                     };
                     std::vector<std::string> enabledTypes;
                     int hiddenCount = 0;
                     for (const auto& ft : fileTypeLabels) {
+                        if (!ft.label) continue;
                         if (ft.visible) enabledTypes.emplace_back(ft.label);
                         else ++hiddenCount;
                     }
