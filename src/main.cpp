@@ -1062,7 +1062,8 @@ SwitchDatabase(AppState& state,
                std::string* outImmediateError = nullptr,
                int initialWaveformCacheMode = -1,
                bool overwriteExisting = false,
-               std::function<void(bool, const std::string&)> afterDeferredStart = {});
+               std::function<void(bool, const std::string&)> afterDeferredStart = {},
+               bool deferUcsStartupRepair = false);
 static bool SidebarClearAllGlyphButton(const char* id_str, const ImVec2& size_arg = ImVec2(30, 24), bool is_emphasized = false);
 bool HorizontalSplitter(const char* id, float* panelHeight, float minHeight = 50.0f, float maxHeight = 500.0f, float width = 0.0f, bool growWhenDraggingDown = false);
 void MaybeSkipLeadingSilence(AppState& state);
@@ -12314,7 +12315,9 @@ void PumpDatabaseSwitchIfPending(AppState& state) {
 #else
         constexpr bool writable = true;
 #endif
-        if (writable) {
+        const bool ucsStartupRepairPending =
+            state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending;
+        if (writable && !ucsStartupRepairPending) {
             state.backfillQueue.rebuildFromDatabase(&state.database, 4096);
             aura::GlobalBackfillWorkerPool().start(
                 pendingPath, state.backfillDbGeneration, &state.backfillQueue,
@@ -12430,11 +12433,12 @@ static bool SwitchDatabase(AppState& state,
                            std::string* outImmediateError,
                            int initialWaveformCacheMode,
                            bool overwriteExisting,
-                           std::function<void(bool, const std::string&)> afterDeferredStart) {
+                           std::function<void(bool, const std::string&)> afterDeferredStart,
+                           bool deferUcsStartupRepair) {
     StopCleanMissingCountProbe(state);   // 统计线程必须在连接切换前结束
-    if (RequestInfoMetadataLeave(state,[&state,newDbPathUtf8,allowCreate,initialWaveformCacheMode,overwriteExisting,afterDeferredStart=std::move(afterDeferredStart)] {
+    if (RequestInfoMetadataLeave(state,[&state,newDbPathUtf8,allowCreate,initialWaveformCacheMode,overwriteExisting,deferUcsStartupRepair,afterDeferredStart=std::move(afterDeferredStart)] {
         std::string error;
-        const bool started=SwitchDatabase(state,newDbPathUtf8,allowCreate,&error,initialWaveformCacheMode,overwriteExisting);
+        const bool started=SwitchDatabase(state,newDbPathUtf8,allowCreate,&error,initialWaveformCacheMode,overwriteExisting,{},deferUcsStartupRepair);
         if(afterDeferredStart) afterDeferredStart(started,error);
     })) return false;
     const std::string effectiveDbPathUtf8 = newDbPathUtf8.empty()
@@ -12552,7 +12556,7 @@ static bool SwitchDatabase(AppState& state,
 
 // 后台线程做所有可能阻塞的 teardown + open
     g_databaseSwitchWorkerRuntime.Start(
-        [&state, initialWaveformCacheMode, allowCreate, overwriteExisting, replacingCurrent,
+        [&state, initialWaveformCacheMode, allowCreate, overwriteExisting, replacingCurrent, deferUcsStartupRepair,
          featureStatistics = state.featureIndexStatistics,
          idleStatistics = state.idleAssetStatistics]() {
         aura::cover_cache::StopPersistence();
@@ -12573,7 +12577,7 @@ static bool SwitchDatabase(AppState& state,
                 initialWaveformCacheMode,
                 state.settings.autoReconcileOnStartup,
                 allowCreate, overwriteExisting, replacingCurrent,
-                &state.dbSwitchError, &state.dbSwitchRecoveryPath});
+                &state.dbSwitchError, &state.dbSwitchRecoveryPath, deferUcsStartupRepair});
     });
     return true;
 }
@@ -12583,6 +12587,10 @@ bool BeginSwitchDatabase(AppState& state, const std::string& newDbPathUtf8) {
 }
 
 #ifdef __APPLE__
+bool BeginStartupDatabaseSwitch(AppState& state, const std::string& pathUtf8) {
+    return SwitchDatabase(state, pathUtf8, false, nullptr, -1, false, {}, true);
+}
+
 static bool IsMissingRecordsCleanupActive(const AppState& state) {
     return state.isScanning.load() && state.scanPhase.load() == AppState::ScanPhase::RemoveMissing;
 }
