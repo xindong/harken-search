@@ -23,6 +23,7 @@
 #include <windows.h>
 #endif
 
+
 namespace HarkenSearch {
 namespace {
 
@@ -621,8 +622,34 @@ public:
             int inputBytes;
             std::string& folded;
         } token{static_cast<int>(input.size()), folded};
-        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input.data(), token.inputBytes, nullptr, 0)) {
-            return false;
+        const auto* bytes = reinterpret_cast<const unsigned char*>(input.data());
+        for (int index = 0; index < token.inputBytes;) {
+            const unsigned char lead = bytes[index];
+            int width = 1;
+            unsigned char minimum = 0;
+            if (lead < 0x80) {
+                width = 1;
+            } else if ((lead & 0xE0) == 0xC0) {
+                width = 2;
+                minimum = 0x80;
+            } else if ((lead & 0xF0) == 0xE0) {
+                width = 3;
+                minimum = 0x800;
+            } else if ((lead & 0xF8) == 0xF0) {
+                width = 4;
+                minimum = 0x10000;
+            } else {
+                return false;
+            }
+            if (index + width > token.inputBytes) return false;
+            unsigned int code = lead & (width == 1 ? 0x7F : width == 2 ? 0x1F : width == 3 ? 0x0F : 0x07);
+            for (int extra = 1; extra < width; ++extra) {
+                const unsigned char next = bytes[index + extra];
+                if ((next & 0xC0) != 0x80) return false;
+                code = (code << 6) | (next & 0x3F);
+            }
+            if (code < minimum || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return false;
+            index += width;
         }
         const int status = methods_.xTokenize(tokenizer_.get(), &token, FTS5_TOKENIZE_AUX, input.data(),
             token.inputBytes, [](void* data, int flags, const char* text, int bytes, int start, int end) noexcept {
