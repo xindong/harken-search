@@ -351,6 +351,22 @@ int main() {
         ImGui::End(); ImGui::Render();
     }
     Check(keyboardClicks == 1, "keyboard focus and Space activation");
+    {
+        ImGui::NewFrame();
+        ImGui::PushFont(nullptr, 28.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 8.0f));
+        const ImVec2 fitted = Style::EnsureTextCapacity("Apply", ImVec2(24.0f, 12.0f));
+        const ImVec2 text = ImGui::CalcTextSize("Apply");
+        Check(fitted.x >= text.x + 20.0f - 0.01f && fitted.y >= text.y + 16.0f - 0.01f,
+              "fixed height grows to the current font and frame padding");
+        const ImVec2 untouched = Style::EnsureTextCapacity("##visibility-switch", ImVec2(42.0f, 24.0f));
+        Check(untouched.x == 42.0f && untouched.y == 24.0f, "hidden ids keep their graphic size");
+        const ImVec2 fill = Style::EnsureTextCapacity("Fill", ImVec2(-1.0f, 0.0f));
+        Check(fill.x == -1.0f && fill.y == 0.0f, "auto and fill sizes stay with ImGui");
+        ImGui::PopStyleVar();
+        ImGui::PopFont();
+        ImGui::EndFrame();
+    }
     CheckCenteredLabelInk();
     ImGui::DestroyContext();
     std::printf("action button failures: %d\n", failures);

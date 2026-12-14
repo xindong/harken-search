@@ -6094,6 +6094,10 @@ add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy
 aura_set_test_labels(TestLegacyMp3SearchMigration db)
 add_test(NAME TestWritableLegacyHarkenMeta COMMAND TestDatabaseFeatures --writable-legacy-harken-meta)
 aura_set_test_labels(TestWritableLegacyHarkenMeta db)
+if(APPLE)
+    add_test(NAME TestReadOnlyLegacySearchSuggestions COMMAND TestDatabaseFeatures --readonly-legacy-suggestions)
+    aura_set_test_labels(TestReadOnlyLegacySearchSuggestions db)
+endif()
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
 add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)
@@ -6110,6 +6114,10 @@ add_test(NAME TestRelinkWorkflowPathUpdate COMMAND TestDatabaseFeatures)
 set_tests_properties(TestRelinkWorkflowPathUpdate PROPERTIES
     ENVIRONMENT "HARKEN_RELINK_PATH_UPDATE_ONLY=1")
 aura_set_test_labels(TestRelinkWorkflowPathUpdate db)
+add_test(NAME TestRelinkWorkflowBatchUpdate COMMAND TestDatabaseFeatures)
+set_tests_properties(TestRelinkWorkflowBatchUpdate PROPERTIES
+    ENVIRONMENT "HARKEN_RELINK_BATCH_UPDATE_ONLY=1")
+aura_set_test_labels(TestRelinkWorkflowBatchUpdate db)
 add_test(NAME TestRelinkWorkflowSearchReport COMMAND TestDatabaseFeatures)
 set_tests_properties(TestRelinkWorkflowSearchReport PROPERTIES
     ENVIRONMENT "HARKEN_RELINK_SEARCH_REPORT_ONLY=1")
@@ -7879,6 +7887,7 @@ elseif(APPLE)
         src/platform/filesystem_std.cpp
         tests/test_settings_encryption_layout_stub.cpp
         tests/test_utils_credentials_stub.cpp
+        tests/test_get_exe_dir_stub.cpp
     )
 else()
     target_sources(TestFeatureExtractor PRIVATE

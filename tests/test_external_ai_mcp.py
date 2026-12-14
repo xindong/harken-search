@@ -1055,6 +1055,66 @@ class ExternalAiMcpTest(unittest.TestCase):
         self.assertEqual(self.tool_payload(replies[2])["results"][0]["file_id"], 6)
         self.assertEqual(replies[3]["error"]["code"], -32602)
 
+    def test_one_connection_searches_selected_roots_and_reloads_each_grant(self):
+        document = write_authorization(self.fixture / "multi-root.json", self.root)
+        config = json.loads(document.read_text(encoding="utf-8"))
+        flags = ["--library-db", str(self.database), "--library-root", str(self.root),
+                 "--settings", str(document), "--library-id", LIBRARY_ID]
+
+        def save_roots(primary, secondary, read_names=True):
+            config["roots"] = [
+                {"path": str(self.root), "enabled": primary},
+                {"path": str(self.root / "wind"), "enabled": primary},
+                {"path": str(self.outside), "enabled": secondary},
+            ]
+            config["capabilities"]["readFileName"] = "read" if read_names else "none"
+            pending = document.with_suffix(".tmp")
+            pending.write_text(json.dumps(config), encoding="utf-8")
+            pending.replace(document)
+
+        def search(exchange, request_id, **parameters):
+            return exchange(call(SEARCH, {"query": "wind", "limit": 50, **parameters}, request_id))
+
+        def ids(reply):
+            return [row["file_id"] for row in self.tool_payload(reply)["results"]]
+
+        save_roots(True, True)
+        with self.live_session(flags) as exchange:
+            full = search(exchange, 1)
+            self.assertEqual(ids(full), [*range(1, 15), 99])
+            self.assertEqual(self.tool_payload(full)["results"][-1]["relative_path"], "wind/wind-outside.wav")
+            metadata = self.raw_tool_payload(exchange(call(METADATA, {"file_id": 99}, 10)))
+            self.assertEqual(metadata["status"], "ok")
+            self.assertEqual(metadata["relative_path"], "wind/wind-outside.wav")
+            self.assertNotIn(str(self.outside), json.dumps(metadata))
+            similar = self.tool_payload(exchange(call(SIMILAR, {"reference_id": 99}, 11)))
+            self.assertEqual(similar["status"], "index_required")
+            self.assert_no_echo(json.dumps(full).encode("utf-8"), b"")
+
+            head = search(exchange, 2, limit=14)
+            self.assertEqual(ids(head), list(range(1, 15)))
+            cursor = self.tool_payload(head)["next_cursor"]
+            self.assertEqual(ids(search(exchange, 3, limit=14, cursor=cursor)), [99])
+
+            stale = self.tool_payload(search(exchange, 4, limit=14))["next_cursor"]
+            save_roots(True, False)
+            self.assertEqual(search(exchange, 5, cursor=stale)["error"]["code"], -32602)
+            self.assertEqual(ids(search(exchange, 6)), list(range(1, 15)))
+
+            save_roots(False, True, read_names=False)
+            other = self.tool_payload(search(exchange, 7))["results"]
+            self.assertEqual([row["file_id"] for row in other], [99])
+            self.assertEqual(other[0]["relative_path"], "")
+            self.assertEqual(other[0]["name"], "")
+            self.assertTrue(other[0]["name_withheld"])
+
+            save_roots(False, False)
+            denied = self.raw_tool_payload(search(exchange, 8))
+            self.assertEqual(denied, {"status": "not_authorized", "results": []})
+
+            save_roots(True, True)
+            self.assertEqual(ids(search(exchange, 9)), [*range(1, 15), 99])
+
     def test_authorization_filter_happens_before_cursor_paging(self):
         selected = self.root / "wind" / "selected"
         selected.mkdir(parents=True, exist_ok=True)

@@ -2,6 +2,7 @@
 
 #include "platform/search_text_gb2312.h"
 
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <string>
@@ -92,12 +93,15 @@ inline const char* PinyinFor(uint32_t cp) {
         kMandarinPinyinEntries[entry] |
         (static_cast<uint16_t>(kMandarinPinyinEntries[entry + 1]) << 8));
     if (syllableIndex == kMandarinPinyinMissing) return nullptr;
-    size_t cursor = 0;
-    for (uint16_t i = 0; i < syllableIndex; ++i) {
-        while (kMandarinSyllablePool[cursor] != 0) ++cursor;
-        ++cursor;
-    }
-    return reinterpret_cast<const char*>(kMandarinSyllablePool + cursor);
+    static const auto syllableOffsets = [] {
+        std::array<size_t, sizeof(kMandarinSyllablePool)> offsets{};
+        size_t index = 0;
+        for (size_t cursor = 1; cursor < sizeof(kMandarinSyllablePool); ++cursor) {
+            if (kMandarinSyllablePool[cursor - 1] == 0) offsets[++index] = cursor;
+        }
+        return offsets;
+    }();
+    return reinterpret_cast<const char*>(kMandarinSyllablePool + syllableOffsets[syllableIndex]);
 }
 
 inline const char* const* KnownPinyinSyllables(size_t& count) {
@@ -249,7 +253,9 @@ inline std::string BuildSearchDataForFts(const std::string& input) {
         segmentHasCjkAfterSeparator = false;
     };
 
-    for (const Detail::Utf8Char& ch : Detail::DecodeUtf8(input)) {
+    size_t offset = 0;
+    Detail::Utf8Char ch;
+    while (Detail::DecodeNextUtf8(input, offset, ch)) {
         if (ch.codepoint < 0x80 && Detail::IsAsciiAlphaNum(static_cast<unsigned char>(ch.codepoint))) {
             flushPinyin();
             const char lowered = Detail::ToLowerAscii(static_cast<unsigned char>(ch.codepoint));

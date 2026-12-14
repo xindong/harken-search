@@ -43,6 +43,22 @@ class MaintenanceToolLayoutContract(unittest.TestCase):
                          "maint-group-cover", "maint-group-wave"):
             self.assertIn('su::Observe("%s")' % observed, TOOLS)
 
+    def test_mac_groups_explain_their_actions_without_hover(self) -> None:
+        for key in ("Main_HealthExplainHint", "Set_ClearSimilarAnalysisHint",
+                    "Set_CleanInvalidDescription", "Set_RebuildCoverDescription",
+                    "Set_ClearDetailHint", "Set_ClearMiniHint"):
+            with self.subTest(key=key):
+                self.assertIn(f'ImGui::TextWrapped("%s", L({key}));', TOOLS)
+                self.assertTrue(all(ENTRIES[key].get(language) for language in ("zh", "en", "ja")))
+
+    def test_mac_keeps_follow_up_tools_after_the_five_groups(self) -> None:
+        wave = TOOLS.index("heading(L(Set_WaveCache))")
+        supplementary = TOOLS.index("ImGui::TextUnformatted(L(Set_ScanFailureHistory));", wave)
+        relink = TOOLS.index("ActionButton(relinkLabel", supplementary)
+        self.assertRegex(TOOLS[wave:supplementary], r"#ifdef __APPLE__\s+drawWaveCache\(\);")
+        self.assertIn("ImGui::Separator();", TOOLS[wave:supplementary])
+        self.assertIn("state.showRelinkDialog = true;", TOOLS[relink:])
+
     def test_progress_row_is_reserved_so_buttons_never_move(self) -> None:
         self.assertIn("drawStatusRow", TOOLS)
         body = _between("auto drawStatusRow", "heading(L(Main_HealthCenterTitle))")
@@ -63,7 +79,7 @@ class MaintenanceToolLayoutContract(unittest.TestCase):
         self.assertIn('"maint-clean-cancel"', TOOLS)
 
     def test_cover_rebuild_progress_shows_percentage_and_scanned_count(self) -> None:
-        body = _between("heading(L(Set_GroupCoverIndex))", "heading(L(Set_ScanFailureHistory))")
+        body = _between("heading(L(Set_GroupCoverIndex))", "const auto drawWaveCache")
         self.assertIn("L(Scan_ProgressCountFmt)", body)
         self.assertRegex(body, r'snprintf\(\w+, sizeof\(\w+\), "%d%%  %s",')
         self.assertRegex(body, r'drawStatusRow\(rebuilding, progress, label,')

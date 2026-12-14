@@ -72,6 +72,11 @@ public:
             createError_ = replacement_.Error();
             return false;
         }
+#ifdef __APPLE__
+        if (request_.deferUcsStartupRepair) {
+            return database_.open(pathUtf8, true, Database::UcsIndexOpenPolicy::DeferDirtyRepair);
+        }
+#endif
         return database_.open(pathUtf8, true);
     }
 
@@ -103,6 +108,10 @@ public:
     int EnqueueStartupReconciliation() override {
 #ifdef __APPLE__
         if (sqlite3_db_readonly(database_.db(), "main") == 1) return 0;
+        if (database_.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending) {
+            DIAG_SYSTEM("Database", "SwitchDatabase AutoReconcile deferred: waiting for UCS startup repair");
+            return 0;
+        }
 #endif
         return database_.enqueueStartupReconciliation();
     }

@@ -95,7 +95,12 @@ inline ExternalAiClientConfigLocation ResolveExternalAiClientConfigLocation(
             return ConfigInDirectory(resolved, "config.toml");
         }
 
+        const auto home = AbsolutePath(inputs.userHome);
+#ifdef __APPLE__
+        const auto appData = home.empty() ? fs::path{} : home / "Library" / "Application Support";
+#else
         const auto appData = AbsolutePath(inputs.appData);
+#endif
         const auto cindyRoot = appData.empty() ? fs::path{} : ExistingDirectory(appData / "Cindy");
         if (client == ExternalAiClient::Cindy) {
             if (cindyRoot.empty()) return {};
@@ -115,7 +120,6 @@ inline ExternalAiClientConfigLocation ResolveExternalAiClientConfigLocation(
             if (!WithinDirectory(overridePath, cindyRoot)) return ConfigInDirectory(overridePath, "config.toml");
         }
 
-        const auto home = AbsolutePath(inputs.userHome);
         if (home.empty()) return {};
         const auto directory = ExistingDirectory(home / ".codex");
         if (directory.empty() || WithinDirectory(directory, cindyRoot)) return {};

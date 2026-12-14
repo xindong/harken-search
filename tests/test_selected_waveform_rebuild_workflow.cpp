@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+bool WaveformWorker::submitFullRebuildRequest(const std::string&, int64_t, bool) {
+    return true;
+}
+
 bool WaveformWorker::submitVisibleRequest(const std::string&) {
     return true;
 }
@@ -108,6 +112,10 @@ struct FakePorts final : SelectedWaveformRebuildStoragePort,
             "completed:" + std::to_string(stats.cleared) + ":" +
             std::to_string(stats.queued) + ":" +
             std::to_string(stats.pending));
+    }
+
+    bool submitFull(const std::string&, int64_t, bool) override {
+        return false;
     }
 
     bool submitMini(const std::string& filePath) override {

@@ -25,6 +25,7 @@ struct ReleaseNotesEntry {
     std::vector<std::string> contributors;
     std::vector<ReleaseNotesItem> items;
     std::vector<std::string> notes;
+    std::vector<std::string> notesEn;
     std::string headlineEn;
 };
 

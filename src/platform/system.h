@@ -312,8 +312,11 @@ void SetThreadBackgroundMode(bool enable);
 
 std::string OpenFileDialog(void* ownerWindow, const std::string& title,
                            const std::string& filter = "");
+// `filter` may name one file type as "label|*.ext". `initialName` pre-fills
+// the file name field.
 std::string SaveFileDialog(void* ownerWindow, const std::string& title,
-                           const std::string& filter = "");
+                           const std::string& filter = "", const std::string& initialDirectory = "",
+                           bool confirmOverwrite = true, const std::string& initialName = "");
 std::string BrowseFolderDialog(void* ownerWindow, const std::string& title = "",
                                const std::string& initialPathUtf8 = "");
 std::string BrowseFolderDialogModern(void* ownerWindow, const std::string& title);

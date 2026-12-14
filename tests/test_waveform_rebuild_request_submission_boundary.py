@@ -91,3 +91,8 @@ for forbidden in (
     assert forbidden not in SELECTED_WORKFLOW, forbidden
 
 print("PASS: waveform rebuild request submission boundary contracts")
+
+# A bulk full rebuild must preserve its intent through the worker handoff.
+assert "request.batchMiniOnly, request.fullMode" in WORKFLOW, (
+    "full rebuild must carry its force-refresh intent to worker submission"
+)

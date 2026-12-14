@@ -227,6 +227,8 @@
         editor.reaperConsentDestination.clear();
 #endif
         editor.page=state.openDawIntegrationSettings ? su::Page::DawIntegration : su::Page::Appearance;
+        const int requestedPage = su::QaRequestedSettingsPage().exchange(-1);
+        if (requestedPage >= 0) editor.page = static_cast<su::Page>(requestedPage);
         if (state.openRelinkMaintenanceSettings) {
             editor.page=su::Page::Library;
             requestAction("maintenance");
@@ -236,7 +238,10 @@
             editor.scrollToTop=true;
         }
         state.openDawIntegrationSettings=false;
-        editor.query[0]=0; editor.focusId.clear();
+        editor.query[0]=0;
+        if (requestedPage >= 0)
+            editor.focusId = requestedPage == static_cast<int>(su::Page::Interaction) ? "hotkey" : "themeEditor";
+        else editor.focusId.clear();
         editor.devices=state.audioEngine.enumerateOutputDevices();
         ImGui::OpenPopup("###HarkenSettings"); state.showSettingsDialog=false;
     }
@@ -274,6 +279,11 @@
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,1.f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(12,10));
     if (ImGui::BeginPopupModal("###HarkenSettings",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {
+        if (const int requested = su::QaRequestedSettingsPage().exchange(-1); requested >= 0) {
+            editor.page = static_cast<su::Page>(requested);
+            editor.focusId = requested == static_cast<int>(su::Page::Interaction) ? "hotkey" : "themeEditor";
+            editor.scrollToTop = false;
+        }
         {
         ReadingTextScope reading;
         // Preview the selected reading size throughout Settings, including sizes below 18 px.

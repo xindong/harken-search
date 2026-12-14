@@ -35,6 +35,7 @@ bool ParseHarkenSearchReleaseNotes(std::string_view bytes, std::vector<ReleaseNo
             entry.headlineEn = record.headlineEn;
             entry.contributors = record.contributors;
             entry.notes = record.notes;
+            entry.notesEn = record.notesEn;
             for (const auto& item : record.entries) {
                 if (item.group.empty()) {
                     entry.items.push_back({{}, item.title, item.description,

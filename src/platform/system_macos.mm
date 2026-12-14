@@ -510,10 +510,22 @@ std::string OpenFileDialog(void* /*ownerWindow*/, const std::string& title, cons
     return "";
 }
 
-std::string SaveFileDialog(void* /*ownerWindow*/, const std::string& title, const std::string& filter) {
+std::string SaveFileDialog(void* /*ownerWindow*/, const std::string& title, const std::string& filter,
+                           const std::string& initialDirectory, bool /*confirmOverwrite*/,
+                           const std::string& initialName) {
     @autoreleasepool {
         NSSavePanel* panel = [NSSavePanel savePanel];
         [panel setTitle:[NSString stringWithUTF8String:title.c_str()]];
+        if (!initialName.empty()) {
+            NSString* name = [NSString stringWithUTF8String:initialName.c_str()];
+            if (name)
+                [panel setNameFieldStringValue:name];
+        }
+        if (!initialDirectory.empty()) {
+            NSString* initial = [NSString stringWithUTF8String:initialDirectory.c_str()];
+            if (initial)
+                [panel setDirectoryURL:[NSURL fileURLWithPath:initial isDirectory:YES]];
+        }
         if ([panel runModal] == NSModalResponseOK) {
             return std::string([[[panel URL] path] UTF8String]);
         }
