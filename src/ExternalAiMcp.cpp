@@ -1,4 +1,5 @@
 #include "platform/filesystem.h"
+#include "platform/named_pipe_exchange.h"
 #include "ExternalAiAuthorization.h"
 #include "ExternalAiClientLink.h"
 #include "ExternalAiLibrary.h"
@@ -21,13 +22,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
-#ifdef _WIN32
-#include <cstdio>
-#include <fcntl.h>
-#include <io.h>
-#include <windows.h>
-#endif
 
 namespace {
 
@@ -980,45 +974,9 @@ private:
     static bool CallPlaylistBridge(const std::string& libraryId, const std::string& requestBody,
                                    std::string& responseBody)
     {
-#ifdef _WIN32
         const std::string pipePath = "\\\\.\\pipe\\harken-external-ai-" + BridgeHashLibraryId(libraryId);
-        const std::wstring name(pipePath.begin(), pipePath.end());
-        // The Harken side reads and writes synchronously, so the client does too;
-        // mixing synchronous and overlapped ends of one pipe does not work.
-        if (!WaitNamedPipeW(name.c_str(), 2000)) {
-            return false;
-        }
-        HANDLE pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                                  OPEN_EXISTING, 0, nullptr);
-        if (pipe == INVALID_HANDLE_VALUE) {
-            return false;
-        }
-        const std::string payload = requestBody + "\n";
-        DWORD written = 0;
-        std::string incoming(8192, '\0');
-        DWORD read = 0;
-        const bool sent = WriteFile(pipe, payload.data(), static_cast<DWORD>(payload.size()),
-                                    &written, nullptr) != FALSE;
-        const bool received = sent && ReadFile(pipe, &incoming[0],
-                                               static_cast<DWORD>(incoming.size()), &read, nullptr) != FALSE
-                             && read > 0;
-        if (received) {
-            incoming.resize(read);
-            const auto newline = incoming.find('\n');
-            if (newline != std::string::npos) {
-                incoming.resize(newline);
-            }
-            responseBody = incoming;
-        }
-        CloseHandle(pipe);
-        return received;
-#else
-        (void)libraryId;
-        (void)requestBody;
-        (void)responseBody;
-        return false;
-#endif
-    }
+        return Platform::ExchangeNamedPipeLine(pipePath, requestBody, responseBody, 2000);
+}
 
     Json ApplyPlaylistPack(const Json& id, const Json& arguments)
     {
@@ -1536,7 +1494,7 @@ int main(int argc, char** argv)
 {
     try {
 #ifdef _WIN32
-        if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1) {
+        if (!Platform::SetStandardStreamsBinary()) {
             std::cerr << "HarkenExternalAiMcp: could not configure stdio.\n";
             return 1;
         }

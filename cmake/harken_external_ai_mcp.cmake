@@ -34,7 +34,7 @@ add_test(NAME TestExternalAiLibrary COMMAND TestExternalAiLibrary "${CMAKE_CURRE
 set_tests_properties(TestExternalAiLibrary PROPERTIES TIMEOUT 30)
 aura_set_test_labels(TestExternalAiLibrary core)
 
-add_executable(HarkenExternalAiMcp EXCLUDE_FROM_ALL src/ExternalAiMcp.cpp src/ExternalAiClientLink.cpp)
+add_executable(HarkenExternalAiMcp EXCLUDE_FROM_ALL src/ExternalAiMcp.cpp src/ExternalAiClientLink.cpp src/platform/named_pipe_exchange.cpp)
 target_link_libraries(HarkenExternalAiMcp PRIVATE HarkenExternalAiLibrary)
 if(MSVC)
     target_compile_options(HarkenExternalAiMcp PRIVATE /W3 /utf-8)
