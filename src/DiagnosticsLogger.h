@@ -75,7 +75,7 @@ public:
 
     // ---- 开关 ----
     void setEnabled(bool on);
-    bool isEnabled() const   { return m_enabled.load(std::memory_order_relaxed); }
+    static bool isEnabled() { return m_enabled.load(std::memory_order_relaxed); }
     void setOutputPath(const std::string& pathUtf8);
 
     // ---- 分项监听：空=全部，非空=仅写入该 category ----
@@ -168,7 +168,7 @@ private:
     void startWriter();
     void stopWriter();
 
-    std::atomic<bool>          m_enabled{false};
+    inline static std::atomic<bool> m_enabled{false};
     static constexpr int64_t   kRetentionWindowMs = DiagLogSnapshot::kWindowMs;
     static constexpr size_t    kMemorySafetyEntries = DiagLogSnapshot::kCapacityLimit;
     size_t                     m_maxEntries = kMemorySafetyEntries;
@@ -217,7 +217,7 @@ public:
     DiagScopedTimer(const char* category, const char* detail = "")
         : m_category(category), m_detail(detail)
     {
-        if (DiagnosticsLogger::instance().isEnabled()) {
+        if (DiagnosticsLogger::isEnabled()) {
             m_start = std::chrono::steady_clock::now();
             m_active = true;
         }
@@ -253,21 +253,21 @@ public:
 #define DIAG_SCOPED_DETAIL(category, detail) \
     DiagScopedTimer _diagTimer_##__LINE__(category, detail)
 #define DIAG_ACTION(category, detail) \
-    do { if (DiagnosticsLogger::instance().isEnabled()) \
+    do { if (DiagnosticsLogger::isEnabled()) \
         DiagnosticsLogger::instance().logAction(category, detail); } while(0)
 #define DIAG_ACTION_FMT(category, fmt, ...) \
-    do { if (DiagnosticsLogger::instance().isEnabled()) { \
+    do { if (DiagnosticsLogger::isEnabled()) { \
         char _diag_buf[192]; _diag_buf[0] = 0; \
         snprintf(_diag_buf, sizeof(_diag_buf), fmt, __VA_ARGS__); \
         DiagnosticsLogger::instance().logAction(category, _diag_buf); } } while(0)
 #define DIAG_METRIC(category, detail, value) \
-    do { if (DiagnosticsLogger::instance().isEnabled()) \
+    do { if (DiagnosticsLogger::isEnabled()) \
         DiagnosticsLogger::instance().logMetric(category, detail, value); } while(0)
 #define DIAG_SYSTEM(category, detail) \
-    do { if (DiagnosticsLogger::instance().isEnabled()) \
+    do { if (DiagnosticsLogger::isEnabled()) \
         DiagnosticsLogger::instance().logSystem(category, detail); } while(0)
 #define DIAG_SYSTEM_FMT(category, fmt, ...) \
-    do { if (DiagnosticsLogger::instance().isEnabled()) { \
+    do { if (DiagnosticsLogger::isEnabled()) { \
         char _diag_buf[192]; _diag_buf[0] = 0; \
         snprintf(_diag_buf, sizeof(_diag_buf), fmt, __VA_ARGS__); \
         DiagnosticsLogger::instance().logSystem(category, _diag_buf); } } while(0)

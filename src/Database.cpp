@@ -7882,13 +7882,42 @@ static bool StripGlobalTextIndexForFolder(Database::BuiltSearchQuery& bq) {
 }
 
 // A bounded probe avoids scanning every row in a large folder for rare terms.
+static constexpr int kTextIndexProbeLimit = 512;
+
+static std::string_view LiteralTrigramTerm(const Database::BuiltSearchQuery& query) {
+    if (query.fromClause.rfind("FROM (", 0) != 0 || query.bindValues.size() < 2) return {};
+    const std::string_view match = query.bindValues[1];
+    if (match.size() < 5 || match.front() != '"' || match.back() != '"') return {};
+    const auto term = match.substr(1, match.size() - 2);
+    if (term.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string_view::npos) {
+        return {};
+    }
+    return term;
+}
+
+static bool FolderPrefixHasManyTrigramMatches(sqlite3* db, const std::string& folder, std::string_view term) {
+    if (term.empty()) return false;
+    const char* sql =
+        "SELECT 1 FROM (SELECT file_name FROM audio_files "
+        "INDEXED BY idx_files_folder_name_natural WHERE folder_path = ? "
+        "ORDER BY file_name COLLATE AURA_NATURAL LIMIT 2048) "
+        "WHERE instr(lower(file_name), ?) > 0 LIMIT 1 OFFSET ?";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_text(stmt, 1, folder.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, term.data(), static_cast<int>(term.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 3, kTextIndexProbeLimit - 1);
+    const bool many = sqlite3_step(stmt) == SQLITE_ROW;
+    sqlite3_finalize(stmt);
+    return many;
+}
+
 static bool TextIndexHasManyMatches(sqlite3* db, const Database::BuiltSearchQuery& bq) {
-    constexpr int probeLimit = 512;
     const auto hasMany = [db](const char* query, const std::string& match) {
         sqlite3_stmt* stmt = nullptr;
         if (sqlite3_prepare_v2(db, query, -1, &stmt, nullptr) != SQLITE_OK) return true;
         sqlite3_bind_text(stmt, 1, match.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int(stmt, 2, probeLimit - 1);
+        sqlite3_bind_int(stmt, 2, kTextIndexProbeLimit - 1);
         const int result = sqlite3_step(stmt);
         sqlite3_finalize(stmt);
         return result != SQLITE_DONE;
@@ -7909,7 +7938,9 @@ static void MaybeDrivePlainKeywordFromFolderIndex(Database& db,
     if (!bq.hasFtsJoin || bq.parseError || !PlainKeywordCanUseFolderIndex(filter)) return;
     const int64_t folderFiles = db.countFolderPathRange(filter.folderPath);
     if (folderFiles <= 0 || folderFiles > kFolderPlainKeywordIndexMaxFiles) return;
-    if (folderFiles > 4096 && !TextIndexHasManyMatches(connection, bq)) return;
+    if (folderFiles > 4096 &&
+        !FolderPrefixHasManyTrigramMatches(connection, filter.folderPath, LiteralTrigramTerm(bq)) &&
+        !TextIndexHasManyMatches(connection, bq)) return;
     if (!StripGlobalTextIndexForFolder(bq)) return;
     DIAG_ACTION_FMT("Search", "FolderIndexPlainKeyword: files=%lld", (long long)folderFiles);
 }
@@ -8190,6 +8221,68 @@ static std::vector<std::string> SearchPageFolders(sqlite3* db, const std::string
     return folders;
 }
 
+// A legacy leaf has no persisted cardinality. A complete window of matches
+// found by the visible-field predicate is also a complete text-index page when
+// every selected row is a literal trigram hit. Cap the index walk before
+// applying the predicate so a sparse term can fall back to the text index.
+static std::optional<std::vector<AudioRecord>> TryLegacyLeafKeywordPage(
+    sqlite3* db, const SearchFilter& filter, const Database::BuiltSearchQuery& query,
+    const std::string& columns, int limit) {
+    if (limit <= 0 || limit > 500) return std::nullopt;
+    const auto term = LiteralTrigramTerm(query);
+    if (term.empty() || term != filter.keyword) return std::nullopt;
+    Database::BuiltSearchQuery guarded = query;
+    if (!StripGlobalTextIndexForFolder(guarded)) return std::nullopt;
+    sqlite3_stmt* stmt = nullptr;
+    const char* schema =
+        "SELECT 1 FROM sqlite_schema WHERE name = 'audio_files_name_trigram_idx' "
+        "AND NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'search_folder_counts')";
+    if (sqlite3_prepare_v2(db, schema, -1, &stmt, nullptr) != SQLITE_OK) return std::nullopt;
+    const bool legacy = sqlite3_step(stmt) == SQLITE_ROW;
+    sqlite3_finalize(stmt);
+    if (!legacy) return std::nullopt;
+
+    const char* boundarySql =
+        "SELECT file_name FROM audio_files INDEXED BY idx_files_folder_name_natural "
+        "WHERE folder_path = ? ORDER BY file_name COLLATE AURA_NATURAL, id LIMIT 1 OFFSET 2048";
+    if (sqlite3_prepare_v2(db, boundarySql, -1, &stmt, nullptr) != SQLITE_OK) return std::nullopt;
+    sqlite3_bind_text(stmt, 1, filter.folderPath.c_str(), -1, SQLITE_TRANSIENT);
+    const int boundaryRc = sqlite3_step(stmt);
+    const std::string boundary = boundaryRc == SQLITE_ROW ? safeGetText(stmt, 0) : std::string{};
+    sqlite3_finalize(stmt);
+    if (boundaryRc != SQLITE_ROW && boundaryRc != SQLITE_DONE) return std::nullopt;
+
+    const bool completeFolder = boundaryRc == SQLITE_DONE;
+    const std::string sql = "SELECT " + columns +
+        (completeFolder ? " " : ", instr(lower(af.file_name), ?) ") +
+        guarded.fromClause + " " + guarded.whereClause +
+        (boundaryRc == SQLITE_ROW ? " AND af.file_name COLLATE AURA_NATURAL < ?" : "") +
+        " ORDER BY af.file_name COLLATE AURA_NATURAL, af.id LIMIT ?";
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return std::nullopt;
+    int bind = 1;
+    if (!completeFolder) {
+        sqlite3_bind_text(stmt, bind++, term.data(), static_cast<int>(term.size()), SQLITE_TRANSIENT);
+    }
+    for (const auto& value : guarded.bindValues) {
+        sqlite3_bind_text(stmt, bind++, value.c_str(), -1, SQLITE_TRANSIENT);
+    }
+    if (boundaryRc == SQLITE_ROW) {
+        sqlite3_bind_text(stmt, bind++, boundary.c_str(), -1, SQLITE_TRANSIENT);
+    }
+    sqlite3_bind_int(stmt, bind, limit);
+    std::vector<AudioRecord> rows;
+    rows.reserve(limit);
+    int rc;
+    const int literalColumn = sqlite3_column_count(stmt) - 1;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW &&
+           (completeFolder || sqlite3_column_int(stmt, literalColumn) != 0)) {
+        rows.push_back(recordFromStatement(stmt));
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE || (!completeFolder && rows.size() != static_cast<size_t>(limit))) return std::nullopt;
+    return rows;
+}
+
 // ---------------------------------------------------------------------------
 // Paginated search using the shared buildSearchWhere result.
 // ---------------------------------------------------------------------------
@@ -8254,6 +8347,17 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
             bq.hasFtsJoin = false;
         }
         ftsFallbackMs = MsSince(tFts);
+    }
+    const std::string searchColumns = std::string(SearchRecordColumns(m_hasHarkenMeta)) +
+        (m_hasId3TextTags ? ", af.id3_text_tags" : "");
+    if (exactFolder && bq.hasFtsJoin && offset == 0) {
+        if (auto page = TryLegacyLeafKeywordPage(m_db, filter, bq, searchColumns, limit)) {
+            for (auto& record : *page) {
+                record.matchSource = DeriveSearchMatchSource(
+                    record, filter, explainPowerFields.keyword, explainQuery, explainHasPowerFieldMetadata);
+            }
+            return std::move(*page);
+        }
     }
     MaybeDrivePlainKeywordFromFolderIndex(*this, m_db, filter, bq);
     if (exactFolder && bq.hasFtsJoin) {
@@ -8354,8 +8458,6 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         // and sorting a million candidates in a temp B-tree.
         fromClauseForSearch = "FROM audio_files af INDEXED BY idx_files_name_natural";
     }
-    const std::string searchColumns = std::string(SearchRecordColumns(m_hasHarkenMeta)) +
-        (m_hasId3TextTags ? ", af.id3_text_tags" : "");
     if (folderSnapshot && !exactFolder && limit > 0 && offset >= 0 && offset <= 4096 &&
         limit <= 1000 && bq.fromClause == "FROM audio_files af INDEXED BY idx_files_folder_name_natural" &&
         coverInClause.empty()) {
@@ -8467,6 +8569,7 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     auto tStep = std::chrono::steady_clock::now();
     double firstRowMs = -1.0;
     int rc = SQLITE_ROW;
+    if (limit > 0) results.reserve((std::min)(limit, 1000));
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         if (results.empty()) firstRowMs = MsSince(tStep);
         if (cursorApplies && skippedRows > 0) {
