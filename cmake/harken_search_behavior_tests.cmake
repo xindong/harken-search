@@ -7884,6 +7884,7 @@ elseif(APPLE)
         src/platform/filesystem_std.cpp
         tests/test_settings_encryption_layout_stub.cpp
         tests/test_utils_credentials_stub.cpp
+        tests/test_get_exe_dir_stub.cpp
     )
 else()
     target_sources(TestFeatureExtractor PRIVATE
