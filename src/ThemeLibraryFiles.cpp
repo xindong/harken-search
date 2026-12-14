@@ -208,13 +208,22 @@ ImportResult InstallImportedTheme(const fs::path& settingsFile, const std::strin
 
 std::vector<fs::path> ListThemes(const fs::path& libraryDir) {
     std::vector<fs::path> themes;
-    if (libraryDir.empty() || !Platform::FileSystem::IsDirectory(libraryDir.u8string())) {
+    const auto root = libraryDir.u8string();
+    if (root.empty() || !Platform::FileSystem::IsDirectory(root)) {
         return themes;
     }
-    std::error_code ec;
-    for (fs::directory_iterator it(libraryDir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (!it->is_regular_file(ec) || ec) { ec.clear(); continue; }
-        const fs::path path = it->path();
+    Platform::FileSystem::DirectoryIterator iterator;
+    if (!iterator.Open(root, false, true)) return themes;
+    std::string previous;
+    for (;;) {
+        Platform::FileSystem::DirectoryEntry entry;
+        const auto status = iterator.Next(entry);
+        if (status == Platform::FileSystem::DirectoryReadStatus::End) break;
+        if (status != Platform::FileSystem::DirectoryReadStatus::Entry || entry.pathUtf8.empty()) break;
+        if (entry.pathUtf8 == previous) break;
+        previous = entry.pathUtf8;
+        if (!entry.isRegularFile) continue;
+        const fs::path path = fs::u8path(entry.pathUtf8);
         if (ToLowerAscii(path.extension().u8string()) != ".json") continue;
         themes.push_back(path);
     }
