@@ -281,8 +281,3 @@ bool IsLocalVolumeRoot(const std::filesystem::path& root) {
 } // namespace Platform::FileSystem
 
 #endif // _WIN32
-
-bool IsLocalVolumeRoot(const std::filesystem::path& root) {
-    const auto type = GetDriveTypeW(root.c_str());
-    return type == DRIVE_FIXED || type == DRIVE_REMOVABLE || type == DRIVE_CDROM || type == DRIVE_RAMDISK;
-}

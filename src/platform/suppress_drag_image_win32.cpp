@@ -5,6 +5,7 @@
 #endif
 #include <windows.h>
 #include <ole2.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 
 #include <cstdint>
@@ -44,4 +45,4 @@ void SuppressDefaultDragImage(IDataObject* dataObject) {
     }
     helper->Release();
 }
-
+#endif
