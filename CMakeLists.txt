@@ -3471,8 +3471,8 @@ aura_set_test_labels(VorbisMetadataReader core)
 # /MD in Debug).
 add_library(harken_clip_package INTERFACE)
 target_sources(harken_clip_package INTERFACE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/clippackage/ClipPackage.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/clippackage/PreviewDecoder.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/clip_package_archive.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/clip_package_preview_decoder.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/audio_decoding_backends.cpp")
 set(HARKEN_CLIP_TIMELINE_SOURCES
     src/clippackage/Timeline.cpp src/clippackage/PackageWriter.cpp thirdparty/tinyxml2/tinyxml2.cpp)

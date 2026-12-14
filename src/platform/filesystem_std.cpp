@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 
 #ifdef __APPLE__
 #include <cstdlib>
@@ -659,4 +660,73 @@ bool AtomicFileReplace(const std::string& targetPathUtf8, const std::string& sou
 }
 #endif
 
+
+std::optional<std::string> ReadBinaryFileIfSizeAtMost(const std::filesystem::path& path,
+                                                      std::uint64_t maxBytes) {
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path, error);
+    if (error || size == 0 || size > maxBytes) return std::nullopt;
+    std::ifstream input(path, std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(size), ' ');
+    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        input.peek() != std::char_traits<char>::eof()) {
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+#ifdef __APPLE__
+std::string ImmutableDatabaseUri(const std::string& dbPath) {
+    std::error_code error;
+    const auto path = std::filesystem::canonical(std::filesystem::path(dbPath), error);
+    if (error) return {};
+
+    const auto status = std::filesystem::status(path, error);
+    using Permissions = std::filesystem::perms;
+    constexpr auto writePermissions = Permissions::owner_write |
+                                      Permissions::group_write |
+                                      Permissions::others_write;
+    if (error || !std::filesystem::is_regular_file(status) ||
+        status.permissions() == Permissions::unknown ||
+        (status.permissions() & writePermissions) != Permissions::none) {
+        return {};
+    }
+
+    const std::string pathUtf8 = path.string();
+    for (const char* suffix : {"-wal", "-shm", "-journal"}) {
+        if (ProbePath(pathUtf8 + suffix) != PathStatus::Missing) return {};
+    }
+
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string uri = "file:";
+    for (const unsigned char byte : pathUtf8) {
+        if (byte == '%' || byte == '?' || byte == '#') {
+            uri += '%';
+            uri += hex[byte >> 4];
+            uri += hex[byte & 0x0F];
+        } else {
+            uri += static_cast<char>(byte);
+        }
+    }
+    return uri + "?immutable=1";
+}
+
+AppleMount ProbeAppleLocalDirectory(const std::filesystem::path& path) {
+    struct statfs volume{};
+    if (statfs(path.c_str(), &volume) != 0) {
+        return {errno == ENOENT ? AppleMountStatus::Missing : AppleMountStatus::Rejected, {}};
+    }
+    if (!(volume.f_flags & MNT_LOCAL)) return {AppleMountStatus::Rejected, {}};
+    std::error_code error;
+    if (!std::filesystem::is_directory(path, error) || error) return {AppleMountStatus::Rejected, {}};
+    return {AppleMountStatus::Ready, volume.f_mntonname};
+}
+
+bool AppleMountPoint(const std::filesystem::path& path, std::string& mountPoint) {
+    struct statfs volume{};
+    if (statfs(path.c_str(), &volume) != 0) return false;
+    mountPoint = volume.f_mntonname;
+    return true;
+}
+#endif
 } // namespace Platform::FileSystem

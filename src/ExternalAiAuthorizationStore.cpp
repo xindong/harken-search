@@ -11,8 +11,6 @@
 #include <utility>
 
 #ifdef __APPLE__
-#include <cerrno>
-#include <sys/mount.h>
 #endif
 
 namespace HarkenSearch {
@@ -351,20 +349,15 @@ ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& root
         for (const auto& part : candidate.relative_path()) {
             if (part == "." || part == "..") return {};
         }
-        struct statfs volume{};
-        if (statfs(candidate.c_str(), &volume) != 0) {
-            if (errno == ENOENT) continue;
-            return {};
-        }
-        if (!(volume.f_flags & MNT_LOCAL)) return {};
-        std::error_code error;
-        if (!fs::is_directory(candidate, error) || error) return {};
+        const auto volume = Platform::FileSystem::ProbeAppleLocalDirectory(candidate);
+        if (volume.status == Platform::FileSystem::AppleMountStatus::Missing) continue;
+        if (volume.status != Platform::FileSystem::AppleMountStatus::Ready) return {};
         auto path = candidate.lexically_normal();
         if (!path.has_filename() && path.has_relative_path()) path = path.parent_path();
         if (firstRoot.empty()) {
             firstRoot = commonRoot = path;
-            firstVolume = volume.f_mntonname;
-        } else if (firstVolume != volume.f_mntonname) {
+            firstVolume = volume.mountPoint;
+        } else if (firstVolume != volume.mountPoint) {
             spansVolumes = true;
         } else if (!spansVolumes) {
             const auto isAncestor = [&](const fs::path& parent) {
@@ -374,8 +367,8 @@ ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& root
         }
     }
     if (commonRoot.empty() || spansVolumes) return {firstRoot.u8string(), spansVolumes};
-    struct statfs commonVolume{};
-    if (statfs(commonRoot.c_str(), &commonVolume) != 0 || firstVolume != commonVolume.f_mntonname) {
+    std::string commonMount;
+    if (!Platform::FileSystem::AppleMountPoint(commonRoot, commonMount) || firstVolume != commonMount) {
         return {firstRoot.u8string(), false};
     }
     return {commonRoot.u8string(), false};

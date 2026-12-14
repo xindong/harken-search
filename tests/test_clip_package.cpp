@@ -3,6 +3,7 @@
 #include "clippackage/Timeline.h"
 #include "clippackage/Draft.h"
 #include "platform/audio_decoding_backends.h"
+#include "miniaudio.h"
 #include <cmath>
 #include <fstream>
 #include <iostream>

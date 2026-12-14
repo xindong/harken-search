@@ -5,8 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
-#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -25,17 +24,16 @@ inline constexpr std::size_t MaxResourceBytes = std::size_t{128} << 20;
 class Archive {
   public:
     explicit Archive(const std::filesystem::path &path);
+    ~Archive();
+    Archive(const Archive&) = delete;
+    Archive& operator=(const Archive&) = delete;
     // Replaces `data` with the resource bytes. Returns false when the resource
     // is absent, empty, larger than `limit`, or fails to unpack.
     bool Read(const std::string &resource, std::size_t limit, std::vector<uint8_t> &data);
 
   private:
-    struct Entry {
-        uint64_t offset, storedSize, size;
-        bool compressed;
-    };
-    std::ifstream input_;
-    std::map<std::string, Entry> entries_;
+    struct Storage;
+    std::unique_ptr<Storage> storage_;
 };
 
 } // namespace harken::clippackage

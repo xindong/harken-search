@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -199,5 +201,22 @@ private:
 
 bool AtomicFileReplace(const std::string& targetPathUtf8,
                        const std::string& sourcePathUtf8);
+
+
+std::optional<std::string> ReadBinaryFileIfSizeAtMost(const std::filesystem::path& path,
+                                                      std::uint64_t maxBytes);
+
+#ifdef __APPLE__
+std::string ImmutableDatabaseUri(const std::string& dbPath);
+
+enum class AppleMountStatus { Missing, Rejected, Ready };
+struct AppleMount {
+    AppleMountStatus status = AppleMountStatus::Rejected;
+    std::string mountPoint;
+};
+// Same local-volume and directory check the external AI root selection used.
+AppleMount ProbeAppleLocalDirectory(const std::filesystem::path& path);
+bool AppleMountPoint(const std::filesystem::path& path, std::string& mountPoint);
+#endif
 
 } // namespace Platform::FileSystem
