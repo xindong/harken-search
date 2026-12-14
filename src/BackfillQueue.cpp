@@ -28,6 +28,7 @@ namespace {
 
 constexpr int kMaxTransientRetries = 3;
 constexpr int kScanRuntimeQueueCapacity = 4096;
+constexpr int64_t kPendingCountRefreshIntervalMs = 250;
 
 inline uint64_t makeKey(int64_t fileId, BackfillJobKind kind) {
     // file_id is an SQLite rowid (positive 64-bit). Reserve one byte for the
@@ -101,6 +102,7 @@ struct BackfillQueue::Impl {
     int inFlightByKind[kBackfillJobKindCount] = {};
     int byPriority[kBackfillPriorityCount]   = {};
     int pendingTableRows  = -1;
+    int64_t lastPendingCountRefreshMs = 0;
 
     int64_t cursorEnqueuedAt = 0;
     int64_t cursorFileId = 0;
@@ -142,6 +144,7 @@ void BackfillQueue::onDbOpened(std::string dbPath, int64_t newGeneration) {
     m_impl->dbPath           = std::move(dbPath);
     m_impl->dbGeneration     = newGeneration;
     m_impl->pendingTableRows = -1;
+    m_impl->lastPendingCountRefreshMs = 0;
     m_impl->cursorEnqueuedAt = 0;
     m_impl->cursorFileId     = 0;
     m_impl->cursorKind       = -1;
@@ -163,6 +166,7 @@ void BackfillQueue::onDbClosing(int64_t /*closingGeneration*/) {
     for (int i = 0; i < kBackfillPriorityCount; ++i)    m_impl->byPriority[i] = 0;
     m_impl->inFlight        = 0;
     m_impl->pendingTableRows = -1;
+    m_impl->lastPendingCountRefreshMs = 0;
     m_impl->cursorEnqueuedAt = 0;
     m_impl->cursorFileId     = 0;
     m_impl->cursorKind       = -1;
@@ -193,6 +197,7 @@ void BackfillQueue::rebuildFromDatabase(Database* db, int windowSize) {
     for (int i = 0; i < kBackfillPriorityCount; ++i) m_impl->byPriority[i] = 0;
     m_impl->inFlight = 0;
     m_impl->pendingTableRows = pendingRows;
+    m_impl->lastPendingCountRefreshMs = 0;
     m_impl->cursorEnqueuedAt = 0;
     m_impl->cursorFileId = 0;
     m_impl->cursorKind = -1;
@@ -221,25 +226,32 @@ void BackfillQueue::refillFromDatabaseIfBelowWaterMark(
     int cursorKind = -1;
     int refillLimit = 0;
     int knownActive = 0;
+    const int64_t refreshStartedMs = nowMs();
     {
         std::lock_guard<std::mutex> lk(m_impl->mu);
         if (m_impl->shutdownRequested) return;
         for (int i = 0; i < kBackfillJobKindCount; ++i) queued += m_impl->byKind[i];
-        if (queued >= lowWaterMark) return;
-        refillLimit = std::min(
-            refillBatch,
-            kScanRuntimeQueueCapacity - queued - m_impl->inFlight);
-        if (refillLimit <= 0) return;
         knownActive = queued + m_impl->inFlight;
+        if (queued < lowWaterMark) {
+            refillLimit = std::min(refillBatch, kScanRuntimeQueueCapacity - knownActive);
+        }
+        // The overlay still needs an updated durable count when the runtime
+        // queue is full enough. Limit these count-only reads across all workers.
+        if (refillLimit <= 0 && m_impl->lastPendingCountRefreshMs != 0 &&
+            refreshStartedMs - m_impl->lastPendingCountRefreshMs < kPendingCountRefreshIntervalMs) {
+            return;
+        }
         cursorEnqueuedAt = m_impl->cursorEnqueuedAt;
         cursorFileId = m_impl->cursorFileId;
         cursorKind = m_impl->cursorKind;
     }
 
-    std::vector<BackfillPendingRow> rows =
-        db->getBackfillPendingRows(refillLimit, cursorEnqueuedAt, cursorFileId, cursorKind);
+    std::vector<BackfillPendingRow> rows;
+    if (refillLimit > 0) {
+        rows = db->getBackfillPendingRows(refillLimit, cursorEnqueuedAt, cursorFileId, cursorKind);
+    }
     const int pendingRows = db->countBackfillPending();
-    if (rows.empty() && cursorEnqueuedAt > 0 && pendingRows > knownActive) {
+    if (refillLimit > 0 && rows.empty() && cursorEnqueuedAt > 0 && pendingRows > knownActive) {
         rows = db->getBackfillPendingRows(
             std::min(refillLimit, pendingRows - knownActive));
     }
@@ -247,6 +259,7 @@ void BackfillQueue::refillFromDatabaseIfBelowWaterMark(
     std::lock_guard<std::mutex> lk(m_impl->mu);
     if (m_impl->shutdownRequested) return;
     m_impl->pendingTableRows = pendingRows;
+    m_impl->lastPendingCountRefreshMs = refreshStartedMs;
     for (const auto& row : rows) {
         if (row.fileId <= 0 || row.kind < 0 || row.kind >= kBackfillJobKindCount) continue;
         // The row list is a snapshot. A worker may have cleared a pending row
