@@ -2415,10 +2415,7 @@ if(WIN32 OR APPLE)
             LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
         )
     elseif(APPLE)
-        target_sources(TestCoverWallOrderIndex PRIVATE
-            src/FileTypeVisibilityPolicy.cpp
-            src/platform/harken_user_data_layout_macos.cpp
-        )
+        target_sources(TestCoverWallOrderIndex PRIVATE src/FileTypeVisibilityPolicy.cpp)
         harken_link_database_behavior_test(TestCoverWallOrderIndex)
     endif()
     target_compile_definitions(TestCoverWallOrderIndex PRIVATE

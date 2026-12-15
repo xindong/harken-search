@@ -40,13 +40,13 @@ bool CheckStartupLayout(const fs::path& home) {
     const fs::path cache = database / "Cache";
     if (!Check(!fs::exists(settings), "the isolated layout must start empty")) return false;
 
-    const auto defaultDir = Platform::DatabasePaths::GetDefaultDbDirWide();
+    const auto defaultDir = Platform::DatabasePaths::GetNewLibraryDirectoryUtf8();
     const auto layout = Platform::HarkenUserData::EnsureLayout();
     if (!Check(!layout.readOnly, "EnsureLayout must return a writable startup layout") ||
         !Check(Platform::HarkenUserData::WideToUtf8Path(layout.activeSettingsDir) ==
                    settings.string(),
                "EnsureLayout must preserve the settings path") ||
-        !Check(defaultDir == layout.activeDatabaseDir,
+        !Check(defaultDir == database.string(),
                "the new-library picker must default to the startup database directory") ||
         !Check(Platform::HarkenUserData::WideToUtf8Path(layout.activeDatabaseDir) ==
                    database.string(),

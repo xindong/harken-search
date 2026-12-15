@@ -188,21 +188,13 @@ std::string GetSimilarityModelDirUtf8() {
 }
 
 std::wstring GetDefaultDbDirWide() {
-#ifdef __APPLE__
-    return Platform::DatabasePaths::GetDefaultDbDirWide();
-#else
     const std::wstring platformDir = Platform::DatabasePaths::GetDefaultDbDirWide();
     if (!platformDir.empty()) return platformDir;
     return Utf8ToWide(GetExeDirUtf8());
-#endif
 }
 
 std::string GetDefaultDbDirUtf8() {
-#ifdef __APPLE__
-    return Platform::HarkenUserData::WideToUtf8Path(GetDefaultDbDirWide());
-#else
     return WideToUtf8(GetDefaultDbDirWide());
-#endif
 }
 
 std::string GetDefaultDbPathUtf8() {

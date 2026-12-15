@@ -152,6 +152,7 @@
 #include "Utils.h"
 #include "platform/avatar_image_file_dialog.h"
 #include "platform/database_file_dialog.h"
+#include "platform/database_paths.inl"
 #include "platform/executable_file_dialog.h"
 #include "platform/reaper_file_list_dialog.h"
 #include "platform/settings_import_dialog.h"
@@ -37691,7 +37692,11 @@ void RenderUI(AppState& state) {
         }
 
         if (newDbDir.empty()) {
+#ifdef __APPLE__
+            newDbDir = Platform::DatabasePaths::GetNewLibraryDirectoryUtf8();
+#else
             newDbDir = GetDefaultDbDirUtf8();
+#endif
         }
         if (!requireDatabaseSetup && Utf8ToPath(newDbDir).is_absolute()) {
             ImGui::TextColored(ImVec4(0.6f, 0.8f, 1.0f, 1.0f), "%s", L(NewDB_StoragePath));

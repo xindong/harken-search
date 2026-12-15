@@ -33,11 +33,16 @@ inline std::wstring GetDefaultDbDirWide() {
     }
     CreateDirectoryW(layout.activeDatabaseDir.c_str(), nullptr);
     return layout.activeDatabaseDir;
-#elif defined(__APPLE__)
-    return Platform::HarkenUserData::EnsureLayout().activeDatabaseDir;
 #endif
     return {};
 }
+
+#ifdef __APPLE__
+inline std::string GetNewLibraryDirectoryUtf8() {
+    const auto layout = Platform::HarkenUserData::EnsureLayout();
+    return Platform::HarkenUserData::WideToUtf8Path(layout.activeDatabaseDir);
+}
+#endif
 
 inline std::wstring GetLegacyDefaultDbPathWide() {
 #ifdef _WIN32
