@@ -53896,7 +53896,8 @@ void RenderUI(AppState& state) {
                 // The ordinary waveform release path restores selection playback and fades.
                 state.uiState.regionDragPending = true;
                 state.uiState.dragStartPos = state.uiState.exportStartPos;
-                state.uiState.regionDragClearPending = state.spectrogramSplit;
+                // This gesture started inside the existing region, including in the split waveform lane.
+                state.uiState.regionDragClearPending = false;
 #else
                 state.audioEngine.seekToPosition(state.uiState.exportStartPos);
                 if (!state.audioEngine.isPlaying()) state.audioEngine.play();
