@@ -191,6 +191,8 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit database-tests.xml
           -R "^(TestWritableLegacyHarkenMeta|TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan|TestProbeFailureVsUnsupported)$"
+      - name: Check that switching libraries clears the folder rename preview
+        run: python -m pytest -q tests/test_alert_dialog_contract.py::test_database_switch_closes_folder_rename_preview
       - name: Run UCS metadata and scan regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit ucs-tests.xml
