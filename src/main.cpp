@@ -5802,6 +5802,11 @@ void LoadAppSettings(AppState& state) {
     auto kv = LoadKeyValueFile(g_appSettingsPathUtf8);
     (void)RemoveKeyValueFileEntry(g_appSettingsPathUtf8, "siliconFlowApiKey");
     (void)RemoveKeyValueFileEntry(g_appSettingsPathUtf8, "siliconFlowApiKeyPendingClear");
+#ifdef __APPLE__
+    const auto preventDiskIdle = kv.find("preventDiskIdleWhileOpen");
+    state.settings.preventDiskIdleWhileOpen = preventDiskIdle != kv.end() && ParseBool(preventDiskIdle->second, false);
+    Platform::SetDiskIdlePrevention(state.settings.preventDiskIdleWhileOpen);
+#endif
     if (kv.empty()) return;
     state.similarSoundsDeep = ParseBool(kv["similarDeep"], false);
     state.similarSoundsPreset = static_cast<SimilarityPreset>(std::clamp(ParseInt(kv["similarPreset"], 0), 0, 4));
@@ -6004,9 +6009,6 @@ void LoadAppSettings(AppState& state) {
             state.settingsDirty = true; // Save once under the current key.
         }
     }
-#ifdef __APPLE__
-    state.settings.preventDiskIdleWhileOpen = ParseBool(kv["preventDiskIdleWhileOpen"], false);
-#endif
     state.settings.waveformDisplayMode = std::clamp(ParseInt(kv["waveformDisplayMode"], state.settings.waveformDisplayMode),0,2);
     state.settings.waveformStyle = NormalizeMainWaveformConfiguredStyle(
         ParseInt(kv["waveformStyle"], state.settings.waveformStyle));

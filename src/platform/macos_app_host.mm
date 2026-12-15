@@ -725,7 +725,6 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         AppendDiagLogLine(L"STARTUP: audioEngine.initialize failed; continuing without playback");
     }
     LoadAppSettings(*_appState);
-    Platform::SetDiskIdlePrevention(_appState->settings.preventDiskIdleWhileOpen);
     // Theme: the same startup sequence the Windows host runs. Settings are the
     // only input; the palette, ImGui style colors and waveform colors all come
     // from ThemeColors through the shared ApplyThemeForSettings entry.
