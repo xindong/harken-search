@@ -1058,6 +1058,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     ImGui::DestroyContext();
     g_appState = nullptr;
     _appState.reset();
+    Platform::SetDiskIdlePrevention(false);
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender {

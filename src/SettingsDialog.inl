@@ -168,6 +168,11 @@
             if (!outputRestored) editor.error += std::string(" ")+L(SetUX_OutputRestoreFailed);
             return false;
         }
+#ifdef __APPLE__
+        if (oldSettings.preventDiskIdleWhileOpen != state.settings.preventDiskIdleWhileOpen) {
+            Platform::SetDiskIdlePrevention(state.settings.preventDiskIdleWhileOpen);
+        }
+#endif
         if (visibilityChanged) applyEffectVisibility(oldVisibility,newVisibility);
         g_currentLanguage=state.settings.language;
         g_miniWaveformRmsBodyStyle=state.settings.miniWaveformRmsBodyStyle;

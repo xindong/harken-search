@@ -5802,6 +5802,11 @@ void LoadAppSettings(AppState& state) {
     auto kv = LoadKeyValueFile(g_appSettingsPathUtf8);
     (void)RemoveKeyValueFileEntry(g_appSettingsPathUtf8, "siliconFlowApiKey");
     (void)RemoveKeyValueFileEntry(g_appSettingsPathUtf8, "siliconFlowApiKeyPendingClear");
+#ifdef __APPLE__
+    const auto preventDiskIdle = kv.find("preventDiskIdleWhileOpen");
+    state.settings.preventDiskIdleWhileOpen = preventDiskIdle != kv.end() && ParseBool(preventDiskIdle->second, false);
+    Platform::SetDiskIdlePrevention(state.settings.preventDiskIdleWhileOpen);
+#endif
     if (kv.empty()) return;
     state.similarSoundsDeep = ParseBool(kv["similarDeep"], false);
     state.similarSoundsPreset = static_cast<SimilarityPreset>(std::clamp(ParseInt(kv["similarPreset"], 0), 0, 4));
@@ -6954,6 +6959,9 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     items.push_back({"tabRandomColor", state.settings.tabRandomColor ? "1" : "0"});
     items.push_back({"showGuidedMode", state.settings.showGuidedMode ? "1" : "0"});
     items.push_back({"keepHarkenSearchOutputProcessingSuffix", state.settings.keepHarkenSearchOutputProcessingSuffix ? "1" : "0"});
+#ifdef __APPLE__
+    items.push_back({"preventDiskIdleWhileOpen", state.settings.preventDiskIdleWhileOpen ? "1" : "0"});
+#endif
     items.push_back({"waveformDisplayMode", std::to_string(state.settings.waveformDisplayMode)});
     items.push_back({"waveformStyle", std::to_string(state.settings.waveformStyle)});
     items.push_back({"miniWaveformRmsBodyStyle", state.settings.miniWaveformRmsBodyStyle ? "1" : "0"});

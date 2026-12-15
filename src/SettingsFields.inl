@@ -201,6 +201,9 @@ else if(id=="username")stringInput(draft.userName);
 else if(id=="avatar") { DrawCurrentSettingsAvatar(48.f); ImGui::SameLine(0,12); actionButton(L(SetUX_EditAvatar),"avatar"); }
 else if(id=="exportPath") {stringInput(draft.defaultExportPath);if(aura::ui::SmallActionButton(L(Browse))){auto folder=OpenFolderDialog(g_hwnd);if(!folder.empty())draft.defaultExportPath=folder;}}
 else if(id=="suffix")ImGui::Checkbox("##value",&draft.keepHarkenSearchOutputProcessingSuffix);
+#ifdef __APPLE__
+else if(id=="preventDiskIdle")ImGui::Checkbox("##value",&draft.preventDiskIdleWhileOpen);
+#endif
 else if(id=="export")actionButton(L(Set_ExportSettings),"export");
 else if(id=="import")actionButton(L(Set_ImportSettings),"import");
 else if(id=="resetTheme") {if(aura::ui::ActionButton(L(Set_RestoreDefaultTheme))){draft.theme=AppTheme::Dark;draft.useCustomColors=false;draft.themeScheduleMode=schedule::Mode::Off;}}

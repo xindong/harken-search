@@ -188,6 +188,9 @@ struct Editor {
         Field(&AppSettings::showManagerHotkey,[](const KeyBinding& a,const KeyBinding& b){return a.key==b.key && a.ctrl==b.ctrl && a.alt==b.alt && a.shift==b.shift;}),
         PREF(hideWindowOnDrag),PREF(hideWindowOnDragDelayMs),PREF(pausePlaybackOnDragStart),PREF(folderTreePathMode),
         PREF(userName),PREF(defaultExportPath),PREF(keepHarkenSearchOutputProcessingSuffix),
+#ifdef __APPLE__
+        PREF(preventDiskIdleWhileOpen),
+#endif
         PREF(diagnosticMode),PREF(showDiagnosticOverlay)
 #undef PREF
     };

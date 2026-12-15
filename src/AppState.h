@@ -968,6 +968,9 @@ struct AppSettings {
     bool defaultTransferUseSourceFormat = true;
     bool defaultTransferEmbedMetadata = true;
     bool keepHarkenSearchOutputProcessingSuffix = true;
+#ifdef __APPLE__
+    bool preventDiskIdleWhileOpen = false;
+#endif
     std::string namingPattern = "<Description>_<Category>";
     std::string namingPresetName = "Default";
     std::vector<NamingPreset> namingCustomPresets;
