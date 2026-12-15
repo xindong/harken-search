@@ -4692,7 +4692,8 @@ static uint64_t ResolveExportFrameCount(uint64_t decoderFrames,
     return (std::min)(decoderFrames, displayFrames);
 }
 
-void AudioEngine::playRegion(bool loopEnabled, float regionFadeInNorm, float regionFadeOutNorm) {
+void AudioEngine::playRegion(bool loopEnabled, float regionFadeInNorm, float regionFadeOutNorm,
+                             std::optional<float> startPosition) {
     std::lock_guard<std::mutex> lock(m_mutex);
     // Region playback re-arms stop_time and the fade itself, so it takes over
     // from any pending stop reset instead of being pulled back to 0 later.
@@ -4757,8 +4758,16 @@ void AudioEngine::playRegion(bool loopEnabled, float regionFadeInNorm, float reg
         fades = ClampRegionFades(fades, HarkenSearchFadeSide::FadeOut, 1.0f);
         m_regionFadeInNorm = fades.fadeInNorm;
         m_regionFadeOutNorm = fades.fadeOutNorm;
-        (void)Platform::AudioPlayback::SeekToFrame(m_sound->Borrow(), inFrame);
-        Platform::AudioPlayback::SetVolume(m_sound->Borrow(), std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)) * ComputeRegionFadeGain(m_inPoint, m_inPoint, m_outPoint, m_regionFadeInNorm, m_regionFadeOutNorm));
+        uint64_t startFrame = inFrame;
+        float startNorm = m_inPoint;
+        if (startPosition && std::isfinite(*startPosition)) {
+            const double position = std::clamp(*startPosition, m_inPoint, m_outPoint);
+            startFrame = std::clamp(static_cast<uint64_t>(position * m_fileInfo.totalFrames),
+                                    inFrame, outFrame - 1);
+            startNorm = static_cast<float>(static_cast<double>(startFrame) / m_fileInfo.totalFrames);
+        }
+        (void)Platform::AudioPlayback::SeekToFrame(m_sound->Borrow(), startFrame);
+        Platform::AudioPlayback::SetVolume(m_sound->Borrow(), std::max(0.0f, std::min(1.2f, m_volume * m_replayGain)) * ComputeRegionFadeGain(startNorm, m_inPoint, m_outPoint, m_regionFadeInNorm, m_regionFadeOutNorm));
 
         if (loopEnabled) {
             Platform::AudioPlayback::SetStopTimeInPcmFrames(m_sound->Borrow(), static_cast<std::uint64_t>(-1));
@@ -4768,7 +4777,7 @@ void AudioEngine::playRegion(bool loopEnabled, float regionFadeInNorm, float reg
             std::uint32_t engineSR = Platform::AudioPlayback::QueryEngineSampleRate(m_engine->Borrow());
             if (engineSR == 0) engineSR = 48000;
             uint32_t fileSR = m_fileInfo.sampleRate > 0 ? (uint32_t)m_fileInfo.sampleRate : engineSR;
-            uint64_t regionFrames = outFrame - inFrame;
+            const uint64_t regionFrames = outFrame - startFrame;
             uint64_t regionEngineFrames = regionFrames * engineSR / fileSR;
             std::uint64_t engineNow = Platform::AudioPlayback::QueryEngineTimeInPcmFrames(m_engine->Borrow());
             // Add 512-frame safety buffer (~10ms @ 48kHz) to guard against the race where

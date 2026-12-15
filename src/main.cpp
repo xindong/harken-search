@@ -53893,11 +53893,9 @@ void RenderUI(AppState& state) {
             // Click (no drag): seek and play immediately
             if (state.uiState.exportPendingSeek) {
 #ifdef __APPLE__
-                // The ordinary waveform release path restores selection playback and fades.
-                state.uiState.regionDragPending = true;
-                state.uiState.dragStartPos = state.uiState.exportStartPos;
-                // This gesture started inside the existing region, including in the split waveform lane.
-                state.uiState.regionDragClearPending = false;
+                state.audioEngine.playRegion(state.uiState.regionLoopEnabled,
+                    state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
+                    state.uiState.exportStartPos);
 #else
                 state.audioEngine.seekToPosition(state.uiState.exportStartPos);
                 if (!state.audioEngine.isPlaying()) state.audioEngine.play();
