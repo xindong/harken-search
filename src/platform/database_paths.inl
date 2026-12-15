@@ -37,6 +37,13 @@ inline std::wstring GetDefaultDbDirWide() {
     return {};
 }
 
+#ifdef __APPLE__
+inline std::string GetNewLibraryDirectoryUtf8() {
+    const auto layout = Platform::HarkenUserData::EnsureLayout();
+    return Platform::HarkenUserData::WideToUtf8Path(layout.activeDatabaseDir);
+}
+#endif
+
 inline std::wstring GetLegacyDefaultDbPathWide() {
 #ifdef _WIN32
     return Platform::HarkenUserData::LegacyAuroDbFilePath();

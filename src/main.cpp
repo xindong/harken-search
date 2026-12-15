@@ -152,6 +152,7 @@
 #include "Utils.h"
 #include "platform/avatar_image_file_dialog.h"
 #include "platform/database_file_dialog.h"
+#include "platform/database_paths.inl"
 #include "platform/executable_file_dialog.h"
 #include "platform/reaper_file_list_dialog.h"
 #include "platform/settings_import_dialog.h"
@@ -1293,7 +1294,7 @@ static std::optional<LStr> ReservedOpenShortcutLabel(const KeyBinding& binding) 
 static std::string FixedOpenShortcutText(const KeyBinding& binding) {
     std::string text = binding.toString();
 #ifdef __APPLE__
-    if (ReservedOpenShortcutLabel(binding)) {
+    if (ReservedOpenShortcutLabel(binding) || ShortcutBindingsMatch(binding, kNewDatabaseBinding)) {
         text.replace(0, sizeof("Ctrl") - 1, "Cmd");
     }
 #endif
@@ -37628,6 +37629,7 @@ void RenderUI(AppState& state) {
         static int newDbCacheMode = (int)WaveformCachePolicy::Mode::MiniOnly;
         static bool newDbPending = false;
         static bool confirmOverwrite = false;
+        static std::string overwriteTarget;
 #ifdef ARIS_PREVIEW_ISOLATION
         if (!state.qaNewDbName.empty()) {
             snprintf(newDbNameBuf, sizeof(newDbNameBuf), "%s", state.qaNewDbName.c_str());
@@ -37699,12 +37701,15 @@ void RenderUI(AppState& state) {
         }
 
         if (newDbDir.empty()) {
+#ifdef __APPLE__
+            newDbDir = Platform::DatabasePaths::GetNewLibraryDirectoryUtf8();
+#else
             newDbDir = GetDefaultDbDirUtf8();
+#endif
         }
-        std::string dbDir = newDbDir;
-        if (!requireDatabaseSetup) {
+        if (!requireDatabaseSetup && Utf8ToPath(newDbDir).is_absolute()) {
             ImGui::TextColored(ImVec4(0.6f, 0.8f, 1.0f, 1.0f), "%s", L(NewDB_StoragePath));
-            ImGui::TextWrapped("%s", dbDir.c_str());
+            ImGui::TextWrapped("%s", newDbDir.c_str());
         }
         const ImVec2 storageSize = aura::ui::FittedActionButtonSize(L(Main_ChooseStorageLocation),
             ImVec2(aura::ui::dpi::Px(140.0f), 0.0f));
@@ -37727,6 +37732,8 @@ void RenderUI(AppState& state) {
 
         // 预览完整路径
         std::string nameStr(newDbNameBuf);
+        const bool nameValid = !nameStr.empty() &&
+            nameStr.find_first_of("\\/:*?\"<>|") == std::string::npos;
         // 自动补 .db 后缀
         std::string fullName = nameStr;
         if (!fullName.empty() && fullName.size() < 4) fullName += ".db";
@@ -37734,15 +37741,24 @@ void RenderUI(AppState& state) {
             std::string ext = fullName.substr(fullName.size() - 3);
             if (ext != ".db") fullName += ".db";
         }
-        std::string fullPath = BuildDatabasePackageMainPathUtf8(dbDir + "\\" + fullName);
-        ImGui::PushStyleColor(ImGuiCol_Text, requireDatabaseSetup ? setupPalette.hintColor :
-            ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s %s", L(Meta_FullPath), fullPath.c_str());
-        ImGui::PopStyleColor();
+        std::string fullPath;
+        const fs::path dbDir = Utf8ToPath(newDbDir);
+        if (dbDir.is_absolute() && nameValid) {
+            fullPath = BuildDatabasePackageMainPathUtf8(PathToUtf8(dbDir / Utf8ToPath(fullName)),
+                /*acceptMainPath=*/false);
+            ImGui::PushStyleColor(ImGuiCol_Text, requireDatabaseSetup ? setupPalette.hintColor :
+                ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s %s", L(Meta_FullPath), fullPath.c_str());
+            ImGui::PopStyleColor();
+        }
 
         // 检查是否已存在
         const std::string packageRoot = GetDatabasePackageRootUtf8(fullPath);
         bool exists = PathExistsUtf8(fullPath) || PathExistsUtf8(packageRoot);
+        if (fullPath != overwriteTarget) {
+            confirmOverwrite = false;
+            overwriteTarget = fullPath;
+        }
         if (exists) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.2f, 1.0f));
             ImGui::TextWrapped(L(Main_OverwriteExistingWarn));
@@ -37759,8 +37775,7 @@ void RenderUI(AppState& state) {
             ImGui::PopStyleColor();
         }
 
-        bool nameValid = !nameStr.empty() && nameStr.find_first_of("\\/:*?\"<>|") == std::string::npos;
-        bool canCreate = nameValid && (!exists || confirmOverwrite);
+        bool canCreate = !fullPath.empty() && nameValid && (!exists || confirmOverwrite);
         if (!nameValid && !nameStr.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.2f, 1));
             ImGui::TextWrapped("%s", L(Main_IllegalCharsMsg));
@@ -37787,7 +37802,7 @@ void RenderUI(AppState& state) {
         createClicked = createClicked || (qaCreateClicked && canCreate);
 #endif
         if (createClicked) {
-            if (Platform::FileSystem::IsNetworkPath(dbDir) ||
+            if (Platform::FileSystem::IsNetworkPath(newDbDir) ||
                 Platform::FileSystem::IsNetworkPath(fullPath)) {
                 newDbError = L(Db_RejectNetworkPath);
             } else {
@@ -39628,8 +39643,8 @@ void RenderUI(AppState& state) {
             if (ImGui::MenuItem(L(File_OpenDB), FixedOpenShortcutText(kOpenDatabaseBinding).c_str())) {
                 OpenDatabaseInDefaultDirectory(state);
             }
-#ifdef _WIN32
-            if (ImGui::MenuItem(L(File_NewDB), kNewDatabaseBinding.toString().c_str())) {
+#if defined(_WIN32) || defined(__APPLE__)
+            if (ImGui::MenuItem(L(File_NewDB), FixedOpenShortcutText(kNewDatabaseBinding).c_str())) {
                 state.showNewDbDialog = true;
             }
 #endif
