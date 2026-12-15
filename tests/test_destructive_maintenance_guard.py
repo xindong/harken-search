@@ -58,17 +58,40 @@ def test_incremental_fill_has_no_prompt_and_full_rebuild_asks_first():
 
     rebuild = block[block.index("Main_MenuRebuildAllWave"):]
     rebuild = rebuild[: rebuild.index("ImGui::EndDisabled();")]
-    assert "showWaveformRebuildConfirm = true;" in rebuild
-    assert "suppressConfirmDialogs" in rebuild
-    assert "StartFullWaveformRebuild(state)" in rebuild
+    _, skip_confirmation = rebuild.split("if (state.settings.suppressConfirmDialogs) {", 1)
+    skip_confirmation, prompt = skip_confirmation.split("} else {", 1)
+    prompt = prompt.split("}", 1)[0]
+    assert prompt.strip() == "state.showWaveformRebuildConfirm = true;", (
+        "the File menu must only request the confirmation dialog"
+    )
+    for action in ("state.audioEngine.stop();", "StartFullWaveformRebuild(state);"):
+        assert action in skip_confirmation and rebuild.count(action) == 1, (
+            f"the File menu may call {action} only when confirmation is disabled"
+        )
 
     # The dialog is rendered at top level and starts the rebuild only on confirm.
     body = read("main.cpp")
     dialog = body[body.index("if (state.showWaveformRebuildConfirm)"):]
     dialog = dialog[: dialog.index("aura::ui::EndAlertDialog();", dialog.index("Main_RebuildWaveCacheConfirm"))]
     assert "Main_RebuildWaveCacheConfirmDetail" in dialog
-    assert "Main_ConfirmBtn" in dialog and "L(Cancel)" in dialog
-    assert "StartFullWaveformRebuild(state)" in dialog
+
+
+def test_full_waveform_rebuild_only_starts_on_confirm():
+    body = read("main.cpp")
+    start = body.index("if (state.showWaveformRebuildConfirm)")
+    end = body.index("aura::ui::EndAlertDialog();", start)
+    dialog = body[start:end]
+
+    before_buttons, buttons = dialog.split("if (aura::ui::ActionButton(L(Main_ConfirmBtn),", 1)
+    confirm, cancel = buttons.split("if (aura::ui::ActionButton(L(Cancel),", 1)
+    confirm_body = confirm.split("{", 1)[1].split("}", 1)[0]
+    cancel_body = cancel.split("{", 1)[1].split("}", 1)[0]
+    assert dialog.count("StartFullWaveformRebuild(state);") == 1
+    assert "StartFullWaveformRebuild(state);" in confirm_body
+    assert dialog.count("state.audioEngine.stop();") == 1
+    assert "state.audioEngine.stop();" in confirm_body
+    assert "ImGui::OpenPopup(L(Main_RebuildWaveCacheConfirm));" in before_buttons
+    assert cancel_body.strip() == "ImGui::CloseCurrentPopup();"
 
 
 def test_library_manager_cleanup_is_confirmed_and_shows_the_count():

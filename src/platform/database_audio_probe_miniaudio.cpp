@@ -1,5 +1,5 @@
 #include "platform/database_audio_probe_backend.h"
-#include "platform/wavpack_decoding_backend.h"
+#include "platform/audio_decoding_backends.h"
 
 #include "../../thirdparty/miniaudio.h"
 #ifdef AURO_DATABASE_AUDIO_PROBE_TESTING
@@ -97,14 +97,14 @@ ma_result Init(const std::filesystem::path& path,
 bool ProbeMiniaudioCpp(const std::filesystem::path& path, Info& out) {
     ma_decoder decoder;
     ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
-    Platform::WavPack::ApplyDecodingBackend(config);
+    Platform::Audio::ApplyApplicationDecodingBackends(&config);
     if (Init(path, &config, &decoder) != MA_SUCCESS) {
         return false;
     }
 
     out.sampleRate = decoder.outputSampleRate;
     out.channels = decoder.outputChannels;
-    out.wavPackLossless = Platform::WavPack::IsLossless(decoder);
+    out.wavPackLossless = Platform::WavPack::IsLossless(&decoder);
 
     ma_uint64 length = 0;
     (void)GetLength(&decoder, &length);

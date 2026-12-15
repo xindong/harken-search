@@ -35,6 +35,7 @@ bool ParseHarkenSearchReleaseNotes(std::string_view bytes, std::vector<ReleaseNo
             entry.headlineEn = record.headlineEn;
             entry.contributors = record.contributors;
             entry.notes = record.notes;
+            entry.notesEn = record.notesEn;
             for (const auto& item : record.entries) {
                 if (item.group.empty()) {
                     entry.items.push_back({{}, item.title, item.description,
@@ -92,6 +93,16 @@ const ReleaseNotesEntry* FindHarkenSearchReleaseNotes(
         if (VersionWithoutPrefix(release.version) == version) return &release;
     }
     return nullptr;
+}
+
+std::string_view HarkenSearchReleaseHistoryHeadline(const ReleaseNotesUiState& notes,
+    const ReleaseNotesEntry& release, bool useEnglish) {
+    if (!useEnglish) return release.headline;
+    if (!release.headlineEn.empty()) return release.headlineEn;
+    const auto* bundled = FindHarkenSearchReleaseNotes(notes.releases, release.version);
+    if (bundled && bundled->headline == release.headline)
+        return HarkenSearchReleaseNoteText(bundled->headline, bundled->headlineEn, true);
+    return release.headline;
 }
 
 void SyncHarkenSearchCandidateReleaseNotes(ReleaseNotesUiState& notes,

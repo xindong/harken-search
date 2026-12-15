@@ -31,6 +31,11 @@ struct Roots {
 
 Roots ResolveRoots();
 bool PreviewIsolationActive();
+// Test-only switch (HARKEN_TEST_NO_USER_STATE=1): the process must not modify the
+// signed-in account's shell registration or stored credentials.  Portable release
+// verification runs on a real account, where an isolated data root cannot protect
+// the current-user registry or the credential store.
+bool HostUserStateWritesSuppressed();
 std::string PreviewIsolationRootUtf8();
 bool PreviewIsolationAllowsDataPathUtf8(const std::string& pathUtf8);
 void ApplyPreviewIsolationProcessEnvironment();

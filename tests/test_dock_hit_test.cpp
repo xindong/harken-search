@@ -564,7 +564,7 @@ int main() {
     const DockRect mainWork{0.0f, 0.0f, 1920.0f, 1080.0f};
     const float snap = 80.0f;
 
-    // The four module windows use the shared rounded shell, so their Dock
+    // The module windows use the shared rounded shell, so their Dock
     // floors must describe the real readable content area instead of falling
     // back to the generic 160x120 floor.
     {
@@ -574,6 +574,7 @@ int main() {
             {"mod-tag-browser", 320.0f, 320.0f},
             {"mod-workflow", 560.0f, 360.0f},
             {"mod-transfer", 480.0f, 360.0f},
+            {"mod-clip-tracks", 420.0f, 200.0f},
         };
         for (const auto& floor : floors) {
             if (!Check(IsKnownModuleId(floor.id), "new module id must be accepted by DockLayout")) return 1;

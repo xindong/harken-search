@@ -13,11 +13,11 @@
 #include "BuiltinThemeScheme.h"
 #include "ThemeSchedule.h"
 #include "ThemeSchedulePaletteCodec.h"
+#include <atomic>
 #include "ThemeLibraryFiles.h"
+#include "platform/filesystem.h"
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -78,9 +78,8 @@ inline void RefreshImportedThemes() {
     if (g_appSettingsPathUtf8.empty()) return;
     const auto libraryDir = theme_library::LibraryDirectory(std::filesystem::u8path(g_appSettingsPathUtf8));
     for (const auto& path : theme_library::ListThemes(libraryDir)) {
-        std::ifstream input(path, std::ios::binary);
-        if (!input) continue;
-        const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        std::string text;
+        if (!Platform::FileSystem::ReadFileBinaryText(path.u8string(), text)) continue;
         std::string colorsJson;
         if (!ThemeColors::filterImportColors(text, colorsJson)) continue;
         ThemeColorScheme scheme{};
@@ -174,7 +173,7 @@ inline AppSettings CaptureSettings(const AppState& state) {
 struct Editor {
     PreferenceDraft<AppSettings> app{
 #define PREF(name) Field(&AppSettings::name)
-        PREF(audioOutputDeviceIndex),PREF(audioOutputDeviceName),PREF(audioPeriodSizeMs),PREF(transportEffectVisibility),PREF(listeningMode),
+        PREF(audioOutputDeviceIndex),PREF(audioOutputDeviceName),PREF(audioPeriodSizeMs),PREF(transportEffectVisibility),PREF(listeningMode),PREF(autoplayFolderOnClick),
         PREF(defaultVolume),PREF(loudnessNormEnabled),PREF(loudnessNormTargetLUFS),PREF(fadeInOutEnabled),PREF(fadeInOutMs),
         PREF(skipLeadingSilence),PREF(silenceThresholdDb),PREF(defaultPitch),PREF(pitchRange),
         PREF(monitorLayout),PREF(downmixMode),PREF(downmixCenterDb),PREF(downmixSurroundDb),PREF(binauralMonitor),
@@ -218,6 +217,7 @@ struct Editor {
     size_t ChangedCount() const { return app.ChangedCount()+runtime.ChangedCount()+dawTargets.ChangedCount()+(resetAll ? 1 : 0)+(deviceEdited&&deviceIdentity!=baselineDeviceIdentity ? 1 : 0); }
 };
 inline Editor& SettingsEditor() { static Editor editor; return editor; }
+inline std::atomic<int>& QaRequestedSettingsPage() { static std::atomic<int> page{-1}; return page; }
 #if defined(_WIN32)
 inline void AppendReaperFieldSearchResults(std::vector<const Entry*>& results,const char* query) {
     static const Entry fields[]{

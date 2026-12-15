@@ -19,7 +19,6 @@ using UINT = unsigned int;
 using WPARAM = std::uintptr_t;
 using LPARAM = std::intptr_t;
 using LRESULT = std::intptr_t;
-using HRESULT = std::int32_t;
 using UINT_PTR = std::uintptr_t;
 
 #ifndef MAX_PATH
@@ -32,15 +31,15 @@ using UINT_PTR = std::uintptr_t;
 #define CALLBACK
 #endif
 
-// HRESULT helpers. Only the two the shared UI uses are reproduced.
+// Result helpers. Only the two the shared UI uses are reproduced.
 #ifndef S_OK
-#define S_OK (static_cast<HRESULT>(0))
+#define S_OK (static_cast<std::int32_t>(0))
 #endif
 #ifndef FAILED
-#define FAILED(result) (static_cast<HRESULT>(result) < 0)
+#define FAILED(result) (static_cast<std::int32_t>(result) < 0)
 #endif
 #ifndef SUCCEEDED
-#define SUCCEEDED(result) (static_cast<HRESULT>(result) >= 0)
+#define SUCCEEDED(result) (static_cast<std::int32_t>(result) >= 0)
 #endif
 
 struct POINT {

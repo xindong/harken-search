@@ -10,6 +10,7 @@
 #include "platform/system.h"
 #include "../thirdparty/stb_image_full.h"
 #include "imgui.h"
+#include "ui/TextInk.h"
 #include <unordered_map>
 #include <string>
 
@@ -173,9 +174,10 @@ float DrawMenuBarBrandWordmark(float x0, float y0, float x1, float y1,
         ImGui::PushFont(fallbackFont);
         const float fontSize = ImGui::GetFontSize();
         const ImVec2 textSize = ImGui::CalcTextSize(fallbackText);
+        const ImVec2 pos = TextInk::LabelOrigin(
+            ImRect(ImVec2(x0, y0), ImVec2(x1, y1)), fallbackText, ImVec2(0.0f, 0.5f));
         ImGui::PopFont();
         if (fontSize <= 0.0f || textSize.x <= 0.0f || x0 + textSize.x > x1) return x0;
-        const ImVec2 pos(x0, y0 + (y1 - y0 - textSize.y) * 0.5f);
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddText(fallbackFont, fontSize, pos,
                     ImGui::GetColorU32(ThemeColors::current().menuText), fallbackText);

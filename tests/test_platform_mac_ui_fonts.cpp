@@ -1,5 +1,8 @@
 #include "AppState.h"
 #include "WindowsMain.h"
+#include "imgui_internal.h"
+#include "ui/TextInk.h"
+#include "../thirdparty/lucide/IconsLucide.h"
 
 #include <cstdio>
 
@@ -14,6 +17,74 @@ bool Check(bool passed, const char* label) {
 
 bool HasGlyph(ImFont* font, ImWchar codepoint) {
     return font && font->GetFontBaked(font->LegacySize)->FindGlyphNoFallback(codepoint);
+}
+
+bool HasColoredEmoji(ImFont* font, ImWchar codepoint) {
+    const auto* glyph = font->GetFontBaked(font->LegacySize)->FindGlyphNoFallback(codepoint);
+    if (!glyph || !glyph->Visible || !glyph->Colored || glyph->AdvanceX <= 0) return false;
+    auto* atlas = font->OwnerAtlas;
+    const auto* rect = ImFontAtlasPackGetRect(atlas, glyph->PackId);
+    if (!rect || atlas->TexData->Format != ImTextureFormat_RGBA32) return false;
+    for (int y = 0; y < rect->h; ++y) {
+        for (int x = 0; x < rect->w; ++x) {
+            const auto* pixel = static_cast<const unsigned char*>(atlas->TexData->GetPixelsAt(rect->x + x, rect->y + y));
+            if (pixel[3] > 128 && (pixel[0] != pixel[1] || pixel[1] != pixel[2])) return true;
+        }
+    }
+    return false;
+}
+
+bool HasCaptionGlyphs(ImFont* font) {
+    const char* const icons[] = {ICON_LC_MINUS, ICON_LC_STOP, ICON_LC_COPY, ICON_LC_X};
+    for (const char* icon : icons) {
+        unsigned int codepoint = 0;
+        ImTextCharFromUtf8(&codepoint, icon, nullptr);
+        if (!HasGlyph(font, static_cast<ImWchar>(codepoint))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CheckLocalizedFixedHeightButtons() {
+    const char* labels[] = {u8"应用##custom", "Apply##custom", u8"適用##custom",
+                            u8"清除", "Clear", u8"クリア"};
+    bool passed = true;
+    for (int zoom : {100, 125, 150, 200}) {
+        ImGui::GetStyle().FontScaleMain = zoom / 100.0f;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+        ImGui::Begin("Fixed height text buttons", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        {
+            ReadingTextScope readingScope;
+            ImGui::PushFont(GetUIFontRegular(), kDefaultReadingFontPx);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12, 8));
+            for (const char* label : labels) {
+                aura::ui::TextInk::Button(label, ImVec2(0, 24));
+                const ImRect button(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+                const char* end = ImGui::FindRenderedTextEnd(label);
+                const auto ink = aura::ui::TextInk::Measure(label, end);
+                const auto& style = ImGui::GetStyle();
+                const ImVec2 origin = aura::ui::TextInk::LabelOrigin(
+                    button, label, style.ButtonTextAlign, style.FramePadding);
+                const ImRect text(ImVec2(origin.x + ink.minX, origin.y + ink.minY),
+                                  ImVec2(origin.x + ink.maxX, origin.y + ink.maxY));
+                const float height = ImGui::GetTextLineHeight() + 2 * style.FramePadding.y;
+                const bool fits = button.GetHeight() >= height && ink.visible && button.Contains(text);
+                if (!fits) {
+                    std::printf("FAIL: %.*s at %d%%: button height %.1f, padded line %.1f\n",
+                                static_cast<int>(end - label), label, zoom, button.GetHeight(), height);
+                    passed = false;
+                }
+            }
+            ImGui::PopStyleVar();
+            ImGui::PopFont();
+        }
+        ImGui::End();
+        ImGui::Render();
+    }
+    return Check(passed, "fixed height buttons fit localized reading text and padding at 100-200 percent");
 }
 
 }
@@ -37,6 +108,7 @@ int main() {
     auto* list = GetUIListFont();
     bool passed = Check(chrome && chrome == io.FontDefault &&
                         chrome->LegacySize == kChromeFontPx, "chrome is the default face");
+    passed &= Check(HasCaptionGlyphs(chrome), "chrome has all four standalone window caption glyphs");
     passed &= Check(reading && list && reading != chrome && list != reading &&
                     reading->LegacySize == 24.0f && list->LegacySize == 19.0f,
                     "reading and list keep independent sizes");
@@ -56,6 +128,12 @@ int main() {
     passed &= Check(supplementaryVerb == japaneseVerbGlyph &&
                     HasGlyph(list, supplementaryVerb) && HasGlyph(GetUIListEmphasis(), supplementaryVerb),
                     "U+20B9F is available in regular and selected rows");
+    for (auto* face : {chrome, reading, list, GetUIFontEmphasis(),
+                       GetMenuUIFontEmphasis(), GetUIListEmphasis()}) {
+        passed &= Check(HasColoredEmoji(face, 0x1F3B5) && HasColoredEmoji(face, 0x1F4A5),
+                        "supplementary emoji has colored pixels in the atlas");
+        passed &= Check(HasGlyph(face, 0x1D11E), "supplementary musical symbol has a glyph");
+    }
     passed &= Check(GetUIFontEmphasis() != chrome && GetUIFontMono() != chrome &&
                     HasGlyph(GetUIListEmphasis(), 0x58F0) && HasGlyph(GetUIListMono(), '9') &&
                     GetUIWaveformTimecodeFont() && GetUIWaveformTimecodeFont() != GetUIFontMono() &&
@@ -94,11 +172,15 @@ int main() {
                     GetUIListFont() && GetUIListFont()->LegacySize == kDefaultListFontPx,
                     "atlas rebuild restores default size and role bindings");
     ImGui::NewFrame();
+    passed &= Check(HasCaptionGlyphs(GetUIFontRegular()), "atlas rebuild preserves window caption glyphs");
     passed &= Check(HasGlyph(GetUIFontRegular(), 0x98CE) && HasGlyph(GetMenuUIFont(), 0x3042) &&
                     HasGlyph(GetUIListFont(), filenameGlyph) && HasGlyph(GetUIListEmphasis(), supplementaryVerb) &&
                     HasGlyph(GetUIListFont(), 'A') && HasGlyph(GetUIListFont(), '9'),
                     "atlas rebuild preserves Chinese, Japanese, Latin and digit glyphs");
+    passed &= Check(HasColoredEmoji(GetUIListFont(), 0x1F4A5) && HasGlyph(GetUIListEmphasis(), 0x1D11E),
+                    "atlas rebuild preserves emoji and supplementary symbols");
     ImGui::EndFrame();
+    passed &= CheckLocalizedFixedHeightButtons();
     ImGui::DestroyContext();
     return passed ? 0 : 1;
 }

@@ -196,6 +196,12 @@ def test_mac_enter_requery_preserves_visible_database_rows() -> None:
     assert "resultLimit, 0, true, needFacets" in refresh[:refresh.index("void RefreshSearchResults(")]
 
 
+def test_syntax_error_has_distinct_feedback_and_no_result_count() -> None:
+    assert _entry("Results_SearchSyntaxError")["zh"] == "搜索语法有误，请检查引号、括号和运算符。"
+    assert 'ImGui::TextWrapped("%s", L(Results_SearchSyntaxError))' in MAIN
+    assert "if (showSearchSyntaxError) return std::string();" in MAIN
+
+
 def test_contract_is_registered() -> None:
     assert "TestResultsSearchFeedbackContract" in CMAKE
     assert "test_results_search_feedback_contract.py" in CMAKE
@@ -211,5 +217,6 @@ if __name__ == "__main__":
     test_feedback_is_drawn_into_the_results_table()
     test_mac_searching_feedback_wraps_in_the_results_reading_flow()
     test_mac_enter_requery_preserves_visible_database_rows()
+    test_syntax_error_has_distinct_feedback_and_no_result_count()
     test_contract_is_registered()
     print("PASS")

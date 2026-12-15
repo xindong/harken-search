@@ -777,8 +777,6 @@ class LocalizationPurityBaselineTests(unittest.TestCase):
             ("src/AudioEngine.h", "Streaming (Spotify/YT)", "流媒体 (Spotify/YT)"),
                                                                                                                                     ("src/main.cpp", "fix", "更新中心"),
             ("src/main.cpp", "fix", "安装"),
-                                                                                                                                                                                                                                                                                    ("src/update/HarkenSearchUpdateNoticeUi.cpp", "history", "更新历史"),
-            ("src/update/HarkenSearchUpdateNoticeUi.cpp", "history-dismiss", "知道了"),
         ])
         self.assertEqual(expected, actual)
 

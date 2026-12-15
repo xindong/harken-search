@@ -69,6 +69,7 @@ void AsyncSearchResultApplicationAdapter::apply() {
             loadAll,
             !loadAll || loadAllResultAdapter.acceptsResult(),
             queryDurationMs,
+            result_.querySyntaxError,
         });
     if (lifecycleAdapter.apply()) {
         finishExplicitRefresh();

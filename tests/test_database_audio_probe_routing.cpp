@@ -52,7 +52,9 @@ int main() {
     Info out{}; Check(Probe(wmaPath,out)&&Same(out,{48000,2,96000,2.0f}),"MF success");
     Expect({Call::IsFlacExtension,Call::CanDecodeExtension,Call::MediaFoundation},wma);
     Reset(); QueueIsFlac(false); QueueCanDecode(true); QueueMediaFoundation(S(false,{},"codec unavailable"));
-    Check(!Probe(wmaPath,out),"MF failure"); Expect({Call::IsFlacExtension,Call::CanDecodeExtension,Call::MediaFoundation},wma);
+    Check(!Probe(wmaPath,out),"MF failure");
+    Check(out.status == Status::Unsupported, "MF codec unavailable reports Unsupported");
+    Expect({Call::IsFlacExtension,Call::CanDecodeExtension,Call::MediaFoundation},wma);
     const std::string flac="routing.flac";
     Reset(); QueueIsFlac(true); QueueCanDecode(true); QueueMiniaudio(S(true,{44100,2,88200,2.0f}));
     Check(Probe(flac,out)&&Same(out,{44100,2,88200,2.0f}),"FLAC miniaudio success"); Expect({Call::IsFlacExtension,Call::CanDecodeExtension,Call::Miniaudio},flac);
@@ -61,12 +63,22 @@ int main() {
     Expect({Call::IsFlacExtension,Call::CanDecodeExtension,Call::Miniaudio,Call::MediaFoundation},flac);
     Reset(); QueueIsFlac(true); QueueCanDecode(true); QueueMiniaudio(S(false)); QueueMediaFoundation(S(false,{},"flac codec unavailable"));
     Check(!Probe(flac,out),"FLAC fallback failure");
+    Check(out.status == Status::Unsupported, "FLAC codec unavailable reports Unsupported");
     Expect({Call::IsFlacExtension,Call::CanDecodeExtension,Call::Miniaudio,Call::MediaFoundation},flac);
+    Reset(); QueueIsFlac(false); QueueCanDecode(false); QueueMiniaudio(S(false));
+    Check(!Probe(malformed,out),"malformed WAV fails miniaudio");
+    Check(out.status == Status::Failure, "malformed WAV reports Failure status");
+    Expect({Call::IsFlacExtension,Call::CanDecodeExtension,Call::Miniaudio},malformed.string());
     for(const auto& path:{malformed,fs::path("routing.ogg")}) { const std::string p=path.string(); Reset(); QueueIsFlac(false); QueueCanDecode(false);
         QueueMiniaudio(S(true,{22050,1,11,11.0f/22050.0f})); Check(Probe(path,out)&&Same(out,{22050,1,11,11.0f/22050.0f}),"miniaudio route");
         Expect({Call::IsFlacExtension,Call::CanDecodeExtension,Call::Miniaudio},p); }
 #elif defined(AURO_DATABASE_AUDIO_PROBE_TEST_STD)
-    Info out{}; for(const auto& path:{malformed,fs::path("routing.ogg")}) { Reset(); QueueMiniaudio(S(true,{22050,1,11,11.0f/22050.0f}));
+    Info out{};
+    Reset(); QueueMiniaudio(S(false));
+    Check(!Probe(malformed,out),"malformed WAV fails Std miniaudio");
+    Check(out.status == Status::Failure, "malformed WAV reports Failure status in Std");
+    Expect({Call::Miniaudio},malformed.string());
+    for(const auto& path:{malformed,fs::path("routing.ogg")}) { Reset(); QueueMiniaudio(S(true,{22050,1,11,11.0f/22050.0f}));
         Check(Probe(path,out)&&Same(out,{22050,1,11,11.0f/22050.0f}),"Std miniaudio route"); Expect({Call::Miniaudio},path.string()); }
 #else
 #error Routing test requires one private platform policy

@@ -7,6 +7,7 @@
 #include <gl/GL.h>
 
 #include "imgui.h"
+#include "../ui/TextInk.h"
 #include "backends/imgui_impl_opengl3.h"
 #include "backends/imgui_impl_win32.h"
 
@@ -107,7 +108,7 @@ void RenderLab(aura::coverwall_lab::CoverWallLabState& state,
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 190.0f);
     ImGui::InputText("##folder", folderBuffer.data(), folderBuffer.size());
     ImGui::SameLine();
-    if (ImGui::Button("Import Folder", ImVec2(120, 0))) {
+    if (aura::ui::TextInk::Button("Import Folder", ImVec2(120, 0))) {
         std::string error;
         if (state.importFolder(folderBuffer.data(), &error)) {
             status = "Imported folder into lab memory.";
@@ -116,7 +117,7 @@ void RenderLab(aura::coverwall_lab::CoverWallLabState& state,
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Fixture", ImVec2(60, 0))) {
+    if (aura::ui::TextInk::Button("Fixture", ImVec2(60, 0))) {
         state.loadFixture();
         status = "Fixture library loaded.";
     }
@@ -125,12 +126,12 @@ void RenderLab(aura::coverwall_lab::CoverWallLabState& state,
         state.setKeyword(keywordBuffer.data());
     }
     ImGui::SameLine();
-    if (ImGui::Button("Clear All")) {
+    if (aura::ui::TextInk::Button("Clear All")) {
         keywordBuffer[0] = '\0';
         state.clearAllFilters();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Clear Cover")) {
+    if (aura::ui::TextInk::Button("Clear Cover")) {
         state.clearCover();
     }
 
@@ -142,15 +143,15 @@ void RenderLab(aura::coverwall_lab::CoverWallLabState& state,
         state.setTileSizePx(tileSize);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Compact")) {
+    if (aura::ui::TextInk::Button("Compact")) {
         state.applyPreset(TileSizePreset::Compact);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Browse")) {
+    if (aura::ui::TextInk::Button("Browse")) {
         state.applyPreset(TileSizePreset::Browse);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Inspect")) {
+    if (aura::ui::TextInk::Button("Inspect")) {
         state.applyPreset(TileSizePreset::Inspect);
     }
 
@@ -195,7 +196,7 @@ void RenderLab(aura::coverwall_lab::CoverWallLabState& state,
             ImGui::PushStyleColor(ImGuiCol_Button, color);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(color.x + 0.08f, color.y + 0.08f, color.z + 0.08f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(color.x + 0.14f, color.y + 0.14f, color.z + 0.14f, 1.0f));
-            if (ImGui::Button(item.displayLabel.c_str(), ImVec2(tile, tile))) {
+            if (aura::ui::TextInk::Button(item.displayLabel.c_str(), ImVec2(tile, tile))) {
                 state.selectCover(item.coverKey);
             }
             ImGui::PopStyleColor(3);

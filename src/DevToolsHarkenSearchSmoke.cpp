@@ -5,6 +5,7 @@
 #ifdef AURA_BUILD_DIAGNOSTICS
 
 #include "HarkenSearchWidgets.h"
+#include "ui/TextInk.h"
 #include "HarkenSearchIcons.h"
 #include "HarkenSearchMetrics.h"
 #include "Theme.h"
@@ -313,10 +314,7 @@ void DrawSpecButton(const char* label, SpecButtonVariant variant, SpecState stat
             ImVec2(p.x + size.x + 3.0f, p.y + size.y + 3.0f),
             U32(WithAlpha(th.controlAccent, 0.58f)), 3.0f, 0, 2.0f);
     }
-    ImVec2 ts = ImGui::CalcTextSize(label);
-    dl->AddText(
-        ImVec2(p.x + (size.x - ts.x) * 0.5f, p.y + (size.y - ts.y) * 0.5f),
-        U32(fg), label);
+    dl->AddText(aura::ui::TextInk::CenteredLabelPos(p, ImVec2(p.x + size.x, p.y + size.y), label), U32(fg), label);
 }
 
 void DrawButtonMatrix() {

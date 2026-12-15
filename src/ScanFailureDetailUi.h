@@ -84,6 +84,9 @@ inline ScanFailureDetailText DescribeScanFailure(const std::string& error) {
         if (starts("Scan_NetworkLibraryUnreachable")) {
             detail.reason = L(Scan_NetworkLibraryUnreachable);
             detail.advice = L(ScanUi_NetworkAction);
+        } else if (IsScanFailureEntryRead(error)) {
+            detail.reason = L(ScanUi_EntryUnreadableReason);
+            detail.advice = L(ScanUi_EntryUnreadableAdvice);
         } else if (starts("Path not found") || starts("File not found")) {
             detail.reason = L(ScanUi_PathMissingReason);
             detail.advice = L(ScanUi_PathAdvice);

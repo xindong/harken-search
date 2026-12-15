@@ -5,6 +5,10 @@
 #include "text_encoding.inl"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <fstream>
+#include <optional>
 #include <string_view>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -271,6 +275,58 @@ bool AtomicFileReplace(const std::string& targetPathUtf8, const std::string& sou
         return true;
     }
     return false;
+}
+
+bool IsLocalVolumeRoot(const std::filesystem::path& root) {
+    const auto type = GetDriveTypeW(root.c_str());
+    return type == DRIVE_FIXED || type == DRIVE_REMOVABLE || type == DRIVE_CDROM || type == DRIVE_RAMDISK;
+}
+
+bool PathExists(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::exists(path, error);
+}
+bool RemovePath(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::remove(path, error);
+}
+bool RenamePath(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error) {
+    std::filesystem::rename(from, to, error);
+    return !error;
+}
+bool CreatePathHardLink(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error) {
+    std::filesystem::create_hard_link(from, to, error);
+    return !error;
+}
+std::uintmax_t FileByteSize(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::file_size(path, error);
+}
+bool IsRegularFile(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::is_regular_file(path, error);
+}
+void CreateDirectoryTree(const std::filesystem::path& path, std::error_code& error) {
+    std::filesystem::create_directories(path, error);
+}
+bool CreateSingleDirectory(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::create_directory(path, error);
+}
+bool LastWriteNanoseconds(const std::filesystem::path& path, std::int64_t& nanos, std::error_code& error) {
+    const auto stamp = std::filesystem::last_write_time(path, error);
+    if (error) return false;
+    nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(stamp.time_since_epoch()).count();
+    return true;
+}
+
+std::optional<std::string> ReadBinaryFileIfSizeAtMost(const std::filesystem::path& path,
+                                                      std::uint64_t maxBytes) {
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path, error);
+    if (error || size == 0 || size > maxBytes) return std::nullopt;
+    std::ifstream input(path, std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        input.peek() != std::char_traits<char>::eof()) {
+        return std::nullopt;
+    }
+    return bytes;
 }
 
 } // namespace Platform::FileSystem

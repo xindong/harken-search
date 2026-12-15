@@ -311,9 +311,13 @@ def main() -> int:
     check(
         "RenderFolderTreeExplorerList(" in render_panel
         and "g_browserSystemFolderTreeCollapseAll," in render_panel
+        and "ImGui::SetStateStorage(&expansionStorage);" in tree_list
         and "if (collapseAll)" in tree_list
-        and "tw->DC.StateStorage->Clear();" in tree_list
-        and tree_list.find("tw->DC.StateStorage->Clear();") < tree_list.find("renderRows();"),
+        and "expansionStorage.Clear();" in tree_list
+        and tree_list.index("ImGui::SetStateStorage(&expansionStorage);")
+        < tree_list.index("if (collapseAll)")
+        < tree_list.index("expansionStorage.Clear();")
+        < tree_list.index("renderRows();"),
         "Browser refresh clears ImGui tree storage like the database folder tree refresh",
     )
     check(

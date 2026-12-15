@@ -6,7 +6,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
+SOURCE = (ROOT / "src" / "StartupWebUi.cpp").read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 ASSET = ROOT / "assets" / "logos" / "brand" / "harken-search-menu-wordmark-orange.png"
 OFFICIAL_ORANGE_MENU_SHA256 = "b42ba8755cc8a5bf78ccb50a8769d03410cab1ce147ed56c68ca89f74f210d71"
@@ -29,8 +29,8 @@ class StartupOfficialWordmarkContract(unittest.TestCase):
         self.assertNotIn('brightness(0)!important', SOURCE)
 
     def test_both_pages_use_image_with_text_fallback(self) -> None:
-        loading = SOURCE.split('static std::wstring BuildFlashUiLoadingHtml(', 1)[1].split('// Beta Splash Screen', 1)[0]
-        welcome = SOURCE.split('static std::wstring BuildFlashUiWelcomeHtml(', 2)[-1]
+        loading = SOURCE.split('std::wstring BuildFlashUiLoadingHtml(', 1)[1].split('\n}\n', 1)[0]
+        welcome = SOURCE.split('std::wstring BuildFlashUiWelcomeHtml(', 1)[1].split('\n}\n', 1)[0]
         self.assertTrue('.brand-word{background-image:url(' in SOURCE, 'official logo CSS is absent')
         for page in (loading, welcome):
             self.assertTrue('AppendStartupBrandLogoCss(html);' in page, 'page does not use official logo')

@@ -1,6 +1,7 @@
 #include "ScanFailureHistory.h"
 
 #include "nlohmann_json.hpp"
+#include "platform/filesystem.h"
 
 #include <algorithm>
 #include <chrono>
@@ -8,15 +9,37 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <random>
-#include <system_error>
 
 namespace HarkenSearch {
 namespace {
 
 namespace fs = std::filesystem;
+
+std::string JoinReportPath(const std::string& directory, const std::string& name) {
+    if (directory.empty()) return name;
+    const char last = directory.back();
+    if (last == '/' || last == '\\') return directory + name;
+    return directory + "/" + name;
+}
+
+std::string ReportFileName(const std::string& path) {
+    const auto slash = path.find_last_of("/\\");
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+bool ReadReportBytes(const std::string& path, std::string& body) {
+    return Platform::FileSystem::ReadFileBinaryText(path, body);
+}
+
+bool WriteReportBytes(const std::string& path, const std::string& body) {
+    Platform::FileSystem::StreamWriter writer;
+    if (!writer.Open(path, false, true) || !writer.Write(body)) {
+        writer.Close();
+        return false;
+    }
+    return writer.CloseChecked();
+}
 
 constexpr int kScanFailureHistorySchema = 1;
 constexpr const char* kReportSuffix = ".json";
@@ -147,15 +170,7 @@ bool WriteScanFailureReportCsvFile(const std::string& pathUtf8, const ScanFailur
     bytes = "\xEF\xBB\xBF";
 #endif
     bytes += csv;
-    std::error_code code;
-    std::ofstream out(fs::u8path(pathUtf8), std::ios::binary | std::ios::trunc);
-    if (!out) {
-        if (error) *error = "cannot open " + pathUtf8;
-        return false;
-    }
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    out.close();
-    if (!out) {
+    if (!WriteReportBytes(pathUtf8, bytes)) {
         if (error) *error = "cannot write " + pathUtf8;
         return false;
     }
@@ -348,31 +363,17 @@ bool ScanFailureHistoryStore::Save(ScanFailureReport& report) {
     if (!ValidReportId(report.id)) return Fail("report identity cannot name a file");
     const std::string document = SerializeScanFailureReport(report);
     if (document.empty()) return Fail("report could not be serialized");
-    std::error_code code;
-    fs::create_directories(fs::u8path(directory_), code);
-    if (code) return Fail("report directory could not be created");
-    const fs::path target = fs::u8path(directory_) / fs::u8path(report.id + kReportSuffix);
-    const fs::path pending = fs::u8path(directory_) / fs::u8path(report.id + kPendingSuffix);
-    {
-        std::ofstream stream(pending, std::ios::binary | std::ios::trunc);
-        if (!stream) return Fail("report could not be written");
-        stream.write(document.data(), static_cast<std::streamsize>(document.size()));
-        stream.flush();
-        if (!stream) {
-            stream.close();
-            fs::remove(pending, code);
-            return Fail("report could not be fully written");
-        }
+    if (!Platform::FileSystem::EnsureDirectoryExists(directory_)) return Fail("report directory could not be created");
+    const std::string target = JoinReportPath(directory_, report.id + kReportSuffix);
+    const std::string pending = JoinReportPath(directory_, report.id + kPendingSuffix);
+    if (!WriteReportBytes(pending, document)) {
+        Platform::FileSystem::RemoveFile(pending);
+        return Fail("report could not be written");
     }
-    fs::rename(pending, target, code);
-    if (code) {
-        // A repeated identity must not keep a stale body: replace it explicitly.
-        std::error_code removeCode;
-        fs::remove(target, removeCode);
-        fs::rename(pending, target, code);
-        if (code) {
-            std::error_code cleanupCode;
-            fs::remove(pending, cleanupCode);
+    if (!Platform::FileSystem::Rename(pending, target)) {
+        Platform::FileSystem::RemoveFile(target);
+        if (!Platform::FileSystem::Rename(pending, target)) {
+            Platform::FileSystem::RemoveFile(pending);
             return Fail("report could not be stored");
         }
     }
@@ -383,22 +384,24 @@ bool ScanFailureHistoryStore::Save(ScanFailureReport& report) {
 bool ScanFailureHistoryStore::List(std::vector<ScanFailureReportSummary>& out) {
     out.clear();
     if (!enabled_) return Fail(error_.empty() ? "report store is unavailable" : error_);
-    std::error_code code;
-    const fs::path directory = fs::u8path(directory_);
-    if (!fs::is_directory(directory, code)) {
+    if (!Platform::FileSystem::IsDirectory(directory_)) {
         error_.clear();
         return true;
     }
     std::vector<ScanFailureReportSummary> summaries;
-    for (const auto& entry : fs::directory_iterator(directory, code)) {
-        if (code) break;
-        if (!entry.is_regular_file(code)) continue;
-        const std::string name = entry.path().filename().u8string();
+    Platform::FileSystem::DirectoryIterator iterator;
+    if (!iterator.Open(directory_, false, true)) return Fail("report directory could not be read");
+    for (;;) {
+        Platform::FileSystem::DirectoryEntry entry;
+        const auto status = iterator.Next(entry);
+        if (status == Platform::FileSystem::DirectoryReadStatus::End) break;
+        if (status != Platform::FileSystem::DirectoryReadStatus::Entry) break;
+        if (!entry.isRegularFile) continue;
+        const std::string name = ReportFileName(entry.pathUtf8);
         if (!EndsWith(name, kReportSuffix)) continue;
         const std::string id = name.substr(0, name.size() - std::string(kReportSuffix).size());
-        std::ifstream stream(entry.path(), std::ios::binary);
-        if (!stream) continue;
-        std::string body((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+        std::string body;
+        if (!ReadReportBytes(entry.pathUtf8, body)) continue;
         ScanFailureReport report;
         std::string parseError;
         if (!ParseScanFailureReport(body, report, parseError)) continue;
@@ -425,10 +428,9 @@ bool ScanFailureHistoryStore::List(std::vector<ScanFailureReportSummary>& out) {
 bool ScanFailureHistoryStore::Load(const std::string& id, ScanFailureReport& out) {
     if (!enabled_) return Fail(error_.empty() ? "report store is unavailable" : error_);
     if (!ValidReportId(id)) return Fail("report identity is not valid");
-    const fs::path target = fs::u8path(directory_) / fs::u8path(id + kReportSuffix);
-    std::ifstream stream(target, std::ios::binary);
-    if (!stream) return Fail("report no longer exists");
-    std::string body((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    const std::string target = JoinReportPath(directory_, id + kReportSuffix);
+    std::string body;
+    if (!ReadReportBytes(target, body)) return Fail("report no longer exists");
     std::string parseError;
     ScanFailureReport report;
     if (!ParseScanFailureReport(body, report, parseError)) return Fail(parseError);
@@ -440,46 +442,42 @@ bool ScanFailureHistoryStore::Load(const std::string& id, ScanFailureReport& out
 
 int ScanFailureHistoryStore::PruneExpired(std::int64_t nowMs, int retentionDays) {
     if (!enabled_) return 0;
-    std::error_code code;
-    const fs::path directory = fs::u8path(directory_);
-    if (!fs::is_directory(directory, code)) return 0;
+    if (!Platform::FileSystem::IsDirectory(directory_)) return 0;
     int removed = 0;
-    for (const auto& entry : fs::directory_iterator(directory, code)) {
-        if (code) break;
-        if (!entry.is_regular_file(code)) continue;
-        const std::string name = entry.path().filename().u8string();
+    Platform::FileSystem::DirectoryIterator iterator;
+    if (!iterator.Open(directory_, false, true)) return 0;
+    for (;;) {
+        Platform::FileSystem::DirectoryEntry entry;
+        const auto status = iterator.Next(entry);
+        if (status == Platform::FileSystem::DirectoryReadStatus::End) break;
+        if (status != Platform::FileSystem::DirectoryReadStatus::Entry) break;
+        if (!entry.isRegularFile) continue;
+        const std::string name = ReportFileName(entry.pathUtf8);
         const bool reportFile = EndsWith(name, kReportSuffix);
         const bool pendingFile = EndsWith(name, kPendingSuffix);
         if (!reportFile && !pendingFile) continue;
         std::int64_t stampMs = 0;
         if (reportFile) {
-            std::ifstream stream(entry.path(), std::ios::binary);
-            if (stream) {
-                std::string body((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-                ScanFailureReport report;
-                std::string parseError;
-                if (ParseScanFailureReport(body, report, parseError)) stampMs = report.finishedAtMs;
+            std::string body;
+            ScanFailureReport report;
+            std::string parseError;
+            if (ReadReportBytes(entry.pathUtf8, body) && ParseScanFailureReport(body, report, parseError)) {
+                stampMs = report.finishedAtMs;
             }
         }
         bool expired = false;
         if (stampMs > 0) {
             expired = IsScanFailureReportExpired(stampMs, nowMs, retentionDays);
         } else {
-            // Unreadable or interrupted files carry no report time, so they age by
-            // their own write time. Both sides come from the filesystem clock; the
-            // two clocks do not share an epoch, so they are never mixed.
-            std::error_code timeCode;
-            const auto written = fs::last_write_time(entry.path(), timeCode);
-            if (timeCode) continue;
-            const auto age = fs::file_time_type::clock::now() - written;
-            const auto window = std::chrono::duration_cast<fs::file_time_type::duration>(
-                std::chrono::milliseconds(
-                    static_cast<std::int64_t>(std::max(1, retentionDays)) * 24LL * 60LL * 60LL * 1000LL));
-            expired = age > window;
+            const auto written = Platform::FileSystem::LastWriteTimeUnixSeconds(entry.pathUtf8);
+            if (written <= 0) continue;
+            const auto nowSeconds = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            const auto window = static_cast<std::int64_t>(std::max(1, retentionDays)) * 24LL * 60LL * 60LL;
+            expired = (nowSeconds - written) > window;
         }
         if (!expired) continue;
-        std::error_code removeCode;
-        if (fs::remove(entry.path(), removeCode) && !removeCode) ++removed;
+        if (Platform::FileSystem::RemoveFile(entry.pathUtf8)) ++removed;
     }
     error_.clear();
     return removed;

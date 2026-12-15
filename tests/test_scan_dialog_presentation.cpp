@@ -227,6 +227,19 @@ int main(int argc, char** argv) {
     view = BuildScanDialogView(input);
     Check(view.surface == ScanDialogSurface::Progress && !view.progressKnown, "pending work cannot show result");
     Check(ClassifyScanFailure("Cannot read directory entry path under: X:/audio") == ScanFailureCategory::Path, "path reason");
+    // One entry the scan could not read is recorded against that entry, so the row
+    // names the file instead of falling back to "other" with its parent folder.
+    const std::string entryReadFailure =
+        "Cannot read file entry: X:/lib/BOM_\xF0\x9F\x92\xA5.wav "
+        "(No mapping for the Unicode character exists in the target multi-byte code page.)";
+    Check(ClassifyScanFailure(entryReadFailure) == ScanFailureCategory::Path, "unreadable entry is a path failure");
+    Check(IsScanFailureEntryRead(entryReadFailure), "unreadable entry is distinguishable from a folder failure");
+    Check(!IsScanFailureEntryRead("Cannot read directory: X:/lib"), "folder failures are not entry failures");
+    Check(ScanFailureSubject(entryReadFailure) == "BOM_\xF0\x9F\x92\xA5.wav",
+          "unreadable entry row names the file");
+    Check(ScanFailurePathText(entryReadFailure) == "X:/lib/BOM_\xF0\x9F\x92\xA5.wav",
+          "unreadable entry row exposes the full path");
+    Check(ScanFailureDetailsOmitted({entryReadFailure}, 1, {1}) == 0, "one entry failure is fully listed");
     Check(ClassifyScanFailure("Scan folder is unavailable or is not a directory: X:/missing") == ScanFailureCategory::Path,
           "missing scan root is a path failure");
     Check(ClassifyScanFailure("Failed to decode audio: X:/a.wav") == ScanFailureCategory::Read, "decode reason");

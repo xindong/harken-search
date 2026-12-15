@@ -72,6 +72,7 @@ bool PathExistsUtf8(const std::string& pathUtf8);
 
 // 获取可执行文件所在目录
 std::string GetExeDirUtf8();
+std::string GetSimilarityModelDirUtf8();
 
 // 获取默认数据库路径
 std::string GetDefaultDbPathUtf8();

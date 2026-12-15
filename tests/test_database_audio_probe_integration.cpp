@@ -11,6 +11,7 @@
 namespace fs = std::filesystem;
 using Platform::DatabaseAudioProbe::Info;
 using Platform::DatabaseAudioProbe::Probe;
+using Platform::DatabaseAudioProbe::Status;
 
 namespace {
 int failures = 0;
@@ -130,8 +131,10 @@ int main() {
     }
     Info malformedInfo{9, 9, 9, 9.0f};
     Check(!Probe(malformed, malformedInfo), "malformed WAV fails all probes");
+    Check(malformedInfo.status == Status::Failure, "malformed WAV reports Failure status");
     Info disguisedInfo{};
     Check(Probe(disguised, disguisedInfo), "disguised WAV content is detected");
+    Check(disguisedInfo.status == Status::Success, "disguised WAV reports Success status");
     Check(Same(disguisedInfo, expected), "disguised WAV reports 22050/1/4");
 
     std::error_code cleanupError;

@@ -43,9 +43,18 @@ std::vector<std::pair<std::string, std::string>>
 BuildSystemFolderPathChain(const std::string& folderPath) {
     std::vector<std::pair<std::string, std::string>> chain;
     std::string normalized = folderPath;
-    std::replace(normalized.begin(), normalized.end(), '/', '\\');
-    while (normalized.size() > 3 &&
-           (normalized.back() == '\\' || normalized.back() == '/')) {
+    char separator = '\\';
+#ifndef _WIN32
+    // Search and locate pass these paths back to the native file browser.
+    if (!normalized.empty() && normalized.front() == '/') {
+        separator = '/';
+    }
+#endif
+    if (separator == '\\') {
+        std::replace(normalized.begin(), normalized.end(), '/', '\\');
+    }
+    const size_t rootSize = separator == '/' ? 1 : 3;
+    while (normalized.size() > rootSize && normalized.back() == separator) {
         normalized.pop_back();
     }
 
@@ -78,15 +87,15 @@ BuildSystemFolderPathChain(const std::string& folderPath) {
     }
 #endif
 
-    std::string current;
-    size_t start = 0;
+    std::string current = separator == '/' ? "/" : "";
+    size_t start = current.size();
     while (start < normalized.size()) {
-        const size_t end = normalized.find('\\', start);
+        const size_t end = normalized.find(separator, start);
         const std::string part = normalized.substr(
             start,
             end == std::string::npos ? std::string::npos : end - start);
         if (!part.empty()) {
-            if (!current.empty()) current += "\\";
+            if (!current.empty() && current.back() != separator) current += separator;
             current += part;
             chain.push_back({current, part});
         }

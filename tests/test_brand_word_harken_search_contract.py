@@ -8,7 +8,7 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WINDOWS_MAIN = ROOT / "src" / "WindowsMain.cpp"
+STARTUP_WEB_UI = ROOT / "src" / "StartupWebUi.cpp"
 MACOS_ENTRY = ROOT / "src" / "platform" / "macos_app_host.mm"
 
 EXPECTED_BRAND = "Harken Search"
@@ -42,7 +42,7 @@ def _css_field(rule: str, name: str) -> str | None:
 
 
 def _function_definition(source: str, name: str) -> str:
-    marker = "static std::wstring %s(" % name
+    marker = "std::wstring %s(" % name
     start = 0
     while True:
         idx = source.find(marker, start)
@@ -69,7 +69,7 @@ def _split_loading_and_welcome(source: str) -> tuple[str, str]:
 
 class BrandWordHarkenSearchContractTests(unittest.TestCase):
     def test_loading_page_brand_word_css_matches_frozen_design(self) -> None:
-        loading, _ = _split_loading_and_welcome(_read(WINDOWS_MAIN))
+        loading, _ = _split_loading_and_welcome(_read(STARTUP_WEB_UI))
         rules = BRAND_WORD_CSS_RE.findall(loading)
         self.assertEqual(1, len(rules), "expected one loading .brand-word clamp rule")
         rule = rules[0]
@@ -79,7 +79,7 @@ class BrandWordHarkenSearchContractTests(unittest.TestCase):
         self.assertNotIn("text-transform:lowercase", rule)
 
     def test_loading_page_brand_word_and_title_are_harken_search(self) -> None:
-        loading, _ = _split_loading_and_welcome(_read(WINDOWS_MAIN))
+        loading, _ = _split_loading_and_welcome(_read(STARTUP_WEB_UI))
         html = BRAND_HTML_RE.findall(loading)
         self.assertEqual([EXPECTED_BRAND], html)
         titles = TITLE_RE.findall(loading)
@@ -88,7 +88,7 @@ class BrandWordHarkenSearchContractTests(unittest.TestCase):
         self.assertNotIn("aris", html)
 
     def test_welcome_page_brand_word_css_matches_frozen_design(self) -> None:
-        _, welcome = _split_loading_and_welcome(_read(WINDOWS_MAIN))
+        _, welcome = _split_loading_and_welcome(_read(STARTUP_WEB_UI))
         rules = BRAND_WORD_CSS_RE.findall(welcome)
         self.assertEqual(1, len(rules), "expected one welcome .brand-word clamp rule")
         rule = rules[0]
@@ -98,7 +98,7 @@ class BrandWordHarkenSearchContractTests(unittest.TestCase):
         self.assertNotIn("text-transform:lowercase", rule)
 
     def test_welcome_page_brand_word_and_title_are_harken_search(self) -> None:
-        _, welcome = _split_loading_and_welcome(_read(WINDOWS_MAIN))
+        _, welcome = _split_loading_and_welcome(_read(STARTUP_WEB_UI))
         html = BRAND_HTML_RE.findall(welcome)
         self.assertEqual([EXPECTED_BRAND], html)
         titles = TITLE_RE.findall(welcome)
@@ -107,7 +107,7 @@ class BrandWordHarkenSearchContractTests(unittest.TestCase):
         self.assertNotIn("aris", html)
 
     def test_welcome_mobile_breakpoint_brand_word_is_20px(self) -> None:
-        _, welcome = _split_loading_and_welcome(_read(WINDOWS_MAIN))
+        _, welcome = _split_loading_and_welcome(_read(STARTUP_WEB_UI))
         matches = MOBILE_BRAND_RE.findall(welcome)
         self.assertEqual(1, len(matches), "expected one welcome mobile .brand-word rule")
         self.assertEqual(EXPECTED_MOBILE_SIZE, _css_field("{" + matches[0] + "}", "font-size"))

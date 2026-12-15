@@ -1,4 +1,6 @@
 #include "update/HarkenSearchUpdateNoticeModel.h"
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -215,6 +217,30 @@ int main(int argc, char** argv) {
                   release->items[3].titleEn == "Fix" && release->items[3].textEn == "Fixed behaviour",
               "inline English fields keep the existing structured and flat note formats");
     }
+    {
+        const std::string mixed = R"({"schema_version":3,"releases":[{"version":"1.0.47","release_date":"2026-11-30","headline":"公告标题","headline_en":"\t\u3000","entries":[{"title":"第一项","description":"第一项说明","title_en":"First title","description_en":"First details"},{"title":"第二项","description":"第二项说明","title_en":" \t\n\u000b\u000c\r","description_en":"\u00a0\u3000"},{"title":"第三项","description":"第三项说明","description_en":"Third details"}]}]})";
+        std::vector<ReleaseNotesEntry> releases;
+        check(ParseHarkenSearchReleaseNotes(mixed, releases), "mixed v3 translations parse");
+        const auto* release = FindHarkenSearchReleaseNotes(releases, "1.0.47");
+        check(release && release->items.size() == 3, "v3 mixed translations preserve all three entries");
+        if (release && release->items.size() == 3) {
+            check(HarkenSearchReleaseNoteText(release->headline, release->headlineEn, true) == u8"公告标题",
+                  "whitespace-only v3 headline falls back in English");
+            const std::array<std::string_view, 3> chineseTitles = {u8"第一项", u8"第二项", u8"第三项"};
+            const std::array<std::string_view, 3> chineseDetails = {u8"第一项说明", u8"第二项说明", u8"第三项说明"};
+            const std::array<std::string_view, 3> englishTitles = {"First title", u8"第二项", u8"第三项"};
+            const std::array<std::string_view, 3> englishDetails = {"First details", u8"第二项说明", "Third details"};
+            for (std::size_t index = 0; index < release->items.size(); ++index) {
+                const auto& item = release->items[index];
+                check(HarkenSearchReleaseNoteText(item.title, item.titleEn, false) == chineseTitles[index] &&
+                          HarkenSearchReleaseNoteText(item.text, item.textEn, false) == chineseDetails[index],
+                      "Chinese v3 rendering preserves text and order");
+                check(HarkenSearchReleaseNoteText(item.title, item.titleEn, true) == englishTitles[index] &&
+                          HarkenSearchReleaseNoteText(item.text, item.textEn, true) == englishDetails[index],
+                      "English v3 rendering selects each translated field independently");
+            }
+        }
+    }
     SyncHarkenSearchCandidateReleaseNotes(notes, "1.0.37", document, false);
     check(SelectHarkenSearchReleaseNotes(notes, "1.0.37", true) != nullptr, "matching downloaded target can be previewed");
     SyncHarkenSearchCandidateReleaseNotes(notes, "1.0.38", document, false);
@@ -273,8 +299,10 @@ int main(int argc, char** argv) {
         check(ParseHarkenSearchReleaseNotes(bytes, bundled.releases), "bundled release notes parse offline");
         const auto* preview = SelectHarkenSearchLocalDisplayReleaseNotes(bundled, argv[2]);
         const auto history = BuildHarkenSearchReleaseNotesHistory(bundled, argv[2]);
-        check(preview && preview->version == argv[2] && !preview->headline.empty() &&
-              !preview->items.empty() && !preview->items.front().text.empty(),
+        const bool hasBody = preview && std::any_of(
+            preview->items.begin(), preview->items.end(),
+            [](const auto& item) { return !item.text.empty(); });
+        check(preview && preview->version == argv[2] && !preview->headline.empty() && hasBody,
               "offline preview shows the installed release title and body");
         check(preview && !history.empty() && history.front() == preview,
               "offline history and preview use the same bundled release record");

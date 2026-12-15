@@ -123,6 +123,7 @@ else if(id=="frames")ImGui::Checkbox("##value",&draft.showFrameNumber);
 else if(id=="frameRate") {ImGui::BeginDisabled(!draft.showFrameNumber);if(ImGui::InputFloat("##value",&draft.defaultFrameRate,0,0,"%.2f"))draft.defaultFrameRate=std::clamp(draft.defaultFrameRate,1.f,120.f);ImGui::EndDisabled();}
 else if(id=="resetSize") actionButton(L(Set_ResetDefaultSize),"reset-size");
 else if(id=="listening") {int n=(int)draft.listeningMode;if(combo(n,{L(Set_PreviewBrowse),L(Set_PreviewContinuous)}))draft.listeningMode=(ListeningMode)n;}
+else if(id=="autoplayFolderClick")ImGui::Checkbox("##value",&draft.autoplayFolderOnClick);
 else if(id=="volume") {float value=draft.defaultVolume*100;if(ImGui::SliderFloat("##value",&value,0,120,"%.0f%%",ImGuiSliderFlags_AlwaysClamp))draft.defaultVolume=value/100;}
 else if(id=="normalize")ImGui::Checkbox("##value",&draft.loudnessNormEnabled);
 else if(id=="target") {

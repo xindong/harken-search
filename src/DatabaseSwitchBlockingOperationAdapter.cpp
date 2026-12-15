@@ -1,3 +1,4 @@
+#include "platform/filesystem.h"
 #include "DatabaseSwitchBlockingOperation.h"
 
 #include "AsyncWorker.h"
@@ -12,7 +13,6 @@
 #include "sqlite3.h"
 #include <cerrno>
 #include <filesystem>
-#include <unistd.h>
 #endif
 
 namespace aura::database_switch {
@@ -20,13 +20,13 @@ namespace {
 
 #ifdef __APPLE__
 bool IsWriteProtected(const std::filesystem::path& path) {
-    return access(path.c_str(), W_OK) != 0 && (errno == EACCES || errno == EROFS);
+    return Platform::FileSystem::IsWriteDenied(path.u8string());
 }
 
 bool RequiresReadOnlyOpen(const std::string& pathUtf8) {
     const auto path = std::filesystem::u8path(pathUtf8);
     std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error)) return false;
+    if (!Platform::FileSystem::ProbeRegularFile(pathUtf8).isRegularFile) return false;
     return IsWriteProtected(path) ||
         IsWriteProtected(path.has_parent_path() ? path.parent_path() : ".");
 }
@@ -72,6 +72,11 @@ public:
             createError_ = replacement_.Error();
             return false;
         }
+#ifdef __APPLE__
+        if (request_.deferUcsStartupRepair) {
+            return database_.open(pathUtf8, true, Database::UcsIndexOpenPolicy::DeferDirtyRepair);
+        }
+#endif
         return database_.open(pathUtf8, true);
     }
 
@@ -103,6 +108,10 @@ public:
     int EnqueueStartupReconciliation() override {
 #ifdef __APPLE__
         if (sqlite3_db_readonly(database_.db(), "main") == 1) return 0;
+        if (database_.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending) {
+            DIAG_SYSTEM("Database", "SwitchDatabase AutoReconcile deferred: waiting for UCS startup repair");
+            return 0;
+        }
 #endif
         return database_.enqueueStartupReconciliation();
     }

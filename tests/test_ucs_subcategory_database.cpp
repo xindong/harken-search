@@ -8,8 +8,11 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <fstream>
+#include <future>
+#include <thread>
 
 namespace fs = std::filesystem;
 
@@ -84,7 +87,8 @@ bool AddFile(Database& db, const std::string& path,
              const std::string& vendorSubcategory,
              const std::string& userSubcategory,
              const std::string& userCategory,
-             const std::string& vendorCategory) {
+             const std::string& vendorCategory,
+             const std::string& catId = {}) {
     AudioRecord record;
     record.filePath = path;
     record.fileName = fs::u8path(path).filename().u8string();
@@ -96,6 +100,7 @@ bool AddFile(Database& db, const std::string& path,
     record.meta["subcategory"] = vendorSubcategory;
     record.meta["user_category"] = userCategory;
     record.meta["vendor_category"] = vendorCategory;
+    if (!catId.empty()) record.meta["cat_id"] = catId;
     if (!userSubcategory.empty()) record.meta["user_subcategory"] = userSubcategory;
     return db.addFile(record);
 }
@@ -134,6 +139,154 @@ bool WriteTinyWav(const fs::path& path) {
     out.write(std::vector<char>(dataBytes, 0).data(), static_cast<std::streamsize>(dataBytes));
     return out.good();
 }
+bool WaitForUcsStartupRepair(Database& database, Database::UcsIndexStartupState expected) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+    while (database.ucsIndexStartupState() == Database::UcsIndexStartupState::Pending &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return database.ucsIndexStartupState() == expected;
+}
+
+void CheckDeferredUcsStartupRepair(const fs::path& root) {
+    using Policy = Database::UcsIndexOpenPolicy;
+    using Status = Database::UcsIndexStartupState;
+    const auto path = (root / "startup-dirty.db").u8string();
+    const auto otherPath = (root / "startup-other.db").u8string();
+    constexpr auto dirtySql = "SELECT value FROM app_meta WHERE key='subcategory_index_dirty'";
+    {
+        Database other;
+        Check(other.open(otherPath, true), "prepares an independent switch target");
+    }
+    Database database;
+    if (!database.open(path, true)) {
+        Check(false, "opens deferred UCS startup fixture");
+        return;
+    }
+    std::string error;
+    Check(AddFile(database, (root / "startup.wav").u8string(), "Forest", "", "", ""),
+          "seeds a UCS result before making the index stale");
+    Check(RawExec(database.db(),
+          "UPDATE app_meta SET value='1' WHERE key='subcategory_index_dirty';"
+          "UPDATE audio_files SET subcategory='Metal';"
+          "DROP TRIGGER trg_subcategory_index_ai;", error),
+          "marks stale rows and removes a trigger to match the dirty startup fixture");
+    database.close();
+
+    Check(database.open(path, true, Policy::DeferDirtyRepair), "opens current dirty schema without repairing");
+    Check(database.ucsIndexStartupState() == Status::Pending, "holds repair until requested after presentation");
+    Check(HasObject(database.db(), "trigger", "trg_subcategory_index_ai"),
+          "restores the existing trigger before publishing the library");
+    Check(Scalar(database.executeRawQuery(dirtySql)) == "1", "opening did not clear the dirty marker");
+    Check(Scalar(database.executeRawQuery("SELECT normalized_value FROM subcategory_index")) == "FOREST",
+          "deferred fixture still has stale index rows");
+    Check(database.getUcsSubcategoryFacets(20).empty() &&
+          database.getUcsSubcategoryFacetValues("FOREST").empty(),
+          "UCS facet and hover readers cannot expose stale rows while pending");
+    Check(database.getFileCount() == 1, "normal library rows remain available");
+    std::atomic<bool> scanCancelled{false};
+    std::promise<void> scanRequested;
+    auto scanRequestStarted = scanRequested.get_future();
+    auto earlyScan = std::async(std::launch::async, [&] {
+        Database scan;
+        scanRequested.set_value();
+        return scan.openForScan(path, database, [] { return false; });
+    });
+    scanRequestStarted.wait();
+    Check(earlyScan.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout,
+          "a scan requested at first paint waits instead of failing on pending UCS repair");
+
+    std::promise<void> cancelScanRequested;
+    auto cancelScanStarted = cancelScanRequested.get_future();
+    auto cancelledScan = std::async(std::launch::async, [&] {
+        Database scan;
+        cancelScanRequested.set_value();
+        return scan.openForScan(path, database, [&] {
+            return scanCancelled.load(std::memory_order_acquire);
+        });
+    });
+    cancelScanStarted.wait();
+    Check(cancelledScan.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout,
+          "the queued scan has not started writing before it can be cancelled");
+    scanCancelled.store(true, std::memory_order_release);
+    Check(cancelledScan.wait_for(std::chrono::milliseconds(500)) == std::future_status::ready,
+          "cancelling a waiting scan does not require the startup repair to finish");
+    const auto initialRevision = database.dataRevision();
+    database.startDeferredUcsIndexRepair();
+    Check(WaitForUcsStartupRepair(database, Status::Ready), "publishes ready after background commit");
+    Check(earlyScan.get(), "the same scan opens after startup repair commits without a retry from the user");
+    Check(!cancelledScan.get(), "the cancelled scan does not open the library");
+    Check(database.dataRevision() > initialRevision, "invalidates cached results after repair");
+    Check(Scalar(database.executeRawQuery(dirtySql)) == "0", "successful repair commits the clean marker");
+    SearchFilter filter;
+    filter.ucsSubcategoryValue = "METAL";
+    Check(database.searchFiles(filter, 20, 0).size() == 1 &&
+          database.getUcsSubcategoryFacetValues("METAL").size() == 1 &&
+          database.getUcsSubcategoryFacetValues("FOREST").empty(),
+          "post-commit results and raw spelling come from repaired rows");
+
+    Check(RawExec(database.db(),
+          "UPDATE app_meta SET value='1' WHERE key='subcategory_index_dirty';"
+          "CREATE TRIGGER fail_deferred_ucs_repair BEFORE INSERT ON subcategory_index "
+          "BEGIN SELECT RAISE(ABORT, 'startup fixture induced failure'); END;", error),
+          "prepares a transactional failure");
+    Check(database.open(path, true, Policy::DeferDirtyRepair), "dirty startup remains open before a repair failure");
+    database.startDeferredUcsIndexRepair();
+    Check(WaitForUcsStartupRepair(database, Status::Failed), "reports failure instead of publishing stale results");
+    Check(Scalar(database.executeRawQuery(dirtySql)) == "1" &&
+          Scalar(database.executeRawQuery("SELECT normalized_value FROM subcategory_index")) == "METAL" &&
+          database.getUcsSubcategoryFacets(20).empty(),
+          "repair failure rolls back data and leaves the derived index unavailable");
+    Check(RawExec(database.db(), "DROP TRIGGER IF EXISTS fail_deferred_ucs_repair", error),
+          "removes failure injection from the disposable fixture");
+    Check(RawExec(database.db(),
+          "CREATE TRIGGER slow_deferred_ucs_repair BEFORE INSERT ON subcategory_index "
+          "BEGIN SELECT (WITH RECURSIVE step(n) AS (VALUES(0) UNION ALL "
+          "SELECT n+1 FROM step WHERE n<100000000) SELECT sum(n) FROM step); END;", error),
+          "prepares a long SQLite statement to exercise in-transaction cancellation");
+    Check(database.open(path, true, Policy::DeferDirtyRepair), "opens a dirty library for cancellation");
+
+    sqlite3* observer = nullptr;
+    const bool openedObserver = sqlite3_open(path.c_str(), &observer) == SQLITE_OK;
+    Check(openedObserver, "opens an independent observer for the old library");
+    database.startDeferredUcsIndexRepair();
+    bool repairWriting = false;
+    const auto writerDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (openedObserver && std::chrono::steady_clock::now() < writerDeadline) {
+        const int result = sqlite3_exec(observer, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr);
+        if (result == SQLITE_BUSY) {
+            repairWriting = true;
+            break;
+        }
+        if (result != SQLITE_OK) break;
+        RawExec(observer, "ROLLBACK", error);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    Check(repairWriting && database.ucsIndexStartupState() == Status::Pending,
+          "repair is already in its background write transaction");
+    const auto closeStart = std::chrono::steady_clock::now();
+    database.close();
+    const auto closeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - closeStart).count();
+    Check(closeMs < 3000,
+          "closing the old library interrupts the in-flight repair: " +
+          std::to_string(closeMs) + "ms");
+    Check(database.open(otherPath, true), "opens the next library after cancelling the old repair");
+    Check(database.ucsIndexStartupState() == Status::Ready && database.getFileCount() == 0,
+          "cancelled old library cannot publish status or results into a new library");
+    Check(database.openReadOnly(path) && Scalar(database.executeRawQuery(dirtySql)) == "1",
+          "cancelled library remains dirty on disk");
+    database.close();
+    if (observer) {
+        Check(RawExec(observer, "DROP TRIGGER IF EXISTS slow_deferred_ucs_repair", error),
+              "removes the long statement before testing recovery");
+        sqlite3_close(observer);
+    }
+    Check(database.open(path, true) &&
+          Scalar(database.executeRawQuery(dirtySql)) == "0" &&
+          database.searchFiles(filter, 20, 0).size() == 1,
+          "reopening a cancelled library recovers the original result via the normal repair");
+}
 } // namespace
 
 int testUcsSubcategoryDatabase() {
@@ -153,14 +306,30 @@ int testUcsSubcategoryDatabase() {
     const std::string vendorOnlyPath = (root / "library" / "vendor.wav").u8string();
     const std::string userOnlyPath = (root / "library" / "user.wav").u8string();
     const std::string neitherPath = (root / "library" / "empty.wav").u8string();
-    Check(AddFile(database, bothPath, " Forest,FOREST,, Metal ", "Custom, custom", "Props", "VendorOnly"),
+    Check(AddFile(database, bothPath, " Forest,FOREST,, Metal ", "Custom, custom", "Props", "VendorOnly", "DOORWood"),
           "inserts a file with vendor and user multi-values");
-    Check(AddFile(database, vendorOnlyPath, "Forest", "", "", "VendorOnly"),
+    Check(AddFile(database, vendorOnlyPath, "Forest", "", "", "VendorOnly", "DOORWood"),
           "inserts vendor-only state");
-    Check(AddFile(database, userOnlyPath, "", "Forest", "Props", "VendorOnly"),
+    Check(AddFile(database, userOnlyPath, "", "Forest", "Props", "VendorOnly", "FEETGrvl"),
           "inserts user-only state");
     Check(AddFile(database, neitherPath, "", "", "", "VendorOnly"),
           "inserts neither-source state");
+
+    SearchFilter catIdFilter;
+    catIdFilter.keyword = "catid:doorwood";
+    const auto catIdMatches = database.searchFiles(catIdFilter, 20, 0);
+    Check(database.searchFilesCount(catIdFilter) == 2 && catIdMatches.size() == 2 &&
+          std::all_of(catIdMatches.begin(), catIdMatches.end(), [&](const AudioRecord& record) {
+              return record.filePath == bothPath || record.filePath == vendorOnlyPath;
+          }), "CatID filters the stored code case-insensitively in both results and count");
+    catIdFilter.keyword = "catid:DOOR%";
+    Check(database.searchFilesCount(catIdFilter) == 0, "CatID treats wildcard characters as literals");
+    catIdFilter.keyword = "catid:DOORWood OR catid:FEETGrvl";
+    Check(database.searchFilesCount(catIdFilter) == 3, "CatID supports OR between field queries");
+    catIdFilter.keyword = "cat_id:DOORWood name:vendor";
+    Check(database.searchFilesCount(catIdFilter) == 1, "CatID combines with a text field filter");
+    catIdFilter.keyword = "NOT catid:DOORWood";
+    Check(database.searchFilesCount(catIdFilter) == 2, "CatID exclusion preserves files without a code");
 
     auto rows = database.executeRawQuery(
         "SELECT COUNT(*) FROM subcategory_index WHERE file_id=(SELECT id FROM audio_files WHERE file_path='" +
@@ -421,8 +590,11 @@ int testUcsSubcategoryDatabase() {
     }
 
     Database migrated;
-    Check(migrated.open(dbPath.u8string(), true), "retries and completes the legacy migration after removing the failure hook");
+    Check(migrated.open(dbPath.u8string(), true, Database::UcsIndexOpenPolicy::DeferDirtyRepair),
+          "retries and completes the legacy migration even with startup deferral requested");
     if (migrated.isOpen()) {
+        Check(migrated.ucsIndexStartupState() == Database::UcsIndexStartupState::Ready,
+              "an actual legacy schema migration remains synchronous");
         Check(migrated.executeRawQuery(
               "SELECT value FROM app_meta WHERE key='subcategory_index_version'").rows.size() == 1,
               "writes the migration version after a successful rebuild");
@@ -435,6 +607,7 @@ int testUcsSubcategoryDatabase() {
               "repaired legacy schema provides the indexed prefix path");
     }
     migrated.close();
+    CheckDeferredUcsStartupRepair(root / "library");
     std::cout << "Disposable fixture retained at " << root.u8string() << '\n';
     std::cout << "UCS database checks: " << checks << ", failures: " << failures << '\n';
     return failures == 0 ? 0 : 1;

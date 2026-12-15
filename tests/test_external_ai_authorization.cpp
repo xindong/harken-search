@@ -448,8 +448,37 @@ int main(int argc, char** argv)
             !draft.enabled && !ParseOk(ReadText(fixtureDocument)).enabled(),
         "retry after the write fault is cleared persists the closed switch");
 
-    const auto mixed = HarkenSearch::ExternalAiLinkRootFor({{"E:/Synthetic/First", true}, {"D:/Synthetic/Second", true}});
-    Check(mixed.spansVolumes && mixed.path.empty(), "cross-drive directories never produce a link root");
+#ifdef __APPLE__
+    const auto localParent = base / "launch roots";
+    const auto localFirst = localParent / "First";
+    const auto localSecond = localParent / "Second";
+    fs::create_directories(localFirst);
+    fs::create_directories(localSecond);
+    const auto same = HarkenSearch::ExternalAiLinkRootFor({
+        {"relative/disabled", false}, {localFirst.u8string(), true}, {localSecond.u8string(), true}});
+    Check(!same.spansVolumes && same.path == localParent.u8string(),
+        "Mac local siblings share their nearest ancestor and preserve POSIX paths");
+    const auto unavailable = HarkenSearch::ExternalAiLinkRootFor({
+        {localFirst.u8string(), true}, {(localParent / "Missing").u8string(), true}});
+    Check(unavailable.path == localFirst.u8string(),
+        "Mac keeps a connection available while a saved root is unmounted");
+    Check(HarkenSearch::ExternalAiLinkRootFor({{"relative/enabled", true}}).path.empty(),
+        "Mac needs an absolute launch root");
+#else
+    const auto mixed = HarkenSearch::ExternalAiLinkRootFor({{"C:/Synthetic/Disabled", false},
+        {"E:/Synthetic/First", true}, {"e:/Synthetic/Sibling", true}, {"D:/Synthetic/Second", true}});
+    Check(mixed.spansVolumes && mixed.path == "E:\\Synthetic\\First",
+        "cross-drive directories launch from the first enabled root without widening it");
+    const auto reversed = HarkenSearch::ExternalAiLinkRootFor({{"D:/Synthetic/Second", true},
+        {"E:/Synthetic/First", true}});
+    Check(reversed.spansVolumes && reversed.path == "D:\\Synthetic\\Second",
+        "the launch root follows the saved order, not a preferred drive");
+    const auto unsupported = HarkenSearch::ExternalAiLinkRootFor({{"E:/Synthetic/First", true},
+        {"D:/Synthetic/Second", true}, {"//server/share/Sounds", true}});
+    Check(unsupported.path.empty(), "an enabled non-local root still prevents one-click connection");
+    const auto disabledRoots = HarkenSearch::ExternalAiLinkRootFor({{"E:/Synthetic/First", false},
+        {"D:/Synthetic/Second", false}});
+    Check(disabledRoots.path.empty(), "one-click connection still needs an enabled directory");
     const auto same = HarkenSearch::ExternalAiLinkRootFor({{"E:/Synthetic/First", true},
         {"D:/Synthetic/Disabled", false}, {"e:/Synthetic/Second", true}});
     Check(!same.spansVolumes && same.path == "E:\\Synthetic", "same-drive siblings share their nearest ancestor");
@@ -457,6 +486,8 @@ int main(int argc, char** argv)
     Check(!drive.spansVolumes && drive.path == "E:\\", "drive root already contains same-volume descendants");
     const auto separate = HarkenSearch::ExternalAiLinkRootFor({{"E:/First", true}, {"E:/Second", true}});
     Check(!separate.spansVolumes && separate.path == "E:\\", "same-volume siblings terminate at the drive root");
+
+#endif
 
     {
         std::ofstream broken(libraryPath, std::ios::binary | std::ios::trunc);

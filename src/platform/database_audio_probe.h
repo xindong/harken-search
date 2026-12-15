@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string>
 
 namespace Platform::DatabaseAudioProbe {
 
@@ -13,12 +14,19 @@ namespace Platform::DatabaseAudioProbe {
 // synchronously from its worker/database context. False reports decode or IO
 // failure and leaves the output value unspecified.
 
+enum class Status {
+    Success = 0,
+    Unsupported,
+    Failure,
+};
+
 struct Info {
     uint32_t sampleRate = 0;
     uint32_t channels = 0;
     uint64_t totalFrames = 0;
     float durationSeconds = 0.0f;
     std::optional<bool> wavPackLossless;
+    Status status = Status::Unsupported;
 };
 
 bool Probe(const std::filesystem::path& path, Info& out);

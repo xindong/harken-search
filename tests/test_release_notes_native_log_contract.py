@@ -27,9 +27,9 @@ def test_release_notes_use_one_scrollable_native_log_stream() -> None:
     history = _function_body(NOTICE_UI, "RenderHistory")
 
     assert 'BeginChild("##UpdateReleaseContents"' in summary
-    assert "RenderReleaseContents(*release, theme)" in summary
+    assert "RenderReleaseContents(*release, notes, theme)" in summary
     assert 'BeginChild("##UpdateHistoryContents"' in history
-    assert "RenderReleaseContents(*release, theme)" in history
+    assert "RenderReleaseContents(*release, notes, theme)" in history
     assert "ImGui::Bullet" not in summary + history
     assert "LeftCol" not in summary + history
     assert "RightCol" not in summary + history
@@ -41,7 +41,7 @@ def test_release_notes_expose_version_date_author_and_history() -> None:
 
     assert "DisplayVersion(release.version)" in contents
     assert "release.releaseDate" in contents
-    assert "release.headline" in contents
+    assert "HarkenSearchReleaseHistoryHeadline(notes, release, useEnglish)" in contents
     assert "release.items.size()" in contents
     assert "item.title" in contents and "item.text" in contents
     assert "item.author" in contents
@@ -109,7 +109,7 @@ def test_help_menu_keeps_update_history_inside_update_center() -> None:
     assert "L(Help_About)" in help_menu
     assert "Main_MenuUpdateChangelog" not in help_menu
     assert "wantOpen = true" not in help_menu
-    assert "u8\"更新历史\"" in NOTICE_UI
+    assert "L(Update_InlineHistory)" in NOTICE_UI
 
 def test_native_surface_uses_automatic_ready_and_manual_history_flows() -> None:
     assert "readyChanged && !state.updateNoticeSeenThisSession" in MAIN

@@ -10,6 +10,9 @@
 #include <random>
 #include <utility>
 
+#ifdef __APPLE__
+#endif
+
 namespace HarkenSearch {
 namespace {
 
@@ -331,8 +334,48 @@ bool SetExternalAiMasterSwitch(const std::string& path, ExternalAiSettings& draf
 
 ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& roots)
 {
+#ifdef __APPLE__
+    fs::path firstRoot;
+    fs::path commonRoot;
+    std::string firstVolume;
+    bool spansVolumes = false;
+    for (const auto& root : roots) {
+        if (!root.enabled) continue;
+        const auto candidate = fs::u8path(root.path);
+        if (!candidate.is_absolute() || root.path.find('\0') != std::string::npos ||
+            Platform::FileSystem::IsNetworkPath(root.path)) {
+            return {};
+        }
+        for (const auto& part : candidate.relative_path()) {
+            if (part == "." || part == "..") return {};
+        }
+        const auto volume = Platform::FileSystem::ProbeAppleLocalDirectory(candidate);
+        if (volume.status == Platform::FileSystem::AppleMountStatus::Missing) continue;
+        if (volume.status != Platform::FileSystem::AppleMountStatus::Ready) return {};
+        auto path = candidate.lexically_normal();
+        if (!path.has_filename() && path.has_relative_path()) path = path.parent_path();
+        if (firstRoot.empty()) {
+            firstRoot = commonRoot = path;
+            firstVolume = volume.mountPoint;
+        } else if (firstVolume != volume.mountPoint) {
+            spansVolumes = true;
+        } else if (!spansVolumes) {
+            const auto isAncestor = [&](const fs::path& parent) {
+                return std::mismatch(parent.begin(), parent.end(), path.begin(), path.end()).first == parent.end();
+            };
+            while (!isAncestor(commonRoot)) commonRoot = commonRoot.parent_path();
+        }
+    }
+    if (commonRoot.empty() || spansVolumes) return {firstRoot.u8string(), spansVolumes};
+    std::string commonMount;
+    if (!Platform::FileSystem::AppleMountPoint(commonRoot, commonMount) || firstVolume != commonMount) {
+        return {firstRoot.u8string(), false};
+    }
+    return {commonRoot.u8string(), false};
+#else
     using namespace aura::folder_tree;
     ExternalAiLinkRoot result;
+    std::string firstRoot;
     std::string volume;
     for (const auto& root : roots) {
         if (!root.enabled) continue;
@@ -345,10 +388,11 @@ ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& root
         const auto candidateVolume = normalized.substr(0, 2);
         if (volume.empty()) {
             volume = candidateVolume;
+            firstRoot = candidate;
             result.path = candidate;
         } else if (volume != candidateVolume) {
-            return {{}, true};
-        } else {
+            result.spansVolumes = true;
+        } else if (!result.spansVolumes) {
             while (result.path.size() > 3 &&
                    !PathIsInsideRoot(normalized, NormalizeFolderPathForCompare(result.path))) {
                 const auto parent = result.path.find_last_of('\\');
@@ -357,7 +401,9 @@ ExternalAiLinkRoot ExternalAiLinkRootFor(const std::vector<ExternalAiRoot>& root
             }
         }
     }
+    if (result.spansVolumes) result.path = firstRoot;
     return result;
+#endif
 }
 
 }  // namespace HarkenSearch

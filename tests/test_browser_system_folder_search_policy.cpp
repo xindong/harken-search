@@ -74,6 +74,21 @@ int main() {
             BuildSystemFolderPathChain("").empty(),
             "empty paths should produce an empty chain")) return 1;
 
+#ifndef _WIN32
+    const std::string posixHit = "/Volumes/QA Audio/SFX/Click";
+    if (!Check(
+            BuildSystemFolderPathChain(posixHit + "/") ==
+                std::vector<std::pair<std::string, std::string>>{
+                    {"/Volumes", "Volumes"}, {"/Volumes/QA Audio", "QA Audio"},
+                    {"/Volumes/QA Audio/SFX", "SFX"}, {posixHit, "Click"}},
+            "POSIX folder search ancestors must retain absolute native paths")) return 1;
+    const auto posixTree = BuildSystemFolderSearchTree({{posixHit, "Click", "", false}});
+    const auto& posixLeaf = posixTree.at("/Volumes").children.at("/Volumes/QA Audio")
+                                .children.at("/Volumes/QA Audio/SFX").children.at(posixHit);
+    if (!Check(posixLeaf.path == posixHit && posixLeaf.directHit,
+               "POSIX folder search result must carry the path used for navigation")) return 1;
+#endif
+
     const std::vector<SystemFolderSearchHit> hits{
         {"C:\\Root\\Beta", "Beta first", "ignored-parent", true},
         {"C:\\Root\\Alpha", "Alpha hit", "ignored-parent", false},

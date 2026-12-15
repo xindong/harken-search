@@ -3,6 +3,7 @@
 #include <cassert>
 
 #if defined(ARIS_UPDATE_NOTICE_NATIVE_QA)
+#include "Localization.h"
 #include "Theme.h"
 #include "imgui.h"
 #include "backends/imgui_impl_opengl3.h"
@@ -11,6 +12,7 @@
 #include <gl/GL.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 
 using namespace aris::update;
@@ -19,6 +21,7 @@ ImU32 g_waveformColor = 0, g_waveformBgColor = 0, g_waveformRmsColor = 0;
 ImU32 g_miniWaveColor = 0, g_miniWaveBgColor = 0;
 ImVec4 COLOR_BG_DARK, COLOR_BG_PANEL, COLOR_TEXT, COLOR_TEXT_DIM, COLOR_ACCENT;
 ImVec4 COLOR_ACCENT_DIM, COLOR_SELECTED, COLOR_WAVEFORM_BG, COLOR_WAVEFORM;
+bool g_showGuidedTooltips = false;
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 static float QaLinear(float value) {
@@ -35,13 +38,134 @@ static ImVec4 QaMix(const ImVec4& a, const ImVec4& b, float amount) {
     return ImVec4(a.x + (b.x - a.x) * amount, a.y + (b.y - a.y) * amount,
                   a.z + (b.z - a.z) * amount, a.w + (b.w - a.w) * amount);
 }
+static int CheckHistoryTextLayout() {
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/msyh.ttc", 16.0f, nullptr,
+                               io.Fonts->GetGlyphRangesChineseFull());
+    unsigned char* pixels = nullptr;
+    int textureWidth = 0, textureHeight = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &textureWidth, &textureHeight);
+    int failures = 0, cases = 0;
+    for (int themeIndex = 0; themeIndex < ThemeColors::getPresetCount(); ++themeIndex) {
+        ThemeColors::current() = ThemeColors::getPresetByIndex(themeIndex);
+        ThemeColors::applyToImGui();
+        for (const auto language : {AppLanguage::Chinese, AppLanguage::English, AppLanguage::Japanese}) {
+            g_currentLanguage = language;
+            const char* historyLabel = language == AppLanguage::English ? "Update history" :
+                language == AppLanguage::Japanese ? u8"更新履歴" : u8"更新历史";
+            const char* dismissLabel = language == AppLanguage::English ? "Got it" :
+                language == AppLanguage::Japanese ? u8"了解" : u8"知道了";
+            for (const auto viewport : {ImVec2(1024, 640), ImVec2(1280, 800)}) {
+                io.DisplaySize = viewport;
+                for (const float scale : {1.0f, 1.25f, 1.5f, 1.75f, 2.0f}) {
+                    ImGui::GetStyle().FontSizeBase = 16.0f * scale;
+                    HarkenSearchUpdateUiState update{};
+                    update.currentVersion = "1.0.47";
+                    HarkenSearchUpdateNoticePresentation presentation{};
+                    presentation.windowId = "##UpdateNoticeHistoryTextLayout";
+                    for (const bool showHistory : {false, true}) {
+                        bool open = true;
+                        ReleaseNotesUiState notes{};
+                        notes.showHistory = showHistory;
+                        ImGui::NewFrame();
+                        RenderHarkenSearchUpdateNoticeUi(open, notes, update, {}, presentation);
+                        const auto snapshot = GetHarkenSearchUpdateNoticeQaSnapshot();
+                        const auto fits = [&](const char* key, const char* label) {
+                            const auto found = snapshot.controls.find(key);
+                            if (found == snapshot.controls.end()) return false;
+                            const auto& rect = found->second;
+                            const auto size = ImGui::CalcTextSize(label);
+                            const float spareX = rect[2] - rect[0] - size.x;
+                            const float spareY = rect[3] - rect[1] - size.y;
+                            const bool ok = spareX >= 4.0f && spareY >= 4.0f &&
+                                rect[0] >= 0.0f && rect[1] >= 0.0f &&
+                                rect[2] <= viewport.x && rect[3] <= viewport.y;
+                            if (!ok && failures < 18) {
+                                std::fprintf(stderr, "%s: %.0f%% %.0fx%.0f lang=%d spare=%.1f,%.1f\n",
+                                    key, scale * 100.0f, viewport.x, viewport.y,
+                                    static_cast<int>(language), spareX, spareY);
+                            }
+                            return ok;
+                        };
+                        const auto clears = [&](const char* upperKey, const char* lowerKey) {
+                            const auto upper = snapshot.controls.find(upperKey);
+                            const auto lower = snapshot.controls.find(lowerKey);
+                            if (upper == snapshot.controls.end() || lower == snapshot.controls.end()) return false;
+                            const float gap = lower->second[1] - upper->second[3];
+                            if (gap < 2.0f && failures < 18) {
+                                std::fprintf(stderr, "%s/%s: %.0f%% gap=%.1f\n",
+                                    upperKey, lowerKey, scale * 100.0f, gap);
+                            }
+                            return gap >= 2.0f;
+                        };
+                        const bool ok = showHistory
+                            ? fits("back-to-update", L(Update_InlineBackToCheck)) &&
+                              fits("history-dismiss", dismissLabel)
+                            : fits("history", historyLabel) &&
+                              clears("section-title", "body") &&
+                              clears("version-label", "version-value");
+                        failures += !ok;
+                        ++cases;
+                        ImGui::Render();
+                    }
+                }
+            }
+        }
+    }
+    {
+        ImGuiStyle& style = ImGui::GetStyle();
+        const ImGuiStyle baseline = style;
+        style.FontScaleDpi = 2.0f;
+        style.FontScaleMain = 2.0f;
+        style.ScaleAllSizes(4.0f);
+        io.DisplaySize = ImVec2(1280, 800);
+        g_currentLanguage = AppLanguage::Chinese;
+        ThemeColors::current() = ThemeColors::getPresetByIndex(0);
+        ThemeColors::applyToImGui();
+        for (const auto phase : {HarkenSearchUpdateUiPhase::Checking, HarkenSearchUpdateUiPhase::Error}) {
+            HarkenSearchUpdateUiState update{};
+            update.phase = phase;
+            update.currentVersion = "1.0.47";
+            if (phase == HarkenSearchUpdateUiPhase::Error) update.lastError = "runtime pair mismatch";
+            bool open = true;
+            ReleaseNotesUiState notes{};
+            HarkenSearchUpdateNoticePresentation presentation{};
+            presentation.windowId = "##UpdateNoticeScaledActions";
+            ImGui::NewFrame();
+            RenderHarkenSearchUpdateNoticeUi(open, notes, update, {}, presentation);
+            const auto snapshot = GetHarkenSearchUpdateNoticeQaSnapshot();
+            const auto window = snapshot.controls.find("window");
+            const auto primary = snapshot.controls.find("primary-action");
+            const auto secondary = snapshot.controls.find("secondary-action");
+            const bool inside = window != snapshot.controls.end() &&
+                primary != snapshot.controls.end() && secondary != snapshot.controls.end() &&
+                primary->second[1] >= window->second[1] && primary->second[3] <= window->second[3] - 2.0f &&
+                secondary->second[1] >= window->second[1] && secondary->second[3] <= window->second[3] - 2.0f &&
+                window->second[3] <= io.DisplaySize.y;
+            if (!inside && failures < 18) {
+                std::fprintf(stderr, "scaled-actions phase=%d missing or clipped\n", static_cast<int>(phase));
+            }
+            failures += !inside;
+            ++cases;
+            ImGui::Render();
+        }
+        style = baseline;
+    }
+    ImGui::DestroyContext();
+    std::printf("update-notice-history-text-layout: cases=%d failures=%d\n", cases, failures);
+    return failures ? 1 : 0;
+}
+
 static LRESULT WINAPI NoticeQaWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 1;
     if (msg == WM_DESTROY) { PostQuitMessage(0); return 0; }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
+    if (std::wstring_view(arguments) == L"--check-history-layout") return CheckHistoryTextLayout();
     WNDCLASSW wc{};
     wc.style = CS_OWNDC;
     wc.lpfnWndProc = NoticeQaWndProc;

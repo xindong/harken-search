@@ -366,11 +366,12 @@ bool WaveformWorker::submitRequestInternal(const std::string& filePath,
                                            bool pushFront,
                                            const aura::BackfillJob* backfillJob,
                                            bool allowSourceDecode,
-                                           bool meterOnly) {
+                                           bool meterOnly,
+                                           bool fullRebuild) {
     if (filePath.empty() || !m_running.load()) return false;
     
-    // Ignore duplicate work already in progress.
-    {
+    // A full rebuild must still run after an in-flight cache lookup.
+    if (!fullRebuild) {
         std::lock_guard<std::mutex> lk(m_processingMutex);
         if (m_processingSet.count(filePath) > 0) return false;
     }
@@ -379,10 +380,20 @@ bool WaveformWorker::submitRequestInternal(const std::string& filePath,
         std::lock_guard<std::mutex> lk(m_requestMutex);
         // Already queued; meter-only requests coexist with mini requests and are deduplicated on the main thread.
         if (!meterOnly && m_requestSet.count(filePath) > 0) {
-            if (!buildDetail) return false;
+            if (!buildDetail && !fullRebuild) return false;
 
             for (auto& queued : m_requestQueue) {
-                if (queued.filePath != filePath) continue;
+                if (queued.filePath != filePath || queued.meterOnly) continue;
+                if (fullRebuild) {
+                    queued.fullRebuild = true;
+                    queued.allowSourceDecode = true;
+                    queued.fileId = fileId;
+                    queued.buildDetail = buildDetail;
+                    queued.priority = std::max(queued.priority, priority);
+                    m_requestCv.notify_one();
+                    return true;
+                }
+                if (queued.fullRebuild) return false;
                 const bool wasDetail = queued.buildDetail;
                 queued.buildDetail = true;
                 queued.priority = std::max(queued.priority, priority);
@@ -405,6 +416,7 @@ bool WaveformWorker::submitRequestInternal(const std::string& filePath,
         req.priority = priority;
         req.allowSourceDecode = allowSourceDecode;
         req.meterOnly = meterOnly;
+        req.fullRebuild = fullRebuild;
         extern AppState* g_appState;
         const bool musicMode = g_appState && g_appState->settings.productMode == ProductMode::Music;
         // New libraries store adaptive mini density. miniTargetPeaks == 0
@@ -442,6 +454,12 @@ bool WaveformWorker::submitVisibleRequest(const std::string& filePath) {
 
 bool WaveformWorker::submitVisibleCacheRequest(const std::string& filePath) {
     return submitRequestInternal(filePath, 0, false, 2, true, nullptr, false);
+}
+
+bool WaveformWorker::submitFullRebuildRequest(
+    const std::string& filePath, int64_t fileId, bool miniOnly) {
+    return submitRequestInternal(filePath, fileId, !miniOnly, 0, false,
+                                 nullptr, true, false, true);
 }
 
 bool WaveformWorker::submitDetailRequest(const std::string& filePath, int64_t fileId) {
@@ -838,18 +856,33 @@ void WaveformWorker::workerThread() {
             continue;
         }
 
+        if (req.fullRebuild) {
+            // The foreground cursor has already advanced past this file. Keep
+            // the request pending while a scan owns the write path.
+            const auto cancelled = [&] {
+                return m_cancelRequested.load(std::memory_order_acquire) ||
+                    req.generation != m_generation.load(std::memory_order_relaxed);
+            };
+            while (!cancelled() && ShouldDeferWaveformDbWrites(m_db)) {
+                std::unique_lock<std::mutex> lock(m_requestMutex);
+                m_requestCv.wait_for(lock, std::chrono::milliseconds(50), cancelled);
+            }
+            if (cancelled()) continue;
+        }
+        const bool deferDbWrites = !req.fullRebuild && m_db && ShouldDeferWaveformDbWrites(m_db);
+
+        WaveformCachePolicy::PersistentMainDetailPolicy detailPolicy{false, 0};
         if (m_db && req.buildDetail && req.fileId > 0) {
-            const bool deferDbWrites = ShouldDeferWaveformDbWrites(m_db);
             if (deferDbWrites && req.hasBackfillJob) {
                 result.errorCode = "deferred_scan_db_write";
                 pushResult(std::move(result));
                 continue;
             }
             const double durationSeconds = LookupWaveformDurationSeconds(m_db, req.fileId, filePath);
-            const auto policy = WaveformCachePolicy::PersistentMainDetailForDuration(
+            detailPolicy = WaveformCachePolicy::PersistentMainDetailForDuration(
                 m_db->getWaveformCacheMode(),
                 durationSeconds);
-            if (!policy.persistMainDetail) {
+            if (!detailPolicy.persistMainDetail && !req.fullRebuild) {
                 if (req.hasBackfillJob) {
                     result.success = true;
                     result.errorCode.clear();
@@ -857,10 +890,15 @@ void WaveformWorker::workerThread() {
                 }
                 continue;
             }
+            // Files outside the main-detail persistence policy still need a fresh mini.
+            if (!detailPolicy.persistMainDetail) req.buildDetail = false;
+        }
+
+        if (detailPolicy.persistMainDetail) {
             WaveformExtractResult detail;
             if (WaveformExtractor::ExtractDetail(
                     filePath,
-                    policy.targetPeaks,
+                    detailPolicy.targetPeaks,
                     true,
                     detail,
                     &m_cancelRequested) &&
@@ -876,8 +914,9 @@ void WaveformWorker::workerThread() {
                         : req.miniTargetPeaks;
                     float existingTrueRms = -200.0f;
                     int existingMiniChannels = 1;
-                    const std::vector<float> existingMini =
-                        m_db->getWaveformByPath(filePath, &existingTrueRms, &existingMiniChannels);
+                    const std::vector<float> existingMini = req.fullRebuild
+                        ? std::vector<float>()
+                        : m_db->getWaveformByPath(filePath, &existingTrueRms, &existingMiniChannels);
                     const int expectedMiniChannels =
                         req.miniPerChannel ? std::max(1, detail.channels) : 1;
                     const int expectedMiniValues = miniTargetPeaks * expectedMiniChannels;
@@ -894,7 +933,7 @@ void WaveformWorker::workerThread() {
                         std::vector<float> miniFromDetail;
                         std::vector<float> miniMinFromDetail;
                         int miniChannels = 1;
-                        if (WaveformExtractor::BuildMiniEnvelopeFromDetail(
+                        const bool miniSaved = WaveformExtractor::BuildMiniEnvelopeFromDetail(
                                 detail.peaks,
                                 detail.minPeaks,
                                 std::max(1, detail.channels),
@@ -903,12 +942,27 @@ void WaveformWorker::workerThread() {
                                 miniFromDetail,
                                 miniMinFromDetail,
                                 miniChannels) &&
-                            !miniFromDetail.empty()) {
                             m_db->saveMiniWaveformEnvelopeByPath(filePath,
-                                                                 miniFromDetail,
-                                                                 miniMinFromDetail,
-                                                                 -200.0f,
-                                                                 miniChannels);
+                                                                miniFromDetail,
+                                                                miniMinFromDetail,
+                                                                -200.0f,
+                                                                miniChannels);
+                        if (req.fullRebuild) {
+                            if (!miniSaved) {
+                                markFailure("mini_rebuild_failed");
+                                pushResult(std::move(result));
+                                continue;
+                            }
+                            result.waveform.peaks = std::move(miniFromDetail);
+                            result.waveform.minPeaks = std::move(miniMinFromDetail);
+                            result.waveform.rms = result.waveform.peaks;
+                            for (float& value : result.waveform.rms) value *= 0.35f;
+                            result.waveform.samplesPerPeak = 1;
+                            result.waveform.numChannels = miniChannels;
+                            result.waveform.isStereo = miniChannels >= 2;
+                            result.waveform.filePath = filePath;
+                            result.waveform.isReady = true;
+                            result.needsMeterFollowup = req.wantMeterData;
                         }
                     }
                     DIAG_ACTION_FMT("Waveform",
@@ -929,9 +983,10 @@ void WaveformWorker::workerThread() {
                     if (!cacheKey.empty()) {
                         m_db->upsertWaveformCacheStateByPath(filePath, "done", "", 0, cacheKey);
                     }
-                    if (req.hasBackfillJob) {
+                    if (req.hasBackfillJob || req.fullRebuild) {
                         result.success = true;
                         result.errorCode.clear();
+                        procGuard.release();
                         pushResult(std::move(result));
                     }
                 } else if (deferDbWrites) {
@@ -954,7 +1009,6 @@ void WaveformWorker::workerThread() {
         }
 
         if (m_db) {
-            const bool deferDbWrites = ShouldDeferWaveformDbWrites(m_db);
             // Adaptive libraries (sentinel 0) size the mini by source frames, so the
             // expected peak count is per-file rather than a constant. Derive a best-effort
             // count from the stored frame total as a hint for the detail-derived fallback;
@@ -978,7 +1032,8 @@ void WaveformWorker::workerThread() {
             }
 #endif
             Database::MiniWaveformBundle cachedBundle;
-            const bool hasBundle = m_db->getMiniWaveformBundleByPath(filePath, cachedBundle, miniTargetPeaks);
+            const bool hasBundle = !req.fullRebuild &&
+                m_db->getMiniWaveformBundleByPath(filePath, cachedBundle, miniTargetPeaks);
             const std::vector<float>& cachedData = cachedBundle.peaks;
             const int cachedMiniChannels = cachedBundle.miniNumChannels;
             // Cache must match BOTH shape AND current channel-mode intent.
@@ -1204,6 +1259,12 @@ void WaveformWorker::workerThread() {
                                                        result.waveform.peaks,
                                                        trueRms,
                                                        result.waveform.numChannels);
+                        if (!saved && req.fullRebuild) {
+                            markFailure("mini_save_db_failed");
+                            procGuard.release();
+                            pushResult(std::move(result));
+                            continue;
+                        }
                         if (!saved) {
                             result.errorCode = "mini_save_db_failed";
                         } else {
@@ -1531,6 +1592,17 @@ void SearchWorker::workerThread() {
         int64_t totalCountLocal = 0;
         if (m_db) {
             try {
+                if (req.viewMode == 1) { // ViewMode::Database
+                    result.querySyntaxError = m_db->searchQuerySyntaxError(req.filter);
+                    if (!result.querySyntaxError.empty()) {
+                        std::lock_guard<std::mutex> lk(m_resultMutex);
+                        if (!isRequestStale())
+                            m_completedQueue.push_back(std::move(result));
+                        m_searching.store(false);
+                        continue;
+                    }
+                }
+
                 const bool hasKeywordFilter = !req.filter.keyword.empty();
                 const bool hasStructuralFilter =
                     req.folderFilterActive ||

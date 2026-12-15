@@ -3,12 +3,16 @@
 #include "../HarkenSearchWidgets.h"
 #include "../BuildConfig.h"
 #include "EmptyStatePalette.h"
+#define AURA_ACTION_BUTTON_STYLE_IN_PROGRESS
+#include "TextInk.h"
+#undef AURA_ACTION_BUTTON_STYLE_IN_PROGRESS
 #include "UiScale.h"
 #include "imgui_internal.h"
+#include <cmath>
 
 namespace aura::ui::ActionButtonStyle {
 
-#if ARIS_PREVIEW_ISOLATION && AURA_BUILD_DIAGNOSTICS
+#if AURA_BUILD_DIAGNOSTICS
 struct Observation {
     std::string label, window;
     ImVec2 min, max;
@@ -23,7 +27,7 @@ inline void RequestAudit() { auditUntil = ImGui::GetFrameCount() + 300; }
 #endif
 
 inline void Record(const char* label) {
-#if ARIS_PREVIEW_ISOLATION && AURA_BUILD_DIAGNOSTICS
+#if AURA_BUILD_DIAGNOSTICS
     if (ImGui::GetFrameCount() > auditUntil || !ImGui::IsItemVisible()) return;
     if (auditFrame != ImGui::GetFrameCount()) {
         auditFrame = ImGui::GetFrameCount();
@@ -51,6 +55,28 @@ inline constexpr float kRounding = 6.0f;
 // to 80 px read as a rectangle next to a dialog that already scales its own
 // rounding.
 inline float ScaledRounding() noexcept { return dpi::Px(kRounding); }
+
+// A positive width or height is a floor, not a clip. Zero and negative stay
+// with ImGui (auto size, or fill the remaining region). A square keeps its
+// square and only grows when the label needs a larger side.
+inline ImVec2 EnsureTextCapacity(const char* label, ImVec2 size) {
+    const char* end = label ? ImGui::FindRenderedTextEnd(label) : nullptr;
+    if (!label || !end || end <= label) return size;
+    const ImVec2 text = ImGui::CalcTextSize(label, end, false);
+    const ImVec2 pad = ImGui::GetStyle().FramePadding;
+    const float needX = text.x + pad.x * 2.0f;
+    const float needY = text.y + pad.y * 2.0f;
+    const bool square = size.x > 0.0f && size.y > 0.0f && std::fabs(size.x - size.y) <= 1.0f;
+    if (square) {
+        const float side = ImMax(size.x, ImMax(needX, needY));
+        size.x = side;
+        size.y = side;
+        return size;
+    }
+    if (size.x > 0.0f && size.x < needX) size.x = needX;
+    if (size.y > 0.0f && size.y < needY) size.y = needY;
+    return size;
+}
 struct Palette {
     ImVec4 fill, hover, active, text, border;
     float borderWidth = 1.0f;
@@ -140,9 +166,16 @@ public:
     Scope& operator=(const Scope&) = delete;
 };
 
-inline bool Draw(const char* label, const ImVec2& size, bool loading = false) {
+inline bool Draw(const char* label, const ImVec2& requested, bool loading = false) {
+    const ImVec2 size = EnsureTextCapacity(label, requested);
     if (!loading) {
+        // Keep the real button for input, then paint the label from its visible
+        // pixels. ImGui centers the em box, so the strokes miss the button centre.
+        const ImU32 textColor = ImGui::GetColorU32(ImGuiCol_Text);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
         const bool clicked = ImGui::Button(label, size);
+        ImGui::PopStyleColor();
+        TextInk::PaintLastItem(label, textColor);
         Record(label);
         return clicked;
     }
@@ -169,9 +202,12 @@ inline bool Draw(const char* label, const ImVec2& size, bool loading = false) {
         const float angle = static_cast<float>(ImGui::GetTime() * 6.0);
         draw->PathArcTo(ImVec2(x + spinner * .5f, centerY), spinner * .35f, angle, angle + IM_PI * 1.5f, 16);
         draw->PathStroke(textColor, 0, 1.5f);
+        const char* textEnd = ImGui::FindRenderedTextEnd(label);
+        const TextInk::Ink ink = TextInk::Measure(label, textEnd);
+        const float textMidY = ink.visible ? (ink.minY + ink.maxY) * .5f : textSize.y * .5f;
         draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
-                      ImVec2(x + spinner + gap, centerY - textSize.y * .5f), textColor,
-                      label, ImGui::FindRenderedTextEnd(label), 0, &clip);
+                      ImVec2(ImFloor(x + spinner + gap + .5f), ImFloor(centerY - textMidY + .5f)),
+                      textColor, label, textEnd, 0, &clip);
         draw->PopClipRect();
     }
     Record(label);
@@ -180,3 +216,22 @@ inline bool Draw(const char* label, const ImVec2& size, bool loading = false) {
 }
 
 } // namespace aura::ui::ActionButtonStyle
+
+namespace aura::ui::TextInk {
+
+inline bool SmallButton(const char* label) {
+    return Button(label, ImVec2(0.0f, 0.0f));
+}
+
+inline bool Button(const char* label, const ImVec2& size) {
+    const ImVec2 fitted = ActionButtonStyle::EnsureTextCapacity(label, size);
+    const ImU32 textColor = ImGui::GetColorU32(ImGuiCol_Text);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    const bool clicked = ImGui::Button(label, fitted);
+    ImGui::PopStyleColor();
+    PaintLastItem(label, textColor);
+    ActionButtonStyle::Record(label);
+    return clicked;
+}
+
+}
