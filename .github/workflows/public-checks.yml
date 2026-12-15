@@ -183,6 +183,10 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit update-tests.xml
           -R "^(UpdateNoticePresentation|UpdateNoticeContent|UpdateNoticeBundledHistory|MacBundledUpdateNoticeContent)$"
+      - name: Check the macOS application bundle icon
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^MacBundleIcon(File|Resource)$"
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit platform-tests.xml

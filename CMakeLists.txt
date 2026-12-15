@@ -1446,7 +1446,7 @@ elseif(APPLE)
     set(HARKEN_MAC_ICON "${CMAKE_CURRENT_BINARY_DIR}/HarkenSearch.icns")
     add_custom_command(
         OUTPUT "${HARKEN_MAC_ICON}"
-        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_mac_icns.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_mac_icns.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/HarkenSearch.ico"
                 "${HARKEN_MAC_ICON}"
         DEPENDS
