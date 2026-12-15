@@ -67,7 +67,7 @@ def stage(output, model_source_dir=None, model_base_url=None, sdk_archive=None):
     model_dir = stage_models(output, model_source_dir, model_base_url)
     return sdk_root, model_dir
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', required=True)
     sources = parser.add_mutually_exclusive_group(required=True)
@@ -76,7 +76,7 @@ if __name__ == '__main__':
     parser.add_argument('--sdk-archive')
     parser.add_argument('--models-only', action='store_true',
                         help='Stage CLAP resources for a build with a separate native ONNX SDK')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.models_only:
         if args.sdk_archive:
             parser.error('--sdk-archive cannot be combined with --models-only')
@@ -84,3 +84,7 @@ if __name__ == '__main__':
     else:
         sdk, model = stage(args.output, args.model_source_dir, args.model_base_url, args.sdk_archive)
         print(f'ONNX SDK: {sdk}; CLAP model: {model}')
+
+
+if __name__ == '__main__':
+    main()
