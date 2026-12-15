@@ -6004,6 +6004,9 @@ void LoadAppSettings(AppState& state) {
             state.settingsDirty = true; // Save once under the current key.
         }
     }
+#ifdef __APPLE__
+    state.settings.preventDiskIdleWhileOpen = ParseBool(kv["preventDiskIdleWhileOpen"], false);
+#endif
     state.settings.waveformDisplayMode = std::clamp(ParseInt(kv["waveformDisplayMode"], state.settings.waveformDisplayMode),0,2);
     state.settings.waveformStyle = NormalizeMainWaveformConfiguredStyle(
         ParseInt(kv["waveformStyle"], state.settings.waveformStyle));
@@ -6954,6 +6957,9 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     items.push_back({"tabRandomColor", state.settings.tabRandomColor ? "1" : "0"});
     items.push_back({"showGuidedMode", state.settings.showGuidedMode ? "1" : "0"});
     items.push_back({"keepHarkenSearchOutputProcessingSuffix", state.settings.keepHarkenSearchOutputProcessingSuffix ? "1" : "0"});
+#ifdef __APPLE__
+    items.push_back({"preventDiskIdleWhileOpen", state.settings.preventDiskIdleWhileOpen ? "1" : "0"});
+#endif
     items.push_back({"waveformDisplayMode", std::to_string(state.settings.waveformDisplayMode)});
     items.push_back({"waveformStyle", std::to_string(state.settings.waveformStyle)});
     items.push_back({"miniWaveformRmsBodyStyle", state.settings.miniWaveformRmsBodyStyle ? "1" : "0"});

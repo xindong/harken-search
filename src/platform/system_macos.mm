@@ -6,6 +6,7 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <IOKit/IOKitLib.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -37,6 +38,30 @@ bool IsSystemDarkMode() {
     NSString* appearance = [[NSUserDefaults standardUserDefaults]
         stringForKey:@"AppleInterfaceStyle"];
     return [appearance isEqualToString:@"Dark"];
+}
+
+void SetDiskIdlePrevention(bool enabled) {
+    static IOPMAssertionID assertion = kIOPMNullAssertionID;
+    if (enabled == (assertion != kIOPMNullAssertionID)) return;
+
+    if (enabled) {
+        IOPMAssertionID newAssertion = kIOPMNullAssertionID;
+        IOReturn result = IOPMAssertionCreateWithName(
+            kIOPMAssertPreventDiskIdle, kIOPMAssertionLevelOn,
+            CFSTR("Harken Search: Keep disks awake while open"), &newAssertion);
+        if (result == kIOReturnSuccess) {
+            assertion = newAssertion;
+        } else {
+            NSLog(@"Unable to prevent disk idle (IOKit error 0x%08x)", static_cast<unsigned int>(result));
+        }
+    } else {
+        IOReturn result = IOPMAssertionRelease(assertion);
+        if (result == kIOReturnSuccess) {
+            assertion = kIOPMNullAssertionID;
+        } else {
+            NSLog(@"Unable to release disk idle assertion (IOKit error 0x%08x)", static_cast<unsigned int>(result));
+        }
+    }
 }
 
 void WriteDebuggerOutput(std::string_view) {}

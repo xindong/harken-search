@@ -8844,6 +8844,13 @@
       "ja": "Harken Search 出力：処理サフィックスを保持"
     },
     {
+      "id": "Set_PreventDiskIdleWhileOpen",
+      "type": "ui",
+      "zh": "打开时不让机械硬盘休眠",
+      "en": "Keep hard drives awake while Harken Search is open",
+      "ja": "Harken Search の起動中はハードディスクをスリープさせない"
+    },
+    {
       "id": "Main_ChannelCapPendingNote",
       "type": "ui",
       "zh": "多声道能力检测尚未启用。",
