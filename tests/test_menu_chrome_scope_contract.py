@@ -252,7 +252,7 @@ class MenuChromeScopeContract(unittest.TestCase):
         self.assertRegex(keys, r"isFixedShortcutPressed\(kOpenDatabaseBinding\)\)\s*\{\s*#ifdef _WIN32\s*const std::string databasePath = Platform::DatabaseDialogs::OpenDatabaseFileDialogUtf8[\s\S]*?#else\s*if \(!io.KeySuper\)\s*\{\s*OpenDatabaseInDefaultDirectory\(state\);\s*\}\s*#endif")
         self.assertRegex(keys, r"MenuItem\(L\(File_OpenFolder\), FixedOpenShortcutText\(kOpenFolderBinding\)\.c_str\(\)\)\)\s*\{\s*OpenFolderInBrowser\(state\);")
         database_menu = keys.split("if (databaseMenuOpen)", 1)[1].split("if (!state.recentDbPathsUtf8", 1)[0]
-        self.assertRegex(database_menu, r"MenuItem\(L\(File_OpenDB\), FixedOpenShortcutText\(kOpenDatabaseBinding\)\.c_str\(\)\)\)\s*\{\s*OpenDatabaseInDefaultDirectory\(state\);\s*\}\s*#ifdef _WIN32\s*if \(ImGui::MenuItem\(L\(File_NewDB\)")
+        self.assertRegex(database_menu, r"MenuItem\(L\(File_OpenDB\), FixedOpenShortcutText\(kOpenDatabaseBinding\)\.c_str\(\)\)\)\s*\{\s*OpenDatabaseInDefaultDirectory\(state\);\s*\}\s*#if defined\(_WIN32\) \|\| defined\(__APPLE__\)\s*if \(ImGui::MenuItem\(L\(File_NewDB\)")
         picker = keys.split("static void OpenDatabaseInDefaultDirectory(", 1)[1].split("static void ProcessKeybindings(", 1)[0]
         self.assertIn("OpenDatabaseFileDialogWithInitialDirectoryUtf8", picker)
         self.assertRegex(picker, r"if \(!databasePath\.empty\(\)\)\s*\{\s*SwitchDatabase\(state, databasePath\);")

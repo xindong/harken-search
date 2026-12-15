@@ -39629,7 +39629,7 @@ void RenderUI(AppState& state) {
             if (ImGui::MenuItem(L(File_OpenDB), FixedOpenShortcutText(kOpenDatabaseBinding).c_str())) {
                 OpenDatabaseInDefaultDirectory(state);
             }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
             if (ImGui::MenuItem(L(File_NewDB), kNewDatabaseBinding.toString().c_str())) {
                 state.showNewDbDialog = true;
             }
