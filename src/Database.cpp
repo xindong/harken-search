@@ -1,4 +1,5 @@
 #include "Database.h"
+#include "ExternalAiMetadataRevision.h"
 #include "HarkenMeta.h"
 #include "UcsSubcategory.h"
 #include "UcsMetadataCsv.h"
@@ -14,6 +15,7 @@
 #include "AppState.h"  // For AppSettings
 #include "BackfillQueue.h"
 #include "BackfillWorkerPool.h"
+#include "clippackage/ClipPackageFormat.h"
 #include "BackgroundIoPolicy.h"
 #include "CoverModule.h"  // InvalidateCoverForPath clears stale UI artwork after a path change.
 #include "CoverWallSelectionKey.h"
@@ -479,6 +481,7 @@ static std::string BuildPersistentFacetCacheKey(const SearchFilter& filter,
         << filter.ucsSubcategoryValue << '|'
         << filter.ucsSubcategoryPrefix << '|'
         << filter.ucsSubcategoryEmptyOnly << '|'
+        << (filter.folderPath.empty() ? "" : "folder-boundary-v2:")
         << filter.folderPath << '|'
         << filter.minDuration << '|'
         << filter.maxDuration << '|'
@@ -503,7 +506,9 @@ static std::string BuildPersistentFacetCacheKey(const SearchFilter& filter,
         << filter.highlyRatedOnly << '|'
         << filter.addedAfter << '|'
         << filter.playedAfter << '|'
-        << filter.exactMode << '|';
+        << filter.exactMode << '|'
+        << filter.sortColumn << '|'
+        << filter.sortAscending << '|';
     appendVector("artists", filter.artists);
     appendVector("excludeExt", filter.excludeExtensions);
     appendVector("includeGenres", filter.includeGenres);
@@ -768,6 +773,20 @@ static std::vector<std::string> ParseLibraryRoots(std::string raw) {
     return roots;
 }
 
+static std::vector<std::string> ReadWatchedDirectoryRoots(sqlite3* db) {
+    std::vector<std::string> roots;
+    const char* sql = "SELECT folder_path FROM directories WHERE parent_id IS NULL";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const auto* path = sqlite3_column_text(stmt, 0);
+            if (path) roots.emplace_back(reinterpret_cast<const char*>(path));
+        }
+        sqlite3_finalize(stmt);
+    }
+    return roots;
+}
+
 static bool IsPathInsideLibraryRoots(const std::string& pathUtf8,
                                      const std::vector<std::string>& rootsAnyCase) {
     if (rootsAnyCase.empty()) return true;
@@ -1019,7 +1038,7 @@ static std::string HarkenMetaSearchSql(const std::string& columnExpression) {
 }
 
 static constexpr const char* kOptionalMetadataSearchColumns[] = {
-    "composer", "track_year", "bpm", "musical_key", "mood"
+    "composer", "track_year", "bpm", "musical_key", "mood", "designer", "subcategory"
 };
 
 static std::string PreserveExistingMp3Metadata(const std::string& column, const std::string& otherFormat) {
@@ -1108,6 +1127,17 @@ static const char* kRecordColumnsAf =
     "af.musical_key_camelot, af.key_confidence, af.key_source, af.bpm_confidence, af.bpm_source, "
     "af.mood_valence, af.mood_arousal, af.mood_source";
 
+static const char* SearchRecordColumns(bool hasHarkenMeta) {
+    if (hasHarkenMeta) return kRecordColumnsAf;
+    static const std::string legacyColumns = [] {
+        constexpr std::string_view column = "af.harken_meta";
+        std::string columns = kRecordColumnsAf;
+        columns.replace(columns.find(column), column.size(), "NULL");
+        return columns;
+    }();
+    return legacyColumns.c_str();
+}
+
 // Forward declaration (used by schema helpers below)
 static std::string safeGetText(sqlite3_stmt* stmt, int col);
 static std::string MakeFolderPathUpperBound(const std::string& folderPath);
@@ -1165,10 +1195,11 @@ static bool AreWaveformCacheKeysEquivalentForScan(const std::string& storedKey,
 
 // Audio file extensions
 static const std::set<std::string> AUDIO_EXTENSIONS = {
-    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv"
+    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension
 };
 
 static bool isAudioFile(const std::string& ext) {
+    if (harken::clippackage::IsOfflinePath(ext)) return false;
     std::string lower = ext;
     std::transform(lower.begin(), lower.end(), lower.begin(),
                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
@@ -2001,8 +2032,14 @@ Database::~Database() {
     close();
 }
 
+static uint64_t NextRelinkDatabaseGeneration() {
+    static std::atomic<uint64_t> generation{0};
+    return generation.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 bool Database::open(const std::string& dbPath, bool isPrimary, UcsIndexOpenPolicy ucsIndexPolicy) {
-    if (m_db) close();
+    std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+    if (m_db) closeConnection();
     if (dbPath.empty()) return false;
     if (!Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(dbPath)) {
         m_lastError = "Preview isolation rejected a database path outside the preview root";
@@ -2067,6 +2104,15 @@ bool Database::open(const std::string& dbPath, bool isPrimary, UcsIndexOpenPolic
     if (result != SQLITE_OK) {
         return cleanupOnFail(m_db ? sqlite3_errmsg(m_db) : "Failed to open database");
     }
+
+#ifdef __APPLE__
+    if (isPrimary && isExistingFile && sqlite3_db_readonly(m_db, "main") == 1) {
+        sqlite3_close(m_db);
+        m_db = nullptr;
+        m_isPrimaryConnection = false;
+        return openReadOnlyConnection(dbPath);
+    }
+#endif
 
     // Register search-normalization functions on this connection.
     RegisterHarkenSearchSqliteFunctions(m_db);
@@ -2301,10 +2347,12 @@ bool Database::open(const std::string& dbPath, bool isPrimary, UcsIndexOpenPolic
          ReadAppMetaInt(m_db, kLegacyVorbisMetadataRefreshKey) != kLegacyVorbisMetadataRefreshVersion)) {
         startCoverPhashBackfillWorker();
     }
+    m_relinkDatabaseGeneration = NextRelinkDatabaseGeneration();
     return true;
 }
 
 bool Database::openForCoverKeyCachePersistence(const std::string& dbPath) {
+    std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
     if (m_db || dbPath.empty() ||
         !Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(dbPath)) {
         m_lastError = "Cover key cache writer rejected the database path";
@@ -2972,8 +3020,19 @@ void Database::warmupCoverIndexes(const std::function<bool()>& shouldContinue) {
     }
 }
 
+#ifdef __APPLE__
+static std::string ImmutableDatabaseCopyUri(const std::string& dbPath) {
+    return Platform::FileSystem::ImmutableDatabaseUri(dbPath);
+}
+#endif
+
 bool Database::openReadOnly(const std::string& dbPath) {
-    if (m_db) close();
+    std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+    if (m_db) closeConnection();
+    return openReadOnlyConnection(dbPath);
+}
+
+bool Database::openReadOnlyConnection(const std::string& dbPath) {
    if (dbPath.empty() ||
        !Platform::HarkenUserData::PreviewIsolationAllowsDataPathUtf8(dbPath)) {
        m_lastError = "Preview isolation rejected a database path outside the preview root";
@@ -2987,10 +3046,16 @@ bool Database::openReadOnly(const std::string& dbPath) {
    // sqlite3_open_v2 accepts UTF-8 paths on Windows and Linux.
     // SQLITE_OPEN_READONLY: 禁止写操作，避免 WAL write-lock 争用
     // SQLITE_OPEN_FULLMUTEX is safe even when this connection is used from one thread.
-    int result = sqlite3_open_v2(
-        dbPath.c_str(), &m_db,
-        SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
-        nullptr);
+    const char* filename = dbPath.c_str();
+    int flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX;
+#ifdef __APPLE__
+    const std::string immutableUri = ImmutableDatabaseCopyUri(dbPath);
+    if (!immutableUri.empty()) {
+        filename = immutableUri.c_str();
+        flags |= SQLITE_OPEN_URI;
+    }
+#endif
+    const int result = sqlite3_open_v2(filename, &m_db, flags, nullptr);
 
     if (result != SQLITE_OK) {
         m_lastError = m_db ? sqlite3_errmsg(m_db) : "Failed to open read-only database";
@@ -3020,13 +3085,14 @@ bool Database::openReadOnly(const std::string& dbPath) {
     if (schemaResult != SQLITE_ROW && schemaResult != SQLITE_DONE) {
         m_lastError = sqlite3_errmsg(m_db);
         if (mainSchema) sqlite3_finalize(mainSchema);
-        close();
+        closeConnection();
         return false;
     }
     sqlite3_finalize(mainSchema);
 
     const auto audioColumns = getTableColumns(m_db, "audio_files");
     m_hasId3TextTags = std::find(audioColumns.begin(), audioColumns.end(), "id3_text_tags") != audioColumns.end();
+    m_hasHarkenMeta = std::find(audioColumns.begin(), audioColumns.end(), "harken_meta") != audioColumns.end();
     ensureSearchSuggestionVocabulary(m_db, nullptr);
 
     // Read-only connections must not create missing sidecars beside the source DB.
@@ -3034,10 +3100,11 @@ bool Database::openReadOnly(const std::string& dbPath) {
     m_blobsDbPath = getBlobsDbPath(dbPath);
     m_waveformsDbPath = getWaveformsDbPath(dbPath);
     if (!attachSidecarDatabases(dbPath, true)) {
-        close();
+        closeConnection();
         return false;
     }
 
+    m_relinkDatabaseGeneration = NextRelinkDatabaseGeneration();
     return true;
 }
 
@@ -3119,6 +3186,12 @@ void Database::startDeferredUcsIndexRepair() {
 }
 
 void Database::close() {
+    std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+    closeConnection();
+}
+
+void Database::closeConnection() {
+    m_relinkDatabaseGeneration = 0;
     m_cancelUcsStartupRepair.store(true, std::memory_order_release);
     if (m_ucsStartupRepair.joinable()) m_ucsStartupRepair.join();
     m_ucsStartupState.store(UcsIndexStartupState::Ready, std::memory_order_release);
@@ -3163,6 +3236,48 @@ void Database::close() {
     m_cachedFileCountRevision = 0;
     m_cachedFileCountTime = {};
     m_isPrimaryConnection = false;
+}
+
+// Keep this separate from folder_index, which is a rebuildable UI cache.
+static bool EnsureSearchFolderCounts(sqlite3* db, std::string* error) {
+    constexpr const char* key = "search_folder_counts_version";
+    if (ReadAppMetaInt(db, key) == 1) return true;
+    if (!execSqlite(db, "BEGIN IMMEDIATE", error)) return false;
+    if (ReadAppMetaInt(db, key) == 1) {
+        if (execSqlite(db, "COMMIT", error)) return true;
+        execSqlite(db, "ROLLBACK", nullptr);
+        return false;
+    }
+    const bool initialized = execSqlite(db, R"SQL(
+        CREATE TABLE IF NOT EXISTS search_folder_counts (
+            folder_path TEXT PRIMARY KEY,
+            file_count INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        DELETE FROM search_folder_counts;
+        INSERT INTO search_folder_counts
+        SELECT folder_path, COUNT(*) FROM audio_files
+        WHERE folder_path IS NOT NULL AND folder_path <> '' GROUP BY folder_path;
+
+        CREATE TRIGGER IF NOT EXISTS trg_search_folder_insert AFTER INSERT ON audio_files
+        WHEN new.folder_path <> '' BEGIN
+            INSERT INTO search_folder_counts VALUES (new.folder_path, 1)
+            ON CONFLICT(folder_path) DO UPDATE SET file_count = file_count + 1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_search_folder_delete AFTER DELETE ON audio_files
+        WHEN old.folder_path <> '' BEGIN
+            UPDATE search_folder_counts SET file_count = file_count - 1 WHERE folder_path = old.folder_path;
+            DELETE FROM search_folder_counts WHERE folder_path = old.folder_path AND file_count <= 0;
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_search_folder_move AFTER UPDATE OF folder_path ON audio_files
+        WHEN new.folder_path IS NOT old.folder_path BEGIN
+            UPDATE search_folder_counts SET file_count = file_count - 1 WHERE folder_path = old.folder_path;
+            DELETE FROM search_folder_counts WHERE folder_path = old.folder_path AND file_count <= 0;
+            INSERT INTO search_folder_counts SELECT new.folder_path, 1 WHERE new.folder_path <> ''
+            ON CONFLICT(folder_path) DO UPDATE SET file_count = file_count + 1;
+        END;
+    )SQL", error) && WriteAppMetaInt(db, key, 1) && execSqlite(db, "COMMIT", error);
+    if (!initialized) execSqlite(db, "ROLLBACK", nullptr);
+    return initialized;
 }
 
 bool Database::createTables(UcsIndexOpenPolicy ucsIndexPolicy) {
@@ -3445,7 +3560,7 @@ bool Database::createTables(UcsIndexOpenPolicy ucsIndexPolicy) {
     // System / User
     ensureColumn(m_db, "audio_files", "track_colour", "TEXT");
     // Harken-owned AI classification JSON; preserved across rescans.
-    ensureColumn(m_db, "audio_files", "harken_meta", "TEXT DEFAULT ''");
+    m_hasHarkenMeta = ensureColumn(m_db, "audio_files", "harken_meta", "TEXT DEFAULT ''");
 
     // Audio similarity features (F-028)
     ensureColumn(m_db, "audio_files", "audio_features", "BLOB");
@@ -3993,6 +4108,10 @@ bool Database::createTables(UcsIndexOpenPolicy ucsIndexPolicy) {
     executeSQL("INSERT OR IGNORE INTO app_meta(key, value) VALUES('library_type', 'SFX');");
 
     if (!ensureFtsSchema()) return false;
+    std::string folderCountError;
+    if (!EnsureSearchFolderCounts(m_db, &folderCountError)) {
+        DIAG_ACTION_FMT("Search", "Folder count initialization failed: %s", folderCountError.c_str());
+    }
 
     return true;
 }
@@ -4092,6 +4211,15 @@ bool Database::saveFacetQueryCache(const std::string& cacheKey,
     sqlite3_finalize(stmt);
     if (ok) pruneFacetQueryCache(kFacetQueryCacheMaxEntries);
     return ok;
+}
+
+std::optional<std::string> Database::externalAiMetadataRevision() const {
+    std::string revision;
+    if (!m_db || sqlite3_get_autocommit(m_db) == 0 ||
+        !TryReadAppMetaString(m_db, HarkenSearch::kExternalAiMetadataRevisionKey, revision)) {
+        return std::nullopt;
+    }
+    return revision;
 }
 
 bool Database::invalidateFacetQueryCache() {
@@ -5911,6 +6039,7 @@ int Database::removeMissingFilesDatabaseWide(ScanProgressCallback callback, std:
     for (const auto& fp : allPaths) {
         if (cancelFlag && cancelFlag->load(std::memory_order_acquire))
             break;
+        if (harken::clippackage::IsOfflinePath(fp)) continue;
         const auto pathStatus = Platform::FileSystem::ProbePath(fp);
         if (pathStatus == Platform::FileSystem::PathStatus::Missing) {
             missingPaths.push_back(fp);
@@ -6843,6 +6972,8 @@ struct NormalizedPowerFieldFilters {
     std::vector<std::string> excludeGenres;
     std::vector<std::string> includeInstruments;
     std::vector<std::string> excludeInstruments;
+    std::vector<std::string> includeCatIds;
+    std::vector<std::string> excludeCatIds;
 };
 
 static bool IsGenrePowerField(const std::string& field) {
@@ -6930,6 +7061,10 @@ static NormalizedPowerFieldFilters ExtractNormalizedPowerFieldFilters(const std:
             target = (chip.kind == SearchQueryChipKind::ExcludeField)
                 ? &out.excludeInstruments
                 : &out.includeInstruments;
+        } else if (chip.field == "catid" || chip.field == "cat_id") {
+            target = (chip.kind == SearchQueryChipKind::ExcludeField)
+                ? &out.excludeCatIds
+                : &out.includeCatIds;
         }
         if (!target) continue;
         target->push_back(chip.label);
@@ -6965,7 +7100,8 @@ static std::vector<std::string> SplitTopLevelPowerFieldOr(const std::string& key
     std::string expression = StripWrappingPowerFieldParentheses(keyword);
     const auto chips = BuildSearchQueryChips(expression);
     const bool hasPowerField = std::any_of(chips.begin(), chips.end(), [](const SearchQueryChip& chip) {
-        return IsGenrePowerField(chip.field) || IsInstrumentPowerField(chip.field);
+        return IsGenrePowerField(chip.field) || IsInstrumentPowerField(chip.field) ||
+               chip.field == "catid" || chip.field == "cat_id";
     });
     if (!hasPowerField) return {};
 
@@ -7013,6 +7149,10 @@ std::string Database::searchQuerySyntaxError(const SearchFilter& filter) {
 }
 
 Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter) {
+    return buildSearchWhere(filter, false);
+}
+
+Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter, bool exactFolder) {
     const auto orArms = SplitTopLevelPowerFieldOr(filter.keyword);
     if (!orArms.empty()) {
         SearchFilter commonFilter = filter;
@@ -7199,10 +7339,12 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
             if (!filter.exactMode) {
                 // The normalized search text separates consecutive CJK characters.
                 // Match the literal text against the same Harken values users edited.
-                bq.whereClause += " OR (" + HarkenJsonText("af.harken_meta", "category") +
-                                  " || ' ' || " + HarkenJsonText("af.harken_meta", "function") +
-                                  ") LIKE ? ESCAPE '\\'";
-                bq.bindValues.push_back(pattern);
+                if (m_hasHarkenMeta) {
+                    bq.whereClause += " OR (" + HarkenJsonText("af.harken_meta", "category") +
+                                      " || ' ' || " + HarkenJsonText("af.harken_meta", "function") +
+                                      ") LIKE ? ESCAPE '\\'";
+                    bq.bindValues.push_back(pattern);
+                }
                 for (const char* field : kOptionalMetadataSearchColumns) {
                     bq.whereClause += " OR IFNULL(" + col(field) + ",'') LIKE ? ESCAPE '\\'";
                     bq.bindValues.push_back(pattern);
@@ -7211,7 +7353,7 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
             // Pinyin/initial/compact aliases remain explainable only when they
             // can be regenerated from the visible search fields.  Do not use
             // the stored search_data blob here: it also contains searchable
-            // extended metadata (for example designer), which would let a row
+            // extended metadata, which would let a row
             // pass the candidate guard without a user-visible match source.
             bq.whereClause +=
                 " OR aura_search_data("
@@ -7220,18 +7362,25 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
                 "IFNULL(af.artist,'') || ' ' || IFNULL(af.album,'') || ' ' || "
                 "IFNULL(af.category,'') || ' ' || IFNULL(af.description,'') || ' ' || "
                 "IFNULL(af.keywords,'')" + optionalMetaSearch +
-                HarkenMetaSearchSql("af.harken_meta") + ") LIKE ? ESCAPE '\\'";
+                (m_hasHarkenMeta ? HarkenMetaSearchSql("af.harken_meta") : std::string{}) +
+                ") LIKE ? ESCAPE '\\'";
             bq.bindValues.push_back(pattern);
             bq.whereClause += ")";
         }
     }
 
-    // Folder range is the driving index and must not be masked with unary +.
     if (hasFolder) {
-        std::string upper = MakeFolderPathUpperBound(filter.folderPath);
-        bq.whereClause += " AND " + col("folder_path") + " >= ? AND " + col("folder_path") + " < ?";
+        const auto folderColumn = col("folder_path");
         bq.bindValues.push_back(filter.folderPath);
-        bq.bindValues.push_back(upper);
+        if (exactFolder) {
+            bq.whereClause += " AND " + folderColumn + " = ?";
+        } else {
+            const auto childPrefix = MakeFolderChildPrefix(filter.folderPath);
+            bq.whereClause += " AND (" + folderColumn + " = ? OR (" +
+                              folderColumn + " >= ? AND " + folderColumn + " < ?))";
+            bq.bindValues.push_back(childPrefix);
+            bq.bindValues.push_back(MakeFolderPathUpperBound(childPrefix));
+        }
     }
 
     // path:... filters
@@ -7330,6 +7479,15 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
     for (const auto& tag : powerFields.excludeInstruments) {
         bq.whereClause += " AND (" + col_sec("norm_instruments") + " NOT LIKE ? OR " + col_sec("norm_instruments") + " IS NULL OR " + col_sec("norm_instruments") + " = '')";
         bq.bindValues.push_back("%" + tag + "%");
+    }
+
+    for (const auto& catId : powerFields.includeCatIds) {
+        bq.whereClause += " AND " + col_sec("cat_id") + " COLLATE NOCASE = ?";
+        bq.bindValues.push_back(catId);
+    }
+    for (const auto& catId : powerFields.excludeCatIds) {
+        bq.whereClause += " AND " + col_sec("cat_id") + " COLLATE NOCASE IS NOT ?";
+        bq.bindValues.push_back(catId);
     }
 
     // Duration
@@ -7542,9 +7700,9 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
         }
     }
 
-    // Extension exclusion
+    // Treat missing extension metadata the same as an empty extension.
     if (!filter.excludeExtensions.empty()) {
-        bq.whereClause += " AND " + col_sec("extension") + " COLLATE NOCASE NOT IN (";
+        bq.whereClause += " AND COALESCE(" + col_sec("extension") + ", '') COLLATE NOCASE NOT IN (";
         for (size_t i = 0; i < filter.excludeExtensions.size(); ++i) {
             if (i > 0) bq.whereClause += ",";
             bq.whereClause += "?";
@@ -7556,7 +7714,7 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
     // Include only known audio extensions
     if (filter.includeOnlyKnownExts) {
         bq.whereClause += " AND " + col_sec("extension") + " COLLATE NOCASE IN ("
-            "'.wav','.wave','.mp3','.flac','.ogg','.aiff','.aif','.m4a','.wma','.wv')";
+            "'.wav','.wave','.mp3','.flac','.ogg','.aiff','.aif','.m4a','.wma','.wv','.clippackage')";
     }
     if (filter.losslessWavPackOnly) {
         bq.whereClause += " AND (" + col_sec("extension") + " COLLATE NOCASE IS NOT '.wv' OR " +
@@ -7640,6 +7798,133 @@ static std::string SearchFromClauseWithCoverIndex(const Database::BuiltSearchQue
     return bq.fromClause;
 }
 
+// A plain keyword inside a selected folder must not scan the global FTS/trigram
+// index first. Folders up to this size are cheaper to walk in name order.
+static constexpr int64_t kFolderPlainKeywordIndexMaxFiles = 150000;
+
+static bool PlainKeywordCanUseFolderIndex(const SearchFilter& filter) {
+    if (filter.folderPath.empty() || filter.exactMode) return false;
+    if (filter.synonyms && !filter.synonyms->empty()) return false;
+    if (!filter.specificCoverKey.empty()) return false;
+    if ((SortColumn)filter.sortColumn != SortColumn::FileName || !filter.sortAscending) return false;
+    if (!SplitTopLevelPowerFieldOr(filter.keyword).empty()) return false;
+    if (filter.keyword.find(',') != std::string::npos ||
+        filter.keyword.find(';') != std::string::npos) return false;
+
+    const NormalizedPowerFieldFilters power = ExtractNormalizedPowerFieldFilters(filter.keyword);
+    if (CollectExplainableKeywordTerms(power.keyword).empty()) return false;
+    const auto chips = BuildSearchQueryChips(power.keyword);
+    for (const auto& chip : chips) {
+        if (chip.kind != SearchQueryChipKind::Keyword) return false;
+        if (!chip.field.empty()) return false;
+        for (const auto& token : chip.sourceTokens) {
+            if (token.find('"') != std::string::npos || token.find('*') != std::string::npos) return false;
+        }
+    }
+    const SearchQueryResult parsed = ParseSearchQueryToFts5(power.keyword, false, nullptr);
+    if (!parsed.ok || !parsed.excludeTerms.empty()) return false;
+    if (!parsed.pathContains.empty() || !parsed.tagFilters.empty() || !parsed.colorFilters.empty()) return false;
+    const std::string& match = parsed.ftsMatch;
+    if (match.find(':') != std::string::npos ||
+        match.find(" OR ") != std::string::npos ||
+        match.find(" NOT ") != std::string::npos ||
+        match.rfind("NOT ", 0) == 0) {
+        return false;
+    }
+    return true;
+}
+
+static bool StripGlobalTextIndexForFolder(Database::BuiltSearchQuery& bq) {
+    const bool isUnion = bq.fromClause.rfind("FROM (", 0) == 0;
+    const bool isFtsJoin = bq.fromClause.find("JOIN audio_files_fts") != std::string::npos;
+    const bool isTrigramOnly =
+        !isUnion && bq.fromClause.find("audio_files_name_trigram") != std::string::npos;
+    if (isUnion) {
+        if (bq.bindValues.size() < 2 || bq.whereClause.rfind("WHERE 1=1", 0) != 0) return false;
+        bq.bindValues.erase(bq.bindValues.begin(), bq.bindValues.begin() + 2);
+    } else if (isFtsJoin) {
+        const std::string match = "WHERE audio_files_fts MATCH ?";
+        if (bq.bindValues.empty() || bq.whereClause.rfind(match, 0) != 0) return false;
+        bq.whereClause.replace(0, match.size(), "WHERE 1=1");
+        bq.bindValues.erase(bq.bindValues.begin());
+    } else if (isTrigramOnly) {
+        const std::string match = "WHERE audio_files_name_trigram MATCH ?";
+        if (bq.bindValues.empty() || bq.whereClause.rfind(match, 0) != 0) return false;
+        bq.whereClause.replace(0, match.size(), "WHERE 1=1");
+        bq.bindValues.erase(bq.bindValues.begin());
+    } else {
+        return false;
+    }
+    bq.fromClause = "FROM audio_files af INDEXED BY idx_files_folder_name_natural";
+    bq.hasFtsJoin = false;
+    bq.canUseFtsSnippet = false;
+    return true;
+}
+
+// A bounded probe avoids scanning every row in a large folder for rare terms.
+static constexpr int kTextIndexProbeLimit = 512;
+
+static std::string_view LiteralTrigramTerm(const Database::BuiltSearchQuery& query) {
+    if (query.fromClause.rfind("FROM (", 0) != 0 || query.bindValues.size() < 2) return {};
+    const std::string_view match = query.bindValues[1];
+    if (match.size() < 5 || match.front() != '"' || match.back() != '"') return {};
+    const auto term = match.substr(1, match.size() - 2);
+    if (term.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string_view::npos) {
+        return {};
+    }
+    return term;
+}
+
+static bool FolderPrefixHasManyTrigramMatches(sqlite3* db, const std::string& folder, std::string_view term) {
+    if (term.empty()) return false;
+    const char* sql =
+        "SELECT 1 FROM (SELECT file_name FROM audio_files "
+        "INDEXED BY idx_files_folder_name_natural WHERE folder_path = ? "
+        "ORDER BY file_name COLLATE AURA_NATURAL LIMIT 2048) "
+        "WHERE instr(lower(file_name), ?) > 0 LIMIT 1 OFFSET ?";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_text(stmt, 1, folder.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, term.data(), static_cast<int>(term.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 3, kTextIndexProbeLimit - 1);
+    const bool many = sqlite3_step(stmt) == SQLITE_ROW;
+    sqlite3_finalize(stmt);
+    return many;
+}
+
+static bool TextIndexHasManyMatches(sqlite3* db, const Database::BuiltSearchQuery& bq) {
+    const auto hasMany = [db](const char* query, const std::string& match) {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db, query, -1, &stmt, nullptr) != SQLITE_OK) return true;
+        sqlite3_bind_text(stmt, 1, match.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(stmt, 2, kTextIndexProbeLimit - 1);
+        const int result = sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+        return result != SQLITE_DONE;
+    };
+    const bool isUnion = bq.fromClause.rfind("FROM (", 0) == 0;
+    const bool hasFts = isUnion || bq.fromClause.find("JOIN audio_files_fts") != std::string::npos;
+    if (hasFts && hasMany("SELECT 1 FROM audio_files_fts WHERE audio_files_fts MATCH ? LIMIT 1 OFFSET ?",
+                          bq.bindValues[0])) return true;
+    return bq.fromClause.find("audio_files_name_trigram") != std::string::npos &&
+           hasMany("SELECT 1 FROM audio_files_name_trigram WHERE audio_files_name_trigram MATCH ? LIMIT 1 OFFSET ?",
+                   bq.bindValues[isUnion ? 1 : 0]);
+}
+
+static void MaybeDrivePlainKeywordFromFolderIndex(Database& db,
+                                                   sqlite3* connection,
+                                                   const SearchFilter& filter,
+                                                   Database::BuiltSearchQuery& bq) {
+    if (!bq.hasFtsJoin || bq.parseError || !PlainKeywordCanUseFolderIndex(filter)) return;
+    const int64_t folderFiles = db.countFolderPathRange(filter.folderPath);
+    if (folderFiles <= 0 || folderFiles > kFolderPlainKeywordIndexMaxFiles) return;
+    if (folderFiles > 4096 &&
+        !FolderPrefixHasManyTrigramMatches(connection, filter.folderPath, LiteralTrigramTerm(bq)) &&
+        !TextIndexHasManyMatches(connection, bq)) return;
+    if (!StripGlobalTextIndexForFolder(bq)) return;
+    DIAG_ACTION_FMT("Search", "FolderIndexPlainKeyword: files=%lld", (long long)folderFiles);
+}
+
 // ---------------------------------------------------------------------------
 // Returns the total rows for a filter without LIMIT or OFFSET.
 // ---------------------------------------------------------------------------
@@ -7700,7 +7985,7 @@ int64_t Database::searchFilesCount(const SearchFilter& filter) {
         IsFileTypeOnlyFilter(filter) && !filter.losslessWavPackOnly &&
         (!filter.excludeExtensions.empty() || filter.includeOnlyKnownExts)) {
         static const char* kKnownExts[] = {
-            ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv"
+            ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", ".clippackage"
         };
         auto toLower = [](std::string s) {
             std::transform(s.begin(), s.end(), s.begin(),
@@ -7770,6 +8055,7 @@ int64_t Database::searchFilesCount(const SearchFilter& filter) {
             bq.hasFtsJoin = false;
         }
     }
+    MaybeDrivePlainKeywordFromFolderIndex(*this, m_db, filter, bq);
 
     // Limit FTS5 counting to IDs returned by the cover-key index.
     const std::string coverInClause = bq.coverKeySubquery.empty() ? std::string()
@@ -7870,6 +8156,113 @@ std::vector<AudioRecord> Database::searchFilesRandom(const SearchFilter& filter,
     return results;
 }
 
+static bool FolderHasNoDescendants(sqlite3* db, const std::string& folderPath) {
+    const auto childPrefix = MakeFolderChildPrefix(folderPath);
+    if (childPrefix == folderPath) return false;
+    const auto upper = MakeFolderPathUpperBound(childPrefix);
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT 1 FROM audio_files WHERE folder_path >= ? AND folder_path < ? LIMIT 1",
+                           -1, &stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_text(stmt, 1, childPrefix.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, upper.c_str(), -1, SQLITE_TRANSIENT);
+    const bool noDescendants = sqlite3_step(stmt) == SQLITE_DONE;
+    sqlite3_finalize(stmt);
+    return noDescendants;
+}
+
+// Read a bounded set of populated directories from the same snapshot as the page.
+static std::vector<std::string> SearchPageFolders(sqlite3* db, const std::string& folder, int rowsPerFolder) {
+    // Bound the work by the maximum number of results the merge can consume.
+    // A small child directory cannot contribute a full page.
+    constexpr int maxFolders = 64;
+    constexpr int maxMergedRows = 8192;
+    if (rowsPerFolder > maxMergedRows) return {};
+    const auto childPrefix = MakeFolderChildPrefix(folder);
+    const auto upper = MakeFolderPathUpperBound(childPrefix);
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db,
+            "SELECT folder_path, file_count FROM search_folder_counts "
+            "WHERE folder_path = ? OR (folder_path >= ? AND folder_path < ?) LIMIT ?",
+            -1, &stmt, nullptr) != SQLITE_OK) return {};
+    sqlite3_bind_text(stmt, 1, folder.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, childPrefix.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, upper.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 4, maxFolders + 1);
+    std::vector<std::string> folders;
+    int64_t rows = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        rows += (std::min<sqlite3_int64>)(rowsPerFolder, sqlite3_column_int64(stmt, 1));
+        if (rows > maxMergedRows) break;
+        folders.push_back(safeGetText(stmt, 0));
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE || folders.size() > maxFolders) return {};
+    return folders;
+}
+
+// A legacy leaf has no persisted cardinality. A complete window of matches
+// found by the visible-field predicate is also a complete text-index page when
+// every selected row is a literal trigram hit. Cap the index walk before
+// applying the predicate so a sparse term can fall back to the text index.
+static std::optional<std::vector<AudioRecord>> TryLegacyLeafKeywordPage(
+    sqlite3* db, const SearchFilter& filter, const Database::BuiltSearchQuery& query,
+    const std::string& columns, int limit) {
+    if (limit <= 0 || limit > 500) return std::nullopt;
+    const auto term = LiteralTrigramTerm(query);
+    if (term.empty() || term != filter.keyword) return std::nullopt;
+    Database::BuiltSearchQuery guarded = query;
+    if (!StripGlobalTextIndexForFolder(guarded)) return std::nullopt;
+    sqlite3_stmt* stmt = nullptr;
+    const char* schema =
+        "SELECT 1 FROM sqlite_schema WHERE name = 'audio_files_name_trigram_idx' "
+        "AND NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'search_folder_counts')";
+    if (sqlite3_prepare_v2(db, schema, -1, &stmt, nullptr) != SQLITE_OK) return std::nullopt;
+    const bool legacy = sqlite3_step(stmt) == SQLITE_ROW;
+    sqlite3_finalize(stmt);
+    if (!legacy) return std::nullopt;
+
+    const char* boundarySql =
+        "SELECT file_name FROM audio_files INDEXED BY idx_files_folder_name_natural "
+        "WHERE folder_path = ? ORDER BY file_name COLLATE AURA_NATURAL, id LIMIT 1 OFFSET 2048";
+    if (sqlite3_prepare_v2(db, boundarySql, -1, &stmt, nullptr) != SQLITE_OK) return std::nullopt;
+    sqlite3_bind_text(stmt, 1, filter.folderPath.c_str(), -1, SQLITE_TRANSIENT);
+    const int boundaryRc = sqlite3_step(stmt);
+    const std::string boundary = boundaryRc == SQLITE_ROW ? safeGetText(stmt, 0) : std::string{};
+    sqlite3_finalize(stmt);
+    if (boundaryRc != SQLITE_ROW && boundaryRc != SQLITE_DONE) return std::nullopt;
+
+    const bool completeFolder = boundaryRc == SQLITE_DONE;
+    const std::string sql = "SELECT " + columns +
+        (completeFolder ? " " : ", instr(lower(af.file_name), ?) ") +
+        guarded.fromClause + " " + guarded.whereClause +
+        (boundaryRc == SQLITE_ROW ? " AND af.file_name COLLATE AURA_NATURAL < ?" : "") +
+        " ORDER BY af.file_name COLLATE AURA_NATURAL, af.id LIMIT ?";
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return std::nullopt;
+    int bind = 1;
+    if (!completeFolder) {
+        sqlite3_bind_text(stmt, bind++, term.data(), static_cast<int>(term.size()), SQLITE_TRANSIENT);
+    }
+    for (const auto& value : guarded.bindValues) {
+        sqlite3_bind_text(stmt, bind++, value.c_str(), -1, SQLITE_TRANSIENT);
+    }
+    if (boundaryRc == SQLITE_ROW) {
+        sqlite3_bind_text(stmt, bind++, boundary.c_str(), -1, SQLITE_TRANSIENT);
+    }
+    sqlite3_bind_int(stmt, bind, limit);
+    std::vector<AudioRecord> rows;
+    rows.reserve(limit);
+    int rc;
+    const int literalColumn = sqlite3_column_count(stmt) - 1;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW &&
+           (completeFolder || sqlite3_column_int(stmt, literalColumn) != 0)) {
+        rows.push_back(recordFromStatement(stmt));
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE || (!completeFolder && rows.size() != static_cast<size_t>(limit))) return std::nullopt;
+    return rows;
+}
+
 // ---------------------------------------------------------------------------
 // Paginated search using the shared buildSearchWhere result.
 // ---------------------------------------------------------------------------
@@ -7888,7 +8281,23 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     const bool traceCoverFilter = !filter.specificCoverKey.empty();
     const auto tTotal = std::chrono::steady_clock::now();
     auto tBuild = std::chrono::steady_clock::now();
-    BuiltSearchQuery bq = buildSearchWhere(filter);
+    // Keep the folder check and page query on one snapshot so concurrent scans
+    // cannot add a descendant between the check and the search.
+    struct ReadSnapshot {
+        sqlite3* db;
+        bool owned = false;
+        bool start() {
+            if (sqlite3_get_autocommit(db) == 0) return true;
+            owned = sqlite3_exec(db, "BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK;
+            return owned;
+        }
+        ~ReadSnapshot() {
+            if (owned) sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr);
+        }
+    } readSnapshot{m_db};
+    const bool folderSnapshot = PlainKeywordCanUseFolderIndex(filter) && readSnapshot.start();
+    const bool exactFolder = folderSnapshot && FolderHasNoDescendants(m_db, filter.folderPath);
+    BuiltSearchQuery bq = buildSearchWhere(filter, exactFolder);
     const double buildMs = MsSince(tBuild);
     if (bq.parseError) {
         m_lastError = bq.errorMsg;
@@ -7904,7 +8313,9 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         !explainPowerFields.includeGenres.empty() ||
         !explainPowerFields.excludeGenres.empty() ||
         !explainPowerFields.includeInstruments.empty() ||
-        !explainPowerFields.excludeInstruments.empty();
+        !explainPowerFields.excludeInstruments.empty() ||
+        !explainPowerFields.includeCatIds.empty() ||
+        !explainPowerFields.excludeCatIds.empty();
 
     double ftsFallbackMs = 0.0;
     if (bq.hasFtsJoin && !ftsHasRows(m_db)) {
@@ -7918,6 +8329,23 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
             bq.hasFtsJoin = false;
         }
         ftsFallbackMs = MsSince(tFts);
+    }
+    const std::string searchColumns = std::string(SearchRecordColumns(m_hasHarkenMeta)) +
+        (m_hasId3TextTags ? ", af.id3_text_tags" : "");
+    if (exactFolder && bq.hasFtsJoin && offset == 0) {
+        if (auto page = TryLegacyLeafKeywordPage(m_db, filter, bq, searchColumns, limit)) {
+            for (auto& record : *page) {
+                record.matchSource = DeriveSearchMatchSource(
+                    record, filter, explainPowerFields.keyword, explainQuery, explainHasPowerFieldMetadata);
+            }
+            return std::move(*page);
+        }
+    }
+    MaybeDrivePlainKeywordFromFolderIndex(*this, m_db, filter, bq);
+    if (exactFolder && bq.hasFtsJoin) {
+        // The equality constraint is only for the folder-driven plan. On the
+        // FTS path it can make SQLite probe the text index once per folder row.
+        bq = buildSearchWhere(filter);
     }
 
     std::string orderClause;
@@ -7950,22 +8378,10 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         filter.useAfterCursor && !filter.afterFileName.empty() &&
         (SortColumn)filter.sortColumn == SortColumn::FileName && !bq.hasFtsJoin &&
         bq.coverKeySubquery.empty() && filter.folderPath.empty();
-    // Boundary count and page fetch must see the same snapshot; a delete between
-    // them would shift the skip count and drop a row that was never shown.
-    struct ReadSnapshot {
-        sqlite3* db = nullptr;
-        bool active = false;
-        ~ReadSnapshot() {
-            if (active) sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr);
-        }
-    } readSnapshot;
-    if (cursorApplies && sqlite3_get_autocommit(m_db) != 0) {
-        readSnapshot.db = m_db;
-        readSnapshot.active =
-            sqlite3_exec(m_db, "BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK;
-    }
     int skippedRows = 0;
     if (cursorApplies) {
+        // Keep the boundary count and page fetch on the same snapshot.
+        readSnapshot.start();
         // `>=` keeps the index range usable (a row-value or OR form falls back
         // to a scan). The rows it re-reads are exactly the already-shown rows
         // whose name equals the boundary, so count them once and drop them
@@ -8024,34 +8440,73 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
         // and sorting a million candidates in a temp B-tree.
         fromClauseForSearch = "FROM audio_files af INDEXED BY idx_files_name_natural";
     }
-    const std::string searchColumns = std::string(kRecordColumnsAf) +
-        (m_hasId3TextTags ? ", af.id3_text_tags" : "");
-    if (bq.canUseFtsSnippet) {
-        sql =
-            "SELECT " + searchColumns + ", temp.match_snippet "
-            "FROM audio_files af "
-            "JOIN ("
-            "  SELECT af.id AS id, "
-            "         snippet(audio_files_fts, -1, char(1), char(2), '...', 12) AS match_snippet, "
-            "         rank "
-            "  " + fromClauseForSearch + " " + bq.whereClause + coverInClause +
-            "  ORDER BY rank, af.id "
-            "  LIMIT " + std::to_string(limit) + " OFFSET " + std::to_string(offset) +
-            ") temp ON af.id = temp.id "
-            "ORDER BY temp.rank, " + orderClause + direction;
-    } else {
-        // Include coverInClause here too — without it, the FTS+Trigram path
-        // (canUseFtsSnippet=false but hasFtsJoin=true, e.g. keyword "horse"
-        // which matches both FTS and trigram) silently dropped the cover-key
-        // filter from the SQL, returning all keyword hits regardless of the
-        // user's clicked cover.
-        sql = "SELECT " + searchColumns + " FROM audio_files af "
-              "JOIN ("
-              "  SELECT af.id AS id " + fromClauseForSearch + " " + bq.whereClause + coverInClause +
-              "  ORDER BY " + orderExpr + direction +
-              "  LIMIT " + std::to_string(sqlLimit) + " OFFSET " + std::to_string(sqlOffset) +
-              ") temp ON af.id = temp.id "
-              "ORDER BY " + orderExpr + direction;
+    if (folderSnapshot && !exactFolder && limit > 0 && offset >= 0 && offset <= 4096 &&
+        limit <= 1000 && bq.fromClause == "FROM audio_files af INDEXED BY idx_files_folder_name_natural" &&
+        coverInClause.empty()) {
+        const auto folders = SearchPageFolders(m_db, filter.folderPath, limit + offset);
+        std::string orderedFolders;
+        std::vector<std::string> pageBinds;
+        for (const auto& folder : folders) {
+            SearchFilter folderFilter = filter;
+            folderFilter.folderPath = folder;
+            BuiltSearchQuery arm = buildSearchWhere(folderFilter, true);
+            if (!StripGlobalTextIndexForFolder(arm)) {
+                orderedFolders.clear();
+                break;
+            }
+            if (!orderedFolders.empty()) orderedFolders += " UNION ALL ";
+            orderedFolders +=
+                "SELECT * FROM (SELECT af.id, af.file_name " +
+                arm.fromClause + " " + arm.whereClause +
+                " ORDER BY af.file_name COLLATE AURA_NATURAL, af.id LIMIT " +
+                std::to_string(limit + offset) + ")";
+            pageBinds.insert(pageBinds.end(), arm.bindValues.begin(), arm.bindValues.end());
+        }
+        if (!orderedFolders.empty() &&
+            pageBinds.size() <= static_cast<size_t>(sqlite3_limit(m_db, SQLITE_LIMIT_VARIABLE_NUMBER, -1))) {
+            // No rows beyond the per-folder limit can reach the global page.
+            sql = "SELECT " + searchColumns + " FROM (SELECT id, file_name FROM (" +
+                  orderedFolders + ") ORDER BY file_name COLLATE AURA_NATURAL, id LIMIT " +
+                  std::to_string(limit) + " OFFSET " + std::to_string(offset) +
+                  ") page JOIN audio_files af ON af.id = page.id "
+                  "ORDER BY page.file_name COLLATE AURA_NATURAL, page.id";
+            bq.bindValues = std::move(pageBinds);
+        }
+    }
+    if (sql.empty()) {
+        if (exactFolder && !bq.hasFtsJoin && coverInClause.empty()) {
+            // A single folder's composite index already supplies the name order.
+            // Read selected columns directly instead of sorting and refetching IDs.
+            sql = "SELECT " + searchColumns + " " + fromClauseForSearch + " " +
+                  bq.whereClause + " ORDER BY " + orderExpr + direction +
+                  " LIMIT " + std::to_string(sqlLimit) + " OFFSET " + std::to_string(sqlOffset);
+        } else if (bq.canUseFtsSnippet) {
+            sql =
+                "SELECT " + searchColumns + ", temp.match_snippet "
+                "FROM audio_files af "
+                "JOIN ("
+                "  SELECT af.id AS id, "
+                "         snippet(audio_files_fts, -1, char(1), char(2), '...', 12) AS match_snippet, "
+                "         rank "
+                "  " + fromClauseForSearch + " " + bq.whereClause + coverInClause +
+                "  ORDER BY rank, af.id "
+                "  LIMIT " + std::to_string(limit) + " OFFSET " + std::to_string(offset) +
+                ") temp ON af.id = temp.id "
+                "ORDER BY temp.rank, " + orderClause + direction;
+        } else {
+            // Include coverInClause here too — without it, the FTS+Trigram path
+            // (canUseFtsSnippet=false but hasFtsJoin=true, e.g. keyword "horse"
+            // which matches both FTS and trigram) silently dropped the cover-key
+            // filter from the SQL, returning all keyword hits regardless of the
+            // user's clicked cover.
+            sql = "SELECT " + searchColumns + " FROM audio_files af "
+                  "JOIN ("
+                  "  SELECT af.id AS id " + fromClauseForSearch + " " + bq.whereClause + coverInClause +
+                  "  ORDER BY " + orderExpr + direction +
+                  "  LIMIT " + std::to_string(sqlLimit) + " OFFSET " + std::to_string(sqlOffset) +
+                  ") temp ON af.id = temp.id "
+                  "ORDER BY " + orderExpr + direction;
+        }
     }
 
     sqlite3_stmt* stmt;
@@ -8096,6 +8551,7 @@ std::vector<AudioRecord> Database::searchFiles(const SearchFilter& filter, int l
     auto tStep = std::chrono::steady_clock::now();
     double firstRowMs = -1.0;
     int rc = SQLITE_ROW;
+    if (limit > 0) results.reserve((std::min)(limit, 1000));
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         if (results.empty()) firstRowMs = MsSince(tStep);
         if (cursorApplies && skippedRows > 0) {
@@ -8188,6 +8644,42 @@ int64_t Database::getFolderFileCount(const std::string& folderPath) {
     sqlite3_finalize(stmt);
     return count;
 }
+
+int64_t Database::countFolderPathRange(const std::string& folderPath) {
+    if (!m_db || folderPath.empty()) return 0;
+    const auto childPrefix = MakeFolderChildPrefix(folderPath);
+    const auto upper = MakeFolderPathUpperBound(childPrefix);
+    sqlite3_stmt* indexedCount = nullptr;
+    const char* indexedSql =
+        "SELECT COALESCE(SUM(file_count), 0) FROM search_folder_counts "
+        "WHERE folder_path = ? OR (folder_path >= ? AND folder_path < ?)";
+    if (sqlite3_prepare_v2(m_db, indexedSql, -1, &indexedCount, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(indexedCount, 1, folderPath.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(indexedCount, 2, childPrefix.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(indexedCount, 3, upper.c_str(), -1, SQLITE_TRANSIENT);
+        const int step = sqlite3_step(indexedCount);
+        const int64_t count = step == SQLITE_ROW ? sqlite3_column_int64(indexedCount, 0) : 0;
+        sqlite3_finalize(indexedCount);
+        if (step == SQLITE_ROW) return count;
+    }
+    // Older read-only libraries cannot initialize the summary.
+    const char* sql =
+        "SELECT (SELECT COUNT(*) FROM audio_files INDEXED BY idx_files_folder_name "
+        "WHERE folder_path = ? AND folder_path < ?) + "
+        "(SELECT COUNT(*) FROM audio_files INDEXED BY idx_files_folder_name "
+        "WHERE folder_path >= ? AND folder_path < ?)";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return 0;
+    sqlite3_bind_text(stmt, 1, folderPath.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, childPrefix.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, childPrefix.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 4, upper.c_str(), -1, SQLITE_TRANSIENT);
+    int64_t count = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) count = sqlite3_column_int64(stmt, 0);
+    sqlite3_finalize(stmt);
+    return count;
+}
+
 int64_t Database::getFileCount() {
     if (!m_db) return 0;
 
@@ -13669,6 +14161,21 @@ bool Database::updateFilePath(
     const std::string& newPath,
     const std::string& newFileName,
     RelinkPathUpdateStatus* relinkResult) {
+    return updateFilePathImpl(oldPath, newPath, newFileName, relinkResult, 0, std::nullopt);
+}
+
+struct Database::RelinkPathStatement {
+    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement{nullptr, sqlite3_finalize};
+};
+
+bool Database::updateFilePathImpl(
+    const std::string& oldPath,
+    const std::string& newPath,
+    const std::string& newFileName,
+    RelinkPathUpdateStatus* relinkResult,
+    int expectedId,
+    std::optional<int64_t> expectedSize,
+    RelinkPathStatement* batchStatement) {
     if (relinkResult) *relinkResult = RelinkPathUpdateStatus::Failed;
     if (!m_db || oldPath.empty() || newPath.empty()) return false;
 
@@ -13686,22 +14193,36 @@ bool Database::updateFilePath(
         HarkenSearch::CanonicalFolderPath(HarkenSearch::DisplayFolderFromFilePath(newPath));
 
     // Update path fields and clear folder artwork in one statement to keep list and detail views aligned.
-    const std::string sql = "UPDATE audio_files SET file_path = ?, file_name = ?, "
-                      "folder_path = ?, folder_cover_key = NULL, folder_cover_src_path = NULL, folder_cover_src_mtime = 0, "
-                      "search_data = aura_search_data(? || ' ' || IFNULL(title,'') || ' ' || IFNULL(description,'') || ' ' || IFNULL(category,'') || ' ' || IFNULL(keywords,'')" +
-                      SearchableMetadataSql(true) + ") WHERE file_path = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-        m_lastError = sqlite3_errmsg(m_db);
-        return false;
+    RelinkPathStatement localStatement;
+    auto& statement = batchStatement ? batchStatement->statement : localStatement.statement;
+    if (!statement) {
+        const std::string sql = "UPDATE audio_files SET file_path = ?, file_name = ?, "
+                          "folder_path = ?, folder_cover_key = NULL, folder_cover_src_path = NULL, folder_cover_src_mtime = 0, "
+                          "search_data = aura_search_data(? || ' ' || IFNULL(title,'') || ' ' || IFNULL(description,'') || ' ' || IFNULL(category,'') || ' ' || IFNULL(keywords,'')" +
+                          SearchableMetadataSql(true) + ") WHERE file_path = ?" +
+                          (expectedId > 0 ? " AND id = ?" : "") +
+                          (expectedSize ? " AND file_size = ?" : "") + ";";
+        sqlite3_stmt* prepared = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &prepared, nullptr) != SQLITE_OK) {
+            m_lastError = sqlite3_errmsg(m_db);
+            return false;
+        }
+        statement.reset(prepared);
     }
+    auto* stmt = statement.get();
 
     sqlite3_bind_text(stmt, 1, newPath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 2, finalName.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 3, newFolderPath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 4, finalName.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 5, oldPath.c_str(), -1, SQLITE_TRANSIENT);
+    if (expectedId > 0) sqlite3_bind_int(stmt, 6, expectedId);
+    if (expectedSize) sqlite3_bind_int64(stmt, expectedId > 0 ? 7 : 6, *expectedSize);
 
+    auto* connectionMutex = batchStatement ? nullptr : sqlite3_db_mutex(m_db);
+    if (connectionMutex) sqlite3_mutex_enter(connectionMutex);
+    std::unique_ptr<sqlite3_mutex, decltype(&sqlite3_mutex_leave)> connectionLock(
+        connectionMutex, sqlite3_mutex_leave);
     const int stepResult = sqlite3_step(stmt);
     const int changedRows = stepResult == SQLITE_DONE ? sqlite3_changes(m_db) : 0;
     const bool updatedOneRow = stepResult == SQLITE_DONE && changedRows == 1;
@@ -13722,8 +14243,10 @@ bool Database::updateFilePath(
             ? "No file path row matched for update."
             : sqlite3_errmsg(m_db);
     }
-    sqlite3_finalize(stmt);
-    if (ok) {
+    if (batchStatement) sqlite3_reset(stmt);
+    else statement.reset();
+    connectionLock.reset();
+    if (ok && !batchStatement) {
         const auto oldFolderPath =
             HarkenSearch::CanonicalFolderPath(HarkenSearch::DisplayFolderFromFilePath(oldPath));
         if (oldFolderPath != newFolderPath) {
@@ -13741,6 +14264,155 @@ bool Database::updateFilePath(
         if (!newPath.empty() && newPath != oldPath) CoverModule::InvalidateCoverForPath(newPath);
     }
     return ok;
+}
+
+Database::RelinkBatchResult Database::applyRelinkBatch(
+    const std::vector<RelinkPathUpdate>& changes,
+    bool undo,
+    std::atomic<bool>* cancelFlag,
+    std::atomic<uint64_t>* handled) {
+    using Status = RelinkPathUpdateStatus;
+    using namespace Platform::FileSystem;
+    constexpr size_t chunkSize = 128;
+    struct PendingChange {
+        const RelinkPathUpdate* change;
+        std::optional<StreamReader> target;
+        std::optional<Status> status;
+    };
+    RelinkBatchResult result;
+    if (handled) handled->store(0, std::memory_order_release);
+    const auto isCancelled = [&]() {
+        return cancelFlag && cancelFlag->load(std::memory_order_acquire);
+    };
+    uint64_t databaseGeneration;
+    {
+        std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+        databaseGeneration = m_relinkDatabaseGeneration;
+    }
+    const auto validate = [&](PendingChange& pending) -> std::optional<Status> {
+        const auto& change = *pending.change;
+        const auto& source = change.source;
+        if (!databaseGeneration) return Status::Failed;
+        if (!source.databaseGeneration || source.databaseGeneration != databaseGeneration ||
+            source.id <= 0 || source.dbPath.empty() || change.targetPath.empty() ||
+            source.dbPath == change.targetPath ||
+            source.dbPath.find('\0') != std::string::npos ||
+            change.targetPath.find('\0') != std::string::npos) {
+            return Status::SourceChanged;
+        }
+        if (!undo) {
+            if (source.fileSize <= 0 ||
+                QueryFilePathKind(change.targetPath, PathLinkMode::Follow) != FilePathKind::RegularFile) {
+                return Status::TargetUnavailable;
+            }
+            auto& target = pending.target.emplace();
+            uint8_t byte = 0;
+            if (!target.Open(change.targetPath, true) || target.Read(&byte, 1) != 1 ||
+                !target.Seek(0, StreamSeekOrigin::End) || target.Tell() != source.fileSize) {
+                return Status::TargetUnavailable;
+            }
+        }
+        return std::nullopt;
+    };
+
+    std::vector<PendingChange> chunk;
+    chunk.reserve(chunkSize);
+    for (size_t index = 0; index < changes.size() && !isCancelled();) {
+        chunk.clear();
+        while (index < changes.size() && chunk.size() < chunkSize && !isCancelled()) {
+            const auto& change = changes[undo ? changes.size() - 1 - index : index];
+            chunk.push_back({&change, std::nullopt, std::nullopt});
+            chunk.back().status = validate(chunk.back());
+            ++index;
+        }
+        if (isCancelled()) break;
+
+        std::lock_guard<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+        std::lock_guard<std::mutex> writerLock(m_writerSerializeMutex);
+        if (isCancelled()) break;
+        const bool sameDatabase = m_db && databaseGeneration &&
+            databaseGeneration == m_relinkDatabaseGeneration;
+        bool committed = false;
+        if (sameDatabase && std::any_of(chunk.begin(), chunk.end(), [](const auto& pending) {
+                return !pending.status;
+            })) {
+            auto* connectionMutex = sqlite3_db_mutex(m_db);
+            if (connectionMutex) sqlite3_mutex_enter(connectionMutex);
+            std::unique_ptr<sqlite3_mutex, decltype(&sqlite3_mutex_leave)> connectionLock(
+                connectionMutex, sqlite3_mutex_leave);
+            if (connectionMutex && sqlite3_db_readonly(m_db, "main") == 0 &&
+                sqlite3_get_autocommit(m_db) && executeSQL("BEGIN IMMEDIATE TRANSACTION")) {
+                const auto rollback = [this](sqlite3* connection) {
+                    if (!sqlite3_get_autocommit(connection)) rollbackTransaction();
+                };
+                std::unique_ptr<sqlite3, decltype(rollback)> transaction(m_db, rollback);
+                RelinkPathStatement statement;
+                for (auto& pending : chunk) {
+                    if (isCancelled()) return result;
+                    if (pending.status) continue;
+                    const auto& change = *pending.change;
+                    const auto& source = change.source;
+                    Status status = Status::Failed;
+                    if (undo) {
+                        updateFilePathImpl(change.targetPath, source.dbPath, source.fileName,
+                                           &status, source.id, std::nullopt, &statement);
+                    } else if (ProbePath(source.dbPath) != PathStatus::Missing) {
+                        status = Status::SourceChanged;
+                    } else {
+                        if (isCancelled()) return result;
+                        updateFilePathImpl(source.dbPath, change.targetPath, {},
+                                           &status, source.id, source.fileSize, &statement);
+                    }
+                    pending.status = status;
+                    if (sqlite3_get_autocommit(m_db)) break;
+                }
+                if (isCancelled()) return result;
+                if (!sqlite3_get_autocommit(m_db) && commitTransaction()) {
+                    transaction.release();
+                    committed = true;
+                }
+            }
+        }
+
+        std::set<std::string> affectedFolders;
+        std::vector<std::string> affectedPaths;
+        for (const auto& pending : chunk) {
+            const auto& change = *pending.change;
+            const auto& source = change.source;
+            if (committed && pending.status == Status::Updated) {
+                result.updated.push_back(change);
+                affectedPaths.push_back(source.dbPath);
+                affectedPaths.push_back(change.targetPath);
+                auto originalFolder =
+                    HarkenSearch::CanonicalFolderPath(HarkenSearch::DisplayFolderFromFilePath(source.dbPath));
+                auto targetFolder =
+                    HarkenSearch::CanonicalFolderPath(HarkenSearch::DisplayFolderFromFilePath(change.targetPath));
+                if (originalFolder != targetFolder) {
+                    affectedFolders.insert(std::move(originalFolder));
+                    affectedFolders.insert(std::move(targetFolder));
+                }
+            } else {
+                const auto status = pending.status.value_or(
+                    sameDatabase || !databaseGeneration ? Status::Failed : Status::SourceChanged);
+                result.failures[source.id] = status == Status::Updated ? Status::Failed : status;
+            }
+        }
+        if (!affectedPaths.empty()) {
+            auto folder = affectedFolders.begin();
+            while (folder != affectedFolders.end()) {
+                const auto& firstFolder = *folder++;
+                if (folder == affectedFolders.end()) refreshIndexedFolderCounts(firstFolder);
+                else refreshIndexedFolderCounts(firstFolder, *folder++);
+            }
+            std::sort(affectedPaths.begin(), affectedPaths.end());
+            affectedPaths.erase(std::unique(affectedPaths.begin(), affectedPaths.end()), affectedPaths.end());
+            invalidateFacetQueryCache();
+            invalidateFolderCoverFacetIndexForPaths(affectedPaths);
+            bumpDataRevision();
+        }
+        if (handled) handled->store(index, std::memory_order_release);
+    }
+    return result;
 }
 
 bool Database::updatePathPrefix(const std::string& oldFolderPath, const std::string& newFolderPath) {
@@ -13904,6 +14576,25 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     std::atomic<uint64_t>* scannedEntries,
     RelinkSearchProgress* progress)
 {
+    return collectRelinkSources(searchRoots, false, cancelFlag, scannedEntries, progress);
+}
+
+Database::RelinkSearchResult Database::inspectMissingRelinkSources(
+    std::atomic<bool>* cancelFlag,
+    std::atomic<uint64_t>* scannedEntries,
+    RelinkSearchProgress* progress)
+{
+    return collectRelinkSources({}, true, cancelFlag, scannedEntries, progress);
+}
+
+Database::RelinkSearchResult Database::collectRelinkSources(
+    const std::vector<std::string>& searchRoots,
+    bool inspectionOnly,
+    std::atomic<bool>* cancelFlag,
+    std::atomic<uint64_t>* scannedEntries,
+    RelinkSearchProgress* progress,
+    std::vector<std::string>* sourceRoots)
+{
     RelinkSearchResult report;
     if (scannedEntries) scannedEntries->store(0, std::memory_order_release);
     if (progress) progress->Reset();
@@ -13911,6 +14602,23 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     auto isCancelled = [&]() {
         return cancelFlag && cancelFlag->load(std::memory_order_acquire);
     };
+    if ((inspectionOnly || sourceRoots) && isCancelled()) {
+        report.status = RelinkSearchStatus::Cancelled;
+        return report;
+    }
+    const auto publishCheckedSources = [&]() {
+        if (scannedEntries) scannedEntries->store(report.scannedEntries, std::memory_order_release);
+        if (progress) progress->scannedEntries.store(report.scannedEntries, std::memory_order_release);
+    };
+
+    std::unique_lock<std::mutex> lifecycleLock(m_connectionLifecycleMutex);
+    const bool needsBoundLibrary = inspectionOnly || sourceRoots;
+    const uint64_t databaseGeneration = needsBoundLibrary ? m_relinkDatabaseGeneration : 0;
+    if (!m_db || (needsBoundLibrary && databaseGeneration == 0)) {
+        report.status = RelinkSearchStatus::Failed;
+        report.errorMessage = "Database is unavailable.";
+        return report;
+    }
 
     // Open a dedicated read-only connection for background thread safety.
     sqlite3* roDb = nullptr;
@@ -13928,12 +14636,18 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
         }
         sqlite3_busy_timeout(roDb, 5000);
     }
+    if (roDb) lifecycleLock.unlock();
     // Fall back to m_db (main-thread use only) if no path available.
     sqlite3* db = roDb ? roDb : m_db;
     if (!db) {
         report.status = RelinkSearchStatus::Failed;
         report.errorMessage = "Database is unavailable.";
         return report;
+    }
+    if (sourceRoots) {
+        *sourceRoots = ParseLibraryRoots(ReadAppMetaString(db, kLibraryRootsMetaKey));
+        auto watchedRoots = ReadWatchedDirectoryRoots(db);
+        sourceRoots->insert(sourceRoots->end(), watchedRoots.begin(), watchedRoots.end());
     }
 
     // Step A: load orphaned records whose paths no longer exist on disk.
@@ -13959,12 +14673,16 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
             report.errorMessage = sqlite3_errmsg(db);
             break;
         }
+        if (inspectionOnly && ++report.scannedEntries % 64 == 0) publishCheckedSources();
         auto* rawPath = sqlite3_column_text(stmt, 1);
-        if (!rawPath) continue;
+        if (!rawPath || !*rawPath) {
+            if (inspectionOnly) ++report.unverifiedSources;
+            continue;
+        }
         std::string dbPath = reinterpret_cast<const char*>(rawPath);
         try {
-            if (Platform::FileSystem::ProbePath(dbPath) ==
-                Platform::FileSystem::PathStatus::Missing) {
+            const auto pathStatus = Platform::FileSystem::ProbePath(dbPath);
+            if (pathStatus == Platform::FileSystem::PathStatus::Missing) {
                 RelinkCandidate c;
                 c.id          = sqlite3_column_int  (stmt, 0);
                 c.dbPath      = std::move(dbPath);
@@ -13973,16 +14691,23 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
                 c.fileSize    = sqlite3_column_int64(stmt, 3);
                 c.totalFrames = sqlite3_column_int64(stmt, 4);
                 c.sampleRate  = sqlite3_column_int  (stmt, 5);
+                c.databaseGeneration = databaseGeneration;
                 orphans.push_back(std::move(c));
                 if (progress) {
                     progress->missingRecords.store(orphans.size(),
                                                    std::memory_order_release);
                 }
+            } else if (inspectionOnly && pathStatus != Platform::FileSystem::PathStatus::Present) {
+                ++report.unverifiedSources;
             }
-        } catch (...) {}
+        } catch (...) {
+            if (inspectionOnly) ++report.unverifiedSources;
+        }
     }
     sqlite3_finalize(stmt);
     if (roDb) sqlite3_close(roDb);
+    if (lifecycleLock.owns_lock()) lifecycleLock.unlock();
+    if (inspectionOnly) publishCheckedSources();
 
     if (report.status == RelinkSearchStatus::Failed) return report;
     if (isCancelled()) {
@@ -13992,6 +14717,14 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
     if (stepResult != SQLITE_DONE) {
         report.status = RelinkSearchStatus::Failed;
         report.errorMessage = "Database search did not complete.";
+        return report;
+    }
+    if (inspectionOnly) {
+        report.candidates.reserve(orphans.size());
+        for (auto& source : orphans) {
+            report.candidates.emplace_back(std::move(source), std::vector<RelinkCandidatePath>{});
+        }
+        report.status = RelinkSearchStatus::Completed;
         return report;
     }
     if (orphans.empty()) {
@@ -14041,7 +14774,7 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
         }
         try {
             Platform::FileSystem::DirectoryIterator iterator;
-            if (!iterator.Open(root, true, true)) {
+            if (!iterator.Open(root, true, sourceRoots == nullptr)) {
                 recordFailedRoot(root);
                 continue;
             }
@@ -14109,6 +14842,70 @@ Database::RelinkSearchResult Database::findRelinkCandidatesDetailed(
             : RelinkSearchStatus::PartialFailure;
     } else {
         report.status = RelinkSearchStatus::Completed;
+    }
+    return report;
+}
+
+static fs::path NormalizeRelinkPath(const std::string& pathUtf8) {
+    if (pathUtf8.empty()) return {};
+#ifdef _WIN32
+    auto path = Utf8ToPath(NormalizeLibraryPathUtf8(pathUtf8, true)).lexically_normal();
+#else
+    auto path = Utf8ToPath(pathUtf8).lexically_normal();
+#endif
+    if (!path.has_filename() && path != path.root_path()) return path.parent_path();
+    return path;
+}
+
+Database::RelinkSearchResult Database::findBatchRelinkCandidates(
+    const std::string& replacementRoot,
+    std::atomic<bool>* cancelFlag,
+    std::atomic<uint64_t>* scannedEntries,
+    RelinkSearchProgress* progress)
+{
+    std::vector<std::string> sourceRoots;
+    auto report = collectRelinkSources(
+        {replacementRoot}, false, cancelFlag, scannedEntries, progress, &sourceRoots);
+    const auto isCancelled = [&]() {
+        return cancelFlag && cancelFlag->load(std::memory_order_acquire);
+    };
+    if (report.status != RelinkSearchStatus::Cancelled && !isCancelled()) {
+        std::unordered_map<fs::path, std::string> originalRoots;
+        for (const auto& root : sourceRoots) {
+            const auto normalized = NormalizeRelinkPath(root);
+            if (normalized.is_absolute()) originalRoots.emplace(normalized, root);
+        }
+        const auto replacement = NormalizeRelinkPath(replacementRoot);
+        std::unordered_map<fs::path, RelinkCandidatePath*> claims;
+        for (auto& [source, matches] : report.candidates) {
+            if (isCancelled()) break;
+            const auto original = NormalizeRelinkPath(source.dbPath);
+            if (!original.is_absolute()) continue;
+            for (auto folder = original.parent_path(); !folder.empty();) {
+                const auto root = originalRoots.find(folder);
+                if (root != originalRoots.end()) {
+                    source.oldRoot = root->second;
+                    if (report.status == RelinkSearchStatus::Completed && source.fileSize > 0 &&
+                        matches.size() == 1 && replacement.is_absolute()) {
+                        // A renamed folder still has one file of this name and size.
+                        // Auto-link that file. Two records claiming it stay manual.
+                        auto& match = matches.front();
+                        const auto candidate = NormalizeRelinkPath(match.path);
+                        const auto [claim, inserted] = claims.emplace(candidate, &match);
+                        match.matchesRelativePath = inserted;
+                        if (!inserted) claim->second->matchesRelativePath = false;
+                    }
+                    break;
+                }
+                auto parent = folder.parent_path();
+                if (parent == folder) break;
+                folder = std::move(parent);
+            }
+        }
+    }
+    if (report.status == RelinkSearchStatus::Cancelled || isCancelled()) {
+        report.status = RelinkSearchStatus::Cancelled;
+        report.candidates.clear();
     }
     return report;
 }
@@ -14286,22 +15083,13 @@ int Database::pruneEntriesOutsideLibraryRoots() {
 
 // F-034 watched roots
 std::vector<std::string> Database::getWatchedRoots() const {
-    std::vector<std::string> roots;
-    if (!m_db) return roots;
+    if (!m_db) return {};
     // directories table uses parent_id IS NULL to identify root-level entries.
     // The table is created lazily during scan, so it may not exist yet on a
     // fresh DB where the user has only registered roots via mergeLibraryRoots.
     // In that case prepare_v2 fails; fall through to getLibraryRoots() so
     // T-296 startup reconciliation still sees the registered roots.
-    const char* sql = "SELECT folder_path FROM directories WHERE parent_id IS NULL";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
-            auto* p = sqlite3_column_text(stmt, 0);
-            if (p) roots.emplace_back(reinterpret_cast<const char*>(p));
-        }
-        sqlite3_finalize(stmt);
-    }
+    auto roots = ReadWatchedDirectoryRoots(m_db);
     if (roots.empty()) {
         roots = getLibraryRoots();
     }
@@ -14916,6 +15704,7 @@ static std::string ReaperImportFormatFromExtension(std::string ext) {
     if (ext == ".aiff" || ext == ".aif") return "AIFF";
     if (ext == ".m4a") return "M4A";
     if (ext == ".wma") return "WMA";
+    if (ext == harken::clippackage::Extension) return harken::clippackage::Format;
     if (ext == ".wv") return "WV";
     return "Unknown";
 }
@@ -16423,6 +17212,13 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         dir = std::move(longDir);
     }
 
+    // Let the previous scan's folder-index writer commit before reusing this
+    // connection. Interrupting it can roll back writes made since that scan.
+    if (m_postProcessThread.joinable()) {
+        m_postProcessThread.join();
+    }
+    if (cancelFlag && cancelFlag->load()) return markCancelledAndReturn();
+
     const bool sessionOwnedByThisCall =
         !m_scanRollbackSessionActive &&
         cancelFlag != nullptr &&
@@ -16732,6 +17528,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
             else if (ext == ".aiff" || ext == ".aif") record.format = "AIFF";
             else if (ext == ".m4a") record.format = "M4A";
             else if (ext == ".wma") record.format = "WMA";
+            else if (ext == harken::clippackage::Extension) record.format = harken::clippackage::Format;
             else if (ext == ".wv") record.format = "WV";
             else record.format = "Unknown";
         };
@@ -18357,6 +19154,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         int checked = 0;
        for (const auto& fp : pathsUnderPrefix) {
            if (isCancelled()) break;
+            if (harken::clippackage::IsOfflinePath(fp)) continue;
             const auto pathStatus = Platform::FileSystem::ProbePath(fp);
             if (pathStatus == Platform::FileSystem::PathStatus::Missing) {
                 missingUnderPrefix.push_back(fp);
@@ -18462,6 +19260,13 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         }
     }
 
+    // The background folder-index refresh opens a transaction on this connection.
+    // Publish the UCS index before that worker can start writing.
+    if (!rebuildUcsSubcategoryIndexIfDirty()) {
+        fatalScanError = true;
+        stats.addError("Database write failed during scan: failed to reconcile UCS subcategory index: " + m_lastError);
+    }
+
     const bool needsHeavyPostProcess = (actualChangesCount >= 50);
 
     // Defer expensive post-processing to the background thread.
@@ -18482,12 +19287,6 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
             callback(completed.load(), stats.total, u8"扫描完毕！正在后台静默优化索引...", true);
         }
 
-        if (m_postProcessThread.joinable()) {
-            m_postProcessCancel.store(true, std::memory_order_release);
-            if (m_db)
-                sqlite3_interrupt(m_db);
-            m_postProcessThread.join();
-        }
         m_postProcessCancel.store(false, std::memory_order_release);
 
         m_postProcessRunning.store(true, std::memory_order_release);
@@ -18611,10 +19410,6 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         clearScanRollbackJournal();
     }
 
-    if (!rebuildUcsSubcategoryIndexIfDirty()) {
-        stats.fatalFailure = true;
-        stats.addError("Database write failed during scan: failed to reconcile UCS subcategory index: " + m_lastError);
-    }
     return stats;
 }
 
@@ -23751,7 +24546,7 @@ void Database::notifyWatcherChange(WatcherChangeType type, const std::string& pa
 }
 
 void Database::handleFileSystemEvent(const std::string& filePath, bool isAdded, bool isDeleted, bool isModified) {
-    if (!m_db || filePath.empty()) return;
+    if (!m_db || filePath.empty() || harken::clippackage::IsOfflinePath(filePath)) return;
 
     const auto pathStatus = Platform::FileSystem::ProbePath(filePath);
     if (isDeleted) {
@@ -23778,6 +24573,7 @@ void Database::handleFileSystemEvent(const std::string& filePath, bool isAdded, 
         }
 
         record.extension = GetExtensionUtf8(filePath);
+        if (harken::clippackage::IsPackagePath(record.extension)) record.format = harken::clippackage::Format;
         record.fileSize = fileInfo.sizeBytes;
         record.fileMtime = Platform::FileSystem::LastWriteTimeUnixSeconds(filePath);
         if (!readAudioFileInfo(path, record.sampleRate, record.channels, record.totalFrames,

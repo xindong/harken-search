@@ -1,14 +1,19 @@
 #include "filesystem.h"
 
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 
 #ifdef __APPLE__
 #include <cstdlib>
 #include <string_view>
+#include <cerrno>
+#include <unistd.h>
 #include <sys/mount.h>
 #endif
 
@@ -47,6 +52,16 @@ void fillDirectoryEntry(const std::filesystem::directory_entry& native,
     outEntry.pathUtf8 = native.path().u8string();
 #endif
     outEntry.isDirectory = native.is_directory(ec);
+#ifdef __APPLE__
+    // A dangling link (such as /.VolumeIcon.icns) is an entry with no target type.
+    if (ec == std::errc::no_such_file_or_directory) {
+        std::error_code linkError;
+        if (native.is_symlink(linkError)) {
+            ec.clear();
+            return;
+        }
+    }
+#endif
     if (ec) return;
     outEntry.isRegularFile = native.is_regular_file(ec);
     if (ec || !outEntry.isRegularFile) return;
@@ -292,6 +307,17 @@ bool IsNetworkPath(const std::string& pathUtf8) {
 }
 
 #ifdef __APPLE__
+LocalEntryStatus ProbeAppleLocalEntry(const std::string& pathUtf8, bool directory) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const auto path = fs::u8path(pathUtf8);
+    const auto status = fs::symlink_status(path, error);
+    if (status.type() == fs::file_type::not_found) return LocalEntryStatus::Missing;
+    struct statfs volume{};
+    const bool typeMatches = directory ? fs::is_directory(status) : fs::is_regular_file(status);
+    return !error && typeMatches && statfs(path.c_str(), &volume) == 0 && (volume.f_flags & MNT_LOCAL)
+        ? LocalEntryStatus::Present : LocalEntryStatus::Rejected;
+}
 bool IsNetworkScanPath(const std::string& pathUtf8) {
     if (IsNetworkPath(pathUtf8)) return true;
     if (pathUtf8.empty() || pathUtf8.front() != '/') return false;
@@ -356,6 +382,15 @@ PathAttributes QueryPathAttributes(const std::string&) {
 }
 #endif
 
+bool IsWriteDenied(const std::string& pathUtf8) {
+#ifdef __APPLE__
+    const auto native = std::filesystem::u8path(pathUtf8);
+    return access(native.c_str(), W_OK) != 0 && (errno == EACCES || errno == EROFS);
+#else
+    (void)pathUtf8;
+    return false;
+#endif
+}
 bool IsDirectory(const std::string& pathUtf8) {
     std::error_code ec;
     const bool isDirectory = std::filesystem::is_directory(std::filesystem::u8path(pathUtf8), ec);
@@ -496,6 +531,22 @@ std::string CurrentDirectory() {
     return ec ? std::string() : path.u8string();
 }
 
+std::string AbsolutePath(const std::string& pathUtf8) {
+    std::error_code error;
+    const auto path = std::filesystem::absolute(std::filesystem::u8path(pathUtf8), error);
+    return error ? std::string() : path.u8string();
+}
+std::string CanonicalPath(const std::string& pathUtf8) {
+    std::error_code error;
+    const auto path = std::filesystem::canonical(std::filesystem::u8path(pathUtf8), error);
+    return error ? std::string() : path.u8string();
+}
+
+bool IsDirectoryNoFollow(const std::string& pathUtf8) {
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(std::filesystem::u8path(pathUtf8), error);
+    return !error && std::filesystem::is_directory(status);
+}
 std::string WeaklyCanonical(const std::string& pathUtf8) {
     std::error_code ec;
     const auto path = std::filesystem::weakly_canonical(std::filesystem::u8path(pathUtf8), ec);
@@ -608,6 +659,118 @@ bool AtomicFileReplace(const std::string& targetPathUtf8, const std::string& sou
     std::filesystem::rename(std::filesystem::u8path(sourcePathUtf8),
                             std::filesystem::u8path(targetPathUtf8), ec);
     return !ec;
+}
+#endif
+
+
+
+#ifndef _WIN32
+bool PathExists(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::exists(path, error);
+}
+bool RemovePath(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::remove(path, error);
+}
+bool RenamePath(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error) {
+    std::filesystem::rename(from, to, error);
+    return !error;
+}
+bool CreatePathHardLink(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error) {
+    std::filesystem::create_hard_link(from, to, error);
+    return !error;
+}
+std::uintmax_t FileByteSize(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::file_size(path, error);
+}
+bool IsRegularFile(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::is_regular_file(path, error);
+}
+void CreateDirectoryTree(const std::filesystem::path& path, std::error_code& error) {
+    std::filesystem::create_directories(path, error);
+}
+bool CreateSingleDirectory(const std::filesystem::path& path, std::error_code& error) {
+    return std::filesystem::create_directory(path, error);
+}
+bool LastWriteNanoseconds(const std::filesystem::path& path, std::int64_t& nanos, std::error_code& error) {
+    const auto stamp = std::filesystem::last_write_time(path, error);
+    if (error) return false;
+    nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(stamp.time_since_epoch()).count();
+    return true;
+}
+
+std::optional<std::string> ReadBinaryFileIfSizeAtMost(const std::filesystem::path& path,
+                                                      std::uint64_t maxBytes) {
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path, error);
+    if (error || size == 0 || size > maxBytes) return std::nullopt;
+    std::ifstream input(path, std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        input.peek() != std::char_traits<char>::eof()) {
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+#endif
+
+#ifdef __APPLE__
+std::string ImmutableDatabaseUri(const std::string& dbPath) {
+    std::error_code error;
+    const auto path = std::filesystem::canonical(std::filesystem::path(dbPath), error);
+    if (error) return {};
+
+    const auto status = std::filesystem::status(path, error);
+    using Permissions = std::filesystem::perms;
+    constexpr auto writePermissions = Permissions::owner_write |
+                                      Permissions::group_write |
+                                      Permissions::others_write;
+    if (error || !std::filesystem::is_regular_file(status) ||
+        status.permissions() == Permissions::unknown ||
+        (status.permissions() & writePermissions) != Permissions::none) {
+        return {};
+    }
+
+    const std::string pathUtf8 = path.string();
+    for (const char* suffix : {"-wal", "-shm", "-journal"}) {
+        if (ProbePath(pathUtf8 + suffix) != PathStatus::Missing) return {};
+    }
+
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string uri = "file:";
+    for (const unsigned char byte : pathUtf8) {
+        if (byte == '%' || byte == '?' || byte == '#') {
+            uri += '%';
+            uri += hex[byte >> 4];
+            uri += hex[byte & 0x0F];
+        } else {
+            uri += static_cast<char>(byte);
+        }
+    }
+    return uri + "?immutable=1";
+}
+
+AppleMount ProbeAppleLocalDirectory(const std::filesystem::path& path) {
+    struct statfs volume{};
+    if (statfs(path.c_str(), &volume) != 0) {
+        return {errno == ENOENT ? AppleMountStatus::Missing : AppleMountStatus::Rejected, {}};
+    }
+    if (!(volume.f_flags & MNT_LOCAL)) return {AppleMountStatus::Rejected, {}};
+    std::error_code error;
+    if (!std::filesystem::is_directory(path, error) || error) return {AppleMountStatus::Rejected, {}};
+    return {AppleMountStatus::Ready, volume.f_mntonname};
+}
+
+bool AppleMountPoint(const std::filesystem::path& path, std::string& mountPoint) {
+    struct statfs volume{};
+    if (statfs(path.c_str(), &volume) != 0) return false;
+    mountPoint = volume.f_mntonname;
+    return true;
+}
+#endif
+#ifndef _WIN32
+bool IsLocalVolumeRoot(const std::filesystem::path&) {
+    return true;
 }
 #endif
 

@@ -143,6 +143,10 @@ void InvalidateCoverForPath(const std::string&)
 {
 }
 
+void InvalidateFileCoverCaches(const std::vector<std::string>&)
+{
+}
+
 bool IsCoverTextureHandleCurrent(const CoverItem&, uint32_t textureId)
 {
     return textureId != 0;

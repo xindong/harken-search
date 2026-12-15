@@ -44,6 +44,19 @@ class ImGuiWideCodepointContract(unittest.TestCase):
         self.assertIn("0x1F300", body)
         self.assertIn("0x1FAFF", body)
 
+    def test_symbol_merge_does_not_take_lucide_private_use(self) -> None:
+        # Segoe UI Symbol has real glyphs at Lucide's refresh (U+E145) and
+        # folder-open (U+E247). The first merged source wins, so the symbol
+        # face must exclude the same span LucideFont.cpp merges afterwards.
+        exclude = self.main.split("kLucidePrivateUse[]", 1)[1].split("};", 1)[0]
+        self.assertIn("0xE042", exclude)
+        self.assertIn("0xE55E", exclude)
+        self.assertIn("symbols.GlyphExcludeRanges = kLucidePrivateUse", self.main)
+        lucide = (ROOT / "src" / "LucideFont.cpp").read_text(encoding="utf-8")
+        span = lucide.split("kGlyphRange[]", 1)[1].split("};", 1)[0]
+        self.assertIn("0xE042", span)
+        self.assertIn("0xE55E", span)
+
 
 if __name__ == "__main__":
     unittest.main()

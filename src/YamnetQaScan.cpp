@@ -1,3 +1,4 @@
+#include "platform/filesystem.h"
 #include "YamnetQaScan.h"
 
 #include "nlohmann_json.hpp"
@@ -7,7 +8,7 @@
 
 #include <onnxruntime_cxx_api.h>
 #include <sqlite3.h>
-#include <windows.h>
+#include "platform/system.h"
 
 #include <algorithm>
 #include <array>
@@ -42,9 +43,9 @@ bool SafeIndexFiles(const std::string& path) {
     for (const char* suffix : {"", "-journal", "-wal", "-shm"}) {
         const auto file = path + suffix;
         if (!IsIsolatedPath(file)) return false;
-        const auto native = fs::u8path(file);
-        if (fs::exists(native) &&
-            (!fs::is_regular_file(native) || fs::hard_link_count(native) != 1)) return false;
+        if (Platform::FileSystem::Exists(file) &&
+            (!Platform::FileSystem::ProbeRegularFile(file).isRegularFile ||
+             fs::hard_link_count(fs::u8path(file)) != 1)) return false;
     }
     return true;
 }
@@ -74,7 +75,7 @@ bool Next(sqlite3_stmt* statement) {
 }
 
 bool PinnedModel(const std::string& path) {
-    if (!IsIsolatedPath(path) || !fs::is_regular_file(fs::u8path(path))) return false;
+    if (!IsIsolatedPath(path) || !Platform::FileSystem::ProbeRegularFile(path).isRegularFile) return false;
     auto hash = Platform::Crypto::ComputeSha256File(path);
     std::transform(hash.hexDigest.begin(), hash.hexDigest.end(), hash.hexDigest.begin(),
                    [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
@@ -204,7 +205,7 @@ bool YamnetQaScan::WaitForBackground() {
 }
 
 void YamnetQaScan::Run(const std::string& library) noexcept {
-    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    Platform::SetThreadBackgroundMode(true);
     const auto scan = [&] {
         if (!WaitForBackground()) return;
         const auto modelPath = Platform::HarkenUserData::PreviewIsolationRootUtf8() + "/qa-yamnet/yamnet.onnx";
@@ -257,16 +258,15 @@ void YamnetQaScan::Run(const std::string& library) noexcept {
             if (page.empty()) return;
             for (const auto& file : page) {
                 if (!WaitForBackground()) return;
-                std::error_code fileError;
-                const auto native = fs::u8path(file);
-                if (!IsIsolatedPath(file) || !fs::is_regular_file(native, fileError)) {
+                const auto info = Platform::FileSystem::ProbeRegularFile(file);
+                if (!IsIsolatedPath(file) || !info.isRegularFile || !info.sizeAvailable) {
                     std::lock_guard<std::mutex> lock(mutex_);
                     ++snapshot_.failed;
                     continue;
                 }
-                const auto bytes = static_cast<sqlite3_int64>(fs::file_size(native, fileError));
-                const auto modified = static_cast<sqlite3_int64>(fs::last_write_time(native, fileError).time_since_epoch().count());
-                if (bytes < 0 || fileError) {
+                const auto bytes = static_cast<sqlite3_int64>(info.sizeBytes);
+                const auto modified = Platform::FileSystem::LastWriteTimeUnixSeconds(file);
+                if (bytes < 0 || modified <= 0) {
                     std::lock_guard<std::mutex> lock(mutex_);
                     ++snapshot_.failed;
                     continue;
@@ -331,7 +331,7 @@ void YamnetQaScan::Run(const std::string& library) noexcept {
     } catch (...) {
         failure = "unknown_scan_error";
     }
-    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+    Platform::SetThreadBackgroundMode(false);
     std::lock_guard<std::mutex> lock(mutex_);
     snapshot_.modelSessions = 0;
     snapshot_.error = std::move(failure);

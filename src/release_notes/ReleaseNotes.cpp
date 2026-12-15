@@ -413,6 +413,7 @@ ParseResult ParseDocument(std::string_view jsonBytes) {
             !ReadString(releaseJson, "headline", release.headline, false) ||
             !ReadStringArray(releaseJson, "contributors", release.contributors) ||
             !ReadStringArray(releaseJson, "notes", release.notes) ||
+            !ReadStringArray(releaseJson, "notes_en", release.notesEn) ||
             !IsValidDate(release.releaseDate)) {
             return Failure(ParseError::MissingField, "release fields are missing or invalid");
         }

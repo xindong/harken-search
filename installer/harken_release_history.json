@@ -2,6 +2,691 @@
   "schema_version": 2,
   "releases": [
     {
+      "version": "1.0.48",
+      "release_date": "2026-12-12",
+      "headline": "重新关联、元数据与扫描失败说明",
+      "headline_en": "Relink, metadata and clearer scan failures",
+      "source": "Harken Search",
+      "contributors": [
+        "HarkenDeveloper-zhongziyu",
+        "AesoVita"
+      ],
+      "notes": [
+        "感谢 Cindy 提供开发辅助"
+      ],
+      "notes_en": [
+        "Thanks to Cindy for development assistance."
+      ],
+      "sections": [
+        {
+          "title": "搜索与素材库",
+          "title_en": "Search and library",
+          "items": [
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "点击文件夹可以自动播放该目录第一个音频",
+                  "description": "入口：设置里的「点击文件夹自动播放」，默认关闭。打开后，在数据库、播放列表、文件浏览器里点一个文件夹，播放该目录第一个音频。相关路径行和库型快捷方式也一样。",
+                  "title_en": "Clicking a folder can play its first audio file",
+                  "description_en": "The folder click-to-play switch is off by default. When it is on, clicking a folder in the database, a playlist or the file browser plays that folder’s first audio file. Related-path rows and library shortcuts do the same.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "选中文件夹后再搜，只在这个文件夹里找",
+                  "description": "入口：先点选一个文件夹，再在搜索框输入关键词。结果限在这个文件夹里。带排除符的搜索和结果总数不再算错。",
+                  "title_en": "Searching after selecting a folder stays inside that folder",
+                  "description_en": "A keyword typed after selecting a folder searches only that folder. Exclusion syntax and the result total stay correct.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "使用次数列",
+                  "description": "入口：音效列表的列。拖进已配置且对方接收了的 DAW，计一次；一次 Wwise 传输完成，计一次。可以按这一列排序。拖到没有接收的地方不计。",
+                  "title_en": "Use count column",
+                  "description_en": "The results list can show use count. A drop into a configured DAW that accepts it counts once, and a finished Wwise transfer counts once. The column sorts. A drop nothing accepts does not count.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "UCS 子类列、筛选和 CSV",
+                  "description": "入口：结果列表的 UCS 子类列。可以按子类筛选，未归类单独一项。这些值可以导出 CSV，再导入回来。",
+                  "title_en": "UCS subcategory column, filter and CSV",
+                  "description_en": "A UCS subcategory column filters, including an unassigned choice, and those values import and export through CSV.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "MP3、FLAC、OGG 的描述进主搜索",
+                  "description": "入口：主搜索框。MP3 的 ID3、FLAC 和 OGG 的注释里写的描述能被搜到，结果里也能看到。旧库打开或重新扫描时补上，不用先做库升级。",
+                  "title_en": "MP3, FLAC and OGG descriptions join main search",
+                  "description_en": "Main search matches descriptions in MP3 ID3 tags and in FLAC and OGG comments, and the results show them. Older libraries fill these in on open or rescan, without a library upgrade.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "Harken 元数据列，和文件里原有的描述分开",
+                  "description": "入口：结果列表的 Harken 列，以及单条信息。AI 整理写的标签进这一列，能搜索；导出写成 HARKEN。文件里原来的描述留在原来的列。",
+                  "title_en": "A Harken metadata column, separate from the file description",
+                  "description_en": "A Harken column, also in the info panel, keeps AI organisation labels separate from the file’s description. They are searchable and export as HARKEN.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "相关路径只显示文件夹名",
+                  "description": "入口：结果里的相关路径。以前带父目录，现在只显示文件夹自己的名字。",
+                  "title_en": "A related path shows only the folder name",
+                  "description_en": "A related path shows the folder name only, without its parent.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "只有列头能调列宽",
+                  "description": "入口：音效列表。拖列头之间的边界能改列宽。在列表正文的列缝上拖，列宽不动。",
+                  "title_en": "Only a column header resizes a column",
+                  "description_en": "Only a header edge resizes a column. Dragging a gap inside the rows does nothing.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "滚动、搜索时整行不再上下跳",
+                  "description": "入口：音效列表。滚动、改搜索词、结果刷新时，行距不变，视线里的行不突然跳一下。",
+                  "title_en": "Rows no longer jump while scrolling or searching",
+                  "description_en": "Scrolling, editing the search or refreshing results no longer makes whole rows jump.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "试听热度是普通列",
+                  "description": "入口：音效列表的列。试听热度可以拖到别的位置，点上能看到播放了几次。",
+                  "title_en": "Audition heat is an ordinary column",
+                  "description_en": "Audition heat is an ordinary column. Its dot shows how many times the file played.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "没有结果、还在搜索，都只在列表里说一句",
+                  "description": "入口：主搜索。没有命中时列表里有一行说明。还在搜索时，同一位置说明正在搜索，不再另占一块。",
+                  "title_en": "No matches, and a search still running, each leave one line in the list",
+                  "description_en": "No matches, and a search still running, each leave one line inside the results list.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "搜索建议更干净，只读库里也还在",
+                  "description": "入口：主搜索框。输入时给的建议去掉了杂项。库是只读的，建议仍然出现。",
+                  "title_en": "Cleaner search suggestions, including for a read-only library",
+                  "description_en": "Suggestions drop noisy entries and still appear when the library is read-only.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "数据库路径条保持一行，靠边可以滚",
+                  "description": "入口：数据库顶部的路径。路径再长也是一行。鼠标停在右端，路径往右滚。",
+                  "title_en": "The database path stays on one row and scrolls at the edge",
+                  "description_en": "The database path stays on one row and scrolls while the pointer rests at an edge.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "从库里移除目录，不再做整库压缩",
+                  "description": "入口：从库中移除一个目录。库里的记录和缓存清掉，磁盘上的文件还在。要回收空间，仍走原来的数据库维护。",
+                  "title_en": "Removing a folder from the library no longer compacts the whole library",
+                  "description_en": "Removing a folder from the library clears its records and cache. The files stay on disk. Reclaiming space stays in database maintenance.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "清理失效索引只动这次扫描的目录",
+                  "description": "入口：一次扫描结束后的清理。只清理刚扫描的那个目录，其他目录不动。",
+                  "title_en": "Clearing a stale index stays inside the directory just scanned",
+                  "description_en": "Cleanup after a scan stays inside the directory just scanned.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "重新关联",
+          "title_en": "Relink",
+          "items": [
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "缺失文件可以成批重新关联",
+                  "description": "入口：数据库维护里的批量重新关联，窗口可以停靠。能看到匹配到哪一步、当前目录和实时数量，可以预览、试听，关联错了可以撤销。点缺失文件的提示，直接打开这个窗口。",
+                  "title_en": "Missing files can be relinked in a batch",
+                  "description_en": "Database maintenance opens a dockable batch relink window with the match stage, current folder and a live count, plus preview, audition and undo. The missing-file notice opens it.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "文件夹改名后，唯一的同名文件自动接上",
+                  "description": "入口：在磁盘上把文件夹改名，回到库里。这个文件名在库里只有一个时，路径自动改到新位置。",
+                  "title_en": "After a folder is renamed, a uniquely named file links itself",
+                  "description_en": "After a folder is renamed on disk, a file that is unique in the library links to the new path on its own.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "封面",
+          "title_en": "Covers",
+          "items": [
+            {
+              "name": "AesoVita",
+              "list": [
+                {
+                  "title": "快速切换文件夹时，封面识别不再卡住界面",
+                  "description": "入口：数据库里连续点不同的文件夹。封面改在后台写，界面还能滚动、点选。封面缓存的写入如果启动失败，程序继续跑，不再退出。",
+                  "title_en": "Cover matching no longer stalls the interface while switching folders",
+                  "description_en": "Cover matching is written in the background, so clicking quickly between folders no longer stalls the interface. If the cover-cache writer cannot start, the app keeps running.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "扫描与入库",
+          "title_en": "Scanning and import",
+          "items": [
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "扫描失败写明原因，空文件不进库",
+                  "description": "入口：扫描旁边的失败明细。没有音频、文件太小、解码失败、格式不支持，分开写，并写出大小和建议。没有音频的文件不会进库。失败记录在这台电脑留 30 天，可以导出 CSV。",
+                  "title_en": "Scan failures state the reason, and empty files stay out of the library",
+                  "description_en": "Failures separately explain no audio, a file that is too small, a decode failure and an unsupported format, with the size and what to do. A file with no audio is not added. Reports stay on this computer for 30 days and export to CSV.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "中文和其他非英文文件名不再被跳过",
+                  "description": "入口：扫描一个含中文或日文文件名的目录。文件进库，名字和磁盘上一样。",
+                  "title_en": "Chinese and other non-English file names are no longer skipped",
+                  "description_en": "Files with Chinese, Japanese or other non-English names are imported with those names.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "目录里的文件有变动，库里的数量跟着变",
+                  "description": "入口：库开着的时候，往已监听的目录里加一个音频。数量随后增加，新文件能搜到。WavPack 的修正文件变了，也会重新识别。",
+                  "title_en": "Library counts follow file changes in a watched folder",
+                  "description_en": "Adding or removing audio in a watched folder updates the count. A changed WavPack correction file is picked up too.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "只读库也能清理这台电脑上的失效索引",
+                  "description": "入口：数据库维护。库是只读的，仍然可以清掉本机已经失效的索引。够不着的磁盘会跳过，库本身不被改写。",
+                  "title_en": "A read-only library can still clear stale indexes on this computer",
+                  "description_en": "Database maintenance can clear stale local index entries for a read-only library, skips disks it cannot reach, and does not write the library.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "文件类型里可以开关 WV",
+                  "description": "入口：结果列表的文件类型。WV 可以单独隐藏或显示。",
+                  "title_en": "WV can be shown or hidden in the file-type filter",
+                  "description_en": "The file-type filter shows or hides WV on its own.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "再次扫描会说明要跳过已入库的文件",
+                  "description": "入口：对一个扫过的目录再开一次扫描。按钮旁边写着这次会跳过已经入库的文件。",
+                  "title_en": "Scanning again says that imported files will be skipped",
+                  "description_en": "Running a scan again says that files already in the library will be skipped.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "补全浮层只报还没做完的数量",
+                  "description": "入口：扫描暂停或结束后的补全浮层。波形和封面各自只报还没做完的数量。停止扫描后，半路上的数量退回，不再一直停在「正在处理」。",
+                  "title_en": "The backfill card reports only work still left",
+                  "description_en": "The backfill card counts only the waveform and cover work still left. Stopping a scan returns the in-flight count.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "打开大库时先补索引，再扫描",
+                  "description": "入口：冷启动打开一个要整理索引的大库。启动进度一直往前走，待整理的索引补完才开始扫描，进主界面后不会立刻被一次全库扫描堵住。",
+                  "title_en": "Opening a large library repairs the index before scanning",
+                  "description_en": "Opening a library that needs index repair shows one forward-moving startup sequence and finishes that repair before scanning.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "播放与波形",
+          "title_en": "Playback and waveform",
+          "items": [
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "停止之后从头播放，暂停仍停在原地",
+                  "description": "入口：播放控制。播放中按停止，淡出结束，游标回到开头，再播放从头开始。暂停后再播放，从停下的位置继续。",
+                  "title_en": "After stop, playback starts from the beginning; pause stays put",
+                  "description_en": "Stop returns to the start after its fade, and the next play starts there. Pause still continues from where it stopped.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "主波形按频谱上色，能看到重音",
+                  "description": "入口：主波形底栏的上色开关，色带可以调。OGG 也会上色。嘈杂的地方能看出重音和瞬态。换一条素材，第一帧就是彩色。",
+                  "title_en": "The main waveform colours by spectrum and shows accents",
+                  "description_en": "The main waveform can be coloured by spectrum, including OGG, with an adjustable band. Noisy parts show accents and transients. The first frame of a new file is already coloured.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "拖动选区时，跟手卡片显示的是这一段",
+                  "description": "入口：在主波形上圈出一段再拖走。卡片上画的是这一段，很短的一段也不会被切掉。",
+                  "title_en": "While dragging a selection, the card shows that selection",
+                  "description_en": "Dragging a selection shows that selection on the card, including a very short one.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "波形提示写明鼠标怎么操作",
+                  "description": "入口：鼠标停在主波形上。提示里写着点、拖、滚轮各自做什么。",
+                  "title_en": "The waveform tooltip names the mouse actions",
+                  "description_en": "The waveform tooltip says what click, drag and the wheel do.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "相似音效",
+          "title_en": "Similar sounds",
+          "items": [
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "查找相似音效留在搜索参数旁边",
+                  "description": "入口：搜索参数区。按钮在参数旁边。窗口拉窄后，换到参数下面，不跑到底栏。",
+                  "title_en": "Find similar sounds stays beside the search parameters",
+                  "description_en": "Find similar sounds stays beside the search parameters and moves under them when the window is narrow.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "重新核对相似音效能看到进度",
+                  "description": "入口：对已经分析过的素材再核对一次。核对期间有一条进度，结束就消失，不再看起来像停住。",
+                  "title_en": "Rechecking similar sounds shows progress",
+                  "description_en": "Rechecking similar sounds shows one live progress line until it finishes.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "分析报告窗口记住大小",
+                  "description": "入口：相似音效的分析报告。拉大后关掉，再打开还是这个尺寸。",
+                  "title_en": "The analysis report window remembers its size",
+                  "description_en": "The analysis report window opens again at the size it was given.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "批量编辑",
+          "title_en": "Batch edit",
+          "items": [
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "文件名和元数据在一处改，可以撤销",
+                  "description": "入口：批量编辑。文件名和元数据在同一个窗口里改。元数据在后台写，进度在右下角。这次保存只关掉这次打开的窗口。撤销回到改之前。",
+                  "title_en": "File names and metadata are edited in one place and can be undone",
+                  "description_en": "Batch edit changes file names and metadata in one window, writes metadata in the background with progress in the bottom-right card, closes only that window, and can undo.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "规则按钮跟着界面缩放，键盘也能到",
+                  "description": "入口：批量编辑的规则队列。按钮是图标，界面放到 150% 时跟着变大，Tab 能移到这些按钮上。",
+                  "title_en": "Rule buttons follow the interface scale and can be reached by keyboard",
+                  "description_en": "Rule-queue buttons grow with the interface scale and can be reached with Tab.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "外观、窗口与字体",
+          "title_en": "Appearance, windows and fonts",
+          "items": [
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "日夜主题可以选择已导入的主题",
+                  "description": "入口：设置 → 外观 → 日夜主题。白天和黑夜的下拉里都有已导入的主题。导入后马上换上；到了下一个时段，仍按原来的安排切换。",
+                  "title_en": "Day and night themes can use an imported theme",
+                  "description_en": "Day and night menus include imported themes. An import applies at once; the next period still switches as scheduled.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "中文、英文、数字可以分开选字体",
+                  "description": "入口：设置 → 外观 → 字体。三项分开选。列表用列表字号，别的窗口用系统字号。",
+                  "title_en": "Chinese, English and numerals can use separate fonts",
+                  "description_en": "Chinese, English and numeral fonts are separate. Lists use the list size; other windows use the system size.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "表情符号和冷僻字不再是方框",
+                  "description": "入口：文件名里带表情符号，或带特别冷僻的字。结果列表里显示成字形，不是空心方框。",
+                  "title_en": "Emoji and rare characters are no longer boxes",
+                  "description_en": "Emoji and rare characters show as glyphs, not boxes.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "放到 200% 时，文字不被切掉",
+                  "description": "入口：界面缩放调到 200%，打开关于页和更新说明。标题、正文和固定高度按钮上的字都完整。",
+                  "title_en": "Text is not cut off at 200% scale",
+                  "description_en": "At 200% scale, text in About, the release notes and fixed-height buttons stays fully visible.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "工业灰里，播放过的文件名能看出来",
+                  "description": "入口：换成工业灰，播放一条再停止。这一行的文件名颜色和没播放过的不同。",
+                  "title_en": "In industrial gray, a played file name stays distinct",
+                  "description_en": "In industrial gray, a file that has played keeps a different name colour once it is idle.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "独立工具窗记住大小",
+                  "description": "入口：文件夹重命名这类独立窗口。拉大，关掉，再打开还是这个尺寸。标题栏按钮和其他独立窗一样。",
+                  "title_en": "Standalone tool windows remember their size",
+                  "description_en": "A standalone tool window opens again at the size it was given, and its caption buttons match the others.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "文件浏览器的文件夹树和数据库一样",
+                  "description": "入口：文件浏览器侧栏。行的样子与数据库侧栏一致。从停靠拖成浮动，展开的层级还在。",
+                  "title_en": "The file browser folder tree matches the database",
+                  "description_en": "The file browser tree matches the database tree and keeps its expanded folders when it is floated.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "文字提示停大约一秒才出现",
+                  "description": "入口：任意带文字提示的按钮。刚移上去不出现，停住大约一秒才出现，移开就消失。",
+                  "title_en": "A text tooltip appears after about one second",
+                  "description_en": "A plain-text tooltip appears after about one second and disappears when the pointer leaves.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "任务进度",
+          "title_en": "Task progress",
+          "items": [
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "长时间任务的进度在右下角",
+                  "description": "入口：主窗口右下角。扫描、手动相似分析、移除路径、重建波形或封面、单通道导出、Wwise 导入、下载更新，进度都在这里。原来的窗口自己已经显示进度时，这里不重复。做完一会儿淡出，失败留着，可以关掉。",
+                  "title_en": "Long-running tasks show progress at the bottom right",
+                  "description_en": "Long tasks report in the bottom-right card: scan, manual similar-sound analysis, removing a path, rebuilding waveforms or covers, single-channel export, Wwise import and update downloads. The card stays quiet when that window already shows the progress. Success fades; a failure stays until it is closed.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "外部 AI",
+          "title_en": "External AI",
+          "items": [
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "外部 AI 先授权，再按项连接",
+                  "description": "入口：设置里的外部 AI。连接前有授权页。搜索、找相似、读文件名、读写元数据、读写播放列表，分开授权。旧的授权可以撤销，撤销后下次要重新同意。",
+                  "title_en": "External AI asks for access, then connects one action at a time",
+                  "description_en": "External AI asks for access first. Search, similar sounds, file names, metadata and playlists are granted separately. An old grant can be revoked, and the next connection asks again.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "更新与安装",
+          "title_en": "Updates and installation",
+          "items": [
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "检查更新失败时，不再说正在下载",
+                  "description": "入口：设置里的检查更新。断网或清单读不到时，提示的是检查失败，不是下载失败。新的清单没有时，会再试旧的清单。",
+                  "title_en": "A failed update check no longer says a download is in progress",
+                  "description_en": "A failed update check says the check failed, not that a download failed. If the new manifest is missing, the previous one is tried.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "可以导出这次检查更新的诊断",
+                  "description": "入口：设置 → 更新 → 导出诊断。文件里写着这次检查的结果。",
+                  "title_en": "This update check can be exported as a diagnostic",
+                  "description_en": "Settings → Updates exports a file describing the latest update check.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "安装按同意页和最后一页的勾选走",
+                  "description": "入口：安装程序。不同意不能继续。装完是否打开软件，看最后一页有没有勾选。",
+                  "title_en": "Installation follows the consent page and the checkbox on the last page",
+                  "description_en": "The installer does not continue without consent, and it opens the app afterward only when that box is checked.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "覆盖安装后，任务栏固定的图标换成新的",
+                  "description": "入口：把 Harken 固定到任务栏，再覆盖安装。固定项换成新图标，不用取消再固定。自己另外选过的图标不动。",
+                  "title_en": "After an upgrade, a pinned taskbar icon changes to the new one",
+                  "description_en": "After an upgrade, a pinned taskbar icon refreshes to the new one. An icon chosen by hand stays as it is.",
+                  "source": "Harken Search"
+                }
+              ]
+            },
+            {
+              "name": "HarkenDeveloper-zhongziyu",
+              "list": [
+                {
+                  "title": "这一版的更新说明有中文和英文",
+                  "description": "入口：更新窗口和版本历史。中文、英文都能读到这一版。英文没有译文时，不当成已经翻译。历史里能看到 1.0.48。",
+                  "title_en": "This version's release notes are available in Chinese and English",
+                  "description_en": "The update window and version history show this version in Chinese and English. A blank English field is treated as missing. History includes 1.0.48.",
+                  "source": "Harken Search"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "1.0.47",
       "release_date": "2026-11-25",
       "headline": "工作区与停靠、相似音效与主题改进",

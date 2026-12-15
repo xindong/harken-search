@@ -7,6 +7,37 @@
   },
   "components": [
     {
+      "name": "TinyXML-2",
+      "version": "10.0.0",
+      "source": "https://github.com/leethomason/tinyxml2/tree/10.0.0",
+      "license_expression": "Zlib",
+      "purpose": "Read native clip package XML track layouts",
+      "distributed": true,
+      "load_mode": "Statically compiled into HarkenSearch",
+      "license_files": [
+        "LICENSES/TinyXML2-Zlib.txt"
+      ],
+      "notice_files": [
+        "THIRD_PARTY_NOTICES.md"
+      ],
+      "risk_classification": "low",
+      "policy_category": "permissive",
+      "manual_approval_required": false,
+      "approval_reference": "Upstream 10.0.0 source and zlib notice retained",
+      "cmake_markers": [
+        "thirdparty/tinyxml2/tinyxml2.cpp"
+      ],
+      "distribution_paths": [
+        "HarkenSearch.exe"
+      ],
+      "distribution_obligation": {
+        "copyleft": false,
+        "link_mode": "static",
+        "commercial_restriction": false,
+        "source_offer_required": false
+      }
+    },
+    {
       "name": "ONNX Runtime",
       "version": "1.20.1",
       "source": "https://github.com/microsoft/onnxruntime/tree/v1.20.1",

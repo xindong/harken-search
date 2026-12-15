@@ -60,7 +60,7 @@ for declaration in (
 assert '#include "SimilarSoundsWindow.h"' in main
 assert '#include "SimilarityQueryService.h"' not in main
 assert main.count("aura::ui::OpenSimilarSoundsWindow(infoState)") == 1
-assert main.count("aura::ui::InvalidateSimilarSoundsWindow(state)") == 1
+assert main.count("aura::ui::InvalidateSimilarSoundsWindow(state)") == 3
 assert main.count("aura::ui::RenderSimilarSoundsWindow(state)") == 1
 
 for forbidden in (
@@ -223,18 +223,23 @@ progress_copy = next(item for item in ledger["entries"] if item["id"] == "Main_S
 assert progress_copy["zh"].count("%d") == 4
 assert progress_copy["en"].count("%d") == 4
 
-# Closing the standalone window is a result-lifecycle boundary. Minimize keeps
-# the workflow alive, but an explicit close must invalidate rows so reopening
-# the window cannot present the previous search before a new Find action.
-assert "const bool windowWasOpen" in render
-close_branch = render[render.index("if (!aura::ui::BeginStandaloneWindow"):
-                      render.index("DrawSimilarSoundsBody")]
-assert "windowWasOpen && !state.similarSoundsWindow.open" in close_branch
-assert "workflow.Invalidate()" in close_branch
-assert "state.similarSoundsLocalReference.reset()" in close_branch
+# The dock host replaced the standalone title bar. Closing either the floating
+# dock window or the docked leaf still drops the previous search.
+assert "BeginStandaloneWindow" not in render
+assert "DrawStandaloneCaptionStrip" not in main[main.index("##FloatingSimilarSounds"):
+                                                 main.index("##FloatSimilarSoundsMenu")]
+floating_close = main[main.index("if (!similarOpen)"):main.index("if (!similarOpen)") + 500]
+docked_similar = main[main.index('leaf.id == "similar-sounds"'):main.index("##DockedUCSBrowser")]
+assert "InvalidateSimilarSoundsWindow(state)" in floating_close
+assert "InvalidateSimilarSoundsWindow(state)" in docked_similar
+invalidate_body = window[window.index("void InvalidateSimilarSoundsWindow"):
+                             window.index("static void DrawSimilarAnalysisReport")]
+assert "similarSoundsWorkflow->Invalidate()" in invalidate_body
+assert "state.similarSoundsLocalReference.reset()" in window
 
 assert "DrawSimilarSoundsActionRow(state, workflow, snapshot)" in body
-assert "DrawSimilarSoundsBody(state, windowFocused);" in render
+assert "DrawSimilarSoundsBody(state," in window[window.index("void RenderSimilarSoundsContent"):
+                                                 window.index("void RenderSimilarSoundsWindow")]
 assert "StandaloneWindowFooter" not in window
 
 # Repeated Find advances around the original reference. Audition/selection
@@ -412,7 +417,7 @@ def test_independent_similar_dock_and_float_share_one_content_viewport():
     assert "StandaloneWindowFooter" not in floating_full
     assert "useShellFooter" not in viewport
     assert "similarShell.contentMin" in docked and "similarShell.contentMax" in docked
-    assert ' &similarOpen, "similar-sounds", true)' in floating
+    assert '&similarOpen, "similar-sounds")' in floating
     assert "similarContentInset" not in docked
     assert "similarDl->AddRect(" not in docked
     assert main.count("aura::ui::RenderSimilarSoundsContent(state);") == 1
@@ -429,3 +434,31 @@ def test_independent_similar_layout_is_separate_from_theme_colors():
     assert "independentLayout || !sharedSimilarStyle" in index_panel
     assert index_panel.count("if (showSeparators) ImGui::Separator();") == 2
     assert "DrawSimilarityIndexPanel(state, independentLayout)" in body
+
+
+def test_search_and_cancel_share_the_wrapping_parameter_row():
+    # All three controls participate in one width calculation. At narrow
+    # widths, the next control starts at the left of the next row.
+    assert "const float widths[] = {deepWidth, comboWidth, actionWidth};" in action_impl
+    assert "nextX + widths[index] > available" in action_impl
+    wrap = action_impl.index("++optionRow; nextX = 0;")
+    place = action_impl.index("positions[index] = ImVec2(nextX,", wrap)
+    assert wrap < place
+
+    action_slot = action_impl.index("rowX+positions[2].x,rowY+positions[2].y")
+    cancel = action_impl.index("aura::ui::ActionButton(L(Cancel)", action_slot)
+    find_or_next = action_impl.index("aura::ui::Button(actionLabel, options)", cancel)
+    assert "ImGui::SetCursorPos(" not in action_impl[action_slot:find_or_next]
+
+
+if __name__ == "__main__":
+    test_search_and_cancel_share_the_wrapping_parameter_row()
+
+# Finder can start the app with cwd=/, so every CLAP consumer must use
+# the same application-relative path.
+utils = (ROOT / "src" / "Utils.cpp").read_text(encoding="utf-8")
+model_path = utils.split("std::string GetSimilarityModelDirUtf8()", 1)[1].split("}", 1)[0]
+assert "#ifdef __APPLE__" in model_path
+assert 'Platform::GetExeDir() + "/models/clap"' in model_path
+assert main.count("GetSimilarityModelDirUtf8()") == 2
+assert window.count("GetSimilarityModelDirUtf8()") == 2

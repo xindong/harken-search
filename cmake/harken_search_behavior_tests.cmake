@@ -226,6 +226,7 @@ endif()
 add_executable(TestMetadataReaderPathEncoding EXCLUDE_FROM_ALL
     tests/test_metadata_reader_path_encoding.cpp
     src/MetadataReader.cpp
+    src/Utils.cpp
     src/platform/filesystem_std.cpp
 )
 if(WIN32)
@@ -257,6 +258,7 @@ aura_set_test_labels(TestMetadataReaderPathEncoding core)
 add_executable(TestMetadataReaderContentEncoding EXCLUDE_FROM_ALL
     tests/test_metadata_reader_content_encoding.cpp
     src/MetadataReader.cpp
+    src/Utils.cpp
     src/platform/filesystem_std.cpp
 )
 if(WIN32)
@@ -6092,6 +6094,10 @@ add_test(NAME TestLegacyMp3SearchMigration COMMAND TestDatabaseFeatures --legacy
 aura_set_test_labels(TestLegacyMp3SearchMigration db)
 add_test(NAME TestWritableLegacyHarkenMeta COMMAND TestDatabaseFeatures --writable-legacy-harken-meta)
 aura_set_test_labels(TestWritableLegacyHarkenMeta db)
+if(APPLE)
+    add_test(NAME TestReadOnlyLegacySearchSuggestions COMMAND TestDatabaseFeatures --readonly-legacy-suggestions)
+    aura_set_test_labels(TestReadOnlyLegacySearchSuggestions db)
+endif()
 add_test(NAME TestDatabaseFtsTriggerConcurrency COMMAND TestDatabaseFeatures --fts-trigger-concurrency)
 aura_set_test_labels(TestDatabaseFtsTriggerConcurrency db)
 add_test(NAME LegacyVorbisRefresh COMMAND TestDatabaseFeatures --legacy-vorbis-refresh)
@@ -6108,6 +6114,10 @@ add_test(NAME TestRelinkWorkflowPathUpdate COMMAND TestDatabaseFeatures)
 set_tests_properties(TestRelinkWorkflowPathUpdate PROPERTIES
     ENVIRONMENT "HARKEN_RELINK_PATH_UPDATE_ONLY=1")
 aura_set_test_labels(TestRelinkWorkflowPathUpdate db)
+add_test(NAME TestRelinkWorkflowBatchUpdate COMMAND TestDatabaseFeatures)
+set_tests_properties(TestRelinkWorkflowBatchUpdate PROPERTIES
+    ENVIRONMENT "HARKEN_RELINK_BATCH_UPDATE_ONLY=1")
+aura_set_test_labels(TestRelinkWorkflowBatchUpdate db)
 add_test(NAME TestRelinkWorkflowSearchReport COMMAND TestDatabaseFeatures)
 set_tests_properties(TestRelinkWorkflowSearchReport PROPERTIES
     ENVIRONMENT "HARKEN_RELINK_SEARCH_REPORT_ONLY=1")
@@ -7041,7 +7051,8 @@ aura_set_test_labels(TestScanDialogPresentation core)
 
 add_executable(TestScanFailureHistory EXCLUDE_FROM_ALL
     tests/test_scan_failure_history.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/ScanFailureHistory.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ScanFailureHistory.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/filesystem_std.cpp)
 target_include_directories(TestScanFailureHistory PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty)
@@ -7876,6 +7887,7 @@ elseif(APPLE)
         src/platform/filesystem_std.cpp
         tests/test_settings_encryption_layout_stub.cpp
         tests/test_utils_credentials_stub.cpp
+        tests/test_get_exe_dir_stub.cpp
     )
 else()
     target_sources(TestFeatureExtractor PRIVATE
@@ -9274,7 +9286,8 @@ aura_set_test_labels(TestCueviFeedbackCompletionWorkflowBoundary core stage4)
 foreach(_utils_isolated_target IN ITEMS
     TestBatchRenameExecutionWorkflow TestBatchRenamePolicy
     TestBrowserSystemFolderSearchRuntime TestCoverDiagnostics TestCoverPathNorm
-    TestCubaseDirectInsertContract TestOpenWith TestSearchQueryTrigram
+    TestCubaseDirectInsertContract TestMetadataReaderContentEncoding
+    TestMetadataReaderPathEncoding TestOpenWith TestSearchQueryTrigram
     TestSearchRecall TestThesaurusBidirectional TestUtilsTextEncoding)
     if(NOT TARGET ${_utils_isolated_target})
         continue()

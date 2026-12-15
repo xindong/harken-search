@@ -21,7 +21,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
 MAC_SOURCE = (ROOT / "src" / "platform" / "macos_app_host.mm").read_text(encoding="utf-8")
-LOADING_HTML = SOURCE.split("static std::wstring BuildFlashUiLoadingHtml(", 1)[1].split("\n}\n", 1)[0]
+WEB_UI = (ROOT / "src" / "StartupWebUi.cpp").read_text(encoding="utf-8")
+LOADING_HTML = WEB_UI.split("std::wstring BuildFlashUiLoadingHtml(", 1)[1].split("\n}\n", 1)[0]
 LOADING_SCREEN = SOURCE.split("static void RunWebView2LoadingScreen(", 1)[1].split("\n}\n", 1)[0]
 JS_HARNESS = Path(__file__).with_name("startup_progress_behavior.js")
 LEDGER = json.loads((ROOT / "locale" / "harken.ui.strings.json").read_text(encoding="utf-8"))
@@ -56,7 +57,7 @@ class StartupProgressSequenceContract(unittest.TestCase):
     def test_final_frame_is_painted_before_the_loading_page_closes(self) -> None:
         # ExecuteScript is async: closing immediately leaves the bar at 86%.
         tail = LOADING_SCREEN.rsplit(
-            'webview->ExecuteScript(Utf8ToWide(payload).c_str(), nullptr);', 1)[-1]
+            'webview->ExecuteScript(BuildProgressScript(finalLoaded, finalTotal, L(Done)).c_str(), nullptr);', 1)[-1]
         match = re.search(r"for \(int i = 0; i < (\d+); \+\+i\) \{", tail)
         self.assertIsNotNone(match, "final paint pump missing")
         self.assertGreaterEqual(int(match.group(1)), 10)
@@ -73,9 +74,9 @@ class StartupProgressSequenceContract(unittest.TestCase):
     def test_loading_page_behavior_matches_the_contract(self) -> None:
         # Run the real updateProgress() with fake DOM elements and a fake clock:
         # five-second hint, repeated reports and stage switches must all hold.
-        start = SOURCE.index("    let exitStarted = false;")
-        end = SOURCE.index("    window.startExitTransition = function", start)
-        snippet = SOURCE[start:end]
+        start = LOADING_HTML.index("    let exitStarted = false;")
+        end = LOADING_HTML.index("    window.startExitTransition = function", start)
+        snippet = LOADING_HTML[start:end]
         self.assertIn("window.updateProgress", snippet)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "snippet.js"
@@ -98,10 +99,9 @@ class StartupProgressSequenceContract(unittest.TestCase):
 
     def test_macos_open_phase_renders_the_shared_mount_copy(self) -> None:
         phase_text = MAC_SOURCE.split("static LStr StartupPhaseText(", 1)[1].split("\n}\n", 1)[0]
-        render = MAC_SOURCE.split("static void RenderStartupProgress(", 1)[1].split("\n}\n", 1)[0]
         self.assertRegex(
             phase_text, r"case StartupPhase::OpenDatabase:\s*return LStr::Splash_StageMountIntegrity;")
-        self.assertIn("GetLocalizedString(StartupPhaseText(progress.phase(), hasCovers))", render)
+        self.assertIn("GetLocalizedString(StartupPhaseText(phase, !_startupCovers.empty()))", MAC_SOURCE)
 
     def test_every_stage_message_comes_from_the_ledger(self) -> None:
         # No literal UI copy on the startup progress call sites.

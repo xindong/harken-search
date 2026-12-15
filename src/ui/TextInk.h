@@ -155,24 +155,13 @@ inline void PaintLastItem(const char* text, ImU32 color) {
           style.ButtonTextAlign, style.FramePadding);
 }
 
-inline bool SmallButton(const char* label) {
-    const ImU32 textColor = ImGui::GetColorU32(ImGuiCol_Text);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    const bool clicked = ImGui::SmallButton(label);
-    ImGui::PopStyleColor();
-    PaintLastItem(label, textColor);
-    return clicked;
-}
-
-// Same input and size as ImGui::Button. The stock label is hidden because it
-// centers the em box; the visible strokes are painted on the button centre.
-inline bool Button(const char* label, const ImVec2& size = ImVec2(0.0f, 0.0f)) {
-    const ImU32 textColor = ImGui::GetColorU32(ImGuiCol_Text);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    const bool clicked = ImGui::Button(label, size);
-    ImGui::PopStyleColor();
-    PaintLastItem(label, textColor);
-    return clicked;
-}
+// Defined with ActionButtonStyle::EnsureTextCapacity so a fixed height cannot
+// clip the current font. Zero still means ImGui's own text-plus-padding size.
+bool SmallButton(const char* label);
+bool Button(const char* label, const ImVec2& size = ImVec2(0.0f, 0.0f));
 
 }
+
+#ifndef AURA_ACTION_BUTTON_STYLE_IN_PROGRESS
+#include "ActionButtonStyle.h"
+#endif

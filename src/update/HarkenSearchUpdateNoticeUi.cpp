@@ -415,8 +415,11 @@ void RenderReleaseContents(const ReleaseNotesEntry& release, const ReleaseNotesU
         ImGui::Dummy(ImVec2(0.0f, 12.0f));
         ImGui::PopID();
     }
-    for (const auto& note : release.notes) {
-        const auto text = SanitizeHarkenSearchUpdateDisplayText(note);
+    for (std::size_t index = 0; index < release.notes.size(); ++index) {
+        const std::string_view english = index < release.notesEn.size()
+            ? std::string_view(release.notesEn[index]) : std::string_view{};
+        const auto text = SanitizeHarkenSearchUpdateDisplayText(
+            HarkenSearchReleaseNoteText(release.notes[index], english, useEnglish));
         ImGui::TextUnformatted(text.c_str());
     }
     ImGui::PopStyleColor();
