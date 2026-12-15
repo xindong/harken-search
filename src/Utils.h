@@ -135,7 +135,7 @@ bool GetFileTimesUtf8(const std::string& filePathUtf8, int64_t& outCreationUnix,
 
 // 将用户选择的数据库文件路径规范化为“独立目录 + main.db”结构。
 // 例如：D:\DB\Weapons.db -> D:\DB\Weapons\main.db
-std::string BuildDatabasePackageMainPathUtf8(const std::string& requestedPathUtf8);
+std::string BuildDatabasePackageMainPathUtf8(const std::string& requestedPathUtf8, bool acceptMainPath = true);
 
 // 由 main.db 路径得到数据库包根目录；若不是包结构，则回退到文件所在目录/文件本身。
 std::string GetDatabasePackageRootUtf8(const std::string& mainDbPathUtf8);

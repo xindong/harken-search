@@ -188,13 +188,21 @@ std::string GetSimilarityModelDirUtf8() {
 }
 
 std::wstring GetDefaultDbDirWide() {
+#ifdef __APPLE__
+    return Platform::DatabasePaths::GetDefaultDbDirWide();
+#else
     const std::wstring platformDir = Platform::DatabasePaths::GetDefaultDbDirWide();
     if (!platformDir.empty()) return platformDir;
     return Utf8ToWide(GetExeDirUtf8());
+#endif
 }
 
 std::string GetDefaultDbDirUtf8() {
+#ifdef __APPLE__
+    return Platform::HarkenUserData::WideToUtf8Path(GetDefaultDbDirWide());
+#else
     return WideToUtf8(GetDefaultDbDirWide());
+#endif
 }
 
 std::string GetDefaultDbPathUtf8() {
@@ -376,14 +384,14 @@ bool GetFileTimesUtf8(const std::string& filePathUtf8, int64_t& outCreationUnix,
 #endif
 }
 
-std::string BuildDatabasePackageMainPathUtf8(const std::string& requestedPathUtf8) {
+std::string BuildDatabasePackageMainPathUtf8(const std::string& requestedPathUtf8, bool acceptMainPath) {
     if (requestedPathUtf8.empty()) return "";
     try {
         fs::path requested = Utf8ToPath(requestedPathUtf8);
         fs::path parent = requested.parent_path();
         fs::path filename = requested.filename();
         const std::string fileLower = ToLowerAscii(PathToUtf8(filename));
-        if (fileLower == "main.db") {
+        if (acceptMainPath && fileLower == "main.db") {
             return PathToUtf8(requested.lexically_normal());
         }
 

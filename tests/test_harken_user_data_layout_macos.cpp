@@ -1,4 +1,4 @@
-#include "platform/harken_user_data_layout.h"
+#include "platform/database_paths.inl"
 
 #include <cstdlib>
 #include <filesystem>
@@ -40,11 +40,14 @@ bool CheckStartupLayout(const fs::path& home) {
     const fs::path cache = database / "Cache";
     if (!Check(!fs::exists(settings), "the isolated layout must start empty")) return false;
 
+    const auto defaultDir = Platform::DatabasePaths::GetDefaultDbDirWide();
     const auto layout = Platform::HarkenUserData::EnsureLayout();
     if (!Check(!layout.readOnly, "EnsureLayout must return a writable startup layout") ||
         !Check(Platform::HarkenUserData::WideToUtf8Path(layout.activeSettingsDir) ==
                    settings.string(),
                "EnsureLayout must preserve the settings path") ||
+        !Check(defaultDir == layout.activeDatabaseDir,
+               "the new-library picker must default to the startup database directory") ||
         !Check(Platform::HarkenUserData::WideToUtf8Path(layout.activeDatabaseDir) ==
                    database.string(),
                "EnsureLayout must preserve the database path") ||
@@ -105,7 +108,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     const TemporaryDirectory fixture{fixturePath};
-    if (startup) return CheckStartupLayout(fixture.path / "home") ? 0 : 1;
+    if (startup) return CheckStartupLayout(fixture.path / u8"目录 home") ? 0 : 1;
 
     const char* home = std::getenv("HOME");
     if (!Check(home && home[0] != '\0', "HOME must be set for the macOS layout test")) {

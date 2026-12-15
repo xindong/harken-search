@@ -85,7 +85,7 @@ std::wstring NormalizeRoot(const std::wstring& root) {
     if (root.empty()) return {};
     std::error_code error;
     const fs::path normalized = fs::weakly_canonical(fs::path(WideToUtf8Path(root)), error);
-    return (error ? fs::path(WideToUtf8Path(root)) : normalized).wstring();
+    return Utf8ToWidePath(error ? WideToUtf8Path(root) : normalized.string());
 }
 
 }  // namespace
