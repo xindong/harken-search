@@ -10798,7 +10798,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                                                 record.durationSeconds);
 
                         if (!g_appState->database.fileExists(filePath)) {
-                            if (g_appState->database.addFile(record)) ++g_appState->scanDropImportedCount;
+                            if (g_appState->database.addExplicitLibraryFile(record)) ++g_appState->scanDropImportedCount;
                             else ++g_appState->scanDropFailedCount;
                         } else ++g_appState->scanDropExistingCount;
                     } catch (...) {

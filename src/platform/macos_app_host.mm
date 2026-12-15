@@ -280,7 +280,7 @@ static FinderDropImportResult ImportFinderDropFiles(
             continue;
         }
         AudioRecord record;
-        if (Database::readAudioRecordMetadataSnapshot(path, record) && database.addFile(record)) {
+        if (Database::readAudioRecordMetadataSnapshot(path, record) && database.addExplicitLibraryFile(record)) {
             ++result.imported;
         } else {
             ++result.failed;

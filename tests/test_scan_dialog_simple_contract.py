@@ -243,7 +243,7 @@ def test_busy_folder_drop_keeps_current_file_and_reports_ignored_count():
 def test_direct_file_drop_notice_counts_actual_database_writes():
     windows = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
     direct = windows.split("// Process files - add individual files", 1)[1].split("return 0;", 1)[0]
-    assert "if (g_appState->database.addFile(record))" in direct
+    assert "if (g_appState->database.addExplicitLibraryFile(record))" in direct
     assert "scanDropImportedCount" in direct
     assert "scanDropFailedCount" in direct
     assert "##ScanDropNotice" in MAIN

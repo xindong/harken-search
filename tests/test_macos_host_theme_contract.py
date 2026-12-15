@@ -103,7 +103,7 @@ class MacosHostFinderDragContract(unittest.TestCase):
         self.assertIn("state.scanDialogAutoStart = false;", text)
         self.assertIn("state.showScanDialog = true;", text)
         self.assertIn("Database::readAudioRecordMetadataSnapshot", text)
-        self.assertIn("database.addFile(record)", text)
+        self.assertIn("database.addExplicitLibraryFile(record)", text)
         self.assertIn("state.showScanDropNotice = true;", text)
         self.assertIn("return YES;", release)
 

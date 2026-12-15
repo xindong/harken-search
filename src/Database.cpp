@@ -4854,8 +4854,61 @@ static const std::string& GetAddFileSql() {
     return sql;
 }
 
+
+namespace {
+
+bool EnsureExplicitLibraryFilesTable(sqlite3* db) {
+    char* error = nullptr;
+    const int rc = sqlite3_exec(
+        db,
+        "CREATE TABLE IF NOT EXISTS explicit_library_files (file_path TEXT PRIMARY KEY);",
+        nullptr, nullptr, &error);
+    sqlite3_free(error);
+    return rc == SQLITE_OK;
+}
+
+std::unordered_set<std::string> LoadExplicitLibraryFiles(sqlite3* db) {
+    std::unordered_set<std::string> retained;
+    if (!EnsureExplicitLibraryFilesTable(db)) return retained;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT file_path FROM explicit_library_files", -1, &stmt, nullptr) != SQLITE_OK) {
+        return retained;
+    }
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const auto* text = sqlite3_column_text(stmt, 0);
+        if (text) retained.emplace(reinterpret_cast<const char*>(text));
+    }
+    sqlite3_finalize(stmt);
+    return retained;
+}
+
+bool RememberExplicitLibraryFile(sqlite3* db, const std::string& filePath) {
+    if (filePath.empty() || !EnsureExplicitLibraryFilesTable(db)) return false;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(
+            db, "INSERT OR IGNORE INTO explicit_library_files(file_path) VALUES (?)",
+            -1, &stmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+    sqlite3_bind_text(stmt, 1, filePath.c_str(), -1, SQLITE_TRANSIENT);
+    const bool ok = sqlite3_step(stmt) == SQLITE_DONE;
+    sqlite3_finalize(stmt);
+    return ok;
+}
+
+}  // namespace
+
 bool Database::addFile(const AudioRecord& record) {
     return upsertFile(record, false);
+}
+
+bool Database::addExplicitLibraryFile(const AudioRecord& record) {
+    if (!m_db || !addFile(record)) return false;
+    if (!RememberExplicitLibraryFile(m_db, record.filePath)) {
+        m_lastError = sqlite3_errmsg(m_db);
+        return false;
+    }
+    return true;
 }
 
 bool Database::upsertFile(const AudioRecord& record, bool refreshFolderCount) {
@@ -15033,6 +15086,7 @@ int Database::pruneEntriesOutsideLibraryRoots() {
     if (!m_db) return 0;
     const std::vector<std::string> roots = getLibraryRoots();
     if (roots.empty()) return 0;
+    const std::unordered_set<std::string> retained = LoadExplicitLibraryFiles(m_db);
 
     std::vector<int64_t> idsToDelete;
     const char* sql = "SELECT id, file_path, folder_path FROM audio_files";
@@ -15049,6 +15103,7 @@ int Database::pruneEntriesOutsideLibraryRoots() {
                 folderPath.clear();
             }
         }
+        if (retained.find(filePath) != retained.end()) continue;
         if (!IsPathInsideLibraryRoots(folderPath, roots)) {
             idsToDelete.push_back(id);
         }
