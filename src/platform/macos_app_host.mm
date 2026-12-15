@@ -936,6 +936,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
         RenderUI(state);
         FlushSettingsDirty(state);
+        UpdateContinuousPlayback(state);
     }
 
     if (self.window.finderDropHover) {

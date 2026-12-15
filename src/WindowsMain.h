@@ -234,6 +234,7 @@ void FlushSettingsDirty(AppState& state);
 // imgui.cpp:10789 parent-boundary assert. Call once per frame after
 // RenderUI returns; defined in main.cpp.
 void ProcessPendingProductModeToggle(AppState& state);
+void UpdateContinuousPlayback(AppState& state);
 
 // Drag & drop export (defined in main.cpp)
 void StartRegionDrag(AudioEngine& engine);

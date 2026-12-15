@@ -17500,6 +17500,71 @@ void PlayRandomFile(AppState& state) {
     state.syncToTab();
 }
 
+void UpdateContinuousPlayback(AppState& state) {
+    static bool wasPlayingLastFrame = false;
+    static float lastPlaybackPos = 0.0f;
+    static int consecutiveLoadFailures = 0;
+
+    if (state.settings.continuousPlayback && !aura::ui::IsRelinkAudition(state) &&
+        state.viewMode != ViewMode::Browser) {
+        bool isPlaying = state.audioEngine.isPlaying();
+        float currentPos = state.audioEngine.getPlaybackPosition();
+        bool isLoaded = state.audioEngine.isLoaded();
+
+        bool playbackEnded = (wasPlayingLastFrame && !isPlaying && lastPlaybackPos > 0.95f);
+        bool stuckAtEnd = (isLoaded && !isPlaying && currentPos > 0.99f && lastPlaybackPos > 0.99f);
+
+        if ((playbackEnded || stuckAtEnd) && !state.audioEngine.isLoadFilePending()) {
+            bool success = false;
+
+            if (state.settings.shufflePlayback) {
+                PlayRandomFile(state);
+                // loadFileAsync 是异步的，不能立即检查 isPlaying
+                // 重置检测状态，防止下一帧重复触发
+                wasPlayingLastFrame = false;
+                lastPlaybackPos = 0.0f;
+                success = true;
+            } else {
+                int nextIdx = state.selectedResultIndex + 1;
+                if (nextIdx >= 0 && nextIdx < (int)state.searchResults.size()) {
+                    state.selectedResultIndex = nextIdx;
+                    state.selectedIndicesSet.clear();
+                    state.selectedIndicesSet.insert(nextIdx);
+                    state.lastClickedIndex = nextIdx;
+                    state.scrollToSelected = true;
+                    const auto& record = state.searchResults[nextIdx];
+                    if (!record.filePath.empty()) {
+                        state.audioEngine.loadFileAsync(record.filePath, true);
+                        ScheduleDeferredWaveformDetail(state, record.filePath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
+                        state.currentFileId = record.id;
+                        ResetWaveformZoom(state);
+                        MarkFilePlayed(state, record.filePath, record.id);
+                        success = true;
+                    }
+                    state.syncToTab();
+                }
+            }
+
+            if (success) {
+                consecutiveLoadFailures = 0;
+            } else {
+                consecutiveLoadFailures++;
+                if (consecutiveLoadFailures > 3 && !state.settings.shufflePlayback) {
+                    state.selectedResultIndex += consecutiveLoadFailures;
+                    consecutiveLoadFailures = 0;
+                }
+            }
+        }
+
+        wasPlayingLastFrame = isPlaying;
+        lastPlaybackPos = currentPos;
+    } else {
+        wasPlayingLastFrame = state.audioEngine.isPlaying();
+        lastPlaybackPos = state.audioEngine.getPlaybackPosition();
+        consecutiveLoadFailures = 0;
+    }
+}
+
 // Shuffle: randomly sample PAGE_SIZE items from the FULL database (respecting current filters),
 // not just shuffle the currently-loaded page.
 static void ShuffleCurrentResultsAndPlayFirst(AppState& state) {
