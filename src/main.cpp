@@ -3629,7 +3629,11 @@ static std::string MakeUniqueDragName(const std::string& dirUtf8, const std::str
         candidateName += extensionWithDot;
 
         // 2. 真实系统探测：向操作系统申请独占写入权限，真实验证文件是否被 DAW 占用
+#ifdef __APPLE__
+        if (!Platform::FileSystem::Exists(dirUtf8 + candidateName)) {
+#else
         if (Platform::CanOpenExclusiveWritePath(dirUtf8 + candidateName)) {
+#endif
             break;
         }
         suffix++;
@@ -3670,9 +3674,9 @@ static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, c
 namespace drag_export {
 static void SplitFileNameUtf8(const std::string& pathUtf8, std::string& outStem, std::string& outExtWithDot) {
     try {
-        fs::path p(Utf8ToWide(pathUtf8));
-        outStem = WideToUtf8(p.stem().wstring());
-        outExtWithDot = WideToUtf8(p.extension().wstring());
+        const fs::path p = fs::u8path(pathUtf8);
+        outStem = p.stem().u8string();
+        outExtWithDot = p.extension().u8string();
     } catch (...) {
         // fallback: naive
         outStem = pathUtf8;
@@ -3719,13 +3723,19 @@ static DragCardOrigin MakeRegionDragOrigin(AudioEngine& engine, bool withSourceR
     return origin;
 }
 
+#ifdef __APPLE__
+bool StartMacAudioFileDrag(const std::string& path);
+#endif
+
 // Export region to temp file and start drag
 // Uses unified PrepareCurrentAudioForTransfer — same rules as Send-to-DAW
 void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFadeOutNorm,
                      bool keepHarkenSearchProcessingSuffix = true,
                      const DragCardOrigin* origin = nullptr,
                      const std::string& harkenMetaJson = std::string()) {
+#if !defined(__APPLE__)
     if (!kExternalFileDragAvailable) return;
+#endif
     if (!engine.isLoaded()) return;
     if (g_isDragging) return;
 
@@ -3736,6 +3746,17 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
     if (PrepareCurrentAudioForTransfer(engine, files, error, regionFadeInNorm, regionFadeOutNorm,
                                        keepHarkenSearchProcessingSuffix, harkenMetaJson)) {
         ImGui::ClearActiveID();
+#ifdef __APPLE__
+        if (StartMacAudioFileDrag(files.front())) {
+            MaybePausePlaybackOnInScopeDragStart();
+        } else {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
+            if (g_appState) {
+                g_appState->loadErrorToast = L(Misc_DragFailed);
+                g_appState->loadErrorToastUntil = ImGui::GetTime() + 6.0;
+            }
+        }
+#else
         DragCardOrigin regionOrigin = origin ? *origin : MakeRegionDragOrigin(engine, false, RECT{ 0, 0, 0, 0 });
         if (regionOrigin.displayName.empty()) {
             regionOrigin.displayName = DisplayNameForDragPath(engine.getFileInfo().filePath);
@@ -3745,6 +3766,7 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
             WaveformExtractor::ExtractExactMonoEnvelope(files.front(), 100, regionOrigin.peaks);
         }
         StartFileDrag(files, &regionOrigin);
+#endif
     } else {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
         extern HWND g_hwnd;
@@ -3949,6 +3971,7 @@ static bool PrepareCurrentAudioForTransfer(AudioEngine& engine,
         }
 
         std::string tempDir = GetTempDragDirUtf8();
+        if (tempDir.empty()) { outError = "Drag temporary directory unavailable"; return false; }
         std::string finalName = MakeUniqueDragName(tempDir, stem + suffix, ".wav");
         std::string tempFile = tempDir + finalName;
 
@@ -53681,7 +53704,11 @@ void RenderUI(AppState& state) {
             }
             const float exportTopH = std::max(12.0f, exportZoneH * 0.15f);
             isTop15 = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
+#ifdef __APPLE__
+            dawTopZone = isTop15 && inSelectedRegion;
+#else
             dawTopZone = kExternalFileDragAvailable && isTop15;
+#endif
 
             bool rawFadeIn = hitFadeInHandle(
                 mousePos.x, mousePos.y, inPt, outPt, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
@@ -53841,10 +53868,15 @@ void RenderUI(AppState& state) {
             if (dragDist > 3.0f) {
                 // Start the drag operation immediately
                 if (state.audioEngine.isLoaded()) {
+#ifdef __APPLE__
+                    const DragCardOrigin* dragOrigin = nullptr;
+#else
                     const RECT sourceRect = WaveformScreenRect(waveformPos.x, waveformPos.y, waveformWidth, waveformHeight);
-                    DragCardOrigin dragOrigin = MakeRegionDragOrigin(state.audioEngine, true, sourceRect);
+                    DragCardOrigin origin = MakeRegionDragOrigin(state.audioEngine, true, sourceRect);
+                    const DragCardOrigin* dragOrigin = &origin;
+#endif
                     StartRegionDrag(state.audioEngine, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
-                                    state.settings.keepHarkenSearchOutputProcessingSuffix, &dragOrigin,
+                                    state.settings.keepHarkenSearchOutputProcessingSuffix, dragOrigin,
                                     TransferHarkenMetaForPath(state, state.audioEngine.getFileInfo().filePath));
                 }
                 state.uiState.isDraggingToExport = false;

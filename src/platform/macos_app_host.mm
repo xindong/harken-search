@@ -154,10 +154,10 @@ static void ProbeTheme(const AppState& state) {
 
 // NSOpenGLView with vsync, so the frame timer never runs ahead of the display.
 @interface HarkenAppOpenGLView : NSOpenGLView <NSDraggingSource> {
-    std::shared_ptr<const void> _clipPackageTransfer;
-    BOOL _draggingClipPackage;
+    std::shared_ptr<const void> _dragTransfer;
+    BOOL _draggingFile;
 }
-- (BOOL)startClipPackageDrag:(NSURL*)url forReaper:(BOOL)forReaper
+- (BOOL)startFileDrag:(NSURL*)url forReaper:(BOOL)forReaper
                      event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer;
 @end
 
@@ -182,9 +182,9 @@ static void ProbeTheme(const AppState& state) {
     return YES;
 }
 
-- (BOOL)startClipPackageDrag:(NSURL*)url forReaper:(BOOL)forReaper
+- (BOOL)startFileDrag:(NSURL*)url forReaper:(BOOL)forReaper
                      event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer {
-    if (_draggingClipPackage) return NO;
+    if (_draggingFile) return NO;
     id<NSPasteboardWriting> writer = url;
     if (forReaper) {
         NSPasteboardItem* item = [[[NSPasteboardItem alloc] init] autorelease];
@@ -197,11 +197,11 @@ static void ProbeTheme(const AppState& state) {
     NSImage* icon = [[NSWorkspace sharedWorkspace] iconForFile:url.path];
     [item setDraggingFrame:NSMakeRect(point.x - 16, point.y - 16, 32, 32) contents:icon];
 
-    _draggingClipPackage = YES;
-    _clipPackageTransfer = std::move(transfer);
+    _draggingFile = YES;
+    _dragTransfer = std::move(transfer);
     if ([self beginDraggingSessionWithItems:@[item] event:event source:self]) return YES;
-    _clipPackageTransfer.reset();
-    _draggingClipPackage = NO;
+    _dragTransfer.reset();
+    _draggingFile = NO;
     return NO;
 }
 
@@ -212,25 +212,34 @@ static void ProbeTheme(const AppState& state) {
 
 - (void)draggingSession:(NSDraggingSession*)session endedAtPoint:(NSPoint)point
               operation:(NSDragOperation)operation {
-    _clipPackageTransfer.reset();
-    _draggingClipPackage = NO;
+    _dragTransfer.reset();
+    _draggingFile = NO;
     if (ImGui::GetCurrentContext()) ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 }
 
 @end
 
-bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
-                            std::shared_ptr<const void> transfer) {
-    if (!harken::clippackage::AppEnabled) return false;
+static bool StartMacFileDrag(const std::string& path, bool reaperTransfer,
+                             std::shared_ptr<const void> transfer) {
     NSEvent* event = NSApp.currentEvent;
     NSView* view = event.window.contentView;
-    if (event.type != NSEventTypeLeftMouseDragged ||
+    if (event.type != NSEventTypeLeftMouseDragged || !(NSEvent.pressedMouseButtons & 1) ||
         ![view isKindOfClass:[HarkenAppOpenGLView class]]) return false;
     NSString* filename = [NSString stringWithUTF8String:path.c_str()];
     if (filename.length == 0) return false;
-    return [(HarkenAppOpenGLView*)view startClipPackageDrag:[NSURL fileURLWithPath:filename]
-                                                 forReaper:reaperTransfer event:event
-                                                  transfer:std::move(transfer)];
+    return [(HarkenAppOpenGLView*)view startFileDrag:[NSURL fileURLWithPath:filename]
+                                          forReaper:reaperTransfer event:event
+                                           transfer:std::move(transfer)];
+}
+
+bool StartMacAudioFileDrag(const std::string& path) {
+    return StartMacFileDrag(path, false, {});
+}
+
+bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
+                            std::shared_ptr<const void> transfer) {
+    return harken::clippackage::AppEnabled &&
+           StartMacFileDrag(path, reaperTransfer, std::move(transfer));
 }
 
 MacReaperClipDropInstall InstallMacReaperClipDrop() {
