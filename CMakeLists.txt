@@ -1443,14 +1443,27 @@ elseif(APPLE)
     set(HARKEN_MAC_RELEASE_NOTES "${CMAKE_CURRENT_BINARY_DIR}/aris_release_notes.json")
     configure_file(installer/harken_release_history.json "${HARKEN_MAC_RELEASE_NOTES}" COPYONLY)
     set_source_files_properties("${HARKEN_MAC_RELEASE_NOTES}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set(HARKEN_MAC_ICON "${CMAKE_CURRENT_BINARY_DIR}/HarkenSearch.icns")
+    add_custom_command(
+        OUTPUT "${HARKEN_MAC_ICON}"
+        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_mac_icns.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/HarkenSearch.ico"
+                "${HARKEN_MAC_ICON}"
+        DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/HarkenSearch.ico"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_mac_icns.py"
+        VERBATIM)
+    set_source_files_properties("${HARKEN_MAC_ICON}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     add_executable(HarkenSearch MACOSX_BUNDLE
         ${APP_SOURCES}
         ${IMGUI_SOURCES}
         ${SQLITE_SOURCES}
         "${HARKEN_MAC_RELEASE_NOTES}"
+        "${HARKEN_MAC_ICON}"
     )
     set_target_properties(HarkenSearch PROPERTIES
         MACOSX_BUNDLE_GUI_IDENTIFIER "com.harken.search"
+        MACOSX_BUNDLE_ICON_FILE "HarkenSearch.icns"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
     add_test(NAME MacBundledUpdateNoticeContent COMMAND TestUpdateNoticeContent
@@ -1461,6 +1474,14 @@ elseif(APPLE)
             "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
     set_tests_properties(MacBundleIdentifier PROPERTIES
         PASS_REGULAR_EXPRESSION "^com[.]harken[.]search[ \r\n]*$")
+    add_test(NAME MacBundleIconFile
+        COMMAND /usr/bin/plutil -extract CFBundleIconFile raw -expect string -o -
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
+    set_tests_properties(MacBundleIconFile PROPERTIES
+        PASS_REGULAR_EXPRESSION "^HarkenSearch[.]icns[ \r\n]*$")
+    add_test(NAME MacBundleIconResource
+        COMMAND /bin/test -s
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Resources/HarkenSearch.icns")
     string(REPLACE "." "[.]" harken_bundle_version_pattern "${PROJECT_VERSION}")
     add_test(NAME MacBundleShortVersion
         COMMAND /usr/bin/plutil -extract CFBundleShortVersionString raw -expect string -o -
