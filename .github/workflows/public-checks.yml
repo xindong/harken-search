@@ -140,12 +140,17 @@ jobs:
         run: python -m pip install pytest cryptography==46.0.3
       - name: Run release notes packaging checks
         run: python -m pytest -q tests/test_release_notes_package_gate.py
+      - name: Verify Apple Silicon runner
+        run: test "$(uname -m)" = arm64
       - name: Configure a clean macOS build
-        run: cmake -S . -B build/macos -DCMAKE_BUILD_TYPE=Debug
+        run: cmake -S . -B build/macos -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_OSX_ARCHITECTURES=arm64
       - name: Build Mac app and core regression tests
         run: >-
           cmake --build build/macos --parallel 4 --target
           HarkenSearch
+          TestSettingsMigration
+          TestPlatformFilesystem
+          TestSearchQueryTrigram
           TestHarkenUserDataLayoutMac
           TestPlatformMacSettingsShim
           TestPlatformMacPinnedTaskbarIconRefresh
@@ -169,37 +174,49 @@ jobs:
           TestUpdateNoticePresentation
           TestUpdateNoticeContent
           TestUpdateNoticeBundledHistory
-      - name: Run update history and bundled release notes regressions
+      - name: Run core search, settings and filesystem tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
+          --output-junit core-tests.xml
+          -R "^(TestSettingsMigration|TestPlatformFilesystem|TestSearchQueryTrigram)$"
+      - name: Run update history and bundled release notes regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit update-tests.xml
           -R "^(UpdateNoticePresentation|UpdateNoticeContent|UpdateNoticeBundledHistory|MacBundledUpdateNoticeContent)$"
       - name: Run macOS platform and startup regression tests
         run: >-
-          ctest --test-dir build/macos --no-tests=error --output-on-failure
-          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMacFloatingWindowSize|TestPlatformMac|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit platform-tests.xml
+          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
       - name: Run database and FLAC/OGG import tests
         run: >-
-          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit database-tests.xml
           -R "^(TestWritableLegacyHarkenMeta|TestDatabaseFeatures|LegacyVorbisRefresh|MusicOnlyFlacScan|TestProbeFailureVsUnsupported)$"
       - name: Run UCS metadata and scan regressions
         run: >-
-          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit ucs-tests.xml
           -R "^(UcsSubcategory|UcsMetadataCsv|TestUcsSubcategoryDatabase)$"
       - name: Run waveform spectral color regressions
         run: >-
-          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit waveform-tests.xml
           -R "^TestWaveformSpectral(Color|Ogg)$"
       - name: Run browser and folder autoplay regressions
         run: >-
-          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit browser-tests.xml
           -R "^Test(BrowserSearch|FolderAutoplay)$"
       - name: Run search keyset pagination regression
-        run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^TestSearchKeysetPagination$"
+        run: ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit pagination-tests.xml -R "^TestSearchKeysetPagination$"
       - name: Run scan ingest and failure diagnostics regressions
         run: >-
-          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit scan-tests.xml
           -R "^(ScanFailureDiagnostics|TestScanWaveformCacheContract)$"
       - name: Run shared external AI regressions
         run: >-
-          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit external-ai-tests.xml
           -R "^TestExternalAi(Authorization|ClientLink|Library|Mcp)$"
+      - name: Retain macOS test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-tests-${{ github.sha }}
+          path: build/macos/*-tests.xml
+          if-no-files-found: warn
