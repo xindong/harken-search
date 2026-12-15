@@ -26,6 +26,22 @@ def fetch(url, target):
         raise ValueError(f'HTTPS required: {url}')
     urllib.request.urlretrieve(url, target)
 
+def stage_models(output, model_source_dir=None, model_base_url=None):
+    if bool(model_source_dir) == bool(model_base_url):
+        raise ValueError('provide exactly one model source')
+    if model_base_url and not model_base_url.startswith('https://'):
+        raise ValueError('model base URL must use HTTPS')
+    model_dir = Path(output) / 'models' / 'clap'
+    model_dir.mkdir(parents=True, exist_ok=True)
+    for name in ('clap-audio.onnx', 'clap-mel-filters.f64', 'clap-window.f64'):
+        target = model_dir / name
+        if model_source_dir:
+            shutil.copyfile(Path(model_source_dir) / name, target)
+        else:
+            fetch(model_base_url.rstrip('/') + '/' + name, target)
+        verify(target, PINNED[name])
+    return model_dir
+
 def stage(output, model_source_dir=None, model_base_url=None, sdk_archive=None):
     if bool(model_source_dir) == bool(model_base_url):
         raise ValueError('provide exactly one model source')
@@ -48,26 +64,27 @@ def stage(output, model_source_dir=None, model_base_url=None, sdk_archive=None):
         if not path.exists():
             raise ValueError(f'SDK member missing: {path}')
     verify(sdk_root / 'lib' / 'onnxruntime.dll', PINNED['onnxruntime.dll'])
-    model_dir = output / 'models' / 'clap'
-    model_dir.mkdir(parents=True, exist_ok=True)
-    if model_base_url and not model_base_url.startswith('https://'):
-        raise ValueError('model base URL must use HTTPS')
-    for name in ('clap-audio.onnx', 'clap-mel-filters.f64', 'clap-window.f64'):
-        target = model_dir / name
-        if model_source_dir:
-            shutil.copyfile(Path(model_source_dir) / name, target)
-        else:
-            fetch(model_base_url.rstrip('/') + '/' + name, target)
-        verify(target, PINNED[name])
+    model_dir = stage_models(output, model_source_dir, model_base_url)
     return sdk_root, model_dir
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', required=True)
     sources = parser.add_mutually_exclusive_group(required=True)
     sources.add_argument('--model-source-dir')
     sources.add_argument('--model-base-url')
     parser.add_argument('--sdk-archive')
-    args = parser.parse_args()
-    sdk, model = stage(args.output, args.model_source_dir, args.model_base_url, args.sdk_archive)
-    print(f'ONNX SDK: {sdk}; CLAP model: {model}')
+    parser.add_argument('--models-only', action='store_true',
+                        help='Stage CLAP resources for a build with a separate native ONNX SDK')
+    args = parser.parse_args(argv)
+    if args.models_only:
+        if args.sdk_archive:
+            parser.error('--sdk-archive cannot be combined with --models-only')
+        print(f'CLAP model: {stage_models(args.output, args.model_source_dir, args.model_base_url)}')
+    else:
+        sdk, model = stage(args.output, args.model_source_dir, args.model_base_url, args.sdk_archive)
+        print(f'ONNX SDK: {sdk}; CLAP model: {model}')
+
+
+if __name__ == '__main__':
+    main()

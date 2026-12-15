@@ -31,6 +31,24 @@ Windows SDK 压缩包 onnxruntime-win-x64-1.20.1.zip 的 SHA-256 为 78d447051e4
 
 配置 CMake：HARKEN_ONNXRUNTIME_ROOT 指向 SDK，HARKEN_HNSWLIB_ROOT 指向固定头文件目录，HARKEN_SIMILARITY_MODEL_DIR 指向资源目录。HARKEN_SIMILARITY_MODEL_FIXTURES 另行启用本地模型测试和 SimilarityV2Bench；测试数据不是产品资源。
 
+## macOS arm64 应用包
+
+从同一发布模型目录取三个 CLAP 文件（例如从官方更新 ZIP 解压 `models/clap`）。下载并解压 ONNX Runtime 1.20.1 的 `onnxruntime-osx-arm64-1.20.1.tgz`，其 SHA-256 为 `b678fc3c2354c771fea4fba420edeccfba205140088334df801e7fc40e83a57a`。
+
+用 Python 3.11 或更新版本校验并准备模型。
+
+```sh
+python3 -B tools/prepare_similarity_release_assets.py --models-only \
+  --model-source-dir /path/to/release/models/clap --output build-inputs
+cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DHARKEN_ONNXRUNTIME_ROOT=/path/to/onnxruntime-osx-arm64-1.20.1 \
+  -DHARKEN_SIMILARITY_MODEL_DIR="$PWD/build-inputs/models/clap"
+cmake --build build-mac --target HarkenSearch
+```
+
+使用生成的 `build-mac/HarkenSearch.app` 打包。应用从 `Contents/MacOS/models/clap` 读取模型，并从 `Contents/Frameworks` 加载 ONNX Runtime。
+
 ## 固定预处理
 
 48 kHz 单声道；先声学分析确定首尾活动范围，保留中间静音。48 kHz 解码顺序流式读取，整段统一峰值归一化到 0.95。10 秒窗口、5 秒步长，尾段按官方 repeatpad 补齐，但记录与聚合权重只计算真实覆盖时长。统一全局增益，不逐窗抹平动态。
