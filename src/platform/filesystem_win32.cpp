@@ -292,7 +292,7 @@ bool RenamePath(const std::filesystem::path& from, const std::filesystem::path& 
     std::filesystem::rename(from, to, error);
     return !error;
 }
-bool CreateHardLink(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error) {
+bool CreatePathHardLink(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error) {
     std::filesystem::create_hard_link(from, to, error);
     return !error;
 }

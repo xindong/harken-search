@@ -365,7 +365,7 @@ PackOutcome WriteTracks(const fs::path &destination, const std::string &title, u
         // plain rename in the same directory (the partial file always lives next
         // to the destination), which still never overwrites an existing file on
         // Windows. Only report a conflict when the destination really exists.
-        Platform::FileSystem::CreateHardLink(partial, destination, error);
+        Platform::FileSystem::CreatePathHardLink(partial, destination, error);
         if (error) {
             error.clear();
             const bool occupied = Platform::FileSystem::PathExists(destination, error);

@@ -223,7 +223,7 @@ bool AppleMountPoint(const std::filesystem::path& path, std::string& mountPoint)
 bool PathExists(const std::filesystem::path& path, std::error_code& error);
 bool RemovePath(const std::filesystem::path& path, std::error_code& error);
 bool RenamePath(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error);
-bool CreateHardLink(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error);
+bool CreatePathHardLink(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error);
 std::uintmax_t FileByteSize(const std::filesystem::path& path, std::error_code& error);
 bool IsRegularFile(const std::filesystem::path& path, std::error_code& error);
 void CreateDirectoryTree(const std::filesystem::path& path, std::error_code& error);
