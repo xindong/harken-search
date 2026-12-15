@@ -1293,7 +1293,7 @@ static std::optional<LStr> ReservedOpenShortcutLabel(const KeyBinding& binding) 
 static std::string FixedOpenShortcutText(const KeyBinding& binding) {
     std::string text = binding.toString();
 #ifdef __APPLE__
-    if (ReservedOpenShortcutLabel(binding)) {
+    if (ReservedOpenShortcutLabel(binding) || ShortcutBindingsMatch(binding, kNewDatabaseBinding)) {
         text.replace(0, sizeof("Ctrl") - 1, "Cmd");
     }
 #endif
@@ -39630,7 +39630,7 @@ void RenderUI(AppState& state) {
                 OpenDatabaseInDefaultDirectory(state);
             }
 #if defined(_WIN32) || defined(__APPLE__)
-            if (ImGui::MenuItem(L(File_NewDB), kNewDatabaseBinding.toString().c_str())) {
+            if (ImGui::MenuItem(L(File_NewDB), FixedOpenShortcutText(kNewDatabaseBinding).c_str())) {
                 state.showNewDbDialog = true;
             }
 #endif
