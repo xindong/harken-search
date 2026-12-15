@@ -664,6 +664,7 @@ bool AtomicFileReplace(const std::string& targetPathUtf8, const std::string& sou
 
 
 
+#ifndef _WIN32
 bool PathExists(const std::filesystem::path& path, std::error_code& error) {
     return std::filesystem::exists(path, error);
 }
@@ -710,6 +711,8 @@ std::optional<std::string> ReadBinaryFileIfSizeAtMost(const std::filesystem::pat
     }
     return bytes;
 }
+
+#endif
 
 #ifdef __APPLE__
 std::string ImmutableDatabaseUri(const std::string& dbPath) {
