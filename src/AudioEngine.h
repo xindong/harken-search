@@ -6,6 +6,7 @@
 #include <functional>
 #include <mutex>
 #include <memory>
+#include <optional>
 #include <atomic>
 #include <condition_variable>
 #include <thread>
@@ -397,7 +398,8 @@ public:
     void clearInOutPoints();
     float getInPoint() const { return m_inPoint; }
     float getOutPoint() const { return m_outPoint; }
-    void playRegion(bool loopEnabled = false, float regionFadeInNorm = 0.0f, float regionFadeOutNorm = 0.0f);  // Play only the selected region
+    void playRegion(bool loopEnabled = false, float regionFadeInNorm = 0.0f, float regionFadeOutNorm = 0.0f,
+                    std::optional<float> startPosition = std::nullopt);  // Play only the selected region
     void pumpRegionPlayback();                  // Maintain active region playback mode once per frame
     void stopRegionPlaybackMode();              // Exit active region playback mode without changing UI selection
     void setUserLoopEnabled(bool enabled);
