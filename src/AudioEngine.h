@@ -445,6 +445,9 @@ public:
                                     const std::function<void(uint64_t writtenFrames,
                                                              uint64_t totalFrames)>* progress = nullptr);
 
+    // Consume a natural completion once for the current playback.
+    bool consumeNaturalPlaybackEnd();
+
     // State queries
     bool isPlaying() const;
     bool hasPendingStopReset() const {

@@ -5629,6 +5629,16 @@ void AudioEngine::seekToPosition(float normalizedPos) {
     }
 }
 
+bool AudioEngine::consumeNaturalPlaybackEnd() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_playIntent || m_regionLoopActive || !m_sound ||
+        !Platform::AudioPlayback::IsAtEnd(m_sound->Borrow())) {
+        return false;
+    }
+    m_playIntent = false;
+    return true;
+}
+
 bool AudioEngine::isPlaying() const {
     // 快速路径：先检查 sound 指针，避免不必要的锁
     auto sound = Platform::AudioPlayback::BorrowSound(nullptr);

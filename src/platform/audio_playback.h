@@ -168,6 +168,8 @@ FrameIndex QueryCursor(BorrowedSound sound) noexcept;
 
 // Invalid sound capabilities are never playing.
 bool IsPlaying(BorrowedSound sound) noexcept;
+// True after the mixer exhausts the source.
+bool IsAtEnd(BorrowedSound sound) noexcept;
 
 // Preserves the backend value domain; policy clamping remains with callers.
 void SetEngineVolume(BorrowedEngine engine, float volume) noexcept;

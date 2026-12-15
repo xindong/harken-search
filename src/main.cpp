@@ -17501,67 +17501,34 @@ void PlayRandomFile(AppState& state) {
 }
 
 void UpdateContinuousPlayback(AppState& state) {
-    static bool wasPlayingLastFrame = false;
-    static float lastPlaybackPos = 0.0f;
-    static int consecutiveLoadFailures = 0;
+    const bool ended = state.audioEngine.consumeNaturalPlaybackEnd();
+    if (!ended || !state.settings.continuousPlayback || aura::ui::IsRelinkAudition(state) ||
+        state.viewMode == ViewMode::Browser || state.audioEngine.isLoadFilePending()) {
+        return;
+    }
 
-    if (state.settings.continuousPlayback && !aura::ui::IsRelinkAudition(state) &&
-        state.viewMode != ViewMode::Browser) {
-        bool isPlaying = state.audioEngine.isPlaying();
-        float currentPos = state.audioEngine.getPlaybackPosition();
-        bool isLoaded = state.audioEngine.isLoaded();
+    if (state.settings.shufflePlayback) {
+        PlayRandomFile(state);
+        return;
+    }
 
-        bool playbackEnded = (wasPlayingLastFrame && !isPlaying && lastPlaybackPos > 0.95f);
-        bool stuckAtEnd = (isLoaded && !isPlaying && currentPos > 0.99f && lastPlaybackPos > 0.99f);
+    for (int nextIndex = state.selectedResultIndex + 1;
+         nextIndex >= 0 && nextIndex < static_cast<int>(state.searchResults.size());
+         ++nextIndex) {
+        const auto& record = state.searchResults[nextIndex];
+        if (record.filePath.empty()) continue;
 
-        if ((playbackEnded || stuckAtEnd) && !state.audioEngine.isLoadFilePending()) {
-            bool success = false;
-
-            if (state.settings.shufflePlayback) {
-                PlayRandomFile(state);
-                // loadFileAsync 是异步的，不能立即检查 isPlaying
-                // 重置检测状态，防止下一帧重复触发
-                wasPlayingLastFrame = false;
-                lastPlaybackPos = 0.0f;
-                success = true;
-            } else {
-                int nextIdx = state.selectedResultIndex + 1;
-                if (nextIdx >= 0 && nextIdx < (int)state.searchResults.size()) {
-                    state.selectedResultIndex = nextIdx;
-                    state.selectedIndicesSet.clear();
-                    state.selectedIndicesSet.insert(nextIdx);
-                    state.lastClickedIndex = nextIdx;
-                    state.scrollToSelected = true;
-                    const auto& record = state.searchResults[nextIdx];
-                    if (!record.filePath.empty()) {
-                        state.audioEngine.loadFileAsync(record.filePath, true);
-                        ScheduleDeferredWaveformDetail(state, record.filePath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
-                        state.currentFileId = record.id;
-                        ResetWaveformZoom(state);
-                        MarkFilePlayed(state, record.filePath, record.id);
-                        success = true;
-                    }
-                    state.syncToTab();
-                }
-            }
-
-            if (success) {
-                consecutiveLoadFailures = 0;
-            } else {
-                consecutiveLoadFailures++;
-                if (consecutiveLoadFailures > 3 && !state.settings.shufflePlayback) {
-                    state.selectedResultIndex += consecutiveLoadFailures;
-                    consecutiveLoadFailures = 0;
-                }
-            }
-        }
-
-        wasPlayingLastFrame = isPlaying;
-        lastPlaybackPos = currentPos;
-    } else {
-        wasPlayingLastFrame = state.audioEngine.isPlaying();
-        lastPlaybackPos = state.audioEngine.getPlaybackPosition();
-        consecutiveLoadFailures = 0;
+        state.selectedIndicesSet.clear();
+        state.selectedIndicesSet.insert(nextIndex);
+        state.beginAudioTargetFromSearchResult(nextIndex);
+        state.lastClickedIndex = nextIndex;
+        state.scrollToSelected = true;
+        state.audioEngine.loadFileAsync(record.filePath, true);
+        ScheduleDeferredWaveformDetail(state, record.filePath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
+        ResetWaveformZoom(state);
+        MarkFilePlayed(state, record.filePath, record.id);
+        state.syncToTab();
+        return;
     }
 }
 

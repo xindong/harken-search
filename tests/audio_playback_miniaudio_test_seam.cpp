@@ -9,6 +9,7 @@ std::uint64_t g_cursor = 0;
 int g_queryCallCount = 0;
 std::uint32_t g_playing = 0;
 int g_isPlayingCallCount = 0;
+std::uint32_t g_atEnd = 0;
 int g_setPanCallCount = 0;
 void* g_lastPanSound = nullptr;
 float g_lastPan = 0.0f;
@@ -104,6 +105,9 @@ std::uint32_t IsPlaying(void*) noexcept {
 }
 
 int IsPlayingCallCount() noexcept { return g_isPlayingCallCount; }
+
+void SetAtEndResult(std::uint32_t atEnd) noexcept { g_atEnd = atEnd; }
+std::uint32_t IsAtEnd(void*) noexcept { return g_atEnd; }
 
 void SetPan(void* sound, float pan) noexcept {
     ++g_setPanCallCount;
@@ -377,6 +381,7 @@ void Reset() noexcept {
     g_queryCallCount = 0;
     g_playing = 0;
     g_isPlayingCallCount = 0;
+    g_atEnd = 0;
     g_setPanCallCount = 0;
     g_lastPanSound = nullptr;
     g_lastPan = 0.0f;
