@@ -48969,8 +48969,7 @@ void RenderUI(AppState& state) {
     PumpScanWaveformBackfillQueue(state);
 #ifdef __APPLE__
     if (!state.waveformRebuildActive) {
-        // Match the Windows list path: fetch cached minis first, then let
-        // visible cache misses use the asynchronous source decoder.
+        // Let the worker check the cache and decode misses in one request.
         int submitted = 0;
         constexpr int kVisibleMiniSubmissionsPerFrame = 4;
         std::string filePath;
@@ -48981,7 +48980,7 @@ void RenderUI(AppState& state) {
                 state.visibleFilePaths.count(filePath) == 0) {
                 continue;
             }
-            if (state.waveformWorker.submitVisibleCacheRequest(filePath)) {
+            if (state.waveformWorker.submitVisibleRequest(filePath)) {
                 ++submitted;
             }
         }
