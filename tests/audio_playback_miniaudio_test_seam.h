@@ -19,6 +19,8 @@ int QueryCallCount() noexcept;
 void SetPlayingResult(std::uint32_t playing) noexcept;
 std::uint32_t IsPlaying(void* sound) noexcept;
 int IsPlayingCallCount() noexcept;
+void SetAtEndResult(std::uint32_t atEnd) noexcept;
+std::uint32_t IsAtEnd(void* sound) noexcept;
 void SetPan(void* sound, float pan) noexcept;
 int SetPanCallCount() noexcept;
 void* LastPanSound() noexcept;

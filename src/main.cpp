@@ -17509,6 +17509,38 @@ void PlayRandomFile(AppState& state) {
     state.syncToTab();
 }
 
+void UpdateContinuousPlayback(AppState& state) {
+    const bool ended = state.audioEngine.consumeNaturalPlaybackEnd();
+    if (!ended || !state.settings.continuousPlayback || aura::ui::IsRelinkAudition(state) ||
+        state.viewMode == ViewMode::Browser || state.audioEngine.isLoadFilePending()) {
+        return;
+    }
+
+    if (state.settings.shufflePlayback) {
+        PlayRandomFile(state);
+        return;
+    }
+
+    for (int nextIndex = state.selectedResultIndex + 1;
+         nextIndex >= 0 && nextIndex < static_cast<int>(state.searchResults.size());
+         ++nextIndex) {
+        const auto& record = state.searchResults[nextIndex];
+        if (record.filePath.empty()) continue;
+
+        state.selectedIndicesSet.clear();
+        state.selectedIndicesSet.insert(nextIndex);
+        state.beginAudioTargetFromSearchResult(nextIndex);
+        state.lastClickedIndex = nextIndex;
+        state.scrollToSelected = true;
+        state.audioEngine.loadFileAsync(record.filePath, true);
+        ScheduleDeferredWaveformDetail(state, record.filePath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
+        ResetWaveformZoom(state);
+        MarkFilePlayed(state, record.filePath, record.id);
+        state.syncToTab();
+        return;
+    }
+}
+
 // Shuffle: randomly sample PAGE_SIZE items from the FULL database (respecting current filters),
 // not just shuffle the currently-loaded page.
 static void ShuffleCurrentResultsAndPlayFirst(AppState& state) {

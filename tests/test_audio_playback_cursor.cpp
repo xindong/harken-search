@@ -42,6 +42,12 @@ int main() {
     Check(!IsPlaying(BorrowSound(&nativeSound)), "noncanonical backend state is not playing");
     Check(TestSeam::IsPlayingCallCount() == 3, "noncanonical query calls backend once");
 
+    TestSeam::SetPlayingResult(0);
+    Check(!IsAtEnd(BorrowSound(&nativeSound)), "stopped playback does not imply exhaustion");
+    TestSeam::SetAtEndResult(1);
+    Check(IsAtEnd(BorrowSound(&nativeSound)), "source exhaustion is reported");
+    Check(!IsAtEnd(BorrowSound(nullptr)), "missing sound cannot reach its end");
+
     Check(!IsPlaying(BorrowSound(nullptr)), "null sound is not playing");
     Check(TestSeam::IsPlayingCallCount() == 3, "null sound does not call playing backend");
 
