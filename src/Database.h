@@ -704,6 +704,7 @@ public:
 
     // File indexing
     bool addFile(const AudioRecord& record);
+    bool addExplicitLibraryFile(const AudioRecord& record);
     bool updateFile(const AudioRecord& record);
     bool probeAudioFileInfo(const std::string& filePath,
                             uint32_t& sampleRate,
