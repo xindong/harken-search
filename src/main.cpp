@@ -33728,6 +33728,7 @@ static std::string RenderUndoMenuLabel(LStr emptyLabel, LStr actionFormat, std::
 
 void RenderUI(AppState& state) {
 #ifdef __APPLE__
+    state.visibleFilePaths.clear();
     if (!state.isScanning.load(std::memory_order_acquire)) {
         const auto cleanupGeneration =
             state.macMissingRecordsRefreshGeneration.exchange(0, std::memory_order_acq_rel);
@@ -48974,6 +48975,25 @@ void RenderUI(AppState& state) {
         (!state.waveformRebuildActive || state.audioEngine.isWaveformDetailPending());
     state.waveformWorker.setThrottleMode(shouldThrottleWaveformWorker);
     PumpScanWaveformBackfillQueue(state);
+#ifdef __APPLE__
+    if (!state.waveformRebuildActive) {
+        // Let the worker check the cache and decode misses in one request.
+        int submitted = 0;
+        constexpr int kVisibleMiniSubmissionsPerFrame = 4;
+        std::string filePath;
+        while (submitted < kVisibleMiniSubmissionsPerFrame &&
+               state.popNextPendingWaveform(filePath)) {
+            if (state.waveformCache.count(filePath) > 0 ||
+                state.waveformFailed.count(filePath) > 0 ||
+                state.visibleFilePaths.count(filePath) == 0) {
+                continue;
+            }
+            if (state.waveformWorker.submitVisibleRequest(filePath)) {
+                ++submitted;
+            }
+        }
+    }
+#endif
     {
         std::vector<WaveformResult> wfResults;
         state.waveformWorker.pollResults(wfResults, 50);  // 每帧限流 50，防止掉帧
