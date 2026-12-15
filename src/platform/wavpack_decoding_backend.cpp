@@ -2,6 +2,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #include "wavpack_decoding_backend.h"
+#include "../../thirdparty/miniaudio.h"
 
 #include "../../thirdparty/wavpack/include/wavpack.h"
 
@@ -174,7 +175,7 @@ ChannelMap BuildChannelMap(WavpackContext* context, ma_uint32 channels) {
     return map;
 }
 
-struct Decoder {
+struct WavPackDecoder {
     ma_data_source_base base{};
     WavpackContext* context = nullptr;
     WavpackStreamReader64 reader{};
@@ -192,14 +193,14 @@ struct Decoder {
     std::vector<int32_t> staging;
 };
 
-void CloseDecoderContext(Decoder& decoder) {
+void CloseDecoderContext(WavPackDecoder& decoder) {
     if (decoder.context)
         decoder.context = WavpackCloseFile(decoder.context);
     CloseHandle(&decoder.handle);
     CloseHandle(&decoder.correction);
 }
 
-bool OpenDecoderContext(Decoder& decoder, bool allowCorrection) {
+bool OpenDecoderContext(WavPackDecoder& decoder, bool allowCorrection) {
     CloseDecoderContext(decoder);
     decoder.handle.file = OpenUtf8(decoder.pathUtf8.c_str());
     if (!decoder.handle.file) return false;
@@ -287,14 +288,14 @@ std::optional<FileIdentity> IdentifyFile(std::FILE* file) {
 #endif
 }
 
-std::optional<CorrectionIdentity> IdentifyCorrection(const Decoder& decoder) {
+std::optional<CorrectionIdentity> IdentifyCorrection(const WavPackDecoder& decoder) {
     const auto audio = IdentifyFile(decoder.handle.file);
     const auto correction = IdentifyFile(decoder.correction.file);
     if (!audio || !correction) return std::nullopt;
     return CorrectionIdentity{*audio, *correction};
 }
 
-bool VerifyOpenedCorrection(Decoder& decoder) {
+bool VerifyOpenedCorrection(WavPackDecoder& decoder) {
     constexpr size_t maxCachedPairs = 64;
     static std::mutex mutex;
     static std::deque<std::pair<CorrectionIdentity, bool>> cache;
@@ -319,7 +320,7 @@ bool VerifyOpenedCorrection(Decoder& decoder) {
     return valid;
 }
 
-bool OpenValidatedDecoderContext(Decoder& decoder) {
+bool OpenValidatedDecoderContext(WavPackDecoder& decoder) {
     if (OpenDecoderContext(decoder, true)) {
         if ((WavpackGetMode(decoder.context) & MODE_WVC) == 0) return true;
         if (VerifyOpenedCorrection(decoder)) return true;
@@ -329,7 +330,7 @@ bool OpenValidatedDecoderContext(Decoder& decoder) {
 
 ma_result DecoderRead(ma_data_source* source, void* framesOut, ma_uint64 frameCount,
                       ma_uint64* framesRead) {
-    auto* decoder = reinterpret_cast<Decoder*>(source);
+    auto* decoder = reinterpret_cast<WavPackDecoder*>(source);
     if (framesRead) *framesRead = 0;
     if (!decoder || !decoder->context || !framesOut || frameCount == 0) {
         return MA_INVALID_ARGS;
@@ -356,7 +357,7 @@ ma_result DecoderRead(ma_data_source* source, void* framesOut, ma_uint64 frameCo
 }
 
 ma_result DecoderSeek(ma_data_source* source, ma_uint64 frameIndex) {
-    auto* decoder = reinterpret_cast<Decoder*>(source);
+    auto* decoder = reinterpret_cast<WavPackDecoder*>(source);
     if (!decoder || !decoder->context) return MA_INVALID_ARGS;
     if (WavpackSeekSample64(decoder->context, frameIndex)) return MA_SUCCESS;
 
@@ -388,7 +389,7 @@ ma_result DecoderSeek(ma_data_source* source, ma_uint64 frameIndex) {
 ma_result DecoderGetDataFormat(ma_data_source* source, ma_format* format,
                                ma_uint32* channels, ma_uint32* sampleRate,
                                ma_channel* channelMap, size_t channelMapCapacity) {
-    auto* decoder = reinterpret_cast<Decoder*>(source);
+    auto* decoder = reinterpret_cast<WavPackDecoder*>(source);
     if (!decoder || !decoder->context) return MA_INVALID_ARGS;
     if (format) *format = decoder->format;
     if (channels) *channels = decoder->channels;
@@ -401,14 +402,14 @@ ma_result DecoderGetDataFormat(ma_data_source* source, ma_format* format,
 }
 
 ma_result DecoderGetCursor(ma_data_source* source, ma_uint64* cursor) {
-    auto* decoder = reinterpret_cast<Decoder*>(source);
+    auto* decoder = reinterpret_cast<WavPackDecoder*>(source);
     if (!decoder || !decoder->context) return MA_INVALID_ARGS;
     if (cursor) *cursor = WavpackGetSampleIndex64(decoder->context);
     return MA_SUCCESS;
 }
 
 ma_result DecoderGetLength(ma_data_source* source, ma_uint64* length) {
-    auto* decoder = reinterpret_cast<Decoder*>(source);
+    auto* decoder = reinterpret_cast<WavPackDecoder*>(source);
     if (!decoder || !decoder->context) return MA_INVALID_ARGS;
     if (length) *length = decoder->lengthInFrames;
     return MA_SUCCESS;
@@ -428,7 +429,7 @@ ma_result OpenDecoder(const char* utf8Path, ma_data_source** backendOut) {
     if (backendOut) *backendOut = nullptr;
     if (!utf8Path || !utf8Path[0]) return MA_INVALID_ARGS;
 
-    auto* decoder = new (std::nothrow) Decoder();
+    auto* decoder = new (std::nothrow) WavPackDecoder();
     if (!decoder) return MA_OUT_OF_MEMORY;
 
     decoder->pathUtf8 = utf8Path;
@@ -469,7 +470,7 @@ ma_result OpenDecoder(const char* utf8Path, ma_data_source** backendOut) {
 
 void CloseDecoder(ma_data_source* backend) {
     if (!backend) return;
-    auto* decoder = reinterpret_cast<Decoder*>(backend);
+    auto* decoder = reinterpret_cast<WavPackDecoder*>(backend);
     ma_data_source_uninit(&decoder->base);
     CloseDecoderContext(*decoder);
     delete decoder;
@@ -527,14 +528,16 @@ const ma_decoding_backend_vtable* const g_backends[] = {&g_backendVtable};
 
 }  // namespace
 
-void ApplyDecodingBackend(ma_decoder_config& config) {
-    config.ppCustomBackendVTables = const_cast<ma_decoding_backend_vtable**>(g_backends);
-    config.customBackendCount = 1;
+void ApplyDecodingBackend(void* config) {
+    auto* native = static_cast<ma_decoder_config*>(config);
+    native->ppCustomBackendVTables = const_cast<ma_decoding_backend_vtable**>(g_backends);
+    native->customBackendCount = 1;
 }
 
-std::optional<bool> IsLossless(const ma_decoder& decoder) {
-    if (decoder.pBackendVTable != &g_backendVtable || !decoder.pBackend) return std::nullopt;
-    const auto* backend = reinterpret_cast<const Decoder*>(decoder.pBackend);
+std::optional<bool> IsLossless(const void* decoder) {
+    const auto* native = static_cast<const ma_decoder*>(decoder);
+    if (!native || native->pBackendVTable != &g_backendVtable || !native->pBackend) return std::nullopt;
+    const auto* backend = reinterpret_cast<const WavPackDecoder*>(native->pBackend);
     return (WavpackGetMode(backend->context) & MODE_LOSSLESS) != 0;
 }
 

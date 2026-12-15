@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -82,6 +84,8 @@ FilePathKind QueryFilePathKind(const std::string& pathUtf8, PathLinkMode linkMod
 bool IsNetworkPath(const std::string& pathUtf8);
 #ifdef __APPLE__
 bool IsNetworkScanPath(const std::string& pathUtf8);
+enum class LocalEntryStatus { Present, Missing, Rejected };
+LocalEntryStatus ProbeAppleLocalEntry(const std::string& pathUtf8, bool directory);
 #else
 inline bool IsNetworkScanPath(const std::string& pathUtf8) {
     return IsNetworkPath(pathUtf8);
@@ -89,6 +93,8 @@ inline bool IsNetworkScanPath(const std::string& pathUtf8) {
 #endif
 PathAttributes QueryPathAttributes(const std::string& pathUtf8);
 bool IsDirectory(const std::string& pathUtf8);
+bool IsLocalVolumeRoot(const std::filesystem::path& root);
+bool IsWriteDenied(const std::string& pathUtf8);
 bool CreateDirectories(const std::string& pathUtf8);
 bool EnsureDirectoryExists(const std::string& pathUtf8);
 RegularFileInfo ProbeRegularFile(const std::string& pathUtf8);
@@ -113,6 +119,9 @@ bool Equivalent(const std::string& leftPathUtf8,
                 const std::string& rightPathUtf8);
 std::string CurrentDirectory();
 std::string WeaklyCanonical(const std::string& pathUtf8);
+std::string CanonicalPath(const std::string& pathUtf8);
+bool IsDirectoryNoFollow(const std::string& pathUtf8);
+std::string AbsolutePath(const std::string& pathUtf8);
 std::string RelativePath(const std::string& targetPathUtf8,
                          const std::string& basePathUtf8);
 enum class TemporaryDirectoryStatus {
@@ -193,5 +202,32 @@ private:
 
 bool AtomicFileReplace(const std::string& targetPathUtf8,
                        const std::string& sourcePathUtf8);
+
+
+std::optional<std::string> ReadBinaryFileIfSizeAtMost(const std::filesystem::path& path,
+                                                      std::uint64_t maxBytes);
+
+#ifdef __APPLE__
+std::string ImmutableDatabaseUri(const std::string& dbPath);
+
+enum class AppleMountStatus { Missing, Rejected, Ready };
+struct AppleMount {
+    AppleMountStatus status = AppleMountStatus::Rejected;
+    std::string mountPoint;
+};
+// Same local-volume and directory check the external AI root selection used.
+AppleMount ProbeAppleLocalDirectory(const std::filesystem::path& path);
+bool AppleMountPoint(const std::filesystem::path& path, std::string& mountPoint);
+#endif
+
+bool PathExists(const std::filesystem::path& path, std::error_code& error);
+bool RemovePath(const std::filesystem::path& path, std::error_code& error);
+bool RenamePath(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error);
+bool CreatePathHardLink(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error);
+std::uintmax_t FileByteSize(const std::filesystem::path& path, std::error_code& error);
+bool IsRegularFile(const std::filesystem::path& path, std::error_code& error);
+void CreateDirectoryTree(const std::filesystem::path& path, std::error_code& error);
+bool CreateSingleDirectory(const std::filesystem::path& path, std::error_code& error);
+bool LastWriteNanoseconds(const std::filesystem::path& path, std::int64_t& nanos, std::error_code& error);
 
 } // namespace Platform::FileSystem

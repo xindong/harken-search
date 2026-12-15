@@ -1,9 +1,11 @@
+#include <fstream>
 #include "Timeline.h"
+#include "platform/clip_package_pcm.h"
+#include "platform/filesystem.h"
 
 #include "ClipPackage.h"
 #include "../MediaFoundationAudioDecoder.h"
 #include "../WaveformBucketMath.h"
-#include "../../thirdparty/miniaudio.h"
 #include "../../thirdparty/tinyxml2/tinyxml2.h"
 
 #include <algorithm>
@@ -80,31 +82,12 @@ struct Audio {
     std::vector<float> pcm;
     size_t Frames() const { return channels ? pcm.size() / channels : 0; }
 };
-// Decodes at the native sample rate; `channels` of 0 keeps the native layout.
 Audio Decode(const std::vector<uint8_t> &bytes, uint32_t channels) {
+    const auto decoded = DecodeMemory(bytes, channels);
     Audio out;
-    if (bytes.empty())
-        return out;
-    ma_decoder decoder{};
-    auto config = ma_decoder_config_init(ma_format_f32, channels, 0);
-    if (ma_decoder_init_memory(bytes.data(), bytes.size(), &config, &decoder) != MA_SUCCESS)
-        return out;
-    struct Guard {
-        ma_decoder *d;
-        ~Guard() { ma_decoder_uninit(d); }
-    } guard{&decoder};
-    out.rate = decoder.outputSampleRate;
-    out.channels = decoder.outputChannels;
-    if (!out.channels || out.channels > 32 || !out.rate)
-        return {};
-    ma_uint64 frames = 0;
-    if (ma_decoder_get_length_in_pcm_frames(&decoder, &frames) != MA_SUCCESS || !frames ||
-        frames > 16000000 / out.channels)
-        return {};
-    out.pcm.resize(static_cast<size_t>(frames) * out.channels);
-    ma_uint64 got = 0;
-    ma_decoder_read_pcm_frames(&decoder, out.pcm.data(), frames, &got);
-    out.pcm.resize(static_cast<size_t>(got) * out.channels);
+    out.rate = decoded.rate;
+    out.channels = decoded.channels;
+    out.pcm = std::move(decoded.pcm);
     return out;
 }
 
@@ -493,19 +476,7 @@ bool AddEvent(const Event &event, const Audio &source, std::vector<float> &mix) 
 }
 
 bool WriteStem(const fs::path &file, const std::vector<float> &mix) {
-    ma_encoder encoder{};
-    auto config = ma_encoder_config_init(ma_encoding_format_wav, ma_format_f32, 2, kSoloRate);
-#ifdef _WIN32
-    auto result = ma_encoder_init_file_w(file.c_str(), &config, &encoder);
-#else
-    auto result = ma_encoder_init_file(file.c_str(), &config, &encoder);
-#endif
-    if (result != MA_SUCCESS)
-        return false;
-    ma_uint64 written = 0;
-    result = ma_encoder_write_pcm_frames(&encoder, mix.data(), mix.size() / 2, &written);
-    ma_encoder_uninit(&encoder);
-    return result == MA_SUCCESS && written == mix.size() / 2;
+    return WriteFloatStereoWave(file, mix, kSoloRate);
 }
 } // namespace
 
@@ -539,13 +510,12 @@ fs::path ExtractOriginalWave(const fs::path &package, const std::string &resourc
         std::memcmp(bytes.data() + 8, "WAVE", 4) != 0)
         return {};
     const auto path = directory / fs::u8path(name);
-    std::ofstream out(path, std::ios::binary);
-    out.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
-    out.close();
-    if (out.good())
+    Platform::FileSystem::StreamWriter out;
+    const std::string_view stored(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    if (out.Open(path.u8string(), false, true) && out.Write(stored) && out.CloseChecked())
         return path;
     std::error_code ec;
-    fs::remove(path, ec);
+    Platform::FileSystem::RemovePath(path, ec);
     return {};
 }
 } // namespace harken::clippackage

@@ -1,6 +1,6 @@
-#include "ClipPackage.h"
+#include "clippackage/ClipPackage.h"
 // Declares PreviewBackend, so the definition below is checked against it.
-#include "../platform/audio_decoding_backends.h"
+#include "platform/audio_decoding_backends.h"
 #include "../../thirdparty/miniaudio.h"
 
 #include <memory>

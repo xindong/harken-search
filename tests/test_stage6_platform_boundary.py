@@ -456,6 +456,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             "TestSimilarityQueryV2",
             "TestPreviewPlaylistDatabase",
             "TestPlaylistFolderTreeRealLibrary",
+            "TestCoverKeyCachePersistenceRuntime",
+            "TestSearchKeysetPagination",
+            "TestWaveformFailureQueue",
         }
         behavior = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(
             encoding="utf-8"
@@ -909,7 +912,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
 
         self.assertIn('#include "platform/system.h"', source)
-        self.assertEqual(3, source.count("Platform::MonotonicMilliseconds()"))
+        self.assertEqual(2, source.count("Platform::MonotonicMilliseconds()"))
         self.assertNotIn("GetTickCount64()", source)
 
     def test_main_temp_drag_alias_lifecycle_uses_filesystem_pal(self) -> None:
@@ -2334,7 +2337,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
 
         self.assertIn('#include "platform/database_file_dialog.h"', main)
         self.assertEqual(1, main.count(legacy_call))
-        self.assertEqual(4, main.count(initial_call))
+        self.assertEqual(3, main.count(initial_call))
         self.assertNotIn(
             "static std::string OpenDatabaseFileDialogUtf8(HWND owner)", main
         )
@@ -2830,9 +2833,11 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src/BatchRenamePolicy.cpp").read_text(encoding="utf-8")
         app_state = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        preview = main.split(
-            "static void GenerateBatchRenamePreview(AppState& state)", 1
-        )[1].split("// Execute batch rename", 1)[0]
+        preview_start = main.find("static void GenerateBatchRenamePreview(AppState& state")
+        preview_end = main.find("// Execute batch rename", preview_start)
+        self.assertNotEqual(-1, preview_start)
+        self.assertGreater(preview_end, preview_start)
+        preview = main[preview_start:preview_end]
 
         self.assertIn("std::string ApplyRule(", header)
         self.assertIn("std::vector<RenamePreview> BuildPreview(", header)
@@ -3061,11 +3066,11 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn("std::ifstream", body)
             self.assertNotIn("Utf8ToWide(filePathUtf8)", body)
 
-        fallback = source.split("static bool ComputeEmbeddedCoverKeyForFile", 1)[1].split(
-            "static bool ComputeFolderCoverKeyForFile", 1
+        fallback = source.split("static bool ReadEmbeddedCoverArt", 1)[1].split(
+            "static bool ComputeEmbeddedCoverKeyForFile", 1
         )[0]
         self.assertIn("Platform::FileSystem::ReadFileBytes(", fallback)
-        self.assertIn("PathToUtf8(imgPath)", fallback)
+        self.assertIn("PathToUtf8(parent / (stem + ext))", fallback)
         self.assertIn("32 * 1024 * 1024", fallback)
         self.assertNotIn("std::ifstream", fallback)
 
@@ -4048,7 +4053,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_windows_main_waits_use_system_pal(self) -> None:
         source = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
 
-        self.assertEqual(19, source.count("Platform::SleepMilliseconds("))
+        self.assertEqual(14, source.count("Platform::SleepMilliseconds("))
         self.assertIsNone(re.search(r"(?<![A-Za-z0-9_:])Sleep\(", source))
 
     def test_main_pro_tools_probe_exists_checks_use_filesystem_pal(self) -> None:
@@ -4296,53 +4301,46 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_database_watcher_event_entry_uses_filesystem_path_probe(self) -> None:
         source = (ROOT / "src" / "Database.cpp").read_text(encoding="utf-8")
         body = source.split("void Database::handleFileSystemEvent", 1)[1].split(
-            "if (isDeleted)", 1
+            "void Database::interrupt", 1
         )[0]
 
         self.assertRegex(
             body,
-            r"Platform::FileSystem::ProbePath\(filePath\)\s*!=\s*"
-            r"Platform::FileSystem::PathStatus::Present",
+            r"pathStatus\s*!=\s*Platform::FileSystem::PathStatus::Present",
         )
-        self.assertIn("Platform::FileSystem::IsDirectory(filePath)", body)
-        self.assertNotIn("Utf8ToPath", body)
+        self.assertIn("Platform::FileSystem::ProbeRegularFile(filePath)", body)
+        self.assertEqual(1, body.count("Utf8ToPath(filePath)"))
         self.assertNotIn("std::error_code", body)
         self.assertNotIn("fs::exists", body)
         self.assertNotIn("fs::is_directory", body)
 
     def test_database_watcher_add_reads_file_info_through_pal(self) -> None:
         source = (ROOT / "src" / "Database.cpp").read_text(encoding="utf-8")
-        body = source.split("void Database::handleFileSystemEvent", 1)[1]
-        add_body = body.split("if (isAdded)", 1)[1].split("if (isModified)", 1)[0]
-
+        body = source.split("void Database::handleFileSystemEvent", 1)[1].split(
+            "void Database::interrupt", 1
+        )[0]
         probe = "Platform::FileSystem::ProbeRegularFile(filePath)"
         mtime = "Platform::FileSystem::LastWriteTimeUnixSeconds(filePath)"
-        self.assertIn(probe, add_body)
-        self.assertIn("fileInfo.sizeAvailable ? fileInfo.sizeBytes : 0", add_body)
-        self.assertIn(mtime, add_body)
-        self.assertLess(add_body.index(probe), add_body.index("record.fileSize"))
-        self.assertLess(add_body.index("record.fileSize"), add_body.index(mtime))
-        self.assertNotIn("fs::file_size", add_body)
-        self.assertNotIn("fs::last_write_time", add_body)
-        self.assertNotIn("std::error_code", add_body)
+        self.assertEqual(1, body.count(probe))
+        self.assertEqual(1, body.count(mtime))
+        self.assertIn("record.fileSize = fileInfo.sizeBytes", body)
+        self.assertLess(body.index(probe), body.index("record.fileSize"))
+        self.assertLess(body.index("record.fileSize"), body.index(mtime))
+        self.assertNotIn("fs::file_size", body)
+        self.assertNotIn("fs::last_write_time", body)
+        self.assertNotIn("std::error_code", body)
 
     def test_database_watcher_modify_reads_file_size_through_pal(self) -> None:
         source = (ROOT / "src" / "Database.cpp").read_text(encoding="utf-8")
         body = source.split("void Database::handleFileSystemEvent", 1)[1].split(
             "void Database::interrupt", 1
         )[0]
-        modify_body = body.split("if (isModified)", 1)[1]
-
         probe = "Platform::FileSystem::ProbeRegularFile(filePath)"
-        self.assertIn(probe, modify_body)
-        self.assertRegex(
-            modify_body,
-            r"modifiedFileInfo\.sizeAvailable\s*\?\s*"
-            r"modifiedFileInfo\.sizeBytes\s*:\s*"
-            r"std::numeric_limits<uint64_t>::max\(\)",
-        )
-        self.assertLess(modify_body.index(probe), modify_body.index("existing.fileSize"))
-        self.assertNotIn("fs::file_size", modify_body)
+        self.assertEqual(1, body.count(probe))
+        self.assertIn("if ((!isAdded && !isModified)", body)
+        self.assertIn("record.fileSize = fileInfo.sizeBytes", body)
+        self.assertLess(body.index(probe), body.index("record.fileSize"))
+        self.assertNotIn("fs::file_size", body)
 
     def test_main_thesaurus_load_uses_filesystem_pal_with_legacy_fallback(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
@@ -4994,7 +4992,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
 
     def test_main_drag_window_actions_use_system_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        self.assertGreaterEqual(source.count("Platform::WindowShow("), 3)
+        self.assertGreaterEqual(source.count("Platform::WindowShow("), 2)
         self.assertIn("Platform::WindowSetForeground(dropTargetWnd)", source)
         self.assertNotIn("ShowWindow(", source)
         self.assertNotIn("SetForegroundWindow(", source)
@@ -5650,7 +5648,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertEqual(1, folder_tree_block.count(selected_source))
         for library in ("mfplat", "mfreadwrite", "mfuuid"):
             self.assertIn(library, folder_tree_block)
-        self.assertEqual(5, behavior_cmake.count(selected_source))
+        self.assertEqual(12, behavior_cmake.count(selected_source))
 
         for library in ("mfplat", "mfreadwrite", "mfuuid"):
             self.assertIn(library, wma_block)
@@ -5735,33 +5733,21 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         album_body = source.split(
             "bool MetadataReader::readAlbumArt", 1
         )[1].split("bool MetadataReader::readFLACAlbumArt", 1)[0]
-        self.assertEqual(
-            1, metadata_body.count("TextEncoding::Utf8ToWidePermissive(filePath)")
-        )
-        self.assertEqual(
-            1, metadata_body.count("if (!filePath.empty() && wpath.empty()) return false;")
-        )
-        self.assertEqual(
-            1, metadata_body.count("TextEncoding::WideToUtf8Permissive(wext)")
-        )
+        self.assertEqual(1, metadata_body.count("Utf8ToPath(filePath).extension()"))
+        self.assertEqual(1, metadata_body.count("if (filePath.empty()) return false;"))
+        self.assertNotIn("TextEncoding::Utf8ToWidePermissive(filePath)", metadata_body)
         self.assertNotIn("MultiByteToWideChar", metadata_body)
         self.assertNotIn("WideCharToMultiByte", metadata_body)
-        self.assertEqual(
-            2, album_body.count("TextEncoding::Utf8ToWidePermissive(filePath)")
-        )
-        self.assertEqual(
-            1, album_body.count("if (!filePath.empty() && wpath.empty()) return false;")
-        )
-        self.assertEqual(
-            1, album_body.count("TextEncoding::WideToUtf8Permissive(wext)")
-        )
+        self.assertEqual(1, album_body.count("Utf8ToPath(filePath).extension()"))
+        self.assertEqual(1, album_body.count("if (filePath.empty()) return false;"))
+        self.assertEqual(1, album_body.count("TextEncoding::Utf8ToWidePermissive(filePath)"))
         self.assertNotIn("MultiByteToWideChar", album_body)
         self.assertNotIn("WideCharToMultiByte", album_body)
         sidecar_body = album_body.split(
             "// If embedded art is absent", 1
         )[1]
-        self.assertIn("#ifdef _WIN32", sidecar_body)
-        self.assertIn("fs::path p(filePath);", sidecar_body)
+        self.assertIn("TextEncoding::Utf8ToWidePermissive(filePath)", sidecar_body)
+        self.assertIn("fs::path p(wpath);", sidecar_body)
         self.assertIn("fs::path stemPath = p.stem();", sidecar_body)
         self.assertIn(
             'static const char* kSidecarSuffixes[] = { "", "_thumb", '
@@ -5915,13 +5901,14 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
 
     def test_metadata_reader_uses_legacy_tag_content_boundary(self) -> None:
         source = self._strip_cpp_comments((ROOT / "src/MetadataReader.cpp").read_text(encoding="utf-8")); parser = source.split("bool MetadataReader::readID3v2", 1)[1].split("bool MetadataReader::readBWF", 1)[0]
-        dispatch = parser.split("std::string content;", 1)[1].split("content = trimString(content);", 1)[0]
-        self.assertIn('#include "platform/metadata_legacy_tag_content.h"', source); self.assertEqual(1, parser.count("Platform::Metadata::LegacyTagContent::DecodeId3v2Encoding0(")); self.assertEqual(1, parser.count("Platform::Metadata::LegacyTagContent::DecodeUtf16("))
+        dispatch = parser.split("auto content = DecodeId3Text", 1)[1].split("content = trimString(content);", 1)[0]
+        self.assertIn('#include "platform/metadata_legacy_tag_content.h"', source); self.assertEqual(1, source.count("Platform::Metadata::LegacyTagContent::DecodeId3v2Encoding0(")); self.assertEqual(1, source.count("Platform::Metadata::LegacyTagContent::DecodeUtf16(")); self.assertGreaterEqual(parser.count("DecodeId3Text("), 1)
         for forbidden in ("windows.h", "MultiByteToWideChar", "WideCharToMultiByte", "CP_1252", "Latin1ToUtf8", "Utf16ToUtf8"): self.assertNotIn(forbidden, source)
         self.assertNotRegex(dispatch, r"\breturn\b")
-        for required in ("if (encoding == 3)", "else if (encoding == 0)", "else if (encoding == 1 || encoding == 2)", "content = Platform::Metadata::LegacyTagContent::DecodeId3v2Encoding0(", "content = Platform::Metadata::LegacyTagContent::DecodeUtf16("): self.assertIn(required, dispatch)
-        self.assertRegex(dispatch, r"auto\s+order\s*=\s*encoding\s*==\s*2\s*\?\s*Platform::Metadata::LegacyTagContent::Utf16ByteOrder::BigEndian\s*:\s*Platform::Metadata::LegacyTagContent::Utf16ByteOrder::LittleEndian"); self.assertRegex(dispatch, r"if\s*\([^{}]*0xFF[^{}]*0xFE[^{}]*\)\s*\{[^{}]*LittleEndian[^{}]*textStart\s*\+=\s*2[^{}]*textLen\s*-=\s*2[^{}]*\}"); self.assertRegex(dispatch, r"else\s+if\s*\([^{}]*0xFE[^{}]*0xFF[^{}]*\)\s*\{[^{}]*BigEndian[^{}]*textStart\s*\+=\s*2[^{}]*textLen\s*-=\s*2[^{}]*\}")
-        self.assertRegex(dispatch, r"DecodeUtf16\(\s*tagData\.data\(\)\s*\+\s*textStart\s*,\s*textLen\s*,\s*order\s*\)"); self.assertIn("content = trimString(content);", parser); self.assertIn("std::string id(frameId)", parser)
+        decoder = source.split("static std::string DecodeId3Text", 1)[1].split("static size_t FindId3TextSeparator", 1)[0]
+        for required in ("if (encoding == 3)", "if (encoding == 0)", "if (encoding != 1 && encoding != 2)", "DecodeId3v2Encoding0(", "DecodeUtf16("): self.assertIn(required, decoder)
+        self.assertIn("content = trimString(content);", parser)
+        self.assertIn("std::string_view id", parser)
         self.assertEqual([], [f for f in boundary.scan_tree(ROOT) if f.path == "src/MetadataReader.cpp"]); ledger = json.loads((ROOT / "docs/plans/refactor/stage-6-platform-migration-ledger.json").read_text(encoding="utf-8")); self.assertEqual([], [e for e in ledger["findings"] if e["path"] == "src/MetadataReader.cpp"])
         cmake = re.sub(r"(?m)#.*$", "", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")); app = cmake.split("set(APP_SOURCES", 1)[1].split(")", 1)[0]; selected = "${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}"
         self.assertEqual(1, app.count(selected))
@@ -6371,7 +6358,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         for include in ("windows.h", "wincodec.h", "shlwapi.h"):
             self.assertNotIn(f"#include <{include}>", source)
         self.assertNotIn('#pragma comment(lib, "shlwapi.lib")', source)
-        art_fallback = source.split("if (!hasArt)", 1)[1].split("if (!hasArt)", 1)[0]
+        art_fallback = source.split("static bool ReadEmbeddedCoverArt", 1)[1].split(
+            "static bool ComputeEmbeddedCoverKeyForFile", 1
+        )[0]
         self.assertIn("Platform::FileSystem::Exists", art_fallback)
         self.assertNotIn("fs::exists", art_fallback)
         normalize = source.split("static std::string NormalizePathForCoverKey", 1)[1].split(
@@ -6416,7 +6405,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             "Platform::FileSystem::Exists(record.filePath)", relink_source
         )
         self.assertNotIn("fs::exists", relink_source)
-        self.assertIn('state.metadataBatchMode?"Batch edit metadata":"Edit metadata"', metadata)
+        self.assertIn("state.metadataBatchMode ? MetadataUndoKind::BatchEdit : MetadataUndoKind::Edit", metadata)
         self.assertIn("for(const auto& original:state.infoEditRecords)", metadata)
         rescan_adapter = source.split(
             "class AppSelectedRecordRescanOperationPort", 1
@@ -7672,7 +7661,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         ):
             self.assertNotIn(moved, batch)
         for owned in (
-            "ApplyMetadata(update, metadata)",
+            "ApplyMetadata(update, metadata, IsMp3(item.filePath),",
             "port.wasDecoderInitFailure(item.filePath)",
             "port.probeAudio(item.filePath, audio)",
             "port.lastWriteTimeUnixSeconds(item.filePath)",

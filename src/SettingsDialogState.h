@@ -15,10 +15,9 @@
 #include "ThemeSchedulePaletteCodec.h"
 #include <atomic>
 #include "ThemeLibraryFiles.h"
+#include "platform/filesystem.h"
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -79,9 +78,8 @@ inline void RefreshImportedThemes() {
     if (g_appSettingsPathUtf8.empty()) return;
     const auto libraryDir = theme_library::LibraryDirectory(std::filesystem::u8path(g_appSettingsPathUtf8));
     for (const auto& path : theme_library::ListThemes(libraryDir)) {
-        std::ifstream input(path, std::ios::binary);
-        if (!input) continue;
-        const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        std::string text;
+        if (!Platform::FileSystem::ReadFileBinaryText(path.u8string(), text)) continue;
         std::string colorsJson;
         if (!ThemeColors::filterImportColors(text, colorsJson)) continue;
         ThemeColorScheme scheme{};

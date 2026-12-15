@@ -1,11 +1,10 @@
 #include "ExternalAiPlaylistBridge.h"
 
+#include "platform/filesystem.h"
 #include "nlohmann_json.hpp"
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
 
 namespace HarkenSearch {
 
@@ -65,11 +64,11 @@ bool IsValidExternalAiPlaylistPath(const std::string& playlistPath, std::string&
 void ExternalAiPlaylistReceiptStore::Load(const std::string& path)
 {
     entries_.clear();
-    std::ifstream stream(fs::u8path(path), std::ios::binary);
-    if (!stream) {
+    std::string bytes;
+    if (!Platform::FileSystem::ReadFileBinaryText(path, bytes)) {
         return;
     }
-    nlohmann::json document = nlohmann::json::parse(stream, nullptr, false);
+    nlohmann::json document = nlohmann::json::parse(bytes, nullptr, false);
     if (document.is_discarded() || !document.is_object() || !document.contains("receipts") ||
         !document["receipts"].is_array()) {
         return;
@@ -104,17 +103,17 @@ bool ExternalAiPlaylistReceiptStore::Save(const std::string& path) const
             {"reason", entry.receipt.reason},
         });
     }
-    std::error_code code;
     const fs::path target = fs::u8path(path);
     if (target.has_parent_path()) {
-        fs::create_directories(target.parent_path(), code);
+        Platform::FileSystem::EnsureDirectoryExists(target.parent_path().u8string());
     }
-    std::ofstream stream(target, std::ios::binary | std::ios::trunc);
-    if (!stream) {
+    const std::string bytes = document.dump(2) + "\n";
+    Platform::FileSystem::StreamWriter writer;
+    if (!writer.Open(path, false, true) || !writer.Write(bytes)) {
+        writer.Close();
         return false;
     }
-    stream << document.dump(2) << "\n";
-    return static_cast<bool>(stream.flush());
+    return writer.CloseChecked();
 }
 
 const ExternalAiPlaylistWriteReceipt* ExternalAiPlaylistReceiptStore::Find(const std::string& requestId) const

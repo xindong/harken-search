@@ -9,6 +9,7 @@
 //     Windows-only flow worked.
 
 #include "platform/shim_window.h"
+using HRESULT = std::int32_t;
 
 // WINDOWPLACEMENT is owned by the shared front-end contract header; the shim
 // header only forward-declares it so main.cpp can pass pointers without pulling

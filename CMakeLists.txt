@@ -895,7 +895,8 @@ if(WIN32)
     list(APPEND APP_SOURCES
         src/main.cpp
         src/WindowsMain.cpp
-        src/AudioDragCard.cpp
+        src/platform/audio_drag_card.cpp
+        src/platform/suppress_drag_image_win32.cpp
         src/DefaultAudioPlayerAssociation.cpp
         src/platform/filesystem_win32.cpp
         src/platform/floating_window_corners_win32.cpp
@@ -1091,7 +1092,7 @@ if(WIN32)
     set_tests_properties(DetachedViewportInput PROPERTIES LABELS "dock" TIMEOUT 30)
     add_executable(TestAudioDragCard EXCLUDE_FROM_ALL
         tests/test_audio_drag_card.cpp
-        src/AudioDragCard.cpp)
+        src/platform/audio_drag_card.cpp)
     target_include_directories(TestAudioDragCard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_features(TestAudioDragCard PRIVATE cxx_std_17)
     target_compile_definitions(TestAudioDragCard PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -1105,7 +1106,7 @@ if(WIN32)
     endif()
     add_executable(AudioDragCardLiveProbe EXCLUDE_FROM_ALL
         tests/audio_drag_card_live_probe.cpp
-        src/AudioDragCard.cpp)
+        src/platform/audio_drag_card.cpp)
     target_include_directories(AudioDragCardLiveProbe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_features(AudioDragCardLiveProbe PRIVATE cxx_std_17)
     target_compile_definitions(AudioDragCardLiveProbe PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -1410,10 +1411,12 @@ aura_set_test_labels(DiagnosticLogBundle core)
 list(APPEND APP_SOURCES src/DiagnosticFileLifecycle.cpp
     src/DiagnosticLogBundle.cpp src/platform/diagnostic_log_bundle_file.cpp)
 # External AI authorization document: the settings page reads and writes it.
-list(APPEND APP_SOURCES src/ExternalAiAuthorization.cpp src/ExternalAiAuthorizationStore.cpp src/ExternalAiClientLink.cpp src/ExternalAiPlaylistBridge.cpp src/ExternalAiPlaylistService.cpp src/ExternalAiBridgeServer.cpp)
+list(APPEND APP_SOURCES src/ExternalAiAuthorization.cpp src/ExternalAiAuthorizationStore.cpp src/ExternalAiClientLink.cpp src/ExternalAiPlaylistBridge.cpp src/ExternalAiPlaylistService.cpp src/platform/external_ai_bridge_server.cpp)
 # Folder-click autoplay wait slot (view + path + generation), shared by browser/database/playlist.
 list(APPEND APP_SOURCES src/FolderAutoplayWait.cpp)
-if(NOT WIN32)
+if(WIN32)
+    list(APPEND APP_SOURCES src/platform/protected_config_file_win32.cpp)
+else()
     list(APPEND APP_SOURCES src/platform/protected_config_file_posix.cpp)
 endif()
 if(AURA_BUILD_DIAGNOSTICS)
@@ -3364,6 +3367,7 @@ add_executable(TestWavPackDecode EXCLUDE_FROM_ALL
     tests/test_wavpack_decode.cpp
     tests/miniaudio_impl.cpp
     src/MetadataReader.cpp
+    tests/wavpack_path_utf8_stub.cpp
     src/platform/audio_data_source_miniaudio.cpp
     src/platform/wavpack_decoding_backend.cpp
     src/platform/filesystem_std.cpp
@@ -3467,10 +3471,11 @@ aura_set_test_labels(VorbisMetadataReader core)
 # /MD in Debug).
 add_library(harken_clip_package INTERFACE)
 target_sources(harken_clip_package INTERFACE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/clippackage/ClipPackage.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/clippackage/PreviewDecoder.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/clip_package_archive.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/clip_package_preview_decoder.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/audio_decoding_backends.cpp")
 set(HARKEN_CLIP_TIMELINE_SOURCES
-    src/clippackage/Timeline.cpp src/clippackage/PackageWriter.cpp thirdparty/tinyxml2/tinyxml2.cpp)
+    src/clippackage/Timeline.cpp src/clippackage/PackageWriter.cpp src/platform/clip_package_pcm.cpp thirdparty/tinyxml2/tinyxml2.cpp)
 target_sources(HarkenSearch PRIVATE ${HARKEN_CLIP_TIMELINE_SOURCES} src/clippackage/TrackView.cpp
     src/clippackage/PackCommand.cpp src/clippackage/Draft.cpp)
 

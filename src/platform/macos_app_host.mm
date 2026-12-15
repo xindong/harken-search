@@ -54,6 +54,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+extern "C" void HarkenOsxFlushPendingText();
 
 // Defined in src/main.cpp: the resolved settings and ImGui layout files the
 // product reads and writes. The Windows host sets them in WinMain.
@@ -166,6 +167,11 @@ static void ProbeTheme(const AppState& state) {
 
 - (BOOL)acceptsFirstResponder {
     return NO;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+    (void)event;
+    return YES;
 }
 
 - (BOOL)isOpaque {
@@ -731,6 +737,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplOSX_NewFrame(self.glView);
     ImGui::NewFrame();
+    HarkenOsxFlushPendingText();
 
     if (std::getenv("HARKEN_UI_INPUT_PROBE")) ProbeInput(ImGui::GetIO());
 

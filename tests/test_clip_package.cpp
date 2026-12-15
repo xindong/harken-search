@@ -3,6 +3,7 @@
 #include "clippackage/Timeline.h"
 #include "clippackage/Draft.h"
 #include "platform/audio_decoding_backends.h"
+#include "miniaudio.h"
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -18,7 +19,7 @@ void Check(bool condition, const char *message) {
 // Opens the path the way playback, probing and waveform extraction do.
 ma_result OpenThroughProductDecoder(const std::filesystem::path &path, ma_decoder &decoder) {
     auto config = ma_decoder_config_init(ma_format_f32, 0, 0);
-    Platform::Audio::ApplyDecodingBackends(config);
+    Platform::Audio::ApplyDecodingBackends(&config);
 #ifdef _WIN32
     return ma_decoder_init_file_w(path.c_str(), &config, &decoder);
 #else

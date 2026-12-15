@@ -1,4 +1,5 @@
 #include "ExternalAiLibrary.h"
+#include "platform/filesystem.h"
 #include "ExternalAiAuthorization.h"
 #include "ExternalAiMetadataRevision.h"
 #include "HarkenMeta.h"
@@ -18,13 +19,8 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#elif defined(__APPLE__)
-#include <sys/mount.h>
-#endif
+#include "platform/external_ai_library_win32.h"
+
 
 namespace HarkenSearch {
 namespace {
@@ -78,22 +74,19 @@ enum class Entry { Present, Missing, Rejected };
 
 Entry CheckLocalEntry(const fs::path& path, bool directory) {
 #ifdef _WIN32
-    const DWORD attributes = GetFileAttributesW(path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES) {
-        const DWORD error = GetLastError();
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? Entry::Missing : Entry::Rejected;
+    switch (ExternalAiWin32::ProbeLocalEntry(path, directory)) {
+        case ExternalAiWin32::LocalEntryKind::Missing: return Entry::Missing;
+        case ExternalAiWin32::LocalEntryKind::Present: return Entry::Present;
+        case ExternalAiWin32::LocalEntryKind::Rejected: return Entry::Rejected;
     }
-    return !(attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_DEVICE)) &&
-        static_cast<bool>(attributes & FILE_ATTRIBUTE_DIRECTORY) == directory ? Entry::Present : Entry::Rejected;
+    return Entry::Rejected;
 #elif defined(__APPLE__)
-    std::error_code error;
-    const auto status = fs::symlink_status(path, error);
-    if (status.type() == fs::file_type::not_found) {
-        return Entry::Missing;
+    switch (Platform::FileSystem::ProbeAppleLocalEntry(path.u8string(), directory)) {
+        case Platform::FileSystem::LocalEntryStatus::Missing: return Entry::Missing;
+        case Platform::FileSystem::LocalEntryStatus::Present: return Entry::Present;
+        case Platform::FileSystem::LocalEntryStatus::Rejected: return Entry::Rejected;
     }
-    struct statfs volume{};
-    return !error && (directory ? fs::is_directory(status) : fs::is_regular_file(status)) &&
-        statfs(path.c_str(), &volume) == 0 && (volume.f_flags & MNT_LOCAL) ? Entry::Present : Entry::Rejected;
+    return Entry::Rejected;
 #else
     return Entry::Rejected;
 #endif
@@ -117,8 +110,7 @@ std::optional<fs::path> LocalAbsolutePath(const std::string& value, bool directo
         !((drive[0] >= L'A' && drive[0] <= L'Z') || (drive[0] >= L'a' && drive[0] <= L'z'))) {
         return std::nullopt;
     }
-    const auto kind = GetDriveTypeW(path.root_path().c_str());
-    if (kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE) {
+    if (!ExternalAiWin32::IsFixedOrRemovableVolume(path.root_path())) {
         return std::nullopt;
     }
 #else
@@ -149,24 +141,7 @@ std::optional<fs::path> LocalAbsolutePath(const std::string& value, bool directo
 
 bool CanFoldRootCase(const fs::path& path) {
 #ifdef _WIN32
-    auto parent = path.root_path();
-    for (const auto& part : path.relative_path()) {
-        HANDLE handle = CreateFileW(parent.c_str(), FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        if (handle == INVALID_HANDLE_VALUE) {
-            return false;
-        }
-        FILE_CASE_SENSITIVE_INFO caseInfo{};
-        const bool insensitive = GetFileInformationByHandleEx(handle, FileCaseSensitiveInfo,
-            &caseInfo, sizeof(caseInfo)) && !(caseInfo.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR);
-        CloseHandle(handle);
-        if (!insensitive) {
-            return false;
-        }
-        parent /= part;
-    }
-    return true;
+    return ExternalAiWin32::DirectoryTreeFoldsCase(path);
 #else
     return false;
 #endif
@@ -201,107 +176,6 @@ std::string ReadOnlyUri(const fs::path& path) {
     return uri + "?mode=ro&readonly_shm=1";
 }
 
-#ifdef _WIN32
-struct CloseWindowsHandle {
-    void operator()(HANDLE handle) const noexcept { CloseHandle(handle); }
-};
-using WindowsHandle = std::unique_ptr<void, CloseWindowsHandle>;
-constexpr DWORD ShareActiveCatalog = FILE_SHARE_READ | FILE_SHARE_WRITE;
-
-WindowsHandle TakeHandle(HANDLE handle) noexcept {
-    return WindowsHandle(handle == INVALID_HANDLE_VALUE ? nullptr : handle);
-}
-
-std::optional<FILE_ID_INFO> DiskIdentity(HANDLE handle, bool directory) noexcept {
-    FILE_ATTRIBUTE_TAG_INFO tag{};
-    FILE_ID_INFO identity{};
-    if (!handle || handle == INVALID_HANDLE_VALUE || GetFileType(handle) != FILE_TYPE_DISK ||
-        !GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &tag, sizeof(tag)) ||
-        (tag.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_DEVICE)) ||
-        static_cast<bool>(tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directory ||
-        !GetFileInformationByHandleEx(handle, FileIdInfo, &identity, sizeof(identity))) {
-        return std::nullopt;
-    }
-    return identity;
-}
-
-bool SameDiskObject(HANDLE left, HANDLE right, bool directory = false) noexcept {
-    const auto first = DiskIdentity(left, directory);
-    const auto second = DiskIdentity(right, directory);
-    return first && second && first->VolumeSerialNumber == second->VolumeSerialNumber &&
-        std::equal(std::begin(first->FileId.Identifier), std::end(first->FileId.Identifier),
-                   std::begin(second->FileId.Identifier));
-}
-
-WindowsHandle GuardDiskPath(const fs::path& path, bool directory) {
-    auto handle = TakeHandle(CreateFileW(path.c_str(), directory ? FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES : GENERIC_READ,
-        directory ? FILE_SHARE_READ : ShareActiveCatalog, nullptr, OPEN_EXISTING,
-        FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0), nullptr));
-    return DiskIdentity(handle.get(), directory) ? std::move(handle) : WindowsHandle{};
-}
-
-bool HasLocalVolume(HANDLE handle) noexcept {
-    return handle && handle != INVALID_HANDLE_VALUE &&
-        GetFinalPathNameByHandleW(handle, nullptr, 0, VOLUME_NAME_GUID | FILE_NAME_OPENED) != 0;
-}
-
-class WindowsShmOpen final {
-public:
-    WindowsShmOpen(const fs::path& path, HANDLE guard) noexcept
-        : path_(path.c_str()), guard_(guard), previous_(std::exchange(active_, this)) {}
-    ~WindowsShmOpen() { active_ = previous_; }
-    WindowsShmOpen(const WindowsShmOpen&) = delete;
-    WindowsShmOpen& operator=(const WindowsShmOpen&) = delete;
-
-    static bool Installed(sqlite3_vfs* native) {
-        if (!native->xGetSystemCall || !native->xSetSystemCall) {
-            return false;
-        }
-        const auto callback = reinterpret_cast<sqlite3_syscall_ptr>(Open);
-        static const bool installed = [native, callback] {
-            original_ = reinterpret_cast<decltype(original_)>(native->xGetSystemCall(native, "CreateFileW"));
-            return original_ && original_ != Open && native->xSetSystemCall(native, "CreateFileW", callback) == SQLITE_OK;
-        }();
-        return installed && native->xGetSystemCall(native, "CreateFileW") == callback;
-    }
-
-    bool Verified(bool alreadyMapped) const noexcept {
-        constexpr int expectedOpens = SQLITE_VERSION_NUMBER == 3045000 ? 1 :
-            SQLITE_VERSION_NUMBER == 3054001 ? 2 : 0;
-        return !denied_ && expectedOpens != 0 && (opened_ == expectedOpens || (alreadyMapped && opened_ == 0));
-    }
-
-private:
-    static HANDLE WINAPI Open(LPCWSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
-                              DWORD disposition, DWORD flags, HANDLE templateFile) noexcept {
-        const auto scope = active_;
-        if (!scope) {
-            return original_(path, access, share, security, disposition, flags, templateFile);
-        }
-        if (path && std::wstring_view(path) == scope->path_ && access == GENERIC_READ &&
-            share == ShareActiveCatalog && (disposition == OPEN_ALWAYS || disposition == OPEN_EXISTING) &&
-            !security && !templateFile && !(flags & ~(FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED))) {
-            auto reopened = TakeHandle(ReOpenFile(scope->guard_, access, share, flags & FILE_FLAG_OVERLAPPED));
-            if (reopened && HasLocalVolume(reopened.get()) && SameDiskObject(scope->guard_, reopened.get())) {
-                ++scope->opened_;
-                return reopened.release();
-            }
-        }
-        scope->denied_ = true;
-        SetLastError(ERROR_ACCESS_DENIED);
-        return INVALID_HANDLE_VALUE;
-    }
-
-    static inline decltype(&CreateFileW) original_ = nullptr;
-    static inline thread_local WindowsShmOpen* active_ = nullptr;
-    const wchar_t* path_;
-    HANDLE guard_;
-    WindowsShmOpen* previous_;
-    int opened_ = 0;
-    bool denied_ = false;
-};
-#endif
-
 struct CatalogLocation {
     explicit CatalogLocation(const fs::path& database) : uri(ReadOnlyUri(database))
 #ifdef _WIN32
@@ -312,8 +186,8 @@ struct CatalogLocation {
     std::string uri;
 #ifdef _WIN32
     fs::path path;
-    WindowsHandle authorizedDatabase;
-    WindowsHandle authorizedParent;
+    ExternalAiWin32::Handle authorizedDatabase;
+    ExternalAiWin32::Handle authorizedParent;
 #endif
 };
 
@@ -335,7 +209,7 @@ public:
             return false;
         }
 #ifdef _WIN32
-        if (!PinWindowsCatalog(catalog)) {
+        if (!ExternalAiWin32::PinCatalog(*windows_, catalog.path, catalog.authorizedDatabase, catalog.authorizedParent)) {
             return false;
         }
 #else
@@ -358,7 +232,7 @@ private:
         file->pMethods = nullptr;
         try {
 #ifdef _WIN32
-            return guarded.OpenWindowsFile(name, file, flags, usedFlags);
+            return ExternalAiWin32::OpenCatalogFile(*guarded.windows_, guarded.native_, name, file, flags, usedFlags);
 #else
             if (flags & SQLITE_OPEN_WAL) {
                 const char* mainPath = sqlite3_filename_database(name);
@@ -381,143 +255,7 @@ private:
     }
 
 #ifdef _WIN32
-    bool PinWindowsCatalog(CatalogLocation& catalog) {
-        auto path = catalog.path.root_path();
-        const auto kind = GetDriveTypeW(path.c_str());
-        if (kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE) {
-            return false;
-        }
-        parents_.push_back(GuardDiskPath(path, true));
-        if (!HasLocalVolume(parents_.back().get())) {
-            return false;
-        }
-        const auto parentPath = catalog.path.relative_path().parent_path();
-        for (const auto& component : parentPath) {
-            path /= component;
-            parents_.push_back(GuardDiskPath(path, true));
-            if (!parents_.back()) {
-                return false;
-            }
-        }
-        databasePath_ = catalog.path;
-        shmPath_ = databasePath_;
-        shmPath_ += "-shm";
-        database_ = GuardDiskPath(databasePath_, false);
-        if (!HasLocalVolume(database_.get())) {
-            return false;
-        }
-        const auto parent = parents_.back().get();
-        if (!catalog.authorizedDatabase) {
-            constexpr DWORD share = ShareActiveCatalog | FILE_SHARE_DELETE;
-            auto database = TakeHandle(ReOpenFile(database_.get(), FILE_READ_ATTRIBUTES, share, 0));
-            auto directory = TakeHandle(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, share, nullptr, OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-            if (!SameDiskObject(database.get(), database_.get()) || !SameDiskObject(directory.get(), parent, true)) {
-                return false;
-            }
-            catalog.authorizedDatabase = std::move(database);
-            catalog.authorizedParent = std::move(directory);
-        }
-        return SameDiskObject(catalog.authorizedDatabase.get(), database_.get()) &&
-            SameDiskObject(catalog.authorizedParent.get(), parent, true);
-    }
-
-    int OpenWindowsFile(const char* name, sqlite3_file* file, int flags, int* usedFlags) {
-        if (!name || (flags & (SQLITE_OPEN_DELETEONCLOSE | SQLITE_OPEN_EXCLUSIVE))) {
-            return SQLITE_CANTOPEN;
-        }
-        const bool mainDatabase = (flags & SQLITE_OPEN_MAIN_DB) != 0;
-        const auto path = fs::u8path(name).make_preferred();
-        auto expected = databasePath_;
-        HANDLE handle = database_.get();
-        if (flags & SQLITE_OPEN_WAL) {
-            expected += "-wal";
-            if (path.native() != expected.native()) {
-                return SQLITE_CANTOPEN;
-            }
-            if (!wal_ || !shm_) {
-                auto wal = GuardDiskPath(expected, false);
-                auto shm = GuardDiskPath(shmPath_, false);
-                if (!HasLocalVolume(wal.get()) || !HasLocalVolume(shm.get())) {
-                    return SQLITE_CANTOPEN;
-                }
-                wal_ = std::move(wal);
-                shm_ = std::move(shm);
-            }
-            handle = wal_.get();
-            flags = (flags & ~(SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)) | SQLITE_OPEN_READONLY;
-        } else if (!(flags & SQLITE_OPEN_READONLY) || (flags & (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE))) {
-            return SQLITE_CANTOPEN;
-        } else if (flags & SQLITE_OPEN_MAIN_JOURNAL) {
-            expected += "-journal";
-            if (path.native() != expected.native()) {
-                return SQLITE_CANTOPEN;
-            }
-            journal_ = GuardDiskPath(expected, false);
-            handle = journal_.get();
-        } else if (!mainDatabase) {
-            return SQLITE_CANTOPEN;
-        }
-        if (!handle || path.native() != expected.native()) {
-            return SQLITE_CANTOPEN;
-        }
-        const int result = native_->xOpen(native_, name, file, flags, usedFlags);
-        if (result != SQLITE_OK) {
-            return result;
-        }
-        const auto* methods = file->pMethods;
-        HANDLE actual = INVALID_HANDLE_VALUE;
-        if (!methods || !methods->xFileControl ||
-            methods->xFileControl(file, SQLITE_FCNTL_WIN32_GET_HANDLE, &actual) != SQLITE_OK ||
-            !HasLocalVolume(actual) || !SameDiskObject(handle, actual) ||
-            (mainDatabase && (methods->iVersion < 2 || !methods->xShmMap))) {
-            if (methods) {
-                methods->xClose(file);
-            }
-            file->pMethods = nullptr;
-            return SQLITE_CANTOPEN;
-        }
-        if (mainDatabase) {
-            static_cast<sqlite3_io_methods&>(shmMethods_) = *methods;
-            shmMethods_.nativeMap = methods->xShmMap;
-            shmMethods_.owner = this;
-            shmMethods_.xShmMap = MapWindowsShm;
-            file->pMethods = &shmMethods_;
-        }
-        return SQLITE_OK;
-    }
-
-    struct WindowsShmMethods : sqlite3_io_methods {
-        decltype(sqlite3_io_methods::xShmMap) nativeMap = nullptr;
-        ReadOnlyVfs* owner = nullptr;
-        bool mapped = false;
-    };
-
-    static int MapWindowsShm(sqlite3_file* file, int page, int size, int, void volatile** region) {
-        const auto& methods = *static_cast<const WindowsShmMethods*>(file->pMethods);
-        auto& owner = *methods.owner;
-        *region = nullptr;
-        if (!owner.shm_ || !WindowsShmOpen::Installed(owner.native_)) {
-            return SQLITE_IOERR_SHMOPEN;
-        }
-        WindowsShmOpen scope(owner.shmPath_, owner.shm_.get());
-        const int result = methods.nativeMap(file, page, size, 0, region);
-        if (!scope.Verified(methods.mapped)) {
-            *region = nullptr;
-            return SQLITE_IOERR_SHMOPEN;
-        }
-        owner.shmMethods_.mapped = methods.mapped || (result == SQLITE_READONLY && *region);
-        return result;
-    }
-
-    fs::path databasePath_;
-    fs::path shmPath_;
-    std::vector<WindowsHandle> parents_;
-    WindowsHandle database_;
-    WindowsHandle journal_;
-    WindowsHandle wal_;
-    WindowsHandle shm_;
-    WindowsShmMethods shmMethods_{};
+    ExternalAiWin32::GuardPtr windows_ = ExternalAiWin32::MakeGuard();
 #endif
     sqlite3_vfs* native_;
     std::string name_;
@@ -660,8 +398,34 @@ public:
             int inputBytes;
             std::string& folded;
         } token{static_cast<int>(input.size()), folded};
-        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input.data(), token.inputBytes, nullptr, 0)) {
-            return false;
+        const auto* bytes = reinterpret_cast<const unsigned char*>(input.data());
+        for (int index = 0; index < token.inputBytes;) {
+            const unsigned char lead = bytes[index];
+            int width = 1;
+            unsigned char minimum = 0;
+            if (lead < 0x80) {
+                width = 1;
+            } else if ((lead & 0xE0) == 0xC0) {
+                width = 2;
+                minimum = 0x80;
+            } else if ((lead & 0xF0) == 0xE0) {
+                width = 3;
+                minimum = 0x800;
+            } else if ((lead & 0xF8) == 0xF0) {
+                width = 4;
+                minimum = 0x10000;
+            } else {
+                return false;
+            }
+            if (index + width > token.inputBytes) return false;
+            unsigned int code = lead & (width == 1 ? 0x7F : width == 2 ? 0x1F : width == 3 ? 0x0F : 0x07);
+            for (int extra = 1; extra < width; ++extra) {
+                const unsigned char next = bytes[index + extra];
+                if ((next & 0xC0) != 0x80) return false;
+                code = (code << 6) | (next & 0x3F);
+            }
+            if (code < minimum || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return false;
+            index += width;
         }
         const int status = methods_.xTokenize(tokenizer_.get(), &token, FTS5_TOKENIZE_AUX, input.data(),
             token.inputBytes, [](void* data, int flags, const char* text, int bytes, int start, int end) noexcept {

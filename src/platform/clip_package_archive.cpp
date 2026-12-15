@@ -1,4 +1,8 @@
-#include "ClipPackage.h"
+#include "clippackage/ClipPackage.h"
+
+#include <fstream>
+#include <map>
+#include <memory>
 
 #include <array>
 #include <cstring>
@@ -22,6 +26,16 @@ extern "C" int mz_uncompress(unsigned char *dest, unsigned long *destLength, con
 //   10  stored resource u64 offset, u64 size
 //   14  zlib resource   u64 offset, u64 stored size, u64 unpacked size
 namespace harken::clippackage {
+
+struct Archive::Storage {
+    struct Entry {
+        uint64_t offset, storedSize, size;
+        bool compressed;
+    };
+    std::ifstream input;
+    std::map<std::string, Entry> entries;
+};
+
 namespace {
 uint32_t U32(const uint8_t *p) {
     return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
@@ -32,25 +46,26 @@ void Require(bool valid) {
         throw std::runtime_error("Invalid or unsupported SRF3 clip package");
 }
 } // namespace
-Archive::Archive(const std::filesystem::path &path) : input_(path, std::ios::binary) {
+Archive::Archive(const std::filesystem::path &path) : storage_(std::make_unique<Storage>()) {
+    storage_->input.open(path, std::ios::binary);
     constexpr char signature[] = "Steinberg Resource File\r\n";
     constexpr size_t headerSize = sizeof(signature) - 1;
     char header[headerSize];
-    Require(bool(input_.read(header, sizeof(header))) && std::memcmp(header, signature, headerSize) == 0);
-    input_.seekg(0, std::ios::end);
-    const auto length = input_.tellg();
+    Require(bool(storage_->input.read(header, sizeof(header))) && std::memcmp(header, signature, headerSize) == 0);
+    storage_->input.seekg(0, std::ios::end);
+    const auto length = storage_->input.tellg();
     std::array<uint8_t, 48> footer{};
     Require(length >= std::streamoff(headerSize + footer.size()));
-    input_.seekg(-std::streamoff(footer.size()), std::ios::end);
-    Require(bool(input_.read(reinterpret_cast<char *>(footer.data()), footer.size())));
+    storage_->input.seekg(-std::streamoff(footer.size()), std::ios::end);
+    Require(bool(storage_->input.read(reinterpret_cast<char *>(footer.data()), footer.size())));
     Require(std::memcmp(footer.data() + 44, "SRF3", 4) == 0 && U32(footer.data() + 40) == 48);
     const size_t indexSize = U32(footer.data() + 32), count = U32(footer.data() + 36);
     Require(indexSize > 0 && indexSize <= 16 * 1024 * 1024 && count <= indexSize / 21);
     const auto indexStart = std::streamoff(length) - 48 - std::streamoff(indexSize);
     Require(indexStart >= std::streamoff(headerSize));
     std::vector<uint8_t> index(indexSize);
-    input_.seekg(indexStart);
-    Require(bool(input_.read(reinterpret_cast<char *>(index.data()), indexSize)));
+    storage_->input.seekg(indexStart);
+    Require(bool(storage_->input.read(reinterpret_cast<char *>(index.data()), indexSize)));
     size_t pos = 0;
     std::vector<std::string> directories;
     std::string prefix;
@@ -82,27 +97,29 @@ Archive::Archive(const std::filesystem::path &path) : input_(path, std::ios::bin
             prefix += component + "/";
             continue;
         }
-        Entry entry{U64(p + 4), U64(p + 12), type == 14 ? U64(p + 20) : U64(p + 12), type == 14};
+        Storage::Entry entry{U64(p + 4), U64(p + 12), type == 14 ? U64(p + 20) : U64(p + 12), type == 14};
         Require(entry.offset >= headerSize && entry.offset <= uint64_t(indexStart) &&
                 entry.storedSize <= uint64_t(indexStart) - entry.offset);
-        Require(entries_.emplace(prefix + component, entry).second);
+        Require(storage_->entries.emplace(prefix + component, entry).second);
     }
     Require(pos == indexSize && directories.empty());
 }
 
+Archive::~Archive() = default;
+
 bool Archive::Read(const std::string &resource, size_t limit, std::vector<uint8_t> &data) {
     data.clear();
-    auto it = entries_.find(resource);
-    if (it == entries_.end())
+    auto it = storage_->entries.find(resource);
+    if (it == storage_->entries.end())
         return false;
     const auto &entry = it->second;
     if (!entry.size || !entry.storedSize || entry.size > limit || entry.storedSize > limit ||
         entry.size > INT32_MAX || entry.storedSize > INT32_MAX)
         return false;
-    input_.clear();
-    input_.seekg(static_cast<std::streamoff>(entry.offset));
+    storage_->input.clear();
+    storage_->input.seekg(static_cast<std::streamoff>(entry.offset));
     std::vector<uint8_t> stored(static_cast<size_t>(entry.storedSize));
-    if (!input_.read(reinterpret_cast<char *>(stored.data()), stored.size()))
+    if (!storage_->input.read(reinterpret_cast<char *>(stored.data()), stored.size()))
         return false;
     if (!entry.compressed) {
         data.swap(stored);

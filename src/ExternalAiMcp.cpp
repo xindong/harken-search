@@ -1,3 +1,5 @@
+#include "platform/filesystem.h"
+#include "platform/named_pipe_exchange.h"
 #include "ExternalAiAuthorization.h"
 #include "ExternalAiClientLink.h"
 #include "ExternalAiLibrary.h"
@@ -10,7 +12,6 @@
 #include <random>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <initializer_list>
 #include <iostream>
 #include <limits>
@@ -21,13 +22,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
-#ifdef _WIN32
-#include <cstdio>
-#include <fcntl.h>
-#include <io.h>
-#include <windows.h>
-#endif
 
 namespace {
 
@@ -150,20 +144,21 @@ bool CapabilityGranted(const HarkenSearch::ExternalAiAuthorization& authorizatio
 
 bool LoadAuthorization(const LaunchConfig& config, HarkenSearch::ExternalAiAuthorization& authorization, std::string& error)
 {
-    std::ifstream stream(std::filesystem::u8path(config.settings), std::ios::binary);
-    if (!stream) {
+    const auto info = Platform::FileSystem::ProbeRegularFile(config.settings);
+    if (!info.isRegularFile || !info.sizeAvailable) {
         error = "authorization document is unreadable";
         return false;
     }
-    std::string document;
-    document.reserve(4096);
-    for (int byte = stream.get(); byte != std::char_traits<char>::eof(); byte = stream.get()) {
-        if (document.size() == MaxAuthorizationBytes) {
-            error = "authorization document is too large";
-            return false;
-        }
-        document.push_back(static_cast<char>(byte));
+    if (info.sizeBytes > MaxAuthorizationBytes) {
+        error = "authorization document is too large";
+        return false;
     }
+    const auto bytes = Platform::FileSystem::ReadFileBytes(config.settings);
+    if (bytes.size() != info.sizeBytes) {
+        error = "authorization document is unreadable";
+        return false;
+    }
+    std::string document(bytes.begin(), bytes.end());
     if (!HarkenSearch::ExternalAiAuthorization::Parse(document, authorization, error)) {
         return false;
     }
@@ -1027,45 +1022,9 @@ private:
     static bool CallPlaylistBridge(const std::string& libraryId, const std::string& requestBody,
                                    std::string& responseBody)
     {
-#ifdef _WIN32
         const std::string pipePath = "\\\\.\\pipe\\harken-external-ai-" + BridgeHashLibraryId(libraryId);
-        const std::wstring name(pipePath.begin(), pipePath.end());
-        // The Harken side reads and writes synchronously, so the client does too;
-        // mixing synchronous and overlapped ends of one pipe does not work.
-        if (!WaitNamedPipeW(name.c_str(), 2000)) {
-            return false;
-        }
-        HANDLE pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                                  OPEN_EXISTING, 0, nullptr);
-        if (pipe == INVALID_HANDLE_VALUE) {
-            return false;
-        }
-        const std::string payload = requestBody + "\n";
-        DWORD written = 0;
-        std::string incoming(8192, '\0');
-        DWORD read = 0;
-        const bool sent = WriteFile(pipe, payload.data(), static_cast<DWORD>(payload.size()),
-                                    &written, nullptr) != FALSE;
-        const bool received = sent && ReadFile(pipe, &incoming[0],
-                                               static_cast<DWORD>(incoming.size()), &read, nullptr) != FALSE
-                             && read > 0;
-        if (received) {
-            incoming.resize(read);
-            const auto newline = incoming.find('\n');
-            if (newline != std::string::npos) {
-                incoming.resize(newline);
-            }
-            responseBody = incoming;
-        }
-        CloseHandle(pipe);
-        return received;
-#else
-        (void)libraryId;
-        (void)requestBody;
-        (void)responseBody;
-        return false;
-#endif
-    }
+        return Platform::ExchangeNamedPipeLine(pipePath, requestBody, responseBody, 2000);
+}
 
     Json ApplyPlaylistPack(const Json& id, const Json& arguments)
     {
@@ -1537,9 +1496,7 @@ bool IsLocalAbsolutePath(const std::filesystem::path& path)
     if (drive.size() != 2 || drive.back() != L':') {
         return false;
     }
-    const auto root = path.root_path().make_preferred();
-    const auto type = GetDriveTypeW(root.c_str());
-    return type == DRIVE_FIXED || type == DRIVE_REMOVABLE || type == DRIVE_CDROM || type == DRIVE_RAMDISK;
+    return Platform::FileSystem::IsLocalVolumeRoot(path.root_path().make_preferred());
 #else
     return true;
 #endif
@@ -1551,7 +1508,7 @@ bool ReadLaunchPaths(int argc, Character** argv, LaunchConfig& config)
     if (argc != 9 && argc != 13) {
         return false;
     }
-    config.executable = std::filesystem::absolute(std::filesystem::path(argv[0])).u8string();
+    config.executable = Platform::FileSystem::AbsolutePath(std::filesystem::path(argv[0]).u8string());
     for (int index = 1; index < argc; index += 2) {
         const auto flag = std::filesystem::path(argv[index]).u8string();
         const std::filesystem::path value(argv[index + 1]);
@@ -1599,7 +1556,7 @@ int main(int argc, char** argv)
 {
     try {
 #ifdef _WIN32
-        if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1) {
+        if (!Platform::SetStandardStreamsBinary()) {
             std::cerr << "HarkenExternalAiMcp: could not configure stdio.\n";
             return 1;
         }

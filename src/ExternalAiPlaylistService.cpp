@@ -1,4 +1,5 @@
 #include "ExternalAiPlaylistService.h"
+#include "platform/filesystem.h"
 
 #include "Database.h"
 #include "ExternalAiAuthorizationStore.h"
@@ -6,8 +7,6 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
 
 namespace HarkenSearch {
 
@@ -255,17 +254,11 @@ try {
     }
 
     std::string document;
-    {
-        std::ifstream stream(fs::u8path(authorizationPath), std::ios::binary);
-        if (!stream) {
-            ExternalAiPlaylistWriteReceipt refused;
-            refused.status = "not_authorized";
-            refused.reason = "authorization_unreadable";
-            return respond(refused);
-        }
-        std::ostringstream buffer;
-        buffer << stream.rdbuf();
-        document = buffer.str();
+    if (!Platform::FileSystem::ReadFileBinaryText(authorizationPath, document)) {
+        ExternalAiPlaylistWriteReceipt refused;
+        refused.status = "not_authorized";
+        refused.reason = "authorization_unreadable";
+        return respond(refused);
     }
     ExternalAiAuthorization authorization;
     std::string error;

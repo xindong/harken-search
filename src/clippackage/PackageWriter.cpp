@@ -3,8 +3,8 @@
 #include "ClipPackage.h"
 #include "Timeline.h"
 
-#include "../../thirdparty/miniaudio.h"
-#include "../platform/audio_decoding_backends.h"
+#include "platform/clip_package_pcm.h"
+#include "platform/filesystem.h"
 
 #define XXH_INLINE_ALL
 #include "../../thirdparty/xxhash.h"
@@ -221,8 +221,9 @@ std::string LayoutXml(const std::string &title, uint32_t rate, size_t totalFrame
 
 class ContainerWriter {
   public:
-    explicit ContainerWriter(const fs::path &path) : out_(path, std::ios::binary | std::ios::trunc) {
-        out_.write(kContainerHeader, sizeof(kContainerHeader) - 1);
+    explicit ContainerWriter(const fs::path &path) {
+        failed_ = !out_.Open(path.u8string(), false, true) ||
+            !out_.Write(std::string_view(kContainerHeader, sizeof(kContainerHeader) - 1));
         position_ = sizeof(kContainerHeader) - 1;
     }
     void Directory(const std::string &name) { Record(kEntryDirectory, 0, 0, name); }
@@ -231,19 +232,18 @@ class ContainerWriter {
         // as in packages exported by Nuendo.
         const bool ascii = std::all_of(name.begin(), name.end(), [](unsigned char c) { return c < 0x80; });
         Record(kEntryStored, position_, bytes.size(), ascii ? name : "\xEF\xBB\xBF" + name);
-        out_.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!out_.Write(bytes)) failed_ = true;
         position_ += bytes.size();
     }
     bool Finish() {
-        out_.write(index_.data(), static_cast<std::streamsize>(index_.size()));
+        if (!out_.Write(index_)) failed_ = true;
         std::string trailer(32, '\0');
         Put32(trailer, static_cast<uint32_t>(index_.size()));
         Put32(trailer, count_);
         Put32(trailer, 48);
         trailer += "SRF3";
-        out_.write(trailer.data(), static_cast<std::streamsize>(trailer.size()));
-        out_.close();
-        return !out_.fail();
+        if (!out_.Write(trailer)) failed_ = true;
+        return !failed_ && out_.CloseChecked();
     }
 
   private:
@@ -255,116 +255,12 @@ class ContainerWriter {
         index_.push_back('\0');
         ++count_;
     }
-    std::ofstream out_;
+    Platform::FileSystem::StreamWriter out_;
+    bool failed_ = false;
     std::string index_;
     uint64_t position_ = 0;
     uint32_t count_ = 0;
 };
-
-struct Decoded {
-    uint32_t rate = 0;
-    std::vector<float> stereo;
-    bool tooLong = false;
-};
-
-// Opens a source the way playback does. A `rate` of 0 keeps the native rate.
-bool OpenSource(const fs::path &file, uint32_t rate, ma_decoder &decoder, uint32_t channels = 2) {
-    auto config = ma_decoder_config_init(ma_format_f32, channels, rate);
-    Platform::Audio::ApplyDecodingBackends(config);
-#ifdef _WIN32
-    return ma_decoder_init_file_w(file.c_str(), &config, &decoder) == MA_SUCCESS;
-#else
-    return ma_decoder_init_file(file.c_str(), &config, &decoder) == MA_SUCCESS;
-#endif
-}
-
-uint32_t NativeRate(const fs::path &file) {
-    ma_decoder decoder{};
-    if (!OpenSource(file, 0, decoder))
-        return 0;
-    const uint32_t rate = decoder.outputSampleRate;
-    ma_decoder_uninit(&decoder);
-    return rate;
-}
-
-PackResult ResampleReaperSource(const fs::path& source, const fs::path& destination, uint32_t rate,
-                                DraftTime requiredEnd, std::uintmax_t budget,
-                                const std::function<bool()>& cancelled) {
-    ma_decoder decoder{};
-    if (!OpenSource(source, rate, decoder, 0))
-        return PackResult::DecodeFailed;
-    const auto closeDecoder = [](ma_decoder* opened) { ma_decoder_uninit(opened); };
-    const std::unique_ptr<ma_decoder, decltype(closeDecoder)> input(&decoder, closeDecoder);
-    const auto channels = decoder.outputChannels;
-    if (!channels || channels > MA_MAX_CHANNELS)
-        return PackResult::DecodeFailed;
-    const auto config = ma_encoder_config_init(ma_encoding_format_wav, ma_format_f32, channels, rate);
-    ma_encoder encoder{};
-#ifdef _WIN32
-    const auto opened = ma_encoder_init_file_w(destination.c_str(), &config, &encoder);
-#else
-    const auto opened = ma_encoder_init_file(destination.c_str(), &config, &encoder);
-#endif
-    if (opened != MA_SUCCESS)
-        return PackResult::WriteFailed;
-    const auto closeEncoder = [](ma_encoder* stream) { ma_encoder_uninit(stream); };
-    const std::unique_ptr<ma_encoder, decltype(closeEncoder)> output(&encoder, closeEncoder);
-    constexpr ma_uint64 chunkFrames = 4096;
-    std::vector<float> buffer(chunkFrames * channels);
-    const auto frameBudget = budget > 128 ? (budget - 128) / (channels * sizeof(float)) : 0;
-    ma_uint64 totalFrames = 0;
-    for (;;) {
-        if (Cancelled(cancelled))
-            return PackResult::Cancelled;
-        ma_uint64 frames = 0, written = 0;
-        const auto read = ma_decoder_read_pcm_frames(&decoder, buffer.data(), chunkFrames, &frames);
-        if (read != MA_SUCCESS && read != MA_AT_END)
-            return PackResult::DecodeFailed;
-        if (frames > frameBudget - totalFrames)
-            return PackResult::TooLong;
-        if (frames && (ma_encoder_write_pcm_frames(&encoder, buffer.data(), frames, &written) != MA_SUCCESS ||
-                       written != frames))
-            return PackResult::WriteFailed;
-        totalFrames += frames;
-        if (read == MA_AT_END || !frames)
-            break;
-    }
-    const auto needed = (static_cast<ma_uint64>(requiredEnd) * rate + DraftSecond - 1) / DraftSecond;
-    if (!totalFrames || needed > totalFrames + 1)
-        return PackResult::DecodeFailed;
-    if (needed > totalFrames) {
-        if (totalFrames == frameBudget)
-            return PackResult::TooLong;
-        std::fill_n(buffer.data(), channels, 0.0f);
-        ma_uint64 written = 0;
-        if (ma_encoder_write_pcm_frames(&encoder, buffer.data(), 1, &written) != MA_SUCCESS || written != 1)
-            return PackResult::WriteFailed;
-    }
-    return PackResult::Ok;
-}
-
-Decoded DecodeSource(const fs::path &file, uint32_t rate, const std::function<bool()> &cancelled) {
-    Decoded out;
-    ma_decoder decoder{};
-    if (!OpenSource(file, rate, decoder))
-        return out;
-    constexpr size_t kChunk = 16384;
-    std::vector<float> chunk(kChunk * 2);
-    for (;;) {
-        ma_uint64 got = 0;
-        ma_decoder_read_pcm_frames(&decoder, chunk.data(), kChunk, &got);
-        if (!got || Cancelled(cancelled))
-            break;
-        if (out.stereo.size() / 2 + got > kMaxLayerFrames) {
-            out.tooLong = true;
-            break;
-        }
-        out.stereo.insert(out.stereo.end(), chunk.begin(), chunk.begin() + static_cast<size_t>(got) * 2);
-    }
-    ma_decoder_uninit(&decoder);
-    out.rate = rate;
-    return out;
-}
 
 PackOutcome WriteTracks(const fs::path &destination, const std::string &title, uint32_t rate,
                         const std::vector<TrackView> &tracks, bool arrangement,
@@ -440,7 +336,7 @@ PackOutcome WriteTracks(const fs::path &destination, const std::string &title, u
     partial += ".part-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
                "-" + std::to_string(++sequence);
     std::error_code error;
-    if (arrangement && fs::exists(destination, error))
+    if (arrangement && Platform::FileSystem::PathExists(destination, error))
         return {PackResult::DestinationExists, destination.filename().u8string()};
     if (error)
         return {PackResult::WriteFailed, destination.filename().u8string()};
@@ -455,12 +351,12 @@ PackOutcome WriteTracks(const fs::path &destination, const std::string &title, u
         container.Directory("..");
         container.File("package.xml", xml);
         if (!container.Finish()) {
-            fs::remove(partial, error);
+            Platform::FileSystem::RemovePath(partial, error);
             return {PackResult::WriteFailed, {}};
         }
     }
     if (Cancelled(cancelled)) {
-        fs::remove(partial, error);
+        Platform::FileSystem::RemovePath(partial, error);
         return {PackResult::Cancelled, {}};
     }
     if (arrangement) {
@@ -469,27 +365,27 @@ PackOutcome WriteTracks(const fs::path &destination, const std::string &title, u
         // plain rename in the same directory (the partial file always lives next
         // to the destination), which still never overwrites an existing file on
         // Windows. Only report a conflict when the destination really exists.
-        fs::create_hard_link(partial, destination, error);
+        Platform::FileSystem::CreatePathHardLink(partial, destination, error);
         if (error) {
             error.clear();
-            const bool occupied = fs::exists(destination, error);
+            const bool occupied = Platform::FileSystem::PathExists(destination, error);
             error.clear();
             if (occupied)
                 return {PackResult::DestinationExists, destination.filename().u8string()};
-            fs::rename(partial, destination, error);
+            Platform::FileSystem::RenamePath(partial, destination, error);
         }
     } else {
-        fs::rename(partial, destination, error);
+        Platform::FileSystem::RenamePath(partial, destination, error);
     }
     if (error) {
         std::error_code ignored;
-        fs::remove(partial, ignored);
-        if (arrangement && fs::exists(destination, ignored))
+        Platform::FileSystem::RemovePath(partial, ignored);
+        if (arrangement && Platform::FileSystem::PathExists(destination, ignored))
             return {PackResult::DestinationExists, destination.filename().u8string()};
         return {PackResult::WriteFailed, {}};
     }
     if (arrangement)
-        fs::remove(partial, error);
+        Platform::FileSystem::RemovePath(partial, error);
     return {};
 }
 
@@ -518,12 +414,10 @@ PackOutcome RenderDraft(const DraftContent& content, uint32_t rate, std::vector<
             if (clip.start < 0 || !length || length > kMaxLayerFrames ||
                 start > kMaxLayerFrames - length || length > kMaxPackageFrames - heldFrames)
                 return {PackResult::TooLong, clip.name};
-            ma_decoder decoder{};
-            if (!OpenSource(fs::u8path(clip.path), rate, decoder))
+            StereoReader reader;
+            if (!reader.Open(fs::u8path(clip.path), rate))
                 return {PackResult::DecodeFailed, clip.name};
-            const auto closeDecoder = [](ma_decoder* opened) { ma_decoder_uninit(opened); };
-            const std::unique_ptr<ma_decoder, decltype(closeDecoder)> guard(&decoder, closeDecoder);
-            if (offset && ma_decoder_seek_to_pcm_frame(&decoder, offset) != MA_SUCCESS)
+            if (offset && !reader.Seek(offset))
                 return {PackResult::DecodeFailed, clip.name};
             PackLayer rendered{clip.name, std::vector<float>(length * 2), start};
             const auto fadeIn = ToFrames(clip.fadeIn, rate);
@@ -532,9 +426,8 @@ PackOutcome RenderDraft(const DraftContent& content, uint32_t rate, std::vector<
             for (size_t frame = 0; frame < length;) {
                 if (Cancelled(cancelled))
                     return {PackResult::Cancelled, {}};
-                ma_uint64 got = 0;
-                ma_decoder_read_pcm_frames(&decoder, rendered.stereo.data() + frame * 2,
-                                           std::min<size_t>(length - frame, 16384), &got);
+                const auto got = reader.Read(rendered.stereo.data() + frame * 2,
+                                           std::min<size_t>(length - frame, 16384));
                 if (!got)
                     return {PackResult::DecodeFailed, clip.name};
                 for (const auto end = frame + got; frame < end; ++frame) {
@@ -648,7 +541,7 @@ PackOutcome PrepareReaperMedia(DraftContent& content, const fs::path& directory,
             source.prepared = media;
         }
         std::error_code error;
-        const auto bytes = fs::file_size(media, error);
+        const auto bytes = Platform::FileSystem::FileByteSize(media, error);
         if (error || !bytes)
             return {PackResult::WriteFailed, source.name};
         if (bytes > budget)
@@ -690,9 +583,9 @@ std::optional<DraftContent> ReadDraftFromPackage(const fs::path& package, const 
         return std::optional<DraftContent>{};
     };
     std::error_code ec;
-    if (!fs::is_regular_file(package, ec))
+    if (!Platform::FileSystem::IsRegularFile(package, ec))
         return fail("package-missing");
-    fs::create_directories(mediaDir, ec);
+    Platform::FileSystem::CreateDirectoryTree(mediaDir, ec);
     if (ec)
         return fail("media-folder-unavailable");
 
@@ -713,7 +606,7 @@ std::optional<DraftContent> ReadDraftFromPackage(const fs::path& package, const 
         for (const auto& event : track.events) {
             std::error_code ignored;
             const auto wave = ExtractOriginalWave(package, event.sourceResource, mediaDir);
-            if (wave.empty() || !fs::is_regular_file(wave, ignored))
+            if (wave.empty() || !Platform::FileSystem::IsRegularFile(wave, ignored))
                 return fail("audio-member-missing");
             DraftClip clip;
             clip.id = id++;
@@ -768,42 +661,8 @@ bool WriteDraftPreview(const fs::path& destination, const DraftContent& content)
                 mix[offset + index] += clip.stereo[index];
         }
     const auto audio = EncodeWave(mix, rate);
-    std::ofstream output(destination, std::ios::binary | std::ios::trunc);
-    output.write(audio.data(), static_cast<std::streamsize>(audio.size()));
-    output.close();
-    return !output.fail();
-}
-
-DraftTime ProbeDraftSource(const fs::path& source) {
-    ma_decoder decoder{};
-    if (!OpenSource(source, 0, decoder))
-        return 0;
-    const auto closeDecoder = [](ma_decoder* opened) { ma_decoder_uninit(opened); };
-    const std::unique_ptr<ma_decoder, decltype(closeDecoder)> guard(&decoder, closeDecoder);
-    const auto rate = decoder.outputSampleRate;
-    if (!rate)
-        return 0;
-    const auto maxFrames = static_cast<ma_uint64>(DraftTimeLimit / DraftSecond) * rate;
-    ma_uint64 length = 0;
-    const auto result = ma_decoder_get_length_in_pcm_frames(&decoder, &length);
-    if (result != MA_SUCCESS && result != MA_NOT_IMPLEMENTED)
-        return 0;
-    if (length == 0) {
-        constexpr ma_uint64 chunkFrames = 4096;
-        float samples[chunkFrames * 2];
-        for (;;) {
-            ma_uint64 got = 0;
-            const auto read = ma_decoder_read_pcm_frames(&decoder, samples, chunkFrames, &got);
-            if ((read != MA_SUCCESS && read != MA_AT_END) || got > maxFrames - length)
-                return 0;
-            length += got;
-            if (read == MA_AT_END || got == 0)
-                break;
-        }
-    }
-    if (length > maxFrames)
-        return 0;
-    return static_cast<DraftTime>(length * DraftSecond / rate);
+    Platform::FileSystem::StreamWriter output;
+    return output.Open(destination.u8string(), false, true) && output.Write(audio) && output.CloseChecked();
 }
 
 PackOutcome PackFiles(const fs::path &destination, const std::string &title,
@@ -825,7 +684,7 @@ PackOutcome PackFiles(const fs::path &destination, const std::string &title,
     std::vector<PackLayer> layers;
     size_t heldFrames = 0;
     for (const auto &source : sources) {
-        auto decoded = DecodeSource(source.file, rate, cancelled);
+        auto decoded = DecodeSource(source.file, rate, cancelled, kMaxLayerFrames);
         if (Cancelled(cancelled))
             return {PackResult::Cancelled, {}};
         heldFrames += decoded.stereo.size() / 2;

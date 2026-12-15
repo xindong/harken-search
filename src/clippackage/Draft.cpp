@@ -203,16 +203,9 @@ bool ValidDraft(const DraftContent& content)
 
 std::optional<DraftContent> LoadDraft(const std::filesystem::path& path)
 {
-    std::error_code error;
-    const auto size = std::filesystem::file_size(path, error);
-    if (error || size == 0 || size > MaxDraftBytes)
-        return std::nullopt;
-    std::ifstream input(path, std::ios::binary);
-    std::string bytes(static_cast<std::size_t>(size), '\0');
-    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
-        input.peek() != std::char_traits<char>::eof())
-        return std::nullopt;
-    return ParseDraft(bytes);
+    const auto bytes = Platform::FileSystem::ReadBinaryFileIfSizeAtMost(path, MaxDraftBytes);
+    if (!bytes) return std::nullopt;
+    return ParseDraft(*bytes);
 }
 
 std::optional<DraftContent> ParseDraft(std::string_view bytes)

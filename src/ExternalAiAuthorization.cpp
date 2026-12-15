@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include "platform/filesystem.h"
 #include <optional>
 #include <string_view>
 
@@ -70,9 +71,12 @@ std::optional<fs::path> Canonical(const std::string& value)
             return std::nullopt;
         }
     }
-    std::error_code error;
-    auto resolved = fs::weakly_canonical(path, error);
-    if (error || resolved.empty() || !resolved.is_absolute()) {
+    const auto resolvedText = Platform::FileSystem::WeaklyCanonical(path.u8string());
+    if (resolvedText.empty()) {
+        return std::nullopt;
+    }
+    const auto resolved = fs::u8path(resolvedText);
+    if (!resolved.is_absolute()) {
         return std::nullopt;
     }
     return resolved;
