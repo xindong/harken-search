@@ -345,6 +345,24 @@ void Unsaved() {
     harken.answer = 2;
     app.host->SetEnabled(*app.host->Find(kId), false);
     CHECK(app.Wait([&] { return !app.Running(); }) && FilesIn(app.data).empty());
+
+    // Exported while it was still recording: what came after that is not saved yet.
+    App growing("growing", "0", "growing");
+    growing.harken.savePath = (growing.folder / "so far.wav").u8string();
+    growing.PressRecord();
+    growing.Click(growing.X(0.5), kMiddle, 1);
+    growing.Choose(0);
+    CHECK(growing.Wait([&] { return fs::exists(growing.folder / "so far.wav"); }) && Holds(growing.folder / "so far.wav", 0, 480000));
+    growing.PressRecord();
+    CHECK(growing.Wait([&] { return growing.harken.Logged("Recorded 528000 frames"); }));
+    growing.host->SetEnabled(*growing.host->Find(kId), false);
+    growing.Frame(3);
+    CHECK(growing.harken.asked > 0 && growing.Running());
+    growing.harken.savePath = (growing.folder / "all.wav").u8string();
+    growing.harken.answer = 3;
+    growing.Frame();
+    growing.harken.answer = 0;
+    CHECK(growing.Wait([&] { return !growing.Running(); }) && ReadWave(growing.folder / "all.wav").size() == 528000);
 }
 
 void Trouble() {

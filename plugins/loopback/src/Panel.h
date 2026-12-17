@@ -54,7 +54,7 @@ private:
         Route route = Route::Save;
         std::string library;
         int64_t playlist = 0;
-        bool whole = false; // everything that was recorded
+        Range range;
         std::vector<std::filesystem::path> files;
     };
 
@@ -89,6 +89,7 @@ private:
     void Discard();
     Answer Settle();
     bool Unsaved() const;
+    void Saved(Range range) { if (!range.begin) saved_ = std::max(saved_, range.end); }
 
     void Select(Range frames, const Timeline& timeline);
     void Save(const Clip& clip);
@@ -149,7 +150,7 @@ private:
     bool pendingDetail_ = false;
 
     bool recording_ = false;
-    bool saved_ = false;
+    Frame saved_ = 0; // how much has been exported, counted from the beginning
     bool again_ = false; // Record was pressed while something is unsaved
     bool cleaned_ = false;
     Transfer transfer_;

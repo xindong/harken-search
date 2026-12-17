@@ -96,8 +96,9 @@ inline AnalysisTile RenderLoopbackTile(const HkSpectrogram& spectrogram, const C
             spectrogram.column(renderer.get(), mono.data(), mono.size(), static_cast<int64_t>(center - sampleStart),
                 tile.pixels.data() + column * 4, kAnalysisTileColumns * 4);
         }
-        if (detail && cached) {
-            const float* beginSamples = stereo.data() + 2 * (range.begin - bounds.begin);
+        if (detail) {
+            if (!cached && !read(range)) { tile.rendered = {}; return tile; }
+            const float* beginSamples = stereo.data() + (cached ? 2 * (range.begin - bounds.begin) : 0);
             const auto peaks = std::minmax_element(beginSamples, beginSamples + range.Size() * 2);
             tile.peaks.push_back({range, std::min(0.0f, *peaks.first), std::max(0.0f, *peaks.second)});
         }

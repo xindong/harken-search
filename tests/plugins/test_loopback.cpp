@@ -206,6 +206,12 @@ void CheckAnalysis() {
     Check(tile.pixels[colored] > 50 && tile.pixels[colored + 3] == 255, "tone follows the main spectrogram axis");
     const auto wave = RenderLoopbackTile(*snapshot, 8192, 128, {8192, 24576}, false, true);
     Check(wave.pixels.empty() && wave.peaks.size() == tile.peaks.size(), "wave-only skips spectral work");
+    history.Stop();
+    Check(history.Begin(192000, 60, {}), "start a high-rate source");
+    stereo.assign(600000 * 2, 0.25f);
+    Check(history.Append(stereo.data(), 600000), "more than is kept in memory at once");
+    const auto wide = RenderLoopbackTile(*history.FreezeCurrent(), 0, 4096, {0, 4096 * kAnalysisTileColumns}, true, true);
+    Check(wide.peaks.size() == kAnalysisTileColumns && wide.peaks.back().high == 0.25f, "the waveform is there at any rate");
 }
 
 void PlayTones(ma_device* device, void* output, const void*, ma_uint32 frames) {

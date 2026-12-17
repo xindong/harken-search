@@ -168,7 +168,7 @@ fs::path Panel::ExportFolder() const {
 
 bool Panel::Unsaved() const {
     const auto timeline = capture_.Audio().View();
-    return !saved_ && !timeline.capacity && timeline.bounds.Size();
+    return !timeline.capacity && timeline.bounds.end > saved_;
 }
 
 void Panel::Record() {
@@ -193,7 +193,7 @@ void Panel::Record() {
     zoom_ = {};
     wasRolling_ = false;
     ClearTiles();
-    saved_ = false;
+    saved_ = 0;
     Log("Recording, %u seconds", seconds);
     recording_ = capture_.Start({Setting("source"), seconds, scratch});
 }
@@ -239,9 +239,7 @@ int32_t Panel::Stop() {
 
 void Panel::Queue(const Clip& clip, Route route, const fs::path& file, std::string library, int64_t playlist, fs::path fallback) {
     if (job_.valid()) return;
-    const auto current = capture_.Audio().View();
-    const bool whole = !current.capacity && current.bounds.begin == clip.Bounds().begin && current.bounds.end == clip.Bounds().end;
-    transfer_ = {route, std::move(library), playlist, whole, {}};
+    transfer_ = {route, std::move(library), playlist, clip.Bounds(), {}};
     message_ = nullptr;
     cancelExport_ = false;
     exportStart_ = std::chrono::steady_clock::now();
@@ -302,10 +300,10 @@ void Panel::FinishTransfer() {
     transfer_.files = std::move(result.files);
     switch (transfer_.route) {
     case Route::Save:
-        saved_ = saved_ || transfer_.whole;
+        Saved(transfer_.range);
         break;
     case Route::Library:
-        saved_ = saved_ || transfer_.whole;
+        Saved(transfer_.range);
         if (AddFiles(transfer_)) break;
         retry_ = transfer_;
         message_ = "import-failed";
@@ -385,9 +383,7 @@ void Panel::TryDrag() {
     const auto card = Card();
     if (!harken_.drag->files(harken_.host, paths.data(), static_cast<uint32_t>(paths.size()), &card)) return;
     prepared->delivered = true;
-    const auto current = capture_.Audio().View();
-    saved_ = saved_ || (selected_ && !current.capacity && current.bounds.begin == selected_->Bounds().begin &&
-                        current.bounds.end == selected_->Bounds().end);
+    if (selected_) Saved(selected_->Bounds());
 }
 
 void Panel::Dropped(int32_t target, int64_t playlist) {
