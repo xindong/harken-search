@@ -136,6 +136,8 @@ def run(options) -> int:
         # A file from the panel, with the left button: to another program, and into the list or a
         # playlist as long as Harken has not stepped aside, which it does like for any other drag.
         playlist = session.add_playlist(database, "Probe QA")
+        floating = {"floating": 1, "floatX": 420, "floatY": 400, "floatW": 260, "floatH": 160}  # over the list
+        session.remember(**{f"plugin.{NAME}.panel_{key}": value for key, value in floating.items()})
         sound = root / "carried/silence.wav"
         sound.parent.mkdir(exist_ok=True)
         with wave.open(str(sound), "wb") as audio:
@@ -161,13 +163,14 @@ def run(options) -> int:
             time.sleep(0.5)
             return *aside, *session.log(NAME)[before:]
 
+        session.check(session.panel(NAME)["floating"], "the panel floats over the list")
         places = (((LIBRARY,), "the list", "dropped 1 0"), ((PLAYLIST, playlist), "a playlist", f"dropped 2 {playlist}"),
                   ((PLAYER,), "the main waveform", "dropped 4 0"))
         for place, name, dropped in places[:2]:
             done = carry(session.place(*place))
             session.check(done == (False, False, "files not taken", dropped), f"{name} takes it", done)
         done = carry(panel(60, 60))
-        session.check(done == (False, False, "files not taken"), "the rest of the window does not", done)
+        session.check(done == (False, False, "files not taken"), "let go over the panel itself nothing happens", done)
 
         # The right button stays within Harken.
         for place, name, dropped in places:
