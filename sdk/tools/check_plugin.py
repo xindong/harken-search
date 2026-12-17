@@ -34,6 +34,7 @@ NEEDS = {
     "programs": re.compile(r"!(CreateProcess|ShellExecute|WinExec)", re.I),
 }
 AUDIO_DEVICES = struct.pack("<IHH", 0xBCDE0395, 0xE52F, 0x467C) + bytes.fromhex("8e3dc4579291692e")  # CLSID_MMDeviceEnumerator
+LIMITS = {"load_ms": 100, "draw_ms": 2, "hidden_ms": 0.1}
 OWN_WINDOWS = re.compile(r"!(CreateWindowEx|MessageBox|DialogBox|CreateDialog|TaskDialog)", re.I)
 WRITES = re.compile(r"!(CreateFile|MoveFile|ReplaceFile|DeleteFile|CopyFile|RemoveDirectory)", re.I)
 
@@ -197,23 +198,32 @@ def check_package(package: Path, report: Report) -> dict:
 
 
 def check_running(runner: Path, package: Path, report: Report) -> None:
-    done = subprocess.run([str(runner), str(package)], capture_output=True, text=True, encoding="utf-8", timeout=300)
-    try:
-        result = json.loads(done.stdout)
-    except ValueError:
-        report.add("P1", "FAIL", f"Harken did not survive it: exit {done.returncode} {done.stderr.strip()[:200]}")
-        return
+    def run() -> dict:
+        done = subprocess.run([str(runner), str(package)], capture_output=True, text=True, encoding="utf-8", timeout=300)
+        try:
+            return json.loads(done.stdout)
+        except ValueError:
+            return {"problem": f"Harken did not survive it: exit {done.returncode} {done.stderr.strip()[:200]}"}
+
+    result = run()
     if result["problem"] != 0:
         report.add("P1", "FAIL", f"does not start: {result}")
         return
+    # Whatever else the computer is doing makes a plugin slower, never faster: the best of three counts.
+    times = {name: result.get(name, 0) for name in LIMITS}
+    for _ in range(2):
+        if all(times[name] <= limit for name, limit in LIMITS.items()):
+            break
+        again = run()
+        times = {name: min(time, again.get(name, time)) for name, time in times.items()}
     problems = []
-    if result["load_ms"] > 100:
-        problems.append(f"loading takes {result['load_ms']:.0f} ms, 100 are allowed")
-    if result.get("draw_ms", 0) > 2:
-        problems.append(f"drawing takes {result['draw_ms']:.2f} ms a frame, 2 are allowed")
-    if result["hidden_ms"] > 0.1:
-        problems.append(f"costs {result['hidden_ms']:.2f} ms a frame while hidden")
-    report.judge("P1", problems, f"loads in {result['load_ms']:.0f} ms, draws in {result.get('draw_ms', 0):.3f} ms, {result['hidden_ms']:.4f} ms while hidden")
+    if times["load_ms"] > LIMITS["load_ms"]:
+        problems.append(f"loading takes {times['load_ms']:.0f} ms, 100 are allowed")
+    if times["draw_ms"] > LIMITS["draw_ms"]:
+        problems.append(f"drawing takes {times['draw_ms']:.2f} ms a frame, 2 are allowed")
+    if times["hidden_ms"] > LIMITS["hidden_ms"]:
+        problems.append(f"costs {times['hidden_ms']:.2f} ms a frame while hidden")
+    report.judge("P1", problems, f"loads in {times['load_ms']:.0f} ms, draws in {times['draw_ms']:.3f} ms, {times['hidden_ms']:.4f} ms while hidden")
 
     problems = []
     if result["threads_left"] > 0:

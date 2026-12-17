@@ -53,8 +53,8 @@ def main() -> int:
     package = next((folder / "build").rglob("*.harkenplugin"))
     library = next((folder / "build").rglob("TestFromTemplate.dll"))
 
-    def check(source=plugin, packed=package) -> dict[str, str]:
-        done = run(sys.executable, TOOLS / "check_plugin.py", source, "--package", packed, "--runner", options.runner)
+    def check(source=plugin, packed=package, runner=options.runner) -> dict[str, str]:
+        done = run(sys.executable, TOOLS / "check_plugin.py", source, "--package", packed, "--runner", runner)
         verdicts = {}
         for line in done.stdout.splitlines():
             parts = line.split(maxsplit=2)
@@ -77,6 +77,16 @@ def main() -> int:
         assert source.read("locale/en.json") == before + b"\n"
     english.write_bytes(before)
     build()
+
+    # Slow once is the computer, slow every time is the plugin.
+    measured = {**json.loads(run(options.runner, package).stdout), "load_ms": 20, "draw_ms": 0.1, "hidden_ms": 0.01}
+    moody = folder / "moody.cmd"
+    moody.write_text('@echo off\nif exist "%~dp0again" (type "%~dp0then.json") else (type "%~dp0first.json" & echo.>"%~dp0again")\n', encoding="ascii")
+    for first, then, verdict in (({}, {}, "PASS"), ({"load_ms": 400}, {}, "PASS"), ({"load_ms": 400}, {"load_ms": 300}, "FAIL"), ({"draw_ms": 9}, {"draw_ms": 8}, "FAIL")):
+        (folder / "again").unlink(missing_ok=True)
+        (folder / "first.json").write_text(json.dumps({**measured, **first}), encoding="ascii")
+        (folder / "then.json").write_text(json.dumps({**measured, **then}), encoding="ascii")
+        assert check(runner=moody)["P1"] == verdict, (first, then)
 
     # The same input gives the same package.
     again = folder / "again.harkenplugin"
