@@ -95,6 +95,11 @@ struct PluginPlaces {
 };
 PluginPlaces g_pluginPlaces[2]; // this frame's and those of the one before
 
+// No folders, no lists that fill themselves.
+bool TakesFiles(AppState& state, const Playlist& playlist) {
+    return !playlist.is_folder && state.database.getSmartPlaylistFilter(playlist.id).empty();
+}
+
 PluginPlace PluginPlaceAt(AppState& state, POINT pointer, std::uint32_t targets) {
     const auto& before = g_pluginPlaces[(ImGui::GetFrameCount() - 1) & 1];
     const HWND window = GetAncestor(WindowFromPoint(pointer), GA_ROOT);
@@ -110,8 +115,9 @@ PluginPlace PluginPlaceAt(AppState& state, POINT pointer, std::uint32_t targets)
             each->Viewport->PlatformHandle == window && under(each->Rect())) top = each->RootWindow;
     for (auto place = before.list.rbegin(); place != before.list.rend(); ++place) {
         if (!(place->target & targets) || place->window->RootWindow != top || !under(place->rect)) continue;
-        const bool fillsItself = place->target == HK_DROP_PLAYLIST && !state.database.getSmartPlaylistFilter(place->id).empty();
-        return fillsItself ? PluginPlace{} : *place;
+        if (place->target == HK_DROP_PLAYLIST &&
+            std::none_of(state.playlists.begin(), state.playlists.end(), [&](const Playlist& each) { return each.id == place->id && TakesFiles(state, each); })) return {};
+        return *place;
     }
     return {};
 }
@@ -289,10 +295,9 @@ public:
         RefreshSearchResults(state_, true);
         return added;
     }
-    // Only the ones a file can be put into: no folders, no lists that fill themselves.
     bool PlaylistAt(std::uint32_t index, std::int64_t& id, std::string& name) override {
         for (const auto& playlist : state_.playlists) {
-            if (playlist.is_folder || !state_.database.getSmartPlaylistFilter(playlist.id).empty() || index-- > 0) continue;
+            if (!TakesFiles(state_, playlist) || index-- > 0) continue;
             id = playlist.id;
             name = playlist.name;
             return true;
@@ -559,6 +564,12 @@ static void NotePluginPlace(int target, ImRect rect, std::int64_t id = 0) {
 // The item drawn last stands for a playlist.
 void NotePluginPlaylist(int64_t playlistId) {
     NotePluginPlace(HK_DROP_PLAYLIST, {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, playlistId);
+}
+// The list stands for what it shows: the library, or the playlist that is open.
+static void NotePluginList(const AppState& state, const ImRect& rect) {
+    if (!state.database.isOpen()) return;
+    if (state.viewMode == ViewMode::Database) NotePluginPlace(HK_DROP_LIBRARY, rect);
+    if (state.viewMode == ViewMode::Playlist) NotePluginPlace(HK_DROP_PLAYLIST, rect, state.selectedPlaylistId);
 }
 
 // Harken wants to close. True while a plugin still has to settle something with the user.
