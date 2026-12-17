@@ -67,6 +67,16 @@ def main() -> int:
     assert set(verdicts) == {"U1", "U2", "U3", "B1", "B2", "B3", "B4", "B5", "B6", "P1", "P2", "P3", "S1", "S2", "S3", "S4"}, verdicts
     assert "FAIL" not in verdicts.values(), verdicts
 
+    # A change in the texts alone ends up in the package, too.
+    english = plugin / "locale/en.json"
+    before = english.read_bytes()
+    english.write_bytes(before + b"\n")
+    build(plugin, "build")
+    with zipfile.ZipFile(package) as source:
+        assert source.read("locale/en.json") == before + b"\n"
+    english.write_bytes(before)
+    build(plugin, "build")
+
     # So does every plugin in this repository, built the way anybody would build it.
     for manifest in sorted((ROOT / "plugins").glob("*/plugin.json")):
         source = manifest.parent

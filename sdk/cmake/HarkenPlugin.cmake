@@ -15,8 +15,10 @@ function(harken_add_plugin target)
         target_compile_options(${target} PRIVATE /utf-8 /W4 /guard:cf)
         target_link_options(${target} PRIVATE /guard:cf)
     endif()
-    add_custom_command(TARGET ${target} POST_BUILD
+    # With every build: a change in plugin.json or locale/ alone has to end up in the package, too.
+    add_custom_target(${target}-package ALL
         COMMAND ${Python3_EXECUTABLE} "${HARKEN_PLUGIN_SDK}/tools/pack_plugin.py"
             "${CMAKE_CURRENT_SOURCE_DIR}" --library "$<TARGET_FILE:${target}>" --out "${CMAKE_CURRENT_BINARY_DIR}"
         VERBATIM)
+    add_dependencies(${target}-package ${target})
 endfunction()
