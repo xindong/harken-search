@@ -149,6 +149,16 @@ static void Installing() {
     store.CleanUp();
     CHECK(!fs::exists(folder / newer) && fs::exists(folder / other) && fs::exists(folder / "keep.txt"));
 
+    // An update that cannot be finished does not come into force with the next start either.
+    const auto before = store.List();
+    fs::remove(folder / "removed.txt");
+    fs::create_directories(folder / "removed.txt");
+    const auto unfinished = store.Stage(Package("package.zip", Small("test.two", "9.0.0")));
+    CHECK(unfinished.checked.problem == Problem::None && store.Commit(unfinished).empty() && store.List() == before);
+    store.Discard(unfinished);
+    fs::remove(folder / "removed.txt");
+    CHECK(store.List() == before);
+
     // A folder whose name says something else than its manifest is not that plugin.
     fs::create_directories(folder / "test.three");
     fs::copy(folder / other, folder / "test.three" / other.substr(9), fs::copy_options::recursive);

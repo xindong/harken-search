@@ -108,8 +108,9 @@ class Report:
 
 
 def check_sources(folder: Path, report: Report) -> None:
-    sources = [path for path in folder.rglob("*") if path.suffix.lower() in {".c", ".cc", ".cpp", ".h", ".hpp", ".inl"} and "build" not in path.parts]
-    outside = []
+    sources = [path for path in folder.rglob("*") if path.suffix.lower() in {".c", ".cc", ".cpp", ".h", ".hpp", ".inl"}
+               and "build" not in path.relative_to(folder).parts]
+    outside = [] if sources else ["there is no source to look at"]
     for path in sources:
         for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
             match = re.match(r'\s*#\s*include\s*(["<])([^">]+)[">]', line)

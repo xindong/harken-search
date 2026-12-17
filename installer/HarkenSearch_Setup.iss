@@ -1121,6 +1121,7 @@ Type: files; Name: "{app}\user_actions.log"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commonappdata}\HarkenSearchPlugins"
+Type: filesandordirs; Name: "{commonappdata}\HarkenSearchPlugins-dev"
 Type: files; Name: "{app}\ArisBootstrapCore.lib"
 Type: files; Name: "{app}\aris_thesaurus.json"
 Type: files; Name: "{app}\aura_diagnostics_live.jsonl"
