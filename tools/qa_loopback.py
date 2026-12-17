@@ -195,10 +195,11 @@ def run(options) -> int:
         page = session.settings()["page"]
         number = f"plugin.{NAME}.mode"
 
-        def type_seconds(text):
+        def type_seconds(text=""):
             session.click(number + "-number")
-            session.command(cmd="info_edit_input", action="text", text=text)
-            session.settle(3)
+            if text:
+                session.command(cmd="info_edit_input", action="text", text=text)
+                session.settle(3)
             for down in (True, False):
                 session.command(cmd="settings_ui", action="key", key="Enter", down=down)
             session.settle(3)
@@ -211,7 +212,7 @@ def run(options) -> int:
         session.click(number + "-instead")
         session.settle(3)
         session.shot("02-continuous")
-        session.check(session.edits().get(number) == "0", "recording without a limit", session.edits())
+        session.check((session.edits().get(number), type_seconds()) == ("0", "0"), "recording without a limit, until a number is typed", session.edits())
         session.click(number + "-instead")
         for control, option in (("plugin-display", "0"), ("plugin-source", session.device[0])):
             session.click(control)
@@ -282,6 +283,7 @@ def run(options) -> int:
             program.close()
         session.settle(20)
         check_wave(session, Path(program.files[0]), round(frames), "the dragged file")
+        session.check(not session.panel(NAME)["floating"], "back again, the panel is still docked")
         session.check(len(session.files()[0]) == 1 and total() == 2, "dragging it out adds nothing to the library")
 
         # Everything: the button does not care about the selection, the right button does.
