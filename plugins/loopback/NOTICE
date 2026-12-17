@@ -1,0 +1,9 @@
+Harken Loopback
+
+miniaudio 0.11.24
+Copyright 2025 David Reid
+https://github.com/mackron/miniaudio
+Converts samples and writes WAV files. Used under MIT No Attribution (MIT-0).
+
+Recording in a loop, then selecting and dragging out of it, was inspired by
+BirdBird's Global Sampler for REAPER. No code, artwork or binaries of it are included.
