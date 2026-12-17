@@ -41986,7 +41986,7 @@ void RenderUI(AppState& state) {
         viewport->DpiScale, bandAvailableHeight,
         bandCenterWidth, minContentHeight);
     const auto floatOverflowBand = [&](aura::ui::dock::DockSide side, bool overflow) {
-        if (!overflow) return;
+        if (!overflow || mainWorkH <= 0.0f) return; // back from being minimized, the first frame has no size yet
         struct Entry { const char* id; PanelState* panel; };
         const Entry entries[] = {{"filter", &state.panelSidebar}, {"info", &state.panelFileInfo},
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
