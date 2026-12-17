@@ -243,6 +243,10 @@ inline bool ShouldCommitRegionDragPlayback(
     return isDraggingRegion && (mouseReleased || !mouseDown);
 }
 
+inline bool HasWaveformExportDragDistance(float deltaX, float deltaY) {
+    return deltaX * deltaX + deltaY * deltaY > 9.0f;
+}
+
 inline int ComputeWaveformTimeLabelCount(
     float widthPx,
     float minLabelSpacingPx,

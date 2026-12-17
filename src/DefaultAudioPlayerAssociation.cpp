@@ -170,7 +170,19 @@ bool IsSystemDefaultAudioPlayer() {
     return false;
 }
 
+bool RegisterPluginPackagesUnder(const std::string& hkcuRootUtf8) {
+    if (Platform::HarkenUserData::HostUserStateWritesSuppressed()) return false;
+    const auto executable = Platform::GetExecutablePath();
+    if (executable.status != Platform::ExecutablePathStatus::Success) return false;
+    const std::string classes = ClassesRoot(hkcuRootUtf8);
+    return Platform::WriteRegistryString(Platform::RegistryHive::CurrentUser, Join(classes, ".harkenplugin"), "", "HarkenSearch.Plugin") &&
+           Platform::WriteRegistryString(Platform::RegistryHive::CurrentUser, Join(classes, "HarkenSearch.Plugin"), "", "Harken plugin") &&
+           Platform::WriteRegistryString(Platform::RegistryHive::CurrentUser, Join(classes, "HarkenSearch.Plugin\\shell\\open\\command"), "",
+                                         "\"" + executable.pathUtf8 + "\" \"%1\"");
+}
+
 void RegisterOpenWith() {
+    (void)RegisterPluginPackagesUnder("");
     (void)RegisterDefaultProgramsCapabilities();
 }
 

@@ -1,0 +1,67 @@
+# Plugins: the small tool windows that are installed on demand (sdk/include/harken_plugin.h).
+if(NOT WIN32)
+    return()
+endif()
+
+set(HARKEN_PLUGIN_SOURCES
+    src/plugins/PluginHost.cpp
+    src/plugins/PluginHostApi.cpp
+    src/plugins/PluginManifest.cpp
+    src/plugins/PluginPackage.cpp
+    src/plugins/PluginStore.cpp
+    src/platform/plugin_module_win32.cpp)
+
+target_sources(HarkenSearch PRIVATE ${HARKEN_PLUGIN_SOURCES})
+
+add_library(PluginProbe MODULE EXCLUDE_FROM_ALL tests/plugins/probe_plugin.cpp)
+target_compile_features(PluginProbe PRIVATE cxx_std_17)
+target_compile_options(PluginProbe PRIVATE /utf-8 /W4)
+
+add_library(PluginTestSupport STATIC EXCLUDE_FROM_ALL
+    ${HARKEN_PLUGIN_SOURCES}
+    src/ed25519/tweetnacl.c
+    src/platform/file_hash_win32.cpp
+    src/platform/filesystem_std.cpp
+    src/platform/filesystem_win32.cpp
+    src/platform/harken_legacy_data_migrator.cpp
+    src/platform/harken_user_data_layout.cpp
+    src/platform/system_win32.cpp
+    src/platform/text_encoding_ascii.cpp
+    src/platform/text_encoding_win32.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp)
+target_include_directories(PluginTestSupport PUBLIC src ${IMGUI_DIR})
+target_compile_features(PluginTestSupport PUBLIC cxx_std_17)
+target_compile_options(PluginTestSupport PUBLIC /utf-8 PRIVATE /W4)
+target_link_libraries(PluginTestSupport PUBLIC bcrypt)
+
+foreach(_plugin_test IN ITEMS store host)
+    string(SUBSTRING ${_plugin_test} 0 1 _first)
+    string(SUBSTRING ${_plugin_test} 1 -1 _rest)
+    string(TOUPPER ${_first} _first)
+    add_executable(TestPlugin${_first}${_rest} EXCLUDE_FROM_ALL tests/plugins/test_plugin_${_plugin_test}.cpp)
+    target_link_libraries(TestPlugin${_first}${_rest} PRIVATE PluginTestSupport)
+    add_test(NAME Plugin${_first}${_rest} COMMAND TestPlugin${_first}${_rest})
+    set_tests_properties(Plugin${_first}${_rest} PROPERTIES TIMEOUT 120)
+endforeach()
+
+add_executable(TestSpectrogramColumns EXCLUDE_FROM_ALL tests/plugins/test_spectrogram_columns.cpp)
+target_include_directories(TestSpectrogramColumns PRIVATE src)
+target_compile_features(TestSpectrogramColumns PRIVATE cxx_std_17)
+target_compile_options(TestSpectrogramColumns PRIVATE /utf-8 /W4)
+add_test(NAME PluginSpectrogramColumns COMMAND TestSpectrogramColumns)
+
+# Loads one package and measures it, for sdk/tools/check_plugin.py.
+add_executable(HarkenPluginCheck EXCLUDE_FROM_ALL tools/plugin_check/main.cpp src/miniz_impl.cpp)
+target_link_libraries(HarkenPluginCheck PRIVATE PluginTestSupport psapi)
+
+target_compile_definitions(TestPluginHost PRIVATE PLUGIN_PROBE_PATH="$<TARGET_FILE:PluginProbe>")
+add_dependencies(TestPluginHost PluginProbe)
+
+add_test(NAME PluginTools COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugins/test_plugin_tools.py"
+    --build-dir "${CMAKE_CURRENT_BINARY_DIR}/Testing/plugin-tools" --cmake "${CMAKE_COMMAND}"
+    --probe "$<TARGET_FILE:PluginProbe>" --runner "$<TARGET_FILE:HarkenPluginCheck>")
+set_tests_properties(PluginTools PROPERTIES TIMEOUT 300)
+add_custom_target(PluginTests DEPENDS TestPluginStore TestPluginHost TestSpectrogramColumns PluginProbe HarkenPluginCheck)

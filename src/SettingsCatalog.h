@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 namespace harken::settings {
-enum class Page { Common, Appearance, Audio, DawIntegration, Search, Library, Interaction, Personal, Backup, Diagnostics, ExternalAi };
+enum class Page { Common, Appearance, Audio, DawIntegration, Search, Library, Interaction, Personal, Backup, Diagnostics, ExternalAi, Plugins };
 struct Entry {
     std::string id; Page page; int group;
     std::string zh, en, ja, keywords;
@@ -120,12 +120,25 @@ inline const std::vector<Entry>& Catalog() {
         {u8"overlay",Page::Diagnostics,0,LStr::Set_DiagShowOverlay,u8"诊断 浮层"},
         {u8"diagnosticTools",Page::Diagnostics,0,LStr::Set_DiagnosticsLogging,u8"诊断 日志 导出 清理 开发"},
         {u8"externalAi",Page::ExternalAi,0,LStr::SetUX_ExternalAiMcp,u8"外部 AI MCP 授权 访问 library external ai"},
+#ifdef _WIN32
+        {"plugins",Page::Plugins,0,LStr::Plugins_Title,u8"插件 安装 卸载 更新 扩展 plugin install uninstall update extension プラグイン"},
+#endif
     };
     return entries;
 }
 inline std::string FoldAscii(std::string value) {
     for (char& c : value) if (static_cast<unsigned char>(c) < 128) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return value;
+}
+inline std::vector<std::string> QueryWords(const std::string& query) {
+    std::istringstream stream(FoldAscii(query));
+    std::vector<std::string> words;
+    for (std::string word; stream >> word;) words.push_back(word);
+    return words;
+}
+inline bool ContainsAll(const std::string& text, const std::vector<std::string>& words) {
+    const auto folded = FoldAscii(text);
+    return std::all_of(words.begin(), words.end(), [&](const auto& word) { return folded.find(word) != std::string::npos; });
 }
 inline bool Available(const Entry& entry, bool diagnostics, bool schedule, bool lufs) {
     // Keep legacy field/translation identities, but expose only the unified mode.
@@ -136,15 +149,12 @@ inline bool Available(const Entry& entry, bool diagnostics, bool schedule, bool 
            (lufs || entry.id != "showLufs");
 }
 inline std::vector<const Entry*> Search(const std::string& query, bool diagnostics, bool schedule = true, bool lufs = true) {
-    std::istringstream stream(FoldAscii(query));
-    std::vector<std::string> tokens;
-    for (std::string token; stream >> token;) tokens.push_back(token);
+    const auto words = QueryWords(query);
     std::vector<const Entry*> results;
-    if (tokens.empty()) return results;
+    if (words.empty()) return results;
     for (const auto& entry : Catalog()) {
         if (!Available(entry, diagnostics, schedule, lufs)) continue;
-        const auto haystack = FoldAscii(entry.zh + " " + entry.en + " " + entry.ja + " " + entry.keywords);
-        if (std::all_of(tokens.begin(), tokens.end(), [&](const auto& token) { return haystack.find(token) != std::string::npos; })) results.push_back(&entry);
+        if (ContainsAll(entry.zh + " " + entry.en + " " + entry.ja + " " + entry.keywords, words)) results.push_back(&entry);
     }
     return results;
 }

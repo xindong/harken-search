@@ -90,6 +90,7 @@
 #include "MetadataReader.h"
 #include "MiniWaveformRender.h"
 #include "SpectrogramMath.h"
+#include "SpectrogramColumnRenderer.h"
 #include "SpectrumFft.h"
 #include "WaveformSpectralAnalysis.h"
 #include "FloatingPanelLayout.h"
@@ -3032,15 +3033,40 @@ bool PitchKnob(const char* label, float* value, float minVal, float maxVal, floa
     return valueChanged;
 }
 
+// Places in Harken's own window that take a dragged file. Windows runs such a drag, so ImGui
+// does not see it.
+struct FileDragInside {
+    std::function<bool(POINT)> over;
+    bool dropped = false;
+};
+
 #ifdef _WIN32
 #ifndef WM_COPYGLOBALDATA
 #define WM_COPYGLOBALDATA 0x0049
 #endif
 
+#if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
+std::optional<POINT> g_qaDragPointer; // where the pointer is, on a desktop that has none
+#endif
+
+// Where the pointer is while Windows runs a drag, and whether that is over Harken.
+static bool DragOverHarken(POINT& pointer) {
+    bool known = GetCursorPos(&pointer);
+#if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
+    if (g_qaDragPointer) {
+        pointer = *g_qaDragPointer;
+        known = true;
+    }
+#endif
+    const HWND window = known ? GetAncestor(WindowFromPoint(pointer), GA_ROOT) : nullptr;
+    return window && ImGui::FindViewportByPlatformHandle(window);
+}
+
 // Drag & Drop Support (IDropSource implementation)
 
 class DropSource : public IDropSource {
 public:
+    explicit DropSource(FileDragInside* inside) : inside_(inside) {}
     LONG m_refCount = 1;
 
     // IUnknown
@@ -3067,14 +3093,25 @@ public:
     // IDropSource
     HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL fEscapePressed, DWORD grfKeyState) override {
         if (fEscapePressed) return DRAGDROP_S_CANCEL;
-        if (!(grfKeyState & MK_LBUTTON)) return DRAGDROP_S_DROP;
-        return S_OK;
+        if (grfKeyState & MK_LBUTTON) return S_OK;
+        POINT pointer{};
+        if (!inside_ || !DragOverHarken(pointer)) return DRAGDROP_S_DROP;
+        inside_->dropped = inside_->over(pointer); // elsewhere in Harken nothing happens
+        return DRAGDROP_S_CANCEL;
     }
 
     HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD dwEffect) override {
+        POINT pointer{};
+        const bool harken = inside_ && DragOverHarken(pointer), takes = harken && inside_->over(pointer);
+        if (inside_) HarkenSearch::AudioDragCard::SetDropIndicator(takes);
         HarkenSearch::AudioDragCard::UpdateDragPosition();
-        return DRAGDROP_S_USEDEFAULTCURSORS;
+        if (!harken) return DRAGDROP_S_USEDEFAULTCURSORS;
+        SetCursor(LoadCursorW(nullptr, takes ? IDC_ARROW : IDC_NO));
+        return S_OK;
     }
+
+private:
+    FileDragInside* inside_;
 };
 
 class FileDataObject : public IDataObject {
@@ -3430,12 +3467,12 @@ void SuppressDefaultDragImage(IDataObject* dataObject);
 // Start drag operation for files
 #endif
 
-void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,
-                   unsigned short fileFormat = 0) {
+bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,
+                   unsigned short fileFormat = 0, FileDragInside* inside = nullptr) {
 #ifdef _WIN32
-    if (files.empty()) return;
-    if (g_isDragging) return;  // Prevent re-entry
-    if (g_dragInitiated) return;  // Already initiated drag for this click
+    if (files.empty()) return false;
+    if (g_isDragging) return false;  // Prevent re-entry
+    if (g_dragInitiated) return false;  // Already initiated drag for this click
     MaybePausePlaybackOnInScopeDragStart();
     bool shouldHideWindow = g_hideWindowOnDrag;
     WINDOWPLACEMENT savedPlacement = { sizeof(WINDOWPLACEMENT) };
@@ -3505,7 +3542,7 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
             }
         };
         FileDataObject* pDataObject = new FileDataObject(files, fileFormat ? fileFormat : CF_HDROP);
-        DropSource* pDropSource = new DropSource();
+        DropSource* pDropSource = new DropSource(inside);
         SuppressDefaultDragImage(pDataObject);
 
         // Diagnostic: log file count and first few paths for drag debugging
@@ -3520,7 +3557,7 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         HarkenSearch::AudioDragCard::BeginDrag(card);
         HRESULT dragHr = DoDragDrop(pDataObject, pDropSource, DROPEFFECT_COPY, &dwEffect);
         const bool dropSucceeded = (dragHr == DRAGDROP_S_DROP && dwEffect != 0);
-        HarkenSearch::AudioDragCard::EndDrag(dropSucceeded);
+        HarkenSearch::AudioDragCard::EndDrag(dropSucceeded || (inside && inside->dropped));
         if (FAILED(dragHr)) {
             AppendDiagLogF(L"StartFileDrag: DoDragDrop failed hr=0x%08X", (unsigned int)dragHr);
         }
@@ -3581,6 +3618,7 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         finalizeDragState(true);
         // g_suppressImGuiDragTooltipFrames will count down in main loop
         // Keep g_dragInitiated set until mouse release.
+        return dropSucceeded;
     } catch (...) {
         AppendDiagLogLine(L"StartFileDrag: exception caught, drag aborted");
         HarkenSearch::AudioDragCard::CancelNow();
@@ -3593,7 +3631,9 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
 #else
     (void)files;
     (void)origin;
+    (void)inside;
 #endif
+    return false;
 }
 
 // Drag temp files (cleaned up FIFO to avoid unbounded growth)
@@ -5815,6 +5855,38 @@ static bool RemoveKeyValueFileEntry(const std::string& pathUtf8, const std::stri
 
 // SECTION 3 - App Settings IO
 
+// Shared by the panels Harken has and the ones plugins bring along.
+static void LoadPanelState(std::unordered_map<std::string, std::string>& kv, const std::string& prefix, PanelState& p) {
+    p.visible = ParseBool(kv[prefix + "_visible"], p.visible);
+    p.floating = ParseBool(kv[prefix + "_floating"], p.floating);
+    p.dockedWidth = ParseFloat(kv[prefix + "_dockedWidth"], p.dockedWidth);
+    p.dockedHeight = ParseFloat(kv[prefix + "_dockedHeight"], p.dockedHeight);
+    p.floatX = ParseFloat(kv[prefix + "_floatX"], p.floatX);
+    p.floatY = ParseFloat(kv[prefix + "_floatY"], p.floatY);
+    p.floatW = ParseFloat(kv[prefix + "_floatW"], p.floatW);
+    p.floatH = ParseFloat(kv[prefix + "_floatH"], p.floatH);
+    p.dockSide = (DockSide)ParseInt(kv[prefix + "_dockSide"], (int)p.dockSide);
+    p.monitorId = kv[prefix + "_monitorId"];
+    const auto monitorRelX = kv.find(prefix + "_monitorRelX");
+    const auto monitorRelY = kv.find(prefix + "_monitorRelY");
+    if (monitorRelX != kv.end() && monitorRelY != kv.end()) {
+        p.monitorRelX = ParseFloat(monitorRelX->second, 0.0f);
+        p.monitorRelY = ParseFloat(monitorRelY->second, 0.0f);
+        p.hasMonitorRelative = true;
+    }
+    p.restoreClampPending = true;
+}
+
+static std::string PluginPanelKey(const PluginPanel& panel) {
+    return "plugin." + panel.module.substr(std::strlen("mod-plugin-")) + ".panel";
+}
+
+static PluginPanel* FindPluginPanel(AppState& state, std::string_view module) {
+    for (auto& panel : state.pluginPanels)
+        if (panel.module == module) return &panel;
+    return nullptr;
+}
+
 void LoadAppSettings(AppState& state) {
     // Seed the built-in dial presets before either first-launch early return.
     // A clean open-source profile must show the preset switcher without
@@ -5836,26 +5908,10 @@ void LoadAppSettings(AppState& state) {
     state.similarSoundsPreset = static_cast<SimilarityPreset>(std::clamp(ParseInt(kv["similarPreset"], 0), 0, 4));
 
     // Panel states (new unified system)
-    auto loadPanel = [&](const std::string& prefix, AppState::PanelState& p) {
-        p.visible = ParseBool(kv[prefix + "_visible"], p.visible);
-        p.floating = ParseBool(kv[prefix + "_floating"], p.floating);
-        p.dockedWidth = ParseFloat(kv[prefix + "_dockedWidth"], p.dockedWidth);
-        p.dockedHeight = ParseFloat(kv[prefix + "_dockedHeight"], p.dockedHeight);
-        p.floatX = ParseFloat(kv[prefix + "_floatX"], p.floatX);
-        p.floatY = ParseFloat(kv[prefix + "_floatY"], p.floatY);
-        p.floatW = ParseFloat(kv[prefix + "_floatW"], p.floatW);
-        p.floatH = ParseFloat(kv[prefix + "_floatH"], p.floatH);
-        p.dockSide = (DockSide)ParseInt(kv[prefix + "_dockSide"], (int)p.dockSide);
-        p.monitorId = kv[prefix + "_monitorId"];
-        const auto monitorRelX = kv.find(prefix + "_monitorRelX");
-        const auto monitorRelY = kv.find(prefix + "_monitorRelY");
-        if (monitorRelX != kv.end() && monitorRelY != kv.end()) {
-            p.monitorRelX = ParseFloat(monitorRelX->second, 0.0f);
-            p.monitorRelY = ParseFloat(monitorRelY->second, 0.0f);
-            p.hasMonitorRelative = true;
-        }
-        p.restoreClampPending = true;
-    };
+    auto loadPanel = [&](const std::string& prefix, AppState::PanelState& p) { LoadPanelState(kv, prefix, p); };
+    state.settings.pluginValues.clear();
+    for (const auto& [key, value] : kv)
+        if (key.compare(0, 7, "plugin.") == 0 || key.compare(0, 8, "plugins.") == 0) state.settings.pluginValues[key] = value;
     loadPanel("panelSidebar", state.panelSidebar);
     loadPanel("panelFileInfo", state.panelFileInfo);
     loadPanel("panelWaveform", state.panelWaveform);
@@ -6896,6 +6952,12 @@ bool TrySaveAppSettings(const AppState& state, std::optional<bool> monoModeOverr
     savePanel("panelTransfer", state.panelTransfer);
     savePanel("panelBatchEdit", state.panelBatchEdit);
     savePanel("panelClipTracks", state.panelClipTracks);
+    for (const auto& [key, value] : state.settings.pluginValues) items.push_back({key, value});
+    for (const auto& panel : state.pluginPanels) {
+        auto saved = panel.state;
+        if (!panel.running) saved.visible = panel.wanted;
+        savePanel(PluginPanelKey(panel), saved);
+    }
     items.push_back({"dockTabGroups", state.dockTabGroups.Save()});
     if (state.dockTabGroups.Find("similar-sounds"))
         savePanel("panelDockSimilar", state.panelSimilarSounds);
@@ -18066,6 +18128,8 @@ bool AddFileIdsToPlaylist(AppState& state,
     return true;
 }
 
+#include "PluginWorkspace.inl"
+
 bool AddFolderPathToPlaylist(AppState& state,
                                     int64_t playlistId,
                                     const char* folderPath,
@@ -20471,6 +20535,9 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     ImGui::EndPopup();
                 }
 
+#ifdef _WIN32
+                NotePluginPlaylist(pl.id);
+#endif
                 if (ImGui::BeginDragDropTarget()) {
                     bool playlistChanged = false;
 // Folder rows accept a dragged PLAYLIST_ID to re-parent (Task 8)
@@ -24649,13 +24716,6 @@ void ApplyThemeForSettings(const AppState& state, float scale) {
 
 // FFT and spectrogram generation
 
-// Readable spectrogram heat color mapping.
-static ImU32 SpectrogramColor(float magnitude, float freqRatio) {
-    (void)freqRatio;
-    const SpectrogramRgb rgb = MapReadableSpectrogramHeatRgb(magnitude);
-    return IM_COL32(rgb.r, rgb.g, rgb.b, 255);
-}
-
 static float SpectrogramFrequencyToScreenY(const ImVec2& rectMin,
                                            const ImVec2& rectMax,
                                            float frequencyHz,
@@ -25443,88 +25503,11 @@ static bool GenerateSpectrogramPixels(const std::string& filePath, std::vector<u
         progressiveReadyCols->store(endCol, std::memory_order_release);
     };
 
-    struct SpectrogramBankRuntime {
-        int fftSize = 0;
-        int numBins = 0;
-        float freqPerBin = 0.0f;
-        float magnitudeScale = 0.0f;
-        std::vector<float> window;
-        std::vector<std::complex<float>> fftData;
-    };
-
-    auto buildBankRuntime = [&](int bankFftSize) {
-        SpectrogramBankRuntime runtime;
-        runtime.fftSize = std::clamp(bankFftSize, 512, 16384);
-        runtime.numBins = runtime.fftSize / 2;
-        runtime.freqPerBin = (float)decodeSR / (float)runtime.fftSize;
-        runtime.window.resize((size_t)runtime.fftSize);
-        runtime.fftData.resize((size_t)runtime.fftSize);
-
-        // Blackman-Harris window for reduced spectral leakage.
-        const float a0 = 0.35875f, a1 = 0.48829f, a2 = 0.14128f, a3 = 0.01168f;
-        const float pi = 3.14159265358979f;
-        float windowSum = 0.0f;
-        for (int i = 0; i < runtime.fftSize; i++) {
-            const float n = (float)i / (float)(runtime.fftSize - 1);
-            runtime.window[(size_t)i] = a0
-                - a1 * cosf(2.0f * pi * n)
-                + a2 * cosf(4.0f * pi * n)
-                - a3 * cosf(6.0f * pi * n);
-            windowSum += runtime.window[(size_t)i];
-        }
-        runtime.magnitudeScale = ComputeSpectrogramWindowMagnitudeScale(windowSum, runtime.fftSize);
-        return runtime;
-    };
-
-    const float spectrogramDurationSeconds = (decodeSR > 0)
-        ? (float)((double)timelineFrames / (double)decodeSR)
-        : 0.0f;
-    const SpectrogramMultiresFftBank fftBank = BuildSpectrogramMultiresFftBank(fftSize, spectrogramDurationSeconds);
-    std::vector<SpectrogramBankRuntime> bankRuntimes;
-    bankRuntimes.reserve(3);
-    auto ensureBankRuntime = [&](int bankFftSize) -> SpectrogramBankRuntime& {
-        for (auto& runtime : bankRuntimes) {
-            if (runtime.fftSize == bankFftSize) {
-                return runtime;
-            }
-        }
-        bankRuntimes.push_back(buildBankRuntime(bankFftSize));
-        return bankRuntimes.back();
-    };
-    ensureBankRuntime(fftBank.lowFftSize);
-    if (fftBank.enabled) {
-        ensureBankRuntime(fftBank.midFftSize);
-        ensureBankRuntime(fftBank.highFftSize);
-    }
-
-    auto findBankRuntime = [&](int bankFftSize) -> SpectrogramBankRuntime& {
-        for (auto& runtime : bankRuntimes) {
-            if (runtime.fftSize == bankFftSize) {
-                return runtime;
-            }
-        }
-        return ensureBankRuntime(bankFftSize);
-    };
-
-    auto magnitudeAtFrequency = [&](const SpectrogramBankRuntime& runtime, float freqHz) {
-        const float binF = freqHz / runtime.freqPerBin;
-        int bin0 = (int)binF;
-        int bin1 = bin0 + 1;
-        const float frac = binF - (float)bin0;
-        bin0 = std::clamp(bin0, 1, runtime.numBins - 1);
-        bin1 = std::clamp(bin1, 1, runtime.numBins - 1);
-
-        const float mag0 = std::abs(runtime.fftData[(size_t)bin0]);
-        const float mag1 = std::abs(runtime.fftData[(size_t)bin1]);
-        return (mag0 * (1.0f - frac) + mag1 * frac) * runtime.magnitudeScale;
-    };
-
-    DIAG_ACTION_FMT("Spectrogram",
-        "FftBank: enabled=%d low=%d mid=%d high=%d file=%s",
-        fftBank.enabled ? 1 : 0,
-        fftBank.lowFftSize,
-        fftBank.midFftSize,
-        fftBank.highFftSize,
+    const auto duration = static_cast<float>(static_cast<double>(timelineFrames) / decodeSR);
+    SpectrogramColumnRenderer renderer(fftSize, decodeSR, duration, texHeight);
+    const auto& fftBank = renderer.Plan();
+    DIAG_ACTION_FMT("Spectrogram", "FftBank: enabled=%d low=%d mid=%d high=%d file=%s",
+        fftBank.enabled ? 1 : 0, fftBank.lowFftSize, fftBank.midFftSize, fftBank.highFftSize,
         PathSuffixForDiag(filePath, 64).c_str());
 
     // Process each time frame
@@ -25537,54 +25520,10 @@ static bool GenerateSpectrogramPixels(const std::string& filePath, std::vector<u
             }
         }
 
-        // Time alignment fix:
-        // Texture U must represent the same normalized full-file timeline as
-        // waveform/playhead drawing. Anchor each FFT window by its center and
-        // allow zero padding at the ends; anchoring the final column to
-        // framesRead - fftSize compresses the spectrogram time axis and makes
-        // late peaks drift right of the mini/main waveform.
-        for (auto& runtime : bankRuntimes) {
-            const int samplePos = ComputeSpectrogramWindowStartForColumn(col, texWidth, timelineFrames, runtime.fftSize);
-            for (int i = 0; i < runtime.fftSize; i++) {
-                const int idx = samplePos + i;
-                const float sample = (idx >= 0 && idx < (int)framesRead) ? samples[(size_t)idx] : 0.0f;
-                runtime.fftData[(size_t)i] = std::complex<float>(sample * runtime.window[(size_t)i], 0.0f);
-            }
-            ForwardSpectrumFft(runtime.fftData);
-        }
-
-        // Extract magnitude and map to texture using log-frequency placement.
-        // Low frequencies keep the full FFT for frequency discrimination while
-        // higher bands use shorter banks for better transient/time readability.
-        const float actualSR = (float)decodeSR;
-
-        for (int row = 0; row < texHeight; row++) {
-            // row 0 = low freq, row texHeight-1 = high freq
-            float t = (float)row / (texHeight - 1);
-
-            float freqHz = SpectrogramReadableNormToFrequencyHz(t, actualSR);
-            const SpectrogramFftBlend fftBlend = SelectSpectrogramFftBlendForFrequency(fftBank, freqHz);
-            const SpectrogramBankRuntime& primaryBank = findBankRuntime(fftBlend.primaryFftSize);
-            float magnitude = magnitudeAtFrequency(primaryBank, freqHz);
-            if (fftBlend.secondaryFftSize != fftBlend.primaryFftSize && fftBlend.secondaryWeight > 0.0f) {
-                const SpectrogramBankRuntime& secondaryBank = findBankRuntime(fftBlend.secondaryFftSize);
-                const float secondaryMagnitude = magnitudeAtFrequency(secondaryBank, freqHz);
-                magnitude = magnitude * (1.0f - fftBlend.secondaryWeight)
-                    + secondaryMagnitude * fftBlend.secondaryWeight;
-            }
-
-            float normalized = NormalizeSpectrogramMagnitudeForReadability(magnitude);
-
-            ImU32 color = SpectrogramColor(normalized, t);
-
-            // Write to texture (flip Y for OpenGL - low freq at bottom)
-            int texRow = texHeight - 1 - row;
-            int pixelIdx = (texRow * texWidth + col) * 4;
-            pixels[pixelIdx + 0] = (color >> 0) & 0xFF;
-            pixels[pixelIdx + 1] = (color >> 8) & 0xFF;
-            pixels[pixelIdx + 2] = (color >> 16) & 0xFF;
-            pixels[pixelIdx + 3] = 255;
-        }
+        const auto center = static_cast<int64_t>(ComputeSpectrogramWindowStartForColumn(
+            col, texWidth, timelineFrames, fftSize)) + fftSize / 2;
+        renderer.Render(samples.data(), samples.size(), center,
+                        pixels.data() + static_cast<size_t>(col) * 4, static_cast<size_t>(texWidth) * 4);
 
         // Progressive publish: reveal spectrogram left->right while background FFT is still running.
         if ((col & 63) == 63) {
@@ -29991,6 +29930,9 @@ static void MirrorDockRootExtent(AppState& state, aura::ui::dock::DockSide root,
         for (const auto& entry : entries)
             if (aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(root), entry.id))
                 entry.panel->dockedHeight = rect.height;
+        for (auto& plugin : state.pluginPanels)
+            if (aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(root), plugin.module.c_str()))
+                plugin.state.dockedHeight = rect.height;
     }
 }
 
@@ -31176,10 +31118,14 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
 
         auto wfPtr = state.audioEngine.getWaveformData();
         const auto& fileInfo = state.audioEngine.getFileInfo();
+#ifdef _WIN32
+        NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
+#endif
 
         // 1. 只要 Engine 加载了文件，波形区域就应该是激活状态，不看 peaks 是否生成
         // A database switch invalidates waveform state from the previous database.
-        bool isAudioLoaded = state.audioEngine.isLoaded() && (state.currentFileId > 0 || state.viewMode == ViewMode::Browser);
+        bool isAudioLoaded = state.audioEngine.isLoaded() && (state.currentFileId > 0 || state.viewMode == ViewMode::Browser ||
+            (!state.pluginAudition.empty() && state.audioEngine.getLoadedFilePath() == state.pluginAudition));
 
         // 主波形只在"稳定正式态"时才直接显示；
         // 中间态（粗精度 / 错通道 / 仍在 pending）先走 mini 或占位，避免闪一下。
@@ -31954,9 +31900,8 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
         // Export drag
         if (state.uiState.isDraggingToExport && ImGui::IsMouseDown(0)) {
             ImVec2 mousePos = ImGui::GetMousePos();
-            float dragDist = sqrtf((mousePos.x - state.uiState.exportDragStart.x) * (mousePos.x - state.uiState.exportDragStart.x) +
-                                   (mousePos.y - state.uiState.exportDragStart.y) * (mousePos.y - state.uiState.exportDragStart.y));
-            if (dragDist > 3.0f) {
+            if (HasWaveformExportDragDistance(mousePos.x - state.uiState.exportDragStart.x,
+                                              mousePos.y - state.uiState.exportDragStart.y)) {
                 if (state.audioEngine.isLoaded()) {
                     const RECT sourceRect = WaveformScreenRect(waveformPos.x, waveformPos.y, waveformWidth, waveformHeight);
                     DragCardOrigin dragOrigin = MakeRegionDragOrigin(state.audioEngine, true, sourceRect);
@@ -33796,6 +33741,14 @@ void RenderUI(AppState& state) {
 #endif
     PumpExternalAiWriteBridge(state);
     PumpExternalAiMetadataRefresh(state);
+#ifdef _WIN32
+    StartPlugins(state);
+    // After everything else, whichever way this function is left.
+    const struct PluginTurn {
+        AppState& state;
+        ~PluginTurn() { RunPlugins(state); }
+    } pluginTurn{state};
+#endif
     // 批量改元数据是后台会话：每帧开头取一次结果，回填必须发生在界面线程。
     state.PumpMetadataBatch();
     if (state.pendingReverseRestore && state.settings.transportEffectVisibility.reverse &&
@@ -39598,6 +39551,11 @@ void RenderUI(AppState& state) {
             }
             ImGui::MenuItem(L(View_Spectrogram), nullptr, &state.showSpectrogram);
             ImGui::MenuItem(L(View_LoudnessOverlay), nullptr, &state.showLoudnessOverlay);
+            for (auto& plugin : state.pluginPanels) {
+                ImGui::PushID(plugin.module.c_str());
+                if (plugin.running && ImGui::MenuItem(plugin.title.c_str(), nullptr, &plugin.state.visible)) MarkSettingsDirty(state);
+                ImGui::PopID();
+            }
             if (harken::clippackage::AppEnabled &&
                 ImGui::MenuItem(L(View_ClipPackageTracks), nullptr, state.panelClipTracks.visible)) {
                 if (state.panelClipTracks.visible) {
@@ -40277,6 +40235,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-batch-edit") return &state.panelBatchEdit;
         if (id == "mod-relink") return &state.panelRelink;
         if (harken::clippackage::AppEnabled && id == "mod-clip-tracks") return &state.panelClipTracks;
+        if (auto* plugin = FindPluginPanel(state, id)) return &plugin->state;
         return nullptr;
     };
     const auto tabAvailable = [&](std::string_view id) {
@@ -40403,6 +40362,9 @@ void RenderUI(AppState& state) {
         state.panelRelink.floating, PanelSideToDockSide(state.panelRelink.dockSide), 0.28f);
     syncDockModuleVisibility("mod-clip-tracks", state.panelClipTracks.visible,
         state.panelClipTracks.floating, PanelSideToDockSide(state.panelClipTracks.dockSide), 0.24f);
+    for (const auto& plugin : state.pluginPanels)
+        syncDockModuleVisibility(plugin.module.c_str(), plugin.state.visible,
+            plugin.state.floating, PanelSideToDockSide(plugin.state.dockSide), 0.24f);
 
     const auto moduleDockedInRegion = [&](const char* moduleId, aura::ui::dock::DockSide region) {
         return aura::ui::dock::DockSubtreeContainsModule(g_dockLayout.RegionRoot(region), moduleId);
@@ -40436,6 +40398,8 @@ void RenderUI(AppState& state) {
             {"mod-clip-tracks", &state.panelClipTracks}};
         for (const auto& entry : entries)
             if (moduleDockedInRegion(entry.id, side)) return &entry.panel->dockedHeight;
+        for (auto& plugin : state.pluginPanels)
+            if (moduleDockedInRegion(plugin.module.c_str(), side)) return &plugin.state.dockedHeight;
         return nullptr;
     };
     const auto dockSavedHeight = [&](std::string_view id) {
@@ -40449,6 +40413,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-transfer") return state.panelTransfer.dockedHeight;
         if (id == "mod-batch-edit") return state.panelBatchEdit.dockedHeight;
         if (id == "mod-clip-tracks") return state.panelClipTracks.dockedHeight;
+        if (const auto* plugin = FindPluginPanel(state, id)) return plugin->state.dockedHeight;
         return 0.0f;
     };
     const float dockBandSplitter = aura::ui::dock::kDockBandSplitterHeight;
@@ -42021,7 +41986,7 @@ void RenderUI(AppState& state) {
         viewport->DpiScale, bandAvailableHeight,
         bandCenterWidth, minContentHeight);
     const auto floatOverflowBand = [&](aura::ui::dock::DockSide side, bool overflow) {
-        if (!overflow) return;
+        if (!overflow || mainWorkH <= 0.0f) return; // back from being minimized, the first frame has no size yet
         struct Entry { const char* id; PanelState* panel; };
         const Entry entries[] = {{"filter", &state.panelSidebar}, {"info", &state.panelFileInfo},
             {"similar-sounds", &state.panelSimilarSounds}, {"search-results", &g_searchResultsDockPanel},
@@ -42030,14 +41995,15 @@ void RenderUI(AppState& state) {
             {"mod-batch-edit", &state.panelBatchEdit},
             {"mod-relink", &state.panelRelink},
             {"mod-clip-tracks", &state.panelClipTracks}};
-        for (const auto& entry : entries) {
-            if (!moduleDockedInRegion(entry.id, side)) continue;
-            auto& panel = *entry.panel;
-            const auto minimum = aura::ui::dock::DockModuleMinimum(entry.id, viewport->DpiScale);
-            if (FloatDockedPanel(entry.id, panel, {panel.floatX, panel.floatY,
+        const auto floatModule = [&](const char* id, PanelState& panel) {
+            if (!moduleDockedInRegion(id, side)) return;
+            const auto minimum = aura::ui::dock::DockModuleMinimum(id, viewport->DpiScale);
+            if (FloatDockedPanel(id, panel, {panel.floatX, panel.floatY,
                     std::max(panel.floatW, minimum.width), std::max(panel.floatH, minimum.height)}))
                 state.settingsDirty = true;
-        }
+        };
+        for (const auto& entry : entries) floatModule(entry.id, *entry.panel);
+        for (auto& plugin : state.pluginPanels) floatModule(plugin.module.c_str(), plugin.state);
     };
     floatOverflowBand(aura::ui::dock::DockSide::Bottom, dockBandReserve.floatBottom);
     floatOverflowBand(aura::ui::dock::DockSide::Top, dockBandReserve.floatTop);
@@ -42129,7 +42095,7 @@ void RenderUI(AppState& state) {
         return module == "info" || module == "similar-sounds" || module == "mod-ucs-browser" ||
                module == "mod-tag-browser" || module == "mod-workflow" ||
                module == "mod-transfer" || module == "mod-batch-edit" ||
-               module == "mod-relink" || module == "mod-clip-tracks";
+               module == "mod-relink" || module == "mod-clip-tracks" || module.substr(0, 11) == "mod-plugin-";
     };
     struct DockToolPalette {
         ImVec4 body;
@@ -42698,6 +42664,8 @@ void RenderUI(AppState& state) {
             DrawBatchEditPanel(state);
         } else if (module == "mod-relink") {
             aura::ui::RenderRelinkContent(state);
+        } else if (const auto* plugin = FindPluginPanel(state, module); plugin && plugin->draw) {
+            plugin->draw();
         }
     };
     const auto drawSimilarBodyPerimeter = [&](ImVec2 pos, ImVec2 size) {
@@ -42917,6 +42885,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-batch-edit") return L(Dlg_BatchOp);
         if (id == "mod-relink") return L(Relink_Title);
         if (id == "mod-clip-tracks") return L(View_ClipPackageTracks);
+        if (const auto* plugin = FindPluginPanel(state, id)) return plugin->title.c_str();
         return L(ModuleUI_TransferTitle);
     };
     auto detachDockTab = [&](std::string_view id, bool dragging) {
@@ -49001,6 +48970,9 @@ void RenderUI(AppState& state) {
             ImRect librarySwitchBounds = ImGui::GetCurrentTable()->InnerClipRect;
             librarySwitchBounds.Min.y = std::max(librarySwitchBounds.Min.y, librarySwitchBodyTop);
             resultsFeedbackBounds = ImGui::GetCurrentTable()->InnerClipRect;
+#ifdef _WIN32
+            NotePluginList(state, librarySwitchBounds);
+#endif
             DrawResultsFeedbackOverlay(resultsFeedbackBounds);
             ImDrawList* librarySwitchDrawList = ImGui::GetWindowDrawList();
             ImGui::EndTable();
@@ -52211,8 +52183,12 @@ void RenderUI(AppState& state) {
         // Generate spectrogram if needed（与 RenderHybridWaveformDock 解耦一致）
         auto wfPtr = state.audioEngine.getWaveformData();
         const auto& fileInfo = state.audioEngine.getFileInfo();
+#ifdef _WIN32
+        NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
+#endif
         // Require a current database record before showing loaded waveform state.
-        bool isAudioLoaded = state.audioEngine.isLoaded() && (state.currentFileId > 0 || state.viewMode == ViewMode::Browser);
+        bool isAudioLoaded = state.audioEngine.isLoaded() && (state.currentFileId > 0 || state.viewMode == ViewMode::Browser ||
+            (!state.pluginAudition.empty() && state.audioEngine.getLoadedFilePath() == state.pluginAudition));
         // Sticky gate: 首次等 detail 精度，避免 mini→detail 水平位移；同文件内保留 live。
         bool hasLiveWaveform = HasShowableMainWaveform(state, fileInfo, wfPtr);
         bool waveformValid = hasLiveWaveform;
@@ -53936,11 +53912,9 @@ void RenderUI(AppState& state) {
         // Handle export drag - start immediately when threshold reached
         if (state.uiState.isDraggingToExport && ImGui::IsMouseDown(0)) {
             ImVec2 mousePos = ImGui::GetMousePos();
-            float dragDist = sqrtf((mousePos.x - state.uiState.exportDragStart.x) * (mousePos.x - state.uiState.exportDragStart.x) +
-                                   (mousePos.y - state.uiState.exportDragStart.y) * (mousePos.y - state.uiState.exportDragStart.y));
-
             // Very low threshold for reliable drag initiation
-            if (dragDist > 3.0f) {
+            if (HasWaveformExportDragDistance(mousePos.x - state.uiState.exportDragStart.x,
+                                              mousePos.y - state.uiState.exportDragStart.y)) {
                 // Start the drag operation immediately
                 if (state.audioEngine.isLoaded()) {
 #ifdef __APPLE__
@@ -54480,6 +54454,8 @@ void RenderUI(AppState& state) {
             return PanelSideToDockSide(state.panelRelink.dockSide);
         if (std::strcmp(moduleId, "mod-clip-tracks") == 0)
             return PanelSideToDockSide(state.panelClipTracks.dockSide);
+        if (const auto* plugin = FindPluginPanel(state, moduleId))
+            return PanelSideToDockSide(plugin->state.dockSide);
         return DockSide::Left;
     };
 
@@ -54500,6 +54476,7 @@ void RenderUI(AppState& state) {
         if (std::strcmp(moduleId, "mod-batch-edit") == 0) return extent(state.panelBatchEdit);
         if (std::strcmp(moduleId, "mod-relink") == 0) return extent(state.panelRelink);
         if (std::strcmp(moduleId, "mod-clip-tracks") == 0) return extent(state.panelClipTracks);
+        if (const auto* plugin = FindPluginPanel(state, moduleId)) return extent(plugin->state);
         return 0.0f;
     };
 
@@ -54954,6 +54931,11 @@ void RenderUI(AppState& state) {
     renderFunctionFloatingWindow("mod-clip-tracks", state.panelClipTracks,
         &state.panelClipTracks.visible, L(View_ClipPackageTracks),
         "##FloatClipTracksMenu", clipTracksMinimum.width, clipTracksMinimum.height);
+    for (auto& plugin : state.pluginPanels) {
+        const auto minimum = aura::ui::dock::DockModuleMinimum(plugin.module);
+        renderFunctionFloatingWindow(plugin.module.c_str(), plugin.state, &plugin.state.visible,
+            plugin.title.c_str(), ("##FloatMenu-" + plugin.module).c_str(), minimum.width, minimum.height);
+    }
 
     if (g_searchResultsDockPanel.visible && g_searchResultsDockPanel.floating &&
         !state.dockTabGroups.Find("search-results")) {
@@ -55416,6 +55398,9 @@ void RenderUI(AppState& state) {
         renderFunctionDockedModule(leaf, "mod-clip-tracks", state.panelClipTracks,
             &state.panelClipTracks.visible, L(View_ClipPackageTracks),
             "##DockedClipTracks", "##DockedClipTracksMenu");
+        for (auto& plugin : state.pluginPanels)
+            renderFunctionDockedModule(leaf, plugin.module.c_str(), plugin.state, &plugin.state.visible,
+                plugin.title.c_str(), ("##Docked-" + plugin.module).c_str(), ("##DockedMenu-" + plugin.module).c_str());
     }
 
     {
