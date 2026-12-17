@@ -87,7 +87,7 @@ struct PluginPlace {
     int target = 0; // HK_DROP_
     std::int64_t id = 0;
     ImRect rect;
-    ImGuiViewport* viewport = nullptr;
+    ImGuiWindow* window = nullptr;
 };
 struct PluginPlaces {
     int frame = -1;
@@ -99,9 +99,17 @@ PluginPlace PluginPlaceAt(AppState& state, POINT pointer, std::uint32_t targets)
     const auto& before = g_pluginPlaces[(ImGui::GetFrameCount() - 1) & 1];
     const HWND window = GetAncestor(WindowFromPoint(pointer), GA_ROOT);
     if (!window || before.frame != ImGui::GetFrameCount() - 1) return {};
+    const auto under = [&](const ImRect& rect) {
+        const auto screen = WaveformScreenRect(rect.Min.x, rect.Min.y, rect.GetWidth(), rect.GetHeight());
+        return PtInRect(&screen, pointer) != 0;
+    };
+    // A floating panel, the plugin's own for one, may cover a place.
+    const ImGuiWindow* top = nullptr;
+    for (const auto* each : ImGui::GetCurrentContext()->Windows)
+        if (each->WasActive && !each->Hidden && !(each->Flags & ImGuiWindowFlags_NoMouseInputs) &&
+            each->Viewport->PlatformHandle == window && under(each->Rect())) top = each->RootWindow;
     for (auto place = before.list.rbegin(); place != before.list.rend(); ++place) {
-        const auto screen = WaveformScreenRect(place->rect.Min.x, place->rect.Min.y, place->rect.GetWidth(), place->rect.GetHeight());
-        if (!(place->target & targets) || place->viewport->PlatformHandle != window || !PtInRect(&screen, pointer)) continue;
+        if (!(place->target & targets) || place->window->RootWindow != top || !under(place->rect)) continue;
         const bool fillsItself = place->target == HK_DROP_PLAYLIST && !state.database.getSmartPlaylistFilter(place->id).empty();
         return fillsItself ? PluginPlace{} : *place;
     }
@@ -497,7 +505,7 @@ void UpdatePluginCard(AppState& state) {
     if (!cancelled && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
         ImGui::KeepAliveID(g_pluginCardId);
         if (place.target)
-            ImGui::GetForegroundDrawList(place.viewport)->AddRect(place.rect.Min, place.rect.Max,
+            ImGui::GetForegroundDrawList(place.window->Viewport)->AddRect(place.rect.Min, place.rect.Max,
                 ImGui::GetColorU32(ThemeColors::current().waveformSelectionEdge), 0.0f, 0, 1.0f);
         HarkenSearch::AudioDragCard::SetDropIndicator(place.target != 0);
         HarkenSearch::AudioDragCard::UpdateDragPosition();
@@ -541,12 +549,16 @@ static void NotePluginPlace(int target, ImRect rect, std::int64_t id = 0) {
 #if !(AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION)
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && g_pluginCard.empty()) return;
 #endif
-    const auto* window = ImGui::GetCurrentWindow();
+    auto* window = ImGui::GetCurrentWindow();
     rect.ClipWith(window->InnerClipRect);
     if (rect.GetWidth() <= 0.0f || rect.GetHeight() <= 0.0f) return;
     auto& places = g_pluginPlaces[ImGui::GetFrameCount() & 1];
     if (std::exchange(places.frame, ImGui::GetFrameCount()) != ImGui::GetFrameCount()) places.list.clear();
-    places.list.push_back({target, id, rect, window->Viewport});
+    places.list.push_back({target, id, rect, window});
+}
+// The item drawn last stands for a playlist.
+void NotePluginPlaylist(int64_t playlistId) {
+    NotePluginPlace(HK_DROP_PLAYLIST, {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, playlistId);
 }
 
 // Harken wants to close. True while a plugin still has to settle something with the user.

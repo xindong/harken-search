@@ -75,7 +75,7 @@
             typed=text;
             if (const auto entered=hp::ParseNumber(typed); entered && *entered>=field.low && *entered<=field.high) value=typed;
         }
-        if (ImGui::IsItemDeactivated()) set(hp::ParseNumber(typed).value_or(now));
+        if (ImGui::IsItemDeactivatedAfterEdit()) set(hp::ParseNumber(typed).value_or(now));
         else if (!ImGui::IsItemActive() && !other) typed=value;
         draw->AddRect(from,to,line,rounding);
         if (!instead) return;

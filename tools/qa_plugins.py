@@ -260,11 +260,14 @@ class Session:
             raise AssertionError(f"pointer {phase} was refused")
         self.settle(2)
 
+    def places(self, target, number=0):
+        """The middle of everything in the window that takes what a plugin drags."""
+        found = self.until(lambda: [place["rect"] for place in self.plugins()["places"]
+                                    if place["target"] == target and number in (0, place["id"])], f"place {target}")
+        return [((left + right) / 2, (top + bottom) / 2) for left, top, right, bottom in found]
+
     def place(self, target, number=0):
-        """The middle of something in the window that takes what a plugin drags."""
-        left, top, right, bottom = self.until(lambda: next((place["rect"] for place in self.plugins()["places"]
-                                                            if place["target"] == target and number in (0, place["id"])), None), f"place {target}")
-        return (left + right) / 2, (top + bottom) / 2
+        return self.places(target, number)[0]
 
     def drag(self, first, last, button="left", stay=0.0, shot=None):
         """Within Harken, which goes on drawing."""
