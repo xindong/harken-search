@@ -24,7 +24,10 @@
 
         const float height=ImGui::GetFrameHeight(),stroke=aura::ui::dpi::Px(1.4f),arm=ImGui::GetFontSize()*.3f,rounding=style.FrameRounding;
         const ImVec2 toggle=instead ? aura::ui::FittedActionButtonSize(instead->label.In(language).c_str(),ImVec2(0,height)) : ImVec2();
-        const float all=width-(instead ? toggle.x+style.ItemInnerSpacing.x : 0.f),middle=std::max(1.f,all-2.f*height);
+        const float gap=field.unit.empty() ? 0.f : ImGui::GetFontSize()*.25f,unit=ImGui::CalcTextSize(field.unit.c_str()).x;
+        const float beside=width-toggle.x-style.ItemInnerSpacing.x;
+        const bool below=instead && beside<2.f*height+ImGui::CalcTextSize("000000").x+gap+unit; // not enough room next to it
+        const float all=instead && !below ? beside : width,middle=std::max(1.f,all-2.f*height);
         const ImVec2 from=ImGui::GetCursorScreenPos(),to(from.x+all,from.y+height);
         auto* draw=ImGui::GetWindowDrawList();
         const auto line=ImGui::GetColorU32(ImGuiCol_Border);
@@ -53,8 +56,7 @@
         // The number stands in the middle together with its unit.
         char text[16]{};
         std::snprintf(text,sizeof(text),"%s",typed.c_str());
-        const float gap=field.unit.empty() ? 0.f : ImGui::GetFontSize()*.25f;
-        const float digits=ImGui::CalcTextSize(text).x,unit=ImGui::CalcTextSize(field.unit.c_str()).x;
+        const float digits=ImGui::CalcTextSize(text).x;
         const float pad=std::max(style.FramePadding.x*.5f,(middle-digits-gap-unit)*.5f);
         ImGui::SetCursorScreenPos(ImVec2(from.x+height,from.y));
         ImGui::SetNextItemWidth(middle);
@@ -77,7 +79,7 @@
         else if (!ImGui::IsItemActive() && !other) typed=value;
         draw->AddRect(from,to,line,rounding);
         if (!instead) return;
-        ImGui::SetCursorScreenPos(ImVec2(to.x+style.ItemInnerSpacing.x,from.y));
+        ImGui::SetCursorScreenPos(below ? ImVec2(from.x,to.y+style.ItemSpacing.y) : ImVec2(to.x+style.ItemInnerSpacing.x,from.y));
         if (aura::ui::ActionButton(instead->label.In(language).c_str(),toggle,other ? aura::ui::ButtonVariant::PrimarySearch : aura::ui::ButtonVariant::Secondary)) {
             if (other) set(now);
             else value=instead->value;
