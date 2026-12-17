@@ -243,7 +243,7 @@ public:
                 record.fileSize = static_cast<std::int64_t>(Platform::FileSystem::ProbeRegularFile(record.filePath).sizeBytes);
                 state_.database.probeAudioFileInfo(record.filePath, record.sampleRate, record.channels,
                                                    record.totalFrames, record.durationSeconds);
-                if (record.totalFrames && state_.database.addExplicitLibraryFile(record))
+                if (record.totalFrames && state_.database.addExplicitLibraryFile(record, true))
                     id = state_.database.getFileByPath(record.filePath).id;
             }
             if (id > 0) ids.push_back(id);
