@@ -36,12 +36,12 @@ def endpoint(name: str) -> tuple[str, str]:
     return found[0]
 
 
-def tone(path: Path, seconds=30):
-    """503 Hz on the left and 901 Hz on the right, louder and softer, silent every fourth second."""
+def tone(path: Path, seconds=30, gains=(4200, 1500, 2600, 0)):
+    """503 Hz on the left and 901 Hz on the right, every second as loud as `gains` says."""
     with wave.open(str(path), "wb") as audio:
         audio.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
         for second in range(seconds):
-            gain = (4200, 1500, 2600, 0)[second % 4]
+            gain = gains[second % len(gains)]
             audio.writeframes(b"".join(struct.pack("<hh", int(gain * math.sin(math.tau * 503 * at / 48000)), int(gain * math.sin(math.tau * 901 * at / 48000)))
                                        for at in range(48000)))
 
@@ -113,6 +113,14 @@ class Loopback(Session):
         self.pointer("hover", x, y)
         self.pointer("down", x, y, button)
         self.pointer("up", x, y, button)
+
+    def gaps(self, name) -> list[int]:
+        """Where a steady tone is missing in the spectrogram, in pixels from the left."""
+        path = self.shot(name, self.rect())
+        with Image.open(path) as image:
+            middle = image.width // 3
+            row = max(range(4, int(image.height * 0.55)), key=lambda y: sum(image.getpixel((middle, y))[:3]))
+            return [x for x in range(image.width * 2 // 10, image.width * 7 // 10) if sum(image.getpixel((x, row))[:3]) < 150]
 
     def wheel(self, notches):
         import win32con
@@ -304,7 +312,16 @@ def run(options) -> int:
         before = len(session.log())
         session.touch(*place)
         session.said("Recording, 0 seconds", before)
-        time.sleep(3)
+        steady = root / "steady/steady.wav"
+        steady.parent.mkdir(exist_ok=True)
+        tone(steady, gains=(3000,))
+        session.command(cmd="load_path", path=steady.as_posix())
+        session.command(cmd="play")
+        for part in ("a", "b", "c"):
+            time.sleep(4)
+            gaps = session.gaps(f"13{part}-continuous")
+            session.check(not gaps, "the spectrogram has no gaps while recording", gaps)
+        session.command(cmd="stop")
         session.touch(*place)
         session.said("Recorded", before)
         session.check(not session.exit(2), "Harken does not close over an unsaved recording")

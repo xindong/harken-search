@@ -746,15 +746,26 @@ std::vector<Range> Panel::DrawAnalysis(const Timeline& timeline, Range view, boo
         const Frame cycle = rolling ? begin - begin % timeline.capacity : 0;
         const Frame end = rolling ? std::min(timeline.bounds.end, cycle + timeline.capacity) : timeline.bounds.end;
         const auto visible = IntersectFrames({cycle + view.begin, cycle + view.end}, {begin, end});
+        if (spectrum && visible.Size()) { // what is recorded but not analysed yet looks like silence
+            const float left = screen(visible.begin, cycle);
+            const HkRect ground{left, area.y, screen(visible.end, cycle) - left, waveTop - area.y};
+            canvas.fill_rects(host, &ground, 1, 0xFF000000, 0);
+        }
         for (Frame start = visible.begin - visible.begin % stride; visible.Size() && start < visible.end; start += stride) {
             const auto needed = IntersectFrames({start, start + stride}, timeline.bounds);
+            // Where recording is going on it comes in steps; everything before that has to be complete.
+            const bool growing = timeline.recording && needed.end == timeline.bounds.end;
             const auto found = find(start, step);
             if (found != tiles_.end()) {
                 const auto shown = IntersectFrames(visible, found->data.rendered);
                 if (shown.Size() && found->image) {
-                    const float left = screen(shown.begin, cycle);
+                    const float left = screen(shown.begin, cycle), edge = screen(shown.end, cycle);
                     const float from = static_cast<float>(shown.begin - start) / stride, to = static_cast<float>(shown.end - start) / stride;
-                    canvas.image_draw(host, found->image, {left, area.y, screen(shown.end, cycle) - left, waveTop - area.y}, {from, 0, to - from, 1});
+                    canvas.image_draw(host, found->image, {left, area.y, edge - left, waveTop - area.y}, {from, 0, to - from, 1});
+                    // Until the newest sound has been analysed the last column stands for it.
+                    if (growing)
+                        canvas.image_draw(host, found->image, {edge, area.y, screen(std::min(visible.end, needed.end), cycle) - edge, waveTop - area.y},
+                                          {to - 0.5f / kAnalysisTileColumns, 0, 0, 1});
                 }
                 if (shown.Size() && peakStep) details.push_back(shown);
                 for (const auto& peak : found->data.peaks) {
@@ -762,7 +773,7 @@ std::vector<Range> Panel::DrawAnalysis(const Timeline& timeline, Range view, boo
                     if (clipped.Size()) MarkPeak(wave_, screen(clipped.begin, cycle) - area.x, screen(clipped.end, cycle) - area.x, peak);
                 }
             }
-            const auto threshold = timeline.recording ? std::max<Frame>(1, timeline.rate / 8) : 1;
+            const auto threshold = growing ? std::max<Frame>(1, timeline.rate / 8) : 1;
             const bool missing = found == tiles_.end() || needed.end >= found->data.rendered.end + threshold ||
                                  needed.begin < found->data.rendered.begin;
             if (analysisJob_.valid() || !missing) continue;
