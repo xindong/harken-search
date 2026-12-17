@@ -27,7 +27,7 @@ def main() -> int:
     parser.add_argument("--runner", type=Path, required=True)
     parser.add_argument("--cmake", default="cmake")
     options = parser.parse_args()
-    folder = options.build_dir.resolve()
+    folder = options.build_dir.resolve() / "build" # a name the checks must not trip over
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
 
@@ -36,6 +36,11 @@ def main() -> int:
     made = run(sys.executable, TOOLS / "new_plugin.py", "test.from-template", "--name", "Made", "--out", folder)
     assert made.returncode == 0, made.stderr
     assert run(sys.executable, TOOLS / "new_plugin.py", "test.from-template", "--out", folder).returncode != 0, "must not overwrite"
+    odd = 'A "B" \\ C'
+    assert run(sys.executable, TOOLS / "new_plugin.py", "test.odd", "--name", odd, "--author", odd, "--out", folder).returncode == 0
+    written = json.loads((folder / "odd/plugin.json").read_text(encoding="utf-8"))
+    assert (written["name"], written["author"]) == (odd, odd), written
+    assert (folder / "odd/NOTICE").read_text(encoding="utf-8").startswith(odd + "\n")
     plugin = folder / "from-template"
     configured = run(options.cmake, "-S", plugin, "-B", folder / "build", f"-DHARKEN_SDK={(ROOT / 'sdk').as_posix()}")
     assert configured.returncode == 0, configured.stdout + configured.stderr

@@ -122,9 +122,8 @@ std::string Store::Commit(const Staged& staged) const {
     const auto& manifest = staged.checked.manifest;
     if (staged.checked.problem != Problem::None) return {};
     const auto folder = manifest.id + "/" + manifest.version.Text() + "-" + staged.checked.fingerprint;
-    if (files::Exists(Path(folder)) && Check(folder).problem == Problem::None) {
-        Discard(staged); // the very same files are already there
-    } else {
+    const bool there = files::Exists(Path(folder)) && Check(folder).problem == Problem::None; // the very same files
+    if (!there) {
         // A damaged copy is moved out of the way; it goes with the staging folder.
         if (files::Exists(Path(folder)) && !files::Rename(Path(folder), staged.folder + "-old")) return {};
         if (!files::EnsureDirectoryExists(Path(manifest.id)) || !files::Rename(staged.folder, Path(folder))) return {};
@@ -133,7 +132,12 @@ std::string Store::Commit(const Staged& staged) const {
     removed.erase(std::remove(removed.begin(), removed.end(), folder), removed.end());
     for (const auto& other : FoldersOf(manifest.id))
         if (other != folder && !Contains(removed, other)) removed.push_back(other);
-    return SaveRemoved(removed) ? folder : std::string{};
+    if (!SaveRemoved(removed)) {
+        if (!there) files::Rename(Path(folder), staged.folder); // or the next start would prefer it
+        return {};
+    }
+    if (there) Discard(staged);
+    return folder;
 }
 
 bool Store::Remove(const std::string& id) const {

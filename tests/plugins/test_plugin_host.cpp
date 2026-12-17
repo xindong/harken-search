@@ -321,6 +321,18 @@ void Closing() {
     harken.answer = 1; // stay
     Frame(*session.host, 3);
     CHECK(harken.exits == 0 && session.Probe().Running() && session.host->Find("test.other")->Running() && !harken.Logged("destroy"));
+    // Staying counts, even when another plugin is done in the same moment.
+    const auto other = [&](const char* mode) { harken.values["plugin.test.other.mode"] = mode; };
+    other("wait");
+    harken.answer = 0;
+    Frame(*session.host);
+    CHECK(session.host->HoldExit());
+    Frame(*session.host, 2);
+    other("ok");
+    harken.answer = 1;
+    harken.asked = 0;
+    Frame(*session.host, 5);
+    CHECK(harken.asked == 1 && harken.exits == 0 && session.Probe().Running() && session.host->Find("test.other")->Running());
     CHECK(session.host->HoldExit());
     harken.answer = 2;
     Frame(*session.host);

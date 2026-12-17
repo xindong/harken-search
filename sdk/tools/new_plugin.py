@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -34,7 +35,7 @@ def main() -> int:
     name = options.name or word.replace("-", " ").title()
     values = {
         "@ID@": options.id,
-        "@NAME@": name.replace("\\", "\\\\").replace('"', '\\"'),
+        "@NAME@": name,
         "@AUTHOR@": options.author or author,
         "@TARGET@": "".join(part.title() for part in re.split(r"[^A-Za-z0-9]+", f"{author} {word}")),
         "@USES@": ", ".join(f'"{use}"' for use in USES[options.type]),
@@ -48,7 +49,8 @@ def main() -> int:
             continue
         text = source.read_text(encoding="utf-8")
         for key, value in values.items():
-            text = text.replace(key, value)
+            quoted = source.suffix == ".json" and key != "@USES@"
+            text = text.replace(key, json.dumps(value, ensure_ascii=False)[1:-1] if quoted else value)
         target = folder / source.relative_to(TEMPLATE)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")

@@ -137,11 +137,12 @@ bool Host::Agrees(Plugin& plugin, int reason, bool& cancelled) {
     if (!Run(plugin, false, [&] { answer = plugin.calls.stop(plugin.instance, reason); })) answer = HK_STOPPED;
     if (plugin.asking) plugin.stopUntil = Now() + stopSeconds;
     if (answer == HK_STOP_WAIT && Now() < plugin.stopUntil) return false;
-    cancelled = answer == HK_STOP_CANCELLED && plugin.answered;
-    if (answer != HK_STOPPED && !cancelled)
+    const bool stays = answer == HK_STOP_CANCELLED && plugin.answered;
+    if (answer != HK_STOPPED && !stays)
         services_.Log(HK_LOG_WARNING, plugin.id + " did not stop when asked");
     plugin.stopUntil = 0;
-    plugin.agreed = !cancelled;
+    plugin.agreed = !stays;
+    cancelled = cancelled || stays; // one of them is enough when all are asked
     return plugin.agreed;
 }
 
