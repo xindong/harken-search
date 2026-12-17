@@ -129,7 +129,8 @@ def run(options) -> int:
         shutil.rmtree(root / folder, ignore_errors=True)
     session = Loopback(options.exe.resolve(), root, out)
     session.device = endpoint(options.device)
-    sound = root / "tone.wav"
+    sound = root / "sounds/tone.wav"
+    sound.parent.mkdir(exist_ok=True)
     tone(sound)
     settings = root / "profile/Local/HarkenSearch/settings.ini"
     settings.parent.mkdir(parents=True, exist_ok=True)
@@ -148,6 +149,10 @@ def run(options) -> int:
         session.check(values["plugin.harken.loopback.mode"] == "120" and values["plugin.harken.loopback.display"] == "1", "what was set in the trial version is kept")
 
         database = session.command(cmd="get_state")["db_path"]
+        total = lambda: session.command(cmd="get_state")["total_count"]
+        session.command(cmd="scan_folder", path=sound.parent.as_posix(), recursive=True)
+        session.until(lambda: total() == 1, "the library has one file", 60)
+        session.command(cmd="clear_folder_filter")
 
         # Settings: three choices through the real controls.
         session.open_settings()
@@ -199,6 +204,8 @@ def run(options) -> int:
         path = Path(added[0][1])
         session.check(path.parent.name == "Harken Loopback" and path.parent.parent == Path(session.command(cmd="get_state")["db_path"]).parent, "the file is next to the library", str(path))
         check_wave(session, path, round(frames), "the added file")
+        session.until(lambda: total() == 2, "the total follows")
+        session.check(True, "the list shows the new total")
 
         # Onto the main waveform, with the right button: loaded, not playing, not in the library.
         player = session.plugins()["places"]["player"]
