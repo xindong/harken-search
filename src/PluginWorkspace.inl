@@ -556,6 +556,10 @@ static void NotePluginPlace(int target, ImRect rect, std::int64_t id = 0) {
     if (std::exchange(places.frame, ImGui::GetFrameCount()) != ImGui::GetFrameCount()) places.list.clear();
     places.list.push_back({target, id, rect, window});
 }
+// The item drawn last stands for a playlist.
+void NotePluginPlaylist(int64_t playlistId) {
+    NotePluginPlace(HK_DROP_PLAYLIST, {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, playlistId);
+}
 
 // Harken wants to close. True while a plugin still has to settle something with the user.
 bool HoldExitForPlugins() { return g_plugins && g_plugins->host.HoldExit(); }

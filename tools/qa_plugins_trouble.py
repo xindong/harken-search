@@ -164,18 +164,20 @@ def run(options) -> int:
             return *aside, *session.log(NAME)[before:]
 
         session.check(session.panel(NAME)["floating"], "the panel floats over the list")
-        places = (((LIBRARY,), "the list", "dropped 1 0"), ((PLAYLIST, playlist), "a playlist", f"dropped 2 {playlist}"),
-                  ((PLAYER,), "the main waveform", "dropped 4 0"))
-        for place, name, dropped in places[:2]:
-            done = carry(session.place(*place))
+        playlists = session.places(PLAYLIST, playlist)
+        session.check(len(playlists) == 2, "the playlist is in the sidebar and in the strip below", playlists)
+        files = [(session.place(LIBRARY), "the list", "dropped 1 0"),
+                 *((place, "a playlist", f"dropped 2 {playlist}") for place in playlists)]
+        for place, name, dropped in files:
+            done = carry(place)
             session.check(done == (False, False, "files not taken", dropped), f"{name} takes it", done)
         done = carry(panel(60, 60))
         session.check(done == (False, False, "files not taken"), "let go over the panel itself nothing happens", done)
 
         # The right button stays within Harken.
-        for place, name, dropped in places:
+        for number, (place, name, dropped) in enumerate([*files, (session.place(PLAYER), "the main waveform", "dropped 4 0")]):
             before = len(session.log(NAME))
-            session.drag(panel(30, 50), session.place(*place), "right", 0.8, f"06-over-{dropped.split()[1]}")
+            session.drag(panel(30, 50), place, "right", 0.8, f"06-over-{number}")
             session.until(lambda: len(session.log(NAME)) > before, "the plugin hears about it")
             menus = session.command(cmd="menu_ui")["popups"]
             session.check(session.log(NAME)[before:] == [dropped] and not menus, f"{name} takes it from the right button, no menu opens",
@@ -185,7 +187,7 @@ def run(options) -> int:
         time.sleep(0.5)
         session.check(len(session.log(NAME)) == before, "let go elsewhere nothing happens")
 
-        done = carry(session.place(LIBRARY), 1.5)
+        done = carry(files[0][0], 1.5)
         session.check(done == (True, False, "files not taken"), "Harken steps aside after a moment, wherever the pointer is", done)
         program = OtherProgram(session.desktop)
         try:

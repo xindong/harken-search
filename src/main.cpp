@@ -20536,7 +20536,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 }
 
 #ifdef _WIN32
-                if (!rowIsFolder) NotePluginPlace(HK_DROP_PLAYLIST, {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, pl.id);
+                if (!rowIsFolder) NotePluginPlaylist(pl.id);
 #endif
                 if (ImGui::BeginDragDropTarget()) {
                     bool playlistChanged = false;
