@@ -4902,8 +4902,8 @@ bool Database::addFile(const AudioRecord& record) {
     return upsertFile(record, false);
 }
 
-bool Database::addExplicitLibraryFile(const AudioRecord& record) {
-    if (!m_db || !addFile(record)) return false;
+bool Database::addExplicitLibraryFile(const AudioRecord& record, bool refreshFolderCount) {
+    if (!m_db || !upsertFile(record, refreshFolderCount)) return false;
     if (!RememberExplicitLibraryFile(m_db, record.filePath)) {
         m_lastError = sqlite3_errmsg(m_db);
         return false;
