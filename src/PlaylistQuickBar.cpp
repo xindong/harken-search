@@ -576,7 +576,7 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
             // Drop target for playlist content drags.
             // Must be called while the InvisibleButton is still the last active item.
 #ifdef _WIN32
-            if (chip.kind != HarkenSearch::ChipKind::Folder) NotePluginPlaylist(chip.id);
+            NotePluginPlaylist(chip.id);
 #endif
             bool playlistDropDelivered = false;
             if (ImGui::BeginDragDropTarget()) {

@@ -199,6 +199,18 @@ def run(options) -> int:
         time.sleep(0.5)
         session.check(len(session.log(NAME)) == before, "let go elsewhere nothing happens")
 
+        # The list stands for what it shows.
+        def shown():
+            session.settle(10)
+            return [place["target"] for place in session.plugins()["places"] if place["rect"][1] < playlists[1][1] and place["rect"][0] > playlists[0][0]]
+
+        session.command(cmd="set_view_mode", mode="browser")
+        browsing = shown()
+        session.press((*playlists[1], *playlists[1]))
+        opened = shown()
+        session.command(cmd="set_view_mode", mode="database")
+        session.check((browsing, opened, shown()) == ([], [PLAYLIST], [LIBRARY]), "the list is the library, the open playlist, or nothing in the file browser", (browsing, opened))
+
         done = carry(files[0][0], 1.5)
         session.check(done == (True, False, "files not taken"), "Harken steps aside after a moment, wherever the pointer is", done)
         program = OtherProgram(session.desktop)

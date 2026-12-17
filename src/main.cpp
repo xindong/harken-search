@@ -20536,7 +20536,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                 }
 
 #ifdef _WIN32
-                if (!rowIsFolder) NotePluginPlaylist(pl.id);
+                NotePluginPlaylist(pl.id);
 #endif
                 if (ImGui::BeginDragDropTarget()) {
                     bool playlistChanged = false;
@@ -48971,7 +48971,7 @@ void RenderUI(AppState& state) {
             librarySwitchBounds.Min.y = std::max(librarySwitchBounds.Min.y, librarySwitchBodyTop);
             resultsFeedbackBounds = ImGui::GetCurrentTable()->InnerClipRect;
 #ifdef _WIN32
-            if (state.database.isOpen()) NotePluginPlace(HK_DROP_LIBRARY, librarySwitchBounds);
+            NotePluginList(state, librarySwitchBounds);
 #endif
             DrawResultsFeedbackOverlay(resultsFeedbackBounds);
             ImDrawList* librarySwitchDrawList = ImGui::GetWindowDrawList();
