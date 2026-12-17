@@ -44,8 +44,12 @@ def main() -> int:
     plugin = folder / "from-template"
     configured = run(options.cmake, "-S", plugin, "-B", folder / "build", f"-DHARKEN_SDK={(ROOT / 'sdk').as_posix()}")
     assert configured.returncode == 0, configured.stdout + configured.stderr
-    built = run(options.cmake, "--build", folder / "build", "--config", "Release")
-    assert built.returncode == 0, built.stdout + built.stderr
+
+    def build():
+        built = run(options.cmake, "--build", folder / "build", "--config", "Release")
+        assert built.returncode == 0, built.stdout + built.stderr
+
+    build()
     package = next((folder / "build").rglob("*.harkenplugin"))
     library = next((folder / "build").rglob("TestFromTemplate.dll"))
 
@@ -63,6 +67,16 @@ def main() -> int:
     verdicts = check()
     assert set(verdicts) == {"U1", "U2", "U3", "B1", "B2", "B3", "B4", "B5", "B6", "P1", "P2", "P3", "S1", "S2", "S3", "S4"}, verdicts
     assert "FAIL" not in verdicts.values(), verdicts
+
+    # A change in the texts alone ends up in the package, too.
+    english = plugin / "locale/en.json"
+    before = english.read_bytes()
+    english.write_bytes(before + b"\n")
+    build()
+    with zipfile.ZipFile(package) as source:
+        assert source.read("locale/en.json") == before + b"\n"
+    english.write_bytes(before)
+    build()
 
     # The same input gives the same package.
     again = folder / "again.harkenplugin"
