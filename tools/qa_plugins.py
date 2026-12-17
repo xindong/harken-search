@@ -48,7 +48,10 @@ class OtherProgram(threading.Thread):
         import win32con
         import win32gui
         pythoncom.OleInitialize()
-        window = win32gui.CreateWindowEx(win32con.WS_EX_TOPMOST | win32con.WS_EX_NOACTIVATE, "Static", "other program",
+        kind = win32gui.WNDCLASS()  # one of its own: a "Static" window lets the pointer through
+        kind.lpszClassName, kind.lpfnWndProc = f"OtherProgram{id(self)}", {}
+        win32gui.RegisterClass(kind)
+        window = win32gui.CreateWindowEx(win32con.WS_EX_TOPMOST | win32con.WS_EX_NOACTIVATE, kind.lpszClassName, "other program",
                                          win32con.WS_POPUP | win32con.WS_VISIBLE, *(win32api.GetSystemMetrics(value) for value in (76, 77, 78, 79)), 0, 0, 0, None)
         pythoncom.RegisterDragDrop(window, win32com.server.util.wrap(self, pythoncom.IID_IDropTarget))
         self.ready.set()
@@ -309,6 +312,10 @@ class Session:
 
     def click(self, name):
         found = self.until(lambda: self.item(name), f"{name} is on the page")
+        if found["bounds"][3] > found["clip"][3]:
+            self.command(cmd="settings_ui", action="scroll", y=100000)
+            self.settle(3)
+            found = self.item(name)
         self.press(found["bounds"])
 
     def buttons(self):
