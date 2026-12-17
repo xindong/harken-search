@@ -15,6 +15,9 @@ static void Manifests() {
     CHECK(good && good->name.In("zh") == "测试" && good->name.In("ja") == "Test" && good->Uses("export") && !good->Uses("player"));
     CHECK(good && good->panel && good->panel->side == PanelSide::Right && good->panel->minWidth == 120 && good->panel->width == 1600);
     CHECK(good && good->settings.size() == 1 && good->settings[0].options.size() == 2);
+    const auto seconds = parse(ManifestText("a.b", "1.0.0", R"(,"settings":[{"key":"k","type":"number","label":"L","default":"60","min":5,"max":600,"step":5,"unit":"s",
+        "options":[{"value":"0","label":"No limit"}]}])"));
+    CHECK(seconds && seconds->settings[0].low == 5 && seconds->settings[0].high == 600 && seconds->settings[0].step == 5 && seconds->settings[0].unit == "s");
 
     for (const char* id : {"loopback", "Cindy.loopback", "cindy.", ".x", "a.b.c", "cindy.loop_back", "cindy.-x", "../x.y"})
         CHECK(!parse(ManifestText(id, "1.0.0")));
@@ -23,6 +26,11 @@ static void Manifests() {
     for (const char* extra : {R"(,"settings":[{"key":"k","type":"choice","label":"L","default":"missing","options":[]}])",
                               R"(,"settings":[{"key":"k","type":"slider","label":"L"}])",
                               R"(,"settings":[{"key":"k","type":"folder","label":"L","default":"C:/somewhere"}])",
+                              R"(,"settings":[{"key":"k","type":"number","label":"L","min":5,"max":60}])",
+                              R"(,"settings":[{"key":"k","type":"number","label":"L","default":"4","min":5,"max":60}])",
+                              R"(,"settings":[{"key":"k","type":"number","label":"L","default":"9","min":9,"max":9}])",
+                              R"(,"settings":[{"key":"k","type":"number","label":"L","default":"9","min":-1}])",
+                              R"(,"settings":[{"key":"k","type":"number","label":"L","default":"9","options":[{"value":"8","label":"Eight"}]}])",
                               R"(,"settings":[{"key":"k","type":"info","label":{"zh":"只有中文"}}])",
                               R"(,"settings":[{"key":"k","type":"info","label":"L"},{"key":"k","type":"info","label":"L"}])",
                               R"(,"panel":{"dock":"middle"})", R"(,"uses":["Export"])"})

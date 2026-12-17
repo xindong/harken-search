@@ -318,13 +318,18 @@ std::string Host::Value(const Plugin& plugin, const std::string& key) const {
     const auto& values = services_.Values();
     const auto found = values.find(Key(plugin, key));
     const auto* field = Declared(plugin, key);
-    const auto usable = [&](const std::string& value) {
-        if (!field) return true;
-        if (field->kind == SettingKind::Folder) return !value.empty();
-        return field->kind != SettingKind::Choice || // an update may have dropped a choice
-               std::any_of(field->options.begin(), field->options.end(), [&](const SettingOption& option) { return option.value == value; });
-    };
-    if (found != values.end() && usable(found->second)) return found->second;
+    if (found != values.end()) {
+        const auto& value = found->second;
+        // An update may have dropped a choice or allow less than before.
+        if (field && (field->kind == SettingKind::Choice || field->kind == SettingKind::Number)) {
+            for (const auto& option : field->options)
+                if (option.value == value) return value;
+            if (const auto number = ParseNumber(value); number && field->kind == SettingKind::Number)
+                return std::to_string(std::clamp(*number, field->low, field->high));
+        } else if (!field || field->kind != SettingKind::Folder || !value.empty()) {
+            return value;
+        }
+    }
     if (!field) return {};
     if (field->kind != SettingKind::Folder) return field->fallback;
     const auto& name = plugin.manifest.name.en;

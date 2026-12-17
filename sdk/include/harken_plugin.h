@@ -185,9 +185,9 @@ typedef struct HkDrag {
      * took them. When it was one of the targets instead, dropped() follows. */
     int32_t (*files)(const HkHost *host, const char *const *paths, uint32_t count, uint32_t targets,
                      const HkDragCard *card);
-    /* With the right button, onto the main waveform and without a file. Call it every frame while
-     * the button is down; dropped() follows with HK_DROP_PLAYER. */
-    void (*to_player)(const HkHost *host, const HkDragCard *card);
+    /* With the right button: within Harken, without a file. Call it every frame while the button
+     * is down; dropped() follows when it is let go over one of the targets. */
+    void (*inside)(const HkHost *host, uint32_t targets, const HkDragCard *card);
 } HkDrag;
 
 /* ---- harken.spectrogram/1 : looks like the one in the main waveform ---------- */

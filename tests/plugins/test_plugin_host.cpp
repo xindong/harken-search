@@ -23,6 +23,7 @@ std::string Probe(const std::string& id, const std::string& version, const std::
             {"key":"source","type":"dynamic","label":"Source","default":""},
             {"key":"shelf","type":"folder","label":"Shelf","default":"library"},
             {"key":"folder","type":"folder","label":"Folder"},
+            {"key":"seconds","type":"number","label":"Seconds","default":"60","min":5,"max":600,"options":[{"value":"0","label":"No limit"}]},
             {"key":"length","type":"choice","label":"Length","default":"60","options":[{"value":"60","label":"60"},{"value":"120","label":"120"}]}])" + extra);
     manifest.replace(manifest.find(R"("api":"1.0")"), 11, R"("api":")" + api + '"');
     return Package(id + version + ".harkenplugin", {{"plugin.json", manifest}, {"plugin.dll", Library()},
@@ -110,6 +111,10 @@ void Living() {
     CHECK(harken.Logged("setting length=120"));
     harken.values["plugin.test.probe.length"] = "90";
     CHECK(session.host->Value(probe, "length") == "60");
+    for (const auto& [kept, used] : {std::pair{"", "60"}, {"x", "60"}, {"0", "0"}, {"7", "7"}, {"1", "5"}, {"90000", "600"}}) {
+        harken.values["plugin.test.probe.seconds"] = kept;
+        CHECK(session.host->Value(probe, "seconds") == used);
+    }
     session.host->SetValue(probe, "note", "two\nlines");
     CHECK(!harken.values.count("plugin.test.probe.note"));
     const auto options = session.host->Options(probe, probe.manifest.settings[1]);

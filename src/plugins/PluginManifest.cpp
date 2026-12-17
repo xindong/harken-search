@@ -45,6 +45,11 @@ float Size(const json& object, const char* key, float fallback, float low, float
     return std::isfinite(value) ? std::clamp(value, low, high) : fallback;
 }
 
+int Whole(const json& object, const char* key, int fallback) {
+    const auto found = object.find(key);
+    return found == object.end() ? fallback : found->is_number_unsigned() && *found <= 1000000 ? found->get<int>() : -1;
+}
+
 bool IsKey(std::string_view text) {
     return !text.empty() && text.size() <= 40 && std::all_of(text.begin(), text.end(), LowerDigitOrDash);
 }
@@ -65,6 +70,7 @@ std::optional<std::vector<SettingField>> Settings(const json& root) {
         const auto kind = Field(item, "type");
         if (kind == "choice") field.kind = SettingKind::Choice;
         else if (kind == "dynamic") field.kind = SettingKind::Dynamic;
+        else if (kind == "number") field.kind = SettingKind::Number;
         else if (kind == "folder") field.kind = SettingKind::Folder;
         else if (kind == "info") field.kind = SettingKind::Info;
         else return std::nullopt;
@@ -82,6 +88,19 @@ std::optional<std::vector<SettingField>> Settings(const json& root) {
             std::none_of(field.options.begin(), field.options.end(),
                          [&](const SettingOption& option) { return option.value == field.fallback; }))
             return std::nullopt;
+        if (field.kind == SettingKind::Number) {
+            field.low = Whole(item, "min", 0);
+            field.high = Whole(item, "max", 1000000);
+            field.step = Whole(item, "step", 1);
+            field.unit = Field(item, "unit", 12);
+            const auto within = [&](const std::string& text) {
+                const auto number = ParseNumber(text);
+                return number && *number >= field.low && *number <= field.high;
+            };
+            if (field.low < 0 || field.high <= field.low || field.step < 1 || !within(field.fallback) ||
+                field.options.size() > 1 || (!field.options.empty() && within(field.options[0].value)))
+                return std::nullopt;
+        }
         if (field.kind == SettingKind::Folder && !field.fallback.empty() && field.fallback != "export" &&
             field.fallback != kNextToLibrary)
             return std::nullopt;
@@ -111,6 +130,16 @@ std::optional<Version> ParseVersion(std::string_view text) {
         begin = end + 1;
     }
     return version;
+}
+
+std::optional<int> ParseNumber(std::string_view text) {
+    if (text.empty() || text.size() > 7) return std::nullopt;
+    int number = 0;
+    for (const char digit : text) {
+        if (digit < '0' || digit > '9') return std::nullopt;
+        number = number * 10 + (digit - '0');
+    }
+    return number;
 }
 
 const std::string& LocalText::In(std::string_view language) const {

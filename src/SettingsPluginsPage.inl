@@ -13,6 +13,76 @@
         ImGui::GetWindowDrawList()->AddLine(ImVec2(x+left,at.y),ImVec2(x+right,at.y),ImGui::GetColorU32(dawCardRule));
         ImGui::Dummy(ImVec2(0,1.f));
     };
+    // Minus, a number to type over, plus; next to it what can be chosen instead of a number.
+    const auto number=[&](const hp::SettingField& field,const std::string& key,std::string& value,float width) {
+        const auto* instead=field.options.empty() ? nullptr : &field.options.front();
+        const bool other=instead && value==instead->value;
+        auto& typed=editor.pluginNumbers[key];
+        if (typed.empty()) typed=other ? field.fallback : value;
+        const auto set=[&](int now) {typed=value=std::to_string(std::clamp(now,field.low,field.high));};
+        const int now=hp::ParseNumber(typed).value_or(field.low);
+
+        const float height=ImGui::GetFrameHeight(),stroke=aura::ui::dpi::Px(1.4f),arm=ImGui::GetFontSize()*.3f,rounding=style.FrameRounding;
+        const ImVec2 toggle=instead ? aura::ui::FittedActionButtonSize(instead->label.In(language).c_str(),ImVec2(0,height)) : ImVec2();
+        const float all=width-(instead ? toggle.x+style.ItemInnerSpacing.x : 0.f),middle=std::max(1.f,all-2.f*height);
+        const ImVec2 from=ImGui::GetCursorScreenPos(),to(from.x+all,from.y+height);
+        auto* draw=ImGui::GetWindowDrawList();
+        const auto line=ImGui::GetColorU32(ImGuiCol_Border);
+        draw->AddRectFilled(from,to,ImGui::GetColorU32(ImGuiCol_FrameBg),rounding);
+        const auto step=[&](const char* id,float x,int by) {
+            ImGui::SetCursorScreenPos(ImVec2(x,from.y));
+            ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat,true);
+            if (ImGui::InvisibleButton(id,ImVec2(height,height),ImGuiButtonFlags_EnableNav)) set(now+by);
+            ImGui::PopItemFlag();
+            su::Observe((key+id).c_str());
+            if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
+                draw->AddRectFilled(ImVec2(x,from.y),ImVec2(x+height,to.y),ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_FrameBgActive : ImGuiCol_FrameBgHovered),
+                                    rounding,by<0 ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersRight);
+            const bool end=by<0 ? now<=field.low : now>=field.high;
+            const ImVec2 at(x+height*.5f,from.y+height*.5f);
+            const auto ink=ImGui::GetColorU32(end || other ? ImGuiCol_TextDisabled : ImGuiCol_Text);
+            draw->AddLine(ImVec2(at.x-arm,at.y),ImVec2(at.x+arm,at.y),ink,stroke);
+            if (by>0) draw->AddLine(ImVec2(at.x,at.y-arm),ImVec2(at.x,at.y+arm),ink,stroke);
+        };
+        step("-less",from.x,-field.step);
+        step("-more",to.x-height,field.step);
+        draw->AddLine(ImVec2(from.x+height,from.y),ImVec2(from.x+height,to.y),line);
+        draw->AddLine(ImVec2(to.x-height,from.y),ImVec2(to.x-height,to.y),line);
+
+        // The number stands in the middle together with its unit.
+        char text[16]{};
+        std::snprintf(text,sizeof(text),"%s",typed.c_str());
+        const float gap=field.unit.empty() ? 0.f : ImGui::GetFontSize()*.25f;
+        const float digits=ImGui::CalcTextSize(text).x,unit=ImGui::CalcTextSize(field.unit.c_str()).x;
+        const float pad=std::max(style.FramePadding.x*.5f,(middle-digits-gap-unit)*.5f);
+        ImGui::SetCursorScreenPos(ImVec2(from.x+height,from.y));
+        ImGui::SetNextItemWidth(middle);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,ImVec4());
+        ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(other ? ImGuiCol_TextDisabled : ImGuiCol_Text));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(pad,style.FramePadding.y));
+        const bool edited=ImGui::InputText("##number",text,std::min<std::size_t>(sizeof(text),8),
+            ImGuiInputTextFlags_AutoSelectAll|ImGuiInputTextFlags_CallbackCharFilter,
+            [](ImGuiInputTextCallbackData* data) {return data->EventChar<'0' || data->EventChar>'9' ? 1 : 0;});
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+        su::Observe((key+"-number").c_str());
+        draw->AddText(ImVec2(from.x+height+pad+digits+gap,from.y+style.FramePadding.y),ImGui::GetColorU32(ImGuiCol_TextDisabled),field.unit.c_str());
+        if (edited) {
+            typed=text;
+            if (const auto entered=hp::ParseNumber(typed); entered && *entered>=field.low && *entered<=field.high) value=typed;
+        }
+        if (ImGui::IsItemDeactivated()) set(hp::ParseNumber(typed).value_or(now));
+        else if (!ImGui::IsItemActive() && !other) typed=value;
+        draw->AddRect(from,to,line,rounding);
+        if (!instead) return;
+        ImGui::SetCursorScreenPos(ImVec2(to.x+style.ItemInnerSpacing.x,from.y));
+        if (aura::ui::ActionButton(instead->label.In(language).c_str(),toggle,other ? aura::ui::ButtonVariant::PrimarySearch : aura::ui::ButtonVariant::Secondary)) {
+            if (other) set(now);
+            else value=instead->value;
+        }
+        su::Observe((key+"-instead").c_str());
+    };
     const auto settings=[&](hp::Plugin& plugin,float left,float right) {
         const float controlW=std::min(aura::ui::dpi::Px(270.f),(right-left)*.44f),controlX=right-controlW;
         std::string group;
@@ -62,6 +132,8 @@
                 const auto current=std::find_if(options.begin(),options.end(),[&](const auto& option){return option.first==value;});
                 centeredComboText(current==options.end() ? value.c_str() : current->second.c_str());
                 ImGui::PopStyleVar();
+            } else if (field.kind==hp::SettingKind::Number) {
+                number(field,key,value,controlW);
             } else if (field.kind==hp::SettingKind::Folder) {
                 stringInput(value);
                 if (aura::ui::SmallActionButton(L(Browse)))

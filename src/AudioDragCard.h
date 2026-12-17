@@ -24,7 +24,7 @@ struct CardSpec {
     bool dropIndicator = false;
     bool animationsEnabled = true;      // 系统关闭动画时保留卡片信息，不播缩放与落地
     unsigned int hideMainDelayMs = 0;   // >0 时在起拖后按原设置延时收起主窗口
-    std::function<bool()> onHideMainDelayElapsed; // 返回 false：先不收，隔同样的时间再问
+    std::function<void()> onHideMainDelayElapsed;
 };
 
 // 把卡片按给定缩放渲染成 BGRA 预乘像素（自上而下），供测试与离屏预览核对。

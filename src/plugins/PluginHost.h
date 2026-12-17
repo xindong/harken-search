@@ -51,7 +51,7 @@ public:
     virtual void FreeImage(std::uint64_t image) = 0;
     virtual bool DragFiles(const std::string& plugin, const std::vector<std::string>& paths, std::uint32_t targets,
                            const DragCard& card) = 0;
-    virtual void DragToPlayer(const std::string& plugin, const DragCard& card) = 0;
+    virtual void DragInside(const std::string& plugin, std::uint32_t targets, const DragCard& card) = 0;
     virtual float SpectrogramShare() = 0;
 
     virtual std::string DataFolder(const std::string& plugin) = 0;

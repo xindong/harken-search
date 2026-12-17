@@ -36,7 +36,7 @@ struct LocalText {
     const std::string& In(std::string_view language) const;
 };
 
-enum class SettingKind { Choice, Dynamic, Folder, Info };
+enum class SettingKind { Choice, Dynamic, Number, Folder, Info };
 
 struct SettingOption {
     std::string value;
@@ -50,9 +50,12 @@ struct SettingField {
     std::string key;
     SettingKind kind = SettingKind::Info;
     LocalText group, label;
-    std::vector<SettingOption> options;
+    std::vector<SettingOption> options; // for a number: what can be chosen instead of one
     std::string fallback;
+    int low = 0, high = 0, step = 1; // of a number
+    std::string unit;
 };
+std::optional<int> ParseNumber(std::string_view text); // digits only
 
 enum class PanelSide { Left, Right, Top, Bottom };
 

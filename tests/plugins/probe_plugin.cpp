@@ -10,7 +10,8 @@ struct HkPlugin {
     const HkHostApi* host;
     std::string mode;
     int answer = 0;
-    float from = 0; // where the button went down
+    float from = 0;        // where a button went down
+    bool carrying = false; // with the right one
 };
 
 namespace {
@@ -58,19 +59,23 @@ void Destroy(HkPlugin* self) {
     delete self;
 }
 
-void Drag(HkPlugin* self, bool held) {
+void Drag(HkPlugin* self, uint32_t touched) {
     const auto* host = self->host->host;
     const auto* input = Ability<HkInput>(self->host, "harken.input/1");
+    const auto* drag = Ability<HkDrag>(self->host, "harken.drag/1");
+    const float peaks[]{0.2f, 0.9f, 0.4f};
+    const HkDragCard card{sizeof(HkDragCard), "Probe", {}, peaks, 3};
     HkPointer pointer{sizeof(HkPointer)};
     input->pointer(host, &pointer);
-    if (pointer.pressed & HK_MOUSE_LEFT) self->from = pointer.x;
-    if (!held || !input->is_drag(host, pointer.x - self->from, 0)) return;
-    const auto* drag = Ability<HkDrag>(self->host, "harken.drag/1");
+    if (pointer.pressed) self->from = pointer.x;
+    if ((touched & HK_AREA_HOVERED) && (pointer.pressed & HK_MOUSE_RIGHT)) self->carrying = true;
+    if (!(pointer.down & HK_MOUSE_RIGHT)) self->carrying = false;
+    if (!input->is_drag(host, pointer.x - self->from, 0)) return;
+    if (self->carrying) drag->inside(host, HK_DROP_LIBRARY | HK_DROP_PLAYLIST | HK_DROP_PLAYER, &card);
+    if (!(touched & HK_AREA_HELD)) return;
     char file[260]{};
     Ability<HkSettings>(self->host, "harken.settings/1")->get(host, "file", file, sizeof(file));
     const char* const files[]{file};
-    const float peaks[]{0.2f, 0.9f, 0.4f};
-    const HkDragCard card{sizeof(HkDragCard), "Probe", {}, peaks, 3};
     Log(self->host, drag->files(host, files, 1, HK_DROP_LIBRARY | HK_DROP_PLAYLIST, &card) ? "files taken" : "files not taken");
 }
 
@@ -88,7 +93,7 @@ void Draw(HkPlugin* self, const HkPanelFrame* frame) {
     if (self->mode == "draw-throw") throw std::runtime_error("from the plugin");
     if (self->mode == "draw-overflow") Log(self->host, std::to_string(Deeper(1)));
     if (canvas->button(host, "go", {frame->area.x + 40, frame->area.y, 60, 24}, "Go", HK_BUTTON_PRIMARY)) Log(self->host, "clicked");
-    if (self->mode == "drag") Drag(self, canvas->area(host, "drag", {frame->area.x, frame->area.y + 30, 200, 40}) & HK_AREA_HELD);
+    if (self->mode == "drag") Drag(self, canvas->area(host, "drag", {frame->area.x, frame->area.y + 30, 200, 40}));
 }
 
 void Tick(HkPlugin* self) {

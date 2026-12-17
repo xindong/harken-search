@@ -86,8 +86,8 @@ PluginQuestion g_pluginQuestion;
 struct PluginPlace {
     int target = 0; // HK_DROP_
     std::int64_t id = 0;
-    RECT screen{};
-    HWND window = nullptr;
+    ImRect rect;
+    ImGuiViewport* viewport = nullptr;
 };
 struct PluginPlaces {
     int frame = -1;
@@ -95,14 +95,17 @@ struct PluginPlaces {
 };
 PluginPlaces g_pluginPlaces[2]; // this frame's and those of the one before
 
-PluginPlace PluginPlaceAt(POINT pointer, std::uint32_t targets) {
+PluginPlace PluginPlaceAt(AppState& state, POINT pointer, std::uint32_t targets) {
     const auto& before = g_pluginPlaces[(ImGui::GetFrameCount() - 1) & 1];
     const HWND window = GetAncestor(WindowFromPoint(pointer), GA_ROOT);
     if (!window || before.frame != ImGui::GetFrameCount() - 1) return {};
-    const auto found = std::find_if(before.list.rbegin(), before.list.rend(), [&](const PluginPlace& place) {
-        return (place.target & targets) && place.window == window && PtInRect(&place.screen, pointer);
-    });
-    return found == before.list.rend() ? PluginPlace{} : *found;
+    for (auto place = before.list.rbegin(); place != before.list.rend(); ++place) {
+        const auto screen = WaveformScreenRect(place->rect.Min.x, place->rect.Min.y, place->rect.GetWidth(), place->rect.GetHeight());
+        if (!(place->target & targets) || place->viewport->PlatformHandle != window || !PtInRect(&screen, pointer)) continue;
+        const bool fillsItself = place->target == HK_DROP_PLAYLIST && !state.database.getSmartPlaylistFilter(place->id).empty();
+        return fillsItself ? PluginPlace{} : *place;
+    }
+    return {};
 }
 
 struct PluginLanding {
@@ -112,8 +115,9 @@ struct PluginLanding {
 };
 PluginLanding g_pluginLanding; // told to the plugin in the next frame
 
-std::string g_pluginCard;  // the plugin whose card follows the right button, empty while there is none
-int g_pluginCardOver = -1; // the frame in which it was last over the main waveform
+std::string g_pluginCard; // the plugin whose card follows the right button, empty while there is none
+std::uint32_t g_pluginCardTargets = 0;
+const ImGuiID g_pluginCardId = ImHashStr("##plugin-card"); // active meanwhile, so that nothing below reacts to the button
 
 DragCardOrigin CardOrigin(const hp::DragCard& card) {
     DragCardOrigin origin;
@@ -203,20 +207,18 @@ public:
     bool DragFiles(const std::string& plugin, const std::vector<std::string>& paths, std::uint32_t targets,
                    const hp::DragCard& card) override {
         PluginPlace place;
-        FileDragInside inside{[&](POINT pointer) {
-            place = PluginPlaceAt(pointer, targets);
-            return place.target && (place.target != HK_DROP_PLAYLIST || state_.database.getSmartPlaylistFilter(place.id).empty());
-        }};
+        FileDragInside inside{[&](POINT pointer) { return (place = PluginPlaceAt(state_, pointer, targets)).target != 0; }};
         const auto origin = CardOrigin(card);
         ImGui::ClearActiveID();
         if (StartFileDrag(paths, &origin, 0, &inside)) return true;
         if (inside.dropped) g_pluginLanding = {plugin, place.target, place.id};
         return false;
     }
-    void DragToPlayer(const std::string& plugin, const hp::DragCard& card) override {
+    void DragInside(const std::string& plugin, std::uint32_t targets, const hp::DragCard& card) override {
         if (!g_pluginCard.empty()) return; // already on its way, UpdatePluginCard does the rest
         g_pluginCard = plugin;
-        g_pluginCardOver = -1;
+        g_pluginCardTargets = targets;
+        ImGui::SetActiveID(g_pluginCardId, ImGui::GetCurrentWindow());
         const auto origin = CardOrigin(card);
         HarkenSearch::AudioDragCard::CardSpec shown;
         shown.fileName = origin.displayName;
@@ -485,19 +487,25 @@ void AskAboutPackage() {
 }
 
 // Follows a card picked up with the right button until it lands or is let go elsewhere.
-void UpdatePluginCard() {
+void UpdatePluginCard(AppState& state) {
     if (g_pluginCard.empty()) return;
     const auto* plugin = g_plugins->host.Find(g_pluginCard);
-    const bool over = g_pluginCardOver == ImGui::GetFrameCount();
+    const auto mouse = ImGui::GetMousePos();
+    const auto screen = WaveformScreenRect(mouse.x, mouse.y, 0.0f, 0.0f);
     const bool cancelled = !plugin || !plugin->Running() || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    const auto place = cancelled ? PluginPlace{} : PluginPlaceAt(state, {screen.left, screen.top}, g_pluginCardTargets);
     if (!cancelled && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
-        HarkenSearch::AudioDragCard::SetDropIndicator(over);
+        ImGui::KeepAliveID(g_pluginCardId);
+        if (place.target)
+            ImGui::GetForegroundDrawList(place.viewport)->AddRect(place.rect.Min, place.rect.Max,
+                ImGui::GetColorU32(ThemeColors::current().waveformSelectionEdge), 0.0f, 0, 1.0f);
+        HarkenSearch::AudioDragCard::SetDropIndicator(place.target != 0);
         HarkenSearch::AudioDragCard::UpdateDragPosition();
         return;
     }
-    HarkenSearch::AudioDragCard::EndDrag(!cancelled && over);
-    const auto id = std::exchange(g_pluginCard, {});
-    if (!cancelled && over) g_pluginLanding = {id, HK_DROP_PLAYER, 0};
+    if (ImGui::GetActiveID() == g_pluginCardId) ImGui::ClearActiveID();
+    HarkenSearch::AudioDragCard::EndDrag(place.target != 0);
+    g_pluginLanding = {std::exchange(g_pluginCard, {}), place.target, place.id};
 }
 
 // Once per frame, as late as possible and inside Settings while that is open: a question has to
@@ -508,7 +516,7 @@ void RunPlugins(AppState& state) {
     g_plugins->services.NewFrame();
     g_pluginQuestion.CloseForgotten();
     for (const auto& package : std::exchange(state.pluginPackages, {})) g_plugins->host.Open(package);
-    UpdatePluginCard();
+    UpdatePluginCard(state);
     if (const auto landing = std::exchange(g_pluginLanding, {}); landing.target)
         g_plugins->host.Dropped(landing.plugin, landing.target, landing.id);
     g_plugins->host.Frame();
@@ -531,24 +539,14 @@ void OpenPluginPanel(AppState& state, const std::string& id) {
 // For the parts of the window that take something from a plugin, every frame.
 static void NotePluginPlace(int target, ImRect rect, std::int64_t id = 0) {
 #if !(AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION)
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) return;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && g_pluginCard.empty()) return;
 #endif
     const auto* window = ImGui::GetCurrentWindow();
     rect.ClipWith(window->InnerClipRect);
     if (rect.GetWidth() <= 0.0f || rect.GetHeight() <= 0.0f) return;
     auto& places = g_pluginPlaces[ImGui::GetFrameCount() & 1];
     if (std::exchange(places.frame, ImGui::GetFrameCount()) != ImGui::GetFrameCount()) places.list.clear();
-    const auto native = static_cast<HWND>(window->Viewport->PlatformHandle);
-    places.list.push_back({target, id, WaveformScreenRect(rect.Min.x, rect.Min.y, rect.GetWidth(), rect.GetHeight()), native ? native : g_hwnd});
-}
-
-static void PluginDropOnPlayer(const ImRect& rect) {
-    NotePluginPlace(HK_DROP_PLAYER, rect);
-    if (g_pluginCard.empty() || !ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) ||
-        !ImGui::IsMouseHoveringRect(rect.Min, rect.Max)) return;
-    g_pluginCardOver = ImGui::GetFrameCount();
-    ImGui::GetForegroundDrawList(ImGui::GetWindowViewport())->AddRect(
-        rect.Min, rect.Max, ImGui::GetColorU32(ThemeColors::current().waveformSelectionEdge), 0.0f, 0, 1.0f);
+    places.list.push_back({target, id, rect, window->Viewport});
 }
 
 // Harken wants to close. True while a plugin still has to settle something with the user.
@@ -574,10 +572,8 @@ std::string PluginsForQa(AppState& state, const std::string& raw) {
     auto result = nlohmann::json{{"ok", true}, {"frame", ImGui::GetFrameCount()}, {"folder", Plugins::Folder()},
                                  {"plugins", nlohmann::json::array()}, {"panels", nlohmann::json::array()}, {"offer", nullptr},
                                  {"values", state.settings.pluginValues}, {"places", nlohmann::json::array()}};
-    const auto origin = WaveformScreenRect(0.0f, 0.0f, 0.0f, 0.0f);
     for (const auto& place : g_pluginPlaces[(ImGui::GetFrameCount() - 1) & 1].list)
-        result["places"].push_back({{"target", place.target}, {"id", place.id},
-            {"rect", {place.screen.left - origin.left, place.screen.top - origin.top, place.screen.right - origin.left, place.screen.bottom - origin.top}}});
+        result["places"].push_back({{"target", place.target}, {"id", place.id}, {"rect", {place.rect.Min.x, place.rect.Min.y, place.rect.Max.x, place.rect.Max.y}}});
     for (const auto& plugin : host.Plugins())
         result["plugins"].push_back({{"id", plugin.id}, {"folder", plugin.folder}, {"version", plugin.manifest.version.Text()},
             {"enabled", plugin.enabled}, {"running", plugin.Running()}, {"stopping", plugin.Stopping()},
