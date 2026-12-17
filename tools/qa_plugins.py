@@ -9,7 +9,9 @@ import argparse
 import hashlib
 import json
 import shutil
+import sqlite3
 import struct
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -18,6 +20,64 @@ from PIL import Image
 
 from qa_fresh_result_driver import FreshResultDriver
 from qa_required_library_setup import PrivateDesktop, capture, wait_state
+
+LIBRARY, PLAYLIST, PLAYER = 1, 2, 4  # HK_DROP_
+
+
+class OtherProgram(threading.Thread):
+    """A window that covers the private desktop and takes files, the way another program does."""
+
+    _com_interfaces_ = ["{00000122-0000-0000-C000-000000000046}"]  # IDropTarget
+    _public_methods_ = ["DragEnter", "DragOver", "DragLeave", "Drop"]
+
+    def __init__(self, desktop: PrivateDesktop):
+        super().__init__(daemon=True)
+        self.desktop, self.files, self.entered = desktop, [], 0
+        self.ready, self.done = threading.Event(), threading.Event()
+        self.start()
+        assert self.ready.wait(10), "the other program does not start"
+
+    def run(self):
+        # First of all: loading pythoncom ties the thread to the desktop it is on, and this window
+        # must never open on the user's.
+        if not self.desktop.user32.SetThreadDesktop(self.desktop.handle):
+            return
+        import pythoncom
+        import win32api
+        import win32com.server.util
+        import win32con
+        import win32gui
+        pythoncom.OleInitialize()
+        window = win32gui.CreateWindowEx(win32con.WS_EX_TOPMOST | win32con.WS_EX_NOACTIVATE, "Static", "other program",
+                                         win32con.WS_POPUP | win32con.WS_VISIBLE, *(win32api.GetSystemMetrics(value) for value in (76, 77, 78, 79)), 0, 0, 0, None)
+        pythoncom.RegisterDragDrop(window, win32com.server.util.wrap(self, pythoncom.IID_IDropTarget))
+        self.ready.set()
+        while not self.done.wait(0.01):
+            pythoncom.PumpWaitingMessages()
+        pythoncom.RevokeDragDrop(window)
+        win32gui.DestroyWindow(window)
+        pythoncom.CoUninitialize()
+
+    def close(self):
+        self.done.set()
+        self.join(10)
+
+    def DragEnter(self, data, keys, point, effect):
+        self.entered += 1
+        return 1  # copy
+
+    def DragOver(self, keys, point, effect):
+        return 1
+
+    def DragLeave(self):
+        pass
+
+    def Drop(self, data, keys, point, effect):
+        import pythoncom
+        from win32com.shell import shell
+        medium = data.GetData((15, None, pythoncom.DVASPECT_CONTENT, -1, pythoncom.TYMED_HGLOBAL))
+        self.files = [shell.DragQueryFileW(medium.data_handle, at) for at in range(shell.DragQueryFileW(medium.data_handle, -1))]
+        return 1
 
 
 class Session:
@@ -86,6 +146,22 @@ class Session:
         self.command(cmd="dock_viewport", width=1500, height=950)
         time.sleep(0.6)
 
+    def remember(self, **values):
+        """Change settings.ini while Harken is not running."""
+        path = self.root / "profile/Local/HarkenSearch/settings.ini"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
+        kept = [line for line in lines if line.split("=", 1)[0] not in values]
+        path.write_text("\n".join(kept + [f"{key}={value}" for key, value in values.items()] + [""]), encoding="utf-8")
+
+    def add_playlist(self, database, name) -> int:
+        """While Harken is not running; the sidebar shows it from the next start on."""
+        with sqlite3.connect(database) as db:
+            db.create_collation("AURA_NATURAL", lambda first, second: (first > second) - (first < second))
+            number = db.execute("INSERT INTO playlists(name) VALUES (?)", (name,)).lastrowid
+        self.remember(activeSidebarSection=3)
+        return number
+
     def running(self) -> bool:
         import win32con
         import win32event
@@ -125,6 +201,12 @@ class Session:
 
     def settings(self):
         return self.command(cmd="settings_ui")
+
+    def log(self, name) -> list[str]:
+        """What a plugin has written to Harken's diagnostics."""
+        path = self.runtime / "aura_diagnostics_live.jsonl"
+        lines = [json.loads(line) for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if name + ": " in line] if path.exists() else []
+        return [line["detail"].split(name + ": ", 1)[1] for line in lines]
 
     def settle(self, frames=3):
         first = self.command(cmd="menu_ui")["current_frame"]
@@ -171,8 +253,59 @@ class Session:
             raise AssertionError(f"pointer {phase} was refused")
         self.settle(2)
 
+    def place(self, target, number=0):
+        """The middle of something in the window that takes what a plugin drags."""
+        left, top, right, bottom = self.until(lambda: next((place["rect"] for place in self.plugins()["places"]
+                                                            if place["target"] == target and number in (0, place["id"])), None), f"place {target}")
+        return (left + right) / 2, (top + bottom) / 2
+
+    def carry(self, first, last=(-1, -1), stay=0.1) -> tuple[bool, bool]:
+        """Drag files out of a panel. Windows runs that: Harken waits until the button is let go.
+
+        Returns whether Harken had stepped aside by then, and whether it still has afterwards."""
+        import ctypes
+        import win32con
+        import win32gui
+        import win32process
+        from ctypes import wintypes
+
+        class Info(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND), ("focus", wintypes.HWND),
+                        ("capture", wintypes.HWND), ("rest", wintypes.HWND * 3), ("rect", wintypes.RECT)]
+
+        def captured():
+            info = Info(size=ctypes.sizeof(Info))
+            ctypes.windll.user32.GetGUIThreadInfo(win32process.GetWindowThreadProcessId(self.identity["hwnd"])[0], ctypes.byref(info))
+            return info.capture if info.capture != self.identity["hwnd"] else None
+
+        self.command(cmd="plugins", drop_at=[float(value) for value in last])
+        self.pointer("reset", 0, 0)
+        self.pointer("hover", *first)
+        self.pointer("down", *first)
+        self.command(cmd="qa_ui_pointer", phase="move", x=first[0] + 12.0, y=float(first[1]), button="left")
+        self.until(captured, "Windows takes the drag over")
+        for _ in range(max(1, round(stay * 10))):
+            win32gui.PostMessage(captured(), win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, 0)
+            time.sleep(0.1)
+        aside = bool(win32gui.IsIconic(self.identity["hwnd"]))
+        win32gui.PostMessage(captured(), win32con.WM_LBUTTONUP, 0, 0)
+        deadline = time.monotonic() + 15
+        while captured():
+            assert time.monotonic() < deadline, "the drag does not end"
+            time.sleep(0.02)
+        time.sleep(0.3)
+        left = bool(win32gui.IsIconic(self.identity["hwnd"]))
+        if left:
+            win32gui.ShowWindow(self.identity["hwnd"], win32con.SW_SHOWMAXIMIZED)
+        self.pointer("up", *first)
+        self.pointer("reset", 0, 0)
+        return aside, left
+
     def item(self, name):
         return next((entry for entry in self.settings()["items"] if entry["id"] == name), None)
+
+    def pages(self):
+        return [entry["id"] for entry in self.settings()["items"] if entry["id"].startswith("nav-") and not entry["id"].startswith("nav-text")]
 
     def click(self, name):
         found = self.until(lambda: self.item(name), f"{name} is on the page")
@@ -187,6 +320,13 @@ class Session:
         # The last one drawn is the one on top.
         found = self.until(lambda: next((b for b in reversed(self.buttons()) if b["label"] == label), None), f"button {label}")
         self.press(found["bounds"])
+
+    def unfold(self):
+        """Settings with the card of the only plugin unfolded."""
+        self.open_settings()
+        if not self.item("plugin-remove"):
+            self.click("plugin-more")
+            self.settle(3)
 
     def open_settings(self, page="plugins"):
         if not self.settings()["open"]:
@@ -238,6 +378,7 @@ def run(options) -> int:
         session.start()
         session.check(not (root / "plugins").exists() and not session.plugins()["plugins"], "nothing is created while no plugin is installed")
         session.open_settings()
+        pages = session.pages()
         session.shot("01-empty")
 
         # A damaged package changes nothing.
@@ -256,10 +397,12 @@ def run(options) -> int:
         session.until(lambda: (session.plugin(name) or {}).get("running"), "installed")
         session.check(session.panel(name)["running"] and not session.panel(name)["visible"], "installing starts it without opening anything")
         session.settle(4)
+        session.check(session.pages() == pages, "a plugin adds nothing to the list of settings pages", session.pages())
         session.shot("04-installed")
-        session.click("plugin-details")
+        session.click("plugin-more")
         session.settle(3)
-        session.shot("05-details")
+        session.check(session.item("plugin-step") and session.item("plugin-remove"), "its settings unfold in its card")
+        session.shot("05-unfolded")
 
         session.click("plugin-next")  # 打开
         panel = session.until(lambda: (session.panel(name) or {}).get("visible") and session.panel(name).get("rect") and session.panel(name), "the panel opens")
@@ -278,23 +421,27 @@ def run(options) -> int:
         session.command(cmd="settings_ui", action="key", key="Escape", down=True)
         session.command(cmd="settings_ui", action="key", key="Escape", down=False)
 
-        # Its own settings page.
+        # Found by searching, too.
         session.open_settings()
-        session.click("nav-" + name)
+        session.check(not session.item("plugin-step"), "cards are folded when Settings opens")
+        session.click("search")
+        session.command(cmd="info_edit_input", action="text", text="Sample")
         session.settle(4)
-        session.shot("09-own-settings")
+        session.shot("09-found")
+        session.click(f"result-plugin.{name}.step")
+        session.settle(4)
         session.click("plugin-step")
         session.settle(3)
         session.command(cmd="settings_ui", action="key", key="Escape", down=True)
         session.command(cmd="settings_ui", action="key", key="Escape", down=False)
         session.settle(3)
 
-        # Off: panel, menu entry and settings page are gone; on: back where it was.
+        # Off: panel, menu entry and settings are gone; on: back where it was.
         session.open_settings()
         session.click("plugin-switch")
         session.until(lambda: not session.plugin(name)["running"], "switched off")
         session.settle(4)
-        session.check(not session.panel(name)["visible"] and not session.item("nav-" + name), "switching off takes the panel and the settings page away")
+        session.check(not session.panel(name)["visible"] and not session.item("plugin-step"), "switching off takes the panel and the settings away")
         session.shot("10-off")
         session.click("plugin-switch")
         session.until(lambda: session.plugin(name)["running"], "switched on")
@@ -320,9 +467,7 @@ def run(options) -> int:
         session.settle(6)
         session.shot("12-restarted")
 
-        session.open_settings()
-        session.click("plugin-details")
-        session.settle(3)
+        session.unfold()
         session.click("plugin-remove")
         session.settle(4)
         session.shot("13-remove")

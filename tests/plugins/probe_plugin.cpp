@@ -10,6 +10,7 @@ struct HkPlugin {
     const HkHostApi* host;
     std::string mode;
     int answer = 0;
+    float from = 0; // where the button went down
 };
 
 namespace {
@@ -57,6 +58,22 @@ void Destroy(HkPlugin* self) {
     delete self;
 }
 
+void Drag(HkPlugin* self, bool held) {
+    const auto* host = self->host->host;
+    const auto* input = Ability<HkInput>(self->host, "harken.input/1");
+    HkPointer pointer{sizeof(HkPointer)};
+    input->pointer(host, &pointer);
+    if (pointer.pressed & HK_MOUSE_LEFT) self->from = pointer.x;
+    if (!held || !input->is_drag(host, pointer.x - self->from, 0)) return;
+    const auto* drag = Ability<HkDrag>(self->host, "harken.drag/1");
+    char file[260]{};
+    Ability<HkSettings>(self->host, "harken.settings/1")->get(host, "file", file, sizeof(file));
+    const char* const files[]{file};
+    const float peaks[]{0.2f, 0.9f, 0.4f};
+    const HkDragCard card{sizeof(HkDragCard), "Probe", {}, peaks, 3};
+    Log(self->host, drag->files(host, files, 1, HK_DROP_LIBRARY | HK_DROP_PLAYLIST, &card) ? "files taken" : "files not taken");
+}
+
 void Draw(HkPlugin* self, const HkPanelFrame* frame) {
     const auto* host = self->host->host;
     const auto* canvas = Ability<HkCanvas>(self->host, "harken.canvas/1");
@@ -71,6 +88,7 @@ void Draw(HkPlugin* self, const HkPanelFrame* frame) {
     if (self->mode == "draw-throw") throw std::runtime_error("from the plugin");
     if (self->mode == "draw-overflow") Log(self->host, std::to_string(Deeper(1)));
     if (canvas->button(host, "go", {frame->area.x + 40, frame->area.y, 60, 24}, "Go", HK_BUTTON_PRIMARY)) Log(self->host, "clicked");
+    if (self->mode == "drag") Drag(self, canvas->area(host, "drag", {frame->area.x, frame->area.y + 30, 200, 40}) & HK_AREA_HELD);
 }
 
 void Tick(HkPlugin* self) {
@@ -114,9 +132,11 @@ int32_t SettingText(HkPlugin* self, const char*, char* out, uint32_t cap) {
     return static_cast<int32_t>(self->mode.size());
 }
 
+void Dropped(HkPlugin* self, int32_t target, int64_t id) { Log(self->host, "dropped " + std::to_string(target) + " " + std::to_string(id)); }
+
 void PanelClosed(HkPlugin* self) { Log(self->host, "panel closed"); }
 
-constexpr HkPluginApi kApi{sizeof(HkPluginApi), Create, Destroy, Draw, Tick, Stop, SettingChanged, SettingOption, SettingText, nullptr, PanelClosed};
+constexpr HkPluginApi kApi{sizeof(HkPluginApi), Create, Destroy, Draw, Tick, Stop, SettingChanged, SettingOption, SettingText, Dropped, PanelClosed};
 
 }
 

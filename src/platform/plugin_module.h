@@ -16,9 +16,6 @@ namespace Platform::PluginModule {
 std::string SharedFolder(const std::string& name);
 std::string MusicFolder();
 
-// Whether the pointer is over a window of another program.
-bool PointerOverOtherProgram();
-
 // True when the folder can be trusted: it is a real folder and, when Harken runs elevated,
 // from now on only administrators can write to it.
 bool SecureFolder(const std::string& path);

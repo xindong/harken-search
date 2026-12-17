@@ -46,13 +46,6 @@ std::string SharedFolder(const std::string& name) {
 
 std::string MusicFolder() { return KnownFolder(FOLDERID_Music); }
 
-bool PointerOverOtherProgram() {
-    POINT pointer{};
-    DWORD owner = 0;
-    const HWND window = GetCursorPos(&pointer) ? WindowFromPoint(pointer) : nullptr;
-    return window && window != GetDesktopWindow() && GetWindowThreadProcessId(window, &owner) && owner != GetCurrentProcessId();
-}
-
 bool SecureFolder(const std::string& path) {
     const bool elevated = CurrentProcessIsElevated();
     const HANDLE folder = CreateFileW(Native(path).c_str(),

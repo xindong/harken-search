@@ -3033,15 +3033,40 @@ bool PitchKnob(const char* label, float* value, float minVal, float maxVal, floa
     return valueChanged;
 }
 
+// Places in Harken's own window that take a dragged file. Windows runs such a drag, so ImGui
+// does not see it.
+struct FileDragInside {
+    std::function<bool(POINT)> over;
+    bool dropped = false;
+};
+
 #ifdef _WIN32
 #ifndef WM_COPYGLOBALDATA
 #define WM_COPYGLOBALDATA 0x0049
 #endif
 
+#if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
+std::optional<POINT> g_qaDragPointer; // where the pointer is, on a desktop that has none
+#endif
+
+// Where the pointer is while Windows runs a drag, and whether that is over Harken.
+static bool DragOverHarken(POINT& pointer) {
+    bool known = GetCursorPos(&pointer);
+#if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
+    if (g_qaDragPointer) {
+        pointer = *g_qaDragPointer;
+        known = true;
+    }
+#endif
+    const HWND window = known ? GetAncestor(WindowFromPoint(pointer), GA_ROOT) : nullptr;
+    return window && ImGui::FindViewportByPlatformHandle(window);
+}
+
 // Drag & Drop Support (IDropSource implementation)
 
 class DropSource : public IDropSource {
 public:
+    explicit DropSource(FileDragInside* inside) : inside_(inside) {}
     LONG m_refCount = 1;
 
     // IUnknown
@@ -3068,14 +3093,25 @@ public:
     // IDropSource
     HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL fEscapePressed, DWORD grfKeyState) override {
         if (fEscapePressed) return DRAGDROP_S_CANCEL;
-        if (!(grfKeyState & MK_LBUTTON)) return DRAGDROP_S_DROP;
-        return S_OK;
+        if (grfKeyState & MK_LBUTTON) return S_OK;
+        POINT pointer{};
+        if (!inside_ || !DragOverHarken(pointer)) return DRAGDROP_S_DROP;
+        inside_->dropped = inside_->over(pointer); // elsewhere in Harken nothing happens
+        return DRAGDROP_S_CANCEL;
     }
 
     HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD dwEffect) override {
+        POINT pointer{};
+        const bool harken = inside_ && DragOverHarken(pointer), takes = harken && inside_->over(pointer);
+        if (inside_) HarkenSearch::AudioDragCard::SetDropIndicator(takes);
         HarkenSearch::AudioDragCard::UpdateDragPosition();
-        return DRAGDROP_S_USEDEFAULTCURSORS;
+        if (!harken) return DRAGDROP_S_USEDEFAULTCURSORS;
+        SetCursor(LoadCursorW(nullptr, takes ? IDC_ARROW : IDC_NO));
+        return S_OK;
     }
+
+private:
+    FileDragInside* inside_;
 };
 
 class FileDataObject : public IDataObject {
@@ -3432,7 +3468,7 @@ void SuppressDefaultDragImage(IDataObject* dataObject);
 #endif
 
 bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,
-                   unsigned short fileFormat = 0) {
+                   unsigned short fileFormat = 0, FileDragInside* inside = nullptr) {
 #ifdef _WIN32
     if (files.empty()) return false;
     if (g_isDragging) return false;  // Prevent re-entry
@@ -3498,15 +3534,26 @@ bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         }
         card.animationsEnabled = Platform::Animation::ClientAreaAnimationEnabled();
         card.hideMainDelayMs = (shouldHideWindow && g_hwnd) ? g_hideWindowOnDragDelayMs : 0;
-        card.onHideMainDelayElapsed = []() {
+        POINT start{};
+        DragOverHarken(start);
+        card.onHideMainDelayElapsed = [inside, last = start]() mutable {
+            // A file that can also stay in Harken: not while the pointer is on its way or over a
+            // place that takes it, only once it rests elsewhere.
+            POINT pointer{};
+            if (inside && DragOverHarken(pointer)) {
+                const auto moved = std::abs(pointer.x - last.x) + std::abs(pointer.y - last.y);
+                last = pointer;
+                if (moved > 16 || inside->over(pointer)) return false;
+            }
             // One-shot: minimize main window after a short delay (confirm drag)
             if (!g_mainWindowHiddenForDrag && g_isDragging && g_hideWindowOnDrag && g_hwnd) {
                 MinimizeWindowNoAnimation(g_hwnd);
                 g_mainWindowHiddenForDrag = true;
             }
+            return true;
         };
         FileDataObject* pDataObject = new FileDataObject(files, fileFormat ? fileFormat : CF_HDROP);
-        DropSource* pDropSource = new DropSource();
+        DropSource* pDropSource = new DropSource(inside);
         SuppressDefaultDragImage(pDataObject);
 
         // Diagnostic: log file count and first few paths for drag debugging
@@ -3521,7 +3568,7 @@ bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         HarkenSearch::AudioDragCard::BeginDrag(card);
         HRESULT dragHr = DoDragDrop(pDataObject, pDropSource, DROPEFFECT_COPY, &dwEffect);
         const bool dropSucceeded = (dragHr == DRAGDROP_S_DROP && dwEffect != 0);
-        HarkenSearch::AudioDragCard::EndDrag(dropSucceeded);
+        HarkenSearch::AudioDragCard::EndDrag(dropSucceeded || (inside && inside->dropped));
         if (FAILED(dragHr)) {
             AppendDiagLogF(L"StartFileDrag: DoDragDrop failed hr=0x%08X", (unsigned int)dragHr);
         }
@@ -3595,6 +3642,7 @@ bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
 #else
     (void)files;
     (void)origin;
+    (void)inside;
 #endif
     return false;
 }
@@ -3729,11 +3777,6 @@ static DragCardOrigin MakeRegionDragOrigin(AudioEngine& engine, bool withSourceR
 
 #ifdef __APPLE__
 bool StartMacAudioFileDrag(const std::string& path);
-#elif defined(_WIN32)
-static bool StartPreparedWaveformDrag(const std::vector<std::string>& files, const DragCardOrigin& origin) {
-    ImGui::ClearActiveID();
-    return StartFileDrag(files, &origin);
-}
 #endif
 
 // Export region to temp file and start drag
@@ -3754,8 +3797,8 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
     std::string error;
     if (PrepareCurrentAudioForTransfer(engine, files, error, regionFadeInNorm, regionFadeOutNorm,
                                        keepHarkenSearchProcessingSuffix, harkenMetaJson)) {
-#ifdef __APPLE__
         ImGui::ClearActiveID();
+#ifdef __APPLE__
         if (StartMacAudioFileDrag(files.front())) {
             MaybePausePlaybackOnInScopeDragStart();
         } else {
@@ -3774,12 +3817,7 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
             regionOrigin.peakChannels = 1;
             WaveformExtractor::ExtractExactMonoEnvelope(files.front(), 100, regionOrigin.peaks);
         }
-#ifdef _WIN32
-        StartPreparedWaveformDrag(files, regionOrigin);
-#else
-        ImGui::ClearActiveID();
         StartFileDrag(files, &regionOrigin);
-#endif
 #endif
     } else {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
@@ -20508,15 +20546,11 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     ImGui::EndPopup();
                 }
 
-#if defined(_WIN32) && AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
-                NotePluginPlace("playlist " + pl.name, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+#ifdef _WIN32
+                if (!rowIsFolder) NotePluginPlace(HK_DROP_PLAYLIST, {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, pl.id);
 #endif
                 if (ImGui::BeginDragDropTarget()) {
                     bool playlistChanged = false;
-#ifdef _WIN32
-                    if (!rowIsFolder && PluginDragReaches(HK_DROP_PLAYLIST) && state.database.getSmartPlaylistFilter(pl.id).empty())
-                        AcceptPluginDrop(HK_DROP_PLAYLIST, pl.id);
-#endif
 // Folder rows accept a dragged PLAYLIST_ID to re-parent (Task 8)
                     if (rowIsFolder) {
                         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("PLAYLIST_ID")) {
@@ -30237,6 +30271,7 @@ static void DrawWaveformTrimRefineEditorOverlay(
 static constexpr float kFadeHandleGrabPx = 6.0f;
 
 // Hit-test: in/out edges + DAW top zone (fade sanctuary trims DAW at region corners)
+static constexpr float kWaveformTopDawFrac = 0.15f;
 // Half-width of in/out edge grab (wider than fade handle so boundaries are easier to grab).
 static constexpr float kEdgeGrabPxWave = 12.0f;
 static constexpr float kEdgeGrabPxWaveTopBand = 18.0f; // top band: corners favor in/out edge over DAW
@@ -30265,7 +30300,7 @@ static void WaveformRegionEdgeHitTest(
     float* outInPixelX = nullptr,
     float* outOutPixelX = nullptr)
 {
-    isTop15 = IsWaveformExportDragBand(mouseY, waveformPos.y, waveformHeight);
+    isTop15 = mouseY < (waveformPos.y + waveformHeight * kWaveformTopDawFrac);
     nearInEdge = false;
     nearOutEdge = false;
     if (outInPixelX) *outInPixelX = 0.0f;
@@ -31095,7 +31130,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
         auto wfPtr = state.audioEngine.getWaveformData();
         const auto& fileInfo = state.audioEngine.getFileInfo();
 #ifdef _WIN32
-        PluginDropOnPlayer(waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight));
+        PluginDropOnPlayer({waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
 #endif
 
         // 1. 只要 Engine 加载了文件，波形区域就应该是激活状态，不看 peaks 是否生成
@@ -48947,15 +48982,7 @@ void RenderUI(AppState& state) {
             librarySwitchBounds.Min.y = std::max(librarySwitchBounds.Min.y, librarySwitchBodyTop);
             resultsFeedbackBounds = ImGui::GetCurrentTable()->InnerClipRect;
 #ifdef _WIN32
-            if (PluginDragReaches(HK_DROP_LIBRARY) && state.database.isOpen()) {
-                // Anywhere on the list, not only within the cell that was drawn last.
-                ImGui::PushClipRect(librarySwitchBounds.Min, librarySwitchBounds.Max, false);
-                if (ImGui::BeginDragDropTargetCustom(librarySwitchBounds, ImGui::GetID("##PluginDropOnLibrary"))) {
-                    AcceptPluginDrop(HK_DROP_LIBRARY);
-                    ImGui::EndDragDropTarget();
-                }
-                ImGui::PopClipRect();
-            }
+            if (state.database.isOpen()) NotePluginPlace(HK_DROP_LIBRARY, librarySwitchBounds);
 #endif
             DrawResultsFeedbackOverlay(resultsFeedbackBounds);
             ImDrawList* librarySwitchDrawList = ImGui::GetWindowDrawList();
@@ -52168,7 +52195,7 @@ void RenderUI(AppState& state) {
         auto wfPtr = state.audioEngine.getWaveformData();
         const auto& fileInfo = state.audioEngine.getFileInfo();
 #ifdef _WIN32
-        PluginDropOnPlayer(waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight));
+        PluginDropOnPlayer({waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
 #endif
         // Require a current database record before showing loaded waveform state.
         bool isAudioLoaded = state.audioEngine.isLoaded() && (state.currentFileId > 0 || state.viewMode == ViewMode::Browser ||

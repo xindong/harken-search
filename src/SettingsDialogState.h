@@ -218,8 +218,7 @@ struct Editor {
     std::vector<OutputDeviceInfo> devices;
     std::vector<uint8_t> deviceIdentity, baselineDeviceIdentity;
     bool deviceEdited=false;
-    std::string plugin;        // whose own page is open, empty for the list
-    std::string pluginDetails; // the card that is unfolded
+    std::string plugin;        // whose card is unfolded
     std::string pluginRemoval; // waiting for the user to confirm
     std::map<std::string,std::string> pluginEdits; // settings of plugins, not applied yet
     std::map<std::string,std::vector<std::pair<std::string,std::string>>> pluginOptions;

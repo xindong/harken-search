@@ -204,7 +204,6 @@ void Pointer(const HkHost* host, HkPointer* out) {
     out->pressed = bits(io.MouseClicked);
     out->released = bits(io.MouseReleased);
     out->keys = (io.KeyShift ? HK_KEY_SHIFT : 0u) | (io.KeyCtrl ? HK_KEY_CTRL : 0u) | (io.KeyAlt ? HK_KEY_ALT : 0u);
-    out->outside_harken = Of(host).PointerOutside();
 }
 
 void UseWheel(const HkHost* host) {
@@ -287,17 +286,17 @@ DragCard CardFrom(const HkDragCard* card) {
     return {card->title ? card->title : "", card->source, {card->peaks, card->peaks + count}};
 }
 
-void DragInside(const HkHost* host, std::uint32_t targets, std::uint32_t button, const HkDragCard* card) {
-    if (const auto* plugin = Painter(host)) Of(host).DragInside(plugin->id, targets, button == HK_MOUSE_RIGHT, CardFrom(card));
-}
-
-std::int32_t DragFiles(const HkHost* host, const char* const* paths, std::uint32_t count, const HkDragCard* card) {
+std::int32_t DragFiles(const HkHost* host, const char* const* paths, std::uint32_t count, std::uint32_t targets, const HkDragCard* card) {
     const auto* plugin = Caller(host);
     if (!plugin || !host->owner->InFrame() || !plugin->manifest.Uses("export") || !paths || count == 0 || count > 1000) return 0;
-    return Of(host).DragFiles({paths, paths + count}, CardFrom(card));
+    return Of(host).DragFiles(plugin->id, {paths, paths + count}, targets, CardFrom(card));
 }
 
-constexpr HkDrag kDrag{sizeof(HkDrag), DragInside, DragFiles};
+void DragToPlayer(const HkHost* host, const HkDragCard* card) {
+    if (const auto* plugin = Caller(host); plugin && host->owner->InFrame()) Of(host).DragToPlayer(plugin->id, CardFrom(card));
+}
+
+constexpr HkDrag kDrag{sizeof(HkDrag), DragFiles, DragToPlayer};
 
 /* spectrogram */
 
@@ -343,11 +342,11 @@ void SettingSet(const HkHost* host, const char* key, const char* value) {
     if (auto* plugin = Caller(host); plugin && key && *key && value) host->owner->SetValue(*plugin, key, value);
 }
 
-void OpenPage(const HkHost* host) {
+void SettingsOpen(const HkHost* host) {
     if (const auto* plugin = Caller(host)) Of(host).OpenSettings(plugin->id);
 }
 
-constexpr HkSettings kSettings{sizeof(HkSettings), SettingGet, SettingSet, OpenPage};
+constexpr HkSettings kSettings{sizeof(HkSettings), SettingGet, SettingSet, SettingsOpen};
 
 /* files */
 

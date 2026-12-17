@@ -136,7 +136,6 @@ typedef struct HkPointer {
     float x, y, wheel;
     uint32_t down, pressed, released; /* HK_MOUSE_ bits; pressed/released hold for one frame */
     uint32_t keys;                    /* HK_KEY_ bits */
-    int32_t outside_harken;           /* the pointer is over another program */
 } HkPointer;
 
 typedef struct HkInput {
@@ -181,14 +180,14 @@ typedef struct HkDragCard {
 
 typedef struct HkDrag {
     uint32_t size;
-    /* Within Harken. Call it in draw_panel right after the area() the drag started in, every
-     * frame while the button is down. targets are HK_DROP_ bits. dropped() follows when the
-     * user lets go over one of them. The right button shows the card and only reaches
-     * HK_DROP_PLAYER; the left button works without one. */
-    void (*inside)(const HkHost *host, uint32_t targets, uint32_t mouse_button, const HkDragCard *card);
-    /* To any other program, with files that exist by now. Returns once the user has let go,
-     * 1 when something took them. */
-    int32_t (*files)(const HkHost *host, const char *const *paths, uint32_t count, const HkDragCard *card);
+    /* With the left button: files that exist by now, to any other program and to the targets
+     * within Harken (HK_DROP_ bits). Returns once the user has let go, 1 when another program
+     * took them. When it was one of the targets instead, dropped() follows. */
+    int32_t (*files)(const HkHost *host, const char *const *paths, uint32_t count, uint32_t targets,
+                     const HkDragCard *card);
+    /* With the right button, onto the main waveform and without a file. Call it every frame while
+     * the button is down; dropped() follows with HK_DROP_PLAYER. */
+    void (*to_player)(const HkHost *host, const HkDragCard *card);
 } HkDrag;
 
 /* ---- harken.spectrogram/1 : looks like the one in the main waveform ---------- */
@@ -216,7 +215,7 @@ typedef struct HkSettings {
     uint32_t size;
     int32_t (*get)(const HkHost *host, const char *key, char *out, uint32_t cap); /* -1 when never set */
     void (*set)(const HkHost *host, const char *key, const char *value);
-    void (*open_page)(const HkHost *host);
+    void (*open)(const HkHost *host); /* shows them in Settings */
 } HkSettings;
 
 /* ---- harken.files/1 : declare "export" for everything but data_folder -------- */

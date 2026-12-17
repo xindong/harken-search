@@ -5339,7 +5339,7 @@ static void PollQaCommandFile(AppState& state) {
                 const auto page=getStr(raw,"page");
                 if(page=="daw") { su::SettingsEditor().page=su::Page::DawIntegration; su::SettingsEditor().scrollToTop=true; }
                 else if(page=="library") { su::SettingsEditor().page=su::Page::Library; su::SettingsEditor().scrollToTop=true; }
-                else if(page=="plugins") { su::SettingsEditor().page=su::Page::Plugins; su::SettingsEditor().plugin.clear(); su::SettingsEditor().scrollToTop=true; }
+                else if(page=="plugins") { su::SettingsEditor().page=su::Page::Plugins; su::SettingsEditor().scrollToTop=true; }
             }
             if (action == "tool") {
                 // QA helper: open a settings tool dialog without pointer input so a
