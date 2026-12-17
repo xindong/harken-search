@@ -44,6 +44,7 @@ cmake --build build/my-plugin --config Release
 | --- | --- |
 | `choice` | 下拉，选项写在 `options` |
 | `dynamic` | 下拉，选项由插件的 `setting_option` 现场给，例如声卡列表 |
+| `number` | 减号、可以直接输入的数字、加号；写 `min`、`max`、`step`、`unit`。`options` 里可以放一项，显示成旁边的按钮，选了它就不用数字，例如「连续录制」 |
 | `folder` | 文件夹；`default` 写 `export`（导出目录，不写就是它）或 `library`（当前素材库旁边）。第一个 `export` 就是用户选的导出目录 |
 | `info` | 一行只读文字，由 `setting_text` 给 |
 

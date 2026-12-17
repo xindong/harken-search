@@ -292,11 +292,11 @@ std::int32_t DragFiles(const HkHost* host, const char* const* paths, std::uint32
     return Of(host).DragFiles(plugin->id, {paths, paths + count}, targets, CardFrom(card));
 }
 
-void DragToPlayer(const HkHost* host, const HkDragCard* card) {
-    if (const auto* plugin = Caller(host); plugin && host->owner->InFrame()) Of(host).DragToPlayer(plugin->id, CardFrom(card));
+void DragInside(const HkHost* host, std::uint32_t targets, const HkDragCard* card) {
+    if (const auto* plugin = Caller(host); plugin && host->owner->InFrame()) Of(host).DragInside(plugin->id, targets, CardFrom(card));
 }
 
-constexpr HkDrag kDrag{sizeof(HkDrag), DragFiles, DragToPlayer};
+constexpr HkDrag kDrag{sizeof(HkDrag), DragFiles, DragInside};
 
 /* spectrogram */
 

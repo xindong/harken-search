@@ -52,7 +52,7 @@ public:
     std::uint64_t Image(std::uint64_t image, std::uint32_t, std::uint32_t, const std::uint8_t*) override { return image ? image : ++images_; }
     void FreeImage(std::uint64_t) override {}
     bool DragFiles(const std::string&, const std::vector<std::string>&, std::uint32_t, const DragCard&) override { return false; }
-    void DragToPlayer(const std::string&, const DragCard&) override {}
+    void DragInside(const std::string&, std::uint32_t, const DragCard&) override {}
     float SpectrogramShare() override { return 0.5f; }
     std::string DataFolder(const std::string& plugin) override { return (folder / "data" / plugin).u8string(); }
     std::string DefaultExportFolder(const std::string&) override { return (folder / "exports").u8string(); }

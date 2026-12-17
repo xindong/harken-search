@@ -262,6 +262,18 @@ class Session:
                                                             if place["target"] == target and number in (0, place["id"])), None), f"place {target}")
         return (left + right) / 2, (top + bottom) / 2
 
+    def drag(self, first, last, button="left", stay=0.0, shot=None):
+        """Within Harken, which goes on drawing."""
+        self.pointer("reset", 0, 0)
+        self.pointer("hover", *first)
+        self.pointer("down", *first, button)
+        for share in (0.1, 0.4, 0.8, 1.0, 1.0):
+            self.pointer("move", *(a + (b - a) * share for a, b in zip(first, last)))
+        time.sleep(stay)
+        if shot:
+            self.shot(shot)
+        self.pointer("up", *last, button)
+
     def carry(self, first, last=(-1, -1), stay=0.1) -> tuple[bool, bool]:
         """Drag files out of a panel. Windows runs that: Harken waits until the button is let go.
 

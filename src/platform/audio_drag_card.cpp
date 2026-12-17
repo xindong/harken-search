@@ -500,9 +500,10 @@ LRESULT CALLBACK CardWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM
         }
         if (wParam == kHideMainTimerId) {
             KillTimer(window, kHideMainTimerId);
-            if (const auto callback = std::exchange(g_card.spec.onHideMainDelayElapsed, nullptr); callback && !callback()) {
-                g_card.spec.onHideMainDelayElapsed = callback;
-                SetTimer(window, kHideMainTimerId, g_card.spec.hideMainDelayMs, nullptr);
+            if (g_card.spec.onHideMainDelayElapsed) {
+                auto callback = g_card.spec.onHideMainDelayElapsed;
+                g_card.spec.onHideMainDelayElapsed = nullptr;
+                callback();
             }
             return 0;
         }

@@ -3534,23 +3534,12 @@ bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         }
         card.animationsEnabled = Platform::Animation::ClientAreaAnimationEnabled();
         card.hideMainDelayMs = (shouldHideWindow && g_hwnd) ? g_hideWindowOnDragDelayMs : 0;
-        POINT start{};
-        DragOverHarken(start);
-        card.onHideMainDelayElapsed = [inside, last = start]() mutable {
-            // A file that can also stay in Harken: not while the pointer is on its way or over a
-            // place that takes it, only once it rests elsewhere.
-            POINT pointer{};
-            if (inside && DragOverHarken(pointer)) {
-                const auto moved = std::abs(pointer.x - last.x) + std::abs(pointer.y - last.y);
-                last = pointer;
-                if (moved > 16 || inside->over(pointer)) return false;
-            }
+        card.onHideMainDelayElapsed = []() {
             // One-shot: minimize main window after a short delay (confirm drag)
             if (!g_mainWindowHiddenForDrag && g_isDragging && g_hideWindowOnDrag && g_hwnd) {
                 MinimizeWindowNoAnimation(g_hwnd);
                 g_mainWindowHiddenForDrag = true;
             }
-            return true;
         };
         FileDataObject* pDataObject = new FileDataObject(files, fileFormat ? fileFormat : CF_HDROP);
         DropSource* pDropSource = new DropSource(inside);
@@ -31130,7 +31119,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
         auto wfPtr = state.audioEngine.getWaveformData();
         const auto& fileInfo = state.audioEngine.getFileInfo();
 #ifdef _WIN32
-        PluginDropOnPlayer({waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
+        NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
 #endif
 
         // 1. 只要 Engine 加载了文件，波形区域就应该是激活状态，不看 peaks 是否生成
@@ -52195,7 +52184,7 @@ void RenderUI(AppState& state) {
         auto wfPtr = state.audioEngine.getWaveformData();
         const auto& fileInfo = state.audioEngine.getFileInfo();
 #ifdef _WIN32
-        PluginDropOnPlayer({waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
+        NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
 #endif
         // Require a current database record before showing loaded waveform state.
         bool isAudioLoaded = state.audioEngine.isLoaded() && (state.currentFileId > 0 || state.viewMode == ViewMode::Browser ||
