@@ -367,6 +367,18 @@ def run(options) -> int:
         session.settle(10)
         session.shot("16-in-the-playlist")
 
+        # With the playlist open, the list is the playlist.
+        others = session.places(PLAYLIST, playlist)
+        session.press((*others[0], *others[0]))
+        count = lambda: session.command(cmd="get_state")["result_count"]
+        session.until(lambda: count() == 1, "the playlist is open")
+        opened = next(place for place in session.places(PLAYLIST, playlist) if place not in others)
+        session.drag(session.at(0.5), opened, "right", 0.4, "17-over-the-open-playlist")
+        session.until(lambda: count() == 2, "the open playlist shows the file")
+        rows, members = session.files()
+        session.check(len(rows) == 3 and members == {row[0] for row in rows[1:]}, "dropped on the list of an open playlist it is in that playlist", (rows, members))
+        session.command(cmd="set_view_mode", mode="database")
+
         # The gear; then switching it off and uninstalling it over something unsaved.
         session.touch(*session.button_at(2))
         session.until(lambda: session.settings()["open"] and session.item("plugin-mode"), "the gear opens its settings")
@@ -401,7 +413,7 @@ def run(options) -> int:
         session.until(lambda: not session.plugin(NAME), "uninstalled")
         session.settle(4)
         session.shot("20-uninstalled")
-        session.check(all(Path(row[1]).is_file() for row in session.files()[0]) and len(session.files()[0]) == 2, "uninstalling leaves the files alone")
+        session.check(all(Path(row[1]).is_file() for row in session.files()[0]) and len(session.files()[0]) == 3, "uninstalling leaves the files alone")
         session.check(session.exit(), "Harken closes")
     finally:
         session.close()
