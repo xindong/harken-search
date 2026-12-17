@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace harken::loopback {
@@ -172,8 +173,7 @@ bool Panel::Unsaved() const {
 
 void Panel::Record() {
     if (job_.valid() || capture_.Busy()) return;
-    const auto mode = Setting("mode");
-    const unsigned seconds = mode == "0" ? 0 : mode == "120" ? 120 : 60;
+    const auto seconds = static_cast<unsigned>(std::strtoul(Setting("mode").c_str(), nullptr, 10)); // 0 without a limit
     fs::path scratch;
     if (!seconds) {
         scratch = DataFolder();
@@ -268,13 +268,13 @@ void Panel::Audition(const Clip& clip, Route route) {
     else Queue(clip, route, folder / (NewName() + ".wav"));
 }
 
-void Panel::AddToLibrary(int64_t playlist) {
+void Panel::AddToLibrary(const Clip& clip, int64_t playlist) {
     auto library = Read([&](char* out, uint32_t cap) { harken_.library->current(harken_.host, out, cap); });
-    if (!selected_ || library.empty()) return;
+    if (library.empty()) return;
     dragging_ = false;
     DropPrepared();
     const auto name = NewName() + ".wav";
-    Queue(*selected_, Route::Library, fs::u8path(Setting("folder")) / name, std::move(library), playlist, ExportFolder() / name);
+    Queue(clip, Route::Library, fs::u8path(Setting("folder")) / name, std::move(library), playlist, ExportFolder() / name);
 }
 
 bool Panel::AddFiles(const Transfer& transfer) {
@@ -386,11 +386,10 @@ void Panel::TryDrag() {
 }
 
 void Panel::Dropped(int32_t target, int64_t playlist) {
-    if (target == HK_DROP_PLAYER) {
-        if (audition_) Audition(*audition_, Route::Audition);
-    } else {
-        AddToLibrary(target == HK_DROP_PLAYLIST ? playlist : 0);
-    }
+    const auto& clip = audition_ ? audition_ : selected_; // the right button may carry everything
+    if (!clip) return;
+    if (target == HK_DROP_PLAYER) Audition(*clip, Route::Audition);
+    else AddToLibrary(*clip, target == HK_DROP_PLAYLIST ? playlist : 0);
 }
 
 // ---- once per frame ----------------------------------------------------------
@@ -524,14 +523,14 @@ void Panel::DrawMenu() {
     if (items_.empty()) return;
     const auto chosen = harken_.menu->menu(harken_.host, "selection", items_.data(), static_cast<uint32_t>(items_.size()));
     if (!chosen) return;
-    if (chosen >= kPlaylist) {
-        AddToLibrary(playlists_[chosen - kPlaylist]);
+    if (chosen >= kPlaylist && selected_) {
+        AddToLibrary(*selected_, playlists_[chosen - kPlaylist]);
     } else if (chosen == kSave) {
         if (const auto clip = selected_ ? selected_ : capture_.Audio().FreezeCurrent()) Save(*clip);
     } else if (chosen == kPreview && selected_) {
         Audition(*selected_, Route::Preview);
-    } else if (chosen == kImport) {
-        AddToLibrary(0);
+    } else if (chosen == kImport && selected_) {
+        AddToLibrary(*selected_, 0);
     } else if (chosen == kRetry && retry_) {
         const bool added = AddFiles(*retry_);
         if (added) retry_.reset();
@@ -642,39 +641,44 @@ void Panel::DrawTimeline(const Timeline& timeline, const HkRect& area, const HkR
         if (!(pointer.down & HK_MOUSE_RIGHT)) {
             if (!auditionMoving_ && hovered) OpenMenu();
         } else if (auditionMoving_) {
-            harken_.drag->to_player(host, &card);
+            harken_.drag->inside(host, HK_DROP_PLAYER | HK_DROP_LIBRARY | HK_DROP_PLAYLIST, &card);
         }
     }
 
     const bool spectrum = display_ != 2, wave = display_ != 1;
-    const auto step = LoopbackWaveformStep(count, area.w);
-    const Frame peakStep = wave && step < timeline.step ? step : 0; // finer than what is kept for the overview
+    // Several bars to a pixel. The overview has them as long as the view is wide enough.
+    const auto step = LoopbackAnalysisStep(count, area.w * 4);
+    const Frame peakStep = wave && step < timeline.step ? step : 0;
     const float dividing = !spectrum ? area.y : !wave ? bottom : area.y + area.h * harken_.spectrogram->share(host);
     const float middle = (dividing + bottom) * 0.5f, amplitude = (bottom - dividing) * 0.48f;
     const float scale = harken_.player->waveform_scale(host);
     const auto ink = Color(HK_COLOR_WAVEFORM);
     canvas.clip_push(host, area);
     if (wave) canvas.line(host, area.x, middle, right, middle, Color(HK_COLOR_TEXT_MUTED, 0.45f), 1);
-    bars_.clear();
-    const auto details = DrawAnalysis(timeline, {first, first + count}, rolling, spectrum, peakStep, area, dividing, scale);
+    wave_.assign(static_cast<size_t>(std::ceil(area.w)), {});
+    const auto details = DrawAnalysis(timeline, {first, first + count}, rolling, spectrum, peakStep, area, dividing);
     auto detail = details.begin();
     if (wave) for (const auto& column : timeline.columns) {
-        const float top = middle - std::clamp(column.high * scale, -1.0f, 1.0f) * amplitude;
-        const float low = middle - std::clamp(column.low * scale, -1.0f, 1.0f) * amplitude;
         for (Frame begin = std::max(column.frames.begin, timeline.bounds.begin), end; begin < column.frames.end; begin = end) {
             const auto cycle = rolling ? begin - begin % timeline.capacity : 0;
             end = rolling ? std::min(column.frames.end, cycle + timeline.capacity) : column.frames.end;
             while (detail != details.end() && detail->end <= begin) ++detail;
             if (detail != details.end() && detail->begin < end) {
-                if (detail->begin <= begin) { // drawn already, and finer
+                if (detail->begin <= begin) { // there already, and finer
                     end = std::min(end, detail->end);
                     continue;
                 }
                 end = detail->begin;
             }
-            const auto left = std::max(area.x, toX(begin - cycle)), edge = std::min(right, toX(end - cycle));
-            if (edge > left && low - top >= 0.5f) bars_.push_back({left, top, edge - left, low - top});
+            MarkPeak(wave_, toX(begin - cycle) - area.x, toX(end - cycle) - area.x, column);
         }
+    }
+    bars_.clear();
+    for (size_t x = 0; x < wave_.size(); ++x) {
+        if (wave_[x].high - wave_[x].low < 0.0001f) continue; // silence is the line in the middle
+        const float top = middle - std::min(wave_[x].high * scale, 1.0f) * amplitude;
+        const float low = middle - std::max(wave_[x].low * scale, -1.0f) * amplitude;
+        bars_.push_back({area.x + x, std::min(top, (top + low - 1) * 0.5f), 1, std::max(low - top, 1.0f)});
     }
     canvas.fill_rects(host, bars_.data(), static_cast<uint32_t>(bars_.size()), ink, 0);
     const auto marked = onScreen(pinned_ ? preview_ : selected_ ? selected_->Bounds() : Range{});
@@ -701,7 +705,7 @@ void Panel::ClearTiles() {
 // Spectrogram and fine waveform come in tiles, one at a time from the background. Returns where the
 // waveform is there already.
 std::vector<Range> Panel::DrawAnalysis(const Timeline& timeline, Range view, bool rolling, bool spectrum, Frame peakStep,
-                                       const HkRect& area, float waveTop, float amplitudeScale) {
+                                       const HkRect& area, float waveTop) {
     const auto* host = harken_.host;
     const auto& canvas = *harken_.canvas;
     const auto step = std::max<Frame>(spectrum ? 16 : 1, LoopbackAnalysisStep(view.Size(), area.w));
@@ -735,7 +739,6 @@ std::vector<Range> Panel::DrawAnalysis(const Timeline& timeline, Range view, boo
     std::vector<Range> details;
     if ((!spectrum && !peakStep) || !view.Size() || !timeline.bounds.Size()) return details;
 
-    const float bottom = area.y + area.h, mid = (waveTop + bottom) * 0.5f, amplitude = (bottom - waveTop) * 0.48f;
     const auto screen = [&](Frame frame, Frame cycle) {
         return area.x + area.w * static_cast<float>((static_cast<double>(frame - cycle) - view.begin) / view.Size());
     };
@@ -756,11 +759,7 @@ std::vector<Range> Panel::DrawAnalysis(const Timeline& timeline, Range view, boo
                 if (shown.Size() && peakStep) details.push_back(shown);
                 for (const auto& peak : found->data.peaks) {
                     const auto clipped = IntersectFrames(shown, peak.frames);
-                    if (!clipped.Size()) continue;
-                    const float top = mid - std::clamp(peak.high * amplitudeScale, -1.0f, 1.0f) * amplitude;
-                    const float low = mid - std::clamp(peak.low * amplitudeScale, -1.0f, 1.0f) * amplitude;
-                    const float left = screen(clipped.begin, cycle);
-                    if (low - top >= 0.5f) bars_.push_back({left, top, screen(clipped.end, cycle) - left, low - top});
+                    if (clipped.Size()) MarkPeak(wave_, screen(clipped.begin, cycle) - area.x, screen(clipped.end, cycle) - area.x, peak);
                 }
             }
             const auto threshold = timeline.recording ? std::max<Frame>(1, timeline.rate / 8) : 1;

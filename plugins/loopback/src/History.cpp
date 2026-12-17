@@ -142,7 +142,7 @@ History::History() : impl_(std::make_unique<Impl>()) {}
 History::~History() = default;
 
 bool History::Begin(unsigned rate, unsigned rollingSeconds, const std::filesystem::path& scratch) {
-    if (!rate || rate > 384000 || (rollingSeconds != 0 && rollingSeconds != 60 && rollingSeconds != 120)) return false;
+    if (!rate || rate > 384000 || (rollingSeconds != 0 && rollingSeconds < 5) || rollingSeconds > 600) return false;
     std::scoped_lock lock(impl_->mutex);
     auto& state = *impl_;
     if (state.recording) return false;

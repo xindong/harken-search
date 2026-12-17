@@ -257,7 +257,7 @@ void Listening() {
 
     // With the right button onto the main waveform: loaded, not played.
     app.Drag(app.X(0.5), kMiddle, 1);
-    CHECK(harken.carried && harken.card.source.w == 200);
+    CHECK(harken.carried && harken.card.source.w == 200 && harken.dragTargets == (HK_DROP_PLAYER | HK_DROP_LIBRARY | HK_DROP_PLAYLIST));
     app.drop = HK_DROP_PLAYER;
     app.Press(1, false);
     CHECK(app.Wait([&] { return !harken.loaded.empty(); }));
@@ -285,6 +285,17 @@ void Listening() {
     app.Press(1, false);
     CHECK(app.Wait([&] { return !harken.loaded.empty(); }) && Holds(fs::u8path(harken.loaded), 0, 480000));
 
+    // The right button also reaches the library, with the selection or with everything.
+    for (const auto& [from, to, first, count] : {std::tuple{0.25, 0.75, 120000, 240000}, {0.1, 0.1, 0, 480000}}) {
+        app.Select(from, to);
+        harken.added.clear();
+        app.Drag(app.X(0.5), kMiddle, 1);
+        app.drop = HK_DROP_PLAYLIST;
+        app.dropId = 3;
+        app.Press(1, false);
+        CHECK(app.Wait([&] { return !harken.added.empty(); }) && harken.playlist == 3 && Holds(fs::u8path(harken.added.at(0)), first, count));
+    }
+
     // Escape puts a card back.
     harken.loaded.clear();
     app.Drag(app.X(0.5), kMiddle, 1);
@@ -310,6 +321,14 @@ void Looping() {
     CHECK(!harken.Logged("Selected"));
     app.host->SetEnabled(*app.host->Find(kId), false);
     CHECK(app.Wait([&] { return !app.Running(); }) && harken.asked == 0);
+
+    // Any length from five seconds on. Ten seconds have gone round twice, so the last five are left.
+    App brief("brief", "5");
+    brief.PressRecord();
+    brief.PressRecord();
+    CHECK(brief.Wait([&] { return brief.harken.Logged("Recorded 240000 frames"); }));
+    brief.Select(0, 1);
+    CHECK(brief.harken.Logged("Selected 240000 frames from 240000"));
 
     // After 70 seconds the head is at the first sixth again: new to its left, the oldest to its right.
     App later("later", "60", "long");

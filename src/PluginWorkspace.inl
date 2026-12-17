@@ -571,7 +571,8 @@ std::string PluginsForQa(AppState& state, const std::string& raw) {
     const auto& host = g_plugins->host;
     auto result = nlohmann::json{{"ok", true}, {"frame", ImGui::GetFrameCount()}, {"folder", Plugins::Folder()},
                                  {"plugins", nlohmann::json::array()}, {"panels", nlohmann::json::array()}, {"offer", nullptr},
-                                 {"values", state.settings.pluginValues}, {"places", nlohmann::json::array()}};
+                                 {"values", state.settings.pluginValues}, {"edits", harken::settings::SettingsEditor().pluginEdits},
+                                 {"places", nlohmann::json::array()}};
     for (const auto& place : g_pluginPlaces[(ImGui::GetFrameCount() - 1) & 1].list)
         result["places"].push_back({{"target", place.target}, {"id", place.id}, {"rect", {place.rect.Min.x, place.rect.Min.y, place.rect.Max.x, place.rect.Max.y}}});
     for (const auto& plugin : host.Plugins())

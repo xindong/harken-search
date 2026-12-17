@@ -36,10 +36,20 @@ inline Frame LoopbackAnalysisStep(Frame frames, float width) {
     return step;
 }
 
-// How many frames a bar of the waveform covers: between half a pixel and a whole one.
-inline Frame LoopbackWaveformStep(Frame frames, float width) {
-    const Frame step = LoopbackAnalysisStep(frames, width);
-    return step > 1 && step * static_cast<double>(width) > frames ? step / 2 : step;
+struct Peak {
+    float low = 0, high = 0;
+};
+
+// Puts a bar into the row of pixels it covers. What is narrower than a pixel counts for the one its
+// middle is in, so that no peak gets lost or wider.
+inline void MarkPeak(std::vector<Peak>& pixels, float from, float to, const Column& bar) {
+    const bool wide = to - from > 1;
+    const int begin = static_cast<int>(wide ? std::lround(from) : std::floor((from + to) * 0.5f));
+    const int end = std::min(wide ? static_cast<int>(std::lround(to)) : begin + 1, static_cast<int>(pixels.size()));
+    for (int x = std::max(begin, 0); x < end; ++x) {
+        pixels[x].low = std::min(pixels[x].low, bar.low);
+        pixels[x].high = std::max(pixels[x].high, bar.high);
+    }
 }
 
 struct AnalysisTile {

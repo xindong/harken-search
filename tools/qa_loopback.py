@@ -114,17 +114,6 @@ class Loopback(Session):
         self.pointer("down", x, y, button)
         self.pointer("up", x, y, button)
 
-    def drag(self, first, last, button="left", stay=0.0, shot=None):
-        self.pointer("reset", 0, 0)
-        self.pointer("hover", *first)
-        self.pointer("down", *first, button)
-        for share in (0.1, 0.4, 0.8, 1.0, 1.0):
-            self.pointer("move", *(a + (b - a) * share for a, b in zip(first, last)))
-        time.sleep(stay)
-        if shot:
-            self.shot(shot)
-        self.pointer("up", *last, button)
-
     def wheel(self, notches):
         import win32con
         import win32gui
@@ -196,14 +185,34 @@ def run(options) -> int:
         # Settings: three choices through the real controls.
         session.unfold()
         page = session.settings()["page"]
-        for control, option in (("plugin-mode", "60"), ("plugin-display", "0"), ("plugin-source", session.device[0])):
+        number = f"plugin.{NAME}.mode"
+
+        def type_seconds(text):
+            session.click(number + "-number")
+            session.command(cmd="info_edit_input", action="text", text=text)
+            session.settle(3)
+            for down in (True, False):
+                session.command(cmd="settings_ui", action="key", key="Enter", down=down)
+            session.settle(3)
+            return session.edits().get(number)
+
+        session.check((type_seconds("3"), type_seconds("25")) == ("5", "25"), "any number of seconds from five on", session.edits())
+        for part in ("-more", "-less", "-less"):
+            session.click(number + part)
+        session.check(session.edits().get(number) == "20", "plus and minus", session.edits())
+        session.click(number + "-instead")
+        session.settle(3)
+        session.shot("02-continuous")
+        session.check(session.edits().get(number) == "0", "recording without a limit", session.edits())
+        session.click(number + "-instead")
+        for control, option in (("plugin-display", "0"), ("plugin-source", session.device[0])):
             session.click(control)
             session.until(lambda: session.item("option-" + option), f"{control} offers it")
             if control == "plugin-source":
-                session.shot("02-sources")
+                session.shot("03-sources")
             session.click("option-" + option)
             session.settle(3)
-        session.shot("03-settings")
+        session.shot("04-settings")
         session.button("应用更改")
         session.settle(6)
         session.open_settings()
@@ -211,23 +220,23 @@ def run(options) -> int:
         session.rect()
         session.settle(6)
         values = session.plugins()["values"]
-        session.check([values[f"plugin.{NAME}.{key}"] for key in ("mode", "display", "source")] == ["60", "0", session.device[0]], "the choices are kept")
-        session.shot("04-empty")
+        session.check([values[f"plugin.{NAME}.{key}"] for key in ("mode", "display", "source")] == ["20", "0", session.device[0]], "the choices are kept")
+        session.shot("05-empty")
 
         # A loop recording while Harken plays.
         place = session.record()
         session.touch(*place)
-        session.said("Recording, 60 seconds")
+        session.said("Recording, 20 seconds")
         session.command(cmd="load_path", path=sound.as_posix())
         session.command(cmd="play")
         time.sleep(7)
-        session.shot("05-recording")
+        session.shot("06-recording")
         session.touch(*place)
         recorded = int(session.said("Recorded").split()[1])
         session.command(cmd="stop")
         session.check(48000 * 7 < recorded < 48000 * 20, "records as long as it was on", recorded)
         session.settle(30)
-        session.shot("06-recorded")
+        session.shot("06b-recorded")
 
         start, frames = session.select(0.2, 0.6)
         session.check(abs(start - recorded * 0.2) < recorded * 0.01 and abs(frames - recorded * 0.4) < recorded * 0.01, "selects what is under the pointer", (start, frames, recorded))
@@ -235,7 +244,7 @@ def run(options) -> int:
         session.shot("07-selected")
 
         # Into the library, from the top edge of the selection.
-        session.check(session.carry(session.at(0.4, 0.08), session.place(LIBRARY), 0.6) == (False, False), "Harken stays in sight")
+        session.carry(session.at(0.4, 0.08), session.place(LIBRARY))
         added = session.until(lambda: session.files()[0], "added to the library")
         session.settle(10)
         session.shot("08-in-the-list")
@@ -259,8 +268,8 @@ def run(options) -> int:
         # Out of Harken, from the bottom edge. Nothing more gets into the library.
         program = OtherProgram(session.desktop)
         try:
-            session.carry(session.at(0.4, 0.95), stay=0.6)
-            session.check(len(program.files) == 1 and Path(program.files[0]).parent.name == "Harken Loopback", "another program takes it", (program.files, program.entered))
+            aside = session.carry(session.at(0.4, 0.95), stay=0.8)
+            session.check(aside == (True, True) and len(program.files) == 1 and Path(program.files[0]).parent.name == "Harken Loopback", "Harken steps aside and another program takes it", (aside, program.files, program.entered))
         finally:
             program.close()
         session.settle(20)
@@ -332,7 +341,7 @@ def run(options) -> int:
         session.said("Recorded", before)
         session.command(cmd="stop")
         session.select(0.1, 0.9)
-        session.carry(session.at(0.5), session.place(PLAYLIST, playlist))
+        session.drag(session.at(0.5), session.place(PLAYLIST, playlist), "right", 0.4, "16-over-the-playlist")
         session.until(lambda: len(session.files()[0]) == 2, "added")
         rows, members = session.files()
         session.check(members == {rows[-1][0]}, "only the second file is in the playlist", (rows, members))

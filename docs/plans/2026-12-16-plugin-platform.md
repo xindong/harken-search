@@ -19,7 +19,7 @@
 | U1 | 打开官网「插件」页，点「下载」 | 拿到 `HarkenLoopback-<版本>-win-x64.harkenplugin`；页面写明版本、系统、需要的 Harken 版本 |
 | U2 | 设置 → 插件 → 点「安装」 | 不重启；按钮变「打开」；「视图」菜单多一项 Harken Loopback，设置左栏不增加 |
 | U3 | 双击下载的文件，或拖进 Harken 窗口，或点「从文件安装…」 | 三种入口都到同一个确认框，写明名称、版本、发布者、会用到什么；装完结果与 U2 相同。双击会先出现 Windows 的管理员确认，跟平时打开 Harken 一样 |
-| U4 | 打开面板，录制、框选、拖走 | 选区里任意高度左拖进 REAPER、素材库、播放列表，右拖进主波形，四个去向都成功；没有选区时右拖整段；与内置版行为一致 |
+| U4 | 打开面板，录制、框选、拖走 | 选区里任意高度左拖进 REAPER，Harken 照主波形的设置收起；右拖进主波形、素材库、播放列表，没有选区时是整段；四个去向都成功 |
 | U5 | 点面板齿轮 | 打开「插件」页，Loopback 的设置已在它的卡片里展开；录制模式、来源、显示互不覆盖，旧设置不丢 |
 | U6 | 关掉开关 | 面板、菜单项、设置一起消失；有没保存的录音先问；再打开时回到原来的停靠位置 |
 | U7 | 点「更新到 x.y.z」 | 不重启换成新版，设置和位置不变；正在录制时先确认 |
@@ -72,7 +72,7 @@
 | `input/1` | 指针、按键、滚轮、Shift、Esc、起拖距离 | `ImGui::Is*`、`GetIO` |
 | `menu/1` | 右键菜单、子菜单、确认框 | 选区菜单、未保存确认 |
 | `settings/1` | 读写自己的设置、打开自己的设置、动态选项 | `AppSettings` 的 4 个字段和 7 行设置 |
-| `drag/1` | 拖出文件（素材列表和播放列表也能接）、右拖进主波形、跟手小卡、落点提示 | `StartPreparedWaveformDrag`、`AudioDragCard` |
+| `drag/1` | 左键拖出文件，收起 Harken 的时机跟主波形一样；右键在 Harken 里面拖；跟手小卡、落点提示 | `StartPreparedWaveformDrag`、`AudioDragCard` |
 | `library/1` | 当前库、导入文件、列出播放列表、加入播放列表 | `addExplicitLibraryFile`、`addManyToPlaylist` 等 |
 | `player/1` | 载入主波形（可不自动播）、当前文件、输出设备名、波形纵向倍数 | `loadFileAsync` 等 |
 | `spectrogram/1` | 按主波形同一套频率映射和颜色出声谱列，任意线程 | `SpectrogramColumnRenderer` |

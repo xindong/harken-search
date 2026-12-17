@@ -79,7 +79,7 @@ private:
 
     void DrawTimeline(const Timeline& timeline, const HkRect& area, const HkRect& controls);
     std::vector<Range> DrawAnalysis(const Timeline& timeline, Range view, bool rolling, bool spectrum, Frame peakStep,
-                                    const HkRect& area, float waveTop, float amplitudeScale);
+                                    const HkRect& area, float waveTop);
     void DrawControls(const HkRect& area, float gap, bool recorded);
     void DrawMenu();
     void OpenMenu();
@@ -94,7 +94,7 @@ private:
     void PickUp(Range frames, const Timeline& timeline);
     void Save(const Clip& clip);
     void Audition(const Clip& clip, Route route);
-    void AddToLibrary(int64_t playlist);
+    void AddToLibrary(const Clip& clip, int64_t playlist);
     bool AddFiles(const Transfer& transfer);
     void Queue(const Clip& clip, Route route, const std::filesystem::path& file, std::string library = {},
                int64_t playlist = 0, std::filesystem::path fallback = {});
@@ -141,7 +141,8 @@ private:
     std::vector<HkMenuItem> items_; // as of when the menu opened
     std::deque<std::string> labels_;
     std::vector<int64_t> playlists_;
-    std::vector<HkRect> bars_; // the waveform of this frame
+    std::vector<Peak> wave_; // of every pixel in this frame
+    std::vector<HkRect> bars_;
 
     std::deque<CachedTile> tiles_;
     bool replaceAnalysis_ = false;

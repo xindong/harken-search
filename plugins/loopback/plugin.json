@@ -12,15 +12,15 @@
   "settings": [
     {
       "key": "mode",
-      "type": "choice",
+      "type": "number",
       "group": { "zh": "录制", "en": "Record", "ja": "録音" },
       "label": { "zh": "录制模式", "en": "Recording mode", "ja": "録音モード" },
       "default": "60",
-      "options": [
-        { "value": "60", "label": { "zh": "循环 · 60 秒", "en": "Loop · 60 s", "ja": "ループ · 60 秒" } },
-        { "value": "120", "label": { "zh": "循环 · 120 秒", "en": "Loop · 120 s", "ja": "ループ · 120 秒" } },
-        { "value": "0", "label": { "zh": "连续录制", "en": "Continuous recording", "ja": "連続録音" } }
-      ]
+      "min": 5,
+      "max": 600,
+      "step": 5,
+      "unit": "s",
+      "options": [{ "value": "0", "label": { "zh": "连续录制", "en": "Continuous", "ja": "連続録音" } }]
     },
     {
       "key": "source",

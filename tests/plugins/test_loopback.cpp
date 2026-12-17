@@ -92,6 +92,7 @@ void CheckDisk(const std::filesystem::path& root) {
     History history;
     const auto scratch = root / "continuous.pcm";
     Check(!history.Begin(48000, 0, root / "missing" / "continuation.pcm"), "fail closed on unavailable disk");
+    Check(!history.Begin(48000, 4, {}) && !history.Begin(48000, 601, {}), "a loop has 5 to 600 seconds");
     Check(history.Begin(1000, 0, scratch), "start continuous history");
     History collision;
     Check(!collision.Begin(1000, 0, scratch), "never reopen an existing PCM file for writing");
@@ -209,8 +210,15 @@ void CheckAnalysis() {
     Check(zoomed.Size() < full.Size() && std::abs(static_cast<double>(zoomed.begin + zoomed.end) - 48000.0) <= 2,
           "zoom keeps time under the pointer");
     Check(ZoomLoopbackRange(zoomed, full.end, 12000, 0.5, 32).Size() == 12000, "zoom minimum");
-    Check(LoopbackWaveformStep(48000, 960) == 32 && LoopbackWaveformStep(12000, 960) == 8 && LoopbackWaveformStep(480, 960) == 1,
-          "zooming in makes the bars finer, never wider than a pixel");
+    std::vector<Peak> pixels(100);
+    for (int bar = 0; bar < 1000; ++bar)
+        MarkPeak(pixels, bar * 0.1f, (bar + 1) * 0.1f, {{}, bar == 509 ? -0.9f : -0.1f, bar == 503 ? 0.8f : 0.1f});
+    Check(pixels[50].low == -0.9f && pixels[50].high == 0.8f && pixels[49].high == 0.1f && pixels[51].low == -0.1f &&
+          pixels[99].high == 0.1f, "every peak shows, in its own pixel");
+    MarkPeak(pixels, -3.0f, 2.0f, {{}, -0.5f, 0.5f});
+    MarkPeak(pixels, 98.0f, 120.0f, {{}, -0.5f, 0.5f});
+    Check(pixels[1].high == 0.5f && pixels[2].high == 0.1f && pixels[97].high == 0.1f && pixels[99].high == 0.5f, "wide bars fill what they cover");
+
     History history;
     Check(history.Begin(48000, 60, {}), "start tone analysis");
     std::vector<float> stereo(48000 * 2);
@@ -358,6 +366,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     TestDirectory directory;
+    CheckRolling(5);
     CheckRolling(60);
     CheckRolling(120);
     CheckDisk(directory.path);

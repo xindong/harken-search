@@ -28,6 +28,7 @@
         const ImVec2 from=ImGui::GetCursorScreenPos(),to(from.x+all,from.y+height);
         auto* draw=ImGui::GetWindowDrawList();
         const auto line=ImGui::GetColorU32(ImGuiCol_Border);
+        const float shade=other ? .4f : 1.f; // not in use
         draw->AddRectFilled(from,to,ImGui::GetColorU32(ImGuiCol_FrameBg),rounding);
         const auto step=[&](const char* id,float x,int by) {
             ImGui::SetCursorScreenPos(ImVec2(x,from.y));
@@ -40,7 +41,7 @@
                                     rounding,by<0 ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersRight);
             const bool end=by<0 ? now<=field.low : now>=field.high;
             const ImVec2 at(x+height*.5f,from.y+height*.5f);
-            const auto ink=ImGui::GetColorU32(end || other ? ImGuiCol_TextDisabled : ImGuiCol_Text);
+            const auto ink=ImGui::GetColorU32(ImGuiCol_Text,end ? .4f : shade);
             draw->AddLine(ImVec2(at.x-arm,at.y),ImVec2(at.x+arm,at.y),ink,stroke);
             if (by>0) draw->AddLine(ImVec2(at.x,at.y-arm),ImVec2(at.x,at.y+arm),ink,stroke);
         };
@@ -58,7 +59,7 @@
         ImGui::SetCursorScreenPos(ImVec2(from.x+height,from.y));
         ImGui::SetNextItemWidth(middle);
         ImGui::PushStyleColor(ImGuiCol_FrameBg,ImVec4());
-        ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(other ? ImGuiCol_TextDisabled : ImGuiCol_Text));
+        ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetColorU32(ImGuiCol_Text,shade));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0.f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(pad,style.FramePadding.y));
         const bool edited=ImGui::InputText("##number",text,std::min<std::size_t>(sizeof(text),8),
@@ -67,7 +68,7 @@
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(2);
         su::Observe((key+"-number").c_str());
-        draw->AddText(ImVec2(from.x+height+pad+digits+gap,from.y+style.FramePadding.y),ImGui::GetColorU32(ImGuiCol_TextDisabled),field.unit.c_str());
+        draw->AddText(ImVec2(from.x+height+pad+digits+gap,from.y+style.FramePadding.y),ImGui::GetColorU32(ImGuiCol_TextDisabled,shade),field.unit.c_str());
         if (edited) {
             typed=text;
             if (const auto entered=hp::ParseNumber(typed); entered && *entered>=field.low && *entered<=field.high) value=typed;

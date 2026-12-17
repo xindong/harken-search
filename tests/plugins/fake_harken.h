@@ -66,8 +66,9 @@ public:
         card = shown;
         return taken;
     }
-    void DragToPlayer(const std::string&, const DragCard& shown) override {
+    void DragInside(const std::string&, std::uint32_t targets, const DragCard& shown) override {
         carried = true;
+        dragTargets = targets;
         card = shown;
     }
     float SpectrogramShare() override { return 0.5f; }
