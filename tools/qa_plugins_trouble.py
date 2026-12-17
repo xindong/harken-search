@@ -1,0 +1,169 @@
+"""What Harken does when a plugin misbehaves, in an isolated native build.
+
+Uses the test library PluginProbe, whose "mode" setting decides what goes wrong. The mode is
+picked on the plugin's own settings page, the way a user changes any other setting.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import sys
+import time
+from pathlib import Path
+
+from qa_plugins import Session
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sdk/tools"))
+import pack_plugin  # noqa: E402
+
+NAME = "test.probe"
+MODES = ["ok", "draw-crash", "draw-throw", "ask", "thread-crash"]
+
+
+def package(library: Path, folder: Path, version="1.0.0", **changes) -> Path:
+    manifest = {"schema": 1, "id": NAME, "version": version, "name": {"zh": "坏脾气", "en": "Grumpy"}, "author": "Test",
+                "api": "1.0", "minHarken": "1.0.0", "platforms": {"win-x64": "win-x64/Probe.dll"}, "uses": ["export", "library"],
+                "panel": {"dock": "right", "width": 260, "height": 160, "minWidth": 200, "minHeight": 110},
+                "settings": [{"key": "mode", "type": "choice", "label": {"zh": "模式", "en": "Mode"}, "default": "ok",
+                              "options": [{"value": mode, "label": mode} for mode in MODES]}], **changes}
+    path = folder / f"Probe-{version}-{hashlib.sha256(json.dumps(changes).encode()).hexdigest()[:6]}.harkenplugin"
+    pack_plugin.write(path, {"plugin.json": json.dumps(manifest, ensure_ascii=False).encode(), "win-x64/Probe.dll": library.read_bytes(),
+                             "locale/zh.json": b'{"hello":"hello"}', "locale/en.json": b'{"hello":"hello"}'})
+    return path
+
+
+def run(options) -> int:
+    root, out = options.isolation_root.resolve(), options.output.resolve()
+    for folder in ("plugins", "profile"):
+        shutil.rmtree(root / folder, ignore_errors=True)
+    session = Session(options.exe.resolve(), root, out)
+    packages = root / "packages"
+    shutil.rmtree(packages, ignore_errors=True)
+    packages.mkdir(parents=True)
+
+    def install(path, accept="安装"):
+        session.command(cmd="plugins", open=str(path))
+        offer = session.until(lambda: session.plugins()["offer"], "the package is looked at")
+        session.settle(4)
+        if accept:
+            session.button(accept)
+        return offer
+
+    def choose(mode):
+        session.open_settings()
+        session.click("nav-" + NAME)
+        session.settle(3)
+        session.click("plugin-mode")
+        session.settle(3)
+        session.click("option-" + mode)
+        session.click("apply")
+        session.settle(3)
+        return session.plugins()["values"].get(f"plugin.{NAME}.mode")
+
+    try:
+        session.start()
+        # Too new for this Harken.
+        offer = install(package(options.probe, packages, minHarken="99.0.0"), None)
+        session.shot("01-needs-harken")
+        session.check(offer["problem"] == 3, "a plugin for a newer Harken is refused", offer)
+        session.button("关闭")
+
+        install(package(options.probe, packages))
+        session.until(lambda: (session.plugin(NAME) or {}).get("running"), "installed")
+        session.open_settings()
+        session.click("plugin-next")
+        session.until(lambda: session.panel(NAME).get("rect"), "the panel is drawn")
+
+        for mode in ("draw-crash", "draw-throw"):
+            session.check(choose(mode) == mode, f"the setting is applied: {mode}")
+            session.until(lambda: not session.plugin(NAME)["running"], "stopped after the crash")
+            session.check(session.plugin(NAME)["problem"] == 7 and not session.panel(NAME)["visible"], f"{mode}: the plugin stops, its panel goes away")
+            session.open_settings()
+            session.settle(4)
+            session.shot(f"02-{mode}")
+            session.check(session.plugin(NAME)["status"] == "上次运行出错，已停用", "the card says why")
+            # Harken itself goes on: it still answers, searches and lists.
+            session.command(cmd="search", query="nothing")
+            session.settle(3)
+            session.command(cmd="search", query="")
+            session.check(session.running(), "Harken keeps working")
+            session.command(cmd="plugins", set={f"plugin.{NAME}.mode": "ok"})
+            session.click("plugin-next")  # 重新启用
+            session.until(lambda: session.plugin(NAME)["running"], "switched on again")
+            session.check(session.panel(NAME)["visible"], "switching on again brings the panel back")
+
+        # Something unsaved: switching off, updating and closing all ask first.
+        session.check(choose("ask") == "ask", "the setting is applied: ask")
+        session.open_settings()
+        session.click("plugin-switch")
+        session.until(lambda: session.plugin(NAME)["stopping"], "asks before switching off")
+        session.settle(4)
+        session.shot("03-ask-off")
+        session.button("Cancel")
+        session.until(lambda: not session.plugin(NAME)["stopping"], "cancelled")
+        session.check(session.plugin(NAME)["running"] and session.plugin(NAME)["enabled"], "cancelling keeps the plugin on")
+        install(package(options.probe, packages, "1.1.0"), "更新")
+        session.settle(4)
+        session.button("Discard")
+        session.until(lambda: session.plugin(NAME)["version"] == "1.1.0" and session.plugin(NAME)["running"], "updated")
+        session.check(True, "updating goes on once the user agreed")
+
+        session.check(not session.exit(wait=2), "closing waits for the answer")
+        session.settle(4)
+        session.shot("04-ask-exit")
+        session.button("Cancel")
+        session.settle(6)
+        session.check(session.running() and session.plugin(NAME)["running"], "cancelling keeps Harken open")
+        session.check(not session.exit(wait=2), "closing asks again")
+        session.settle(4)
+        session.pointer("reset", 0, 0)
+        button = next(b for b in reversed(session.buttons()) if b["label"] == "Discard")["bounds"]
+        for phase in ("hover", "down"):
+            session.pointer(phase, (button[0] + button[2]) / 2, (button[1] + button[3]) / 2)
+        try:
+            session.pointer("up", (button[0] + button[2]) / 2, (button[1] + button[3]) / 2)
+        except (TimeoutError, OSError):
+            pass  # it has closed
+        deadline = time.monotonic() + 20
+        while session.running() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        session.check(not session.running(), "Harken closes once the user agreed")
+        session.close()
+
+        # A crash on the plugin's own thread ends Harken; the next start leaves the plugin out.
+        session.start()
+        session.check(session.plugin(NAME)["running"], "running again")
+        # Harken's crash message then waits for a click; the report is complete by that time.
+        report = root / "temp/HarkenSearch_crash_info.txt"
+        report.unlink(missing_ok=True)
+        session.command(cmd="plugins", set={f"plugin.{NAME}.mode": "thread-crash"}, save=True)
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline and not (report.exists() and "Dump file" in report.read_text(encoding="utf-8", errors="replace")):
+            time.sleep(0.2)
+        note = (root / "plugins/crashed.txt").read_text()
+        session.close()
+        session.checks.append("a crash on the plugin's own thread is traced back to it")
+        assert note.startswith(NAME + "/1.1.0-"), note
+        print("ok  " + session.checks[-1], flush=True)
+        session.start()
+        session.check(session.plugin(NAME)["problem"] == 7 and not session.plugin(NAME)["running"], "the next start leaves it out")
+        session.open_settings()
+        session.settle(4)
+        session.shot("05-after-thread-crash")
+        session.check(session.exit(), "Harken closes")
+    finally:
+        session.close()
+    (out / "report.json").write_text(json.dumps({"exe_sha256": hashlib.sha256(session.exe.read_bytes()).hexdigest(), "checks": session.checks}, indent=2), encoding="utf-8")
+    print(f"{len(session.checks)} checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--isolation-root", type=Path, required=True)
+    parser.add_argument("--probe", type=Path, required=True, help="the built PluginProbe library")
+    parser.add_argument("--output", type=Path, required=True)
+    raise SystemExit(run(parser.parse_args()))

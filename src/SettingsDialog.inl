@@ -62,6 +62,8 @@
             return false;
         }
         next.reaperSetupNoticeDismissed=oldSettings.reaperSetupNoticeDismissed;
+        next.pluginValues=oldSettings.pluginValues;
+        for (const auto& [key,value]:editor.pluginEdits) next.pluginValues[key]=value;
         next.rowHeight=next.getEffectiveRowHeight();
         const auto nextRuntime=editor.runtime.MergeInto(oldRuntime,editor.resetAll);
         // Device identity is checked again at Apply, since a USB device can
@@ -243,6 +245,8 @@
             editor.scrollToTop=true;
         }
         state.openDawIntegrationSettings=false;
+        editor.plugin=std::exchange(state.openPluginSettings,{});
+        if (!editor.plugin.empty()) editor.page=su::Page::Plugins;
         editor.query[0]=0;
         if (requestedPage >= 0)
             editor.focusId = requestedPage == static_cast<int>(su::Page::Interaction) ? "hotkey" : "themeEditor";
@@ -298,6 +302,10 @@
         const auto winPos=ImGui::GetWindowPos(),winSize=ImGui::GetWindowSize();
         state.settings.settingsDialogWidth=winSize.x; state.settings.settingsDialogHeight=winSize.y;
         float navTextW=0;for(int i=0;i<=8;++i)navTextW=std::max(navTextW,ImGui::CalcTextSize(su::PageLabel((su::Page)i)).x);
+#ifdef _WIN32
+        for(const auto& plugin:g_plugins->host.Plugins())
+            if(PluginHasPage(plugin))navTextW=std::max(navTextW,ImGui::CalcTextSize(plugin.manifest.name.In(PluginLanguage()).c_str()).x+16.f);
+#endif
         const float navW=std::min(winSize.x*.34f,std::max(212.f,navTextW+60.f));
         const float contentX=navW+28.f,contentW=winSize.x-contentX-28.f;
         const float settingsScale=aura::ui::dpi::UiScale();
@@ -369,20 +377,19 @@
             su::Page::Library, su::Page::Interaction, su::Page::Personal, su::Page::Backup,
             su::Page::Diagnostics, su::Page::ExternalAi,
         };
-        for (const auto page : navigationPages) {
-            const auto i=static_cast<int>(page);
-            ImGui::PushID(i);
-            const char* label=su::PageLabel(page);
+        const auto navigationRow=[&](const char* label,const std::string& row,bool selected,float indent) {
+            ImGui::PushID(row.c_str());
             const float rowWidth=ImGui::GetContentRegionAvail().x;
-            const float labelWrapWidth=std::max(1.f,rowWidth-labelInsetLeft-labelInsetRight);
+            const float labelWrapWidth=std::max(1.f,rowWidth-indent-labelInsetLeft-labelInsetRight);
             const ImVec2 labelSize=regularFont->CalcTextSizeA(fontSize,FLT_MAX,labelWrapWidth,label);
             const ImVec2 emphasisSize=emphasisFont->CalcTextSizeA(fontSize,FLT_MAX,labelWrapWidth,label);
             const float rowHeight=navigationRowH+std::max(0.f,std::max(labelSize.y,emphasisSize.y)-fontSize);
             // Keep the painted row, text alignment and hit rectangle together.
-            if (ImGui::Selectable(label,editor.page==page,ImGuiSelectableFlags_NoPadWithHalfSpacing,ImVec2(rowWidth,rowHeight))) {editor.page=page;editor.query[0]=0;editor.focusId.clear();editor.highlightId.clear();editor.scrollToTop=true;}
-            su::Observe(("nav-"+std::to_string(i)).c_str());
+            const bool clicked=ImGui::Selectable(label,selected,ImGuiSelectableFlags_NoPadWithHalfSpacing,ImVec2(rowWidth,rowHeight));
+            if (clicked) {editor.query[0]=0;editor.focusId.clear();editor.highlightId.clear();editor.scrollToTop=true;}
+            su::Observe(("nav-"+row).c_str());
             const auto rowMin=ImGui::GetItemRectMin(),rowMax=ImGui::GetItemRectMax();
-            const bool selected=editor.page==page,hovered=ImGui::IsItemHovered();
+            const bool hovered=ImGui::IsItemHovered();
             const bool pressed=hovered&&ImGui::IsItemActive();
             auto* navDraw=ImGui::GetWindowDrawList();
             if(selected||hovered)navDraw->AddRectFilled(rowMin,rowMax,ImGui::GetColorU32(navTint(pressed?.20f:selected?.14f:.06f)),6.f);
@@ -395,11 +402,31 @@
                 navDraw->AddRect(rowMin,rowMax,ImGui::GetColorU32(preview.controlAccent),6.f,0,1.f);
             auto* const labelFont=selected?emphasisFont:regularFont;
             const ImVec2 labelExtent=selected?emphasisSize:labelSize;
-            const ImVec2 labelPos(rowMin.x+labelInsetLeft,rowMin.y+(rowHeight-labelExtent.y)*.5f);
+            const ImVec2 labelPos(rowMin.x+indent+labelInsetLeft,rowMin.y+(rowHeight-labelExtent.y)*.5f);
             const ImVec4 labelClip(labelPos.x,rowMin.y,rowMax.x-labelInsetRight,rowMax.y);
             navDraw->AddText(labelFont,fontSize,labelPos,ImGui::GetColorU32(preview.interfaceText),label,nullptr,labelWrapWidth,&labelClip);
-            su::ObserveText(("nav-text-"+std::to_string(i)).c_str(),label,labelPos,labelClip,labelExtent);
+            su::ObserveText(("nav-text-"+row).c_str(),label,labelPos,labelClip,labelExtent);
             ImGui::PopID();
+            return clicked;
+        };
+        const auto pageRow=[&](su::Page page) {
+            if (!navigationRow(su::PageLabel(page),std::to_string(static_cast<int>(page)),editor.page==page && editor.plugin.empty(),0.f)) return;
+            editor.page=page;
+            editor.plugin.clear();
+        };
+        for (const auto page : navigationPages) {
+            pageRow(page);
+#ifdef _WIN32
+            // Plugins follow the DAW page, each one with settings of its own right below.
+            if (page!=su::Page::DawIntegration) continue;
+            pageRow(su::Page::Plugins);
+            for (const auto& plugin:g_plugins->host.Plugins()) {
+                if (!PluginHasPage(plugin) || !navigationRow(plugin.manifest.name.In(PluginLanguage()).c_str(),plugin.id,editor.plugin==plugin.id,16.f)) continue;
+                editor.page=su::Page::Plugins;
+                editor.plugin=plugin.id;
+                editor.pluginOptions.clear();
+            }
+#endif
         }
         ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);ImGui::EndChild();
         ImGui::SetCursorPos(ImVec2(contentX,18));
@@ -593,19 +620,44 @@
 #if defined(_WIN32)
             su::AppendReaperFieldSearchResults(results,editor.query);
 #endif
-            if(results.empty()) ImGui::TextWrapped("%s",L(SetUX_NoSettingsFoundTryVolumeFontOrShortcut));
+            bool found=!results.empty();
+#ifdef _WIN32
+            const auto words=su::QueryWords(editor.query);
+            for(const auto& plugin:g_plugins->host.Plugins()){
+                if(!PluginHasPage(plugin)||words.empty())continue;
+                const auto& name=plugin.manifest.name;
+                for(const auto& field:plugin.manifest.settings){
+                    if(!su::ContainsAll(name.zh+" "+name.en+" "+field.group.zh+" "+field.group.en+" "+field.label.zh+" "+field.label.en+" "+field.label.ja,words))continue;
+                    found=true;
+                    const std::string label=field.label.In(PluginLanguage())+"  >  "+name.In(PluginLanguage())+"##"+plugin.id+field.key;
+                    if(ImGui::Selectable(label.c_str(),false,0,ImVec2(0,42))){editor.page=su::Page::Plugins;editor.plugin=plugin.id;editor.query[0]=0;}
+                }
+            }
+#endif
+            if(!found) ImGui::TextWrapped("%s",L(SetUX_NoSettingsFoundTryVolumeFontOrShortcut));
             for(const auto* entry:results){
                 ImGui::PushID(entry->id.c_str());
                 const std::string label=std::string(entry->Label((int)g_currentLanguage))+"  >  "+su::PageLabel(entry->page);
-                if(ImGui::Selectable(label.c_str(),false,0,ImVec2(0,42))){editor.page=entry->page;editor.focusId=entry->id;editor.highlightId=entry->id;editor.highlightQuery=editor.query;editor.query[0]=0;}
+                if(ImGui::Selectable(label.c_str(),false,0,ImVec2(0,42))){editor.page=entry->page;editor.plugin.clear();editor.focusId=entry->id;editor.highlightId=entry->id;editor.highlightQuery=editor.query;editor.query[0]=0;}
                 su::Observe(("result-"+entry->id).c_str());ImGui::PopID();
             }
             ImGui::PopStyleVar();
         }else{
             ImGui::TextDisabled("%s",L(SetUX_PREFERENCES));
-            ImGui::PushFont(GetUIFontEmphasis(),settingsTitlePx);ImGui::TextUnformatted(su::PageLabel(editor.page));su::Observe("page-title");ImGui::PopFont();ImGui::Dummy(ImVec2(0,8));
+            ImGui::PushFont(GetUIFontEmphasis(),settingsTitlePx);
+#ifdef _WIN32
+            const auto* pluginPage=editor.page==su::Page::Plugins ? g_plugins->host.Find(editor.plugin) : nullptr;
+            ImGui::TextUnformatted(pluginPage ? pluginPage->manifest.name.In(PluginLanguage()).c_str() : su::PageLabel(editor.page));
+#else
+            ImGui::TextUnformatted(su::PageLabel(editor.page));
+#endif
+            su::Observe("page-title");ImGui::PopFont();ImGui::Dummy(ImVec2(0,8));
             if(editor.page==su::Page::ExternalAi){
 #include "ExternalAiSettingsPage.inl"
+#ifdef _WIN32
+            }else if(editor.page==su::Page::Plugins){
+#include "SettingsPluginsPage.inl"
+#endif
             }else if(editor.page==su::Page::Common){
                 for(const auto& group:std::vector<std::pair<const char*,std::vector<std::string>>>{
                     {L(SetUX_Listening),{"device","volume","normalize"}},
@@ -721,6 +773,12 @@
         ImGui::PopStyleVar();
         if(!editor.open){ImGui::CloseCurrentPopup();MarkSettingsDirty(state);}
 #include "SettingsActions.inl"
+#ifdef _WIN32
+        if(editor.open && !editor.closePrompt && editor.action=="update-harken"){
+            editor.action.clear();state.showUpdateCenter=true;editor.open=false;ImGui::CloseCurrentPopup();
+        }
+        RunPlugins(state);
+#endif
         editor.hadChildPopup=ImGui::GetCurrentContext()->OpenPopupStack.Size>ImGui::GetCurrentContext()->BeginPopupStack.Size;
         ImGui::PopFont();
         }

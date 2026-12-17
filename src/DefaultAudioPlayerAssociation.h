@@ -6,6 +6,7 @@
 bool RegisterDefaultProgramsCapabilitiesUnder(const std::string& hkcuRootUtf8);
 bool RemoveDefaultPlayerUnder(const std::string& fileExtsRootUtf8);
 bool IsRegisteredAsDefaultUnder(const std::string& fileExtsRootUtf8);
+bool RegisterPluginPackagesUnder(const std::string& hkcuRootUtf8);
 bool RegisterDefaultProgramsCapabilities();
 bool IsSystemDefaultAudioPlayer();
 void RegisterOpenWith();

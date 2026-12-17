@@ -1074,6 +1074,8 @@ struct AppSettings {
 
     // --- Send to DAW ---
     std::vector<DawTarget> dawTargets;  // 数据层不限数量，UI/快捷键只暴露前 3 槽位
+    // What plugins keep ("plugin.<id>.<key>") and which of them are off ("plugins.disabled").
+    std::map<std::string, std::string> pluginValues;
     bool reaperSetupNoticeDismissed = false;
 
     // --- Shell integration ---
@@ -1195,6 +1197,18 @@ struct PanelState {
     float monitorRelY = 0.0f;
     bool hasMonitorRelative = false;
     bool restoreClampPending = true;
+};
+
+// A tool window a plugin brings along. Entries stay where they are for the whole session, since
+// the dock code holds on to them; while the plugin is not running its window is simply not visible.
+struct PluginPanel {
+    std::string module; // "mod-plugin-<id>"
+    std::string title;
+    PanelState state;
+    bool running = false;
+    bool wanted = false; // visible again once the plugin runs
+    bool open = false;   // as the plugin last heard it
+    std::function<void()> draw;
 };
 
 enum class ModulePanelType {
@@ -1746,6 +1760,9 @@ struct AppState {
     bool showPlaylistDialog = false;
     bool showCreateFolderDialog = false;
     bool showSettingsDialog = false;
+    std::string openPluginSettings; // the plugin whose page Settings opens on
+    std::string pluginAudition;     // file a plugin put into the main player; it is in no library
+    std::vector<std::string> pluginPackages; // opened, dropped or picked, waiting to be looked at
     bool openDawIntegrationSettings = false;
     bool openRelinkMaintenanceSettings = false;
 
@@ -3014,6 +3031,7 @@ struct AppState {
         panel.floatH = 320.0f;
         return panel;
     }();
+    std::deque<PluginPanel> pluginPanels;
     std::vector<ModulePanelInstanceState> modulePanels;
     ModulePanelLayoutState modulePanelLayout;
     

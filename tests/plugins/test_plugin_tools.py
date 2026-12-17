@@ -1,0 +1,115 @@
+"""The way a plugin is made: template, build, package, check. And that the check notices mistakes."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / "sdk/tools"
+sys.path.insert(0, str(TOOLS))
+import pack_plugin  # noqa: E402
+
+
+def run(*command, **options) -> subprocess.CompletedProcess:
+    return subprocess.run([str(part) for part in command], capture_output=True, text=True, encoding="utf-8", errors="replace", **options)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--build-dir", type=Path, required=True)
+    parser.add_argument("--probe", type=Path, required=True)
+    parser.add_argument("--runner", type=Path, required=True)
+    parser.add_argument("--cmake", default="cmake")
+    options = parser.parse_args()
+    folder = options.build_dir.resolve()
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+
+    # From the template to a package with three commands.
+    assert run(sys.executable, TOOLS / "new_plugin.py", "Not.Valid", "--out", folder).returncode != 0
+    made = run(sys.executable, TOOLS / "new_plugin.py", "test.from-template", "--name", "Made", "--out", folder)
+    assert made.returncode == 0, made.stderr
+    assert run(sys.executable, TOOLS / "new_plugin.py", "test.from-template", "--out", folder).returncode != 0, "must not overwrite"
+    plugin = folder / "from-template"
+    configured = run(options.cmake, "-S", plugin, "-B", folder / "build", f"-DHARKEN_SDK={(ROOT / 'sdk').as_posix()}")
+    assert configured.returncode == 0, configured.stdout + configured.stderr
+    built = run(options.cmake, "--build", folder / "build", "--config", "Release")
+    assert built.returncode == 0, built.stdout + built.stderr
+    package = next((folder / "build").rglob("*.harkenplugin"))
+    library = next((folder / "build").rglob("TestFromTemplate.dll"))
+
+    def check(source=plugin, packed=package) -> dict[str, str]:
+        done = run(sys.executable, TOOLS / "check_plugin.py", source, "--package", packed, "--runner", options.runner)
+        verdicts = {}
+        for line in done.stdout.splitlines():
+            parts = line.split(maxsplit=2)
+            if len(parts) == 3 and parts[0] in {"PASS", "FAIL", "LOOK"} and verdicts.get(parts[1]) != "FAIL":
+                verdicts[parts[1]] = parts[0]
+        failed = [name for name, verdict in verdicts.items() if verdict == "FAIL"]
+        assert (done.returncode != 0) == bool(failed), done.stdout + done.stderr
+        return verdicts
+
+    verdicts = check()
+    assert set(verdicts) == {"U1", "U2", "U3", "B1", "B2", "B3", "B4", "B5", "B6", "P1", "P2", "P3", "S1", "S2", "S3", "S4"}, verdicts
+    assert "FAIL" not in verdicts.values(), verdicts
+
+    # The same input gives the same package.
+    again = folder / "again.harkenplugin"
+    pack_plugin.write(again, pack_plugin.collect(plugin, library))
+    assert hashlib.sha256(again.read_bytes()).digest() == hashlib.sha256(package.read_bytes()).digest()
+
+    def changed(name: str, change, dll: Path = library) -> dict[str, str]:
+        copy = folder / name
+        shutil.copytree(plugin, copy)
+        change(copy)
+        packed = folder / f"{name}.harkenplugin"
+        pack_plugin.write(packed, pack_plugin.collect(copy, dll))
+        return check(copy, packed)
+
+    def manifest(**values):
+        def change(copy: Path):
+            path = copy / "plugin.json"
+            path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **values}), encoding="utf-8")
+        return change
+
+    def edit(file: str, old: str, new: str):
+        def change(copy: Path):
+            text = (copy / file).read_text(encoding="utf-8")
+            assert old in text, (file, old)
+            (copy / file).write_text(text.replace(old, new), encoding="utf-8")
+        return change
+
+    def only(verdicts: dict[str, str], *expected: str):
+        failed = {name for name, verdict in verdicts.items() if verdict == "FAIL"}
+        assert failed == set(expected), verdicts
+
+    only(changed("missing-text", edit("locale/ja.json", '"count"', '"counted"')), "U2")
+    only(changed("uses-imgui", edit("src/plugin.cpp", "#include <cstdio>", '#include <cstdio>\n#include "../../src/AppState.h"\n#include "imgui.h"')), "S1")
+    only(changed("long-text", edit("locale/en.json", '"Clicked"', f'"{"Clicked so many times " * 4}"')), "U3")
+    only(changed("unknown-ability", manifest(uses=["teleport"])), "B4")
+    only(changed("no-notice", lambda copy: (copy / "NOTICE").unlink()), "S4")
+    # The test library is built like an ordinary program: it needs the C++ runtime.
+    assert changed("needs-runtime", lambda copy: None, options.probe)["S2"] == "FAIL"
+
+    broken = folder / "renamed"
+    shutil.copytree(plugin, broken)
+    (broken / "assets").mkdir()
+    (broken / "assets/图标.png").write_bytes(b"x")
+    refused = run(sys.executable, TOOLS / "pack_plugin.py", broken, "--library", library, "--out", folder)
+    assert refused.returncode != 0 and "file names" in refused.stderr, refused
+
+    with zipfile.ZipFile(package) as source:
+        assert sorted(source.namelist()) == sorted(["plugin.json", "files.json", "NOTICE", "win-x64/TestFromTemplate.dll",
+                                                    "locale/zh.json", "locale/en.json", "locale/ja.json"])
+    print("ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
