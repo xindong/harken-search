@@ -66,6 +66,8 @@ cmake --build build/my-plugin --config Release
 
 没有你要的能力？先在 Harken 里补，以后所有插件都能用。不要绕过接口去读 Harken 的内部数据。
 
+完整的例子看 [Harken Loopback](../plugins/loopback/README.md)：录音线程、声谱、拖放、未保存时询问都用到了。
+
 ## 几条一定要知道的
 
 - 除了头文件里写明「any thread」的，所有调用都只能在 Harken 调你的那个线程里做。慢的事放自己的线程，在 `tick` 里收结果。

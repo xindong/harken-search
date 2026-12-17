@@ -5885,6 +5885,11 @@ void LoadAppSettings(AppState& state) {
     state.settings.pluginValues.clear();
     for (const auto& [key, value] : kv)
         if (key.compare(0, 7, "plugin.") == 0 || key.compare(0, 8, "plugins.") == 0) state.settings.pluginValues[key] = value;
+    // Loopback was built in before it became a plugin; what was chosen back then still counts.
+    for (const auto& [before, now] : {std::pair{"loopbackSeconds", "mode"}, {"loopbackEndpoint", "source"},
+                                      {"loopbackDisplay", "display"}, {"loopbackLibraryPath", "folder"}})
+        if (const auto value = kv.find(before); value != kv.end())
+            state.settings.pluginValues.emplace(std::string("plugin.harken.loopback.") + now, value->second);
     loadPanel("panelSidebar", state.panelSidebar);
     loadPanel("panelFileInfo", state.panelFileInfo);
     loadPanel("panelWaveform", state.panelWaveform);

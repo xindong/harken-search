@@ -1,0 +1,319 @@
+"""Use Harken Loopback in an isolated native build, with a real sound device.
+
+Runs on a private desktop like qa_plugins.py. Harken plays a test tone on --device and Loopback
+records that same device, so pick one nobody is listening to.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import shutil
+import sqlite3
+import struct
+import subprocess
+import time
+import wave
+from pathlib import Path
+
+from PIL import Image
+
+from qa_plugins import Session
+
+NAME = "harken.loopback"
+RED = (238, 91, 82)
+
+
+def endpoint(name: str) -> tuple[str, str]:
+    """Id and full name of the active playback device whose name contains `name`."""
+    listed = subprocess.run(["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+                             "Get-PnpDevice -Class AudioEndpoint -Status OK | Select-Object FriendlyName, InstanceId | ConvertTo-Json"],
+                            capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    found = [(device["InstanceId"].rsplit("\\", 1)[1].lower(), device["FriendlyName"]) for device in json.loads(listed)
+             if name in device["FriendlyName"] and "{0.0.0." in device["InstanceId"]]
+    assert len(found) == 1, f"{name} matches {found}"
+    return found[0]
+
+
+def tone(path: Path, seconds=30):
+    """503 Hz on the left and 901 Hz on the right, louder and softer, silent every fourth second."""
+    with wave.open(str(path), "wb") as audio:
+        audio.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
+        for second in range(seconds):
+            gain = (4200, 1500, 2600, 0)[second % 4]
+            audio.writeframes(b"".join(struct.pack("<hh", int(gain * math.sin(math.tau * 503 * at / 48000)), int(gain * math.sin(math.tau * 901 * at / 48000)))
+                                       for at in range(48000)))
+
+
+def level(samples: list[float], frequency: float) -> float:
+    real = sum(value * math.cos(math.tau * frequency * at / 48000) for at, value in enumerate(samples))
+    imaginary = sum(value * math.sin(math.tau * frequency * at / 48000) for at, value in enumerate(samples))
+    return 2 * math.hypot(real, imaginary) / len(samples)
+
+
+class Loopback(Session):
+    device = ("", "")
+
+    def log(self) -> list[str]:
+        """What the plugin has written to Harken's diagnostics."""
+        path = self.runtime / "aura_diagnostics_live.jsonl"
+        lines = [json.loads(line) for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if NAME + ": " in line] if path.exists() else []
+        return [line["detail"].split(NAME + ": ", 1)[1] for line in lines]
+
+    def said(self, start: str, after=0, seconds=15) -> str:
+        return self.until(lambda: next((line for line in reversed(self.log()[after:]) if line.startswith(start)), None), start, seconds)
+
+    def rect(self):
+        return self.until(lambda: (self.panel(NAME) or {}).get("visible") and self.panel(NAME).get("rect"), "the panel is there")
+
+    def record(self):
+        """Where the red button is, found by its colour."""
+        path = self.shot("now", self.rect())
+        with Image.open(path) as image:
+            red = [(x, y) for y in range(min(60, image.height)) for x in range(image.width // 2, image.width)
+                   if all(abs(a - b) < 12 for a, b in zip(image.getpixel((x, y))[:3], RED))]
+        assert red, "no record button"
+        return self.rect()[0] + sum(x for x, _ in red) / len(red), self.rect()[1] + sum(y for _, y in red) / len(red)
+
+    def touch(self, x, y, button="left"):
+        self.pointer("reset", 0, 0)
+        self.pointer("hover", x, y)
+        self.pointer("down", x, y, button)
+        self.pointer("up", x, y, button)
+
+    def drag(self, first, last, button="left", stay=0.0, shot=None):
+        self.pointer("reset", 0, 0)
+        self.pointer("hover", *first)
+        self.pointer("down", *first, button)
+        for share in (0.1, 0.4, 0.8, 1.0, 1.0):
+            self.pointer("move", *(a + (b - a) * share for a, b in zip(first, last)))
+        time.sleep(stay)
+        if shot:
+            self.shot(shot)
+        self.pointer("up", *last, button)
+
+    def at(self, share, height=0.6):
+        left, top, right, bottom = self.rect()
+        return left + (right - left) * share, top + (bottom - top) * height
+
+    def select(self, first, last):
+        before = len(self.log())
+        self.drag(self.at(first), self.at(last))
+        frames, start = [int(word) for word in self.said("Selected", before).split() if word.isdigit()]
+        return start, frames
+
+    def files(self):
+        database = self.command(cmd="get_state")["db_path"]
+        with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
+            rows = db.execute("SELECT id, file_path FROM audio_files WHERE file_name LIKE 'Harken Loopback %' ORDER BY id").fetchall()
+            members = {row[0] for row in db.execute("SELECT file_id FROM playlist_items")}
+        return rows, members
+
+
+def check_wave(session: Loopback, path: Path, frames: int, label: str):
+    with wave.open(str(path), "rb") as audio:
+        shape = (audio.getnchannels(), audio.getsampwidth(), audio.getframerate(), audio.getnframes())
+        data = audio.readframes(audio.getnframes())
+    session.check(shape == (2, 3, 48000, frames), f"{label}: {frames} frames, 48 kHz, 24 bit, stereo", shape)
+    values = [int.from_bytes(data[at:at + 3], "little", signed=True) / 8388608 for at in range(0, len(data), 3)]
+    best = max(range(0, max(1, frames - 24000), 12000), key=lambda at: level(values[at * 2:(at + 12000) * 2:2], 503))
+    left, right = values[best * 2:(best + 24000) * 2:2], values[best * 2 + 1:(best + 24000) * 2:2]
+    measured = [level(left, 503), level(right, 901), level(left, 901), level(right, 503)]
+    session.check(min(measured[:2]) > 0.02 and max(measured[2:]) < 0.002, f"{label}: the tone, left and right not mixed up", measured)
+
+
+def run(options) -> int:
+    root, out = options.isolation_root.resolve(), options.output.resolve()
+    for folder in ("plugins", "profile"):
+        shutil.rmtree(root / folder, ignore_errors=True)
+    session = Loopback(options.exe.resolve(), root, out)
+    session.device = endpoint(options.device)
+    sound = root / "tone.wav"
+    tone(sound)
+    settings = root / "profile/Local/HarkenSearch/settings.ini"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("\n".join(["showWelcomeOnStartup=0", "defaultPlayerPrompted=1", "closeButtonAction=2", "audioOutputDeviceIndex=0",
+                                   f"audioOutputDeviceName={session.device[1]}", "diagnosticMode=1", "loopbackSeconds=120", "loopbackDisplay=1", ""]), encoding="utf-8")
+    package = Path(shutil.copy2(options.package, root))
+    try:
+        session.start()
+        session.command(cmd="plugins", open=str(package))
+        session.until(lambda: session.plugins()["offer"], "the package is looked at")
+        session.settle(4)
+        session.shot("01-install")
+        session.button("安装")
+        session.until(lambda: (session.plugin(NAME) or {}).get("running"), "installed")
+        values = session.plugins()["values"]
+        session.check(values["plugin.harken.loopback.mode"] == "120" and values["plugin.harken.loopback.display"] == "1", "what was set in the trial version is kept")
+
+        database = session.command(cmd="get_state")["db_path"]
+
+        # Settings: three choices through the real controls.
+        session.open_settings()
+        session.click("nav-" + NAME)
+        session.settle(4)
+        for control, option in (("plugin-mode", "60"), ("plugin-display", "0"), ("plugin-source", session.device[0])):
+            session.click(control)
+            session.until(lambda: session.item("option-" + option), f"{control} offers it")
+            if control == "plugin-source":
+                session.shot("02-sources")
+            session.click("option-" + option)
+            session.settle(3)
+        session.shot("03-settings")
+        session.button("应用更改")
+        session.settle(6)
+        session.open_settings()
+        session.click("plugin-next")
+        session.rect()
+        session.settle(6)
+        values = session.plugins()["values"]
+        session.check([values[f"plugin.{NAME}.{key}"] for key in ("mode", "display", "source")] == ["60", "0", session.device[0]], "the choices are kept")
+        session.shot("04-empty")
+
+        # A loop recording while Harken plays.
+        place = session.record()
+        session.touch(*place)
+        session.said("Recording, 60 seconds")
+        session.command(cmd="load_path", path=sound.as_posix())
+        session.command(cmd="play")
+        time.sleep(7)
+        session.shot("05-recording")
+        session.touch(*place)
+        recorded = int(session.said("Recorded").split()[1])
+        session.command(cmd="stop")
+        session.check(48000 * 7 < recorded < 48000 * 20, "records as long as it was on", recorded)
+        session.settle(30)
+        session.shot("06-recorded")
+
+        start, frames = session.select(0.2, 0.6)
+        session.check(abs(start - recorded * 0.2) < recorded * 0.01 and abs(frames - recorded * 0.4) < recorded * 0.01, "selects what is under the pointer", (start, frames, recorded))
+        session.settle(20)
+        session.shot("07-selected")
+
+        # Into the library, from the body of the selection.
+        results = session.command(cmd="dock_state")["panels"]["search-results"]
+        target = results["x"] + results["w"] * 0.5, results["y"] + results["h"] * 0.5
+        session.drag(session.at(0.4), target, stay=0.3, shot="08-over-the-list")
+        added = session.until(lambda: session.files()[0], "added to the library")
+        path = Path(added[0][1])
+        session.check(path.parent.name == "Harken Loopback" and path.parent.parent == Path(session.command(cmd="get_state")["db_path"]).parent, "the file is next to the library", str(path))
+        check_wave(session, path, round(frames), "the added file")
+
+        # Onto the main waveform, with the right button: loaded, not playing, not in the library.
+        player = session.plugins()["places"]["player"]
+        session.drag(session.at(0.4), ((player[0] + player[2]) / 2, (player[1] + player[3]) / 2), button="right", stay=0.5, shot="09-card")
+        loaded = session.until(lambda: (lambda state: "HarkenSearch" in state["current_file"] and "loopback" in state["current_file"].lower() and state)(session.command(cmd="get_state")), "loaded")
+        session.check(loaded["play_state"] != "playing" and len(session.files()[0]) == 1, "listening adds nothing and waits for Play", loaded["play_state"])
+        session.settle(20)
+        session.shot("10-in-the-waveform")
+
+        # The menu, and something that is not saved.
+        session.touch(*session.at(0.9), button="right")
+        session.settle(6)
+        session.shot("11-menu")
+        session.touch(*session.at(0.02))
+        session.command(cmd="plugins", set={f"plugin.{NAME}.mode": "0"})
+        before = len(session.log())
+        session.touch(*place)
+        session.said("Recording, 0 seconds", before)
+        time.sleep(3)
+        session.touch(*place)
+        session.said("Recorded", before)
+        session.check(not session.exit(2), "Harken does not close over an unsaved recording")
+        session.settle(6)
+        session.shot("12-unsaved")
+        session.button("返回")
+        session.settle(4)
+        session.check(session.running() and session.plugin(NAME)["running"], "going back keeps everything")
+
+        # A source that is not there any more.
+        session.command(cmd="plugins", set={f"plugin.{NAME}.source": "{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}"})
+        session.touch(*session.record())  # the window came back from the tray, maximised
+        session.settle(6)
+        session.button("丢弃录音")
+        session.settle(20)
+        session.shot("13-no-source")
+        session.check(any(line.startswith("Recording stopped: error=1") for line in session.log()), "a missing device is reported")
+        session.check(session.exit(), "nothing unsaved, nothing asked")
+        left = [path.name for path in (root / "profile").rglob("*.pcm")]
+        session.check(not left, "no temporary recording is left", left)
+
+        # After a restart, into a playlist in the sidebar.
+        with sqlite3.connect(database) as db:
+            db.create_collation("AURA_NATURAL", lambda first, second: (first > second) - (first < second))
+            db.execute("INSERT INTO playlists(name) VALUES ('Loopback QA')")
+        text = settings.read_text(encoding="utf-8-sig").splitlines()
+        settings.write_text("\n".join([line for line in text if not line.startswith("activeSidebarSection=")] + ["activeSidebarSection=3", ""]), encoding="utf-8")
+        session.start()
+        session.check(session.panel(NAME)["visible"], "the panel is back after a restart")
+        session.command(cmd="plugins", set={f"plugin.{NAME}.source": session.device[0], f"plugin.{NAME}.mode": "60"})
+        before = len(session.log())
+        place = session.record()
+        session.touch(*place)
+        session.command(cmd="load_path", path=sound.as_posix())
+        session.command(cmd="play")
+        time.sleep(4)
+        session.touch(*place)
+        session.said("Recorded", before)
+        session.command(cmd="stop")
+        session.select(0.1, 0.9)
+        row = session.until(lambda: session.plugins()["places"].get("playlist Loopback QA"), "the playlist is in the sidebar")
+        session.drag(session.at(0.5), ((row[0] + row[2]) / 2, (row[1] + row[3]) / 2), stay=0.3, shot="14-over-the-playlist")
+        session.until(lambda: len(session.files()[0]) == 2, "added")
+        rows, members = session.files()
+        session.check(members == {rows[-1][0]}, "only the second file is in the playlist", (rows, members))
+        session.settle(10)
+        session.shot("15-in-the-playlist")
+
+        # The gear; then switching it off and uninstalling it over something unsaved.
+        gear = place[0] + 36, place[1]
+        session.touch(*gear)
+        session.until(lambda: session.settings()["open"] and session.item("plugin-mode"), "the gear opens its own page")
+        session.check(True, "the gear opens its own page")
+        session.command(cmd="plugins", set={f"plugin.{NAME}.mode": "0"})
+        session.settle(3)
+        session.command(cmd="settings_ui", action="page", page="plugins")
+        session.settle(3)
+        session.click("plugin-next")
+        before = len(session.log())
+        session.touch(*place)
+        session.said("Recording, 0 seconds", before)
+        time.sleep(2)
+        session.open_settings()
+        session.click("plugin-switch")
+        session.settle(8)
+        session.shot("16-switching-off")
+        session.check(session.plugin(NAME)["running"], "it waits for an answer")
+        session.button("返回")
+        session.settle(4)
+        session.check(session.plugin(NAME)["running"] and not session.plugin(NAME)["stopping"], "going back leaves it on")
+        session.click("plugin-details")
+        session.settle(3)
+        session.click("plugin-remove")
+        session.settle(4)
+        session.button("卸载")
+        session.settle(6)
+        session.button("丢弃录音")
+        session.until(lambda: not session.plugin(NAME), "uninstalled")
+        session.settle(4)
+        session.shot("17-uninstalled")
+        session.check(all(Path(row[1]).is_file() for row in session.files()[0]) and len(session.files()[0]) == 2, "uninstalling leaves the files alone")
+        session.check(session.exit(), "Harken closes")
+    finally:
+        session.close()
+    (out / "report.json").write_text(json.dumps({
+        "exe": str(session.exe), "exe_sha256": hashlib.sha256(session.exe.read_bytes()).hexdigest(),
+        "package_sha256": hashlib.sha256(package.read_bytes()).hexdigest(), "device": session.device[1], "checks": session.checks}, indent=2), encoding="utf-8")
+    print(f"{len(session.checks)} checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--isolation-root", type=Path, required=True)
+    parser.add_argument("--package", type=Path, required=True)
+    parser.add_argument("--device", required=True, help="part of a playback device's name")
+    parser.add_argument("--output", type=Path, required=True)
+    raise SystemExit(run(parser.parse_args()))

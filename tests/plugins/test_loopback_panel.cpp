@@ -1,0 +1,374 @@
+// Harken Loopback as a user meets it: the real plugin in the real host, operated with the mouse.
+// Only the sound card is replaced, by loopback_test_capture.cpp.
+#include "fake_harken.h"
+
+#include "Analysis.h"
+
+#include <set>
+
+namespace {
+
+constexpr HkRect kArea{100, 100, 400, 150};
+constexpr float kMiddle = kArea.y + kArea.h / 2;
+constexpr char kId[] = "harken.loopback";
+
+std::string ReadFile(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+// Left samples of an exported 24-bit stereo WAV.
+std::vector<int> ReadWave(const fs::path& path) {
+    const auto bytes = ReadFile(path);
+    const auto data = bytes.find("data");
+    std::vector<int> samples;
+    CHECK(bytes.compare(0, 4, "RIFF") == 0 && data != bytes.npos);
+    if (data == bytes.npos) return samples;
+    for (auto at = data + 8; at + 6 <= bytes.size(); at += 6)
+        samples.push_back((static_cast<unsigned char>(bytes[at]) | static_cast<unsigned char>(bytes[at + 1]) << 8 |
+                           static_cast<signed char>(bytes[at + 2]) * 65536));
+    return samples;
+}
+
+// Whether the file holds exactly these frames of the test signal.
+bool Holds(const fs::path& path, int first, int count) {
+    const auto samples = ReadWave(path);
+    if (static_cast<int>(samples.size()) != count) return false;
+    for (int index = 0; index < count; ++index)
+        if (std::abs(samples[index] - static_cast<int>((first + index) / 960000.0 * 8388607)) > 1) return false;
+    return true;
+}
+
+std::vector<fs::path> FilesIn(const fs::path& folder) {
+    std::vector<fs::path> files;
+    std::error_code error;
+    for (const auto& file : fs::directory_iterator(folder, error))
+        if (file.is_regular_file()) files.push_back(file.path());
+    return files;
+}
+
+struct App {
+    FakeHarken harken;
+    fs::path folder, data;
+    std::unique_ptr<Host> host;
+    std::set<std::string> texts; // drawn in the last frame
+    int drop = 0;                // let go over this target in the next frame
+    std::int64_t dropId = 0;
+
+    App(const char* name, const char* mode, const char* source = "") : folder(root / name), data(folder / "data" / kId) {
+        harken.data = (folder / "data").u8string();
+        harken.exports = (folder / "exports").u8string();
+        harken.library = (folder / "sounds" / "harken.db").u8string();
+        fs::create_directories(folder / "sounds");
+        harken.values["plugin.harken.loopback.mode"] = mode;
+        harken.values["plugin.harken.loopback.source"] = source;
+        host = std::make_unique<Host>(harken, Store((folder / "plugins").u8string(), {}), *ParseVersion("999.0.0"));
+        host->watchText = [this](const char* text, const HkRect&, const HkRect&) { texts.insert(text); };
+        const fs::path source_folder = LOOPBACK_FOLDER;
+        Files files{{"plugin.json", ReadFile(source_folder / "plugin.json")}, {"win-x64/HarkenLoopback.dll", ReadFile(LOOPBACK_TEST_PLUGIN)}};
+        for (const char* language : {"zh", "en", "ja"}) {
+            const auto path = std::string("locale/") + language + ".json";
+            files[path] = ReadFile(source_folder / path);
+        }
+        host->Open(Package(std::string(name) + ".harkenplugin", files));
+        for (int turn = 0; turn < 1000 && !host->Pending(); ++turn) {
+            Frame();
+            Sleep(1);
+        }
+        host->Answer(true);
+        Frame(2);
+        CHECK(Running());
+    }
+
+    bool Running() { return host->Find(kId) && host->Find(kId)->Running(); }
+
+    void Frame(int count = 1) {
+        for (; count > 0; --count) {
+            BeginFrame();
+            texts.clear();
+            ImGui::SetNextWindowPos({0, 0});
+            ImGui::SetNextWindowSize({800, 600});
+            ImGui::Begin("Panel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBringToFrontOnFocus);
+            if (auto* plugin = host->Find(kId)) host->Draw(*plugin, kArea, 1);
+            ImGui::End();
+            if (drop) host->Dropped(kId, std::exchange(drop, 0), dropId);
+            host->Frame();
+            EndFrame();
+        }
+    }
+    template <class Condition>
+    bool Wait(Condition&& condition) {
+        for (int turn = 0; turn < 2000; ++turn) {
+            if (condition()) return true;
+            Frame();
+            Sleep(1);
+        }
+        return false;
+    }
+
+    static float X(double fraction) { return static_cast<float>(kArea.x + kArea.w * fraction); }
+    void Move(float x, float y = kMiddle) {
+        ImGui::GetIO().AddMousePosEvent(x, y);
+        Frame(2);
+    }
+    void Press(int button, bool down) {
+        ImGui::GetIO().AddMouseButtonEvent(button, down);
+        Frame();
+    }
+    void Click(float x, float y, int button = 0) {
+        Move(x, y);
+        Press(button, true);
+        Press(button, false);
+    }
+    void Select(double from, double to) {
+        harken.Forget();
+        Move(X(from));
+        Press(0, true);
+        Move(X(to));
+        Press(0, false);
+    }
+    void PressRecord() {
+        const float side = ImGui::GetFrameHeight();
+        Click(kArea.x + kArea.w - side * 1.5f - 8, kArea.y + side / 2);
+    }
+    void RecordTenSeconds() {
+        PressRecord();
+        CHECK(harken.Logged("Recording, "));
+        PressRecord();
+        CHECK(Wait([&] { return harken.Logged("Recorded 480000 frames at 48000 Hz"); }));
+    }
+    // An entry of the topmost menu.
+    void Choose(int row) {
+        Frame(2);
+        const auto& open = ImGui::GetCurrentContext()->OpenPopupStack;
+        const auto* menu = open.empty() ? nullptr : open.back().Window;
+        CHECK(menu);
+        if (!menu) return;
+        const float line = ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
+        Click(menu->Pos.x + 24, menu->Pos.y + ImGui::GetStyle().WindowPadding.y + line * (row + 0.4f));
+    }
+};
+
+void DraggingOut() {
+    App app("dragging", "0");
+    auto& harken = app.harken;
+    const auto exports = app.folder / "exports/Harken Loopback";
+    app.RecordTenSeconds();
+    app.Select(0.25, 0.75);
+    CHECK(harken.Logged("Selected 240000 frames from 120000"));
+    CHECK(app.Wait([&] { return FilesIn(exports).size() == 1; })); // ready before anybody drags
+
+    // From the body: within Harken first, and out of it once the pointer leaves.
+    app.Move(app.X(0.5));
+    app.Press(0, true);
+    app.Move(app.X(0.5) + 10);
+    CHECK(harken.dragTargets == (HK_DROP_LIBRARY | HK_DROP_PLAYLIST) && !harken.dragRight && harken.dragged.empty());
+    harken.outside = true;
+    CHECK(app.Wait([&] { return !harken.dragged.empty(); }));
+    app.Press(0, false);
+    CHECK(harken.dragged.size() == 1 && Holds(fs::u8path(harken.dragged.at(0)), 120000, 240000));
+    CHECK(harken.card.title == "Harken Loopback" && harken.card.peaks.size() > 50 && harken.card.source.x == app.X(0.25) && harken.card.source.w == 200);
+
+    // From the top: leaves at once. Nobody wanted the file, so it goes with the selection.
+    harken.outside = harken.taken = false;
+    const auto kept = harken.dragged.at(0);
+    harken.dragged.clear();
+    app.Select(0.1, 0.3);
+    app.Move(app.X(0.2), kArea.y + 5);
+    app.Press(0, true);
+    app.Move(app.X(0.2) + 10, kArea.y + 5);
+    CHECK(app.Wait([&] { return !harken.dragged.empty(); }));
+    app.Press(0, false);
+    CHECK(harken.dragged.size() == 1 && Holds(fs::u8path(harken.dragged.at(0)), 48000, 96000));
+    app.Select(0.9, 0.9); // a click only clears the selection
+    app.Frame(3);
+    CHECK(!harken.Logged("Selected") && FilesIn(exports).size() == 1 && fs::exists(fs::u8path(kept)));
+
+    // The wheel zooms around the pointer, Shift and the wheel move along.
+    using namespace harken::loopback;
+    auto view = ZoomLoopbackRange({0, 480000}, 480000, 12000, 0.5, 3);
+    app.Move(app.X(0.5));
+    ImGui::GetIO().AddMouseWheelEvent(0, 3);
+    app.Frame(2);
+    app.Select(0, 1);
+    CHECK(harken.Logged("Selected " + std::to_string(view.Size()) + " frames from " + std::to_string(view.begin)));
+    app.Select(0.9, 0.9);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+    app.Frame();
+    ImGui::GetIO().AddMouseWheelEvent(0, 1);
+    app.Frame(2);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+    app.Frame();
+    app.Select(0, 0.5);
+    CHECK(harken.Logged(" frames from " + std::to_string(static_cast<Frame>(view.begin - view.Size() * 0.25))));
+}
+
+void IntoTheLibrary() {
+    App app("library", "0");
+    auto& harken = app.harken;
+    harken.playlists = {"Doors", "Rain"};
+    app.RecordTenSeconds();
+    app.Select(0.5, 1);
+    app.Move(app.X(0.75));
+    app.Press(0, true);
+    app.Move(app.X(0.75) + 10);
+    app.drop = HK_DROP_PLAYLIST;
+    app.dropId = 7;
+    app.Press(0, false);
+    CHECK(app.Wait([&] { return !harken.added.empty(); }));
+    CHECK(harken.playlist == 7 && harken.added.size() == 1);
+    CHECK(fs::u8path(harken.added.at(0)).parent_path() == app.folder / "sounds/Harken Loopback" && Holds(fs::u8path(harken.added.at(0)), 240000, 240000));
+
+    // The menu: into a playlist, and again when the library would not take it.
+    harken.added.clear();
+    harken.accepts = false;
+    app.Click(app.X(0.2), kMiddle, 1);
+    app.Choose(3);
+    app.Frame(30);
+    app.Choose(1);
+    CHECK(app.Wait([&] { return app.texts.count("WAV saved, but not added to the library. Right-click to try again.") > 0; }));
+    CHECK(harken.playlist == 2 && harken.added.size() == 1);
+    const auto saved = harken.added;
+    harken.added.clear();
+    harken.accepts = true;
+    app.Click(app.X(0.2), kMiddle, 1);
+    app.Choose(4);
+    app.Frame(2);
+    CHECK(harken.added == saved && harken.playlist == 2 && app.texts.empty());
+
+    // Without a library there is nothing to add to; saving and listening still work.
+    harken.library.clear();
+    harken.added.clear();
+    app.Click(app.X(0.2), kMiddle, 1);
+    app.Choose(2);
+    app.Frame(20);
+    CHECK(harken.added.empty());
+}
+
+void Listening() {
+    App app("listening", "60");
+    auto& harken = app.harken;
+    app.RecordTenSeconds();
+    app.Select(0.25, 0.75);
+
+    // With the right button onto the main waveform: loaded, not played.
+    app.Move(app.X(0.5));
+    app.Press(1, true);
+    app.Move(app.X(0.5) + 10);
+    CHECK(harken.dragTargets == HK_DROP_PLAYER && harken.dragRight && harken.card.source.w == 200);
+    app.drop = HK_DROP_PLAYER;
+    app.Press(1, false);
+    CHECK(app.Wait([&] { return !harken.loaded.empty(); }));
+    const auto first = fs::u8path(harken.loaded);
+    CHECK(!harken.playing && first.parent_path() == app.data && Holds(first, 120000, 240000));
+
+    // Without moving it is a click: the menu, whose second entry plays. The first file is not needed any more.
+    app.Click(app.X(0.5), kMiddle, 1);
+    app.Choose(1);
+    CHECK(app.Wait([&] { return harken.playing; }));
+    app.Frame(3);
+    CHECK(fs::u8path(harken.loaded) != first && fs::exists(fs::u8path(harken.loaded)) && !fs::exists(first));
+
+    // Escape puts a card back.
+    harken.loaded.clear();
+    app.Move(app.X(0.5));
+    app.Press(1, true);
+    app.Move(app.X(0.5) + 10);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+    app.Frame();
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+    app.drop = HK_DROP_PLAYER;
+    app.Press(1, false);
+    for (int turn = 0; turn < 50; ++turn) {
+        app.Frame();
+        Sleep(2);
+    }
+    CHECK(harken.loaded.empty());
+}
+
+void Looping() {
+    App app("looping", "60");
+    auto& harken = app.harken;
+    app.PressRecord();
+    app.Select(0.05, 0.1); // sixty seconds wide, ten of them recorded so far, and it goes on
+    CHECK(harken.Logged("Selected 144000 frames from 144000"));
+    app.Select(0.5, 0.6);
+    CHECK(!harken.Logged("Selected"));
+    app.host->SetEnabled(*app.host->Find(kId), false);
+    CHECK(app.Wait([&] { return !app.Running(); }) && harken.asked == 0);
+
+    // After 70 seconds the head is at the first sixth again: new to its left, the oldest to its right.
+    App later("later", "60", "long");
+    later.PressRecord();
+    later.Select(0.05, 0.1);
+    CHECK(later.harken.Logged("Selected 144000 frames from 3024000"));
+    later.Select(0.5, 0.6);
+    CHECK(later.harken.Logged("Selected 288000 frames from 1440000"));
+    later.Select(0.1, 0.3); // never across the head
+    CHECK(later.harken.Logged("Selected 192000 frames from 3168000"));
+}
+
+void Unsaved() {
+    App app("unsaved", "0");
+    auto& harken = app.harken;
+    const auto old = app.data / "before.pcm", recent = app.data / "recent.pcm";
+    Write(old, "x");
+    Write(recent, "x");
+    fs::last_write_time(old, fs::file_time_type::clock::now() - std::chrono::hours(48));
+    app.RecordTenSeconds();
+    CHECK(!fs::exists(old) && fs::exists(recent)); // what a crash left behind goes after a day
+    fs::remove(recent);
+
+    app.host->SetEnabled(*app.host->Find(kId), false);
+    app.Frame(3);
+    CHECK(harken.asked == 3 && harken.buttons == std::vector<std::string>{"Cancel", "Discard recording", "Export WAV\xE2\x80\xA6"});
+    harken.answer = 1;
+    app.Frame(3);
+    CHECK(app.Running() && !app.host->Find(kId)->Stopping());
+
+    // Recording again asks as well, and begins once that is settled.
+    harken.answer = 0;
+    harken.Forget();
+    app.PressRecord();
+    app.Frame(3);
+    CHECK(harken.asked > 4 && !harken.Logged("Recording, "));
+    harken.savePath = (app.folder / "saved.wav").u8string();
+    harken.answer = 3;
+    app.Frame();
+    harken.answer = 0;
+    CHECK(app.Wait([&] { return harken.Logged("Recording, "); }) && Holds(app.folder / "saved.wav", 0, 480000));
+
+    // Closing the panel ends the recording but keeps it.
+    harken.Forget();
+    app.host->PanelClosed(*app.host->Find(kId));
+    CHECK(app.Wait([&] { return harken.Logged("Recorded 480000 frames") && FilesIn(app.data).size() == 1; }));
+    harken.answer = 2;
+    app.host->SetEnabled(*app.host->Find(kId), false);
+    CHECK(app.Wait([&] { return !app.Running(); }) && FilesIn(app.data).empty());
+}
+
+void Trouble() {
+    {
+        App app("trouble", "60", "gone");
+        auto& plugin = *app.host->Find(kId);
+        const auto& settings = plugin.manifest.settings;
+        const auto source = std::find_if(settings.begin(), settings.end(), [](const SettingField& field) { return field.key == "source"; });
+        const auto options = app.host->Options(plugin, *source);
+        CHECK(options.size() == 4 && options[0].first.empty() && options[2].second == "Second" && options[3].first == "gone" && options[3].second == "Output device unavailable");
+        app.PressRecord();
+        app.Frame(2);
+        CHECK(app.texts.count("Recording source unavailable. Choose another one in Settings."));
+    }
+    App app("unplugged", "0", "unplugged");
+    app.PressRecord();
+    CHECK(app.Wait([&] { return app.texts.count("Output device disconnected. The recording so far is kept; reconnect to record again.") > 0; }));
+    app.Select(0.25, 0.75);
+    CHECK(app.harken.Logged("Selected 240000 frames from 120000"));
+}
+
+}
+
+int main() {
+    CreateInterface();
+    return RunTests("loopback", {DraggingOut, IntoTheLibrary, Listening, Looping, Unsaved, Trouble});
+}

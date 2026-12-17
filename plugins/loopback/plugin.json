@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "id": "harken.loopback",
+  "version": "1.0.0",
+  "name": "Harken Loopback",
+  "author": "HarkenDeveloper-zhongziyu",
+  "api": "1.0",
+  "minHarken": "1.0.48",
+  "platforms": { "win-x64": "win-x64/HarkenLoopback.dll" },
+  "uses": ["system-audio", "export", "library", "player"],
+  "panel": { "dock": "bottom", "width": 650, "height": 188, "minWidth": 240, "minHeight": 130 },
+  "settings": [
+    {
+      "key": "mode",
+      "type": "choice",
+      "group": { "zh": "录制", "en": "Record", "ja": "録音" },
+      "label": { "zh": "录制模式", "en": "Recording mode", "ja": "録音モード" },
+      "default": "60",
+      "options": [
+        { "value": "60", "label": { "zh": "循环 · 60 秒", "en": "Loop · 60 s", "ja": "ループ · 60 秒" } },
+        { "value": "120", "label": { "zh": "循环 · 120 秒", "en": "Loop · 120 s", "ja": "ループ · 120 秒" } },
+        { "value": "0", "label": { "zh": "连续录制", "en": "Continuous recording", "ja": "連続録音" } }
+      ]
+    },
+    {
+      "key": "source",
+      "type": "dynamic",
+      "group": { "zh": "音频", "en": "Audio", "ja": "オーディオ" },
+      "label": { "zh": "录制来源（系统播放设备）", "en": "Recording source (playback device)", "ja": "録音ソース（再生デバイス）" }
+    },
+    {
+      "key": "output",
+      "type": "info",
+      "group": { "zh": "音频", "en": "Audio", "ja": "オーディオ" },
+      "label": { "zh": "试听输出（随 Harken）", "en": "Preview output (follows Harken)", "ja": "試聴出力（Harken に従う）" }
+    },
+    {
+      "key": "display",
+      "type": "choice",
+      "group": { "zh": "显示", "en": "Display", "ja": "表示" },
+      "label": { "zh": "显示内容", "en": "Show", "ja": "表示内容" },
+      "default": "0",
+      "options": [
+        { "value": "0", "label": { "zh": "声谱＋波形", "en": "Spectrogram + waveform", "ja": "スペクトログラム＋波形" } },
+        { "value": "1", "label": { "zh": "仅声谱", "en": "Spectrogram only", "ja": "スペクトログラムのみ" } },
+        { "value": "2", "label": { "zh": "仅波形", "en": "Waveform only", "ja": "波形のみ" } }
+      ]
+    },
+    {
+      "key": "amplitude",
+      "type": "info",
+      "group": { "zh": "显示", "en": "Display", "ja": "表示" },
+      "label": { "zh": "波形大小（随主波形）", "en": "Waveform size (follows main waveform)", "ja": "波形の大きさ（メイン波形に従う）" }
+    },
+    {
+      "key": "folder",
+      "type": "folder",
+      "group": { "zh": "导出", "en": "Export", "ja": "書き出し" },
+      "label": { "zh": "素材目录", "en": "Library media folder", "ja": "素材フォルダー" },
+      "default": "library"
+    },
+    {
+      "key": "format",
+      "type": "info",
+      "group": { "zh": "导出", "en": "Export", "ja": "書き出し" },
+      "label": { "zh": "导出格式", "en": "Export format", "ja": "書き出し形式" }
+    }
+  ]
+}

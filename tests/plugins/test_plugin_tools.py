@@ -31,18 +31,21 @@ def main() -> int:
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
 
+    def build(source: Path, name: str) -> tuple[Path, Path]:
+        out = folder / name
+        for command in (("-S", source, "-B", out, f"-DHARKEN_SDK={(ROOT / 'sdk').as_posix()}"), ("--build", out, "--config", "Release")):
+            done = run(options.cmake, *command)
+            assert done.returncode == 0, done.stdout + done.stderr
+        target = Path(json.loads((source / "plugin.json").read_text(encoding="utf-8"))["platforms"]["win-x64"]).name
+        return next(out.rglob("*.harkenplugin")), next(out.rglob(target))
+
     # From the template to a package with three commands.
     assert run(sys.executable, TOOLS / "new_plugin.py", "Not.Valid", "--out", folder).returncode != 0
     made = run(sys.executable, TOOLS / "new_plugin.py", "test.from-template", "--name", "Made", "--out", folder)
     assert made.returncode == 0, made.stderr
     assert run(sys.executable, TOOLS / "new_plugin.py", "test.from-template", "--out", folder).returncode != 0, "must not overwrite"
     plugin = folder / "from-template"
-    configured = run(options.cmake, "-S", plugin, "-B", folder / "build", f"-DHARKEN_SDK={(ROOT / 'sdk').as_posix()}")
-    assert configured.returncode == 0, configured.stdout + configured.stderr
-    built = run(options.cmake, "--build", folder / "build", "--config", "Release")
-    assert built.returncode == 0, built.stdout + built.stderr
-    package = next((folder / "build").rglob("*.harkenplugin"))
-    library = next((folder / "build").rglob("TestFromTemplate.dll"))
+    package, library = build(plugin, "build")
 
     def check(source=plugin, packed=package) -> dict[str, str]:
         done = run(sys.executable, TOOLS / "check_plugin.py", source, "--package", packed, "--runner", options.runner)
@@ -58,6 +61,12 @@ def main() -> int:
     verdicts = check()
     assert set(verdicts) == {"U1", "U2", "U3", "B1", "B2", "B3", "B4", "B5", "B6", "P1", "P2", "P3", "S1", "S2", "S3", "S4"}, verdicts
     assert "FAIL" not in verdicts.values(), verdicts
+
+    # So does every plugin in this repository, built the way anybody would build it.
+    for manifest in sorted((ROOT / "plugins").glob("*/plugin.json")):
+        source = manifest.parent
+        verdicts = check(source, build(source, f"build-{source.name}")[0])
+        assert "FAIL" not in verdicts.values(), (source.name, verdicts)
 
     # The same input gives the same package.
     again = folder / "again.harkenplugin"
