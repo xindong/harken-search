@@ -14,6 +14,9 @@ import time
 import wave
 from pathlib import Path
 
+import win32con
+import win32gui
+
 from qa_plugins import LIBRARY, PLAYER, PLAYLIST, OtherProgram, Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sdk/tools"))
@@ -26,7 +29,7 @@ MODES = ["ok", "draw-crash", "draw-throw", "ask", "drag", "thread-crash"]
 def package(library: Path, folder: Path, version="1.0.0", **changes) -> Path:
     manifest = {"schema": 1, "id": NAME, "version": version, "name": {"zh": "坏脾气", "en": "Grumpy"}, "author": "Test",
                 "api": "1.0", "minHarken": "1.0.0", "platforms": {"win-x64": "win-x64/Probe.dll"}, "uses": ["export", "library"],
-                "panel": {"dock": "right", "width": 260, "height": 160, "minWidth": 200, "minHeight": 110},
+                "panel": {"dock": "bottom", "width": 260, "height": 160, "minWidth": 200, "minHeight": 110},
                 "settings": [{"key": "mode", "type": "choice", "label": {"zh": "模式", "en": "Mode"}, "default": "ok",
                               "options": [{"value": mode, "label": mode} for mode in MODES]}], **changes}
     path = folder / f"Probe-{version}-{hashlib.sha256(json.dumps(changes).encode()).hexdigest()[:6]}.harkenplugin"
@@ -75,6 +78,15 @@ def run(options) -> int:
         session.open_settings()
         session.click("plugin-next")
         session.until(lambda: session.panel(NAME).get("rect"), "the panel is drawn")
+        session.settle(6)
+        place = session.panel(NAME)["rect"]
+        for state in (win32con.SW_MINIMIZE, win32con.SW_RESTORE):
+            win32gui.ShowWindow(session.identity["hwnd"], state)
+            time.sleep(0.5)
+        session.command(cmd="dock_viewport", width=1500, height=950)
+        session.settle(30)
+        panel = session.panel(NAME)
+        session.check(not panel["floating"] and panel["rect"] == place, "minimised and back, the panel is where it was", (place, panel))
 
         for mode in ("draw-crash", "draw-throw"):
             session.check(choose(mode) == mode, f"the setting is applied: {mode}")
