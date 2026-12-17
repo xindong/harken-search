@@ -167,7 +167,7 @@ bool History::Begin(unsigned rate, unsigned rollingSeconds, const std::filesyste
     state.pending = {};
     state.observed = state.end = 0;
     state.capacity = static_cast<Frame>(rate) * rollingSeconds;
-    state.step = std::max<Frame>(rate / 20, 1);
+    state.step = std::max<Frame>(rate / 100, 1);
     state.rate = rate;
     state.recording = true;
     return true;
@@ -233,7 +233,7 @@ void History::Clear() {
 
 Timeline History::View() const {
     std::scoped_lock lock(impl_->mutex);
-    Timeline result{impl_->Bounds(), impl_->capacity, impl_->rate, impl_->recording, {}};
+    Timeline result{impl_->Bounds(), impl_->capacity, impl_->rate, impl_->recording, {}, impl_->step};
     result.columns.assign(impl_->columns.begin(), impl_->columns.end());
     if (impl_->pending.frames.Size()) result.columns.push_back(impl_->pending);
     return result;

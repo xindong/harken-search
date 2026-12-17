@@ -27,9 +27,9 @@ void Check(bool condition, std::string_view message) {
     }
 }
 
-AnalysisTile RenderLoopbackTile(const Clip& clip, Frame first, Frame step, Range rendered, bool spectrum, bool detail) {
+AnalysisTile RenderLoopbackTile(const Clip& clip, Frame first, Frame step, Range rendered, bool spectrum, Frame peakStep) {
     static const auto* spectrogram = static_cast<const HkSpectrogram*>(harken::plugins::Capability({}, "harken.spectrogram/1"));
-    return harken::loopback::RenderLoopbackTile(*spectrogram, clip, first, step, rendered, spectrum, detail);
+    return harken::loopback::RenderLoopbackTile(*spectrogram, clip, first, step, rendered, spectrum, peakStep);
 }
 
 std::vector<float> Samples(const Clip& clip) {
@@ -63,7 +63,12 @@ void CheckRolling(unsigned seconds) {
     Check(!history.Freeze({999, 1200}), "expired range is not padded");
     auto anchor = history.Freeze(display.bounds);
     Check(anchor.has_value(), "pin visible input");
+    const auto whole = history.FreezeCurrent();
+    Check(whole && whole->Bounds().begin == display.bounds.begin && whole->Bounds().end == display.bounds.end,
+          "everything is what has been recorded, no more");
     Check(history.Append(input.data() + (capacity + 1000) * 2, 2600), "overwrite pinned input");
+    const auto kept = Samples(*whole);
+    Check(std::equal(kept.begin(), kept.end(), input.begin() + 2000), "everything stays in order across the wrap");
     auto selected = anchor->Slice({1250, 4350});
     Check(selected.has_value(), "a pinned range can cross a storage block");
     const auto captured = Samples(*selected);
@@ -159,6 +164,21 @@ void CheckExport(const std::filesystem::path& root) {
     all.insert(all.end(), second.begin(), second.end());
     all.insert(all.end(), third.begin(), third.end());
     Check(all == bytes, "split WAVs concatenate byte for byte");
+
+    // For listening it stays in one file, which Harken has to be able to read.
+    const auto whole = ExportWave(*clip, root / "whole.wav", 2, nullptr, true);
+    Check(whole.files.size() == 1, "one file past the limit: " + whole.error);
+    ma_decoder decoder{};
+    const auto config = ma_decoder_config_init(ma_format_s24, 2, kExportRate);
+    Check(ma_decoder_init_file_w(whole.files.front().c_str(), &config, &decoder) == MA_SUCCESS, "Wave64 opens");
+    ma_uint64 length = 0, read = 0;
+    std::vector<unsigned char> decoded(bytes.size());
+    Check(ma_decoder_get_length_in_pcm_frames(&decoder, &length) == MA_SUCCESS && length == clip->Bounds().Size() &&
+          ma_decoder_read_pcm_frames(&decoder, decoded.data(), length, &read) == MA_SUCCESS && read == length &&
+          decoded == bytes, "Wave64 holds the same samples as the WAV");
+    ma_decoder_uninit(&decoder);
+    const auto small = ExportWave(*clip, root / "small.wav", kMaxWavFrames, nullptr, true);
+    Check(small.files.size() == 1 && ReadWave(small.files.front()) == bytes, "what fits stays an ordinary WAV");
     Check(bytes.size() == 30 && std::abs(static_cast<int>(ReadWord(bytes, 0, 3)) - 0x400000) <= 1 &&
           std::abs(static_cast<int>(ReadWord(bytes, 3, 3)) - 0xc00000) <= 1 &&
           ReadWord(bytes, 6, 3) == 0, "expected PCM within one LSB, and exact silence");
@@ -189,6 +209,8 @@ void CheckAnalysis() {
     Check(zoomed.Size() < full.Size() && std::abs(static_cast<double>(zoomed.begin + zoomed.end) - 48000.0) <= 2,
           "zoom keeps time under the pointer");
     Check(ZoomLoopbackRange(zoomed, full.end, 12000, 0.5, 32).Size() == 12000, "zoom minimum");
+    Check(LoopbackWaveformStep(48000, 960) == 32 && LoopbackWaveformStep(12000, 960) == 8 && LoopbackWaveformStep(480, 960) == 1,
+          "zooming in makes the bars finer, never wider than a pixel");
     History history;
     Check(history.Begin(48000, 60, {}), "start tone analysis");
     std::vector<float> stereo(48000 * 2);
@@ -196,22 +218,36 @@ void CheckAnalysis() {
         stereo[frame * 2] = stereo[frame * 2 + 1] = 0.5f * std::sin(
             6.28318530718 * 900.0 * static_cast<double>(frame) / 48000.0);
     Check(history.Append(stereo.data(), 48000), "append known 900 Hz tone");
+    const auto overview = history.View();
+    Check(overview.columns.size() == 100 && overview.step == 480 && overview.columns.front().frames.Size() == 480,
+          "the overview has a bar for every ten milliseconds");
     const auto snapshot = history.FreezeCurrent();
     Check(snapshot.has_value(), "analysis reads live PCM");
-    const auto tile = RenderLoopbackTile(*snapshot, 8192, 128, {8192, 24576}, true, true);
+    const auto tile = RenderLoopbackTile(*snapshot, 8192, 128, {8192, 24576}, true, 128);
     Check(tile.height >= 512 && tile.peaks.size() == kAnalysisTileColumns, "native spectrum and waveform tile detail");
     const auto axis = SpectrogramFrequencyHzToReadableNorm(900.0f, 48000.0f);
     const auto row = static_cast<size_t>(std::lround((1.0f - axis) * (tile.height - 1)));
     const auto colored = (row * kAnalysisTileColumns + kAnalysisTileColumns / 2) * 4;
     Check(tile.pixels[colored] > 50 && tile.pixels[colored + 3] == 255, "tone follows the main spectrogram axis");
-    const auto wave = RenderLoopbackTile(*snapshot, 8192, 128, {8192, 24576}, false, true);
+    const auto wave = RenderLoopbackTile(*snapshot, 8192, 128, {8192, 24576}, false, 128);
     Check(wave.pixels.empty() && wave.peaks.size() == tile.peaks.size(), "wave-only skips spectral work");
+    const auto fine = RenderLoopbackTile(*snapshot, 8192, 128, {8200, 24576}, true, 64);
+    Check(fine.pixels.size() == tile.pixels.size() && fine.peaks.size() == 2 * kAnalysisTileColumns &&
+          fine.peaks.front().frames.begin == 8200 && fine.peaks.front().frames.end == 8256, "bars finer than the spectrogram");
     history.Stop();
     Check(history.Begin(192000, 60, {}), "start a high-rate source");
     stereo.assign(600000 * 2, 0.25f);
     Check(history.Append(stereo.data(), 600000), "more than is kept in memory at once");
-    const auto wide = RenderLoopbackTile(*history.FreezeCurrent(), 0, 4096, {0, 4096 * kAnalysisTileColumns}, true, true);
+    const auto wide = RenderLoopbackTile(*history.FreezeCurrent(), 0, 4096, {0, 4096 * kAnalysisTileColumns}, true, 4096);
     Check(wide.peaks.size() == kAnalysisTileColumns && wide.peaks.back().high == 0.25f, "the waveform is there at any rate");
+    history.Stop();
+    stereo.assign(600000 * 2, 0.0f);
+    stereo[600012] = 0.25f;
+    stereo[600021] = -0.75f;
+    Check(history.Begin(48000, 60, {}) && history.Append(stereo.data(), 600000), "two clicks close to each other");
+    const auto clicks = RenderLoopbackTile(*history.FreezeCurrent(), 300000, 4, {300000, 300512}, false, 4);
+    Check(clicks.peaks.size() == kAnalysisTileColumns && clicks.peaks[1].high == 0.25f && clicks.peaks[2].low == -0.75f,
+          "each of them has its own bar");
 }
 
 void PlayTones(ma_device* device, void* output, const void*, ma_uint32 frames) {

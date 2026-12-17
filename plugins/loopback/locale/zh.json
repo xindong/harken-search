@@ -5,6 +5,7 @@
   "source-default": "跟随系统默认输出",
   "source-gone": "输出设备不可用",
   "save": "导出 WAV…",
+  "export-all": "导出整轨…",
   "preview": "试听选区",
   "import": "入库",
   "playlist": "导出到播放列表",

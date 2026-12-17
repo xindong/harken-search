@@ -32,6 +32,7 @@ struct Timeline {
     unsigned rate = 0;
     bool recording = false;
     std::vector<Column> columns;
+    Frame step = 0; // how many frames a column covers
 };
 
 class History;

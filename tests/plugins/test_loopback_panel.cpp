@@ -127,9 +127,16 @@ struct App {
         Move(X(to));
         Press(0, false);
     }
-    void PressRecord() {
+    // The buttons at the top right: 0 record, 1 export everything, 2 settings.
+    void PressButton(int index) {
         const float side = ImGui::GetFrameHeight();
-        Click(kArea.x + kArea.w - side * 1.5f - 8, kArea.y + side / 2);
+        Click(kArea.x + kArea.w - side * (2.5f - index) - 8 * (2 - index), kArea.y + side / 2);
+    }
+    void PressRecord() { PressButton(0); }
+    void Drag(float x, float y, int button = 0) {
+        Move(x, y);
+        Press(button, true);
+        Move(x + 10, y);
     }
     void RecordTenSeconds() {
         PressRecord();
@@ -158,28 +165,25 @@ void DraggingOut() {
     CHECK(harken.Logged("Selected 240000 frames from 120000"));
     CHECK(app.Wait([&] { return FilesIn(exports).size() == 1; })); // ready before anybody drags
 
-    // From the body: within Harken first, and out of it once the pointer leaves.
-    app.Move(app.X(0.5));
-    app.Press(0, true);
-    app.Move(app.X(0.5) + 10);
-    CHECK(harken.dragTargets == (HK_DROP_LIBRARY | HK_DROP_PLAYLIST) && !harken.dragRight && harken.dragged.empty());
-    harken.outside = true;
-    CHECK(app.Wait([&] { return !harken.dragged.empty(); }));
-    app.Press(0, false);
-    CHECK(harken.dragged.size() == 1 && Holds(fs::u8path(harken.dragged.at(0)), 120000, 240000));
+    // Nobody wants the file: it stays, and can be dragged again from any height.
+    harken.taken = false;
+    for (const float height : {0.03f, 0.5f, 0.97f}) {
+        harken.dragged.clear();
+        app.Drag(app.X(0.5), kArea.y + kArea.h * height);
+        CHECK(app.Wait([&] { return !harken.dragged.empty(); }));
+        app.Press(0, false);
+        CHECK(harken.dragTargets == (HK_DROP_LIBRARY | HK_DROP_PLAYLIST) && harken.dragged.size() == 1);
+        CHECK(Holds(fs::u8path(harken.dragged.at(0)), 120000, 240000) && FilesIn(exports).size() == 1);
+    }
     CHECK(harken.card.title == "Harken Loopback" && harken.card.peaks.size() > 50 && harken.card.source.x == app.X(0.25) && harken.card.source.w == 200);
 
-    // From the top: leaves at once. Nobody wanted the file, so it goes with the selection.
-    harken.outside = harken.taken = false;
-    const auto kept = harken.dragged.at(0);
-    harken.dragged.clear();
-    app.Select(0.1, 0.3);
-    app.Move(app.X(0.2), kArea.y + 5);
-    app.Press(0, true);
-    app.Move(app.X(0.2) + 10, kArea.y + 5);
-    CHECK(app.Wait([&] { return !harken.dragged.empty(); }));
+    // Another program takes it: from now on the file is theirs. The next one goes with its selection.
+    harken.taken = true;
+    app.Drag(app.X(0.5), kMiddle);
     app.Press(0, false);
-    CHECK(harken.dragged.size() == 1 && Holds(fs::u8path(harken.dragged.at(0)), 48000, 96000));
+    const auto kept = harken.dragged.at(0);
+    app.Select(0.1, 0.3);
+    CHECK(app.Wait([&] { return FilesIn(exports).size() == 2; }));
     app.Select(0.9, 0.9); // a click only clears the selection
     app.Frame(3);
     CHECK(!harken.Logged("Selected") && FilesIn(exports).size() == 1 && fs::exists(fs::u8path(kept)));
@@ -209,9 +213,9 @@ void IntoTheLibrary() {
     harken.playlists = {"Doors", "Rain"};
     app.RecordTenSeconds();
     app.Select(0.5, 1);
-    app.Move(app.X(0.75));
-    app.Press(0, true);
-    app.Move(app.X(0.75) + 10);
+    harken.taken = false;
+    app.Drag(app.X(0.75), kMiddle);
+    CHECK(app.Wait([&] { return !harken.dragged.empty(); }));
     app.drop = HK_DROP_PLAYLIST;
     app.dropId = 7;
     app.Press(0, false);
@@ -252,10 +256,8 @@ void Listening() {
     app.Select(0.25, 0.75);
 
     // With the right button onto the main waveform: loaded, not played.
-    app.Move(app.X(0.5));
-    app.Press(1, true);
-    app.Move(app.X(0.5) + 10);
-    CHECK(harken.dragTargets == HK_DROP_PLAYER && harken.dragRight && harken.card.source.w == 200);
+    app.Drag(app.X(0.5), kMiddle, 1);
+    CHECK(harken.carried && harken.card.source.w == 200);
     app.drop = HK_DROP_PLAYER;
     app.Press(1, false);
     CHECK(app.Wait([&] { return !harken.loaded.empty(); }));
@@ -269,11 +271,23 @@ void Listening() {
     app.Frame(3);
     CHECK(fs::u8path(harken.loaded) != first && fs::exists(fs::u8path(harken.loaded)) && !fs::exists(first));
 
+    // Beside the selection there is only the menu; without one it is everything that was recorded.
+    harken.carried = false;
+    app.Drag(app.X(0.9), kMiddle, 1);
+    app.Press(1, false);
+    CHECK(!harken.carried);
+    app.Click(app.X(0.1), kMiddle); // closes the menu
+    app.Select(0.1, 0.1);
+    app.Drag(app.X(0.9), kMiddle, 1);
+    CHECK(harken.carried && harken.card.source.x == kArea.x && harken.card.source.w == kArea.w && harken.card.peaks.size() == 1000);
+    harken.loaded.clear();
+    app.drop = HK_DROP_PLAYER;
+    app.Press(1, false);
+    CHECK(app.Wait([&] { return !harken.loaded.empty(); }) && Holds(fs::u8path(harken.loaded), 0, 480000));
+
     // Escape puts a card back.
     harken.loaded.clear();
-    app.Move(app.X(0.5));
-    app.Press(1, true);
-    app.Move(app.X(0.5) + 10);
+    app.Drag(app.X(0.5), kMiddle, 1);
     ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
     app.Frame();
     ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
@@ -306,6 +320,43 @@ void Looping() {
     CHECK(later.harken.Logged("Selected 288000 frames from 1440000"));
     later.Select(0.1, 0.3); // never across the head
     CHECK(later.harken.Logged("Selected 192000 frames from 3168000"));
+}
+
+void Everything() {
+    App app("everything", "0", "flowing");
+    auto& harken = app.harken;
+    app.PressButton(1); // nothing to export yet
+    app.PressButton(2);
+    CHECK(harken.Logged("settings of harken.loopback"));
+    app.PressRecord();
+
+    // The timeline grows all the time, but not while selecting: to hold still is to select nothing.
+    app.Select(0.25, 0.5);
+    CHECK(harken.Logged("Selected"));
+    harken.Forget();
+    app.Move(app.X(0.75));
+    app.Press(0, true);
+    Sleep(50);
+    app.Frame(3);
+    app.Press(0, false);
+    CHECK(!harken.Logged("Selected"));
+    app.Select(0.25, 0.5);
+    CHECK(harken.Logged("Selected"));
+
+    // The button takes everything up to now, whatever is selected, and recording goes on.
+    const auto file = app.folder / "everything.wav";
+    harken.savePath = file.u8string();
+    app.PressButton(1);
+    CHECK(app.Wait([&] { return fs::exists(file); }) && !harken.Logged("Recorded"));
+    const auto samples = ReadWave(file);
+    CHECK(samples.size() > 480000 && std::abs(samples[240000] - 8388607 / 4) <= 1 && samples.back() == 0);
+    app.PressRecord();
+    CHECK(app.Wait([&] { return harken.Logged("Recorded"); }));
+    app.host->SetEnabled(*app.host->Find(kId), false);
+    app.Frame(3);
+    CHECK(harken.asked > 0 && app.Running()); // what came afterwards is not saved
+    harken.answer = 2;
+    CHECK(app.Wait([&] { return !app.Running(); }));
 }
 
 void Unsaved() {
@@ -388,5 +439,5 @@ void Trouble() {
 
 int main() {
     CreateInterface();
-    return RunTests("loopback", {DraggingOut, IntoTheLibrary, Listening, Looping, Unsaved, Trouble});
+    return RunTests("loopback", {DraggingOut, IntoTheLibrary, Listening, Looping, Everything, Unsaved, Trouble});
 }

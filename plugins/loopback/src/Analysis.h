@@ -36,9 +36,16 @@ inline Frame LoopbackAnalysisStep(Frame frames, float width) {
     return step;
 }
 
+// How many frames a bar of the waveform covers: between half a pixel and a whole one.
+inline Frame LoopbackWaveformStep(Frame frames, float width) {
+    const Frame step = LoopbackAnalysisStep(frames, width);
+    return step > 1 && step * static_cast<double>(width) > frames ? step / 2 : step;
+}
+
 struct AnalysisTile {
     Frame start = 0;
     Frame step = 1;
+    Frame peakStep = 0; // 0 without a waveform
     Range rendered;
     int height = 0;
     std::vector<uint8_t> pixels;
@@ -46,10 +53,11 @@ struct AnalysisTile {
 };
 
 inline AnalysisTile RenderLoopbackTile(const HkSpectrogram& spectrogram, const Clip& clip, Frame first, Frame step,
-                                       Range rendered, bool spectrum, bool detail) {
+                                       Range rendered, bool spectrum, Frame peakStep) {
     AnalysisTile tile;
     tile.start = first;
     tile.step = step;
+    tile.peakStep = peakStep;
     tile.rendered = IntersectFrames(rendered, clip.Bounds());
     if (!tile.rendered.Size()) return tile;
 
@@ -79,29 +87,38 @@ inline AnalysisTile RenderLoopbackTile(const HkSpectrogram& spectrogram, const C
         if (!read(bounds)) { tile.rendered = {}; return tile; }
         if (spectrum) mix();
     }
-    for (int column = 0; column < kAnalysisTileColumns; ++column) {
+    for (int column = 0; renderer && column < kAnalysisTileColumns; ++column) {
         const auto begin = first + step * column;
         const auto range = IntersectFrames({begin, begin + step}, tile.rendered);
         if (!range.Size()) continue;
         const auto center = range.begin + range.Size() / 2;
-        if (renderer) {
-            Frame sampleStart = bounds.begin;
-            if (!cached) {
-                const Frame half = shape.window / 2;
-                const auto window = IntersectFrames({center > half ? center - half : 0, center + half + 1}, bounds);
-                if (!read(window)) { tile.rendered = {}; return tile; }
-                mix();
-                sampleStart = window.begin;
+        Frame sampleStart = bounds.begin;
+        if (!cached) {
+            const Frame half = shape.window / 2;
+            const auto window = IntersectFrames({center > half ? center - half : 0, center + half + 1}, bounds);
+            if (!read(window)) { tile.rendered = {}; return tile; }
+            mix();
+            sampleStart = window.begin;
+        }
+        spectrogram.column(renderer.get(), mono.data(), mono.size(), static_cast<int64_t>(center - sampleStart),
+            tile.pixels.data() + column * 4, kAnalysisTileColumns * 4);
+    }
+    Range loaded = cached ? bounds : Range{};
+    for (Frame begin = tile.rendered.begin; peakStep && begin < tile.rendered.end;) {
+        Column peak{{begin, std::min(tile.rendered.end, begin + peakStep - (begin - first) % peakStep)}};
+        while (begin < peak.frames.end) {
+            if (!loaded.Contains(begin)) {
+                loaded = {begin, std::min(tile.rendered.end, begin + maxCachedFrames)};
+                if (!read(loaded)) { tile.rendered = {}; return tile; }
             }
-            spectrogram.column(renderer.get(), mono.data(), mono.size(), static_cast<int64_t>(center - sampleStart),
-                tile.pixels.data() + column * 4, kAnalysisTileColumns * 4);
+            const Frame end = std::min(peak.frames.end, loaded.end);
+            const float* samples = stereo.data() + (begin - loaded.begin) * 2;
+            const auto extremes = std::minmax_element(samples, samples + (end - begin) * 2);
+            peak.low = std::min(peak.low, *extremes.first);
+            peak.high = std::max(peak.high, *extremes.second);
+            begin = end;
         }
-        if (detail) {
-            if (!cached && !read(range)) { tile.rendered = {}; return tile; }
-            const float* beginSamples = stereo.data() + (cached ? 2 * (range.begin - bounds.begin) : 0);
-            const auto peaks = std::minmax_element(beginSamples, beginSamples + range.Size() * 2);
-            tile.peaks.push_back({range, std::min(0.0f, *peaks.first), std::max(0.0f, *peaks.second)});
-        }
+        tile.peaks.push_back(peak);
     }
     return tile;
 }

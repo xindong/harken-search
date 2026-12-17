@@ -19,7 +19,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from qa_plugins import Session
+from qa_plugins import LIBRARY, PLAYER, PLAYLIST, OtherProgram, Session
 
 NAME = "harken.loopback"
 RED = (238, 91, 82)
@@ -56,16 +56,48 @@ class Loopback(Session):
     device = ("", "")
 
     def log(self) -> list[str]:
-        """What the plugin has written to Harken's diagnostics."""
-        path = self.runtime / "aura_diagnostics_live.jsonl"
-        lines = [json.loads(line) for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if NAME + ": " in line] if path.exists() else []
-        return [line["detail"].split(NAME + ": ", 1)[1] for line in lines]
+        return super().log(NAME)
 
     def said(self, start: str, after=0, seconds=15) -> str:
         return self.until(lambda: next((line for line in reversed(self.log()[after:]) if line.startswith(start)), None), start, seconds)
 
     def rect(self):
         return self.until(lambda: (self.panel(NAME) or {}).get("visible") and self.panel(NAME).get("rect"), "the panel is there")
+
+    def button_at(self, index):
+        """The buttons at the top right: 0 record, 1 export everything, 2 settings."""
+        x, y = self.record()
+        return x + 36 * index, y
+
+    def export_all(self, path: Path) -> str:
+        """Press the button and answer the Save dialog of Windows; returns the name it suggests."""
+        import ctypes
+        import win32con
+        import win32gui
+
+        def text(window):
+            buffer = ctypes.create_unicode_buffer(260)
+            ctypes.windll.user32.SendMessageW(window, win32con.WM_GETTEXT, 260, buffer)
+            return buffer.value
+
+        def name_field():
+            found = []  # the dialog has other fields, too, and takes a moment to fill them in
+            win32gui.EnumChildWindows(dialog, lambda child, _: found.append(child), None)
+            return next((child for child in found if win32gui.GetClassName(child) == "Edit" and text(child).startswith("Harken Loopback")), None)
+
+        x, y = self.button_at(1)
+        self.pointer("reset", 0, 0)
+        self.pointer("hover", x, y)
+        self.pointer("down", x, y)
+        self.command(cmd="qa_ui_pointer", phase="up", x=x, y=y, button="left")  # no frames while the dialog is open
+        dialog = self.until(lambda: win32gui.FindWindow("#32770", None), "the Save dialog opens")
+        name = self.until(name_field, "it suggests a name")
+        suggested = text(name)
+        time.sleep(0.5)
+        win32gui.SendMessage(name, win32con.WM_SETTEXT, 0, str(path))
+        win32gui.PostMessage(dialog, win32con.WM_COMMAND, win32con.IDOK, win32gui.GetDlgItem(dialog, win32con.IDOK))
+        self.until(path.exists, f"{path.name} is saved", 30)
+        return suggested
 
     def record(self):
         """Where the red button is, found by its colour."""
@@ -92,6 +124,13 @@ class Loopback(Session):
         if shot:
             self.shot(shot)
         self.pointer("up", *last, button)
+
+    def wheel(self, notches):
+        import win32con
+        import win32gui
+        for _ in range(abs(notches)):
+            win32gui.PostMessage(self.identity["hwnd"], win32con.WM_MOUSEWHEEL, 120 * (1 if notches > 0 else -1) << 16 & 0xFFFFFFFF, 0)
+            self.settle(1)
 
     def at(self, share, height=0.6):
         left, top, right, bottom = self.rect()
@@ -155,9 +194,8 @@ def run(options) -> int:
         session.command(cmd="clear_folder_filter")
 
         # Settings: three choices through the real controls.
-        session.open_settings()
-        session.click("nav-" + NAME)
-        session.settle(4)
+        session.unfold()
+        page = session.settings()["page"]
         for control, option in (("plugin-mode", "60"), ("plugin-display", "0"), ("plugin-source", session.device[0])):
             session.click(control)
             session.until(lambda: session.item("option-" + option), f"{control} offers it")
@@ -196,11 +234,11 @@ def run(options) -> int:
         session.settle(20)
         session.shot("07-selected")
 
-        # Into the library, from the body of the selection.
-        results = session.command(cmd="dock_state")["panels"]["search-results"]
-        target = results["x"] + results["w"] * 0.5, results["y"] + results["h"] * 0.5
-        session.drag(session.at(0.4), target, stay=0.3, shot="08-over-the-list")
+        # Into the library, from the top edge of the selection.
+        session.check(session.carry(session.at(0.4, 0.08), session.place(LIBRARY), 0.6) == (False, False), "Harken stays in sight")
         added = session.until(lambda: session.files()[0], "added to the library")
+        session.settle(10)
+        session.shot("08-in-the-list")
         path = Path(added[0][1])
         session.check(path.parent.name == "Harken Loopback" and path.parent.parent == Path(session.command(cmd="get_state")["db_path"]).parent, "the file is next to the library", str(path))
         check_wave(session, path, round(frames), "the added file")
@@ -208,17 +246,50 @@ def run(options) -> int:
         session.check(True, "the list shows the new total")
 
         # Onto the main waveform, with the right button: loaded, not playing, not in the library.
-        player = session.plugins()["places"]["player"]
-        session.drag(session.at(0.4), ((player[0] + player[2]) / 2, (player[1] + player[3]) / 2), button="right", stay=0.5, shot="09-card")
-        loaded = session.until(lambda: (lambda state: "HarkenSearch" in state["current_file"] and "loopback" in state["current_file"].lower() and state)(session.command(cmd="get_state")), "loaded")
-        session.check(loaded["play_state"] != "playing" and len(session.files()[0]) == 1, "listening adds nothing and waits for Play", loaded["play_state"])
+        def loaded(after=""):
+            state = session.command(cmd="get_state")
+            return state if "plugins/harken.loopback" in state["current_file"].replace("\\", "/") and state["current_file"] != after else None
+
+        session.drag(session.at(0.4), session.place(PLAYER), button="right", stay=0.5, shot="09-card")
+        part = session.until(loaded, "loaded")
+        session.check(part["play_state"] != "playing" and len(session.files()[0]) == 1, "listening adds nothing and waits for Play", part["play_state"])
         session.settle(20)
         session.shot("10-in-the-waveform")
 
+        # Out of Harken, from the bottom edge. Nothing more gets into the library.
+        program = OtherProgram(session.desktop)
+        try:
+            session.carry(session.at(0.4, 0.95), stay=0.6)
+            session.check(len(program.files) == 1 and Path(program.files[0]).parent.name == "Harken Loopback", "another program takes it", (program.files, program.entered))
+        finally:
+            program.close()
+        session.settle(20)
+        check_wave(session, Path(program.files[0]), round(frames), "the dragged file")
+        session.check(len(session.files()[0]) == 1 and total() == 2, "dragging it out adds nothing to the library")
+
+        # Everything: the button does not care about the selection, the right button does.
+        whole = root / "everything.wav"
+        whole.unlink(missing_ok=True)
+        suggested = session.export_all(whole)
+        session.check(suggested.startswith("Harken Loopback 20"), "a name is suggested", suggested)
+        check_wave(session, whole, recorded, "everything")
+        session.touch(*session.at(0.9))  # beside the selection: nothing is selected any more
+        session.drag(session.at(0.9), session.place(PLAYER), button="right", stay=0.3)
+        everything = session.until(lambda: loaded(part["current_file"]), "loaded")
+        check_wave(session, Path(everything["current_file"]), recorded, "everything, without a selection")
+
+        # The wheel goes into the detail.
+        session.shot("11-everything", session.rect())
+        session.pointer("hover", *session.at(0.3))
+        session.wheel(25)
+        session.settle(40)
+        session.shot("12-zoomed", session.rect())
+
         # The menu, and something that is not saved.
+        place = session.record()
         session.touch(*session.at(0.9), button="right")
         session.settle(6)
-        session.shot("11-menu")
+        session.shot("13-menu")
         session.touch(*session.at(0.02))
         session.command(cmd="plugins", set={f"plugin.{NAME}.mode": "0"})
         before = len(session.log())
@@ -229,7 +300,7 @@ def run(options) -> int:
         session.said("Recorded", before)
         session.check(not session.exit(2), "Harken does not close over an unsaved recording")
         session.settle(6)
-        session.shot("12-unsaved")
+        session.shot("14-unsaved")
         session.button("返回")
         session.settle(4)
         session.check(session.running() and session.plugin(NAME)["running"], "going back keeps everything")
@@ -240,18 +311,14 @@ def run(options) -> int:
         session.settle(6)
         session.button("丢弃录音")
         session.settle(20)
-        session.shot("13-no-source")
+        session.shot("15-no-source")
         session.check(any(line.startswith("Recording stopped: error=1") for line in session.log()), "a missing device is reported")
         session.check(session.exit(), "nothing unsaved, nothing asked")
         left = [path.name for path in (root / "profile").rglob("*.pcm")]
         session.check(not left, "no temporary recording is left", left)
 
         # After a restart, into a playlist in the sidebar.
-        with sqlite3.connect(database) as db:
-            db.create_collation("AURA_NATURAL", lambda first, second: (first > second) - (first < second))
-            db.execute("INSERT INTO playlists(name) VALUES ('Loopback QA')")
-        text = settings.read_text(encoding="utf-8-sig").splitlines()
-        settings.write_text("\n".join([line for line in text if not line.startswith("activeSidebarSection=")] + ["activeSidebarSection=3", ""]), encoding="utf-8")
+        playlist = session.add_playlist(database, "Loopback QA")
         session.start()
         session.check(session.panel(NAME)["visible"], "the panel is back after a restart")
         session.command(cmd="plugins", set={f"plugin.{NAME}.source": session.device[0], f"plugin.{NAME}.mode": "60"})
@@ -265,19 +332,19 @@ def run(options) -> int:
         session.said("Recorded", before)
         session.command(cmd="stop")
         session.select(0.1, 0.9)
-        row = session.until(lambda: session.plugins()["places"].get("playlist Loopback QA"), "the playlist is in the sidebar")
-        session.drag(session.at(0.5), ((row[0] + row[2]) / 2, (row[1] + row[3]) / 2), stay=0.3, shot="14-over-the-playlist")
+        session.carry(session.at(0.5), session.place(PLAYLIST, playlist))
         session.until(lambda: len(session.files()[0]) == 2, "added")
         rows, members = session.files()
         session.check(members == {rows[-1][0]}, "only the second file is in the playlist", (rows, members))
         session.settle(10)
-        session.shot("15-in-the-playlist")
+        session.shot("16-in-the-playlist")
 
         # The gear; then switching it off and uninstalling it over something unsaved.
-        gear = place[0] + 36, place[1]
-        session.touch(*gear)
-        session.until(lambda: session.settings()["open"] and session.item("plugin-mode"), "the gear opens its own page")
-        session.check(True, "the gear opens its own page")
+        session.touch(*session.button_at(2))
+        session.until(lambda: session.settings()["open"] and session.item("plugin-mode"), "the gear opens its settings")
+        session.settle(4)
+        session.shot("18-from-the-gear")
+        session.check(session.settings()["page"] == page, "the gear opens its settings, on the page for plugins")
         session.command(cmd="plugins", set={f"plugin.{NAME}.mode": "0"})
         session.settle(3)
         session.command(cmd="settings_ui", action="page", page="plugins")
@@ -290,13 +357,14 @@ def run(options) -> int:
         session.open_settings()
         session.click("plugin-switch")
         session.settle(8)
-        session.shot("16-switching-off")
+        session.shot("19-switching-off")
         session.check(session.plugin(NAME)["running"], "it waits for an answer")
         session.button("返回")
         session.settle(4)
         session.check(session.plugin(NAME)["running"] and not session.plugin(NAME)["stopping"], "going back leaves it on")
-        session.click("plugin-details")
-        session.settle(3)
+        if not session.item("plugin-remove"):
+            session.click("plugin-more")
+            session.settle(3)
         session.click("plugin-remove")
         session.settle(4)
         session.button("卸载")
@@ -304,7 +372,7 @@ def run(options) -> int:
         session.button("丢弃录音")
         session.until(lambda: not session.plugin(NAME), "uninstalled")
         session.settle(4)
-        session.shot("17-uninstalled")
+        session.shot("20-uninstalled")
         session.check(all(Path(row[1]).is_file() for row in session.files()[0]) and len(session.files()[0]) == 2, "uninstalling leaves the files alone")
         session.check(session.exit(), "Harken closes")
     finally:

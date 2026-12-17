@@ -5,6 +5,7 @@
   "source-default": "システム既定の出力",
   "source-gone": "出力デバイスを利用できません",
   "save": "WAV を書き出す…",
+  "export-all": "録音全体を書き出す…",
   "preview": "選択範囲を試聴",
   "import": "ライブラリへ追加",
   "playlist": "プレイリストへ書き出す",

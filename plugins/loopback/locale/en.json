@@ -5,6 +5,7 @@
   "source-default": "Use the system default output",
   "source-gone": "Output device unavailable",
   "save": "Export WAV…",
+  "export-all": "Export entire recording…",
   "preview": "Audition selection",
   "import": "Add to library",
   "playlist": "Export to playlist",

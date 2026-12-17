@@ -75,13 +75,12 @@ private:
         AnalysisTile data;
         uint64_t image = 0;
         bool spectrum = false;
-        bool detail = false;
     };
 
     void DrawTimeline(const Timeline& timeline, const HkRect& area, const HkRect& controls);
-    void DrawAnalysis(const Timeline& timeline, Range view, bool rolling, bool spectrum, bool detail,
-                      const HkRect& area, float waveTop, float amplitudeScale);
-    void DrawControls(const HkRect& area, float gap);
+    std::vector<Range> DrawAnalysis(const Timeline& timeline, Range view, bool rolling, bool spectrum, Frame peakStep,
+                                    const HkRect& area, float waveTop, float amplitudeScale);
+    void DrawControls(const HkRect& area, float gap, bool recorded);
     void DrawMenu();
     void OpenMenu();
 
@@ -92,6 +91,7 @@ private:
     void Saved(Range range) { if (!range.begin) saved_ = std::max(saved_, range.end); }
 
     void Select(Range frames, const Timeline& timeline);
+    void PickUp(Range frames, const Timeline& timeline);
     void Save(const Clip& clip);
     void Audition(const Clip& clip, Route route);
     void AddToLibrary(int64_t playlist);
@@ -123,16 +123,15 @@ private:
 
     std::optional<Clip> selected_;
     std::optional<Clip> pinned_; // what was there when selecting began; recording goes on meanwhile
-    Range preview_;
+    Range preview_, pinView_;
     Frame anchor_ = 0;
     bool pinRolling_ = false;
     Range zoom_;
     bool wasRolling_ = false;
 
-    std::vector<float> peaks_; // of the selection, for the card that follows the pointer
+    std::vector<float> peaks_; // of what is picked up, for the card that follows the pointer
     HkRect source_{};
     bool dragging_ = false;
-    bool band_ = false; // from the top of the selection: leaves Harken at once, like the main waveform
     float dragX_ = 0, dragY_ = 0;
     bool prepare_ = false;
     std::shared_ptr<PreparedDrag> prepared_;
@@ -147,7 +146,6 @@ private:
     std::deque<CachedTile> tiles_;
     bool replaceAnalysis_ = false;
     bool pendingSpectrum_ = false;
-    bool pendingDetail_ = false;
 
     bool recording_ = false;
     Frame saved_ = 0; // how much has been exported, counted from the beginning

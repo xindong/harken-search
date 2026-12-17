@@ -7,9 +7,9 @@ if(NOT COMMAND harken_add_plugin)
 endif()
 
 harken_add_plugin(HarkenLoopback
-    src/Capture.cpp src/Export.cpp src/History.cpp src/Panel.cpp src/miniaudio.cpp src/plugin.cpp)
+    src/Capture.cpp src/Export.cpp src/History.cpp src/Panel.cpp src/plugin.cpp)
 target_include_directories(HarkenLoopback PRIVATE ../../thirdparty)
 # Only what converts samples and writes WAV files.
 target_compile_definitions(HarkenLoopback PRIVATE MA_NO_DEVICE_IO MA_NO_DECODING MA_NO_GENERATION
     MA_NO_ENGINE MA_NO_NODE_GRAPH MA_NO_RESOURCE_MANAGER)
-set_source_files_properties(src/miniaudio.cpp PROPERTIES COMPILE_OPTIONS "/wd4505")
+set_source_files_properties(src/Export.cpp PROPERTIES COMPILE_OPTIONS "/wd4505")

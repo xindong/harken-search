@@ -73,13 +73,13 @@ target_compile_features(HarkenLoopbackSources INTERFACE cxx_std_17)
 target_compile_options(HarkenLoopbackSources INTERFACE /utf-8)
 target_compile_definitions(HarkenLoopbackSources INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN)
 
-add_executable(TestLoopback EXCLUDE_FROM_ALL tests/plugins/test_loopback.cpp tests/miniaudio_impl.cpp src/miniz_impl.cpp
+add_executable(TestLoopback EXCLUDE_FROM_ALL tests/plugins/test_loopback.cpp src/miniz_impl.cpp
     ${_loopback}/src/Capture.cpp ${_loopback}/src/Export.cpp ${_loopback}/src/History.cpp)
 target_link_libraries(TestLoopback PRIVATE HarkenLoopbackSources PluginTestSupport)
 add_test(NAME PluginLoopback COMMAND TestLoopback)
 
 # The same plugin with a signal instead of a sound card.
-add_library(LoopbackTestPlugin MODULE EXCLUDE_FROM_ALL tests/plugins/loopback_test_capture.cpp tests/miniaudio_impl.cpp
+add_library(LoopbackTestPlugin MODULE EXCLUDE_FROM_ALL tests/plugins/loopback_test_capture.cpp
     ${_loopback}/src/Export.cpp ${_loopback}/src/History.cpp ${_loopback}/src/Panel.cpp ${_loopback}/src/plugin.cpp)
 target_link_libraries(LoopbackTestPlugin PRIVATE HarkenLoopbackSources)
 add_executable(TestLoopbackPanel EXCLUDE_FROM_ALL tests/plugins/test_loopback_panel.cpp)

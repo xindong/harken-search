@@ -24,7 +24,7 @@ public:
     std::string savePath;
 
     std::uint32_t dragTargets = 0;
-    bool dragRight = false, outside = false, taken = true;
+    bool taken = true, carried = false;
     DragCard card;
     std::vector<std::string> dragged, added;
     std::int64_t playlist = -1;
@@ -60,16 +60,15 @@ public:
     }
     std::uint64_t Image(std::uint64_t image, std::uint32_t, std::uint32_t, const std::uint8_t*) override { return image ? image : ++images_; }
     void FreeImage(std::uint64_t) override {}
-    bool PointerOutside() override { return outside; }
-    void DragInside(const std::string&, std::uint32_t targets, bool right, const DragCard& shown) override {
-        dragTargets = targets;
-        dragRight = right;
-        card = shown;
-    }
-    bool DragFiles(const std::vector<std::string>& paths, const DragCard& shown) override {
+    bool DragFiles(const std::string&, const std::vector<std::string>& paths, std::uint32_t targets, const DragCard& shown) override {
         dragged = paths;
+        dragTargets = targets;
         card = shown;
         return taken;
+    }
+    void DragToPlayer(const std::string&, const DragCard& shown) override {
+        carried = true;
+        card = shown;
     }
     float SpectrogramShare() override { return 0.5f; }
     std::string DataFolder(const std::string& plugin) override { return data + "/" + plugin; }
