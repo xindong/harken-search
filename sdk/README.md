@@ -60,7 +60,7 @@ cmake --build build/my-plugin --config Release
 | `harken.menu/1` | 右键菜单、确认框 | |
 | `harken.settings/1` | 读写自己的设置，打开自己的设置 | |
 | `harken.files/1` | 自己的数据目录；导出目录和保存对话框 | 后两项要 `export` |
-| `harken.drag/1` | 左键把文件拖到别的程序、素材列表或播放列表；右键拖进主波形 | 拖文件要 `export` |
+| `harken.drag/1` | 左键把文件拖到别的程序，Harken 照用户的设置收起；右键在 Harken 里面拖到主波形、素材列表、播放列表 | 拖文件要 `export` |
 | `harken.spectrogram/1` | 跟主波形一样的声谱，可在任意线程用 | |
 | `harken.library/1` | 当前素材库、加入文件、播放列表 | `library` |
 | `harken.player/1` | 放进主波形、当前文件、输出设备 | `player` |

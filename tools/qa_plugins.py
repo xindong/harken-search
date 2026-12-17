@@ -205,6 +205,10 @@ class Session:
     def settings(self):
         return self.command(cmd="settings_ui")
 
+    def edits(self) -> dict[str, str]:
+        """Settings of plugins that are not applied yet."""
+        return self.plugins()["edits"]
+
     def log(self, name) -> list[str]:
         """What a plugin has written to Harken's diagnostics."""
         path = self.runtime / "aura_diagnostics_live.jsonl"
