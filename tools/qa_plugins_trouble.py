@@ -1,7 +1,7 @@
-"""What Harken does when a plugin misbehaves, in an isolated native build.
+"""What Harken does when a plugin misbehaves, and where a file from a plugin can be dropped.
 
-Uses the test library PluginProbe, whose "mode" setting decides what goes wrong. The mode is
-picked on the plugin's own settings page, the way a user changes any other setting.
+Runs in an isolated native build with the test library PluginProbe, whose "mode" setting decides
+what it does. The mode is picked in the plugin's settings, the way a user changes any other one.
 """
 from __future__ import annotations
 
@@ -11,15 +11,16 @@ import json
 import shutil
 import sys
 import time
+import wave
 from pathlib import Path
 
-from qa_plugins import Session
+from qa_plugins import LIBRARY, PLAYLIST, OtherProgram, Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sdk/tools"))
 import pack_plugin  # noqa: E402
 
 NAME = "test.probe"
-MODES = ["ok", "draw-crash", "draw-throw", "ask", "thread-crash"]
+MODES = ["ok", "draw-crash", "draw-throw", "ask", "drag", "thread-crash"]
 
 
 def package(library: Path, folder: Path, version="1.0.0", **changes) -> Path:
@@ -52,9 +53,7 @@ def run(options) -> int:
         return offer
 
     def choose(mode):
-        session.open_settings()
-        session.click("nav-" + NAME)
-        session.settle(3)
+        session.unfold()
         session.click("plugin-mode")
         session.settle(3)
         session.click("option-" + mode)
@@ -63,6 +62,7 @@ def run(options) -> int:
         return session.plugins()["values"].get(f"plugin.{NAME}.mode")
 
     try:
+        session.remember(diagnosticMode=1)
         session.start()
         # Too new for this Harken.
         offer = install(package(options.probe, packages, minHarken="99.0.0"), None)
@@ -110,6 +110,7 @@ def run(options) -> int:
         session.until(lambda: session.plugin(NAME)["version"] == "1.1.0" and session.plugin(NAME)["running"], "updated")
         session.check(True, "updating goes on once the user agreed")
 
+        database = session.command(cmd="get_state")["db_path"]
         session.check(not session.exit(wait=2), "closing waits for the answer")
         session.settle(4)
         session.shot("04-ask-exit")
@@ -132,9 +133,49 @@ def run(options) -> int:
         session.check(not session.running(), "Harken closes once the user agreed")
         session.close()
 
-        # A crash on the plugin's own thread ends Harken; the next start leaves the plugin out.
+        # A file from the panel: into the list, into a playlist, to another program, and nowhere.
+        playlist = session.add_playlist(database, "Probe QA")
+        sound = root / "carried/silence.wav"
+        sound.parent.mkdir(exist_ok=True)
+        with wave.open(str(sound), "wb") as audio:
+            audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            audio.writeframes(bytes(16000))
         session.start()
         session.check(session.plugin(NAME)["running"], "running again")
+        session.command(cmd="scan_folder", path=sound.parent.as_posix(), recursive=True)
+        session.until(lambda: session.command(cmd="get_state")["total_count"] == 1, "the library has one file", 60)
+        session.button("完成")
+        session.command(cmd="clear_folder_filter")
+        session.command(cmd="plugins", set={f"plugin.{NAME}.mode": "drag", f"plugin.{NAME}.file": str(sound)})
+        session.until(lambda: session.log(NAME)[-1:] == ["setting mode=drag"], "the setting arrives")
+
+        def panel(right, down):
+            rect = session.until(lambda: session.panel(NAME).get("rect"), "the panel is drawn")
+            return rect[0] + right, rect[1] + down
+
+        def carry(last=(-1, -1), stay=0.1):
+            before = len(session.log(NAME))
+            aside = session.carry(panel(30, 50), last, stay)
+            session.until(lambda: len(session.log(NAME)) > before, "the plugin hears about it")
+            time.sleep(0.5)
+            return *aside, *session.log(NAME)[before:]
+
+        for place, name, dropped in (((LIBRARY,), "the list", "dropped 1 0"), ((PLAYLIST, playlist), "a playlist", f"dropped 2 {playlist}")):
+            done = carry(session.place(*place), 1.5)
+            session.check(done == (False, False, "files not taken", dropped), f"{name} takes it, Harken stays in sight", done)
+        done = carry(panel(60, 60))
+        session.check(done == (False, False, "files not taken"), "the rest of the window does not", done)
+        done = carry(panel(60, 60), 1.5)
+        session.check(done == (True, False, "files not taken"), "waiting there makes Harken step aside until the button is let go", done)
+        program = OtherProgram(session.desktop)
+        try:
+            done = carry(stay=1.5)
+            session.check(done == (True, True, "files taken") and [Path(file) for file in program.files] == [sound], "another program takes it", (done, program.files, program.entered))
+        finally:
+            program.close()
+        session.command(cmd="plugins", set={f"plugin.{NAME}.mode": "ok"}, save=True)
+
+        # A crash on the plugin's own thread ends Harken; the next start leaves the plugin out.
         # Harken's crash message then waits for a click; the report is complete by that time.
         report = root / "temp/HarkenSearch_crash_info.txt"
         report.unlink(missing_ok=True)

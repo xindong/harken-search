@@ -38,7 +38,7 @@ cmake --build build/my-plugin --config Release
 | `minHarken` | 最低 Harken 版本 |
 | `uses` | 会用到什么，安装前会给用户看：`system-audio`、`microphone`、`export`、`library`、`player`、`network`、`programs` |
 | `panel` | `dock`（left、right、top、bottom）、`width`、`height`、`minWidth`、`minHeight`，按 100% 缩放写 |
-| `settings` | 设置页上的每一行，`type` 见下表 |
+| `settings` | 设置里的每一行，`type` 见下表；显示在「设置 → 插件」里这个插件的卡片上 |
 
 | 设置类型 | 显示成 |
 | --- | --- |
@@ -57,9 +57,9 @@ cmake --build build/my-plugin --config Release
 | `harken.canvas/1` | 画矩形、线、圆、文字（可自动换行）、图片、按钮、可点区域 | |
 | `harken.input/1` | 指针、滚轮、修饰键、Esc | |
 | `harken.menu/1` | 右键菜单、确认框 | |
-| `harken.settings/1` | 读写自己的设置，打开自己的设置页 | |
+| `harken.settings/1` | 读写自己的设置，打开自己的设置 | |
 | `harken.files/1` | 自己的数据目录；导出目录和保存对话框 | 后两项要 `export` |
-| `harken.drag/1` | 拖到素材库、播放列表、主波形，或拖到别的程序 | 拖到别的程序要 `export` |
+| `harken.drag/1` | 左键把文件拖到别的程序、素材列表或播放列表；右键拖进主波形 | 拖文件要 `export` |
 | `harken.spectrogram/1` | 跟主波形一样的声谱，可在任意线程用 | |
 | `harken.library/1` | 当前素材库、加入文件、播放列表 | `library` |
 | `harken.player/1` | 放进主波形、当前文件、输出设备 | `player` |

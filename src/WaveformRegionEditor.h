@@ -247,10 +247,6 @@ inline bool HasWaveformExportDragDistance(float deltaX, float deltaY) {
     return deltaX * deltaX + deltaY * deltaY > 9.0f;
 }
 
-inline bool IsWaveformExportDragBand(float pointerY, float top, float height) {
-    return pointerY >= top && pointerY < top + height * 0.15f;
-}
-
 inline int ComputeWaveformTimeLabelCount(
     float widthPx,
     float minLabelSpacingPx,
