@@ -14,7 +14,7 @@ vulnerabilities in public issues, discussions, or pull requests.
    evidence.
 2. Select a primary module domain from [MAINTAINERS.md](MAINTAINERS.md) and
    identify any secondary reviewers.
-3. Create a topic branch from the current default branch. Do not push directly to `main`.
+3. Create a topic branch from the latest `qa/current` branch. Do not push directly to `main` or `qa/current`.
 4. Add the smallest automated regression proof before changing behavior.
 
 Every change is reviewed independently before merge. Do not merge a topic branch
@@ -79,6 +79,27 @@ If product code or build inputs change, also run the Debug build and focused
 tests above. Do not open a pull request while required gates fail.
 
 ## Pull requests
+
+### External contributors: fork and open a PR
+
+1. Fork `xindong/harken-search` to your GitHub account. When creating the fork,
+   clear **Copy the main branch only** so that `qa/current` is included. If you
+   already have a fork, fetch `qa/current` from the upstream repository.
+2. Create your topic branch from the latest upstream `qa/current`, make your
+   changes, and sign off every commit with `git commit -s`.
+3. Push your topic branch to your fork. You do not need write access to the
+   upstream repository.
+4. On GitHub, open a pull request using **compare across forks**. Set the base
+   repository to `xindong/harken-search`, the base branch to `qa/current`, and
+   the head repository and branch to your fork and topic branch. GitHub may
+   select `main` by default, so check the base branch before submitting.
+5. Fill in the PR template and provide the verification results. Maintainers
+   review the change and required checks before merging it into `qa/current`.
+
+If GitHub shows no changes, verify the selected head and base branches and
+that your commits were pushed to the fork. If a push or PR creation is denied,
+share the exact error with a maintainer; a failing check is a separate issue
+from creating the PR.
 
 Every pull request requires review before merge. Keep one coherent concern per
 pull request, write the title as a user-readable result per the section above,
