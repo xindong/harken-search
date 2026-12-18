@@ -39,7 +39,6 @@ constexpr float kStackFirstX = 4.0f;
 constexpr float kStackFirstY = 3.0f;
 constexpr float kStackSecondX = 8.0f;
 constexpr float kStackSecondY = 6.0f;
-constexpr float kCursorGap = 14.0f;
 constexpr int kWaveBars = 56;
 
 constexpr int kMorphMs = 155;
@@ -73,6 +72,7 @@ struct PaintedFrame {
 struct CardState {
     HWND window = nullptr;
     bool active = false;
+    bool hiddenForDrop = false;
 
     CardSpec spec;
     Phase phase = Phase::Follow;
@@ -335,17 +335,25 @@ void ClampToWorkArea(int pointerX, int pointerY, int width, int height, float* o
     info.cbSize = sizeof(info);
     if (monitor && GetMonitorInfoW(monitor, &info)) work = info.rcWork;
 
-    float x = static_cast<float>(pointerX) + kCursorGap;
-    float y = static_cast<float>(pointerY) + kCursorGap;
-    const float maxX = static_cast<float>(work.right - width) - 4.0f;
-    const float maxY = static_cast<float>(work.bottom - height) - 4.0f;
-    x = std::clamp(x, static_cast<float>(work.left) + 4.0f, (std::max)(static_cast<float>(work.left) + 4.0f, maxX));
-    y = std::clamp(y, static_cast<float>(work.top) + 4.0f, (std::max)(static_cast<float>(work.top) + 4.0f, maxY));
+    // Keep the real cursor outside the layered drag card. Pro Tools performs
+    // cross-process hit-testing under the cursor while the card is visible.
+    constexpr float kPointerGap = 28.0f;
+    const float minX = static_cast<float>(work.left) + 4.0f;
+    const float minY = static_cast<float>(work.top) + 4.0f;
+    const float maxX = (std::max)(minX, static_cast<float>(work.right - width) - 4.0f);
+    const float maxY = (std::max)(minY, static_cast<float>(work.bottom - height) - 4.0f);
+    float x = static_cast<float>(pointerX) - static_cast<float>(width) - kPointerGap;
+    float y = static_cast<float>(pointerY) - static_cast<float>(height) - kPointerGap;
+    if (x < minX) x = static_cast<float>(pointerX) + kPointerGap;
+    if (y < minY) y = static_cast<float>(pointerY) + kPointerGap;
+    x = std::clamp(x, minX, maxX);
+    y = std::clamp(y, minY, maxY);
     *outX = x;
     *outY = y;
 }
 
 void PresentFrame(float x, float y, BYTE opacity) {
+    if (g_card.hiddenForDrop) return;
     if (!g_card.window || !g_card.memoryDC || !g_card.frame.width) return;
 
     POINT destination = {static_cast<LONG>(std::lround(x)), static_cast<LONG>(std::lround(y))};
@@ -529,6 +537,12 @@ bool CreateCardWindow() {
     if (!g_card.window) return false;
 
     ShowWindow(g_card.window, SW_SHOWNOACTIVATE);
+    // The card is elevated. Let medium-integrity Pro Tools hit-test through it
+    // so the track under the cursor highlights while the button is held.
+    ChangeWindowMessageFilterEx(g_card.window, WM_NCHITTEST, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(g_card.window, WM_MOUSEMOVE, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(g_card.window, WM_LBUTTONDOWN, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(g_card.window, WM_LBUTTONUP, MSGFLT_ALLOW, nullptr);
     SetTimer(g_card.window, kTickTimerId, kTickIntervalMs, nullptr);
     return true;
 }
@@ -548,6 +562,7 @@ void BeginDrag(const CardSpec& spec) {
 
     g_card.spec = spec;
     g_card.active = true;
+    g_card.hiddenForDrop = false;
     if (!CreateCardWindow()) {
         DestroyCard();
         return;
@@ -577,6 +592,11 @@ void BeginDrag(const CardSpec& spec) {
 
 void UpdateDragPosition() {
     if (g_card.phase != Phase::Landing) TickIfDue();
+}
+
+void HideForDrop() {
+    g_card.hiddenForDrop = true;
+    if (g_card.window) ShowWindow(g_card.window, SW_HIDE);
 }
 
 void EndDrag(bool dropped) {
