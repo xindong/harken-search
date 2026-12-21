@@ -3596,3 +3596,14 @@ get_property(_harken_build_targets DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERT
 foreach(_harken_wavpack_target IN LISTS _harken_build_targets)
     _harken_attach_decoding_backends(${_harken_wavpack_target})
 endforeach()
+
+# One target for every program the registered tests start, so the full pre-release
+# run (tools/behavior_regression_suite.py --full) builds them in a single parallel
+# pass. Most test programs are EXCLUDE_FROM_ALL and are not part of a normal build.
+add_custom_target(HarkenFullTestPrograms)
+foreach(_harken_full_test_target IN LISTS _harken_build_targets)
+    get_target_property(_harken_full_test_type ${_harken_full_test_target} TYPE)
+    if(_harken_full_test_type STREQUAL "EXECUTABLE")
+        add_dependencies(HarkenFullTestPrograms ${_harken_full_test_target})
+    endif()
+endforeach()
