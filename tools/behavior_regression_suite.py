@@ -26,6 +26,7 @@ BUILD_DIR = Path(os.environ.get("ARIS_BUILD_DIR", ROOT / "build_dbg")).resolve()
 CONFIG = "Debug"
 FULL_BUILD_DIR = ROOT / "build_release"
 FULL_TARGET = "HarkenFullTestPrograms"
+FULL_PROGRAMS_OPTION = "HARKEN_FULL_TEST_PROGRAMS"
 PYTHON = sys.executable
 DAW_BRIDGE_INSTALLER_TEST = "|TestDawBridgeInstaller" if os.name == "nt" else ""
 PROCESS_LAUNCH_TEST = "|TestPlatformProcessLaunch" if os.name == "nt" else ""
@@ -91,7 +92,8 @@ def list_modules(modules: list[BehaviorModule] | None = None) -> None:
 
 def run_command(command: list[str], env: dict[str, str] | None = None) -> int:
     print("Running:", " ".join(command))
-    result = subprocess.run(command, cwd=str(ROOT), text=True, env=env)
+    # Some tests end with "press Enter"; without input they finish instead of waiting.
+    result = subprocess.run(command, cwd=str(ROOT), text=True, env=env, stdin=subprocess.DEVNULL)
     return result.returncode
 
 
@@ -300,9 +302,17 @@ def build_dir_matches_config() -> bool:
     """A Ninja or Makefile build has one fixed type; -C/--config cannot change it."""
 
     existing_type = cache_value("CMAKE_BUILD_TYPE")
-    if uses_msbuild() or not existing_type or existing_type == CONFIG:
+    if (
+        not (BUILD_DIR / "CMakeCache.txt").is_file()
+        or cache_value("CMAKE_CONFIGURATION_TYPES")
+        or uses_msbuild()
+        or existing_type == CONFIG
+    ):
         return True
-    print(f"{BUILD_DIR} is a {existing_type} build; choose another --build-dir for {CONFIG}.")
+    print(
+        f"{BUILD_DIR} has build type `{existing_type or 'none'}`, not {CONFIG}; "
+        "choose another --build-dir."
+    )
     return False
 
 
@@ -361,7 +371,12 @@ def test_programs(files: list[Path], programs: list[Program]) -> dict[str, set[s
         text = text.replace("\\\\", "/").replace("\\", "/")
         return text.casefold() if os.name == "nt" else text
 
-    known = {fold(program.path): program.target for program in programs}
+    # A macOS application counts as a whole: tests also read files inside the bundle.
+    known = {
+        fold(program.path.split(".app/Contents/MacOS/")[0] + ".app"
+             if ".app/Contents/MacOS/" in program.path else program.path): program.target
+        for program in programs
+    }
     pattern = re.compile(
         "(?:" + "|".join(re.escape(path) for path in sorted(known, key=len, reverse=True))
         + r")(?![\w.-])"
@@ -407,6 +422,12 @@ def configure_full_build() -> int:
             command.append("-DCMAKE_OSX_ARCHITECTURES=arm64")
     request_file_api()
     return run_command(command)
+
+
+def select_full_programs(needed: list[str]) -> int:
+    return run_command(
+        ["cmake", "-S", str(ROOT), "-B", str(BUILD_DIR), f"-D{FULL_PROGRAMS_OPTION}={';'.join(needed)}"]
+    )
 
 
 def build_full(needed: list[str], jobs: int) -> tuple[bool, list[str]]:
@@ -561,12 +582,16 @@ def run_full(report_dir: Path, jobs: int) -> int:
     programs = built_programs()
     used = test_programs(ctest_files(BUILD_DIR), programs)
     needed = sorted(set().union(*used.values())) if used else []
-    problems: list[str] = []
     if not needed:
-        problems.append("读不到测试与程序的对应关系，无法判断哪些测试没编译出来")
+        print("Cannot tell which programs the registered tests start; nothing was run.")
+        return 3
+    code = select_full_programs(needed)
+    if code != 0:
+        return code
+    problems: list[str] = []
     built, failed_targets = build_full(needed, jobs)
     if not built and not failed_targets:
-        problems.append("整体编译失败，但失败的程序不属于任何已登记测试，详见编译输出")
+        problems.append("第一遍整体编译报错，逐个重编又都成功，详见编译输出")
 
     report_dir.mkdir(parents=True, exist_ok=True)
     junit = report_dir / "ctest.xml"

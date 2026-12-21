@@ -50,6 +50,8 @@ python tools/behavior_regression_suite.py --full
 - 报告在 `<构建目录>/full-test-report/`：`report.md` 给人看，`report.json` 给脚本读，`ctest.xml` 是 ctest 原始结果；换位置用 `--report-dir`。
 - 报告写明提交号、登记／通过／失败／未运行的数量和名单，并核对三者之和等于 ctest 登记数。
 - 没编译出来的测试算「未运行」，不会拿旧程序的结果顶替。
+- Release 默认会关掉 `assert`；`tests/` 下的源码已统一保留它，由 `TestAssertionsEnabled` 看住，产品代码仍按正式包编译。
+- 测试拿不到键盘输入，末尾等人按键的旧测试会直接结束，不会卡住整轮。
 - 只有全部通过才返回 0；有失败、未运行或数量对不上都返回非 0。
 - 没有本机时，可在 GitHub Actions 运行 `Harken Search Full Test`，两端用的是同一条命令。
 - 只覆盖登记在 ctest 里的测试。界面、听感等真机步骤仍按 [manual-acceptance-checklist.md](manual-acceptance-checklist.md) 执行。

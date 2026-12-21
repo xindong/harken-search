@@ -225,6 +225,30 @@ class FullRunTests(unittest.TestCase):
     def test_full_target_covers_every_test_program(self):
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn(f"add_custom_target({self.suite.FULL_TARGET})", cmake)
+        self.assertIn(
+            f"add_dependencies({self.suite.FULL_TARGET} ${{{self.suite.FULL_PROGRAMS_OPTION}}})", cmake
+        )
+
+    def test_files_inside_a_mac_application_depend_on_the_application(self):
+        programs = [self.suite.Program("App", "/b/App.app/Contents/MacOS/App")]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "CTestTestfile.cmake"
+            path.write_text(
+                'add_test(Icon "/bin/test" "-s" "/b/App.app/Contents/Resources/App.icns")\n'
+                'add_test(Other "/bin/test" "-s" "/b/App.application/x")\n',
+                encoding="utf-8",
+            )
+            used = self.suite.test_programs([path], programs)
+        self.assertEqual({"Icon": {"App"}, "Other": set()}, used)
+
+    def test_release_keeps_assertions_in_test_sources(self):
+        """The registered self-check must exist, and the header must do its job."""
+
+        cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("add_test(NAME TestAssertionsEnabled COMMAND TestAssertionsEnabled)", cmake)
+        self.assertIn("/FI${CMAKE_CURRENT_SOURCE_DIR}/tests/keep_assertions.h", cmake)
+        header = (ROOT / "tests" / "keep_assertions.h").read_text(encoding="utf-8")
+        self.assertIn("#undef NDEBUG", header)
 
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("ctest"), "needs CMake")
     def test_real_ctest_run_reports_a_broken_test_and_a_program_that_does_not_build(self):
@@ -233,7 +257,9 @@ class FullRunTests(unittest.TestCase):
         def project(broken_exit, uncompilable):
             return (
                 "cmake_minimum_required(VERSION 3.16)\nproject(Tiny C)\nenable_testing()\n"
-                'file(WRITE "${CMAKE_BINARY_DIR}/ok.c" "int main(void){return 0;}\\n")\n'
+                # Waits for a key press, as some existing tests do.
+                'file(WRITE "${CMAKE_BINARY_DIR}/ok.c" '
+                '"#include <stdio.h>\\nint main(void){getchar();return 0;}\\n")\n'
                 f'file(WRITE "${{CMAKE_BINARY_DIR}}/bad.c" "int main(void){{return {broken_exit};}}\\n")\n'
                 f'file(WRITE "${{CMAKE_BINARY_DIR}}/nc.c" "{uncompilable}\\n")\n'
                 'add_executable(TestOk EXCLUDE_FROM_ALL "${CMAKE_BINARY_DIR}/ok.c")\n'
@@ -241,8 +267,13 @@ class FullRunTests(unittest.TestCase):
                 'add_executable(TestNoCompile EXCLUDE_FROM_ALL "${CMAKE_BINARY_DIR}/nc.c")\n'
                 "add_test(NAME Ok COMMAND TestOk)\nadd_test(NAME Bad COMMAND TestBad)\n"
                 "add_test(NAME NoCompile COMMAND TestNoCompile)\n"
+                # A program no test uses must not be built: it could not succeed here.
+                'add_executable(Unrelated EXCLUDE_FROM_ALL "${CMAKE_BINARY_DIR}/missing.c")\n'
+                'set_source_files_properties("${CMAKE_BINARY_DIR}/missing.c" PROPERTIES GENERATED TRUE)\n'
+                f"if({self.suite.FULL_PROGRAMS_OPTION})\n"
                 f"add_custom_target({self.suite.FULL_TARGET})\n"
-                f"add_dependencies({self.suite.FULL_TARGET} TestOk TestBad TestNoCompile)\n"
+                f"add_dependencies({self.suite.FULL_TARGET} ${{{self.suite.FULL_PROGRAMS_OPTION}}})\n"
+                "endif()\n"
             )
 
         script = (ROOT / "tools" / "behavior_regression_suite.py").read_text(encoding="utf-8")
@@ -257,11 +288,18 @@ class FullRunTests(unittest.TestCase):
                 (root / "CMakeLists.txt").write_text(
                     project(broken_exit, uncompilable), encoding="utf-8"
                 )
-                result = subprocess.run(
-                    [sys.executable, str(root / "tools" / "behavior_regression_suite.py"),
-                     "--full", "--build-dir", str(root / "out"), "--report-dir", str(root / "report")],
-                    env=environment, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                )
+                keyboard, nobody_types = os.pipe()  # stays open and silent, like a terminal
+                try:
+                    result = subprocess.run(
+                        [sys.executable, str(root / "tools" / "behavior_regression_suite.py"),
+                         "--full", "--build-dir", str(root / "out"),
+                         "--report-dir", str(root / "report")],
+                        env=environment, stdin=keyboard, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=900,
+                    )
+                finally:
+                    os.close(keyboard)
+                    os.close(nobody_types)
                 report = json.loads((root / "report" / "report.json").read_text(encoding="utf-8"))
                 return result, report
 
@@ -295,8 +333,19 @@ class FullRunTests(unittest.TestCase):
                 self.suite.CONFIG = "Debug"
                 self.assertTrue(self.suite.build_dir_matches_config())
                 self.suite.CONFIG = "Release"
+                cache = Path(temp_dir) / "CMakeCache.txt"
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertFalse(self.suite.build_dir_matches_config())
+                    # An empty type is not Release either.
+                    cache.write_text(
+                        "CMAKE_BUILD_TYPE:STRING=\nCMAKE_GENERATOR:INTERNAL=Ninja\n", encoding="utf-8"
+                    )
+                    self.assertFalse(self.suite.build_dir_matches_config())
+                cache.write_text(
+                    "CMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n"
+                    "CMAKE_GENERATOR:INTERNAL=Ninja Multi-Config\n", encoding="utf-8"
+                )
+                self.assertTrue(self.suite.build_dir_matches_config())
             finally:
                 self.suite.BUILD_DIR, self.suite.CONFIG = previous
 
