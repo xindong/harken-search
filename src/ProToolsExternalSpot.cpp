@@ -702,6 +702,14 @@ bool EnsureWinsock() {
     return true;
 }
 
+std::string PtslLoopbackHostPort() {
+    in_addr loopback{};
+    loopback.s_addr = htonl(INADDR_LOOPBACK);
+    char host[INET_ADDRSTRLEN]{};
+    if (!inet_ntop(AF_INET, &loopback, host, sizeof(host))) return "localhost:31416";
+    return std::string(host) + ":31416";
+}
+
 std::vector<unsigned char> GrpcHeaders() {
     std::vector<unsigned char> out;
     out.push_back(0x83);
@@ -717,7 +725,8 @@ std::vector<unsigned char> GrpcHeaders() {
         AppendBytes(out, value, length);
     };
     literal(4, "/ptsl.PTSL/SendGrpcRequest");
-    literal(1, "127.0.0.1:31416");
+    const std::string authority = PtslLoopbackHostPort();
+    literal(1, authority.c_str());
     literal(31, "application/grpc");
     out.push_back(0x00);
     out.push_back(2);
@@ -856,7 +865,7 @@ bool PtslClient::Connect() {
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_port = htons(31416);
-    if (inet_pton(AF_INET, "127.0.0.1", &address.sin_addr) != 1) { Close(); return false; }
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     const int result = connect(socket_, reinterpret_cast<sockaddr*>(&address), sizeof(address));
     if (result != 0 && WSAGetLastError() != WSAEWOULDBLOCK) { Close(); return false; }
     fd_set writers;

@@ -26,8 +26,8 @@ bool RunMediumIntegrityFileDrag(const std::vector<std::string>& pathsUtf8,
                                 HRESULT& dragResult,
                                 DWORD& effect);
 
-// Soundly Spot2Region.pyd / Soundminer build this document and send it with
-// WM_COPYDATA (dwData = 'XMLR') to the hidden window class ptOpenWindowClass.
+// The optional legacy XML handoff sends this document with WM_COPYDATA
+// (dwData = 'XMLR') to the hidden window class ptOpenWindowClass.
 // trackNum -99 only fills the Clip List. It is not the drag path.
 struct SpotFile {
     std::string pathUtf8;
