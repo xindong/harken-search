@@ -3444,6 +3444,77 @@ void SuppressDefaultDragImage(IDataObject* dataObject);
 // Start drag operation for files
 #endif
 
+static std::wstring NormalizeDragPath(const std::string& utf8Path) {
+    std::string fixed = utf8Path;
+    std::replace(fixed.begin(), fixed.end(), '/', '\\');
+    std::wstring wide = Utf8ToWide(fixed);
+    if (wide.rfind(L"\\\\?\\UNC\\", 0) == 0) {
+        wide.replace(0, 8, L"\\");
+    } else if (wide.rfind(L"\\\\?\\", 0) == 0) {
+        wide.erase(0, 4);
+    }
+    if (wide.empty()) return wide;
+    const DWORD needed = GetFullPathNameW(wide.c_str(), 0, nullptr, nullptr);
+    if (needed == 0) return wide;
+    std::wstring full(needed, L'\0');
+    const DWORD written = GetFullPathNameW(wide.c_str(), needed, full.data(), nullptr);
+    if (written == 0 || written >= needed) return wide;
+    full.resize(written);
+    return full;
+}
+
+// Pro Tools accepts the same shell file object Explorer drops.
+// A hand-built CF_HDROP is not enough for its edit window. COPY only,
+// because offering MOVE makes Pro Tools treat the drag as a cut.
+static IDataObject* CreateShellFileDataObject(const std::vector<std::string>& files) {
+    std::vector<PIDLIST_ABSOLUTE> idLists;
+    idLists.reserve(files.size());
+    for (const auto& file : files) {
+        const std::wstring path = NormalizeDragPath(file);
+        if (path.empty()) continue;
+        PIDLIST_ABSOLUTE idList = nullptr;
+        if (SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &idList, 0, nullptr)) && idList) {
+            idLists.push_back(idList);
+        }
+    }
+    if (idLists.empty()) return nullptr;
+
+    IShellItemArray* items = nullptr;
+    const HRESULT itemsHr = SHCreateShellItemArrayFromIDLists(
+        static_cast<UINT>(idLists.size()),
+        const_cast<PCIDLIST_ABSOLUTE*>(idLists.data()),
+        &items);
+    for (PIDLIST_ABSOLUTE idList : idLists) {
+        CoTaskMemFree(idList);
+    }
+    if (FAILED(itemsHr) || !items) return nullptr;
+
+    IDataObject* data = nullptr;
+    const HRESULT dataHr = items->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data));
+    items->Release();
+    if (FAILED(dataHr) || !data) return nullptr;
+
+    const CLIPFORMAT preferred = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT));
+    HGLOBAL memory = GlobalAlloc(GHND, sizeof(DWORD));
+    if (memory) {
+        auto* effect = static_cast<DWORD*>(GlobalLock(memory));
+        if (effect) {
+            *effect = DROPEFFECT_COPY;
+            GlobalUnlock(memory);
+            FORMATETC format{preferred, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+            STGMEDIUM medium{};
+            medium.tymed = TYMED_HGLOBAL;
+            medium.hGlobal = memory;
+            if (FAILED(data->SetData(&format, &medium, TRUE))) {
+                GlobalFree(memory);
+            }
+        } else {
+            GlobalFree(memory);
+        }
+    }
+    return data;
+}
+
 void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,
                    unsigned short fileFormat = 0) {
 #ifdef _WIN32
