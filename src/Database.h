@@ -344,6 +344,11 @@ enum class ScanForegroundTerminalState : int {
     Skipped = 7,
 };
 
+struct ScanUnreadableFile {
+    std::string filePath;
+    std::string reason;  // FileReadGuard::kReadFailedCode or kReadStalledCode
+};
+
 struct ScanForegroundCompletionCounts {
     int total = 0;
     int pendingFiles = 0;
@@ -746,6 +751,8 @@ public:
                                             ScanForegroundTerminalState state,
                                             const std::string& reason);
     ScanForegroundCompletionCounts getScanForegroundCompletionCounts(int64_t scanSessionId);
+    // Indexed files whose audio could not be read off the disk afterwards.
+    std::vector<ScanUnreadableFile> getScanForegroundUnreadableFiles(int64_t scanSessionId);
     std::vector<BackfillPendingRow> getBackfillPendingRows(int limit,
                                                            int64_t afterEnqueuedAt = 0,
                                                            int64_t afterFileId = 0,

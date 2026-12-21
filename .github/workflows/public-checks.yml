@@ -87,7 +87,7 @@ jobs:
           TestUpdateCheckHttpsTransport TestUpdaterBaseVolume TestBootstrapExitExplanation
           TestUpdateFailureExplanation TestUpdateStaleError TestDetachedViewportInput TestSidebarMetadataPicker
           TestLibraryStatisticsWorker TestActionButtonStyle TestPreferenceDraft TestOutputDeviceComboItem TestSettingsFileAtomicSave TestAppSettingsDefaults
-          TestScanFailureDiagnostics
+          TestScanFailureDiagnostics TestUnreadableAudioFile
           TestAITaskQueueStop TestAITaskQueueStopLegacyWindow TestToolbarSearchControls
           TestLibraryTaskToastHitOrder
           TestMp3Id3Reader TestPreviewPinyinDatabase TestSelectedRecordRescanWorkflow
@@ -102,7 +102,7 @@ jobs:
       - name: Run scan failure diagnostics tests
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
-          -R "^ScanFailureDiagnostics$"
+          -R "^(ScanFailureDiagnostics|TestUnreadableAudioFile)$"
       - name: Run task toast hit-order tests
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
@@ -170,6 +170,7 @@ jobs:
           TestFolderAutoplay
           TestScanFailureDiagnostics
           TestScanWaveformCacheContract
+          TestUnreadableAudioFile
           HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary
           TestUpdateNoticePresentation
           TestUpdateNoticeContent
@@ -214,7 +215,7 @@ jobs:
       - name: Run scan ingest and failure diagnostics regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit scan-tests.xml
-          -R "^(ScanFailureDiagnostics|TestScanWaveformCacheContract)$"
+          -R "^(ScanFailureDiagnostics|TestScanWaveformCacheContract|TestUnreadableAudioFile)$"
       - name: Run shared external AI regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit external-ai-tests.xml

@@ -2,6 +2,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #include "wavpack_decoding_backend.h"
+#include "../FileReadGuard.h"
 #include "../../thirdparty/miniaudio.h"
 
 #include "../../thirdparty/wavpack/include/wavpack.h"
@@ -35,7 +36,7 @@ int32_t ReadBytes(void* id, void* data, int32_t bcount) {
     auto* handle = static_cast<FileHandle*>(id);
     if (!handle || !handle->file || bcount <= 0) return 0;
     return static_cast<int32_t>(
-        std::fread(data, 1, static_cast<size_t>(bcount), handle->file));
+        HarkenSearch::FileReadGuard::Read(data, 1, static_cast<size_t>(bcount), handle->file));
 }
 
 int32_t WriteBytes(void*, void*, int32_t) { return 0; }
