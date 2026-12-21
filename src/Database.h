@@ -236,6 +236,8 @@ struct ScanStats {
     int waveformCacheReused = 0;
     int waveformPendingFixedDone = 0;
     int waveformLongDetailSkipped = 0;
+    // Unchanged files, counted as skipped, that still went through the waveform step.
+    std::unordered_set<int64_t> skippedWaveformFileIds;
     std::vector<std::string> errorMessages;
     std::vector<int> errorMessageCounts;
     HarkenSearch::ScanFailureCategoryCounts errorCategoryCounts{};
@@ -317,6 +319,7 @@ struct ScanStats {
         waveformCacheReused += other.waveformCacheReused;
         waveformPendingFixedDone += other.waveformPendingFixedDone;
         waveformLongDetailSkipped += other.waveformLongDetailSkipped;
+        skippedWaveformFileIds.insert(other.skippedWaveformFileIds.begin(), other.skippedWaveformFileIds.end());
         for (size_t i = 0; i < other.errorMessages.size(); ++i) {
             if (other.errorMessages[i].empty()) continue;
             const int count = i < other.errorMessageCounts.size() ? other.errorMessageCounts[i] : 1;
@@ -347,6 +350,7 @@ enum class ScanForegroundTerminalState : int {
 struct ScanUnreadableFile {
     std::string filePath;
     std::string reason;  // FileReadGuard::kReadFailedCode or kReadStalledCode
+    int64_t fileId = 0;
 };
 
 struct ScanForegroundCompletionCounts {

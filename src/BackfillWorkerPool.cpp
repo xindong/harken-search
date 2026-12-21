@@ -332,7 +332,7 @@ HarkenSearch::FileReadGuard::Outcome readTagsGuarded(const std::string& filePath
     };
     auto state = std::make_shared<State>();
     const auto outcome = FileReadGuard::Run<State>(
-        filePath, FileReadGuard::CancelledBy(cancelFlag), FileReadGuard::kTagStallLimit, state,
+        filePath, FileReadGuard::CancelledBy(cancelFlag), state,
         [filePath, reader](State& result, const std::atomic<bool>&) {
             result.found = reader(filePath, result.tags);
         });

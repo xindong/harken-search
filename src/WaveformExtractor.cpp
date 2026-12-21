@@ -52,7 +52,7 @@ static bool ExtractGuarded(const std::string& filePath,
     auto state = std::make_shared<ExtractionState>();
     bool readFailed = false;
     const auto outcome = FileReadGuard::Run<ExtractionState>(
-        filePath, FileReadGuard::CancelledBy(cancelFlag), FileReadGuard::kStallLimit, state,
+        filePath, FileReadGuard::CancelledBy(cancelFlag), state,
         [work](ExtractionState& result, const std::atomic<bool>& stop) {
             result.ok = work(result, &stop);
         },

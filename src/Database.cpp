@@ -2646,7 +2646,7 @@ std::vector<ScanUnreadableFile> Database::getScanForegroundUnreadableFiles(int64
     std::vector<ScanUnreadableFile> files;
     if (!m_db || scanSessionId <= 0) return files;
     static const std::string sql =
-        "SELECT af.file_path, sfc.mini_reason FROM scan_foreground_completion sfc "
+        "SELECT af.file_path, sfc.mini_reason, sfc.file_id FROM scan_foreground_completion sfc "
         "INNER JOIN audio_files af ON af.id = sfc.file_id "
         "WHERE sfc.scan_session_id = ? AND sfc.mini_state = ? AND sfc.mini_reason IN (?, ?) "
         "ORDER BY af.file_path";
@@ -2657,7 +2657,7 @@ std::vector<ScanUnreadableFile> Database::getScanForegroundUnreadableFiles(int64
     sqlite3_bind_text(stmt, 3, HarkenSearch::FileReadGuard::kReadFailedCode, -1, SQLITE_STATIC);
     sqlite3_bind_text(stmt, 4, HarkenSearch::FileReadGuard::kReadStalledCode, -1, SQLITE_STATIC);
     while (sqlite3_step(stmt) == SQLITE_ROW)
-        files.push_back({safeGetText(stmt, 0), safeGetText(stmt, 1)});
+        files.push_back({safeGetText(stmt, 0), safeGetText(stmt, 1), sqlite3_column_int64(stmt, 2)});
     returnStmt(sql, stmt);
     return files;
 }
@@ -17658,7 +17658,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 auto reads = std::make_shared<FileReads>();
                 bool readFailed = false;
                 const auto readOutcome = HarkenSearch::FileReadGuard::Run<FileReads>(
-                    wi.filePath, isCancelled, HarkenSearch::FileReadGuard::kTagStallLimit, reads,
+                    wi.filePath, isCancelled, reads,
                     [path = wi.path, filePath = record.filePath, readMetadataInline, completeImport](
                         FileReads& out, const std::atomic<bool>&) {
                         out.infoOk = readAudioFileInfo(
@@ -18954,6 +18954,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                             if (fileId > 0 &&
                                 markBackfillPending(fileId, static_cast<int>(aura::BackfillJobKind::WaveformL1Overview))) {
                                 ++stats.waveformPendingCreated;
+                                if (scanForegroundSessionId > 0) stats.skippedWaveformFileIds.insert(fileId);
                                 if (scanForegroundSessionId > 0 &&
                                     !seedScanForegroundCompletionRows(
                                         scanForegroundSessionId,

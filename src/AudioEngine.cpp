@@ -6346,7 +6346,7 @@ bool AudioEngine::generateWaveformForFile(const std::string& filePath,
         auto state = std::make_shared<GuardedWaveform>();
         bool readFailed = false;
         const auto outcome = FileReadGuard::Run<GuardedWaveform>(
-            filePath, FileReadGuard::CancelledBy(cancelFlag), FileReadGuard::kStallLimit, state,
+            filePath, FileReadGuard::CancelledBy(cancelFlag), state,
             [filePath, targetPeaks, collectPeaks](GuardedWaveform& result, const std::atomic<bool>& stop) {
                 result.ok = generateWaveformForFile(
                     filePath, result.waveform, targetPeaks, &stop, collectPeaks);

@@ -33162,10 +33162,15 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
             } else if (scan.phase == ScanPhase::Ingesting || scan.phase == ScanPhase::Counting) {
                 detail += "  " + std::to_string(scan.current);
             }
-        } else if (scanPhase == Phase::Succeeded) {
+        } else if (scanPhase == Phase::Succeeded || scan.phase == ScanPhase::Partial) {
             char count[96];
             std::snprintf(count, sizeof(count), L(ScanUi_ImportedFmt), scan.succeeded);
             detail = count;
+            if (scan.phase == ScanPhase::Partial) {
+                // The scan did finish; say how many files it could not take in.
+                std::snprintf(count, sizeof(count), L(Main_FailedFmt), scan.failed);
+                detail += std::string("  ") + count;
+            }
         } else {
             detail = scanPhase == Phase::Stopped ? L(Task_Stopped) :
                 scanPhase == Phase::NoMatch ? L(ScanUi_Empty) : L(Task_Failed);
@@ -33547,7 +33552,8 @@ static void DrawLibraryTaskToasts(AppState& state, const std::vector<LibraryTask
             ImGui::SetCursorScreenPos(origin);
             ImGui::InvisibleButton("##row", ImVec2(closable ? rowWidth - 18.0f : rowWidth, 20.0f));
             if (ImGui::IsItemHovered()) HarkenSearch::SetTooltipUngated("%s  ·  %s", row.title, row.detail.c_str());
-            if (ImGui::IsItemClicked() && !closable) {
+            // A finished scan with failures opens its result, which holds the file list.
+            if (ImGui::IsItemClicked() && (!closable || row.kind == LibraryTaskKind::Scan)) {
                 if (row.kind == LibraryTaskKind::Scan) state.showScanDialog = true;
                 else if (row.kind == LibraryTaskKind::Similarity) state.showScanSimilarityDialog = true;
             }

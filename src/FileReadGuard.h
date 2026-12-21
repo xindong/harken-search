@@ -13,8 +13,8 @@
 // behind, owns everything it touches, and ends when its read returns.
 //
 // Slow is not broken: every completed read restarts the clock, and only the
-// longest-waiting file is ever judged, because one bad sector makes every
-// other read on that disk wait too.
+// longest-waiting file on a disk is ever judged, because one bad sector makes
+// every other read on that disk wait too.
 
 #include <algorithm>
 #include <atomic>
@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <exception>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -42,8 +43,6 @@ inline constexpr const char* kReadStalledCode = "read_stalled";
 
 // Longer than an external disk needs to spin up, even with other reads queued.
 inline constexpr std::chrono::milliseconds kStallLimit{60000};
-// Tag parsing reports no progress of its own, so the whole parse gets this.
-inline constexpr std::chrono::milliseconds kTagStallLimit{180000};
 
 struct Session {
     explicit Session(std::string filePath) : path(std::move(filePath)) {}
@@ -120,60 +119,97 @@ enum class Outcome { Completed, Cancelled, Stalled };
 
 namespace Detail {
 
-inline std::atomic<int>& AbandonedReads() {
-    static std::atomic<int> count{0};
-    return count;
+// The disk a path lives on, read off its spelling: asking the system could hang.
+inline std::string VolumeOf(const std::string& path) {
+    const auto through = [&](std::size_t start) {
+        const auto end = path.find_first_of("/\\", start);
+        return path.substr(0, end);
+    };
+    if (path.size() > 1 && path[1] == ':') return path.substr(0, 2);
+    if (path.rfind("/Volumes/", 0) == 0) return through(9);
+    if (path.rfind("\\\\", 0) == 0) return through((std::min)(through(2).size() + 1, path.size()));
+    return "/";
 }
 
-// Files in the order they last made progress; the front one has waited longest.
-class WaitOrder {
+#ifdef HARKEN_FILE_READ_TEST_HOOKS
+inline std::atomic<int> g_testAbandonedReads{0};
+#endif
+
+// Everyone waiting on one disk, in the order they last made progress, plus the
+// files given up as stalled whose read has still not returned.
+class Waiting {
 public:
-    WaitOrder() { Refresh(); }
-    ~WaitOrder() {
-        std::lock_guard<std::mutex> lock(Shared().mutex);
-        Shared().waiting.erase(ticket_);
+    explicit Waiting(const std::string& path) : path_(path), volume_(VolumeOf(path)) { Refresh(); }
+    ~Waiting() {
+        std::lock_guard<std::mutex> lock(All().mutex);
+        All().volumes[volume_].order.erase(ticket_);
     }
-    WaitOrder(const WaitOrder&) = delete;
-    WaitOrder& operator=(const WaitOrder&) = delete;
+    Waiting(const Waiting&) = delete;
+    Waiting& operator=(const Waiting&) = delete;
 
     void Refresh() {
-        auto& shared = Shared();
-        std::lock_guard<std::mutex> lock(shared.mutex);
-        shared.waiting.erase(ticket_);
-        ticket_ = ++shared.next;
-        shared.waiting.insert(ticket_);
+        auto& all = All();
+        std::lock_guard<std::mutex> lock(all.mutex);
+        auto& order = all.volumes[volume_].order;
+        order.erase(ticket_);
+        ticket_ = ++all.next;
+        order.insert(ticket_);
     }
     bool WaitedLongest() const {
-        auto& shared = Shared();
-        std::lock_guard<std::mutex> lock(shared.mutex);
-        return *shared.waiting.begin() == ticket_;
+        auto& all = All();
+        std::lock_guard<std::mutex> lock(all.mutex);
+        return *all.volumes[volume_].order.begin() == ticket_;
+    }
+    bool FileIsHanging() const { return FileIsHanging(path_); }
+
+    static bool FileIsHanging(const std::string& path) {
+        auto& all = All();
+        std::lock_guard<std::mutex> lock(all.mutex);
+        const auto volume = all.volumes.find(VolumeOf(path));
+        return volume != all.volumes.end() && volume->second.hanging.count(path) != 0;
+    }
+    static void MarkHanging(const std::string& path) {
+        std::lock_guard<std::mutex> lock(All().mutex);
+        All().volumes[VolumeOf(path)].hanging.insert(path);
+    }
+    static void ReadReturned(const std::string& path) {
+        std::lock_guard<std::mutex> lock(All().mutex);
+        auto& hanging = All().volumes[VolumeOf(path)].hanging;
+        const auto found = hanging.find(path);
+        if (found != hanging.end()) hanging.erase(found);
+    }
+
+    std::chrono::milliseconds Limit() const {
+#ifdef HARKEN_FILE_READ_TEST_HOOKS
+        if (const auto overrideMs = g_testStallLimitMs.load(); overrideMs > 0)
+            return std::chrono::milliseconds(overrideMs);
+#endif
+        // This many files hanging on one disk means the disk is gone, not slow.
+        constexpr std::size_t kDeadDiskFiles = 8;
+        auto& all = All();
+        std::lock_guard<std::mutex> lock(all.mutex);
+        return all.volumes[volume_].hanging.size() >= kDeadDiskFiles
+            ? std::chrono::milliseconds(5000) : kStallLimit;
     }
 
 private:
-    struct State {
+    struct Volume {
+        std::set<std::uint64_t> order;
+        std::multiset<std::string> hanging;
+    };
+    struct Registry {
         std::mutex mutex;
-        std::set<std::uint64_t> waiting;
+        std::map<std::string, Volume> volumes;
         std::uint64_t next = 0;
     };
-    static State& Shared() {
-        static State* state = new State;  // outlives workers joined during exit
-        return *state;
+    static Registry& All() {
+        static Registry* registry = new Registry;  // a left-behind read may end during exit
+        return *registry;
     }
+    const std::string path_;
+    const std::string volume_;
     std::uint64_t ticket_ = 0;
 };
-
-inline std::chrono::milliseconds EffectiveLimit(std::chrono::milliseconds limit) {
-#ifdef HARKEN_FILE_READ_TEST_HOOKS
-    if (const auto overrideMs = g_testStallLimitMs.load(); overrideMs > 0)
-        limit = std::chrono::milliseconds(overrideMs);
-#endif
-    // This many reads still hanging means the device is gone, not slow. Files
-    // elsewhere still pass, because any completed read restarts their clock.
-    constexpr int kDeadDeviceReads = 8;
-    if (AbandonedReads().load(std::memory_order_acquire) >= kDeadDeviceReads)
-        limit = (std::min)(limit, std::chrono::milliseconds(5000));
-    return limit;
-}
 
 }  // namespace Detail
 
@@ -184,7 +220,6 @@ inline std::chrono::milliseconds EffectiveLimit(std::chrono::milliseconds limit)
 template <typename State>
 Outcome Run(const std::string& path,
             const std::function<bool()>& cancelled,
-            std::chrono::milliseconds stallLimit,
             const std::shared_ptr<State>& state,
             std::function<void(State&, const std::atomic<bool>&)> work,
             bool* readFailed = nullptr) {
@@ -195,6 +230,8 @@ Outcome Run(const std::string& path,
         return Outcome::Completed;
     }
     if (cancelled && cancelled()) return Outcome::Cancelled;
+    // Already given up, and its read has not come back: do not hang another thread.
+    if (Detail::Waiting::FileIsHanging(path)) return Outcome::Stalled;
 
     struct Job {
         explicit Job(const std::string& filePath) : session(filePath) {}
@@ -202,6 +239,7 @@ Outcome Run(const std::string& path,
         std::mutex mutex;
         std::condition_variable finished;
         bool done = false;
+        bool stalled = false;
         bool abandoned = false;
         std::exception_ptr error;
     };
@@ -219,8 +257,10 @@ Outcome Run(const std::string& path,
             std::lock_guard<std::mutex> lock(job->mutex);
             job->error = error;
             job->done = true;
-            if (job->abandoned)
-                Detail::AbandonedReads().fetch_sub(1, std::memory_order_acq_rel);
+            if (job->stalled) Detail::Waiting::ReadReturned(job->session.path);
+#ifdef HARKEN_FILE_READ_TEST_HOOKS
+            if (job->abandoned) --Detail::g_testAbandonedReads;
+#endif
         }
         job->finished.notify_all();
     };
@@ -233,12 +273,18 @@ Outcome Run(const std::string& path,
 
     const auto abandon = [&](Outcome outcome) {
         job->abandoned = true;
-        Detail::AbandonedReads().fetch_add(1, std::memory_order_acq_rel);
+#ifdef HARKEN_FILE_READ_TEST_HOOKS
+        ++Detail::g_testAbandonedReads;
+#endif
+        if (outcome == Outcome::Stalled) {
+            job->stalled = true;
+            Detail::Waiting::MarkHanging(path);
+        }
         helper.detach();
         return outcome;
     };
 
-    Detail::WaitOrder order;
+    Detail::Waiting waiting(path);
     std::unique_lock<std::mutex> lock(job->mutex);
     const auto isDone = [&] { return job->done; };
     std::uint64_t seenProgress = 0;
@@ -262,12 +308,14 @@ Outcome Run(const std::string& path,
         if (progress != seenProgress) {
             seenProgress = progress;
             quiet = std::chrono::milliseconds(0);
-            order.Refresh();
+            waiting.Refresh();
             continue;
         }
-        if (!order.WaitedLongest()) continue;
+        // Another step already gave this file up; waiting again would double the delay.
+        const bool givenUp = waiting.FileIsHanging();
+        if (!givenUp && !waiting.WaitedLongest()) continue;
         quiet += tick;
-        if (quiet >= Detail::EffectiveLimit(stallLimit)) {
+        if (givenUp || quiet >= waiting.Limit()) {
             job->session.stop.store(true, std::memory_order_release);
             return abandon(Outcome::Stalled);
         }

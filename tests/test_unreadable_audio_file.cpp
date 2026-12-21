@@ -104,9 +104,9 @@ FakeDisk* installDisk(int64_t stallLimitMs) {
 void retireDisk(FakeDisk* disk) {
     disk->releaseAll();
     Guard::g_testStallLimitMs = 0;
-    for (int i = 0; i < 400 && Guard::Detail::AbandonedReads().load() > 0; ++i)
+    for (int i = 0; i < 400 && Guard::Detail::g_testAbandonedReads.load() > 0; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    check(Guard::Detail::AbandonedReads().load() == 0, "left-behind reads end once the disk answers");
+    check(Guard::Detail::g_testAbandonedReads.load() == 0, "left-behind reads end once the disk answers");
 }
 
 fs::path makeRoot(const char* name) {
@@ -174,9 +174,11 @@ void testSlowIsNotBroken(const fs::path& root) {
 
 void testStalledFileIsGivenUp(const fs::path& root) {
     const fs::path stuck = root / "stuck.wav";
+    const fs::path other = root / "stuck2.wav";
     writeToneWav(stuck, 480000);
+    writeToneWav(other, 480000);
     auto* disk = installDisk(400);
-    disk->hanging = {"stuck.wav"};
+    disk->hanging = {"stuck.wav", "stuck2.wav"};
     auto start = Clock::now();
     WaveformExtractResult mini;
     check(!WaveformExtractor::ExtractMini(stuck.u8string(), 0, mini) &&
@@ -192,7 +194,7 @@ void testStalledFileIsGivenUp(const fs::path& root) {
     });
     start = Clock::now();
     WaveformExtractResult cancelled;
-    check(!WaveformExtractor::ExtractMini(stuck.u8string(), 0, cancelled, false, &cancel) &&
+    check(!WaveformExtractor::ExtractMini(other.u8string(), 0, cancelled, false, &cancel) &&
               cancelled.errorCode == "cancelled",
           "cancelling leaves a stuck read, got '" + cancelled.errorCode + "'");
     check(secondsSince(start) < 1.5, "cancelling does not wait for the disk: " +
@@ -222,6 +224,51 @@ void testNeighbourOfStuckFileIsNotBlamed(const fs::path& root) {
     check(!firstOk && first.errorCode == Guard::kReadStalledCode, "the stuck file is given up");
     check(secondOk, "a healthy file waiting behind it still succeeds, got '" + second.errorCode + "'");
     retireDisk(disk);
+}
+
+// The cover step and the waveform step can be inside the same stuck file at once.
+void testStuckFileIsGivenUpOnceForEveryStep(const fs::path& root) {
+    const fs::path stuck = root / "shared.wav";
+    writeToneWav(stuck, 480000);
+    auto* disk = installDisk(600);
+    disk->hanging = {"shared.wav"};
+    const auto start = Clock::now();
+    WaveformExtractResult first, second, later;
+    std::thread a([&] { WaveformExtractor::ExtractMini(stuck.u8string(), 0, first); });
+    std::thread b([&] { WaveformExtractor::ExtractDetail(stuck.u8string(), 1000, true, second); });
+    a.join();
+    b.join();
+    check(first.errorCode == Guard::kReadStalledCode && second.errorCode == Guard::kReadStalledCode,
+          "both steps give the file up");
+    check(secondsSince(start) < 1.1, "they wait one limit together, not one each: " +
+                                         std::to_string(secondsSince(start)) + " s");
+    const int stuckReads = disk->stuckNow;
+    WaveformExtractor::ExtractMini(stuck.u8string(), 0, later);
+    check(later.errorCode == Guard::kReadStalledCode && disk->stuckNow == stuckReads,
+          "a file whose read is still hanging is not asked again");
+    retireDisk(disk);
+    WaveformExtractResult recovered;
+    Guard::g_testReadHook = nullptr;
+    check(WaveformExtractor::ExtractMini(stuck.u8string(), 0, recovered),
+          "it is read normally once the disk answers");
+}
+
+void testDisksAreJudgedSeparately() {
+    using Guard::Detail::VolumeOf;
+    using Guard::Detail::Waiting;
+    check(VolumeOf("/Volumes/Bad Disk/a/b.wav") == "/Volumes/Bad Disk" &&
+              VolumeOf("/Users/me/a.wav") == "/" && VolumeOf("D:\\sfx\\a.wav") == "D:" &&
+              VolumeOf("\\\\nas\\sfx\\a.wav") == "\\\\nas\\sfx",
+          "paths are sorted by disk");
+    Guard::g_testStallLimitMs = 0;
+    Waiting onBadDisk("/Volumes/Bad Disk/next.wav");
+    Waiting onGoodDisk("/Volumes/Good Disk/next.wav");
+    check(onBadDisk.WaitedLongest() && onGoodDisk.WaitedLongest(), "disks do not queue behind each other");
+    for (int i = 0; i < 8; ++i) Waiting::MarkHanging("/Volumes/Bad Disk/" + std::to_string(i) + ".wav");
+    check(onBadDisk.Limit() < Guard::kStallLimit, "a disk with many hanging files is given up faster");
+    check(onGoodDisk.Limit() == Guard::kStallLimit, "another disk keeps its full time to spin up");
+    for (int i = 0; i < 8; ++i) Waiting::ReadReturned("/Volumes/Bad Disk/" + std::to_string(i) + ".wav");
+    check(onBadDisk.Limit() == Guard::kStallLimit, "the disk is trusted again once it answers");
 }
 
 void testScanFinishesAndNamesTheFiles(const fs::path& root) {
@@ -295,7 +342,30 @@ void testScanFinishesAndNamesTheFiles(const fs::path& root) {
               HarkenSearch::ClassifyScanFailure(errors[1]) == HarkenSearch::ScanFailureCategory::Read,
           "the result window names both files as unreadable");
 
+    // A rescan that only had to fill in missing waveforms counted these files as
+    // skipped, so that is where an unreadable one has to come from.
+    constexpr int64_t kRescan = 7002;
+    aura::BackfillQueue rescanQueue;
+    rescanQueue.onDbOpened(dbPath.u8string(), kGeneration);
+    ScanStats rescan = db.scanDirectoryEx(media.u8string(), false, true, false, nullptr, nullptr, 2,
+                                          /*completeImport=*/false, /*enqueueExtraction=*/true,
+                                          &rescanQueue, dbPath.u8string(), kGeneration, kRescan);
+    check(rescan.skipped == kFiles && rescan.skippedWaveformFileIds.count(ids[3]) == 1,
+          "the rescan skips every file but still asks for the missing waveform");
+    db.markScanForegroundMiniTerminal(kRescan, ids[3], ScanForegroundTerminalState::Failed, Guard::kReadFailedCode);
+    AppState rescanState;
+    HarkenSearch::AddUnreadableScanFiles(rescanState, db, kRescan, rescan);
+    const auto again = rescanState.getScanWorkflowSnapshot();
+    check(again.succeeded == 0 && again.skipped == kFiles - 1 && again.failed == 1,
+          "an unreadable file found by a rescan moves from skipped to failed");
+    rescanQueue.shutdown();
+    for (const int64_t id : ids) db.clearBackfillPending(id, waveform);
+
     // Stopping while a worker is inside a stuck read.
+    disk->releaseAll();
+    for (int i = 0; i < 400 && Guard::Detail::g_testAbandonedReads.load() > 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    { std::lock_guard<std::mutex> lock(disk->mutex); disk->release = false; }
     { std::lock_guard<std::mutex> lock(disk->mutex); disk->reads.clear(); }
     Guard::g_testStallLimitMs = 60000;
     db.markBackfillPending(ids[7], waveform);
@@ -355,6 +425,8 @@ int main() {
     testSlowIsNotBroken(root);
     testStalledFileIsGivenUp(root);
     testNeighbourOfStuckFileIsNotBlamed(root);
+    testStuckFileIsGivenUpOnceForEveryStep(root);
+    testDisksAreJudgedSeparately();
     testScanFinishesAndNamesTheFiles(root);
     testScanStopLeavesStuckFile(root);
     Guard::g_testReadHook = nullptr;

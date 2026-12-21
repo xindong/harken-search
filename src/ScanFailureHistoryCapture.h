@@ -73,17 +73,20 @@ inline std::string RecordScanFailureHistory(
 }
 
 // Moves the files whose waveform step hit a dead spot on the disk from
-// "imported" to "failed", so the result window counts and names them. Returns
-// how many there were.
+// "imported" (or "skipped", when only the waveform was missing) to "failed", so
+// the result window counts and names them. Returns how many there were.
 inline int AddUnreadableScanFiles(AppState& state, Database& database,
                                   int64_t scanSessionId, ScanStats& combined) {
     const auto files = database.getScanForegroundUnreadableFiles(scanSessionId);
     if (files.empty()) return 0;
     ScanStats found;
-    for (const auto& file : files)
+    for (const auto& file : files) {
+        int& countedAs = combined.skippedWaveformFileIds.count(file.fileId)
+            ? combined.skipped : combined.ingested;
+        countedAs = std::max(0, countedAs - 1);
         found.addError(UnreadableAudioMessage(file.filePath, file.reason == FileReadGuard::kReadStalledCode));
+    }
     found.failedFiles = static_cast<int>(files.size());
-    combined.ingested = std::max(0, combined.ingested - found.failedFiles);
     combined.mergeFrom(found);
     state.setScanOutcome(combined.total, combined.total, combined.ingested,
                          combined.skipped, combined.failedFiles);
