@@ -43,6 +43,7 @@ Use the local suite tool to turn contracts into test selection:
 py tools/behavior_regression_suite.py --list
 py tools/behavior_regression_suite.py --module search-query --run
 py tools/behavior_regression_suite.py --all --run
+py tools/behavior_regression_suite.py --full   # pre-release: every registered test, Release, one report
 ```
 
 For signoff wording, use `docs/behavior/acceptance-checklist.md` instead of inventing a one-off acceptance summary from memory.

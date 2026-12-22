@@ -2,7 +2,7 @@
 
 **Status:** Active baseline
 **Created:** 2026-06-03
-**Last Updated:** 2026-07-06
+**Last Updated:** 2026-12-21
 
 This suite turns the local BDD/TDD behavior contracts into a regression-test entry point. It is not a replacement for full app QA; it is the module-level contract suite that decides which automated proofs must run when behavior is touched.
 
@@ -35,6 +35,28 @@ py tools/behavior_contract_check.py
 py tools/graphify_auto_refresh.py --once
 cmake --build build_dbg --config Debug --target <mapped tests> -- /m:1
 ```
+
+## 发布前全量跑测（Windows / macOS 同一条命令）
+
+发布前在两端各跑一次。它用 Release 编译并运行**全部**已登记的 ctest，不挑选、不跳过：
+
+```text
+python tools/behavior_regression_suite.py --full
+```
+
+（Windows 可写 `py`，macOS 可写 `python3`。）
+
+- 默认构建目录是 `build_release`；换目录用 `--build-dir <目录>`，换配置用 `--config Debug`。
+- 报告在 `<构建目录>/full-test-report/`：`report.md` 给人看，`report.json` 给脚本读，`ctest.xml` 是 ctest 原始结果；换位置用 `--report-dir`。
+- 报告写明提交号、登记／通过／失败／未运行的数量和名单，并核对三者之和等于 ctest 登记数。
+- 没编译出来的测试算「未运行」，不会拿旧程序的结果顶替。
+- Release 默认会关掉 `assert`；`tests/` 下的源码已统一保留它，由 `TestAssertionsEnabled` 看住，产品代码仍按正式包编译。
+- 测试拿不到键盘输入，末尾等人按键的旧测试会直接结束，不会卡住整轮。
+- 只有全部通过才返回 0；有失败、未运行或数量对不上都返回非 0。
+- 没有本机时，可在 GitHub Actions 运行 `Harken Search Full Test`，两端用的是同一条命令。
+- 只覆盖登记在 ctest 里的测试。界面、听感等真机步骤仍按 [manual-acceptance-checklist.md](manual-acceptance-checklist.md) 执行。
+
+`--module` 和 `--all` 也接受 `--config` 与 `--build-dir`，默认仍是 `build_dbg` 的 Debug。
 
 ## Module Matrix
 
