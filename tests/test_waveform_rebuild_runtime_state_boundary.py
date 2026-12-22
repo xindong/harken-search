@@ -41,7 +41,10 @@ for removed in (
     assert removed not in MAIN, removed
 
 assert CMAKE.count("src/WaveformRebuildRuntimeState.cpp") == 1
-assert BEHAVIOR.count("src/WaveformRebuildRuntimeState.cpp") == 1
+# Its own boundary test plus TestMiniWaveformWhileBusy (rows held during a
+# rebuild ask again once Reset ends it).
+assert BEHAVIOR.count("src/WaveformRebuildRuntimeState.cpp") == 2
+assert "add_executable(TestMiniWaveformWhileBusy" in BEHAVIOR
 assert "NAME TestWaveformRebuildRuntimeStateBoundary" in BEHAVIOR
 
 for owned in (
