@@ -89,9 +89,13 @@ HangingDisk* installDisk(const std::set<std::string>& hanging) {
     return disk;
 }
 
-void retireDisk(HangingDisk* disk) {
+// Release the disk, stop the worker, and wait for any read left behind
+// before the hook goes: a released decoder may still be reading through it.
+void retireDisk(HangingDisk* disk, WaveformWorker& worker) {
     disk->releaseAll();
-    for (int i = 0; i < 500 && disk->stuckNow.load() > 0; ++i)
+    worker.stop();
+    for (int i = 0; i < 500 && (disk->stuckNow.load() > 0 ||
+                                Guard::Detail::g_testAbandonedReads.load() > 0); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     Guard::g_testReadHook = nullptr;
     Guard::g_testStallLimitMs = 0;
@@ -232,8 +236,7 @@ void testRebuildKeepsStoredMinisVisible() {
           "a) when the rebuild ends the held row asks again");
 #endif
 
-    retireDisk(disk);
-    worker.stop();
+    retireDisk(disk, worker);
     g_appState = nullptr;
 }
 
@@ -260,6 +263,12 @@ void testStuckFileDoesNotHideStoredMinis() {
     const bool queuedLookupAccepted = worker.submitVisibleCacheRequest(lib.paths["stored_queued.wav"]);
     worker.submitVisibleCacheRequest(lib.paths["stored_a.wav"]);
     worker.submitVisibleCacheRequest(lib.paths["stored_b.wav"]);
+    // A file outside the library (folder browsing): its stored waveform is keyed
+    // by the file's size and date, which needs the disk, so it is left to the
+    // decode lane. Submitted last, the lookup lane meets it first.
+    const fs::path outside = lib.root / "outside_library.wav";
+    writeToneWav(outside, 96000);
+    worker.submitVisibleCacheRequest(outside.u8string());
     const auto got = collect(worker,
         {lib.paths["stored_a.wav"], lib.paths["stored_b.wav"], lib.paths["stored_queued.wav"]},
         std::chrono::milliseconds(3000));
@@ -268,9 +277,13 @@ void testStuckFileDoesNotHideStoredMinis() {
     check(queuedLookupAccepted && shows(got, lib.paths["stored_queued.wav"]),
           "b) a row already queued for decoding still gets its stored mini");
     check(worker.pendingCount() >= 1, "b) the stuck file still holds the decode slot");
+#ifndef HARKEN_MINI_BUSY_BASELINE
+    const auto outsideGot = collect(worker, {outside.u8string()}, std::chrono::milliseconds(300));
+    check(outsideGot.empty() && worker.pendingCount() >= 2,
+          "b) a file outside the library waits on the decode lane, not the lookup lane");
+#endif
 
-    retireDisk(disk);
-    worker.stop();
+    retireDisk(disk, worker);
     g_appState = nullptr;
 }
 

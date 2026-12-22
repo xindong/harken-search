@@ -789,6 +789,23 @@ void WaveformWorker::workerThread(bool storedLookupLane) {
             m_requestSet.erase(req.filePath);
         }
 
+        // The lookup lane only reads the library. A file the library does not
+        // track (folder browsing) keeps its stored waveform keyed by the file's
+        // size and date, and reading those touches the disk; such a request
+        // goes to the decode lane, where it ran before this lane existed.
+        if (storedLookupLane && m_db && m_db->getFileByPath(req.filePath).id <= 0) {
+            {
+                std::lock_guard<std::mutex> lk(m_requestMutex);
+                if (m_running.load() &&
+                    req.generation == m_generation.load(std::memory_order_relaxed) &&
+                    m_requestSet.insert(req.filePath).second) {
+                    m_requestQueue.push_front(std::move(req));
+                }
+            }
+            m_requestCv.notify_one();
+            continue;
+        }
+
         std::optional<ActiveWorkerGuard> guard;
         if (!storedLookupLane) guard.emplace(m_activeWorkers, m_requestCv);
 
