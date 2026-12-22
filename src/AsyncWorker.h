@@ -59,6 +59,8 @@ struct WaveformResult {
     bool metersOnlyMerge = false;
     uint64_t failureBinding = 0;
     int64_t failureObservedAt = 0;
+    // Produced by a full waveform rebuild; its failures count on that progress line.
+    bool fullRebuild = false;
 };
 
 class WaveformWorker {

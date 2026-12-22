@@ -764,6 +764,7 @@ void WaveformWorker::workerThread() {
         result.errorCode = "unknown";
         result.generation = req.generation;
         result.failureBinding = req.failureBinding;
+        result.fullRebuild = req.fullRebuild;
         auto markFailure = [&result](std::string reason) {
             result.failureObservedAt = static_cast<int64_t>(std::time(nullptr));
             result.errorCode = std::move(reason);

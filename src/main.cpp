@@ -49235,6 +49235,12 @@ void RenderUI(AppState& state) {
                     }
                     continue;
                 }
+                // The progress line's "fail" count covers files the rebuild itself
+                // could not read, not only the ones it skipped up front.
+                if (res.fullRebuild && state.waveformRebuildActive && state.waveformRebuildFullMode &&
+                    res.errorCode != "cancelled") {
+                    ++state.waveformRebuildFailed;
+                }
                 state.waveformFailed.insert(res.filePath);
                 state.meterFollowupPending.erase(res.filePath);
                 state.waveformWorker.enqueueFailurePersistence(res);

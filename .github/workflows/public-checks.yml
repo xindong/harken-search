@@ -107,7 +107,7 @@ jobs:
       - name: Run waveform rebuild speed regressions
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
-          -R "^(TestFullRebuildSpeed|WavPackDecode|TestWaveformRebuildRecordWorkflow(Boundary)?)$"
+          -R "^(TestFullRebuildSpeed|TestFullRebuildFailureCountContract|WavPackDecode|TestWaveformRebuildRecordWorkflow(Boundary)?)$"
       - name: Run task toast hit-order tests
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
@@ -227,7 +227,7 @@ jobs:
       - name: Run waveform rebuild speed regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit rebuild-tests.xml
-          -R "^(TestFullRebuildSpeed|WavPackDecode|TestWaveformRebuildRecordWorkflow(Boundary)?)$"
+          -R "^(TestFullRebuildSpeed|TestFullRebuildFailureCountContract|WavPackDecode|TestWaveformRebuildRecordWorkflow(Boundary)?)$"
       - name: Run shared external AI regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit external-ai-tests.xml

@@ -3114,6 +3114,17 @@ set_tests_properties(TestWaveformRebuildRecordWorkflowBoundary PROPERTIES
 )
 aura_set_test_labels(TestWaveformRebuildRecordWorkflowBoundary core stage4)
 
+add_test(
+    NAME TestFullRebuildFailureCountContract
+    COMMAND ${Python3_EXECUTABLE} -m pytest -q
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_full_rebuild_failure_count_contract.py"
+)
+set_tests_properties(TestFullRebuildFailureCountContract PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    TIMEOUT 60
+)
+aura_set_test_labels(TestFullRebuildFailureCountContract core)
+
 add_executable(TestWaveformRebuildBatchLifecycle EXCLUDE_FROM_ALL
     tests/test_waveform_rebuild_batch_lifecycle.cpp
     src/WaveformRebuildBatchLifecycle.cpp
