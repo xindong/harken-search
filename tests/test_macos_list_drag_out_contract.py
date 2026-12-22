@@ -154,8 +154,11 @@ class MacBranchOfTheSharedDrag(unittest.TestCase):
         ok = branch[branch.index("StartMacAudioFileDrags(files)"):]
         # Releasing the row keeps the release from clicking it (selection/audition).
         self.assertIn("ImGui::ClearActiveID();", ok)
-        # Deferred single-select is skipped after a drag, so the multi-selection stays.
-        self.assertIn("g_dragCompleted = true;", ok)
+        # g_dragInitiated (set before the attempt, cleared on release) cancels the
+        # deferred single-select, so the multi-selection stays. g_dragCompleted is
+        # left alone: nothing on macOS clears it before the next file-row press,
+        # and it would block folder clicks in the browser.
+        self.assertNotIn("g_dragCompleted = true;", branch)
         self.assertIn("MaybePausePlaybackOnInScopeDragStart();", ok)
         # The macOS host never counts this down; setting it would block in-app drags.
         self.assertNotIn("g_suppressImGuiDragTooltipFrames =", branch)
@@ -167,7 +170,18 @@ class MacBranchOfTheSharedDrag(unittest.TestCase):
                          "\n// Single-arg entry")
         mac = between(region, "#ifdef __APPLE__", "#else")
         self.assertLess(mac.index("g_dragInitiated = true;"), mac.index("StartMacAudioFileDrag(files.front())"))
-        self.assertIn("g_dragCompleted = true;", mac)
+        self.assertNotIn("g_dragCompleted = true;", mac)
+
+
+class SharedTransferPaths(unittest.TestCase):
+    def test_backslash_paths_are_windows_only(self):
+        # The shared payload builder fed "\\Users\\..." paths to AppKit, so every
+        # macOS drag (and Send to DAW) pointed at a file that does not exist.
+        builder = between(main_source(), "static bool BuildTransferPayloadForPaths(AudioEngine& engine,",
+                          "\nvoid StartAudioFileDrag")
+        swap = "std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\\\');"
+        self.assertIn(swap, builder)
+        self.assertEqual(preprocessor_guard_for(builder, swap), "#ifdef _WIN32")
 
 
 class MacHostDragsSeveralFiles(unittest.TestCase):

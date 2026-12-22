@@ -3616,10 +3616,13 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         return;
     }
     // Release the row so letting go does not count as a click on it (no
-    // selection change, no audition); keep the multi-selection like Windows.
-    // (The macOS host never counts g_suppressImGuiDragTooltipFrames down, so it is not set here.)
+    // selection change, no audition). g_dragInitiated stays set until the
+    // release frame, which already cancels the deferred single-select, so the
+    // multi-selection stays like Windows. g_dragCompleted is not set: nothing
+    // on macOS would clear it before the next file-row press, and it would
+    // block folder clicks in the browser. (The macOS host never counts
+    // g_suppressImGuiDragTooltipFrames down, so that is not set either.)
     ImGui::ClearActiveID();
-    g_dragCompleted = true;
     MaybePausePlaybackOnInScopeDragStart();
 #else
     (void)files;
@@ -3784,7 +3787,6 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
         // frame while the press is active, and AppKit returns at once.
         g_dragInitiated = true;
         if (StartMacAudioFileDrag(files.front())) {
-            g_dragCompleted = true;
             MaybePausePlaybackOnInScopeDragStart();
         } else {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
@@ -4179,7 +4181,11 @@ static bool BuildTransferPayloadForPaths(AudioEngine& engine,
         if (sourcePaths[i].empty()) continue;
 
         std::string normalizedPath = sourcePaths[i];
+#ifdef _WIN32
+        // Windows paths only; macOS keeps its native '/' paths so AppKit and
+        // the exporter get a file that exists.
         std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\');
+#endif
 
         const bool isCurrentFile = !currentPath.empty() && currentPath == normalizedPath;
         const bool includeRegionForThisFile = !multiSelect && isCurrentFile && hasRegion;
