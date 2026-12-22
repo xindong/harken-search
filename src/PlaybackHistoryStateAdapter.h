@@ -20,6 +20,30 @@ void RecordFilePlayed(
 
 bool IsFilePlayed(const AppState& state, const std::string& filePath);
 
+// Marks the file whose load just started playback as played, so the list's
+// played colour follows the same event as the play_count write. Some start
+// paths (a double-click in single-click mode, a single click in double-click
+// mode) queue playback without reaching the click handler's mark. Leaves play
+// history alone. Returns true when the file was newly marked.
+template <typename PlayedStateSink>
+bool MarkStartedPlaybackPlayed(
+    PlayedStateSink& sink,
+    bool playbackStarted,
+    const std::string& filePath,
+    std::int64_t fileId) {
+    if (!playbackStarted || filePath.empty()) return false;
+    if (sink.isPlayed(filePath)) return false;
+    sink.markPlayed(filePath, fileId);
+    return true;
+}
+
+// AppState binding for the hosts' load pump.
+bool MarkStartedPlaybackPlayed(
+    AppState& state,
+    bool playbackStarted,
+    const std::string& filePath,
+    std::int64_t fileId);
+
 struct PlayStatsEvent {
     bool loadSucceeded = false;
     bool playbackStarted = false;

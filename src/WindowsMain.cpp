@@ -14274,6 +14274,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             static aura::playback::PlayStatsGate s_playStatsGate;
             static std::uint64_t s_playStatsLoadToken = 0;
             const auto playedFileId = state.currentFileId;
+            aura::playback::MarkStartedPlaybackPlayed(
+                state, state.audioEngine.isPlaying(),
+                state.audioEngine.getLoadedFilePath(), playedFileId);
             if (aura::playback::RecordSuccessfulPlayStats(
                 state.database,
                 s_playStatsGate,

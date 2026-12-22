@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <iostream>
+#include <set>
+#include <string>
 
 namespace {
 
@@ -21,6 +23,22 @@ struct CountingSink {
         ++updates;
         lastUpdateId = fileId;
         return true;
+    }
+};
+
+struct PlayedSink {
+    std::set<std::string> played;
+    std::set<std::int64_t> playedIds;
+    int marks = 0;
+
+    bool isPlayed(const std::string& path) const {
+        return played.count(path) != 0;
+    }
+
+    void markPlayed(const std::string& path, std::int64_t id) {
+        ++marks;
+        played.insert(path);
+        if (id > 0) playedIds.insert(id);
     }
 };
 
@@ -94,6 +112,39 @@ int main() {
     if (!Check(sink.increments == 2 && sink.updates == 2 &&
                    sink.lastIncrementId == 12,
                "next successful load must increment a different file"))
+        return 1;
+
+    // BUG-20261222-MAC-PLAYED-NAME-NOT-MARKED: a double-click in single-click
+    // mode started playback through loadFileAsync(path, true) without the
+    // click handler marking the row, so play_count went up while the list's
+    // played colour (playedFiles) never changed. The load pump now marks it.
+    using aura::playback::MarkStartedPlaybackPlayed;
+    PlayedSink played;
+    if (!Check(!MarkStartedPlaybackPlayed(played, false, "/lib/stone-impact.wav", 11),
+               "a load that did not start playback must not mark the file"))
+        return 1;
+    if (!Check(!MarkStartedPlaybackPlayed(played, true, "", 11),
+               "an empty loaded path must not be marked"))
+        return 1;
+    if (!Check(played.marks == 0 && played.played.empty(),
+               "rejected loads must leave playedFiles empty"))
+        return 1;
+    if (!Check(MarkStartedPlaybackPlayed(played, true, "/lib/stone-impact.wav", 11),
+               "a load that started playback must mark the file as played"))
+        return 1;
+    if (!Check(played.isPlayed("/lib/stone-impact.wav") && played.playedIds.count(11) == 1,
+               "playedFiles must contain the file after playback starts"))
+        return 1;
+    if (!Check(!played.isPlayed("/lib/wind.wav"),
+               "other rows must stay unplayed"))
+        return 1;
+    if (!Check(!MarkStartedPlaybackPlayed(played, true, "/lib/stone-impact.wav", 11) &&
+                   played.marks == 1,
+               "an already-played file must not be marked again"))
+        return 1;
+    if (!Check(MarkStartedPlaybackPlayed(played, true, "/browse/loose.wav", -1) &&
+                   played.isPlayed("/browse/loose.wav") && played.playedIds.size() == 1,
+               "a file outside the library is marked by path without an id"))
         return 1;
 
     std::cout << "PASS: play stats recorder\n";

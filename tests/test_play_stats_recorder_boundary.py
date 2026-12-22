@@ -84,3 +84,19 @@ def test_mac_host_records_once_only_after_a_new_audition_starts():
     assert "state.audioEngine.isPlaying()" in pump[recorded:]
     assert MAC_HOST.count("RecordSuccessfulPlayStats(") == 1
     assert "updateCachedCount(state.searchResults)" in pump[recorded:]
+
+
+def test_both_hosts_mark_started_playback_as_played_in_the_load_pump():
+    # BUG-20261222-MAC-PLAYED-NAME-NOT-MARKED: the list's played colour reads
+    # playedFiles, so every load that starts playback must mark it, not only
+    # the click handler's PlaybackAction::Play branch.
+    for name, source in (("WindowsMain.cpp", WINDOWS_MAIN), ("macos_app_host.mm", MAC_HOST)):
+        pump = _extract_if_block(source, "state.audioEngine.pumpLoadFileIfPending()")
+        started = pump.index("state.audioEngine.playIfLoadReady();")
+        marked = pump.index("aura::playback::MarkStartedPlaybackPlayed(")
+        assert started < marked, name
+        call = pump[marked : pump.index(";", marked)]
+        assert "state.audioEngine.isPlaying()" in call, name
+        assert "state.audioEngine.getLoadedFilePath()" in call, name
+        assert source.count("MarkStartedPlaybackPlayed(") == 1, name
+    assert "RecordFilePlayed(state, path, id, false);" in ADAPTER_CPP

@@ -981,6 +981,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             OnAudioLoadPumped(state);
             state.audioEngine.playIfLoadReady();
             const auto playedFileId = state.currentFileId;
+            aura::playback::MarkStartedPlaybackPlayed(
+                state, state.audioEngine.isPlaying(),
+                state.audioEngine.getLoadedFilePath(), playedFileId);
             if (aura::playback::RecordSuccessfulPlayStats(
                     state.database, _playStatsGate,
                     {true, state.audioEngine.isPlaying(), playedFileId, ++_playStatsLoadToken})) {
