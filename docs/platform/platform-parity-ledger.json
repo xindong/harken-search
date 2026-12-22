@@ -1711,6 +1711,13 @@
    "status": "mac-not-needed",
    "feature": "检查更新的 HTTPS 通道",
    "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\\\');|1",
+   "status": "mac-not-needed",
+   "feature": "拖出/发送的路径写法",
+   "reason": "BuildTransferPayloadForPaths 只在 Windows 把 / 换成反斜杠；macOS 用原生 / 路径，换了反而指向不存在的文件（BUG-20261221-MAC-LIST-DRAG-OUT）"
   }
  ]
 }
