@@ -23,7 +23,7 @@ Each ledger entry says what the user would lose (`feature`) and one status:
                   call `macSymbol` names the macOS call that does the same job,
                   and the check verifies that call is still there.
   mac-not-needed  It is Windows-only by nature; `reason` explains why.
-  pending         macOS still lacks it; `card` names the Cuevi card.
+  pending         macOS still lacks it; `card` names the tracking card ID.
 
 There is no "unknown" status. The check fails when a difference is not in the
 ledger, when a ledger entry no longer matches anything (delete or update it),
@@ -181,16 +181,35 @@ def classify_condition(directive: str, rest: str) -> str:
         return {"_WIN32": "win", "__APPLE__": "notwin"}.get(cond, "other")
     if directive == "ifndef":
         return {"_WIN32": "notwin", "__APPLE__": "win"}.get(cond, "other")
-    compact = cond.replace(" ", "")
-    if compact in ("defined(_WIN32)", "defined_WIN32", "_WIN32"):
+    compact = cond.replace(" ", "").replace("\t", "")
+    while compact.startswith("(") and compact.endswith(")") and _balanced(compact[1:-1]):
+        compact = compact[1:-1]
+    if compact in _WIN_TERMS:
         return "win"
-    if compact in ("!defined(_WIN32)", "!defined_WIN32"):
+    if compact in ("!defined(_WIN32)", "!defined_WIN32", "defined(__APPLE__)", "defined__APPLE__", "__APPLE__"):
         return "notwin"
-    if compact in ("defined(__APPLE__)", "defined__APPLE__", "__APPLE__"):
-        return "notwin"
-    if compact in ("!defined(__APPLE__)", "!defined__APPLE__"):
-        return "win"
+    # A conjunction that requires _WIN32 (or excludes __APPLE__) is compiled on
+    # Windows at most, so its first branch is Windows-only. A disjunction is not.
+    if "||" not in compact and "&&" in compact:
+        terms = [t.strip("()") if _balanced(t.strip("()")) else t for t in compact.split("&&")]
+        excludes_windows = any(term in _NOT_WIN_TERMS for term in terms)
+        if not excludes_windows and any(term in _WIN_TERMS for term in terms):
+            return "win"
     return "other"
+
+
+_WIN_TERMS = frozenset({"defined(_WIN32)", "defined_WIN32", "_WIN32", "!defined(__APPLE__)", "!defined__APPLE__"})
+_NOT_WIN_TERMS = frozenset({"!defined(_WIN32)", "!defined_WIN32", "!_WIN32", "defined(__APPLE__)", "defined__APPLE__", "__APPLE__"})
+
+
+def _balanced(text: str) -> bool:
+    depth = 0
+    for ch in text:
+        depth += ch == "("
+        depth -= ch == ")"
+        if depth < 0:
+            return False
+    return depth == 0
 
 
 @dataclass
@@ -199,11 +218,12 @@ class PreprocessorBlock:
     else_line: int | None
     end: int            # 1-based line of the #endif
     condition: str      # 'win', 'notwin', 'other'
+    header_end: int = 0  # last line of the #if directive (continuation lines)
 
     def windows_only_lines(self) -> tuple[int, int] | None:
         """1-based inclusive body range compiled only on Windows, if any."""
         if self.condition == "win":
-            return (self.start + 1, (self.else_line or self.end) - 1)
+            return (max(self.start, self.header_end) + 1, (self.else_line or self.end) - 1)
         if self.condition == "notwin" and self.else_line is not None:
             return (self.else_line + 1, self.end - 1)
         return None
@@ -215,8 +235,12 @@ def preprocessor_blocks(lines: list[str]) -> list[PreprocessorBlock]:
     for number, line in enumerate(lines, 1):
         opened = _IF.match(line)
         if opened:
+            rest, last = opened.group(2), number
+            while rest.rstrip().endswith("\\") and last < len(lines):
+                rest = rest.rstrip()[:-1] + " " + lines[last]
+                last += 1
             stack.append(PreprocessorBlock(number, None, number,
-                                           classify_condition(opened.group(1), opened.group(2))))
+                                           classify_condition(opened.group(1), rest), last))
             continue
         if _ELSE.match(line) and stack:
             if stack[-1].else_line is None:
@@ -373,7 +397,7 @@ def scan_windows_only_blocks(root: Path) -> list[Finding]:
         for block in sorted(preprocessor_blocks(lines), key=lambda b: b.start):
             if block.condition != "win" or block.else_line is not None:
                 continue
-            anchor = block_anchor(lines, block.start + 1, block.end - 1)
+            anchor = block_anchor(lines, max(block.start, block.header_end) + 1, block.end - 1)
             seen[anchor] += 1
             key = f"{relative}|{anchor}|{seen[anchor]}"
             findings.append(Finding("windows-only-block", key, f"{relative}:{block.start}",
@@ -383,12 +407,6 @@ def scan_windows_only_blocks(root: Path) -> list[Finding]:
 
 # --------------------------------------------------------------------------
 # Scanner 3: empty implementations the macOS product build swaps in
-
-
-_CMAKE_IF = re.compile(r"^\s*if\s*\((.*)\)\s*$", re.I)
-_CMAKE_ELSEIF = re.compile(r"^\s*elseif\s*\((.*)\)\s*$", re.I)
-_CMAKE_ELSE = re.compile(r"^\s*else\s*\(.*\)\s*$", re.I)
-_CMAKE_ENDIF = re.compile(r"^\s*endif\s*\(.*\)\s*$", re.I)
 
 
 def _cmake_branch(condition: str | None, previous: list[str]) -> str:
@@ -424,55 +442,82 @@ def _stub_compiles_only_off_windows(root: Path, relative: str) -> bool:
     return False
 
 
+def _cmake_commands(text: str) -> Iterable[tuple[str, str, int]]:
+    """Yield (command, argument text, 1-based line) for each CMake command."""
+    text = "\n".join(re.sub(r"(?<![\\$])#.*$", "", line) for line in text.split("\n"))
+    for match in re.finditer(r"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(", text):
+        depth, index = 0, match.end() - 1
+        while index < len(text):
+            if text[index] == "(":
+                depth += 1
+            elif text[index] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            index += 1
+        yield match.group(1).lower(), text[match.end():index], line_of(text, match.start())
+
+
 def scan_mac_stubs(root: Path) -> list[Finding]:
     """Empty implementations the macOS product build compiles.
 
-    Counted: `*Stub.cpp` / `*_unsupported.cpp` added to APP_SOURCES in a
-    macOS-only CMake branch, or added for every platform but guarded by
-    `#ifndef _WIN32` (so only non-Windows builds get the empty version).
+    Counted: `*Stub.cpp` / `*_unsupported.cpp` reaching APP_SOURCES on macOS,
+    written directly or through a `set(VAR ...)` source variable, when either
+    the file or the variable value is chosen in a macOS-only CMake branch, or
+    the file is added for every platform but guarded by `#ifndef _WIN32`.
     """
     path = root / CMAKE_FILE
     if not path.exists():
         return []
-    raw = path.read_text(encoding="utf-8", errors="replace")
-    lines = [re.sub(r"#.*$", "", line) for line in raw.split("\n")]
     stack: list[tuple[str, list[str]]] = []
+    variables: dict[str, list[tuple[str, bool]]] = {}
     findings: dict[str, Finding] = {}
-    collecting = False
-    for number, line in enumerate(lines, 1):
-        if not collecting:
-            m = _CMAKE_IF.match(line)
-            if m:
-                stack.append((_cmake_branch(m.group(1), []), [m.group(1)]))
-                continue
-            m = _CMAKE_ELSEIF.match(line)
-            if m and stack:
-                conditions = stack[-1][1]
-                stack[-1] = (_cmake_branch(m.group(1), conditions), conditions + [m.group(1)])
-                continue
-            if _CMAKE_ELSE.match(line) and stack:
-                conditions = stack[-1][1]
-                stack[-1] = (_cmake_branch(None, conditions), conditions)
-                continue
-            if _CMAKE_ENDIF.match(line) and stack:
-                stack.pop()
-                continue
+
+    def consider(token: str, mac_only: bool, number: int) -> None:
+        if not STUB_FILE.search(token):
+            return
+        if mac_only or _stub_compiles_only_off_windows(root, token):
+            findings.setdefault(token, Finding(
+                "mac-stub", token, f"{CMAKE_FILE.as_posix()}:{number}",
+                f"macOS 正式版编译的是空实现 {token}"))
+
+    for command, args, number in _cmake_commands(path.read_text(encoding="utf-8", errors="replace")):
+        if command == "if":
+            stack.append((_cmake_branch(args, []), [args]))
+            continue
+        if command == "elseif" and stack:
+            conditions = stack[-1][1]
+            stack[-1] = (_cmake_branch(args, conditions), conditions + [args])
+            continue
+        if command == "else" and stack:
+            stack[-1] = (_cmake_branch(None, stack[-1][1]), stack[-1][1])
+            continue
+        if command == "endif" and stack:
+            stack.pop()
+            continue
         branches = [frame[0] for frame in stack]
-        if re.search(r"\blist\s*\(\s*APPEND\s+APP_SOURCES\b", line, re.I):
-            collecting = True
-        if re.search(r"\bset\s*\(\s*APP_SOURCES\b", line, re.I):
-            collecting = True
-        if collecting and "notmac" not in branches:
-            for token in re.findall(r"[\w./${}-]+", line):
-                if not STUB_FILE.search(token):
-                    continue
-                mac_only_branch = "mac" in branches
-                if mac_only_branch or _stub_compiles_only_off_windows(root, token):
-                    findings.setdefault(token, Finding(
-                        "mac-stub", token, f"{CMAKE_FILE.as_posix()}:{number}",
-                        f"macOS 正式版编译的是空实现 {token}"))
-        if collecting and ")" in line:
-            collecting = False
+        if "notmac" in branches:
+            continue
+        in_mac = "mac" in branches
+        words = args.split()
+        if command == "set" and words and words[0] != "APP_SOURCES":
+            values = [(w, in_mac) for w in words[1:] if not w.isupper()]
+            if values:
+                variables[words[0]] = values
+            continue
+        if command == "set" and words:
+            sources = words[1:]
+        elif command == "list" and len(words) >= 2 and words[0].upper() == "APPEND" and words[1] == "APP_SOURCES":
+            sources = words[2:]
+        else:
+            continue
+        for token in sources:
+            ref = re.fullmatch(r"\$\{([A-Za-z0-9_]+)\}", token)
+            if ref:
+                for value, set_on_mac in variables.get(ref.group(1), []):
+                    consider(value, in_mac or set_on_mac, number)
+            else:
+                consider(token, in_mac, number)
     return sorted(findings.values(), key=lambda f: f.key)
 
 
@@ -513,7 +558,7 @@ def validate_entry(entry: dict, mac_text: str) -> list[str]:
             problems.append("mac-not-needed 要写 reason：为什么 macOS 不需要")
     elif status == "pending":
         if not CARD_ID.match(str(entry.get("card", ""))):
-            problems.append("pending 要写 card：补齐它的 Cuevi 卡号")
+            problems.append("pending 要写 card：补齐它的任务卡号")
     return problems
 
 

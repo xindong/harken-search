@@ -1643,6 +1643,13 @@
    "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
   },
   {
+   "kind": "windows-only-block",
+   "key": "src/ui/DiagnosticOverlay.cpp|const char* qaLane = std::getenv(\"AURA_HARNESS_LANE_KIND\");|1",
+   "status": "mac-not-needed",
+   "feature": "诊断日志导出后不自动打开文件夹（QA 通道）",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
    "kind": "mac-stub",
    "key": "src/AIEngineStub.cpp",
    "status": "pending",
@@ -1676,6 +1683,13 @@
    "status": "mac-not-needed",
    "feature": "功能裁剪清单签名校验",
    "reason": "只用于 Windows 发行包按签名清单裁剪功能；Mac 上校验不可用时 isEnabled 一律放行，用户不会少功能"
+  },
+  {
+   "kind": "mac-stub",
+   "key": "src/platform/media_foundation_audio_unsupported.cpp",
+   "status": "pending",
+   "feature": "M4A/AAC/MP4/WMA 解码",
+   "card": "REQ-20261221-MAC-AAC-WMA-DECODE"
   },
   {
    "kind": "mac-stub",

@@ -221,7 +221,41 @@ def test_windows_only_blocks_without_mac_branch_are_found(mini: Path):
     keys = [f.key for f in parity.scan_windows_only_blocks(mini)]
     assert "src/feature.cpp|int OnlyWindows() { return 1; }|1" in keys
     assert "src/feature.cpp|int NotApple() { return 1; }|1" in keys
+    assert "src/feature.cpp|int Compound() { return 1; }|1" in keys
     assert not any("BothA" in k or "MacFirst" in k for k in keys)
+
+
+def test_compound_and_multiline_windows_conditions_are_windows_only(mini: Path):
+    # Review finding on PR #517: `defined(_WIN32) && X` is still Windows-only.
+    _write(mini, "src/feature.cpp", """
+        #if defined(_WIN32) && \\
+            defined(EXTRA)
+        int SplitHeader() { return 1; }
+        #endif
+        #if (EXTRA) && !defined(__APPLE__)
+        int NotAppleAndExtra() { return 1; }
+        #endif
+        #if !defined(_WIN32) && !defined(__APPLE__)
+        int LinuxOnly() { return 1; }
+        #endif
+        #if defined(_WIN32) || defined(__APPLE__)
+        int Both() { return 1; }
+        #endif
+        """)
+    keys = [f.key for f in parity.scan_windows_only_blocks(mini) if f.key.startswith("src/feature.cpp")]
+    assert keys == [
+        "src/feature.cpp|int SplitHeader() { return 1; }|1",
+        "src/feature.cpp|int NotAppleAndExtra() { return 1; }|1",
+    ]
+
+
+def test_call_under_compound_windows_condition_is_not_a_mac_call(mini: Path):
+    main = mini / "src/main.cpp"
+    main.write_text(main.read_text(encoding="utf-8") +
+                    "#if defined(_WIN32) && AURA_BUILD_DIAGNOSTICS\nvoid Run() { PumpDefinedOnlyStep(state); }\n#endif\n",
+                    encoding="utf-8")
+    keys = [f.key for f in parity.scan_frame_loop(mini, parity.mac_call_text(mini))]
+    assert "PumpDefinedOnlyStep" in keys
 
 
 def test_mac_stubs_are_found_from_cmake(mini: Path):
@@ -242,6 +276,33 @@ def test_mac_stubs_are_found_from_cmake(mini: Path):
     _write(mini, "src/CommonStub.cpp", "int g(){return 0;}\n")
     keys = [f.key for f in parity.scan_mac_stubs(mini)]
     assert keys == ["src/MacEngineStub.cpp", "src/platform/guarded_unsupported.cpp"]
+
+
+def test_mac_stubs_added_through_source_variables_are_found(mini: Path):
+    # Review finding on PR #517: CMakeLists adds media_foundation_audio_unsupported.cpp
+    # through ${AURO_MEDIA_FOUNDATION_AUDIO_SOURCE}.
+    _write(mini, "CMakeLists.txt", """
+        if(WIN32)
+            set(DECODER_SOURCE src/platform/decoder_win32.cpp)
+            set(PICKER_SOURCE src/platform/picker_win32.cpp)
+        else()
+            set(DECODER_SOURCE src/platform/decoder_unsupported.cpp) # comment
+            set(PICKER_SOURCE src/platform/picker_std.cpp)
+        endif()
+        set(APP_SOURCES
+            src/Main.cpp
+            ${DECODER_SOURCE}
+            ${PICKER_SOURCE}
+        )
+        """)
+    keys = [f.key for f in parity.scan_mac_stubs(mini)]
+    assert keys == ["src/platform/decoder_unsupported.cpp"]
+
+
+def test_real_cmake_media_foundation_stub_is_in_the_inventory():
+    keys = {f.key for f in parity.scan_mac_stubs(ROOT)}
+    assert "src/platform/media_foundation_audio_unsupported.cpp" in keys
+    assert "src/platform/media_foundation_audio_win32.cpp" not in keys
 
 
 def test_incomplete_or_unknown_entries_fail(mini: Path):
