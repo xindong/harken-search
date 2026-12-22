@@ -1,3 +1,4 @@
+#include "../FileReadGuard.h"
 #include "../MediaFoundationAudioDecoder.h"
 #include "text_encoding.h"
 
@@ -244,6 +245,17 @@ bool Probe(const std::string& path,
     return true;
 }
 
+// The errors a failing disk or a vanished network share reports, as opposed to
+// a file this decoder cannot understand.
+static bool IsDiskReadError(HRESULT hr) {
+    for (const DWORD code : {ERROR_CRC, ERROR_SEEK, ERROR_SECTOR_NOT_FOUND, ERROR_READ_FAULT,
+                             ERROR_GEN_FAILURE, ERROR_NOT_READY, ERROR_IO_DEVICE, ERROR_NETNAME_DELETED,
+                             ERROR_UNEXP_NET_ERR, ERROR_DEVICE_NOT_CONNECTED}) {
+        if (hr == HRESULT_FROM_WIN32(code)) return true;
+    }
+    return false;
+}
+
 bool Decode(const std::string& path,
             DecodedAudioBuffer& out,
             std::string* error,
@@ -303,6 +315,8 @@ bool Decode(const std::string& path,
             &flags,
             &timestamp,
             &sample);
+        if (IsDiskReadError(hr)) FileReadGuard::NoteReadError();
+        else FileReadGuard::NoteProgress();
         if (FAILED(hr)) {
             if (error) *error = ClassifyFailure(detail::HrToString(hr));
             return false;

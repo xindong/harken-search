@@ -75,8 +75,14 @@ inline ScanFailureDetailText DescribeScanFailure(const std::string& error) {
             detail.advice = L(ScanUi_EmptyAdvice);
         }
     } else if (category == ScanFailureCategory::Read) {
-        detail.reason = L(ScanUi_ReadFailureReason);
-        detail.advice = L(ScanUi_ReadFailureAdvice);
+        const bool stalled = IsDiskFailure(error, kDiskStalledNote);
+        if (stalled || IsDiskFailure(error, kDiskReadErrorNote)) {
+            detail.reason = stalled ? L(ScanUi_DiskStalledReason) : L(ScanUi_DiskReadReason);
+            detail.advice = L(ScanUi_DiskReadAdvice);
+        } else {
+            detail.reason = L(ScanUi_ReadFailureReason);
+            detail.advice = L(ScanUi_ReadFailureAdvice);
+        }
         detail.path = ScanFailurePathText(error);
         detail.condition = ScanFailureDiagnosticText(error);
     } else if (category == ScanFailureCategory::Path) {

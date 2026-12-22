@@ -459,6 +459,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             "TestCoverKeyCachePersistenceRuntime",
             "TestSearchKeysetPagination",
             "TestWaveformFailureQueue",
+            "TestUnreadableAudioFile",
         }
         behavior = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(
             encoding="utf-8"
@@ -5912,7 +5913,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertEqual([], [f for f in boundary.scan_tree(ROOT) if f.path == "src/MetadataReader.cpp"]); ledger = json.loads((ROOT / "docs/plans/refactor/stage-6-platform-migration-ledger.json").read_text(encoding="utf-8")); self.assertEqual([], [e for e in ledger["findings"] if e["path"] == "src/MetadataReader.cpp"])
         cmake = re.sub(r"(?m)#.*$", "", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")); app = cmake.split("set(APP_SOURCES", 1)[1].split(")", 1)[0]; selected = "${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}"
         self.assertEqual(1, app.count(selected))
-        behavior = re.sub(r"(?m)#.*$", "", (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")); targets = ("TestMetadataReaderPathEncoding", "TestMetadataReaderContentEncoding", "TestStage6PlaybackLoadSeekProbe", "TestStage6ScanTerminalThroughputProbe", "TestSearchSemanticMatrix", "TestDbSearchFacets", "TestTrigramE2E", "TestFuzzySearchPrd", "TestBackfillRecoveryWorker", "TestScanWaveformCacheContract", "TestScanPauseResume", "TestImportPrecomputeWaveform", "TestCoverClickPerf", "TestStartupReconciliation", "TestProcessedFileExport", "TestSingleChannelExport", "TestSearchWorkspace", "TestMultiTabSync", "TestSubPlaylists", "TestSetPlaylistParent", "TestDatabaseFeatures")
+        behavior = re.sub(r"(?m)#.*$", "", (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")); targets = ("TestMetadataReaderPathEncoding", "TestMetadataReaderContentEncoding", "TestStage6PlaybackLoadSeekProbe", "TestStage6ScanTerminalThroughputProbe", "TestSearchSemanticMatrix", "TestDbSearchFacets", "TestTrigramE2E", "TestFuzzySearchPrd", "TestBackfillRecoveryWorker", "TestUnreadableAudioFile", "TestScanWaveformCacheContract", "TestScanPauseResume", "TestImportPrecomputeWaveform", "TestCoverClickPerf", "TestStartupReconciliation", "TestProcessedFileExport", "TestSingleChannelExport", "TestSearchWorkspace", "TestMultiTabSync", "TestSubPlaylists", "TestSetPlaylistParent", "TestDatabaseFeatures")
         target_list = behavior.split("set(AURO_METADATA_LEGACY_TAG_CONTENT_TARGETS", 1)[1].split(")", 1)[0]
         self.assertEqual(sorted(targets), sorted(re.findall(r"\bTest[A-Za-z0-9_]+", target_list)))
         loop = behavior.split("foreach(_target IN LISTS AURO_METADATA_LEGACY_TAG_CONTENT_TARGETS", 1)[1].split("endforeach()", 1)[0]

@@ -1,12 +1,25 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+// The decoders below read files with fread/fgetc and turn a disk error into
+// "end of file". Route those reads through FileReadGuard, which remembers it.
+#include "FileReadGuard.h"
+#define fread(destination, size, count, file) \
+    HarkenSearch::FileReadGuard::Read((destination), (size), (count), (file))
+#define fgetc(file) HarkenSearch::FileReadGuard::ReadByte((file))
+#define ferror(file) HarkenSearch::FileReadGuard::Error((file))
+// miniaudio's own ReadFile route reports a failed read as "0 bytes, success",
+// which its Vorbis probe retries without end. Use the stdio route everywhere.
+#define MA_NO_WIN32_FILEIO
 #define STB_VORBIS_HEADER_ONLY
 #include "../thirdparty/whisper.cpp/examples/stb_vorbis.c"
 #define MINIAUDIO_IMPLEMENTATION
 #include "../thirdparty/miniaudio.h"
 #undef STB_VORBIS_HEADER_ONLY
 #include "../thirdparty/whisper.cpp/examples/stb_vorbis.c"
+#undef fread
+#undef fgetc
+#undef ferror
 #ifdef L
 #undef L
 #endif
@@ -6323,6 +6336,26 @@ bool AudioEngine::generateWaveformForFile(const std::string& filePath,
                                           const std::atomic<bool>* cancelFlag,
                                           bool collectPeaks) {
     if (filePath.empty() || targetPeaks <= 0) return false;
+
+    namespace FileReadGuard = HarkenSearch::FileReadGuard;
+    if (!FileReadGuard::CurrentSession()) {
+        struct GuardedWaveform {
+            WaveformData waveform;
+            bool ok = false;
+        };
+        auto state = std::make_shared<GuardedWaveform>();
+        bool readFailed = false;
+        const auto outcome = FileReadGuard::Run<GuardedWaveform>(
+            filePath, FileReadGuard::CancelledBy(cancelFlag), state,
+            [filePath, targetPeaks, collectPeaks](GuardedWaveform& result, const std::atomic<bool>& stop) {
+                result.ok = generateWaveformForFile(
+                    filePath, result.waveform, targetPeaks, &stop, collectPeaks);
+            },
+            &readFailed);
+        if (outcome != FileReadGuard::Outcome::Completed || readFailed) return false;
+        outWaveform = std::move(state->waveform);
+        return state->ok;
+    }
 
     Platform::AudioDataSource::Decoder decoder;
     const auto initResult = Platform::AudioDataSource::InitializeDecoderFromFile(

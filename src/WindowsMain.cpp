@@ -3696,6 +3696,10 @@ static bool BeginFolderScan(
         }
         if (!cancelled) {
             scanDb.discardScanRollbackSession();
+            if (state.isScanTaskCurrent(scanGeneration)) {
+                HarkenSearch::ReportUnreadableScanFiles(
+                    state, scanDb, static_cast<int64_t>(scanGeneration), combined);
+            }
         }
         if (!cancelled &&
             !state.scanCompletionPending.load(std::memory_order_acquire)) {

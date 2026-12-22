@@ -2,6 +2,7 @@
 #include "NativeFloatReader.h"
 
 #include "DiagnosticsLogger.h"
+#include "FileReadGuard.h"
 #include "MediaFoundationAudioDecoder.h"
 #include "WaveformBucketMath.h"
 #include "platform/filesystem.h"
@@ -20,6 +21,55 @@ namespace {
 
 static bool IsCancelled(const std::atomic<bool>* cancelFlag) {
     return cancelFlag && cancelFlag->load(std::memory_order_acquire);
+}
+
+namespace FileReadGuard = HarkenSearch::FileReadGuard;
+
+// A read error ends the file: no further segments, no second try with another
+// decoder. A file that is merely cut short keeps its partial waveform.
+static bool StopOnReadError(WaveformExtractResult& out) {
+    if (!FileReadGuard::ReadFailed()) return false;
+    out = {};
+    out.errorCode = FileReadGuard::kReadFailedCode;
+    return true;
+}
+
+// What one extraction owns. It outlives the caller when a stuck read is left behind.
+struct ExtractionState {
+    WaveformExtractResult out;
+    HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer decoded;
+    bool ok = false;
+};
+
+template <typename Work>
+static bool ExtractGuarded(const std::string& filePath,
+                           const std::atomic<bool>* cancelFlag,
+                           WaveformExtractResult& out,
+                           HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer* outDecoded,
+                           Work work) {
+    out = {};
+    if (outDecoded) *outDecoded = {};
+    auto state = std::make_shared<ExtractionState>();
+    bool readFailed = false;
+    const auto outcome = FileReadGuard::Run<ExtractionState>(
+        filePath, FileReadGuard::CancelledBy(cancelFlag), state,
+        [work](ExtractionState& result, const std::atomic<bool>& stop) {
+            result.ok = work(result, &stop);
+        },
+        &readFailed);
+    if (outcome == FileReadGuard::Outcome::Cancelled) {
+        out.errorCode = "cancelled";
+        return false;
+    }
+    if (outcome == FileReadGuard::Outcome::Stalled || readFailed) {
+        out.errorCode = readFailed ? FileReadGuard::kReadFailedCode : FileReadGuard::kReadStalledCode;
+        DIAG_ACTION_FMT("Waveform", "SourceUnreadable: reason=%s path=%s",
+                        out.errorCode.c_str(), filePath.c_str());
+        return false;
+    }
+    out = std::move(state->out);
+    if (outDecoded) *outDecoded = std::move(state->decoded);
+    return state->ok;
 }
 
 static bool HasAnyPositivePeak(const WaveformExtractResult& result) {
@@ -289,6 +339,7 @@ static bool ExtractMiniSparseWav(const std::string& filePath,
             const size_t bytesToRead = (size_t)readFrames * (size_t)info.blockAlign;
             if (bytes.size() < bytesToRead) bytes.resize(bytesToRead);
             const size_t got = in.Read(bytes.data(), bytesToRead);
+            if (StopOnReadError(out)) return false;
             const uint64_t framesRead = got > 0 ? (uint64_t)got / (uint64_t)info.blockAlign : 0;
 
             for (uint64_t f = 0; f < framesRead; ++f) {
@@ -425,6 +476,7 @@ static bool ExtractMiniSeekBased(const std::string& filePath,
             out.errorCode = "cancelled";
             return false;
         }
+        if (StopOnReadError(out)) return false;
         if (seekResult.status == NativeFloatReader::ReadStatus::Error) {
             for (int c = 0; c < outChannels; ++c) {
                 out.peaks.push_back(0.0f);
@@ -440,6 +492,7 @@ static bool ExtractMiniSeekBased(const std::string& filePath,
             out.errorCode = "cancelled";
             return false;
         }
+        if (StopOnReadError(out)) return false;
         const uint64_t framesRead = readResult.framesRead;
         if (framesRead == 0 || readResult.status == NativeFloatReader::ReadStatus::Error) {
             for (int c = 0; c < outChannels; ++c) {
@@ -1345,6 +1398,14 @@ bool WaveformExtractor::ExtractMiniReturningDecoded(
     bool perChannel,
     const std::atomic<bool>* cancelFlag,
     HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer& outDecoded) {
+    if (!FileReadGuard::CurrentSession()) {
+        return ExtractGuarded(
+            filePath, cancelFlag, out, &outDecoded,
+            [filePath, targetPeaks, perChannel](ExtractionState& result, const std::atomic<bool>* stop) {
+                return ExtractMiniReturningDecoded(
+                    filePath, targetPeaks, result.out, perChannel, stop, result.decoded);
+            });
+    }
     if (filePath.find('\0') != std::string::npos) {
         out = {};
         outDecoded = {};
@@ -1365,6 +1426,7 @@ bool WaveformExtractor::ExtractMiniReturningDecoded(
         } else if (out.errorCode == "cancelled") {
             return false;
         }
+        if (StopOnReadError(out)) return false;
     }
 
     const bool isFlacPath = HarkenSearch::MediaFoundationAudio::HasFlacExtension(filePath);
@@ -1420,6 +1482,7 @@ bool WaveformExtractor::ExtractMiniReturningDecoded(
                 if (out.errorCode == "cancelled") return false;
             }
         }
+        if (StopOnReadError(out)) return false;
     }
 
     if (!ExtractMiniSeekBased(filePath, targetPeaks, out, perChannel, cancelFlag)) {
@@ -1517,6 +1580,13 @@ bool WaveformExtractor::ExtractDetail(const std::string& filePath,
                                       bool withRms,
                                       WaveformExtractResult& out,
                                       const std::atomic<bool>* cancelFlag) {
+    if (!FileReadGuard::CurrentSession()) {
+        return ExtractGuarded(
+            filePath, cancelFlag, out, nullptr,
+            [filePath, targetPeaks, withRms](ExtractionState& result, const std::atomic<bool>* stop) {
+                return ExtractDetail(filePath, targetPeaks, withRms, result.out, stop);
+            });
+    }
     if (filePath.find('\0') != std::string::npos) {
         out = {};
         out.errorCode = "decoder_init_failed";

@@ -36589,6 +36589,10 @@ void RenderUI(AppState& state) {
                                     : "Foreground completion cancel detected. Rolled back scan session.");
                         }
                     }
+                    if (!cancelled && state.isScanTaskCurrent(scanGeneration)) {
+                        HarkenSearch::ReportUnreadableScanFiles(
+                            state, scanDb, static_cast<int64_t>(scanGeneration), combined);
+                    }
                     const bool resumeBackground =
                         !cancelled &&
                         !state.scanCompletionPending.load(std::memory_order_acquire);
@@ -36961,7 +36965,9 @@ void RenderUI(AppState& state) {
                     // A single unreadable entry says what it is ("Unreadable"), not the
                     // folder-level "not found or no access" caption it would inherit
                     // from the path category.
-                    const char* rowCaption = HarkenSearch::IsScanFailureEntryRead(error)
+                    const char* rowCaption = HarkenSearch::IsScanFailureEntryRead(error) ||
+                                                     HarkenSearch::IsDiskFailure(error, HarkenSearch::kDiskReadErrorNote) ||
+                                                     HarkenSearch::IsDiskFailure(error, HarkenSearch::kDiskStalledNote)
                                                  ? L(ScanUi_FailedEntry)
                                                  : reasons[static_cast<size_t>(category)];
                     const auto row = HarkenSearch::ScanFailureRowLabel(error, rowCaption, represented);

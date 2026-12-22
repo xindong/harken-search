@@ -31,7 +31,9 @@ class ScanEmptyFileIngestContract(unittest.TestCase):
 
     def test_a_file_that_fails_decode_is_reported_not_stored(self) -> None:
         source = self.source
-        self.assertIn("const bool audioInfoOk = readAudioFileInfo(", source)
+        # The probe runs inside the guarded read; its verdict is what gates the row.
+        self.assertIn("out.infoOk = readAudioFileInfo(", source)
+        self.assertIn("const bool audioInfoOk = reads->infoOk;", source)
         self.assertIn("if (!audioInfoOk) {", source)
         self.assertIn("if (probeStatus == Platform::DatabaseAudioProbe::Status::Failure) {", source)
         # The decode failure must turn into a terminal failure before the row is built.

@@ -55,6 +55,7 @@
 #include <cmath>
 #include <limits>
 #include "DiagnosticsLogger.h"
+#include "FileReadGuard.h"
 #include <cctype>
 #include <cwctype>
 #include <set>
@@ -2639,6 +2640,26 @@ bool Database::markScanForegroundMetadataTerminal(int64_t scanSessionId,
     const bool alreadyTerminal = sqlite3_step(stmt) == SQLITE_ROW;
     returnStmt(existsSql, stmt);
     return alreadyTerminal;
+}
+
+std::vector<ScanUnreadableFile> Database::getScanForegroundUnreadableFiles(int64_t scanSessionId) {
+    std::vector<ScanUnreadableFile> files;
+    if (!m_db || scanSessionId <= 0) return files;
+    static const std::string sql =
+        "SELECT af.file_path, sfc.mini_reason, sfc.file_id FROM scan_foreground_completion sfc "
+        "INNER JOIN audio_files af ON af.id = sfc.file_id "
+        "WHERE sfc.scan_session_id = ? AND sfc.mini_state = ? AND sfc.mini_reason IN (?, ?) "
+        "ORDER BY af.file_path";
+    sqlite3_stmt* stmt = checkoutStmt(sql);
+    if (!stmt) return files;
+    sqlite3_bind_int64(stmt, 1, scanSessionId);
+    sqlite3_bind_int(stmt, 2, static_cast<int>(ScanForegroundTerminalState::Failed));
+    sqlite3_bind_text(stmt, 3, HarkenSearch::FileReadGuard::kReadFailedCode, -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 4, HarkenSearch::FileReadGuard::kReadStalledCode, -1, SQLITE_STATIC);
+    while (sqlite3_step(stmt) == SQLITE_ROW)
+        files.push_back({safeGetText(stmt, 0), safeGetText(stmt, 1), sqlite3_column_int64(stmt, 2)});
+    returnStmt(sql, stmt);
+    return files;
 }
 
 ScanForegroundCompletionCounts Database::getScanForegroundCompletionCounts(int64_t scanSessionId) {
@@ -17353,6 +17374,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
         bool ok = false;
         bool needsUpdate = false;
         bool scanTerminalFailure = false;
+        bool cancelled = false;  // stopped mid-read, not a failed file
         // Keep scan bookkeeping separate from cover_thumbs storage.
         std::string coverKey;
         std::vector<uint8_t> coverData;
@@ -17616,12 +17638,66 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 // Audio properties (duration, sample rate, channels)
                 const auto t0_audioInfo = std::chrono::steady_clock::now();
                 Platform::DatabaseAudioProbe::Status probeStatus = Platform::DatabaseAudioProbe::Status::Unsupported;
-                const bool audioInfoOk = readAudioFileInfo(
-                    wi.path, record.sampleRate, record.channels, record.totalFrames,
-                    record.durationSeconds, &record.wavPackLossless, &probeStatus);
+                // All of this file's reads run where a disk that stopped answering
+                // cannot hold this worker, so stopping the scan stays immediate.
+                struct FileReads {
+                    uint32_t sampleRate = 0;
+                    uint32_t channels = 0;
+                    uint64_t totalFrames = 0;
+                    float durationSeconds = 0.0f;
+                    std::optional<bool> wavPackLossless;
+                    Platform::DatabaseAudioProbe::Status status =
+                        Platform::DatabaseAudioProbe::Status::Unsupported;
+                    bool infoOk = false;
+                    std::chrono::steady_clock::time_point infoReadAt{};
+                    AudioMetadata metadata;
+                    bool metadataOk = false;
+                    AlbumArt art;
+                    bool artOk = false;
+                };
+                auto reads = std::make_shared<FileReads>();
+                bool readFailed = false;
+                const auto readOutcome = HarkenSearch::FileReadGuard::Run<FileReads>(
+                    wi.filePath, isCancelled, reads,
+                    [path = wi.path, filePath = record.filePath, readMetadataInline, completeImport](
+                        FileReads& out, const std::atomic<bool>&) {
+                        out.infoOk = readAudioFileInfo(
+                            path, out.sampleRate, out.channels, out.totalFrames,
+                            out.durationSeconds, &out.wavPackLossless, &out.status);
+                        out.infoReadAt = std::chrono::steady_clock::now();
+                        if (!out.infoOk && out.status == Platform::DatabaseAudioProbe::Status::Failure)
+                            return;
+                        HarkenSearch::FileReadGuard::NoteProgress();
+                        if (readMetadataInline)
+                            out.metadataOk = MetadataReader::readMetadata(filePath, out.metadata);
+                        HarkenSearch::FileReadGuard::NoteProgress();
+                        // Tags without a picture: try the artwork reader directly.
+                        if (completeImport && !(out.metadataOk && out.metadata.albumArt.hasData()))
+                            out.artOk = MetadataReader::readAlbumArt(filePath, out.art) && out.art.hasData();
+                    },
+                    &readFailed);
+                // A read error after the format was understood keeps the row: the file
+                // is in the library and its waveform step reports the bad part.
+                const bool completed = readOutcome == HarkenSearch::FileReadGuard::Outcome::Completed;
+                if (!completed || (readFailed && !reads->infoOk)) {
+                    wr.ok = false;
+                    wr.cancelled = readOutcome == HarkenSearch::FileReadGuard::Outcome::Cancelled;
+                    wr.scanTerminalFailure = true;
+                    wr.errorMessage = HarkenSearch::UnreadableAudioMessage(
+                        wi.filePath,
+                        /*stalled=*/!completed);
+                    return wr;
+                }
+                const bool audioInfoOk = reads->infoOk;
+                record.sampleRate = reads->sampleRate;
+                record.channels = reads->channels;
+                record.totalFrames = reads->totalFrames;
+                record.durationSeconds = reads->durationSeconds;
+                record.wavPackLossless = reads->wavPackLossless;
+                probeStatus = reads->status;
                 phaseReadAudioInfoUs.fetch_add(
                     (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() - t0_audioInfo).count(),
+                        reads->infoReadAt - t0_audioInfo).count(),
                     std::memory_order_relaxed);
                 if (!audioInfoOk) {
                     if (probeStatus == Platform::DatabaseAudioProbe::Status::Failure) {
@@ -17640,9 +17716,9 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 }
 
                 // Metadata (ID3, BWF, iXML, etc.) - extended metadata fields
-                const auto t0_metadata = std::chrono::steady_clock::now();
-                AudioMetadata metadata;
-                if (readMetadataInline && MetadataReader::readMetadata(record.filePath, metadata)) {
+                const auto t0_metadata = reads->infoReadAt;
+                AudioMetadata& metadata = reads->metadata;
+                if (reads->metadataOk) {
                     ApplyAudioMetadataToRecord(record, metadata);
                     // Complete import owns cover cache writes. Fast import
                     // leaves covers for demand load or explicit rebuild.
@@ -17665,10 +17741,9 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                     std::memory_order_relaxed);
 
                 const auto t0_coverWork = std::chrono::steady_clock::now();
-                // If metadata didn't have cover info, try reading album art directly
                 if (completeImport && !record.hasCover) {
-                    AlbumArt art;
-                    if (MetadataReader::readAlbumArt(record.filePath, art) && art.hasData()) {
+                    AlbumArt& art = reads->art;
+                    if (reads->artOk) {
                         record.hasCover = true;
                         uint64_t h = (uint64_t)XXH3_64bits(art.data.data(), art.data.size());
                         // T2.2: fallback 路径 cover_key 同样过 CoverModule::CanonicalCoverKey
@@ -18500,6 +18575,9 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 resultQ.pop();
             }
 
+            // The stop arrived while this file was being read: it did not fail.
+            if (wr.cancelled) continue;
+
             const std::string cbFileName = wr.record.fileName;
 
             // A file the scan gave up on is reported, never stored: flushing it would
@@ -18568,6 +18646,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
             while (!resultQ.empty()) {
                 WorkResult queued = std::move(resultQ.front());
                 resultQ.pop();
+                if (queued.cancelled) continue;
                 if (!queued.scanTerminalFailure && queued.ok) continue;
                 const std::string message = queued.errorMessage.empty()
                     ? ("Failed to scan file: " + queued.record.filePath)
@@ -18875,6 +18954,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                             if (fileId > 0 &&
                                 markBackfillPending(fileId, static_cast<int>(aura::BackfillJobKind::WaveformL1Overview))) {
                                 ++stats.waveformPendingCreated;
+                                if (scanForegroundSessionId > 0) stats.skippedWaveformFileIds.insert(fileId);
                                 if (scanForegroundSessionId > 0 &&
                                     !seedScanForegroundCompletionRows(
                                         scanForegroundSessionId,

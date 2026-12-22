@@ -140,6 +140,7 @@ def test_failure_rows_speak_plain_language_and_state_the_recorded_condition():
     assert entries["ScanUi_FailedSave"]["zh"] == "没能写入素材库"
     assert entries["ScanUi_FailedOther"]["zh"] == "其他问题"
     for key in ("ScanUi_SystemSaysFmt", "ScanUi_ReadFailureReason", "ScanUi_ReadFailureAdvice",
+                "ScanUi_DiskReadReason", "ScanUi_DiskStalledReason", "ScanUi_DiskReadAdvice",
                 "ScanUi_PathFolderReason", "ScanUi_PathMissingReason", "ScanUi_PathAdvice",
                 "ScanUi_SaveFailureReason", "ScanUi_SaveCoverReason", "ScanUi_SaveRollbackReason",
                 "ScanUi_SaveFailureAdvice", "ScanUi_OtherFailureReason", "ScanUi_OtherFailureAdvice"):
@@ -150,7 +151,8 @@ def test_failure_rows_speak_plain_language_and_state_the_recorded_condition():
     detail_ui = (ROOT / "src/ScanFailureDetailUi.h").read_text(encoding="utf-8")
     # Every category explains itself, and the recorded system detail is kept
     # separately so the row can show the concrete condition.
-    for key in ("ScanUi_ReadFailureReason", "ScanUi_PathFolderReason", "ScanUi_PathMissingReason",
+    for key in ("ScanUi_ReadFailureReason", "ScanUi_DiskReadReason", "ScanUi_DiskStalledReason",
+                "ScanUi_PathFolderReason", "ScanUi_PathMissingReason",
                 "ScanUi_SaveFailureReason", "ScanUi_SaveCoverReason", "ScanUi_SaveRollbackReason",
                 "ScanUi_OtherFailureReason"):
         assert key in detail_ui, key
