@@ -51,12 +51,40 @@ def test_ledger_has_no_unknown_and_every_entry_is_complete():
 
 
 def test_public_checks_run_the_guard_on_both_platforms():
+    # Each command is its own single-line step: a multi-line pwsh `run:` only
+    # reports the last command's exit code, which hid the checker failing on
+    # the Windows runner (independent acceptance of PR #517).
     workflow = (ROOT / ".github/workflows/public-checks.yml").read_text(encoding="utf-8")
     for job in ("windows-build:", "macos-build:"):
         body = workflow.split(job, 1)[1]
         body = re.split(r"\n  [a-z][a-z0-9-]*:\n", body, maxsplit=1)[0]
-        assert "python tools/platform_parity_check.py" in body, job
-        assert "tests/test_platform_parity_check.py" in body, job
+        assert re.search(r"(?m)^ +run: python tools/platform_parity_check\.py --summary$", body), job
+        assert re.search(r"(?m)^ +run: python -m pytest -q tests/test_platform_parity_check\.py$", body), job
+
+
+def _run_cli(root: Path, encoding: str):
+    import os
+    import subprocess
+    env = {**os.environ, "PYTHONIOENCODING": encoding}
+    return subprocess.run([sys.executable, str(ROOT / "tools/platform_parity_check.py"), "--root", str(root), "--summary"],
+                          capture_output=True, env=env)
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "ascii", "utf-8"])
+def test_cli_reports_green_and_red_on_a_non_utf8_console(mini: Path, encoding: str):
+    # The Windows runner console is cp1252; the Chinese report must not crash it.
+    ledger = mini / "docs/platform/platform-parity-ledger.json"
+    red = _run_cli(mini, encoding)
+    assert red.returncode == 1, red.stderr.decode("utf-8", "replace")
+    assert b"Traceback" not in red.stderr
+    assert "未登记的平台差异".encode("utf-8") in red.stderr
+    _, findings, _ = parity.check(mini, ledger)
+    ledger.write_text(json.dumps({"schema": 1, "items": [
+        {"kind": f.kind, "key": f.key, "feature": "测试", "status": "pending", "card": CARD} for f in findings
+    ]}, ensure_ascii=False), encoding="utf-8")
+    green = _run_cli(mini, encoding)
+    assert green.returncode == 0, green.stderr.decode("utf-8", "replace")
+    assert b"Traceback" not in green.stderr
 
 
 # ---------------------------------------------------------------------------

@@ -610,7 +610,15 @@ def summary(entries: Iterable[dict]) -> str:
     return "\n".join(rows)
 
 
+def _utf8_console() -> None:
+    """Report in UTF-8 whatever the console code page (Windows runners use cp1252)."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_console()
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--ledger", type=Path, default=None)

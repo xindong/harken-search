@@ -78,9 +78,9 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -r requirements-ci.txt
       - name: Check that every Windows-only step is wired on macOS or judged
-        run: |
-          python tools/platform_parity_check.py --summary
-          python -m pytest -q tests/test_platform_parity_check.py
+        run: python tools/platform_parity_check.py --summary
+      - name: Test the Windows/macOS parity check
+        run: python -m pytest -q tests/test_platform_parity_check.py
       - name: Configure a clean Windows build
         run: cmake -S . -B build/public -G "Visual Studio 17 2022" -A x64
       - name: Build product and delivery/input regression tests
@@ -147,9 +147,9 @@ jobs:
       - name: Run release notes packaging checks
         run: python -m pytest -q tests/test_release_notes_package_gate.py
       - name: Check that every Windows-only step is wired on macOS or judged
-        run: |
-          python tools/platform_parity_check.py --summary
-          python -m pytest -q tests/test_platform_parity_check.py
+        run: python tools/platform_parity_check.py --summary
+      - name: Test the Windows/macOS parity check
+        run: python -m pytest -q tests/test_platform_parity_check.py
       - name: Verify Apple Silicon runner
         run: test "$(uname -m)" = arm64
       - name: Configure a clean macOS build
