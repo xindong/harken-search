@@ -138,9 +138,12 @@ int main() {
     if (!Check(!played.isPlayed("/lib/wind.wav"),
                "other rows must stay unplayed"))
         return 1;
-    if (!Check(!MarkStartedPlaybackPlayed(played, true, "/lib/stone-impact.wav", 11) &&
-                   played.marks == 1,
-               "an already-played file must not be marked again"))
+    // Random play clears playedFileIds alone at the end of a round; replaying
+    // a file whose path is still marked must write its id again.
+    played.playedIds.clear();
+    if (!Check(MarkStartedPlaybackPlayed(played, true, "/lib/stone-impact.wav", 11) &&
+                   played.playedIds.count(11) == 1 && played.played.size() == 1,
+               "replaying an already-marked path must record its id again"))
         return 1;
     if (!Check(MarkStartedPlaybackPlayed(played, true, "/browse/loose.wav", -1) &&
                    played.isPlayed("/browse/loose.wav") && played.playedIds.size() == 1,

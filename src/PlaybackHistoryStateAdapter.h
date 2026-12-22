@@ -24,7 +24,9 @@ bool IsFilePlayed(const AppState& state, const std::string& filePath);
 // played colour follows the same event as the play_count write. Some start
 // paths (a double-click in single-click mode, a single click in double-click
 // mode) queue playback without reaching the click handler's mark. Leaves play
-// history alone. Returns true when the file was newly marked.
+// history alone. Marks on every started load, even when the path is already
+// marked: random play clears playedFileIds alone at the end of a round, so the
+// id has to be written again. Returns true when the file was marked.
 template <typename PlayedStateSink>
 bool MarkStartedPlaybackPlayed(
     PlayedStateSink& sink,
@@ -32,7 +34,6 @@ bool MarkStartedPlaybackPlayed(
     const std::string& filePath,
     std::int64_t fileId) {
     if (!playbackStarted || filePath.empty()) return false;
-    if (sink.isPlayed(filePath)) return false;
     sink.markPlayed(filePath, fileId);
     return true;
 }

@@ -41,9 +41,6 @@ bool MarkStartedPlaybackPlayed(
     std::int64_t fileId) {
     struct StateSink {
         AppState& state;
-        bool isPlayed(const std::string& path) const {
-            return IsFilePlayed(state, path);
-        }
         void markPlayed(const std::string& path, std::int64_t id) {
             RecordFilePlayed(state, path, id, false);
         }
