@@ -56,6 +56,7 @@
 #include <limits>
 #include "DiagnosticsLogger.h"
 #include "FileReadGuard.h"
+#include "ScanFileReadSteps.h"
 #include <cctype>
 #include <cwctype>
 #include <set>
@@ -14006,6 +14007,19 @@ std::vector<int64_t> Database::getFilesNeedingWaveformCache(int limit) {
     return result;
 }
 
+std::set<int64_t> Database::getWaveformFailedFileIds() {
+    std::set<int64_t> ids;
+    if (!m_db) return ids;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, "SELECT file_id FROM waveforms_db.waveforms WHERE status = 'failed'",
+                           -1, &stmt, nullptr) != SQLITE_OK) {
+        return ids;
+    }
+    while (sqlite3_step(stmt) == SQLITE_ROW) ids.insert(sqlite3_column_int64(stmt, 0));
+    sqlite3_finalize(stmt);
+    return ids;
+}
+
 int Database::countFilesNeedingWaveformCache() {
     if (!m_db) return 0;
 
@@ -17660,20 +17674,25 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 const auto readOutcome = HarkenSearch::FileReadGuard::Run<FileReads>(
                     wi.filePath, isCancelled, reads,
                     [path = wi.path, filePath = record.filePath, readMetadataInline, completeImport](
-                        FileReads& out, const std::atomic<bool>&) {
-                        out.infoOk = readAudioFileInfo(
-                            path, out.sampleRate, out.channels, out.totalFrames,
-                            out.durationSeconds, &out.wavPackLossless, &out.status);
-                        out.infoReadAt = std::chrono::steady_clock::now();
-                        if (!out.infoOk && out.status == Platform::DatabaseAudioProbe::Status::Failure)
-                            return;
-                        HarkenSearch::FileReadGuard::NoteProgress();
-                        if (readMetadataInline)
-                            out.metadataOk = MetadataReader::readMetadata(filePath, out.metadata);
-                        HarkenSearch::FileReadGuard::NoteProgress();
-                        // Tags without a picture: try the artwork reader directly.
-                        if (completeImport && !(out.metadataOk && out.metadata.albumArt.hasData()))
-                            out.artOk = MetadataReader::readAlbumArt(filePath, out.art) && out.art.hasData();
+                        FileReads& out, const std::atomic<bool>& stop) {
+                        HarkenSearch::ReadScanFileSteps(
+                            stop,
+                            [&] {
+                                out.infoOk = readAudioFileInfo(
+                                    path, out.sampleRate, out.channels, out.totalFrames,
+                                    out.durationSeconds, &out.wavPackLossless, &out.status);
+                                out.infoReadAt = std::chrono::steady_clock::now();
+                                return out.infoOk || out.status != Platform::DatabaseAudioProbe::Status::Failure;
+                            },
+                            [&] {
+                                if (readMetadataInline)
+                                    out.metadataOk = MetadataReader::readMetadata(filePath, out.metadata);
+                            },
+                            [&] {
+                                // Tags without a picture: try the artwork reader directly.
+                                if (completeImport && !(out.metadataOk && out.metadata.albumArt.hasData()))
+                                    out.artOk = MetadataReader::readAlbumArt(filePath, out.art) && out.art.hasData();
+                            });
                     },
                     &readFailed);
                 // A read error after the format was understood keeps the row: the file

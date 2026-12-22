@@ -896,13 +896,17 @@ void WaveformWorker::workerThread() {
 
         if (detailPolicy.persistMainDetail) {
             WaveformExtractResult detail;
-            if (WaveformExtractor::ExtractDetail(
-                    filePath,
-                    detailPolicy.targetPeaks,
-                    true,
-                    detail,
-                    &m_cancelRequested) &&
-                !detail.peaks.empty()) {
+            // A full rebuild that also wants the list meters measures them from
+            // the same decode instead of queueing a second full read of the file.
+            WaveformData rebuildMeters;
+            bool rebuildMetersReady = false;
+            const bool detailOk = (req.fullRebuild && req.wantMeterData)
+                ? AudioEngine::extractDetailAndMeters(
+                      filePath, detailPolicy.targetPeaks, detail, rebuildMeters,
+                      rebuildMetersReady, &m_cancelRequested)
+                : WaveformExtractor::ExtractDetail(
+                      filePath, detailPolicy.targetPeaks, true, detail, &m_cancelRequested);
+            if (detailOk && !detail.peaks.empty()) {
                 if (!deferDbWrites &&
                     m_db->saveWaveformDetail(req.fileId, detail.peaks, detail.minPeaks, detail.channels)) {
                     // Adaptive DBs (miniTargetPeaks sentinel <=0) derive the mini
@@ -945,7 +949,9 @@ void WaveformWorker::workerThread() {
                             m_db->saveMiniWaveformEnvelopeByPath(filePath,
                                                                 miniFromDetail,
                                                                 miniMinFromDetail,
-                                                                -200.0f,
+                                                                (rebuildMetersReady && rebuildMeters.hasTrueRms)
+                                                                    ? rebuildMeters.trueRmsDbfs
+                                                                    : -200.0f,
                                                                 miniChannels);
                         if (req.fullRebuild) {
                             if (!miniSaved) {
@@ -962,7 +968,26 @@ void WaveformWorker::workerThread() {
                             result.waveform.isStereo = miniChannels >= 2;
                             result.waveform.filePath = filePath;
                             result.waveform.isReady = true;
-                            result.needsMeterFollowup = req.wantMeterData;
+                            if (rebuildMetersReady) {
+                                result.waveform.trueRmsDbfs = rebuildMeters.trueRmsDbfs;
+                                result.waveform.hasTrueRms = rebuildMeters.hasTrueRms;
+                                if (rebuildMeters.hasLoudnessData) {
+                                    result.waveform.integratedLUFS = rebuildMeters.integratedLUFS;
+                                    result.waveform.momentaryLUFS = rebuildMeters.momentaryLUFS;
+                                    result.waveform.shortTermLUFS = rebuildMeters.shortTermLUFS;
+                                    result.waveform.truePeakDBTP = rebuildMeters.truePeakDBTP;
+                                    result.waveform.hasLoudnessData = true;
+                                    m_db->saveLoudnessByPath(filePath,
+                                                             rebuildMeters.integratedLUFS,
+                                                             rebuildMeters.momentaryLUFS,
+                                                             rebuildMeters.shortTermLUFS,
+                                                             rebuildMeters.truePeakDBTP);
+                                }
+                            }
+                            // Only a file whose meters could not come from this decode
+                            // still gets the separate meter pass.
+                            result.needsMeterFollowup = req.wantMeterData &&
+                                !(rebuildMetersReady && rebuildMeters.hasLoudnessData);
                         }
                     }
                     DIAG_ACTION_FMT("Waveform",

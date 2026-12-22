@@ -44,6 +44,7 @@ struct TransportEffectVisibility {
 
 // ma_audio_buffer is a miniaudio typedef and cannot be forward-declared.
 class CenterSenseDataSource;
+struct WaveformExtractResult;
 struct PcmAudioBufferState;
 
 // Output device info for device selection UI
@@ -485,6 +486,15 @@ public:
                                         int targetPeaks = 100,
                                         const std::atomic<bool>* cancelFlag = nullptr,
                                         bool collectPeaks = true);
+    static bool generateWaveformFromChunks(
+        const std::function<uint64_t(float*, uint64_t)>& readChunk,
+        uint32_t channels,
+        uint32_t sampleRate,
+        uint64_t declaredTotalFrames,
+        int targetPeaks,
+        WaveformData& outWaveform,
+        const std::atomic<bool>* cancelFlag,
+        bool collectPeaks);
     static bool generateWaveformFromOpenDecoder(
         Platform::AudioDataSource::Decoder& decoder,
         uint32_t channels,
@@ -494,6 +504,28 @@ public:
         WaveformData& outWaveform,
         const std::atomic<bool>* cancelFlag,
         bool collectPeaks = true);
+    // generateWaveformFromOpenDecoder over samples that are already decoded:
+    // the same arithmetic, so the same file gives the same meters either way.
+    static bool generateWaveformFromSamples(const float* interleaved,
+                                            uint64_t totalFrames,
+                                            uint32_t channels,
+                                            uint32_t sampleRate,
+                                            uint64_t declaredTotalFrames,
+                                            int targetPeaks,
+                                            WaveformData& outWaveform,
+                                            const std::atomic<bool>* cancelFlag,
+                                            bool collectPeaks = true);
+    // Main-view detail plus the list meters (true RMS, loudness) from a single
+    // decode of the file. metersReady is false when the detail came from a
+    // path that does not keep the decoded samples (MediaFoundation formats,
+    // files too long to hold in memory); the caller then measures separately,
+    // as before, so the meter values never come from a different decoder.
+    static bool extractDetailAndMeters(const std::string& filePath,
+                                       int detailTargetPeaks,
+                                       WaveformExtractResult& outDetail,
+                                       WaveformData& outMeters,
+                                       bool& metersReady,
+                                       const std::atomic<bool>* cancelFlag = nullptr);
     // Decode an entire file to native-rate/channels interleaved f32.
     static bool DecodeFileToInterleavedF32(const std::string& filePath,
                                            std::vector<float>& outSamples,

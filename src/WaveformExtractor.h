@@ -28,6 +28,14 @@ struct WaveformExtractResult {
 // cancellation failure through WaveformExtractResult. Callers provide valid
 // UTF-8 paths and serialize one extractor instance; no backend handle escapes.
 class WaveformExtractor {
+private:
+    static bool ExtractDetailKeeping(const std::string& filePath,
+                                     int targetPeaks,
+                                     bool withRms,
+                                     WaveformExtractResult& out,
+                                     const std::atomic<bool>* cancelFlag,
+                                     HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer* keepDecoded);
+
 public:
     static constexpr int kSchemaVersion = 1;
     // PRODUCTION: must be >= 4 — lowering disables decoded-frame timeline logic
@@ -66,6 +74,16 @@ public:
                               bool withRms,
                               WaveformExtractResult& out,
                               const std::atomic<bool>* cancelFlag = nullptr);
+
+    // ExtractDetail that also hands back the decoded file when the detail was
+    // built from the shared miniaudio decoder in a single pass. outDecoded is
+    // left empty for every other path (MediaFoundation formats, two-pass).
+    static bool ExtractDetailReturningDecoded(const std::string& filePath,
+                                              int targetPeaks,
+                                              bool withRms,
+                                              WaveformExtractResult& out,
+                                              const std::atomic<bool>* cancelFlag,
+                                              HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer& outDecoded);
 
     static bool ExtractExactMonoEnvelope(const std::string& filePath,
                                          int targetPeaks,

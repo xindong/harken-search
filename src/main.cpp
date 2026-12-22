@@ -225,6 +225,7 @@
 #include "LoadAllBatchRuntime.h"
 #include "SingleMusicAnalysisResultWorkflow.h"
 #include "WaveformRebuildRecordWorkflow.h"
+#include "WaveformRebuildEta.h"
 #include "WaveformRebuildBatchLifecycle.h"
 #include "WaveformRebuildCancellationRecovery.h"
 #include "WaveformRebuildCancellationRecoveryStateAdapter.h"
@@ -13648,6 +13649,8 @@ static bool StartWaveformRebuild(AppState& state,
     state.waveformRebuildMiniTotal = miniTotal;
     state.waveformRebuildDetailTotal = detailTotal;
     state.waveformRebuildActive   = true;
+    state.waveformRebuildStartedAt = std::chrono::steady_clock::now();
+    state.waveformRebuildPaceLoggedAt = state.waveformRebuildStartedAt;
     DIAG_SYSTEM_FMT("Database",
         "Waveform rebuild state initialized: mode=%s policy=%s total=%lld mini=%lld detail=%lld db=%s",
         fullRebuild ? "full" : "incremental",
@@ -14056,7 +14059,11 @@ static bool StartFullWaveformRebuild(AppState& state) {
     state.waveformMiniCacheMiss.clear();
     const int64_t rebuildTotal = state.database.countAllFilesForWaveformRebuild();
     const int64_t detailTotal = state.database.countFilesEligibleForPersistentDetailCache();
-    return StartWaveformRebuild(state, true, rebuildTotal, rebuildTotal, detailTotal);
+    if (!StartWaveformRebuild(state, true, rebuildTotal, rebuildTotal, detailTotal)) return false;
+    // Files that failed before are done last: a bad file on a failing disk
+    // keeps the disk busy, and everything else should be finished by then.
+    state.waveformRebuildKnownBadIds = state.database.getWaveformFailedFileIds();
+    return true;
 }
 
 static void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state) {
@@ -14197,6 +14204,17 @@ static void PumpWaveformRebuild(AppState& state) {
         state.adaptiveMiniWaveformFormatStampPending =
             lifecycle.finalization.state.stampPending;
         if (lifecycle.decision == aura::waveform_rebuild::
+                WaveformRebuildBatchLifecycleDecision::RebuildCompleted &&
+            !state.waveformRebuildDeferred.empty()) {
+            // Every other file is done; now the ones held back as known bad.
+            DIAG_SYSTEM_FMT("Waveform",
+                            "Waveform rebuild deferred pass: files=%zu",
+                            state.waveformRebuildDeferred.size());
+            state.waveformRebuildBatch = std::move(state.waveformRebuildDeferred);
+            state.waveformRebuildDeferred.clear();
+            state.waveformRebuildKnownBadIds.clear();
+            state.waveformRebuildBatchIdx = 0;
+        } else if (lifecycle.decision == aura::waveform_rebuild::
                 WaveformRebuildBatchLifecycleDecision::RebuildCompleted) {
             if (lifecycle.finalization.stampAttempted) {
                 DIAG_SYSTEM_FMT("Waveform",
@@ -14204,13 +14222,18 @@ static void PumpWaveformRebuild(AppState& state) {
                                 lifecycle.finalization.stampSucceeded ? 1 : 0,
                                 state.currentDbPathUtf8.c_str());
             }
+            const double rebuildSeconds = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - state.waveformRebuildStartedAt).count();
             DIAG_SYSTEM_FMT("Database",
-                "Waveform rebuild complete: mode=%s total=%lld progress=%lld skipped=%d failed=%d",
+                "Waveform rebuild complete: mode=%s total=%lld progress=%lld skipped=%d failed=%d seconds=%.1f perMinute=%.1f",
                 state.waveformRebuildFullMode ? "full" : "incremental",
                 (long long)state.waveformRebuildTotal,
                 (long long)state.waveformRebuildProgress,
                 state.waveformRebuildSkipped,
-                state.waveformRebuildFailed);
+                state.waveformRebuildFailed,
+                rebuildSeconds,
+                aura::waveform_rebuild::EstimateWaveformRebuildPace(
+                    state.waveformRebuildProgress, state.waveformRebuildTotal, rebuildSeconds).filesPerMinute);
             g_waveformRebuildRuntimeState.Reset(state, false);
             return;
         }
@@ -14237,13 +14260,30 @@ static void PumpWaveformRebuild(AppState& state) {
                   pending},
                  state.waveformRebuildFullMode,
                  g_waveformRebuildRuntimeState.incrementalMiniOnly(),
-                 g_waveformRebuildRuntimeState.batchMiniOnly()});
+                 g_waveformRebuildRuntimeState.batchMiniOnly(),
+                 &state.waveformRebuildKnownBadIds,
+                 &state.waveformRebuildDeferred});
         state.waveformRebuildBatchIdx = recordResult.state.batchIndex;
         state.waveformRebuildOffset = recordResult.state.offset;
         state.waveformRebuildProgress = recordResult.state.progress;
         state.waveformRebuildFailed = recordResult.state.failed;
         state.waveformRebuildSkipped = recordResult.state.skipped;
         pending = recordResult.state.pending;
+    }
+    const auto paceNow = std::chrono::steady_clock::now();
+    if (paceNow - state.waveformRebuildPaceLoggedAt >= std::chrono::seconds(30)) {
+        state.waveformRebuildPaceLoggedAt = paceNow;
+        const auto pace = aura::waveform_rebuild::EstimateWaveformRebuildPace(
+            state.waveformRebuildProgress, state.waveformRebuildTotal,
+            std::chrono::duration<double>(paceNow - state.waveformRebuildStartedAt).count());
+        DIAG_SYSTEM_FMT("Waveform",
+            "Waveform rebuild pace: done=%lld total=%lld failed=%d heldBack=%zu perMinute=%.1f remainingSeconds=%.0f",
+            (long long)state.waveformRebuildProgress,
+            (long long)state.waveformRebuildTotal,
+            state.waveformRebuildFailed,
+            state.waveformRebuildDeferred.size(),
+            pace.filesPerMinute,
+            pace.remainingSeconds.value_or(-1.0));
     }
 }
 

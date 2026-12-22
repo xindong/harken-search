@@ -1059,6 +1059,61 @@ endif()
 add_test(NAME TestUnreadableAudioFile COMMAND TestUnreadableAudioFile)
 aura_set_test_labels(TestUnreadableAudioFile db)
 
+# A full waveform rebuild decodes each file once with unchanged results, a
+# paused scan stops reading, and a stuck file does not hold up the others.
+add_executable(TestFullRebuildSpeed EXCLUDE_FROM_ALL
+    tests/test_full_rebuild_speed.cpp
+    tests/test_database_link_stubs.cpp
+    tests/test_appstate_link_stubs.cpp
+    src/AppState.cpp
+    src/FileTypeVisibilityPolicy.cpp
+    src/Database.cpp
+    src/CoverReplacementFoundation.cpp
+    src/BackfillQueue.cpp
+    src/ScanFailureHistory.cpp
+    src/BackfillWorkerPool.cpp
+    src/PathUtils.cpp
+    src/platform/file_watcher.cpp
+    src/platform/filesystem_win32.cpp
+    src/Utils.cpp
+    src/MetadataReader.cpp
+    src/SearchQuery.cpp
+    src/AudioEngine.cpp
+    src/platform/audio_playback_miniaudio.cpp
+    src/TagVocabularyMapper.cpp
+    src/DiagnosticsLogger.cpp
+    src/CenterSenseDataSource.cpp
+    src/CenterSenseDsp.cpp
+    src/WaveformExtractor.cpp
+    src/NativeFloatReader.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    ${AURO_AUDIO_TEXT_SOURCE}
+    src/TimeStretch.cpp
+    ${SQLITE_SOURCES}
+)
+target_include_directories(TestFullRebuildSpeed PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
+    ${SQLITE_DIR}
+    ${IMGUI_DIR}
+)
+harken_link_database_behavior_test(TestFullRebuildSpeed)
+target_compile_definitions(TestFullRebuildSpeed PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
+    HARKEN_FILE_READ_TEST_HOOKS
+    HARKEN_TEST_DECODER_OPEN_COUNT
+)
+if(MSVC)
+    target_compile_options(TestFullRebuildSpeed PRIVATE /W3 /MP /utf-8)
+    set_target_properties(TestFullRebuildSpeed PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestFullRebuildSpeed COMMAND TestFullRebuildSpeed)
+aura_set_test_labels(TestFullRebuildSpeed db)
+
 # T1.3: head+tail+size XXH3 stream hash anti-collision ctest.
 # See docs/plans/2026-04-30-cover-folder-canonical-key-refactor.md (T1.3)
 
@@ -6395,6 +6450,7 @@ foreach(_auro_db_behavior_target
     TestFuzzySearchPrd
     TestBackfillRecoveryWorker
     TestUnreadableAudioFile
+    TestFullRebuildSpeed
     TestScanWaveformCacheContract
     TestWaveformFailureQueue
     TestImportPrecomputeWaveform
@@ -7272,6 +7328,7 @@ foreach(_auro_utils_test IN ITEMS
     TestFuzzySearchPrd
     TestBackfillRecoveryWorker
     TestUnreadableAudioFile
+    TestFullRebuildSpeed
     TestScanWaveformCacheContract
     TestWaveformFailureQueue
     TestScanPauseResume
@@ -7351,6 +7408,7 @@ set(AURO_WAVEFORM_TEXT_ENCODING_TARGETS
     TestFuzzySearchPrd
     TestBackfillRecoveryWorker
     TestUnreadableAudioFile
+    TestFullRebuildSpeed
     TestScanWaveformCacheContract
     TestScanPauseResume
     TestImportPrecomputeWaveform
@@ -7421,6 +7479,7 @@ set(AURO_METADATA_LEGACY_TAG_CONTENT_TARGETS
     TestFuzzySearchPrd
     TestBackfillRecoveryWorker
     TestUnreadableAudioFile
+    TestFullRebuildSpeed
     TestScanWaveformCacheContract
     TestScanPauseResume
     TestImportPrecomputeWaveform
@@ -7452,6 +7511,7 @@ set(AURO_SEARCH_TEXT_GB2312_TARGETS
     TestFuzzySearchPrd
     TestBackfillRecoveryWorker
     TestUnreadableAudioFile
+    TestFullRebuildSpeed
     TestScanWaveformCacheContract
     TestScanPauseResume
     TestImportPrecomputeWaveform
@@ -7708,7 +7768,7 @@ endif()
 foreach(_auro_diagnostics_test IN ITEMS
     TestStage6FileWatcherProbe TestStage6PlaybackLoadSeekProbe TestStage6ScanTerminalThroughputProbe
     TestSearchSemanticMatrix TestDbSearchFacets TestTrigramE2E TestFuzzySearchPrd
-    TestBackfillRecoveryWorker TestUnreadableAudioFile TestScanWaveformCacheContract TestScanPauseResume
+    TestBackfillRecoveryWorker TestUnreadableAudioFile TestFullRebuildSpeed TestScanWaveformCacheContract TestScanPauseResume
     TestImportPrecomputeWaveform TestCoverClickPerf TestCoverDiagnostics TestStartupReconciliation
     TestProcessedFileExport TestSingleChannelExport TestSearchWorkspace TestMultiTabSync
     TestSubPlaylists TestSetPlaylistParent TestCubaseDirectInsertContract TestDatabaseFeatures

@@ -6394,6 +6394,69 @@ bool AudioEngine::generateWaveformFromOpenDecoder(
     WaveformData& outWaveform,
     const std::atomic<bool>* cancelFlag,
     bool collectPeaks) {
+    return generateWaveformFromChunks(
+        [&decoder](float* buffer, uint64_t frames) {
+            return (uint64_t)Platform::AudioDataSource::ReadPcmFrames(
+                Platform::AudioDataSource::BorrowDataSource(decoder), buffer, frames).framesRead;
+        },
+        channels, sampleRate, declaredTotalFrames, targetPeaks, outWaveform, cancelFlag, collectPeaks);
+}
+
+bool AudioEngine::generateWaveformFromSamples(const float* interleaved,
+                                              uint64_t totalFrames,
+                                              uint32_t channels,
+                                              uint32_t sampleRate,
+                                              uint64_t declaredTotalFrames,
+                                              int targetPeaks,
+                                              WaveformData& outWaveform,
+                                              const std::atomic<bool>* cancelFlag,
+                                              bool collectPeaks) {
+    if (!interleaved || totalFrames == 0) return false;
+    const uint64_t stride = channels == 0 ? 1 : channels;
+    uint64_t cursor = 0;
+    return generateWaveformFromChunks(
+        [&](float* buffer, uint64_t frames) {
+            const uint64_t take = std::min<uint64_t>(frames, totalFrames - cursor);
+            std::copy_n(interleaved + cursor * stride, (size_t)(take * stride), buffer);
+            cursor += take;
+            return take;
+        },
+        channels, sampleRate, declaredTotalFrames, targetPeaks, outWaveform, cancelFlag, collectPeaks);
+}
+
+bool AudioEngine::extractDetailAndMeters(const std::string& filePath,
+                                         int detailTargetPeaks,
+                                         WaveformExtractResult& outDetail,
+                                         WaveformData& outMeters,
+                                         bool& metersReady,
+                                         const std::atomic<bool>* cancelFlag) {
+    metersReady = false;
+    outMeters = {};
+    HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer decoded;
+    if (!WaveformExtractor::ExtractDetailReturningDecoded(
+            filePath, detailTargetPeaks, true, outDetail, cancelFlag, decoded)) {
+        return false;
+    }
+    if (decoded.interleaved.empty() || decoded.totalFrames == 0) return true;
+    // Peaks off: only the meters, the way the separate meter pass asks for them.
+    metersReady = generateWaveformFromSamples(
+        decoded.interleaved.data(), decoded.totalFrames, decoded.channels, decoded.sampleRate,
+        decoded.totalFrames, 100, outMeters, cancelFlag, false);
+    if (!metersReady) outMeters = {};
+    return true;
+}
+
+// One body for the decoder and for samples already in memory, so the meters a
+// file gets do not depend on which of the two produced them.
+bool AudioEngine::generateWaveformFromChunks(
+    const std::function<uint64_t(float*, uint64_t)>& readChunk,
+    uint32_t channels,
+    uint32_t sampleRate,
+    uint64_t declaredTotalFrames,
+    int targetPeaks,
+    WaveformData& outWaveform,
+    const std::atomic<bool>* cancelFlag,
+    bool collectPeaks) {
     if (channels == 0) channels = 1;
     if (sampleRate == 0) sampleRate = 48000;
     if (targetPeaks <= 0) return false;
@@ -6464,11 +6527,7 @@ bool AudioEngine::generateWaveformFromOpenDecoder(
             cancelled = true;
             break;
         }
-        const auto readResult = Platform::AudioDataSource::ReadPcmFrames(
-            Platform::AudioDataSource::BorrowDataSource(decoder),
-            buffer.data(),
-            kWaveChunkFrames);
-        uint64_t framesRead = readResult.framesRead;
+        uint64_t framesRead = readChunk(buffer.data(), kWaveChunkFrames);
         if (framesRead == 0) break;
 
         for (uint64_t frame = 0; frame < framesRead; ++frame) {
