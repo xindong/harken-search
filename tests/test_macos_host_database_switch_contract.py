@@ -21,6 +21,7 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
             r"if \(state\.dbSwitchNeedsRefresh\) \{ "
             r"state\.dbSwitchNeedsRefresh = false; "
             r"RefreshSearchResults\(state, true\); \} "
+            r"PumpFolderSubtreeRemoval\(state\); "
             r"PumpDatabaseSwitchIfPending\(state\); "
             r"if \(state\.dbSwitchSettleFramesRemaining > 0\) \{ "
             r"--state\.dbSwitchSettleFramesRemaining; \} .*RenderUI\(state\);",

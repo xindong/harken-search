@@ -268,6 +268,9 @@ void WaitForDatabaseSwitchThread();
 void ShutdownSelectedWaveformRebuild();
 // 轮询异步随机池构建结果
 void PumpInitRandomSamplingPoolIfPending(AppState& state);
+// Applies a finished background folder removal (list refresh, task notice).
+// Both desktop hosts call it every frame before PumpDatabaseSwitchIfPending.
+void PumpFolderSubtreeRemoval(AppState& state);
 // 加载完成后应用 Mini 波形预设跳转点并跳过开头无声（在 pumpLoadFileIfPending 为 true 时由主循环调用）
 void OnAudioLoadPumped(AppState& state);
 // 每帧可调：当有波形数据时根据阈值 seek 到首个有音位置（加载完成时波形常未就绪，故需每帧尝试直到有数据）

@@ -25,9 +25,11 @@
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
 #include "CoverCachedKeyItemBuilder.h"
+#include "CoverKeyCachePersistenceWorkflow.h"
 #include "CoverModule.h"
 #include "FileBrowser.h"
 #include "Localization.h"
+#include "ModuleUI.h"
 #include "PlaybackHistoryStateAdapter.h"
 #include "RelinkWorkflow.h"
 #include "StartupWebUi.h"
@@ -892,14 +894,19 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         }
     } else if (_appState) {
         AppState& state = *_appState;
+        // Same completion order as the Windows frame loop: the deferred
+        // refresh after a switch, a finished folder removal, the database
+        // switch, then the random-audition pool built for the new results.
         if (state.dbSwitchNeedsRefresh) {
             state.dbSwitchNeedsRefresh = false;
             RefreshSearchResults(state, true);
         }
+        PumpFolderSubtreeRemoval(state);
         PumpDatabaseSwitchIfPending(state);
         if (state.dbSwitchSettleFramesRemaining > 0) {
             --state.dbSwitchSettleFramesRemaining;
         }
+        PumpInitRandomSamplingPoolIfPending(state);
         PumpFinderDropImport(state);
 
         if (state.needsDatabaseRefresh.load() && !state.dbSwitchInProgress &&
@@ -968,6 +975,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     glClearColor(clear.x, clear.y, clear.z, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    // Mini waveform textures replaced this frame are no longer referenced by
+    // the submitted draw data; release them while the context is current.
+    FlushDeferredMiniWaveTextureDeletes();
     [[self.glView openGLContext] flushBuffer];
     if (_startup.active()) {
         // The shared progress bar animates for 280 ms. The native Ready
@@ -1062,6 +1072,18 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     }
     [[self.glView openGLContext] makeCurrentContext];
     CoverModule::ShutdownCoverWallPrecache();
+    if (_appState) {
+        // Windows exit order: jobs holding the library connection finish
+        // before it closes, the cover-key cache flushes after the last
+        // writer, and audio stops before the caches are released.
+        _appState->backfillQueue.onDbClosing(_appState->backfillDbGeneration);
+        _appState->folderRemoval.Wait();
+        _appState->metadataBatch.RequestCancel();
+        _appState->metadataBatch.Join();
+        _appState->database.close();
+        aura::cover_cache::FlushPersistence();
+        _appState->audioEngine.shutdown();
+    }
     CoverModule::ClearAllCoverCaches();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();
