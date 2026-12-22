@@ -14172,8 +14172,11 @@ static void PumpWaveformRebuild(AppState& state) {
         // Wait only for the worker thread queue to drain before fetching next batch.
         // UI browsing queues (urgent/normal) are continuously replenished by the
         // file list renderer and must NOT block rebuild completion.
+        // A file finished after this frame took the worker's results is not
+        // done for the rebuild until its result has been read.
         batchGateInput.workerPending =
-            (size_t)state.waveformWorker.pendingCount();
+            (size_t)state.waveformWorker.pendingCount() +
+            (size_t)state.waveformWorker.undeliveredResultCount();
     }
     const auto batchGate =
         aura::waveform_rebuild::EvaluateWaveformRebuildBatchGate(batchGateInput);

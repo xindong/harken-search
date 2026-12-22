@@ -94,6 +94,8 @@ public:
     // maxResults: 每帧最多处理的结果数
     // 返回实际取出的结果数
     int pollResults(std::vector<WaveformResult>& outResults, int maxResults = 3);
+    // Results finished by the workers but not yet taken by pollResults.
+    int undeliveredResultCount() const;
     void enqueueFailurePersistence(const WaveformResult& result);
     
     // 检查是否有待处理的请求

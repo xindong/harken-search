@@ -28,3 +28,17 @@ def test_failed_full_rebuild_result_counts_once_and_not_when_cancelled():
     )
     assert match, "failed full-rebuild results must add to waveformRebuildFailed before being recorded"
     assert main.count("++state.waveformRebuildFailed;") == 1
+
+
+def test_rebuild_does_not_close_before_the_last_result_is_read():
+    # The frame reads worker results before it pumps the rebuild. A file that
+    # finished in between used to let the rebuild close with its result unread,
+    # so the last failure never reached the count.
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    assert (
+        "(size_t)state.waveformWorker.pendingCount() +\n"
+        "            (size_t)state.waveformWorker.undeliveredResultCount();"
+    ) in main
+    source = (ROOT / "src/AsyncWorker.cpp").read_text(encoding="utf-8")
+    body = source.split("int WaveformWorker::undeliveredResultCount() const {", 1)[1].split("\n}", 1)[0]
+    assert "m_resultQueue.size()" in body

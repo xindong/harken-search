@@ -528,6 +528,11 @@ bool WaveformWorker::hasPendingRequests() const {
     return !m_requestQueue.empty();
 }
 
+int WaveformWorker::undeliveredResultCount() const {
+    std::lock_guard<std::mutex> lk(m_resultMutex);
+    return (int)m_resultQueue.size();
+}
+
 int WaveformWorker::pendingCount() const {
     std::lock_guard<std::mutex> lk(m_requestMutex);
     return (int)m_requestQueue.size() +
