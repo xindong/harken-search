@@ -516,10 +516,12 @@ public:
                                             const std::atomic<bool>* cancelFlag,
                                             bool collectPeaks = true);
     // Main-view detail plus the list meters (true RMS, loudness) from a single
-    // decode of the file. metersReady is false when the detail came from a
-    // path that does not keep the decoded samples (MediaFoundation formats,
-    // files too long to hold in memory); the caller then measures separately,
-    // as before, so the meter values never come from a different decoder.
+    // decode of the file; the meters are measured on a helper thread while the
+    // file is still being read (no second reader, same samples, same order).
+    // metersReady is false when the detail came from a path that does not
+    // stream its samples (MediaFoundation formats, files too long to hold in
+    // memory); the caller then measures separately, as before, so the meter
+    // values never come from a different decoder.
     static bool extractDetailAndMeters(const std::string& filePath,
                                        int detailTargetPeaks,
                                        WaveformExtractResult& outDetail,

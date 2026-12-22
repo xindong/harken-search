@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,17 @@ struct WaveformExtractResult {
     bool  hasTrueRms = false;
 };
 
+// Receives the samples of a single-pass detail decode while the file is being
+// read, so other arithmetic over the same samples can run alongside the read.
+// chunk is called on the reading thread, in file order; finish is called once
+// on that thread when the extraction ends, with complete=true only when every
+// sample of the file went through chunk. It may run after the caller gave up
+// on a stuck file, so it must own everything it touches.
+struct DetailSampleSink {
+    std::function<void(const float* interleaved, uint64_t frames, uint32_t channels, uint32_t sampleRate)> chunk;
+    std::function<void(bool complete)> finish;
+};
+
 // @stage7-contract
 // API contract: extraction returns owned value vectors and reports decode or
 // cancellation failure through WaveformExtractResult. Callers provide valid
@@ -34,7 +47,8 @@ private:
                                      bool withRms,
                                      WaveformExtractResult& out,
                                      const std::atomic<bool>* cancelFlag,
-                                     HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer* keepDecoded);
+                                     HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer* keepDecoded,
+                                     const std::shared_ptr<DetailSampleSink>& sink);
 
 public:
     static constexpr int kSchemaVersion = 1;
@@ -78,12 +92,14 @@ public:
     // ExtractDetail that also hands back the decoded file when the detail was
     // built from the shared miniaudio decoder in a single pass. outDecoded is
     // left empty for every other path (MediaFoundation formats, two-pass).
+    // sink, when given, sees the same samples as they are decoded.
     static bool ExtractDetailReturningDecoded(const std::string& filePath,
                                               int targetPeaks,
                                               bool withRms,
                                               WaveformExtractResult& out,
                                               const std::atomic<bool>* cancelFlag,
-                                              HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer& outDecoded);
+                                              HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer& outDecoded,
+                                              const std::shared_ptr<DetailSampleSink>& sink = {});
 
     static bool ExtractExactMonoEnvelope(const std::string& filePath,
                                          int targetPeaks,
