@@ -3275,10 +3275,17 @@ public:
 };
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 static constexpr bool kExternalFileDragAvailable = true;
 #else
 static constexpr bool kExternalFileDragAvailable = false;
+#endif
+// Grabbing the top band of the main waveform to drag it out stays Windows-only;
+// the macOS waveform keeps its own region drag (BUG-20261221-MAC-LIST-DRAG-OUT scope).
+#ifdef _WIN32
+static constexpr bool kWaveformTopZoneDragAvailable = true;
+#else
+static constexpr bool kWaveformTopZoneDragAvailable = false;
 #endif
 
 // Drag operation guard to prevent multiple triggers
@@ -3429,6 +3436,9 @@ static bool TryGetCachedDragPeaks(const std::string& pathUtf8, std::vector<float
 void SuppressDefaultDragImage(IDataObject* dataObject);
 
 // Start drag operation for files
+#endif
+#ifdef __APPLE__
+bool StartMacAudioFileDrags(const std::vector<std::string>& paths);
 #endif
 
 void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,
@@ -3591,9 +3601,34 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         }
         finalizeDragState(false);
     }
+#elif defined(__APPLE__)
+    // AppKit runs the drag session on its own and returns at once, so the row
+    // that called us stays active until it ends. One attempt per mouse press,
+    // like the modal Windows drag; no drag card or window hiding on macOS.
+    (void)origin;
+    (void)fileFormat;
+    if (files.empty() || g_isDragging || g_dragInitiated) return;
+    g_dragInitiated = true;
+    if (!StartMacAudioFileDrags(files)) {
+        if (g_appState) {
+            g_appState->loadErrorToast = L(Misc_DragFailed);
+            g_appState->loadErrorToastUntil = ImGui::GetTime() + 6.0;
+        }
+        return;
+    }
+    // Release the row so letting go does not count as a click on it (no
+    // selection change, no audition). g_dragInitiated stays set until the
+    // release frame, which already cancels the deferred single-select, so the
+    // multi-selection stays like Windows. g_dragCompleted is not set: nothing
+    // on macOS would clear it before the next file-row press, and it would
+    // block folder clicks in the browser. (The macOS host never counts
+    // g_suppressImGuiDragTooltipFrames down, so that is not set either.)
+    ImGui::ClearActiveID();
+    MaybePausePlaybackOnInScopeDragStart();
 #else
     (void)files;
     (void)origin;
+    (void)fileFormat;
 #endif
 }
 
@@ -3749,6 +3784,9 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
                                        keepHarkenSearchProcessingSuffix, harkenMetaJson)) {
         ImGui::ClearActiveID();
 #ifdef __APPLE__
+        // One attempt per mouse press: list and browser rows call this every
+        // frame while the press is active, and AppKit returns at once.
+        g_dragInitiated = true;
         if (StartMacAudioFileDrag(files.front())) {
             MaybePausePlaybackOnInScopeDragStart();
         } else {
@@ -4144,7 +4182,11 @@ static bool BuildTransferPayloadForPaths(AudioEngine& engine,
         if (sourcePaths[i].empty()) continue;
 
         std::string normalizedPath = sourcePaths[i];
+#ifdef _WIN32
+        // Windows paths only; macOS keeps its native '/' paths so AppKit and
+        // the exporter get a file that exists.
         std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\');
+#endif
 
         const bool isCurrentFile = !currentPath.empty() && currentPath == normalizedPath;
         const bool includeRegionForThisFile = !multiSelect && isCurrentFile && hasRegion;
@@ -31837,7 +31879,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
             }
             const float exportTopH = std::max(12.0f, exportZoneH * 0.15f);
             isTop15 = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
-            dawTopZone = kExternalFileDragAvailable && isTop15;
+            dawTopZone = kWaveformTopZoneDragAvailable && isTop15;
 
             bool rawFadeIn = hitFadeInHandle(
                 mousePos.x, mousePos.y, inPt, outPt, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
@@ -53837,7 +53879,7 @@ void RenderUI(AppState& state) {
 #ifdef __APPLE__
             dawTopZone = isTop15 && inSelectedRegion;
 #else
-            dawTopZone = kExternalFileDragAvailable && isTop15;
+            dawTopZone = kWaveformTopZoneDragAvailable && isTop15;
 #endif
 
             bool rawFadeIn = hitFadeInHandle(
