@@ -238,12 +238,35 @@ static void ProbeTheme(const AppState& state) {
 
 @end
 
+// The left-button drag event AppKit needs to start a drag from our view. The
+// frame that decides to drag runs from the render timer, so NSApp.currentEvent
+// can be something else by then (the app was just activated by this press, or
+// a processed copy took a moment to render). While the button is still down,
+// stand in a drag event at the current pointer in the same window.
+static NSEvent* MacFileDragEvent(NSView** outView) {
+    if (!(NSEvent.pressedMouseButtons & 1)) return nil;
+    NSEvent* current = NSApp.currentEvent;
+    NSWindow* window = current.window ? current.window : (NSApp.keyWindow ? NSApp.keyWindow : NSApp.mainWindow);
+    NSView* view = window.contentView;
+    if (![view isKindOfClass:[HarkenAppOpenGLView class]]) return nil;
+    *outView = view;
+    if (current.type == NSEventTypeLeftMouseDragged && current.window == window) return current;
+    return [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                              location:[window mouseLocationOutsideOfEventStream]
+                         modifierFlags:NSEvent.modifierFlags
+                             timestamp:NSProcessInfo.processInfo.systemUptime
+                          windowNumber:window.windowNumber
+                               context:nil
+                           eventNumber:0
+                            clickCount:1
+                              pressure:1.0];
+}
+
 static bool StartMacFileDrag(const std::vector<std::string>& paths, bool reaperTransfer,
                              std::shared_ptr<const void> transfer) {
-    NSEvent* event = NSApp.currentEvent;
-    NSView* view = event.window.contentView;
-    if (paths.empty() || event.type != NSEventTypeLeftMouseDragged || !(NSEvent.pressedMouseButtons & 1) ||
-        ![view isKindOfClass:[HarkenAppOpenGLView class]]) return false;
+    NSView* view = nil;
+    NSEvent* event = paths.empty() ? nil : MacFileDragEvent(&view);
+    if (!event) return false;
     NSMutableArray<NSURL*>* urls = [NSMutableArray arrayWithCapacity:paths.size()];
     for (const auto& path : paths) {
         NSString* filename = [NSString stringWithUTF8String:path.c_str()];

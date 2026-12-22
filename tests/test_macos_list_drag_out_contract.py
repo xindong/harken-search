@@ -207,6 +207,21 @@ class MacHostDragsSeveralFiles(unittest.TestCase):
         # The REAPER clip drop still carries exactly one item.
         self.assertIn("if (forReaper && urls.count != 1) return NO;", view)
 
+    def test_drag_starts_even_when_the_current_event_moved_on(self):
+        # Independent QA: with Finder in front, the first drag of a processed row
+        # never started (3/3) because NSApp.currentEvent was no longer the drag
+        # by the time the copy had rendered. While the button is down, a drag
+        # event in our window stands in.
+        host = mac_host()
+        helper = between(host, "static NSEvent* MacFileDragEvent(NSView** outView) {", "\n}\n")
+        self.assertIn("NSEvent.pressedMouseButtons & 1", helper)
+        self.assertIn("mouseEventWithType:NSEventTypeLeftMouseDragged", helper)
+        self.assertIn("mouseLocationOutsideOfEventStream", helper)
+        self.assertIn("[view isKindOfClass:[HarkenAppOpenGLView class]]", helper)
+        start = between(host, "static bool StartMacFileDrag(const std::vector<std::string>& paths,", "\n}\n")
+        self.assertIn("MacFileDragEvent(&view)", start)
+        self.assertNotIn("event.type != NSEventTypeLeftMouseDragged", start)
+
     def test_drag_end_reports_where_the_mouse_was_released(self):
         ended = between(mac_host(), "- (void)draggingSession:(NSDraggingSession*)session endedAtPoint:", "\n}\n")
         self.assertIn("AddMousePosEvent(", ended)
