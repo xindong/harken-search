@@ -600,13 +600,6 @@
    "card": "REQ-20261221-SHARED-FRAME-LOOP"
   },
   {
-   "kind": "frame-loop-call",
-   "key": "state.waveformWorker.submitVisibleCacheRequest",
-   "status": "pending",
-   "feature": "列表 Mini 波形只给可见行排队",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
    "kind": "windows-only-block",
    "key": "src/AIEngine.cpp|const auto executable = Platform::GetExecutablePath();|1",
    "status": "pending",
