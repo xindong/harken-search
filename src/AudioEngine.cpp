@@ -6396,8 +6396,10 @@ bool AudioEngine::generateWaveformFromOpenDecoder(
     bool collectPeaks) {
     return generateWaveformFromChunks(
         [&decoder](float* buffer, uint64_t frames) {
-            return (uint64_t)Platform::AudioDataSource::ReadPcmFrames(
-                Platform::AudioDataSource::BorrowDataSource(decoder), buffer, frames).framesRead;
+            const auto readResult = Platform::AudioDataSource::ReadPcmFrames(
+                Platform::AudioDataSource::BorrowDataSource(decoder), buffer, frames);
+            uint64_t framesRead = readResult.framesRead;
+            return framesRead;
         },
         channels, sampleRate, declaredTotalFrames, targetPeaks, outWaveform, cancelFlag, collectPeaks);
 }
