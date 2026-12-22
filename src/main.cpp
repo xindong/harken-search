@@ -2583,7 +2583,6 @@ static bool EnsureMiniWaveTextureLoaded(const std::string& filePath, const Wavef
 
 // 3b：停滚后每帧最多补 2 个 mini 纹理；波形未 ready 时放回队列末尾，避免占位残留过久
 static void ProcessPendingMiniWaveTextures(AppState& state) {
-    if (state.waveformRebuildActive) return;
     if (!g_resultsMiniWaveColumnVisible) {
         ReleaseMiniWaveTextureResources();
         return;
@@ -2679,8 +2678,10 @@ static void ProcessPendingMiniWaveTextures(AppState& state) {
 }
 
 // 4b：释放被 MemoryBudget 淘汰的 waveform 条目（供 main 与 WindowsMain 统一释放）
+// A waveform rebuild does not stop this: stored minis are still read for the
+// visible rows; a row with nothing stored waits for the rebuild instead of
+// decoding on its own (AppState::holdVisibleMiniMissForRebuild).
 static void ScheduleMiniWaveformRequestsForRange(AppState& state, int displayStart, int displayEnd) {
-    if (state.waveformRebuildActive) return;
     if (state.dbSwitchSettleFramesRemaining > 0) return;
     if (!g_resultsMiniWaveColumnVisible && !g_resultsMeterColumnsVisible) return;
 
@@ -2769,7 +2770,6 @@ void ReleaseWaveformEvictedEntry(AppState& state, const std::string& key,
 // Splash 预上传：将已缓存的波形数据批量上传 GPU 纹理（绕过每帧限流）
 
 void PreUploadWaveformTextures(AppState& state, int count) {
-    if (state.waveformRebuildActive) return;
     if (!g_resultsMiniWaveColumnVisible) return;
 
     const int n = (std::min)(count, (int)state.searchResults.size());
@@ -14194,10 +14194,13 @@ static void PumpWaveformRebuild(AppState& state) {
         return;
     }
     const int capacityWorkerPending = state.waveformWorker.pendingCount();
+    // The list's own queue holds visible rows waiting to read their stored
+    // minis while the rebuild runs; those reads use the worker's lookup lane
+    // and must not slow the rebuild down, so they are not counted here.
     const auto capacityGate =
         aura::waveform_rebuild::EvaluateWaveformRebuildCapacityGate(
-            {state.waveformUrgentPending.size(),
-             state.waveformNormalPending.size(),
+            {0,
+             0,
              (size_t)capacityWorkerPending,
              WAVEFORM_REBUILD_QUEUE_THRESHOLD});
     size_t pending = capacityGate.pending;
@@ -49137,8 +49140,11 @@ void RenderUI(AppState& state) {
     state.waveformWorker.setThrottleMode(shouldThrottleWaveformWorker);
     PumpScanWaveformBackfillQueue(state);
 #ifdef __APPLE__
-    if (!state.waveformRebuildActive) {
-        // Let the worker check the cache and decode misses in one request.
+    {
+        // Visible rows first read what the library already stores, on the
+        // worker's own lookup lane, as on Windows: a rebuild, the busy-time
+        // limit or a stuck file cannot hide them. A miss is decoded only
+        // outside a rebuild (see the mini_cache_miss_no_decode handling below).
         int submitted = 0;
         constexpr int kVisibleMiniSubmissionsPerFrame = 4;
         std::string filePath;
@@ -49149,7 +49155,7 @@ void RenderUI(AppState& state) {
                 state.visibleFilePaths.count(filePath) == 0) {
                 continue;
             }
-            if (state.waveformWorker.submitVisibleRequest(filePath)) {
+            if (state.waveformWorker.submitVisibleCacheRequest(filePath)) {
                 ++submitted;
             }
         }
@@ -49269,6 +49275,7 @@ void RenderUI(AppState& state) {
                 }
             } else {
                 if (res.errorCode == "mini_cache_miss_no_decode") {
+                    if (state.holdVisibleMiniMissForRebuild(res.filePath)) continue;
                     state.waveformMiniCacheMiss.erase(res.filePath);
                     state.removePendingWaveform(res.filePath);
                     if (state.waveformWorker.submitVisibleRequest(res.filePath)) {

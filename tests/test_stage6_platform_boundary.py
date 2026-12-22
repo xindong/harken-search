@@ -461,6 +461,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             "TestWaveformFailureQueue",
             "TestUnreadableAudioFile",
             "TestFullRebuildSpeed",
+            "TestMiniWaveformWhileBusy",
         }
         behavior = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(
             encoding="utf-8"
@@ -5650,7 +5651,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertEqual(1, folder_tree_block.count(selected_source))
         for library in ("mfplat", "mfreadwrite", "mfuuid"):
             self.assertIn(library, folder_tree_block)
-        self.assertEqual(12, behavior_cmake.count(selected_source))
+        self.assertEqual(13, behavior_cmake.count(selected_source))
 
         for library in ("mfplat", "mfreadwrite", "mfuuid"):
             self.assertIn(library, wma_block)

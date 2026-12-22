@@ -23,6 +23,8 @@ void WaveformRebuildRuntimeState::Reset(
     state.waveformRebuildKnownBadIds.clear();
     state.waveformRebuildDeferred.clear();
     state.clearPendingWaveforms(cancelWorkerQueue);
+    // Rows held back while the rebuild ran ask again now.
+    state.waveformMiniCacheMiss.clear();
     state.waveformRebuildMiniOnlyMode = false;
     batchMiniOnly_ = false;
     incrementalMiniOnly_ = false;
