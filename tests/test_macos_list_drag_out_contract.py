@@ -1,0 +1,204 @@
+"""macOS drags sound files out of the lists to Finder and other apps, like Windows.
+
+BUG-20261221-MAC-LIST-DRAG-OUT: the result list, the file browser and Similar
+Sounds all hand their files to the shared StartFileDrag(), but the gate
+kExternalFileDragAvailable was false on macOS and StartFileDrag() only had a
+Windows body, so nothing could be dragged out of those three places on a Mac.
+
+The fix keeps one shared path: the same three entry points, the same
+processing-aware transfer (BuildTransferPayloadForPaths / StartRegionDrag),
+and a macOS branch in StartFileDrag() that hands every file to the existing
+AppKit drag in macos_app_host.mm. These checks pin that wiring down; the real
+drag to Finder is listed in docs/behavior/manual-acceptance-checklist.md.
+"""
+
+import pathlib
+import re
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MAIN = ROOT / "src/main.cpp"
+MAC_HOST = ROOT / "src/platform/macos_app_host.mm"
+SIMILAR = ROOT / "src/SimilarSoundsWindow.cpp"
+
+
+def main_source():
+    return MAIN.read_text(encoding="utf-8")
+
+
+def mac_host():
+    return MAC_HOST.read_text(encoding="utf-8")
+
+
+def between(text, start, end):
+    if start not in text:
+        raise AssertionError(f"missing: {start}")
+    tail = text[text.index(start):]
+    if end not in tail:
+        raise AssertionError(f"missing end marker after {start!r}: {end}")
+    return tail[:tail.index(end)]
+
+
+def preprocessor_guard_for(text, needle):
+    """Return the nearest #if/#ifdef/#elif line that opens the block holding needle."""
+    head = text[:text.index(needle)]
+    lines = [line.strip() for line in head.splitlines()]
+    depth = 0
+    for line in reversed(lines):
+        if line.startswith("#endif"):
+            depth += 1
+        elif line.startswith(("#if", "#elif", "#else")):
+            if depth == 0:
+                return line
+            if line.startswith("#if"):
+                depth -= 1
+    return ""
+
+
+def start_file_drag_body():
+    return between(main_source(),
+                   "void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin",
+                   "\n// Drag temp files")
+
+
+def apple_branch_of_start_file_drag():
+    body = start_file_drag_body()
+    return between(body, "#elif defined(__APPLE__)", "\n#else")
+
+
+def search_row_drag():
+    return between(main_source(), "int dbItemId = i + 10000;", "// 延迟单选解决")
+
+
+def browser_row_drag():
+    return between(main_source(), "// Drag support - use Windows OLE DoDragDrop", "// 文件浏览器：延迟单选解决")
+
+
+class ExternalDragGate(unittest.TestCase):
+    def test_external_file_drag_is_available_on_macos(self):
+        text = main_source()
+        enabled = "static constexpr bool kExternalFileDragAvailable = true;"
+        self.assertIn(enabled, text)
+        guard = preprocessor_guard_for(text, enabled)
+        self.assertIn("__APPLE__", guard,
+                      "kExternalFileDragAvailable must be true on macOS so the list, "
+                      "browser and Similar Sounds drags run")
+        self.assertIn("_WIN32", guard, "Windows must keep external file drag")
+
+    def test_waveform_top_band_drag_stays_windows_only(self):
+        # Out of scope for this card: the macOS waveform keeps its own region drag.
+        text = main_source()
+        self.assertEqual(text.count("dawTopZone = kWaveformTopZoneDragAvailable && isTop15;"), 2)
+        self.assertNotIn("dawTopZone = kExternalFileDragAvailable", text)
+        on = "static constexpr bool kWaveformTopZoneDragAvailable = true;"
+        self.assertEqual(preprocessor_guard_for(text, on), "#ifdef _WIN32")
+
+
+class ThreeEntriesReachTheSharedDrag(unittest.TestCase):
+    def test_result_list_row_drags_every_selected_file(self):
+        text = main_source()
+        gate = text[:text.index("int dbItemId = i + 10000;")].rsplit("\n", 2)[-2]
+        self.assertIn("if (kExternalFileDragAvailable && ImGui::IsItemActive())", gate)
+        self.assertNotIn("_WIN32", preprocessor_guard_for(text, "int dbItemId = i + 10000;"))
+        self.assertNotIn("__APPLE__", preprocessor_guard_for(text, "int dbItemId = i + 10000;"))
+        row = search_row_drag()
+        self.assertIn("for (int idx : state.selectedIndicesSet)", row)
+        self.assertIn("rawPaths.push_back(state.searchResults[idx].filePath)", row)
+        self.assertIn("BuildTransferPayloadForPaths(", row)
+        self.assertIn("StartFileDrag(files, &dragOrigin)", row)
+        self.assertIn("StartRegionDrag(state.audioEngine", row,
+                      "single file with a region or adjustments must still drag the processed file")
+
+    def test_file_browser_row_drags_every_selected_file(self):
+        row = browser_row_drag()
+        gate = "if (kExternalFileDragAvailable && !entry.isDirectory && ImGui::IsItemActive())"
+        self.assertIn(gate, row)
+        self.assertNotIn("_WIN32", preprocessor_guard_for(main_source(), gate))
+        self.assertIn("for (int idx : state.browserSelectedIndicesSet)", row)
+        self.assertIn("rawPaths.push_back(entries[idx].fullPath)", row)
+        self.assertIn("BuildTransferPayloadForPaths(", row)
+        self.assertIn("StartFileDrag(files, &dragOrigin)", row)
+        self.assertIn("StartRegionDrag(state.audioEngine", row)
+
+    def test_similar_sounds_row_uses_the_shared_drag(self):
+        self.assertIn("StartAudioFileDrag(state, row.filePath);", SIMILAR.read_text(encoding="utf-8"))
+        helper = between(main_source(),
+                         "void StartAudioFileDrag(AppState& state, const std::string& filePath) {",
+                         "\nvoid StartOriginalWaveDrag")
+        self.assertIn("if (!kExternalFileDragAvailable) return;", helper)
+        self.assertIn("StartFileDrag(files, &dragOrigin);", helper)
+
+
+class MacBranchOfTheSharedDrag(unittest.TestCase):
+    def test_start_file_drag_has_a_macos_body(self):
+        body = start_file_drag_body()
+        self.assertIn("#ifdef _WIN32", body)
+        self.assertIn("DoDragDrop(", body, "Windows drag must stay as it was")
+        self.assertIn("#elif defined(__APPLE__)", body,
+                      "StartFileDrag() does nothing on macOS without its own branch")
+
+    def test_macos_branch_hands_over_every_file(self):
+        branch = apple_branch_of_start_file_drag()
+        self.assertIn("StartMacAudioFileDrags(files)", branch,
+                      "all prepared files must go into one macOS drag (multi-select)")
+        self.assertNotIn("files.front()", branch)
+        self.assertNotIn("files[0]", branch)
+        self.assertIn("bool StartMacAudioFileDrags(const std::vector<std::string>& paths);", main_source())
+
+    def test_macos_branch_keeps_selection_and_does_not_audition_on_release(self):
+        branch = apple_branch_of_start_file_drag()
+        # One attempt per press: rows call this every frame while AppKit drags.
+        self.assertIn("if (files.empty() || g_isDragging || g_dragInitiated) return;", branch)
+        self.assertLess(branch.index("g_dragInitiated = true;"), branch.index("StartMacAudioFileDrags(files)"))
+        ok = branch[branch.index("StartMacAudioFileDrags(files)"):]
+        # Releasing the row keeps the release from clicking it (selection/audition).
+        self.assertIn("ImGui::ClearActiveID();", ok)
+        # Deferred single-select is skipped after a drag, so the multi-selection stays.
+        self.assertIn("g_dragCompleted = true;", ok)
+        self.assertIn("MaybePausePlaybackOnInScopeDragStart();", ok)
+        # The macOS host never counts this down; setting it would block in-app drags.
+        self.assertNotIn("g_suppressImGuiDragTooltipFrames =", branch)
+        self.assertIn("L(Misc_DragFailed)", branch)
+
+    def test_processed_single_file_drag_is_one_attempt_per_press_on_macos(self):
+        region = between(main_source(),
+                         "void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm",
+                         "\n// Single-arg entry")
+        mac = between(region, "#ifdef __APPLE__", "#else")
+        self.assertLess(mac.index("g_dragInitiated = true;"), mac.index("StartMacAudioFileDrag(files.front())"))
+        self.assertIn("g_dragCompleted = true;", mac)
+
+
+class MacHostDragsSeveralFiles(unittest.TestCase):
+    def test_host_exposes_a_multi_file_drag(self):
+        host = mac_host()
+        fn = between(host, "bool StartMacAudioFileDrags(const std::vector<std::string>& paths) {", "\n}\n")
+        self.assertIn("StartMacFileDrag(paths, false, {})", fn)
+        single = between(host, "bool StartMacAudioFileDrag(const std::string& path) {", "\n}\n")
+        self.assertIn("StartMacAudioFileDrags({path})", single)
+
+    def test_every_path_becomes_one_dragging_item(self):
+        host = mac_host()
+        start = between(host, "static bool StartMacFileDrag(const std::vector<std::string>& paths,", "\n}\n")
+        self.assertRegex(start, r"for \(const auto& path : paths\)")
+        self.assertIn("[urls addObject:[NSURL fileURLWithPath:filename]]", start)
+        view = between(host, "- (BOOL)startFileDrag:(NSArray<NSURL*>*)urls forReaper:(BOOL)forReaper\n"
+                             "                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer {",
+                       "\n}\n")
+        self.assertRegex(view, r"for \(NSUInteger i = 0; i < urls\.count; \+\+i\)")
+        self.assertIn("[items addObject:item];", view)
+        self.assertIn("beginDraggingSessionWithItems:items", view)
+        self.assertNotIn("beginDraggingSessionWithItems:@[item]", view)
+        # The REAPER clip drop still carries exactly one item.
+        self.assertIn("if (forReaper && urls.count != 1) return NO;", view)
+
+    def test_drag_end_reports_where_the_mouse_was_released(self):
+        ended = between(mac_host(), "- (void)draggingSession:(NSDraggingSession*)session endedAtPoint:", "\n}\n")
+        self.assertIn("AddMousePosEvent(", ended)
+        self.assertLess(ended.index("AddMousePosEvent("), ended.index("AddMouseButtonEvent(ImGuiMouseButton_Left, false)"))
+        self.assertTrue(re.search(r"convertPointFromScreen:point", ended))
+
+
+if __name__ == "__main__":
+    unittest.main()

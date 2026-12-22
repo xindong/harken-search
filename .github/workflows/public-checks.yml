@@ -59,6 +59,8 @@ jobs:
           tests/test_scan_quick_start_contract.py
       - name: Verify the macOS host finishes shared background work like Windows
         run: python -m pytest -q tests/test_macos_host_async_completion_contract.py tests/test_macos_host_database_switch_contract.py
+      - name: Verify the list, browser and Similar Sounds drag files out on macOS like Windows
+        run: python -m pytest -q tests/test_macos_list_drag_out_contract.py tests/test_similar_sounds_drag_contract.py
       - name: Generate third-party SBOM
         run: python tools/generate_third_party_sbom.py --output artifacts/third-party-sbom.cdx.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

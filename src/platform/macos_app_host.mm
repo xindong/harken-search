@@ -159,7 +159,7 @@ static void ProbeTheme(const AppState& state) {
     std::shared_ptr<const void> _dragTransfer;
     BOOL _draggingFile;
 }
-- (BOOL)startFileDrag:(NSURL*)url forReaper:(BOOL)forReaper
+- (BOOL)startFileDrag:(NSArray<NSURL*>*)urls forReaper:(BOOL)forReaper
                      event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer;
 @end
 
@@ -184,24 +184,32 @@ static void ProbeTheme(const AppState& state) {
     return YES;
 }
 
-- (BOOL)startFileDrag:(NSURL*)url forReaper:(BOOL)forReaper
+- (BOOL)startFileDrag:(NSArray<NSURL*>*)urls forReaper:(BOOL)forReaper
                      event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer {
-    if (_draggingFile) return NO;
-    id<NSPasteboardWriting> writer = url;
-    if (forReaper) {
-        NSPasteboardItem* item = [[[NSPasteboardItem alloc] init] autorelease];
-        NSString* type = [NSString stringWithUTF8String:harken::clippackage::ReaperDropPasteboardType];
-        [item setString:url.absoluteString forType:type];
-        writer = item;
-    }
-    NSDraggingItem* item = [[[NSDraggingItem alloc] initWithPasteboardWriter:writer] autorelease];
+    if (_draggingFile || urls.count == 0) return NO;
+    // REAPER's clip drop reads one item; every other drag carries one file URL per item.
+    if (forReaper && urls.count != 1) return NO;
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    NSImage* icon = [[NSWorkspace sharedWorkspace] iconForFile:url.path];
-    [item setDraggingFrame:NSMakeRect(point.x - 16, point.y - 16, 32, 32) contents:icon];
+    NSMutableArray<NSDraggingItem*>* items = [NSMutableArray arrayWithCapacity:urls.count];
+    for (NSUInteger i = 0; i < urls.count; ++i) {
+        NSURL* url = urls[i];
+        id<NSPasteboardWriting> writer = url;
+        if (forReaper) {
+            NSPasteboardItem* item = [[[NSPasteboardItem alloc] init] autorelease];
+            NSString* type = [NSString stringWithUTF8String:harken::clippackage::ReaperDropPasteboardType];
+            [item setString:url.absoluteString forType:type];
+            writer = item;
+        }
+        NSDraggingItem* item = [[[NSDraggingItem alloc] initWithPasteboardWriter:writer] autorelease];
+        NSImage* icon = [[NSWorkspace sharedWorkspace] iconForFile:url.path];
+        const CGFloat offset = (CGFloat)std::min<NSUInteger>(i, 4) * 4.0;
+        [item setDraggingFrame:NSMakeRect(point.x - 16 + offset, point.y - 16 - offset, 32, 32) contents:icon];
+        [items addObject:item];
+    }
 
     _draggingFile = YES;
     _dragTransfer = std::move(transfer);
-    if ([self beginDraggingSessionWithItems:@[item] event:event source:self]) return YES;
+    if ([self beginDraggingSessionWithItems:items event:event source:self]) return YES;
     _dragTransfer.reset();
     _draggingFile = NO;
     return NO;
@@ -216,32 +224,50 @@ static void ProbeTheme(const AppState& state) {
               operation:(NSDragOperation)operation {
     _dragTransfer.reset();
     _draggingFile = NO;
-    if (ImGui::GetCurrentContext()) ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    if (!ImGui::GetCurrentContext()) return;
+    // AppKit keeps mouse moves away from the view during the session, so report
+    // where the drag really ended before releasing the button; otherwise the
+    // release lands on the row the drag started from.
+    if (self.window) {
+        NSPoint inView = [self convertPoint:[self.window convertPointFromScreen:point] fromView:nil];
+        if (![self isFlipped]) inView.y = self.bounds.size.height - inView.y;
+        ImGui::GetIO().AddMousePosEvent((float)inView.x, (float)inView.y);
+    }
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 }
 
 @end
 
-static bool StartMacFileDrag(const std::string& path, bool reaperTransfer,
+static bool StartMacFileDrag(const std::vector<std::string>& paths, bool reaperTransfer,
                              std::shared_ptr<const void> transfer) {
     NSEvent* event = NSApp.currentEvent;
     NSView* view = event.window.contentView;
-    if (event.type != NSEventTypeLeftMouseDragged || !(NSEvent.pressedMouseButtons & 1) ||
+    if (paths.empty() || event.type != NSEventTypeLeftMouseDragged || !(NSEvent.pressedMouseButtons & 1) ||
         ![view isKindOfClass:[HarkenAppOpenGLView class]]) return false;
-    NSString* filename = [NSString stringWithUTF8String:path.c_str()];
-    if (filename.length == 0) return false;
-    return [(HarkenAppOpenGLView*)view startFileDrag:[NSURL fileURLWithPath:filename]
+    NSMutableArray<NSURL*>* urls = [NSMutableArray arrayWithCapacity:paths.size()];
+    for (const auto& path : paths) {
+        NSString* filename = [NSString stringWithUTF8String:path.c_str()];
+        if (filename.length == 0) return false;
+        [urls addObject:[NSURL fileURLWithPath:filename]];
+    }
+    return [(HarkenAppOpenGLView*)view startFileDrag:urls
                                           forReaper:reaperTransfer event:event
                                            transfer:std::move(transfer)];
 }
 
+// Every file the shared row, browser and Similar Sounds drags hand over, in one session.
+bool StartMacAudioFileDrags(const std::vector<std::string>& paths) {
+    return StartMacFileDrag(paths, false, {});
+}
+
 bool StartMacAudioFileDrag(const std::string& path) {
-    return StartMacFileDrag(path, false, {});
+    return StartMacAudioFileDrags({path});
 }
 
 bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
                             std::shared_ptr<const void> transfer) {
     return harken::clippackage::AppEnabled &&
-           StartMacFileDrag(path, reaperTransfer, std::move(transfer));
+           StartMacFileDrag({path}, reaperTransfer, std::move(transfer));
 }
 
 MacReaperClipDropInstall InstallMacReaperClipDrop() {
