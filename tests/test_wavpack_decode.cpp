@@ -200,6 +200,21 @@ float ExpectedSample(int frame, int channel) {
     return static_cast<float>(static_cast<int16_t>(value * amplitude) / 32768.0);
 }
 
+// 16-bit PCM WAV with the same samples as the WV fixture.
+bool WritePcmWav(const fs::path& path, const std::vector<int16_t>& samples, int channels) {
+    std::FILE* file = std::fopen(path.u8string().c_str(), "wb");
+    if (!file) return false;
+    const auto put32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, file); };
+    const auto put16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, file); };
+    const uint32_t dataBytes = static_cast<uint32_t>(samples.size() * sizeof(int16_t));
+    std::fwrite("RIFF", 1, 4, file); put32(36 + dataBytes);
+    std::fwrite("WAVEfmt ", 1, 8, file); put32(16); put16(1); put16(static_cast<uint16_t>(channels));
+    put32(kSampleRate); put32(kSampleRate * channels * 2); put16(static_cast<uint16_t>(channels * 2)); put16(16);
+    std::fwrite("data", 1, 4, file); put32(dataBytes);
+    const bool ok = std::fwrite(samples.data(), sizeof(int16_t), samples.size(), file) == samples.size();
+    return std::fclose(file) == 0 && ok;
+}
+
 fs::path CreateUniqueFixtureDirectory() {
     const fs::path parent = fs::temp_directory_path();
     std::random_device entropy;
@@ -406,6 +421,38 @@ int main() {
             std::cout << "cross-block seek worst sample delta=" << worst << std::endl;
             Platform::AudioDataSource::UninitializeDecoder(decoder);
         }
+    }
+
+    // BUG-20261221-FULL-REBUILD-SLOW: every WAV used to be opened as WavPack
+    // first (head read, seek to the end, read again) before the WAV decoder
+    // ran. A plain WAV must not reach the WavPack library; WavPack audio under
+    // another name is still recognised by its first block.
+    {
+        const fs::path plainPath = temp / "plain_pcm.wav";
+        check(WritePcmWav(plainPath, pcm, kChannels), "writes a plain PCM WAV fixture");
+        const auto opensBefore = Platform::WavPack::OpenAttemptCountForTest();
+        std::vector<float> plain;
+        check(DecodeAll(plainPath.u8string(), plain, channels, sampleRate, length) &&
+                  channels == kChannels && length == static_cast<Platform::AudioDataSource::FrameCount>(kFrames),
+              "a plain WAV still decodes completely");
+        check(plain == decoded, "the plain WAV decodes to the same PCM as the WV fixture");
+        check(Platform::WavPack::OpenAttemptCountForTest() == opensBefore,
+              "a plain WAV is never opened as WavPack");
+
+        const fs::path renamedPath = temp / "wavpack_named_as.wav";
+        fs::copy_file(wvPath, renamedPath);
+        std::vector<float> renamed;
+        check(DecodeAll(renamedPath.u8string(), renamed, channels, sampleRate, length) && renamed == decoded,
+              "WavPack audio named .wav is still decoded as WavPack");
+        check(Platform::WavPack::OpenAttemptCountForTest() > opensBefore,
+              "WavPack audio named .wav reaches the WavPack library");
+
+        const auto opensBeforeWv = Platform::WavPack::OpenAttemptCountForTest();
+        std::vector<float> again;
+        check(DecodeAll(wvPath.u8string(), again, channels, sampleRate, length) && again == decoded,
+              ".wv files decode exactly as before");
+        check(Platform::WavPack::OpenAttemptCountForTest() > opensBeforeWv,
+              ".wv files keep the full WavPack open");
     }
 
     {

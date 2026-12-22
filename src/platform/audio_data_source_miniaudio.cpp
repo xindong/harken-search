@@ -5,6 +5,7 @@
 #include "audio_decoding_backends.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cwctype>
 #include <string>
 #include <utility>
@@ -196,9 +197,21 @@ OperationResult SeekPcmFrame(BorrowedSource source, FrameCount frame) noexcept {
     return {static_cast<int>(result)};
 }
 
+#ifdef HARKEN_TEST_DECODER_OPEN_COUNT
+namespace {
+std::atomic<unsigned int> decoderOpenCount{0};
+}
+unsigned int DecoderOpenCountForTest() noexcept {
+    return decoderOpenCount.load(std::memory_order_relaxed);
+}
+#endif
+
 OperationResult InitializeDecoderFromFile(
     void* decoderStorage, const std::string& pathUtf8) noexcept {
     if (!decoderStorage || pathUtf8.empty()) return {};
+#ifdef HARKEN_TEST_DECODER_OPEN_COUNT
+    decoderOpenCount.fetch_add(1, std::memory_order_relaxed);
+#endif
     auto* decoder = static_cast<ma_decoder*>(decoderStorage);
     ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
     Platform::Audio::ApplyApplicationDecodingBackends(&config);

@@ -64,6 +64,7 @@
 #include <limits>
 #include <memory>
 #include <thread>
+#include <deque>
 #include <unordered_map>
 
 struct PcmAudioBufferState {
@@ -6394,6 +6395,142 @@ bool AudioEngine::generateWaveformFromOpenDecoder(
     WaveformData& outWaveform,
     const std::atomic<bool>* cancelFlag,
     bool collectPeaks) {
+    return generateWaveformFromChunks(
+        [&decoder](float* buffer, uint64_t frames) {
+            const auto readResult = Platform::AudioDataSource::ReadPcmFrames(
+                Platform::AudioDataSource::BorrowDataSource(decoder), buffer, frames);
+            uint64_t framesRead = readResult.framesRead;
+            return framesRead;
+        },
+        channels, sampleRate, declaredTotalFrames, targetPeaks, outWaveform, cancelFlag, collectPeaks);
+}
+
+bool AudioEngine::generateWaveformFromSamples(const float* interleaved,
+                                              uint64_t totalFrames,
+                                              uint32_t channels,
+                                              uint32_t sampleRate,
+                                              uint64_t declaredTotalFrames,
+                                              int targetPeaks,
+                                              WaveformData& outWaveform,
+                                              const std::atomic<bool>* cancelFlag,
+                                              bool collectPeaks) {
+    if (!interleaved || totalFrames == 0) return false;
+    const uint64_t stride = channels == 0 ? 1 : channels;
+    uint64_t cursor = 0;
+    return generateWaveformFromChunks(
+        [&](float* buffer, uint64_t frames) {
+            const uint64_t take = std::min<uint64_t>(frames, totalFrames - cursor);
+            std::copy_n(interleaved + cursor * stride, (size_t)(take * stride), buffer);
+            cursor += take;
+            return take;
+        },
+        channels, sampleRate, declaredTotalFrames, targetPeaks, outWaveform, cancelFlag, collectPeaks);
+}
+
+namespace {
+
+// Measures a file's meters on a helper thread while the reading thread is still
+// decoding it. The reader is unchanged and is the only one touching the disk;
+// this thread only does arithmetic on samples already read, in file order, so
+// the meters are exactly those of a separate pass over the same samples.
+struct ConcurrentMeterPass {
+    static constexpr size_t kMaxQueuedChunks = 64;
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::deque<std::vector<float>> chunks;
+    bool ended = false;
+    bool complete = false;
+    bool ok = false;
+    uint32_t channels = 0;
+    WaveformData meters;
+    std::thread worker;
+
+    // Reading thread.
+    void push(const float* interleaved, uint64_t frames, uint32_t fileChannels, uint32_t sampleRate) {
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!worker.joinable()) {
+            channels = fileChannels == 0 ? 1 : fileChannels;
+            worker = std::thread([this, sampleRate] { run(sampleRate); });
+        }
+        changed.wait(lock, [this] { return chunks.size() < kMaxQueuedChunks; });
+        chunks.emplace_back(interleaved, interleaved + frames * channels);
+        changed.notify_all();
+    }
+    // Reading thread, once.
+    void finish(bool allSamples) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            ended = true;
+            complete = allSamples;
+        }
+        changed.notify_all();
+        if (worker.joinable()) worker.join();
+    }
+
+private:
+    void run(uint32_t sampleRate) {
+        WaveformData result;
+        // Peaks off: only the meters, the way the separate meter pass asks for them.
+        const bool measured = AudioEngine::generateWaveformFromChunks(
+            [this](float* buffer, uint64_t capacity) -> uint64_t {
+                std::unique_lock<std::mutex> lock(mutex);
+                changed.wait(lock, [this] { return !chunks.empty() || ended; });
+                if (chunks.empty()) return 0;
+                auto& front = chunks.front();
+                const uint64_t frames = std::min<uint64_t>(capacity, front.size() / channels);
+                std::copy_n(front.data(), (size_t)(frames * channels), buffer);
+                front.erase(front.begin(), front.begin() + (ptrdiff_t)(frames * channels));
+                if (front.empty()) chunks.pop_front();
+                changed.notify_all();
+                return frames;
+            },
+            channels, sampleRate, 0, 100, result, nullptr, false);
+        std::lock_guard<std::mutex> lock(mutex);
+        ok = measured;
+        meters = std::move(result);
+    }
+};
+
+}  // namespace
+
+bool AudioEngine::extractDetailAndMeters(const std::string& filePath,
+                                         int detailTargetPeaks,
+                                         WaveformExtractResult& outDetail,
+                                         WaveformData& outMeters,
+                                         bool& metersReady,
+                                         const std::atomic<bool>* cancelFlag) {
+    metersReady = false;
+    outMeters = {};
+    // Owned by the sink too: a stuck read can outlive this call.
+    auto pass = std::make_shared<ConcurrentMeterPass>();
+    auto sink = std::make_shared<DetailSampleSink>();
+    sink->chunk = [pass](const float* interleaved, uint64_t frames, uint32_t channels, uint32_t sampleRate) {
+        pass->push(interleaved, frames, channels, sampleRate);
+    };
+    sink->finish = [pass](bool complete) { pass->finish(complete); };
+    HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer decoded;
+    if (!WaveformExtractor::ExtractDetailReturningDecoded(
+            filePath, detailTargetPeaks, true, outDetail, cancelFlag, decoded, sink)) {
+        return false;
+    }
+    // The extraction finished, so finish() has run and the meter thread is done.
+    std::lock_guard<std::mutex> lock(pass->mutex);
+    metersReady = pass->ended && pass->complete && pass->ok;
+    if (metersReady) outMeters = std::move(pass->meters);
+    return true;
+}
+
+// One body for the decoder and for samples already in memory, so the meters a
+// file gets do not depend on which of the two produced them.
+bool AudioEngine::generateWaveformFromChunks(
+    const std::function<uint64_t(float*, uint64_t)>& readChunk,
+    uint32_t channels,
+    uint32_t sampleRate,
+    uint64_t declaredTotalFrames,
+    int targetPeaks,
+    WaveformData& outWaveform,
+    const std::atomic<bool>* cancelFlag,
+    bool collectPeaks) {
     if (channels == 0) channels = 1;
     if (sampleRate == 0) sampleRate = 48000;
     if (targetPeaks <= 0) return false;
@@ -6464,11 +6601,7 @@ bool AudioEngine::generateWaveformFromOpenDecoder(
             cancelled = true;
             break;
         }
-        const auto readResult = Platform::AudioDataSource::ReadPcmFrames(
-            Platform::AudioDataSource::BorrowDataSource(decoder),
-            buffer.data(),
-            kWaveChunkFrames);
-        uint64_t framesRead = readResult.framesRead;
+        uint64_t framesRead = readChunk(buffer.data(), kWaveChunkFrames);
         if (framesRead == 0) break;
 
         for (uint64_t frame = 0; frame < framesRead; ++frame) {

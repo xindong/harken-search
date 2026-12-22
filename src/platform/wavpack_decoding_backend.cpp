@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -201,15 +202,43 @@ void CloseDecoderContext(WavPackDecoder& decoder) {
     CloseHandle(&decoder.correction);
 }
 
+#ifdef HARKEN_TEST_WAVPACK_OPEN_COUNT
+std::atomic<unsigned int> openAttemptCount{0};
+#endif
+
+bool HasWavPackExtension(const std::string& path) {
+    const auto size = path.size();
+    return size > 3 && path[size - 3] == '.' &&
+           (path[size - 2] == 'w' || path[size - 2] == 'W') &&
+           (path.back() == 'v' || path.back() == 'V');
+}
+
+// Every WavPack block starts with "wvpk". The decoder below is offered every
+// audio file before the built-in ones, and on a file that is not WavPack its
+// open reads the head, seeks to the end and reads again before giving up; on a
+// slow disk that costs as much as reading the audio. A file that is not named
+// .wv and does not start with a block is therefore declined after four bytes.
+// .wv files keep the full open, which also finds blocks after leading junk.
+bool StartsWithWavPackBlock(const std::string& path) {
+    std::FILE* file = OpenUtf8(path.c_str());
+    if (!file) return false;
+    char head[4] = {};
+    const bool block = HarkenSearch::FileReadGuard::Read(head, 1, sizeof(head), file) == sizeof(head) &&
+                       std::memcmp(head, "wvpk", sizeof(head)) == 0;
+    std::fclose(file);
+    return block;
+}
+
 bool OpenDecoderContext(WavPackDecoder& decoder, bool allowCorrection) {
     CloseDecoderContext(decoder);
+#ifdef HARKEN_TEST_WAVPACK_OPEN_COUNT
+    openAttemptCount.fetch_add(1, std::memory_order_relaxed);
+#endif
     decoder.handle.file = OpenUtf8(decoder.pathUtf8.c_str());
     if (!decoder.handle.file) return false;
 
     const auto size = decoder.pathUtf8.size();
-    if (allowCorrection && size > 3 && decoder.pathUtf8[size - 3] == '.' &&
-        (decoder.pathUtf8[size - 2] == 'w' || decoder.pathUtf8[size - 2] == 'W') &&
-        (decoder.pathUtf8.back() == 'v' || decoder.pathUtf8.back() == 'V')) {
+    if (allowCorrection && HasWavPackExtension(decoder.pathUtf8)) {
         const auto stem = decoder.pathUtf8.substr(0, size - 3);
         decoder.correction.file = OpenUtf8((stem + ".wvc").c_str());
 #ifndef _WIN32
@@ -429,6 +458,7 @@ ma_data_source_vtable g_decoderVtable = {
 ma_result OpenDecoder(const char* utf8Path, ma_data_source** backendOut) {
     if (backendOut) *backendOut = nullptr;
     if (!utf8Path || !utf8Path[0]) return MA_INVALID_ARGS;
+    if (!HasWavPackExtension(utf8Path) && !StartsWithWavPackBlock(utf8Path)) return MA_NO_BACKEND;
 
     auto* decoder = new (std::nothrow) WavPackDecoder();
     if (!decoder) return MA_OUT_OF_MEMORY;
@@ -541,6 +571,12 @@ std::optional<bool> IsLossless(const void* decoder) {
     const auto* backend = reinterpret_cast<const WavPackDecoder*>(native->pBackend);
     return (WavpackGetMode(backend->context) & MODE_LOSSLESS) != 0;
 }
+
+#ifdef HARKEN_TEST_WAVPACK_OPEN_COUNT
+unsigned int OpenAttemptCountForTest() {
+    return openAttemptCount.load(std::memory_order_relaxed);
+}
+#endif
 
 #ifdef HARKEN_TEST_WAVPACK_VERIFICATION_COUNT
 unsigned int CorrectionVerificationCountForTest() {

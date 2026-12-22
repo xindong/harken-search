@@ -20,6 +20,8 @@ void WaveformRebuildRuntimeState::Reset(
     state.waveformRebuildBatch.clear();
     state.waveformRebuildQueuedIds.clear();
     state.waveformRebuildBatchIdx = 0;
+    state.waveformRebuildKnownBadIds.clear();
+    state.waveformRebuildDeferred.clear();
     state.clearPendingWaveforms(cancelWorkerQueue);
     state.waveformRebuildMiniOnlyMode = false;
     batchMiniOnly_ = false;

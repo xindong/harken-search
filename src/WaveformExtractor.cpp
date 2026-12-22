@@ -1167,11 +1167,14 @@ static bool ExtractDetailTwoPassSampleAccurate(const std::string& filePath,
     return true;
 }
 
+// keepDecoded receives the decoded samples when the whole file fit in memory.
 static bool ExtractDetailSampleAccurate(const std::string& filePath,
                                         int targetPeaks,
                                         bool withRms,
                                         WaveformExtractResult& out,
-                                        const std::atomic<bool>* cancelFlag = nullptr) {
+                                        const std::atomic<bool>* cancelFlag = nullptr,
+                                        HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer* keepDecoded = nullptr,
+                                        const DetailSampleSink* sink = nullptr) {
     out = {};
     if (filePath.empty()) {
         out.errorCode = "empty_path";
@@ -1221,6 +1224,7 @@ static bool ExtractDetailSampleAccurate(const std::string& filePath,
             break;
         }
         samples.insert(samples.end(), buffer.begin(), buffer.begin() + (ptrdiff_t)floatsRead);
+        if (sink && sink->chunk) sink->chunk(buffer.data(), framesRead, channels, sampleRate);
         if (withRms) {
             for (size_t i = 0; i < floatsRead; ++i) {
                 const double sd = (double)buffer[i];
@@ -1306,6 +1310,13 @@ static bool ExtractDetailSampleAccurate(const std::string& filePath,
         (long long)decodedFrames - (long long)reportedFrames,
         out.peaks.size(), samplesPerPeak);
 
+    if (keepDecoded) {
+        keepDecoded->sampleRate = sampleRate;
+        keepDecoded->channels = channels;
+        keepDecoded->totalFrames = decodedFrames;
+        keepDecoded->durationSeconds = (float)((double)decodedFrames / (double)sampleRate);
+        keepDecoded->interleaved = std::move(samples);
+    }
     out.ok = true;
     return true;
 }
@@ -1580,13 +1591,48 @@ bool WaveformExtractor::ExtractDetail(const std::string& filePath,
                                       bool withRms,
                                       WaveformExtractResult& out,
                                       const std::atomic<bool>* cancelFlag) {
+    return ExtractDetailKeeping(filePath, targetPeaks, withRms, out, cancelFlag, nullptr, nullptr);
+}
+
+bool WaveformExtractor::ExtractDetailReturningDecoded(
+    const std::string& filePath,
+    int targetPeaks,
+    bool withRms,
+    WaveformExtractResult& out,
+    const std::atomic<bool>* cancelFlag,
+    HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer& outDecoded,
+    const std::shared_ptr<DetailSampleSink>& sink) {
+    outDecoded = {};
+    return ExtractDetailKeeping(filePath, targetPeaks, withRms, out, cancelFlag, &outDecoded, sink);
+}
+
+bool WaveformExtractor::ExtractDetailKeeping(
+    const std::string& filePath,
+    int targetPeaks,
+    bool withRms,
+    WaveformExtractResult& out,
+    const std::atomic<bool>* cancelFlag,
+    HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer* keepDecoded,
+    const std::shared_ptr<DetailSampleSink>& sink) {
     if (!FileReadGuard::CurrentSession()) {
+        const bool keep = keepDecoded != nullptr;
         return ExtractGuarded(
-            filePath, cancelFlag, out, nullptr,
-            [filePath, targetPeaks, withRms](ExtractionState& result, const std::atomic<bool>* stop) {
-                return ExtractDetail(filePath, targetPeaks, withRms, result.out, stop);
+            filePath, cancelFlag, out, keepDecoded,
+            [filePath, targetPeaks, withRms, keep, sink](ExtractionState& result, const std::atomic<bool>* stop) {
+                return ExtractDetailKeeping(filePath, targetPeaks, withRms, result.out, stop,
+                                            keep ? &result.decoded : nullptr, sink);
             });
     }
+    // On the reading thread: the sink hears how it ended on every return path.
+    struct FinishSink {
+        const std::shared_ptr<DetailSampleSink>& sink;
+        const HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer* kept;
+        bool ok = false;
+        ~FinishSink() {
+            if (sink && sink->finish) sink->finish(ok && kept && !kept->interleaved.empty());
+        }
+    } finishSink{sink, keepDecoded};
+    const DetailSampleSink* sampleSink = sink.get();
     if (filePath.find('\0') != std::string::npos) {
         out = {};
         out.errorCode = "decoder_init_failed";
@@ -1620,9 +1666,13 @@ bool WaveformExtractor::ExtractDetail(const std::string& filePath,
         }
         return ok;
     }
-    if (ExtractDetailSampleAccurate(filePath, targetPeaks, withRms, out, cancelFlag)) {
+    // Only this path decodes through the same decoder as the meter pass, so
+    // only its samples are handed back for the meters.
+    if (ExtractDetailSampleAccurate(filePath, targetPeaks, withRms, out, cancelFlag, keepDecoded, sampleSink)) {
+        finishSink.ok = true;
         return true;
     }
+    if (keepDecoded) *keepDecoded = {};
     if (isFlacPath && out.errorCode == "decoder_init_failed") {
         HarkenSearch::MediaFoundationAudio::DecodedAudioBuffer decoded;
         std::string mfError;

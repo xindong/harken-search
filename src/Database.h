@@ -8,6 +8,7 @@
 #include <atomic>
 #include <unordered_map>
 #include <unordered_set>
+#include <set>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -1068,6 +1069,8 @@ public:
     // Waveform cache helpers
     std::vector<int64_t> getFilesNeedingWaveformCache(int limit);
     int countFilesNeedingWaveformCache();
+    // Files whose last waveform attempt failed (unreadable, stalled, undecodable).
+    std::set<int64_t> getWaveformFailedFileIds();
     std::vector<int64_t> getFilesNeedingDetailCache(int limit);
     int countFilesNeedingDetailCache();
     int countFilesNeedingAnyWaveformCache();

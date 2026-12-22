@@ -2907,6 +2907,12 @@ struct AppState {
     int waveformRebuildFailed  = 0;   // in waveformFailed set, skipped
     std::vector<AudioRecord> waveformRebuildBatch;
     int waveformRebuildBatchIdx = 0;
+    // Full rebuild: files whose waveform failed before are held back and done
+    // after every other file, so one bad file cannot slow the whole run.
+    std::set<int64_t> waveformRebuildKnownBadIds;
+    std::vector<AudioRecord> waveformRebuildDeferred;
+    std::chrono::steady_clock::time_point waveformRebuildStartedAt{};
+    std::chrono::steady_clock::time_point waveformRebuildPaceLoggedAt{};
 
     bool idleAssetBackfillActive = false;
     bool idleAssetBackfillOwnsBackfillPool = false;
