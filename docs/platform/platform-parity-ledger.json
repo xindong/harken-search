@@ -1,0 +1,1702 @@
+{
+ "schema": 1,
+ "about": "Windows/macOS 平台差异清单。tools/platform_parity_check.py 在两端 CI 上逐项核对；说明见 docs/platform/platform-parity.md。",
+ "items": [
+  {
+   "kind": "frame-loop-call",
+   "key": "AbortFrameBudgetCapture",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断采样中止",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "AcknowledgeBootstrapHealthAfterUiPresented",
+   "status": "mac-not-needed",
+   "feature": "启动器健康回执",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "ApplyMagicEqQaPointerBeforeFrame",
+   "status": "mac-not-needed",
+   "feature": "Magic EQ 自动化测试指针",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "BeginAppearancePreview",
+   "status": "pending",
+   "feature": "设置里外观改动的实时预览",
+   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "BuildBackgroundIoContextForWindowsMain",
+   "status": "pending",
+   "feature": "后台读盘让路（封面/波形/预热按忙闲调度）",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "CloseNativeHandle",
+   "status": "mac-not-needed",
+   "feature": "退出时释放单实例互斥量",
+   "reason": "Win32 窗口与消息接口；Mac 由 NSApplication 事件循环和 Cocoa 窗口负责（macos_app_host.mm）"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "ConsumeHarkenSearchUpdateGracefulExitRequest",
+   "status": "mac-not-needed",
+   "feature": "更新时平稳退出",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "CopyLatestSnapshot",
+   "status": "mac-not-needed",
+   "feature": "主题检查器标注桥",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "CurrentProcessId",
+   "status": "pending",
+   "feature": "窗口在后台时降低刷新频率",
+   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "DestroyPlatformWindows",
+   "status": "pending",
+   "feature": "面板拖出成为独立浮窗",
+   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "DestroyWindow",
+   "status": "mac-not-needed",
+   "feature": "退出时销毁主窗口",
+   "reason": "Win32 窗口与消息接口；Mac 由 NSApplication 事件循环和 Cocoa 窗口负责（macos_app_host.mm）"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "DispatchMessage",
+   "status": "mac-not-needed",
+   "feature": "系统消息分发",
+   "reason": "Win32 窗口与消息接口；Mac 由 NSApplication 事件循环和 Cocoa 窗口负责（macos_app_host.mm）"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "DrawStartupEntryOverlay",
+   "status": "aligned",
+   "feature": "启动进入主界面的过渡画面",
+   "mac": "Mac 用 WKWebView 欢迎页/加载页显示启动进度（macos_app_host.mm showStartupPages、advanceStartupAfterPresent）",
+   "macSymbol": "BuildProgressScript"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "EndAppearancePreview",
+   "status": "pending",
+   "feature": "设置里外观改动的实时预览",
+   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "GetClientRect",
+   "status": "mac-not-needed",
+   "feature": "取主窗口绘制区域",
+   "reason": "Win32 接口；Mac 用 [glView bounds]（macos_app_host.mm renderFrame）"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "GetStartupEntryUiAlpha",
+   "status": "aligned",
+   "feature": "启动进入主界面的过渡画面",
+   "mac": "Mac 用 WKWebView 欢迎页/加载页显示启动进度（macos_app_host.mm showStartupPages、advanceStartupAfterPresent）",
+   "macSymbol": "BuildProgressScript"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "GetThemeClearColor",
+   "status": "pending",
+   "feature": "窗口底色用主题背景色",
+   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "GuardInfoMetadataContext",
+   "status": "pending",
+   "feature": "编辑元数据时切走先问是否保存",
+   "card": "BUG-20261221-MAC-METADATA-LEAVE-PROMPT"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "HandleShowManagerHotkeyToggle",
+   "status": "pending",
+   "feature": "「显示/隐藏 Harken」全局快捷键",
+   "card": "REQ-20261221-MAC-GLOBAL-HOTKEY"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "HarkenSearchHasHostedPlatformViewports",
+   "status": "pending",
+   "feature": "面板拖出成为独立浮窗",
+   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "IsGlobalHotkeyPressedOnce",
+   "status": "pending",
+   "feature": "「显示/隐藏 Harken」全局快捷键",
+   "card": "REQ-20261221-MAC-GLOBAL-HOTKEY"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "IsIconic",
+   "status": "pending",
+   "feature": "窗口最小化/隐藏时暂停绘制省电",
+   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "JoinRelinkThreadWithTimeout",
+   "status": "pending",
+   "feature": "退出时等待「重新定位丢失文件」后台搜索结束",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "MagicEqQaIsolationReady",
+   "status": "mac-not-needed",
+   "feature": "Magic EQ 自动化测试",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "MarkScanReadyToWorkCoversSatisfiedForQa",
+   "status": "mac-not-needed",
+   "feature": "扫描完成首屏封面 QA 计时",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "OleUninitialize",
+   "status": "mac-not-needed",
+   "feature": "退出时关闭 COM/OLE",
+   "reason": "Windows COM/OLE 生命周期，Mac 没有对应物"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "PeekMessage",
+   "status": "mac-not-needed",
+   "feature": "系统消息分发",
+   "reason": "Win32 窗口与消息接口；Mac 由 NSApplication 事件循环和 Cocoa 窗口负责（macos_app_host.mm）"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "PollQaCommandFile",
+   "status": "mac-not-needed",
+   "feature": "QA 命令文件",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "ProcessPendingProductModeToggle",
+   "status": "pending",
+   "feature": "切换列预设时音效/音乐模式跟着切",
+   "card": "BUG-20261221-MAC-PRODUCT-MODE-PRESET"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "PumpAudioDecoderPrewarm",
+   "status": "pending",
+   "feature": "预热下一首的解码器（切歌更快）",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "PumpCoverPrefetch",
+   "status": "pending",
+   "feature": "封面预取",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "PumpDeferredWaveformDetail",
+   "status": "pending",
+   "feature": "切歌后补算详细波形",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "PumpFrameBudgetWorkload",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断负载",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "PumpMainDetailPrewarm",
+   "status": "pending",
+   "feature": "预热详细波形缓存",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "PumpPlayedMetadataCache",
+   "status": "pending",
+   "feature": "播放过的文件元数据缓存",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "PumpScanReadyToWorkFirstScreenCoversForQa",
+   "status": "mac-not-needed",
+   "feature": "扫描完成首屏封面 QA 计时",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "QueryCurrentProcessMemoryUsage",
+   "status": "mac-not-needed",
+   "feature": "诊断日志里的内存占用",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "RefreshScanCompletionStateForQa",
+   "status": "mac-not-needed",
+   "feature": "扫描完成 QA 状态",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "RefreshScanReadyToWorkStateForQa",
+   "status": "mac-not-needed",
+   "feature": "扫描完成 QA 状态",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "ReleaseDC",
+   "status": "mac-not-needed",
+   "feature": "退出时释放绘图上下文",
+   "reason": "Win32 窗口与消息接口；Mac 由 NSApplication 事件循环和 Cocoa 窗口负责（macos_app_host.mm）"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "ReleaseMutex",
+   "status": "mac-not-needed",
+   "feature": "退出时释放单实例互斥量",
+   "reason": "Win32 窗口与消息接口；Mac 由 NSApplication 事件循环和 Cocoa 窗口负责（macos_app_host.mm）"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "RenderInfoMetadataLeavePrompt",
+   "status": "pending",
+   "feature": "编辑元数据时切走先问是否保存",
+   "card": "BUG-20261221-MAC-METADATA-LEAVE-PROMPT"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "RenderOverlay",
+   "status": "mac-not-needed",
+   "feature": "主题检查器覆盖层",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "RenderPlatformWindowsDefault",
+   "status": "pending",
+   "feature": "面板拖出成为独立浮窗",
+   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "ResolveMiniWaveformWorkerDecision",
+   "status": "pending",
+   "feature": "列表 Mini 波形按忙闲限流",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "RestoreFrameBudgetVolume",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断音量恢复",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "SetBridgeCollectionEnabled",
+   "status": "mac-not-needed",
+   "feature": "主题检查器标注桥",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "SetWindowTextW",
+   "status": "pending",
+   "feature": "窗口标题显示当前资料库和文件数",
+   "card": "REQ-20261221-MAC-WINDOW-TITLE"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "ShouldDisableHarnessBgThrottle",
+   "status": "mac-not-needed",
+   "feature": "测试框架关闭后台降频的开关",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "Shutdown",
+   "status": "mac-not-needed",
+   "feature": "YAMNet QA 扫描退出",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "ShutdownSelectedWaveformRebuild",
+   "status": "pending",
+   "feature": "退出时停止「重建选中波形」任务",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "SwapBuffers",
+   "status": "mac-not-needed",
+   "feature": "把画好的一帧显示出来",
+   "reason": "Win32 接口；Mac 用 [NSOpenGLContext flushBuffer]（macos_app_host.mm renderFrame）"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "SyncExtraViewportCaptionSubclasses",
+   "status": "pending",
+   "feature": "面板拖出成为独立浮窗",
+   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "TickHarkenSearchSmokeWindow",
+   "status": "mac-not-needed",
+   "feature": "F9 控件冒烟测试窗口",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "TranslateMessage",
+   "status": "mac-not-needed",
+   "feature": "系统消息分发",
+   "reason": "Win32 窗口与消息接口；Mac 由 NSApplication 事件循环和 Cocoa 窗口负责（macos_app_host.mm）"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "UninitThreadCom",
+   "status": "mac-not-needed",
+   "feature": "退出时关闭 COM/OLE",
+   "reason": "Windows COM/OLE 生命周期，Mac 没有对应物"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "UpdateImGuiUiScaleSchemeB",
+   "status": "pending",
+   "feature": "改阅读/列表字号或字体后立即重建字体",
+   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "UpdatePlatformWindows",
+   "status": "pending",
+   "feature": "面板拖出成为独立浮窗",
+   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "UpdateYamnetQaScan",
+   "status": "mac-not-needed",
+   "feature": "YAMNet QA 扫描",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "WaitForNativeThreadHandle",
+   "status": "pending",
+   "feature": "退出时等待「重新定位丢失文件」后台搜索结束",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "WindowIsValid",
+   "status": "mac-not-needed",
+   "feature": "更新退出时确认主窗口已关闭",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "WindowIsVisible",
+   "status": "pending",
+   "feature": "窗口最小化/隐藏时暂停绘制省电",
+   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "WindowProcessId",
+   "status": "pending",
+   "feature": "窗口在后台时降低刷新频率",
+   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::beginCpuWork",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::beginFrame",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::beginPresent",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::endCpuWork",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::endFrame",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::endPresent",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::isCaptureActive",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::markGlRender",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::markPresent",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::markRenderUi",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::diagnostics::FrameBudgetDiagnostics::shared",
+   "status": "mac-not-needed",
+   "feature": "帧预算诊断",
+   "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "aura::ui::focus::UpdateFocusTracker",
+   "status": "pending",
+   "feature": "键盘焦点框",
+   "card": "BUG-20261221-MAC-FOCUS-RING"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.audioEngine.getLastLoadError",
+   "status": "pending",
+   "feature": "试听文件打不开时提示，丢失文件提示重新定位",
+   "card": "BUG-20261221-MAC-LOAD-FAIL-FEEDBACK"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.database.rebuildFolderIndex",
+   "status": "pending",
+   "feature": "扫描结束后重建左侧文件夹树",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.diagnosticOverlayMonitor.IsOpen",
+   "status": "mac-not-needed",
+   "feature": "诊断覆盖层",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.diagnosticOverlayMonitor.Pause",
+   "status": "mac-not-needed",
+   "feature": "诊断覆盖层",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.meterFollowupPending.clear",
+   "status": "pending",
+   "feature": "列表 Mini 波形按忙闲限流",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.retiredRelinkSearchThreads.clear",
+   "status": "pending",
+   "feature": "退出时等待「重新定位丢失文件」后台搜索结束",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.scanThread.detach",
+   "status": "pending",
+   "feature": "扫描结束后重建左侧文件夹树",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.visibleFilePaths.end",
+   "status": "pending",
+   "feature": "列表 Mini 波形只给可见行排队",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.visibleFilePaths.find",
+   "status": "pending",
+   "feature": "列表 Mini 波形只给可见行排队",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.waveformWorker.hasPendingRequests",
+   "status": "pending",
+   "feature": "底部「后台缓存中」状态",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.waveformWorker.submitVisibleCacheRequest",
+   "status": "pending",
+   "feature": "列表 Mini 波形只给可见行排队",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/AIEngine.cpp|const auto executable = Platform::GetExecutablePath();|1",
+   "status": "pending",
+   "feature": "AI 模型默认目录",
+   "card": "REQ-20261221-MAC-AI-ENGINE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/AppState.h|#ifndef NOMINMAX|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/AudioDragCard.h|#include <functional>|1",
+   "status": "pending",
+   "feature": "拖出文件时的波形小卡",
+   "card": "REQ-20261221-MAC-DRAG-CARD"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/AudioEngine.cpp|static std::wstring Utf8ToWide(const std::string& str) {|1",
+   "status": "mac-not-needed",
+   "feature": "路径编码转换",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/AudioEngine.cpp|static std::wstring ToWinLongPathIfNeeded(const std::wstring& path) {|1",
+   "status": "mac-not-needed",
+   "feature": "长路径",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/AudioEngine.cpp|static bool IsEnvironmentFlagEnabled(const char* name) {|1",
+   "status": "mac-not-needed",
+   "feature": "加载诊断环境开关",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/AudioEngine.cpp|const std::wstring wInput = Utf8ToWide(inputPath);|1",
+   "status": "mac-not-needed",
+   "feature": "路径编码转换",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/BrowserSystemFolderSearchPolicy.cpp|if (normalized.size() >= 3 &&|1",
+   "status": "mac-not-needed",
+   "feature": "按盘符拆路径",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式；Mac 走同函数后面的 / 分段"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ConsentManager.cpp|#ifndef NOMINMAX|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ConsentManager.cpp|namespace {|1",
+   "status": "pending",
+   "feature": "首次启动的用户协议与隐私确认",
+   "card": "REQ-20261221-MAC-FIRST-RUN-CONSENT"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ConsentManager.cpp|void* consentMutex = nullptr;|1",
+   "status": "pending",
+   "feature": "首次启动的用户协议与隐私确认",
+   "card": "REQ-20261221-MAC-FIRST-RUN-CONSENT"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ConsentManager.h|struct ConsentDialogRuntimeTestResult {|1",
+   "status": "pending",
+   "feature": "首次启动的用户协议与隐私确认",
+   "card": "REQ-20261221-MAC-FIRST-RUN-CONSENT"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/CoverModule.cpp|#ifndef WINGDIAPI|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/CoverModule.cpp|#ifdef ARIS_DEFINED_APIENTRY|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/CubaseAdapter.cpp|Platform::SleepMilliseconds(static_cast<uint32_t>(pollIntervalMs));|1",
+   "status": "pending",
+   "feature": "发送到 Cubase 时等待对方响应",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|#ifdef CopyFile|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|if (!folderPath.empty() && !record.fileName.empty()) {|1",
+   "status": "pending",
+   "feature": "只差大小写的同一文件识别",
+   "card": "BUG-20261221-MAC-PATH-CASE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|if (path.empty()) return path;|1",
+   "status": "mac-not-needed",
+   "feature": "文件夹长路径写法",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|if (path.rfind(\"\\\\\\\\?\\\\UNC\\\\\", 0) == 0) return \"\\\\\\\\\" + path.substr(8);|1",
+   "status": "mac-not-needed",
+   "feature": "文件夹长路径写法",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|if (rawPath.size() >= 2 && rawPath[1] == ':') {|1",
+   "status": "mac-not-needed",
+   "feature": "盘符大小写",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|if (key.size() == 3 && key[1] == ':' && key[2] == '\\\\') key.pop_back();|1",
+   "status": "mac-not-needed",
+   "feature": "盘符根目录",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|std::string folderPath = record.folderPath;|1",
+   "status": "pending",
+   "feature": "只差大小写的同一文件识别",
+   "card": "BUG-20261221-MAC-PATH-CASE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|if (record.id <= 0) {|1",
+   "status": "pending",
+   "feature": "只差大小写的同一文件识别",
+   "card": "BUG-20261221-MAC-PATH-CASE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/DevToolsHarkenSearchSmoke.cpp|std::free(section);|1",
+   "status": "mac-not-needed",
+   "feature": "冒烟窗口环境变量",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiAuthorization.cpp|std::wstring Fold(const std::wstring& value)|1",
+   "status": "pending",
+   "feature": "外部 AI 助手连接",
+   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiLibrary.cpp|if (name.back() == L'.' || name.back() == L' ') {|1",
+   "status": "mac-not-needed",
+   "feature": "文件名结尾的点和空格",
+   "reason": "Windows 文件名规则，Mac 允许"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiLibrary.cpp|, path(database)|1",
+   "status": "pending",
+   "feature": "外部 AI 助手连接",
+   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiLibrary.cpp|fs::path path;|1",
+   "status": "pending",
+   "feature": "外部 AI 助手连接",
+   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiLibrary.cpp|ExternalAiWin32::GuardPtr windows_ = ExternalAiWin32::MakeGuard();|1",
+   "status": "pending",
+   "feature": "外部 AI 助手连接",
+   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiLibrary.cpp|class LiteralTokenizer final {|1",
+   "status": "pending",
+   "feature": "外部 AI 助手按原文搜索",
+   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiLibrary.cpp|literalTokenizer_.Initialize(raw) &&|1",
+   "status": "pending",
+   "feature": "外部 AI 助手按原文搜索",
+   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiLibrary.cpp|LiteralTokenizer literalTokenizer_;|1",
+   "status": "pending",
+   "feature": "外部 AI 助手按原文搜索",
+   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiLibrary.cpp|std::replace(needle.begin(), needle.end(), '\\\\', '/');|1",
+   "status": "mac-not-needed",
+   "feature": "反斜杠转斜杠",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiMcp.cpp|if (!Platform::SetStandardStreamsBinary()) {|1",
+   "status": "mac-not-needed",
+   "feature": "标准输入输出改二进制",
+   "reason": "Windows CRT 默认文本模式才需要；POSIX 本来就是二进制"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiPlaylistService.cpp|if (configPath.root_name().native().size() != 2 || configPath.root_name().native()[1] != L':') {|1",
+   "status": "mac-not-needed",
+   "feature": "盘符校验",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ExternalAiSettingsPage.inl|for (char& unit : root) if (unit=='/') unit='\\\\';|1",
+   "status": "mac-not-needed",
+   "feature": "反斜杠规范化",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/FileBrowser.cpp|std::replace(relStr.begin(), relStr.end(), '/', '\\\\');|1",
+   "status": "mac-not-needed",
+   "feature": "显示用反斜杠",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/HarkenSearchIcons.cpp|std::string base = Platform::GetExeDir() + \"\\\\assets\\\\icons\\\\brand\\\\\";|1",
+   "status": "mac-not-needed",
+   "feature": "品牌图标路径",
+   "reason": "DrawBrandIcon 两端都没有调用者（死代码）；Mac 的字标走 ResolveLogoPath"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/MediaFoundationAudioDecoder.h|namespace detail {|1",
+   "status": "pending",
+   "feature": "M4A/AAC/MP4/WMA 解码",
+   "card": "REQ-20261221-MAC-AAC-WMA-DECODE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ModuleUI.cpp|std::string folder = Platform::BrowseFolderDialogModern(|1",
+   "status": "pending",
+   "feature": "传输目标文件夹「浏览」按钮",
+   "card": "BUG-20261221-MAC-DEAD-BUTTONS"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/PathUtils.cpp|bool StartsWithAsciiCaseInsensitive(const std::string& s, const char* prefix) {|1",
+   "status": "mac-not-needed",
+   "feature": "长路径前缀",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/PathUtils.cpp|if (StartsWithAsciiCaseInsensitive(s, \"\\\\\\\\?\\\\UNC\\\\\")) {|1",
+   "status": "mac-not-needed",
+   "feature": "长路径前缀",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/PathUtils.cpp|std::replace(result.begin(), result.end(), '/', '\\\\');|1",
+   "status": "mac-not-needed",
+   "feature": "显示用反斜杠",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/PlaylistFolderTree.h|if (StartsWithAsciiCaseInsensitive(path, R\"(\\\\?\\UNC\\)\")) {|1",
+   "status": "mac-not-needed",
+   "feature": "长路径前缀",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ProToolsBridge.cpp|const Platform::ExecutablePathResult executablePath = Platform::GetExecutablePath();|1",
+   "status": "pending",
+   "feature": "Pro Tools 发送",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ProToolsBridge.cpp|bool PathExistsWin32(const std::string& path) {|1",
+   "status": "pending",
+   "feature": "Pro Tools 发送",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ProToolsBridge.cpp|const Platform::ExecutablePathResult executablePath = Platform::GetExecutablePath();|2",
+   "status": "pending",
+   "feature": "Pro Tools 发送",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ProToolsBridge.cpp|Platform::SleepMilliseconds(50);|1",
+   "status": "pending",
+   "feature": "Pro Tools 发送",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ProToolsBridge.cpp|TerminateProcessesByImageName(kProToolsBridgeHelperExeName);|1",
+   "status": "pending",
+   "feature": "Pro Tools 发送",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsActions.inl|const bool registered=IsRegisteredAsDefault();|1",
+   "status": "mac-not-needed",
+   "feature": "设为系统默认播放器",
+   "reason": "写 Windows 注册表文件关联；按本卡「不做」项，注册表类不列待补"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsDawFields.inl|ImVec4 dawCardFill=ImLerp(preview.dialogBG,preview.interfaceText,.06f);|1",
+   "status": "pending",
+   "feature": "设置里的 DAW 集成页",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsDialog.inl|editor.reaperConfigOpen=false;|1",
+   "status": "pending",
+   "feature": "设置里的 DAW 集成页",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsDialog.inl|if (id==\"daw-reaper-install\") { drawReaperInstallAction(); return; }|1",
+   "status": "pending",
+   "feature": "设置里的 DAW 集成页",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsDialog.inl|su::AppendReaperFieldSearchResults(results,editor.query);|1",
+   "status": "pending",
+   "feature": "设置里的 DAW 集成页",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsDialogState.h|bool reaperConfigOpen=false, reaperDiagnosticsOpen=false, reaperFocusPath=false;|1",
+   "status": "pending",
+   "feature": "设置里的 DAW 集成页",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsDialogState.h|inline void AppendReaperFieldSearchResults(std::vector<const Entry*>& results,const char* query) {|1",
+   "status": "pending",
+   "feature": "设置里的 DAW 集成页",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsMaintenanceTools.inl|else {|1",
+   "status": "aligned",
+   "feature": "资料库维护说明文字",
+   "mac": "Mac 版式把说明常驻显示（MAC-BUG-20261212-DBMAINT-LAYOUT 有意为之）"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsMaintenanceTools.inl|if (HoveredForHelp()) aura::ui::Tooltip(L(Set_ClearSimilarAnalysisHint));|1",
+   "status": "aligned",
+   "feature": "资料库维护说明文字",
+   "mac": "Mac 版式把说明常驻显示（MAC-BUG-20261212-DBMAINT-LAYOUT 有意为之）"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsMaintenanceTools.inl|heading(L(Set_GroupInvalidRecords));|1",
+   "status": "aligned",
+   "feature": "清理失效记录",
+   "mac": "紧随其后的 __APPLE__ 分支（第 250 行起）是 Mac 版清理失效记录"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsMaintenanceTools.inl|if (HoveredForHelp()) aura::ui::Tooltip(L(Set_ClearDetailHint));|1",
+   "status": "aligned",
+   "feature": "资料库维护说明文字",
+   "mac": "Mac 版式把说明常驻显示（MAC-BUG-20261212-DBMAINT-LAYOUT 有意为之）"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsMaintenanceTools.inl|if (HoveredForHelp()) aura::ui::Tooltip(L(Set_ClearMiniHint));|1",
+   "status": "aligned",
+   "feature": "资料库维护说明文字",
+   "mac": "Mac 版式把说明常驻显示（MAC-BUG-20261212-DBMAINT-LAYOUT 有意为之）"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsMaintenanceTools.inl|drawWaveCache();|1",
+   "status": "aligned",
+   "feature": "波形缓存维护区",
+   "mac": "Mac 在同文件第 349 行的 __APPLE__ 分支里提前画 drawWaveCache"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsThesaurusTools.inl|const std::string importPath =|1",
+   "status": "pending",
+   "feature": "同义词库「合并导入」按钮",
+   "card": "BUG-20261221-MAC-DEAD-BUTTONS"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SimilarityQueryV2.cpp|std::replace(path.begin(), path.end(), '/', '\\\\');|1",
+   "status": "pending",
+   "feature": "只差大小写的同一文件识别",
+   "card": "BUG-20261221-MAC-PATH-CASE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SimilaritySearch.cpp|std::string uppercaseUtf8;|1",
+   "status": "pending",
+   "feature": "只差大小写的同一文件识别",
+   "card": "BUG-20261221-MAC-PATH-CASE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SimilaritySearch.cpp|if (StartsWithAsciiCaseInsensitive(rawPath, \"\\\\\\\\?\\\\UNC\\\\\")) {|1",
+   "status": "mac-not-needed",
+   "feature": "长路径前缀",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SimilaritySearch.cpp|if (hasNonAscii &&|1",
+   "status": "pending",
+   "feature": "只差大小写的同一文件识别",
+   "card": "BUG-20261221-MAC-PATH-CASE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ThemeEditor.cpp|SaveAppSettings(state);|1",
+   "status": "pending",
+   "feature": "主题另存为后立即保存设置",
+   "card": "BUG-20261221-MAC-THEME-SAVE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ThemeScheduleUI.cpp|#include \"WindowsMain.h\"|1",
+   "status": "mac-not-needed",
+   "feature": "头文件引用",
+   "reason": "只为 Windows 的 SaveAppSettings 声明"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ThemeScheduleUI.cpp|SaveAppSettings(state);|1",
+   "status": "pending",
+   "feature": "「自动切换日夜」开关立即保存",
+   "card": "BUG-20261221-MAC-THEME-SAVE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Utils.h|#ifndef NOMINMAX|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WaapiClient.cpp|if (const char* tmp = std::getenv(\"TEMP\"); tmp && *tmp) base = tmp;|1",
+   "status": "mac-not-needed",
+   "feature": "Wwise 调试日志目录",
+   "reason": "调试追踪文件位置，Mac 回落到默认目录"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|Platform::SetThreadBackgroundMode(true);|1",
+   "status": "pending",
+   "feature": "预热详细波形缓存（后台低优先级）",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|Platform::SetThreadBackgroundMode(false);|1",
+   "status": "pending",
+   "feature": "预热详细波形缓存（后台低优先级）",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|static std::wstring ToWinLongPathForPrewarm(const std::wstring& path) {|1",
+   "status": "pending",
+   "feature": "预热下一首的解码器（切歌更快）",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|Platform::SetThreadBackgroundMode(true);|2",
+   "status": "pending",
+   "feature": "预热下一首的解码器（切歌更快）",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|Platform::SetThreadBackgroundMode(false);|2",
+   "status": "pending",
+   "feature": "预热下一首的解码器（切歌更快）",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|namespace fs = std::filesystem;|1",
+   "status": "mac-not-needed",
+   "feature": "崩溃报告 JSON 写盘",
+   "reason": "WriteBugReportJson 在 Windows 上也没有调用者（死代码）"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/bootstrap/HarkenSearchBootstrapExitExplanation.cpp|#ifndef WIN32_LEAN_AND_MEAN|1",
+   "status": "mac-not-needed",
+   "feature": "启动器退出说明",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/bootstrap/WindowsBootstrapFilesystem.h|bool WindowsBootstrapMandatoryLabelDescriptorsEquivalentForTesting(|1",
+   "status": "mac-not-needed",
+   "feature": "启动器文件系统测试钩子",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static bool ParseBool(const std::string& v, bool defVal) {|1",
+   "status": "aligned",
+   "feature": "读设置文件的工具函数",
+   "mac": "Mac 用 Utils.cpp 的同名共享实现"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::string& pathUtf8) {|1",
+   "status": "aligned",
+   "feature": "读设置文件的工具函数",
+   "mac": "Mac 用 Utils.cpp 的同名共享实现"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static std::string SaveDatabaseFileDialogUtf8(HWND owner) {|1",
+   "status": "mac-not-needed",
+   "feature": "另存资料库对话框",
+   "reason": "SaveDatabaseFileDialogUtf8 在 Windows 上也没有调用者（死代码）"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static std::string TrimCopy(std::string s) {|1",
+   "status": "mac-not-needed",
+   "feature": "Windows 文件名清洗",
+   "reason": "只给 Windows 拖出改名副本用"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static std::string SanitizeWindowsName(std::string name) {|1",
+   "status": "mac-not-needed",
+   "feature": "Windows 文件名清洗",
+   "reason": "去掉 Windows 文件名非法字符 <>:\"/\\|?*，调用点都在 Windows 分支"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|typedef BOOL(WINAPI* PFNWGLSWAPINTERVALEXTPROC)(int interval);|1",
+   "status": "pending",
+   "feature": "帧率上限与垂直同步",
+   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|#ifndef WM_COPYGLOBALDATA|1",
+   "status": "aligned",
+   "feature": "把文件拖到其他软件",
+   "mac": "Mac 用 NSPasteboard 文件拖放（macos_app_host.mm StartMacFileDrag；在修 BUG-20261221-MAC-LIST-DRAG-OUT）"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static bool g_mainWindowHiddenForDrag = false;|1",
+   "status": "pending",
+   "feature": "拖出时隐藏主窗口（设置项）",
+   "card": "REQ-20261221-MAC-DRAG-CARD"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks, int channels, int bars) {|1",
+   "status": "pending",
+   "feature": "拖出文件时的波形小卡",
+   "card": "REQ-20261221-MAC-DRAG-CARD"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|void SuppressDefaultDragImage(IDataObject* dataObject);|1",
+   "status": "aligned",
+   "feature": "把文件拖到其他软件",
+   "mac": "Mac 用 NSPasteboard 文件拖放（macos_app_host.mm StartMacFileDrag）"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, const std::string& desiredFileNameUtf8) {|1",
+   "status": "pending",
+   "feature": "拖到 DAW 时用改名副本（带处理后缀）",
+   "card": "REQ-20261221-MAC-DRAG-CARD"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|if (!kExternalFileDragAvailable) return;|1",
+   "status": "aligned",
+   "feature": "拖出选区",
+   "mac": "Mac 不需要 Windows OLE 可用性开关，直接走 Mac 拖放"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|if (setupPagePath && (!g_reaperSetupPageStatus || *setupPagePath != g_reaperSetupStatusPath |||1",
+   "status": "pending",
+   "feature": "REAPER 组件安装提示",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static std::wstring FindReaperUserPluginsDir(const DawTarget& target) {|1",
+   "status": "pending",
+   "feature": "REAPER 组件安装",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static bool ProcessIsElevated() {|1",
+   "status": "mac-not-needed",
+   "feature": "管理员权限检测",
+   "reason": "Windows UAC 与映射盘提示，Mac 没有"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|state.needsDatabaseRefresh = true;|1",
+   "status": "aligned",
+   "feature": "扫描结束后刷新列表",
+   "mac": "Mac 走同处 __APPLE__ 分支的 macMissingRecordsRefreshGeneration 刷新"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static int ProcessSelectedRecordRescanSEH(|1",
+   "status": "mac-not-needed",
+   "feature": "重扫选中记录的崩溃保护",
+   "reason": "Windows 结构化异常（SEH），Mac 没有对应语法"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|static std::string FormatReaperImportResultMessage(const Database::PlaylistImportResult& result,|1",
+   "status": "pending",
+   "feature": "从 REAPER 文件列表导入歌单",
+   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|typedef void (WINAPI * PFNGLGENBUFFERSPROC) (GLsizei n, GLuint *buffers);|1",
+   "status": "pending",
+   "feature": "频谱图异步上传（GPU 缓冲）",
+   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|glGenBuffers = (PFNGLGENBUFFERSPROC)wglGetProcAddress(\"glGenBuffers\");|1",
+   "status": "pending",
+   "feature": "频谱图异步上传（GPU 缓冲）",
+   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|if (ProcessIsElevated() && ImGui::TreeNode(L(ScanUi_MappedDriveHelp))) {|1",
+   "status": "mac-not-needed",
+   "feature": "管理员权限下映射盘不可见提示",
+   "reason": "Windows UAC 与映射盘提示，Mac 没有"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|ImGui::BeginDisabled(state.isScanning.load());|1",
+   "status": "pending",
+   "feature": "从 REAPER 文件列表导入歌单",
+   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|PumpReaperFileListImportResult(state);|1",
+   "status": "pending",
+   "feature": "从 REAPER 文件列表导入歌单",
+   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|ImGuiViewport* nativeViewport = ImGui::GetWindowViewport();|1",
+   "status": "pending",
+   "feature": "面板拖出成为独立浮窗（圆角）",
+   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|PumpReaperFileListImportResult(state);|2",
+   "status": "pending",
+   "feature": "从 REAPER 文件列表导入歌单",
+   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/miniz_impl.cpp|#include <direct.h> // _wmkdir, which the amalgamation uses without including it|1",
+   "status": "mac-not-needed",
+   "feature": "头文件引用",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/animation_preferences_win32.cpp|#define WIN32_LEAN_AND_MEAN|1",
+   "status": "pending",
+   "feature": "界面动画跟随系统设置",
+   "card": "REQ-20261221-MAC-REDUCE-MOTION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/audio_data_source_miniaudio.cpp|std::wstring ToWinLongPathIfNeeded(const std::wstring& path) {|1",
+   "status": "mac-not-needed",
+   "feature": "长路径",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/audio_drag_card.cpp|#ifndef NOMINMAX|1",
+   "status": "pending",
+   "feature": "拖出文件时的波形小卡",
+   "card": "REQ-20261221-MAC-DRAG-CARD"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/cover_discovery_std.cpp|if (value.rfind(\"\\\\\\\\?\\\\UNC\\\\\", 0) == 0) value = \"\\\\\\\\\" + value.substr(8);|1",
+   "status": "mac-not-needed",
+   "feature": "长路径",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/cover_discovery_std.cpp|const std::wstring native = path.native();|1",
+   "status": "mac-not-needed",
+   "feature": "长路径",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/cover_discovery_std.cpp|if (directory.native().size() >= 32767) return {Status::ProbeError, {}};|1",
+   "status": "mac-not-needed",
+   "feature": "长路径长度上限",
+   "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/database_paths.inl|#ifndef WIN32_LEAN_AND_MEAN|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/database_paths.inl|const auto layout = Platform::HarkenUserData::EnsureLayout();|1",
+   "status": "aligned",
+   "feature": "默认资料库目录",
+   "mac": "Mac 由同文件 __APPLE__ 分支 GetNewLibraryDirectoryUtf8 提供"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/database_paths.inl|return Platform::HarkenUserData::LegacyAuroDbFilePath();|1",
+   "status": "aligned",
+   "feature": "旧版资料库位置迁移",
+   "mac": "Mac 没有旧版 Auro 库，Utils.cpp 回落到程序目录"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/diagnostic_log_bundle_file.cpp|#include <windows.h>|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/diagnostic_log_bundle_file.cpp|temporary.owned = false;|1",
+   "status": "mac-not-needed",
+   "feature": "诊断包发布后的临时文件归属",
+   "reason": "POSIX 用硬链接发布，临时文件仍需删除；只有 Windows 的改名发布要放弃所有权"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/durable_file_ops_win32.cpp|#include \"durable_file_ops.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 durable_file_ops_macos.cpp"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/emergency_file_writer_win32.cpp|#include \"emergency_file_writer.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 emergency_file_writer_std.cpp"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/executable_path_win32.cpp|#include \"executable_path.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 executable_path_macos.mm"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/external_ai_bridge_server.cpp|#include <windows.h>|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/external_ai_bridge_server.cpp|constexpr DWORD kMaxRequestBytes = 64 * 1024;|1",
+   "status": "pending",
+   "feature": "外部 AI 助手连接",
+   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/external_ai_bridge_server.cpp|Owner().Stop();|1",
+   "status": "pending",
+   "feature": "外部 AI 助手连接",
+   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/file_hash_win32.cpp|#include \"file_hash.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 file_hash_macos.cpp"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/file_prefix_probe.h|#include <array>|1",
+   "status": "mac-not-needed",
+   "feature": "加载诊断读文件头",
+   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/file_times.inl|#ifndef WIN32_LEAN_AND_MEAN|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/file_watcher.cpp|struct FileSystemWatcher::WatchInfo {|1",
+   "status": "aligned",
+   "feature": "素材文件夹变动自动更新",
+   "mac": "同文件 __APPLE__ 分支用 FSEvents 实现"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/file_watcher.cpp|m_completionPort = std::make_unique<CompletionPortState>();|1",
+   "status": "aligned",
+   "feature": "素材文件夹变动自动更新",
+   "mac": "同文件 __APPLE__ 分支用 FSEvents 实现"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/file_watcher.cpp|if (m_completionPort->handle != INVALID_HANDLE_VALUE) {|1",
+   "status": "aligned",
+   "feature": "素材文件夹变动自动更新",
+   "mac": "同文件 __APPLE__ 分支用 FSEvents 实现"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/file_watcher.cpp|{|1",
+   "status": "aligned",
+   "feature": "素材文件夹变动自动更新",
+   "mac": "同文件 __APPLE__ 分支用 FSEvents 实现"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/file_watcher.cpp|bool FileSystemWatcher::setupWatch(WatchInfo& watch) {|1",
+   "status": "aligned",
+   "feature": "素材文件夹变动自动更新",
+   "mac": "同文件 __APPLE__ 分支用 FSEvents 实现"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/filesystem_std.cpp|#ifndef NOMINMAX|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/filesystem_win32.cpp|#include \"filesystem.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 filesystem_std.cpp"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/image_codec_win32.cpp|#include \"image_codec.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 image_codec_macos.mm"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/named_pipe_win32.cpp|#include \"named_pipe.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 named_pipe_macos.mm"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/pe_inspection_win32.cpp|#include \"pe_inspection.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 pe_inspection_macos.mm"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/platform_win32.cpp|#include \"platform.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 platform_macos.mm"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/process_launch_win32.cpp|#include \"process_launch.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 process_launch_macos.cpp"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/process_query_win32.cpp|#include \"process_query.h\"|1",
+   "status": "pending",
+   "feature": "识别 DAW 是否已打开",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/suppress_drag_image_win32.cpp|void SuppressDefaultDragImage(IDataObject* dataObject) {|1",
+   "status": "mac-not-needed",
+   "feature": "屏蔽 Windows 默认拖影",
+   "reason": "只为去掉 Windows 资源管理器默认文件名浮标"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/system_environment.inl|#ifndef WIN32_LEAN_AND_MEAN|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/system_win32.cpp|#include \"system.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 system_macos.mm"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/text_encoding_win32.cpp|#include \"text_encoding.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 text_encoding_std.cpp"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/thread_id_win32.cpp|#include \"thread_id.h\"|1",
+   "status": "aligned",
+   "feature": "平台适配层（整文件只在 Windows 编译）",
+   "mac": "CMake 在 macOS 编译 thread_id_std.cpp"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/update_bootstrap_authority_win32.cpp|#ifndef WIN32_LEAN_AND_MEAN|1",
+   "status": "mac-not-needed",
+   "feature": "自动更新的启动器授权",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/update_check_https_transport_win32.cpp|#ifndef WIN32_LEAN_AND_MEAN|1",
+   "status": "mac-not-needed",
+   "feature": "检查更新的 HTTPS 通道",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/update_deployment_identity_win32.cpp|#ifndef WIN32_LEAN_AND_MEAN|1",
+   "status": "mac-not-needed",
+   "feature": "安装位置识别",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/platform/update_deployment_identity_win32.cpp|std::wstring buffer(32768U, L'\\0');|1",
+   "status": "mac-not-needed",
+   "feature": "安装位置识别",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "mac-stub",
+   "key": "src/AIEngineStub.cpp",
+   "status": "pending",
+   "feature": "AI 转写、语音增强等 AI 功能",
+   "card": "REQ-20261221-MAC-AI-ENGINE"
+  },
+  {
+   "kind": "mac-stub",
+   "key": "src/BpmDetectorStub.cpp",
+   "status": "aligned",
+   "feature": "BPM 检测",
+   "mac": "Windows 默认/公开版同样不链接 GPL 的 aubio（AURO_ENABLE_AUBIO_BPM 默认 OFF），也用 BpmDetectorStub，两端一致"
+  },
+  {
+   "kind": "mac-stub",
+   "key": "src/KeyDetectorStub.cpp",
+   "status": "pending",
+   "feature": "调性（Key）检测",
+   "card": "REQ-20261221-MAC-KEY-DETECT"
+  },
+  {
+   "kind": "mac-stub",
+   "key": "src/platform/animation_preferences_unsupported.cpp",
+   "status": "pending",
+   "feature": "界面动画跟随系统设置",
+   "card": "REQ-20261221-MAC-REDUCE-MOTION"
+  },
+  {
+   "kind": "mac-stub",
+   "key": "src/platform/hmac_sha256_unsupported.cpp",
+   "status": "mac-not-needed",
+   "feature": "功能裁剪清单签名校验",
+   "reason": "只用于 Windows 发行包按签名清单裁剪功能；Mac 上校验不可用时 isEnabled 一律放行，用户不会少功能"
+  },
+  {
+   "kind": "mac-stub",
+   "key": "src/platform/process_query_unsupported.cpp",
+   "status": "pending",
+   "feature": "识别 DAW 是否已打开、结束卡住的 Pro Tools 桥接进程",
+   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "mac-stub",
+   "key": "src/platform/update_bootstrap_authority_unsupported.cpp",
+   "status": "mac-not-needed",
+   "feature": "自动更新的启动器授权",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "mac-stub",
+   "key": "src/platform/update_check_https_transport_unsupported.cpp",
+   "status": "mac-not-needed",
+   "feature": "检查更新的 HTTPS 通道",
+   "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  }
+ ]
+}
