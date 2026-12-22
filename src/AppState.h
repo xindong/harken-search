@@ -2512,6 +2512,7 @@ struct AppState {
         if (token) token->store(true, std::memory_order_release);
     }
     void requestPauseScanTask() {
+        refreshVisibleMiniWaveformRequests();
         scanStopDisposition.store(
             HarkenSearch::ScanStopDisposition::PauseKeepCommitted,
             std::memory_order_release);
@@ -2935,6 +2936,15 @@ struct AppState {
     void clearPendingWaveforms(bool cancelWorker = true);
     bool popNextPendingWaveform(std::string& out);
     void removePendingWaveform(const std::string& path);
+    // A visible row found no stored mini waveform. While a waveform rebuild
+    // runs, the rebuild computes that file, so the row is neither decoded on
+    // its own nor looked up again until the rebuild's result arrives; the
+    // rebuild's reset clears the hold. Returns true when the miss is held.
+    bool holdVisibleMiniMissForRebuild(const std::string& path);
+    // Visible rows ask again for their mini waveform: misses and failures
+    // noted while a scan owned the disk are forgotten. Called when the user
+    // pauses a scan and keeps what it found.
+    void refreshVisibleMiniWaveformRequests();
 
     // Panel states
     aura::ui::dock::DockTabGroups dockTabGroups;

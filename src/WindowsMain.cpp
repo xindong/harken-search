@@ -14592,7 +14592,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             const bool throttleWaveformWorker =
                 !scanForegroundWaveformDrainActive &&
                 (mainWaveformPending || miniDecision.throttleWorker);
-            int submitBudget = miniDecision.submitListBudget;
+            // List submissions here are stored-mini reads (submitVisibleCacheRequest).
+            // A rebuild keeps them going on the worker's lookup lane; a miss
+            // then waits for the rebuild instead of decoding.
+            int submitBudget = foregroundWaveformRebuild
+                ? miniDecision.rebuildStoredLookupBudget
+                : miniDecision.submitListBudget;
             if (state.postSearchMiniWaveThrottleFrames > 0 && !scanForegroundWaveformDrainActive) {
                 submitBudget = (std::min)(submitBudget, 1);
             }
@@ -14629,8 +14634,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
             // Dequeue urgent visible waveforms before normal work and recheck liveness.
             std::string filePath;
-            while (!foregroundWaveformRebuild &&
-                   submitted < submitBudget &&
+            while (submitted < submitBudget &&
                    state.popNextPendingWaveform(filePath)) {
                 // 1. 基础过滤：已加载或确认失败的跳过
                 if (state.waveformCache.count(filePath) > 0) continue;
@@ -14638,9 +14642,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
                 // 2. 存活校验：如果这个路径不在本帧可见列表里，说明是滚过去的陈旧任务，直接丢弃
                 // 这样能瞬间清空几万个积压请求，让真正需要显示的请求直接进入硬件
-                // 全库重建时绕过此检查，否则非可见文件永远不会被提交
-                if (!state.waveformRebuildActive &&
-                    state.visibleFilePaths.find(filePath) == state.visibleFilePaths.end()) {
+                // 全库重建自己提交文件，不经过这里；这里只读可见行已存的波形。
+                if (state.visibleFilePaths.find(filePath) == state.visibleFilePaths.end()) {
                     continue;
                 }
                 
@@ -14819,8 +14822,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
                     const char* reason = result.errorCode.empty() ? "unknown" : result.errorCode.c_str();
                     if (result.errorCode == "mini_cache_miss_no_decode") {
-                        state.waveformMiniCacheMiss.erase(result.filePath);
                         s_waveformRetryCount.erase(result.filePath);
+                        if (state.holdVisibleMiniMissForRebuild(result.filePath)) continue;
+                        state.waveformMiniCacheMiss.erase(result.filePath);
                         state.removePendingWaveform(result.filePath);
                         if (visibleDecodePromotionsThisFrame < visibleDecodePromotionBudget &&
                             state.waveformWorker.submitVisibleRequest(result.filePath)) {
