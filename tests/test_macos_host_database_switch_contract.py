@@ -70,27 +70,31 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
     def test_workers_stop_before_app_state_is_destroyed(self):
         host = HOST.read_text(encoding="utf-8")
         shutdown = host.split("- (void)applicationWillTerminate:", 1)[1].split("\n}", 1)[0]
-        shutdown_steps = (
+        host_steps = (
             "[self.renderTimer invalidate];",
             "self.renderTimer = nil;",
-            "WaitForDatabaseSwitchThread();",
-            "_appState->waveformWorker.stop();",
-            "_appState->searchWorker.stop();",
-            "_appState->requestCancelScanTask();",
-            "_appState->scanThread.join();",
-            "_appState->joinRetiredScanThreads();",
-            "aura::ui::ShutdownRelinkWorkflow(*_appState);",
-            "aura::GlobalBackfillWorkerPool().stop();",
-            "_appState->database.stopFileSystemWatcher();",
-            "CoverModule::ShutdownCoverWallPrecache();",
-            "CoverModule::ClearAllCoverCaches();",
+            "harken::frame::ShutdownBackgroundWork(*_appState, logShutdownStage);",
+            "harken::frame::ShutdownLibraryAndAudio(*_appState, logShutdownStage);",
             "ImGui::DestroyContext();",
             "_appState.reset();",
         )
-        positions = []
-        for step in shutdown_steps:
-            self.assertIn(step, shutdown)
-            positions.append(shutdown.index(step))
+        positions = [shutdown.index(step) for step in host_steps]
+        self.assertEqual(positions, sorted(positions))
+
+        background = shared_step("void ShutdownBackgroundWork(AppState& state, ShutdownTrace trace) {")
+        worker_steps = (
+            "WaitForDatabaseSwitchThread();",
+            "state.requestCancelScanTask();",
+            "state.scanThread.join();",
+            "state.joinRetiredScanThreads();",
+            "WaitForFramePrewarm();",
+            "ShutdownSelectedWaveformRebuild();",
+            "state.waveformWorker.stop();",
+            "state.searchWorker.stop();",
+            "aura::GlobalBackfillWorkerPool().stop();",
+            "state.database.stopFileSystemWatcher();",
+        )
+        positions = [background.index(step) for step in worker_steps]
         self.assertEqual(positions, sorted(positions), "Shutdown operations ran out of order")
 
     def test_scan_completion_requeries_before_rendering_the_database(self):

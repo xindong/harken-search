@@ -56,12 +56,6 @@ def shared_library_work():
         "\n}\n", 1)[0]
 
 
-def windows_shutdown():
-    source = WINDOWS_MAIN.read_text(encoding="utf-8")
-    return source.split('logShutdownStage("CoverTaskThreadJoinEnd");', 1)[1].split(
-        'logShutdownStage("SettingsSaveBegin");', 1)[0]
-
-
 FRAME_PUMPS = (
     "PumpFolderSubtreeRemoval(state);",
     "PumpDatabaseSwitchIfPending(state);",
@@ -106,8 +100,30 @@ class MacosHostAsyncCompletionContract(unittest.TestCase):
         host = MAC_HOST.read_text(encoding="utf-8")
         self.assertIn('#include "ModuleUI.h"', host)
 
-    def test_exit_drains_library_jobs_and_audio_in_windows_order(self):
+    def test_both_hosts_use_the_shared_windows_shutdown_order(self):
+        windows = WINDOWS_MAIN.read_text(encoding="utf-8").split("    // Cleanup", 1)[1]
         windows_steps = (
+            "harken::frame::ShutdownBackgroundWork(state, logShutdownStage);",
+            'logShutdownStage("CoverTaskThreadJoinEnd");',
+            "harken::frame::ShutdownLibraryAndAudio(state, logShutdownStage, stopQaScan);",
+        )
+        positions = ordered_positions(windows, windows_steps)
+        self.assertEqual(positions, sorted(positions))
+
+        shutdown = mac_shutdown()
+        positions = ordered_positions(shutdown, (
+            "makeCurrentContext",
+            "harken::frame::ShutdownBackgroundWork(*_appState, logShutdownStage);",
+            "harken::frame::ShutdownLibraryAndAudio(*_appState, logShutdownStage);",
+            "ImGui_ImplOpenGL3_Shutdown();",
+            "_appState.reset();",
+        ))
+        self.assertEqual(positions, sorted(positions))
+
+        shared = FRAME_LOOP.read_text(encoding="utf-8").split("void ShutdownLibraryAndAudio(", 1)[1]
+        positions = ordered_positions(shared, (
+            "CoverModule::ShutdownCoverWallPrecache();",
+            "aura::ui::ShutdownRelinkWorkflow(state);",
             "state.backfillQueue.onDbClosing(state.backfillDbGeneration);",
             "state.folderRemoval.Wait();",
             "state.metadataBatch.RequestCancel();",
@@ -116,36 +132,15 @@ class MacosHostAsyncCompletionContract(unittest.TestCase):
             "aura::cover_cache::FlushPersistence();",
             "state.audioEngine.shutdown();",
             "CoverModule::ClearAllCoverCaches();",
-        )
-        windows = windows_shutdown()
-        self.assertEqual(ordered_positions(windows, windows_steps),
-                         sorted(ordered_positions(windows, windows_steps)))
-
-        shutdown = mac_shutdown()
-        mac_steps = (
-            "_appState->database.stopFileSystemWatcher();",
-            "CoverModule::ShutdownCoverWallPrecache();",
-            "_appState->backfillQueue.onDbClosing(_appState->backfillDbGeneration);",
-            "_appState->folderRemoval.Wait();",
-            "_appState->metadataBatch.RequestCancel();",
-            "_appState->metadataBatch.Join();",
-            "_appState->database.close();",
-            "aura::cover_cache::FlushPersistence();",
-            "_appState->audioEngine.shutdown();",
-            "CoverModule::ClearAllCoverCaches();",
-            "_appState.reset();",
-        )
-        positions = ordered_positions(shutdown, mac_steps)
-        self.assertEqual(positions, sorted(positions), "macOS exit steps ran out of Windows order")
-        host = MAC_HOST.read_text(encoding="utf-8")
-        self.assertIn('#include "CoverKeyCachePersistenceWorkflow.h"', host)
+        ))
+        self.assertEqual(positions, sorted(positions))
 
     def test_library_teardown_is_inside_the_app_state_guard(self):
         without_comments = re.sub(r"//[^\n]*", "", mac_shutdown())
         shutdown = re.sub(r"\s+", " ", without_comments)
         self.assertRegex(
             shutdown,
-            r"if \(_appState\) \{ _appState->backfillQueue\.onDbClosing\(",
+            r"if \(_appState\) \{ .*harken::frame::ShutdownLibraryAndAudio\(\*_appState, logShutdownStage\); .*\} else \{",
             "macOS exit must only drain library jobs when application state exists",
         )
 

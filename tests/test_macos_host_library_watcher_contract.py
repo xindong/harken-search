@@ -42,6 +42,11 @@ class MacosHostLibraryWatcherContract(unittest.TestCase):
         )[1]
         self.assertRegex(
             shutdown,
-            r"(?s)WaitForDatabaseSwitchThread\(\);.*?"
-            r"_appState->database\.stopFileSystemWatcher\(\);.*?_appState\.reset\(\);",
+            r"(?s)harken::frame::ShutdownBackgroundWork\(\*_appState, logShutdownStage\);"
+            r".*?_appState\.reset\(\);",
+        )
+        shared = FRAME_LOOP.read_text(encoding="utf-8").split("void ShutdownBackgroundWork(", 1)[1]
+        self.assertRegex(
+            shared,
+            r"(?s)WaitForDatabaseSwitchThread\(\);.*?state\.database\.stopFileSystemWatcher\(\);",
         )

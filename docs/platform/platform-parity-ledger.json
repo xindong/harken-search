@@ -153,13 +153,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "JoinRelinkThreadWithTimeout",
-   "status": "pending",
-   "feature": "退出时等待「重新定位丢失文件」后台搜索结束",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "MagicEqQaIsolationReady",
    "status": "mac-not-needed",
    "feature": "Magic EQ 自动化测试",
@@ -307,13 +300,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "ShutdownSelectedWaveformRebuild",
-   "status": "pending",
-   "feature": "退出时停止「重建选中波形」任务",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "SwapBuffers",
    "status": "mac-not-needed",
    "feature": "把画好的一帧显示出来",
@@ -367,13 +353,6 @@
    "status": "mac-not-needed",
    "feature": "YAMNet QA 扫描",
    "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "WaitForNativeThreadHandle",
-   "status": "pending",
-   "feature": "退出时等待「重新定位丢失文件」后台搜索结束",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
   },
   {
    "kind": "frame-loop-call",
@@ -500,13 +479,6 @@
    "status": "mac-not-needed",
    "feature": "诊断覆盖层",
    "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.retiredRelinkSearchThreads.clear",
-   "status": "pending",
-   "feature": "退出时等待「重新定位丢失文件」后台搜索结束",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
   },
   {
    "kind": "windows-only-block",

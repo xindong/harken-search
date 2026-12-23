@@ -81,7 +81,6 @@ struct WaveformFrameProbe {
 };
 
 void RunBackgroundWorkAfterUi(AppState& state, WaveformFrameProbe probe = {});
-void WaitForFramePrewarm();
 
 // The Windows stacked-filter diagnostic explicitly warms the next result.
 void EnqueueAudioDecoderPrewarmWindow(AppState& state, int anchorIndex, int lookahead);
@@ -91,5 +90,11 @@ bool MarkScanForegroundMiniTerminalForJob(AppState& state,
                                          bool success, const std::string& reason);
 bool MergeWaveformMeterResult(AppState& state, WaveformResult& result);
 void QueueWaveformMeterFollowup(AppState& state, const WaveformResult& result);
+
+// The host may stop its own cover worker between these two steps.
+using ShutdownTrace = void (*)(const char*);
+void ShutdownBackgroundWork(AppState& state, ShutdownTrace trace);
+void ShutdownLibraryAndAudio(AppState& state, ShutdownTrace trace,
+                             void (*stopQaScan)() = nullptr);
 
 }  // namespace harken::frame

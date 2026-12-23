@@ -10,6 +10,8 @@
 #include "FrameBudgetDiagnostics.h"
 #include "MemoryBudget.h"
 #include "ModuleUI.h"
+#include "RelinkWorkflow.h"
+#include "CoverKeyCachePersistenceWorkflow.h"
 #include "WaveformCachePolicy.h"
 #include "WaveformPrewarmPolicy.h"
 #include "WorkerThreadPolicy.h"
@@ -1358,11 +1360,86 @@ void RunBackgroundWorkAfterUi(AppState& state, WaveformFrameProbe probe) {
     }
 }
 
-void WaitForFramePrewarm() {
+static void WaitForFramePrewarm() {
     auto& detail = GetMainDetailPrewarmState();
     if (detail.active.valid()) detail.active.wait();
     auto& decoder = GetAudioDecoderPrewarmState();
     if (decoder.active.valid()) decoder.active.wait();
+}
+
+void ShutdownBackgroundWork(AppState& state, ShutdownTrace trace) {
+    trace("BatchFeatureThreadJoinBegin");
+    state.batchFeatureCancelRequested.store(true);
+    trace("DatabaseSwitchThreadJoinBegin");
+    WaitForDatabaseSwitchThread();
+    trace("DatabaseSwitchThreadJoinEnd");
+    if (state.batchFeatureThread.joinable()) {
+        state.batchFeatureThread.join();
+    }
+    trace("BatchFeatureThreadJoinEnd");
+    trace("CleanMissingProbeJoinBegin");
+    StopCleanMissingCountProbe(state);
+    trace("CleanMissingProbeJoinEnd");
+    state.requestCancelScanTask();
+    trace("ScanThreadJoinBegin");
+    if (state.scanThread.joinable()) {
+        state.scanThread.join();
+    }
+    trace("ScanThreadJoinEnd");
+    trace("RetiredScanThreadsJoinBegin");
+    state.joinRetiredScanThreads();
+    trace("RetiredScanThreadsJoinEnd");
+    trace("DawSendThreadJoinBegin");
+    if (state.dawSendThread.joinable()) {
+        state.dawSendThread.join();
+    }
+    trace("DawSendThreadJoinEnd");
+
+    // Stop worker threads before releasing shared state.
+    WaitForFramePrewarm();
+    ShutdownSelectedWaveformRebuild();
+    trace("WaveformWorkerStopBegin");
+    state.waveformWorker.stop();
+    trace("WaveformWorkerStopEnd");
+    trace("SearchWorkerStopBegin");
+    state.searchWorker.stop();
+    trace("SearchWorkerStopEnd");
+    trace("BackfillWorkerPoolStopBegin");
+    aura::GlobalBackfillWorkerPool().stop();
+    trace("BackfillWorkerPoolStopEnd");
+    trace("FileSystemWatcherStopBegin");
+    state.database.stopFileSystemWatcher();
+    trace("FileSystemWatcherStopEnd");
+}
+
+void ShutdownLibraryAndAudio(AppState& state, ShutdownTrace trace, void (*stopQaScan)()) {
+    trace("CoverWallPrecacheStopBegin");
+    CoverModule::ShutdownCoverWallPrecache();
+    trace("CoverWallPrecacheStopEnd");
+
+    trace("RelinkWorkflowShutdownBegin");
+    aura::ui::ShutdownRelinkWorkflow(state);
+    trace("RelinkWorkflowShutdownEnd");
+
+    trace("BackfillQueueClosingBegin");
+    state.backfillQueue.onDbClosing(state.backfillDbGeneration);
+    trace("BackfillQueueClosingEnd");
+    trace("DatabaseCloseBegin");
+    if (stopQaScan) stopQaScan();
+    state.folderRemoval.Wait();
+    // 批量改元数据的后台线程同样拿着这个连接：先叫停再等它退出，然后才关库。
+    state.metadataBatch.RequestCancel();
+    state.metadataBatch.Join();
+    state.database.close();
+    trace("DatabaseCloseEnd");
+    aura::cover_cache::FlushPersistence();
+    trace("AudioEngineShutdownBegin");
+    state.audioEngine.shutdown();
+    trace("AudioEngineShutdownEnd");
+
+    trace("CoverCacheShutdownBegin");
+    CoverModule::ClearAllCoverCaches();
+    trace("CoverCacheShutdownEnd");
 }
 
 }  // namespace harken::frame

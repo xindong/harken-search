@@ -265,6 +265,7 @@ void PumpDatabaseSwitchIfPending(AppState& state);
 // Join the owned asynchronous database-switch worker before tearing down
 // shared database/runtime resources.
 void WaitForDatabaseSwitchThread();
+void StopCleanMissingCountProbe(AppState& state);
 struct WaveformResult;
 void RecordWaveformRebuildFailure(AppState& state, const WaveformResult& result);
 void ObserveWaveformRebuildWorkerResult(AppState& state, const WaveformResult& result);

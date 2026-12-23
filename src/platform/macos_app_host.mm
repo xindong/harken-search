@@ -26,12 +26,10 @@
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
 #include "CoverCachedKeyItemBuilder.h"
-#include "CoverKeyCachePersistenceWorkflow.h"
 #include "CoverModule.h"
 #include "FileBrowser.h"
 #include "Localization.h"
 #include "ModuleUI.h"
-#include "RelinkWorkflow.h"
 #include "StartupWebUi.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
@@ -1060,34 +1058,15 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     }
     [[self.glView openGLContext] makeCurrentContext];
     if (_appState) {
-        WaitForDatabaseSwitchThread();
-        harken::frame::WaitForFramePrewarm();
-        _appState->waveformWorker.stop();
-        _appState->searchWorker.stop();
-        _appState->requestCancelScanTask();
-        if (_appState->scanThread.joinable()) {
-            _appState->scanThread.join();
-        }
-        _appState->joinRetiredScanThreads();
-        aura::ui::ShutdownRelinkWorkflow(*_appState);
-        aura::GlobalBackfillWorkerPool().stop();
-        _appState->database.stopFileSystemWatcher();
+        const auto logShutdownStage = [](const char* stage) {
+            AppendDiagLogF(L"Shutdown Stage:%hs", stage);
+        };
+        harken::frame::ShutdownBackgroundWork(*_appState, logShutdownStage);
+        harken::frame::ShutdownLibraryAndAudio(*_appState, logShutdownStage);
+    } else {
+        CoverModule::ShutdownCoverWallPrecache();
+        CoverModule::ClearAllCoverCaches();
     }
-    [[self.glView openGLContext] makeCurrentContext];
-    CoverModule::ShutdownCoverWallPrecache();
-    if (_appState) {
-        // Windows exit order: jobs holding the library connection finish
-        // before it closes, the cover-key cache flushes after the last
-        // writer, and audio stops before the caches are released.
-        _appState->backfillQueue.onDbClosing(_appState->backfillDbGeneration);
-        _appState->folderRemoval.Wait();
-        _appState->metadataBatch.RequestCancel();
-        _appState->metadataBatch.Join();
-        _appState->database.close();
-        aura::cover_cache::FlushPersistence();
-        _appState->audioEngine.shutdown();
-    }
-    CoverModule::ClearAllCoverCaches();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();
     ImGui::DestroyContext();

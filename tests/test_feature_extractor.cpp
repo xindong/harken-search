@@ -121,8 +121,8 @@ void TestBatchExtractionUsesIndependentCancellationSignal() {
         ReadTextFile(repoRoot / "src" / "DatabaseSwitchBlockingOperation.cpp");
     const std::string switchAdapter =
         ReadTextFile(repoRoot / "src" / "DatabaseSwitchBlockingOperationAdapter.cpp");
-    const std::string windowsMain =
-        ReadTextFile(repoRoot / "src" / "WindowsMain.cpp");
+    const std::string frameLoop =
+        ReadTextFile(repoRoot / "src" / "AppFrameLoop.cpp");
     const std::string windowsHeader =
         ReadTextFile(repoRoot / "src" / "WindowsMain.h");
     const size_t surfaceStart = mainSource.find(
@@ -181,13 +181,13 @@ void TestBatchExtractionUsesIndependentCancellationSignal() {
               std::string::npos,
           "main.cpp owns the database-switch join barrier implementation");
 
-    const size_t shutdownCancel = windowsMain.find(
+    const size_t shutdownCancel = frameLoop.find(
         "state.batchFeatureCancelRequested.store(true)");
-    const size_t shutdownSwitchWait = windowsMain.find(
+    const size_t shutdownSwitchWait = frameLoop.find(
         "WaitForDatabaseSwitchThread();", shutdownCancel);
-    const size_t shutdownJoin = windowsMain.find(
+    const size_t shutdownJoin = frameLoop.find(
         "state.batchFeatureThread.join();", shutdownCancel);
-    const size_t databaseClose = windowsMain.find("state.database.close();");
+    const size_t databaseClose = frameLoop.find("state.database.close();");
     Check(shutdownCancel != std::string::npos &&
               shutdownSwitchWait != std::string::npos &&
               shutdownJoin != std::string::npos &&

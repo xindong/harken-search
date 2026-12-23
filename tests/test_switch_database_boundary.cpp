@@ -98,8 +98,10 @@ int main() {
           "SEMANTIC: Mac exits the post-switch settling interval");
     const std::string macShutdown =
         extractFunctionBody(macHostSource, "- (void)applicationWillTerminate:");
-    check(occursBefore(macShutdown, "WaitForDatabaseSwitchThread();", "GlobalBackfillWorkerPool().stop();") &&
-          occursBefore(macShutdown, "GlobalBackfillWorkerPool().stop();", "_appState.reset();"),
+    const std::string background = extractFunctionBody(frameLoopSource, "void ShutdownBackgroundWork(");
+    const std::string libraryShutdown = extractFunctionBody(frameLoopSource, "void ShutdownLibraryAndAudio(");
+    check(occursBefore(background, "WaitForDatabaseSwitchThread();", "GlobalBackfillWorkerPool().stop();") &&
+          occursBefore(macShutdown, "harken::frame::ShutdownBackgroundWork(", "_appState.reset();"),
           "SEMANTIC: Mac stops database work before releasing AppState");
 
     const std::string mainSource = readTextFile(mainCpp);
@@ -213,8 +215,8 @@ int main() {
               "SEMANTIC: DB-boundary audio discard invalidates stale seek completions");
     }
 
-    check(occursBefore(macShutdown, "CoverModule::ShutdownCoverWallPrecache();",
-                       "ImGui_ImplOpenGL3_Shutdown();"),
+    check(occursBefore(libraryShutdown, "CoverModule::ShutdownCoverWallPrecache();", "state.database.close();") &&
+          occursBefore(macShutdown, "harken::frame::ShutdownLibraryAndAudio(", "ImGui_ImplOpenGL3_Shutdown();"),
           "Mac host joins cover warmup workers before destroying the render backend");
 
     using Platform::MacOS::StartupProgress;

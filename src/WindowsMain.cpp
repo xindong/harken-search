@@ -3263,7 +3263,6 @@ static bool BeginFolderScan(
     return true;
 }
 
-extern void StopCleanMissingCountProbe(AppState&);
 
 #if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA
 struct FrameBudgetColdMiniArm {
@@ -14029,48 +14028,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Cleanup
     logShutdownStage("Begin");
-    logShutdownStage("BatchFeatureThreadJoinBegin");
-    state.batchFeatureCancelRequested.store(true);
-    logShutdownStage("DatabaseSwitchThreadJoinBegin");
-    WaitForDatabaseSwitchThread();
-    logShutdownStage("DatabaseSwitchThreadJoinEnd");
-    if (state.batchFeatureThread.joinable()) {
-        state.batchFeatureThread.join();
-    }
-    logShutdownStage("BatchFeatureThreadJoinEnd");
-    logShutdownStage("CleanMissingProbeJoinBegin");
-    StopCleanMissingCountProbe(state);
-    logShutdownStage("CleanMissingProbeJoinEnd");
-    state.requestCancelScanTask();
-    logShutdownStage("ScanThreadJoinBegin");
-    if (state.scanThread.joinable()) {
-        state.scanThread.join();
-    }
-    logShutdownStage("ScanThreadJoinEnd");
-    logShutdownStage("RetiredScanThreadsJoinBegin");
-    state.joinRetiredScanThreads();
-    logShutdownStage("RetiredScanThreadsJoinEnd");
-    logShutdownStage("DawSendThreadJoinBegin");
-    if (state.dawSendThread.joinable()) {
-        state.dawSendThread.join();
-    }
-    logShutdownStage("DawSendThreadJoinEnd");
+    harken::frame::ShutdownBackgroundWork(state, logShutdownStage);
 
-    // Stop worker threads before releasing shared state.
-    harken::frame::WaitForFramePrewarm();
-    ShutdownSelectedWaveformRebuild();
-    logShutdownStage("WaveformWorkerStopBegin");
-    state.waveformWorker.stop();
-    logShutdownStage("WaveformWorkerStopEnd");
-    logShutdownStage("SearchWorkerStopBegin");
-    state.searchWorker.stop();
-    logShutdownStage("SearchWorkerStopEnd");
-    logShutdownStage("BackfillWorkerPoolStopBegin");
-    aura::GlobalBackfillWorkerPool().stop();
-    logShutdownStage("BackfillWorkerPoolStopEnd");
-    logShutdownStage("FileSystemWatcherStopBegin");
-    state.database.stopFileSystemWatcher();
-    logShutdownStage("FileSystemWatcherStopEnd");
     logShutdownStage("CoverTaskThreadJoinBegin");
     g_coverTaskStop.store(true);
     g_coverTaskCv.notify_all();
@@ -14078,51 +14037,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         g_coverTaskThread.join();
     }
     logShutdownStage("CoverTaskThreadJoinEnd");
-    CoverModule::ShutdownCoverWallPrecache();
-
-    logShutdownStage("RelinkWorkflowShutdownBegin");
-    aura::ui::ShutdownRelinkWorkflow(state);
-    auto JoinRelinkThreadWithTimeout = [](std::thread& worker) {
-        if (!worker.joinable()) {
-            return;
-        }
-        void* handle = reinterpret_cast<void*>(worker.native_handle());
-        if (Platform::WaitForNativeThreadHandle(
-                handle, static_cast<uint32_t>(aura::ui::kRelinkShutdownJoinTimeoutMs))) {
-            worker.join();
-            return;
-        }
-        worker.detach();
-    };
-    JoinRelinkThreadWithTimeout(state.relinkBannerSearchThread);
-    JoinRelinkThreadWithTimeout(state.relinkToolSearchThread);
-    for (auto& worker : state.retiredRelinkSearchThreads) {
-        JoinRelinkThreadWithTimeout(worker);
-    }
-    state.retiredRelinkSearchThreads.clear();
-    logShutdownStage("RelinkWorkflowShutdownEnd");
-
-    logShutdownStage("BackfillQueueClosingBegin");
-    state.backfillQueue.onDbClosing(state.backfillDbGeneration);
-    logShutdownStage("BackfillQueueClosingEnd");
-    logShutdownStage("DatabaseCloseBegin");
+    void (*stopQaScan)() = nullptr;
 #if defined(HARKEN_YAMNET_QA_SCAN)
-    s_yamnetQaScan.Shutdown();
+    stopQaScan = [] { s_yamnetQaScan.Shutdown(); };
 #endif
-    state.folderRemoval.Wait();
-    // 批量改元数据的后台线程同样拿着这个连接：先叫停再等它退出，然后才关库。
-    state.metadataBatch.RequestCancel();
-    state.metadataBatch.Join();
-    state.database.close();
-    logShutdownStage("DatabaseCloseEnd");
-    aura::cover_cache::FlushPersistence();
-    logShutdownStage("AudioEngineShutdownBegin");
-    state.audioEngine.shutdown();
-    logShutdownStage("AudioEngineShutdownEnd");
-
-    logShutdownStage("CoverCacheShutdownBegin");
-    CoverModule::ClearAllCoverCaches();
-    logShutdownStage("CoverCacheShutdownEnd");
+    harken::frame::ShutdownLibraryAndAudio(state, logShutdownStage, stopQaScan);
 
     logShutdownStage("SettingsSaveBegin");
     SaveAppSettings(state);
