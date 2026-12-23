@@ -2702,6 +2702,7 @@ static void ScheduleMiniWaveformRequestsForRange(AppState& state, int displaySta
     auto scheduleIfNeeded = [&](int idx) {
         const auto& record = state.searchResults[idx];
         if (record.filePath.empty()) return;
+        state.visibleFilePaths.insert(record.filePath);
         auto cacheIt = state.waveformCache.find(record.filePath);
         if (cacheIt != state.waveformCache.end()) {
             if (!cacheIt->second.isReady) return;
@@ -2713,7 +2714,6 @@ static void ScheduleMiniWaveformRequestsForRange(AppState& state, int displaySta
         if (state.waveformFailed.find(record.filePath) != state.waveformFailed.end()) return;
 
         state.addPendingWaveform(record.filePath, true);
-        state.visibleFilePaths.insert(record.filePath);
     };
 
     constexpr int kLookaheadRows = 10;
@@ -49323,6 +49323,18 @@ void RenderUI(AppState& state) {
                 continue;
             }
             if (res.success) {
+                // Full rebuilds already persisted these peaks. Streaming every
+                // off-screen result into the drawing cache evicts visible minis.
+                if (res.fullRebuild &&
+                    state.visibleFilePaths.count(res.filePath) == 0 &&
+                    state.waveformCache.count(res.filePath) == 0) {
+                    InvalidateMiniWaveTextureAfterFrame(res.filePath);
+                    state.waveformFailed.erase(res.filePath);
+                    state.waveformMiniCacheMiss.erase(res.filePath);
+                    state.meterFollowupPending.erase(res.filePath);
+                    state.removePendingWaveform(res.filePath);
+                    continue;
+                }
                 if (!state.memoryBudget &&
                     state.waveformCache.find(res.filePath) == state.waveformCache.end() &&
                     state.waveformCache.size() >= (size_t)AppState::MAX_WAVEFORM_CACHE_SIZE) {
