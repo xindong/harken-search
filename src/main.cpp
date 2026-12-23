@@ -37514,7 +37514,7 @@ void RenderUI(AppState& state) {
                 const float rowHeight = ImGui::GetTextLineHeightWithSpacing() + 6.f;
                 const float height = std::min(220.f, rowHeight * failures.size() + 12.f);
                 BeginTransientScrollbarChild("WaveformRebuildFailures", ImVec2(0, height), false);
-                if (ImGui::BeginTable("##waveformFailures", 2)) {
+                if (BeginTransientScrollbarTable("##waveformFailures", 2, ImGuiTableFlags_SizingStretchSame)) {
                     ImGuiListClipper clipper;
                     clipper.Begin(static_cast<int>(failures.size()));
                     while (clipper.Step()) {
