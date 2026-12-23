@@ -4,7 +4,6 @@
 
 #include "WindowsMain.h"
 #include "clippackage/ClipPackageFormat.h"
-#include "clippackage/ReaperProject.h"
 #include "DefaultAudioPlayerAssociation.h"
 #include "CoverBrowseSurfaceState.h"
 #include "PathUtils.h"  // Canonical folder filtering.
@@ -250,6 +249,7 @@ static void AcknowledgeBootstrapHealthAfterUiPresented() {
 #else
 #define SM_HAS_WEBVIEW2 0
 #endif
+#include "clippackage/ReaperProject.h"
 
 #ifndef WM_COPYGLOBALDATA
 #define WM_COPYGLOBALDATA 0x0049

@@ -2162,9 +2162,17 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
             std::snprintf(number, sizeof(number), "%02u", unsigned(index + 1));
             DrawDraftLabel(draw, GetUIFontMono(), lead, titleCenter, style.muted, number);
         }
-        const float nameX = lead + 22;
-        const ImVec4 nameClip(nameX, y, clipLeft - more - 12, y + row);
-        DrawDraftLabel(draw, GetUIFontEmphasis(), nameX, titleCenter, style.text, track.name.c_str(), &nameClip);
+        const float nameX = lead + std::max(22.0f, GetUIFontMono()->CalcTextSizeA(
+            ImGui::GetFontSize(), FLT_MAX, 0.0f, "00").x + metrics::kGap8);
+        const float nameRight = std::max(nameX, clipLeft - more - 12);
+        ImGui::PushFont(GetUIFontEmphasis());
+        const ImVec2 nameSize = ImGui::CalcTextSize(track.name.c_str());
+        const float nameY = DraftLabelY(GetUIFontEmphasis(), ImGui::GetFontSize(), track.name.c_str(), titleCenter);
+        ImGui::PushStyleColor(ImGuiCol_Text, style.text);
+        ImGui::RenderTextEllipsis(draw, ImVec2(nameX, nameY), ImVec2(nameRight, y + row), nameRight,
+                                  track.name.c_str(), nullptr, &nameSize);
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
         const bool menu = DraftTitleIcon("track-more", kMoreIcon, L(ClipDraft_TrackMenu),
                                          clipLeft - m.inset - more + metrics::kGap4, titleCenter);
         const ImRect railRow(ImVec2(viewport.x, y), ImVec2(clipLeft, y + row));
@@ -2180,6 +2188,8 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
         ImGui::InvisibleButton("##track-row", railRow.GetSize());
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
             SelectDraftTrack(workbench, index);
+        if (nameSize.x > nameRight - nameX && ImGui::IsItemHovered())
+            aura::ui::Tooltip(track.name.c_str());
         ImGui::PopID();
         if (!nativeProject && (menu || context))
             OpenTrackMenu(workbench, index);
@@ -3964,7 +3974,9 @@ struct NativeWorkbench {
                     if (!root.empty()) executable = Utf8ToPath(root) / "reaper.exe";
                 }
                 auto resources = executable.parent_path();
-                if (!executable.empty() && !std::filesystem::is_regular_file(resources / "reaper.ini")) {
+                std::error_code missing;
+                if (!executable.empty() &&
+                    !Platform::FileSystem::IsRegularFile(resources / "reaper.ini", missing)) {
                     HarkenSearch::DawBridge::ReaperBridgeProbeOptions options;
                     options.configuredReaperExePath = PathToUtf8(executable);
                     resources = Utf8ToPath(HarkenSearch::DawBridge::ProbeReaperBridge(options).resourcePath);
@@ -3986,23 +3998,43 @@ static void DrawProjectWorkbench(AppState& state) {
     static std::vector<AudioRecord> projects;
     static char query[256]{};
     static std::string appliedQuery;
+    static std::string appliedDatabase;
     static uint64_t appliedRevision = std::numeric_limits<uint64_t>::max();
+    static bool sawScan = false;
     static PackageKey selected;
     static PackageKey stamped;
     static double nextRefresh = 0;
     static double nextCheck = 0;
     static bool libraryOpen = true;
     const double now = ImGui::GetTime();
-    const float width = ImGui::GetContentRegionAvail().x;
+    const float inset = std::max(0.0f, metrics::kGap12 - (ImGui::GetCursorScreenPos().x - ImGui::GetWindowPos().x));
+    const float width = ImGui::GetContentRegionAvail().x - 2.0f * inset;
+    // The sidebar and the transport follow the text size, so every interface scale keeps the same proportions.
+    const float em = ImGui::GetFontSize();
+    // A scan inserts rows without moving the data revision, and a reopened window may have missed one.
+    // Ask again once the scan is over, never while it is writing.
+    const bool scanning = state.isScanning.load();
+    sawScan = sawScan || scanning;
+    if (ImGui::IsWindowAppearing() || (sawScan && !scanning)) {
+        sawScan = scanning;
+        appliedRevision = std::numeric_limits<uint64_t>::max();
+        nextRefresh = now;
+    }
     if (now >= nextRefresh && state.database.isOpen()) {
         const auto revision = state.database.dataRevision();
-        if (appliedQuery != query || appliedRevision != revision) {
+        const bool switched = appliedDatabase != state.currentDbPathUtf8;
+        if (switched || appliedQuery != query || appliedRevision != revision) {
             SearchFilter filter;
             filter.keyword = query;
             filter.format = reaper_project::Format;
             projects = state.database.searchFiles(filter, 256);
             appliedQuery = query;
             appliedRevision = revision;
+            if (switched) {
+                appliedDatabase = state.currentDbPathUtf8;
+                selected = {};
+                stamped = {};
+            }
         }
         nextRefresh = now + 0.25;
     }
@@ -4020,11 +4052,14 @@ static void DrawProjectWorkbench(AppState& state) {
         if (!selected.path.empty()) {
             const auto path = Utf8ToPath(selected.path);
             std::error_code error;
-            stamped.size = std::filesystem::file_size(path, error);
-            stamped.modified = std::filesystem::last_write_time(path, error).time_since_epoch().count();
-            const auto marker = path.parent_path() / reaper_project::Sidecar / "preview.json";
-            const auto markerTime = std::filesystem::last_write_time(marker, error).time_since_epoch().count();
-            stamped.size ^= static_cast<uint64_t>(markerTime);
+            stamped.size = Platform::FileSystem::FileByteSize(path, error);
+            std::int64_t written = 0;
+            Platform::FileSystem::LastWriteNanoseconds(path, written, error);
+            stamped.modified = written;
+            std::int64_t markerWritten = 0;
+            Platform::FileSystem::LastWriteNanoseconds(
+                path.parent_path() / reaper_project::Sidecar / "preview.json", markerWritten, error);
+            stamped.size ^= static_cast<uint64_t>(markerWritten);
         }
     }
     projectLoader.Poll(stamped);
@@ -4039,6 +4074,9 @@ static void DrawProjectWorkbench(AppState& state) {
     const int sendTarget = ReaperProjectSendTarget(state);
     const bool editable = native.view.nativeDuration > 0;
     const bool playing = current && audio.isPlaying();
+    ImGui::Indent(inset);
+    ImGui::BeginChild("##ProjectBody", ImVec2(width, 0.0f), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::BeginDisabled(!preview || native.job.valid());
     if (ImGui::Button(playing ? L(ReaperProject_Pause) : L(ReaperProject_Play))) {
         if (playing)
@@ -4072,7 +4110,8 @@ static void DrawProjectWorkbench(AppState& state) {
     }
     const auto padding = ImGui::GetStyle().FramePadding.x;
     const auto actionsWidth = ImGui::CalcTextSize(L(ReaperProject_Library)).x + 2 * padding;
-    if (width >= actionsWidth + 180.0f)
+    const float usedWidth = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+    if (usedWidth + ImGui::GetStyle().ItemSpacing.x + actionsWidth <= ImGui::GetWindowContentRegionMax().x)
         ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - actionsWidth);
     if (ImGui::Button(L(ReaperProject_Library))) libraryOpen = !libraryOpen;
     ImGui::Separator();
@@ -4080,11 +4119,14 @@ static void DrawProjectWorkbench(AppState& state) {
     const auto palette = ResolvePalette();
     const float timelineHeight = sendTarget < 0 ? 0.0f : -ImGui::GetFrameHeightWithSpacing();
     if (libraryOpen) {
-        const float sidebar = std::min(234.0f, std::max(105.0f, width * 0.27f));
+        const float sidebar = std::min(width * 0.4f, std::min(18.0f * em, std::max(8.0f * em, width * 0.27f)));
         if (ImGui::BeginChild("##ProjectLibrary", ImVec2(sidebar, timelineHeight), ImGuiChildFlags_None)) {
             ImGui::TextUnformatted(L(ReaperProject_Library));
             ImGui::SetNextItemWidth(-1.0f);
             ImGui::InputTextWithHint("##SearchProjects", L(ReaperProject_Search), query, sizeof(query));
+            if (ImGui::IsItemHovered() && ImGui::CalcTextSize(L(ReaperProject_Search)).x >
+                    ImGui::GetItemRectSize().x - 2 * padding)
+                aura::ui::Tooltip(L(ReaperProject_Search));
             if (projects.empty())
                 ImGui::TextDisabled("%s", L(ReaperProject_NoProjects));
             for (const auto& record : projects) {
@@ -4096,15 +4138,16 @@ static void DrawProjectWorkbench(AppState& state) {
                     select(record);
                 const auto lower = ImGui::GetItemRectMin();
                 const auto upper = ImGui::GetItemRectMax();
-                const float tagWidth = ImGui::CalcTextSize("REAPER").x;
-                const auto color = ImGui::GetColorU32(ImGuiCol_Text);
+                // A narrow list gives the whole row to the project name; the full path stays on hover.
+                const float tagWidth = upper.x - lower.x >= 14.0f * em ? ImGui::CalcTextSize(reaper_project::HostName).x : 0.0f;
                 const float textY = lower.y + (upper.y - lower.y - ImGui::GetTextLineHeight()) * 0.5f;
                 auto* draw = ImGui::GetWindowDrawList();
-                draw->PushClipRect(lower, ImVec2(upper.x - tagWidth - 2 * padding, upper.y), true);
-                draw->AddText(ImVec2(lower.x + padding, textY), color, name.c_str());
-                draw->PopClipRect();
-                draw->AddText(ImVec2(upper.x - tagWidth - padding, textY),
-                              ImGui::GetColorU32(ImGuiCol_TextDisabled), "REAPER");
+                const float nameRight = upper.x - padding - (tagWidth > 0 ? tagWidth + padding : 0.0f);
+                ImGui::RenderTextEllipsis(draw, ImVec2(lower.x + padding, textY), ImVec2(nameRight, upper.y),
+                                          nameRight, name.c_str(), nullptr, nullptr);
+                if (tagWidth > 0)
+                    draw->AddText(ImVec2(upper.x - tagWidth - padding, textY),
+                                  ImGui::GetColorU32(ImGuiCol_TextDisabled), reaper_project::HostName);
                 if (ImGui::IsItemHovered())
                     aura::ui::Tooltip(record.filePath.c_str());
                 if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
@@ -4149,6 +4192,8 @@ static void DrawProjectWorkbench(AppState& state) {
         if (editable) native.Run(state, NativeAction::Send, sendTarget, *preview);
         else SendReaperProject(state, selected.path);
     }
+    ImGui::EndChild();
+    ImGui::Unindent(inset);
 }
 
 void DrawDraftContextItems(AppState& state, const std::vector<AudioRecord>& records)

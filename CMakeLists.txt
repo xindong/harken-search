@@ -3502,9 +3502,12 @@ aura_set_test_labels(VorbisMetadataReader core)
 add_library(harken_clip_package INTERFACE)
 target_sources(harken_clip_package INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/clippackage/ReaperProject.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/reaper_project_files.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/clip_package_archive.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/clip_package_preview_decoder.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/audio_decoding_backends.cpp")
+# ReaperProject.cpp reads JSON; every decoder target that pulls it in needs the header.
+target_include_directories(harken_clip_package INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty")
 set(HARKEN_CLIP_TIMELINE_SOURCES
     src/clippackage/Timeline.cpp src/clippackage/PackageWriter.cpp src/platform/clip_package_pcm.cpp thirdparty/tinyxml2/tinyxml2.cpp)
 target_sources(HarkenSearch PRIVATE ${HARKEN_CLIP_TIMELINE_SOURCES} src/clippackage/TrackView.cpp
@@ -3517,13 +3520,6 @@ if(WIN32)
     string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1,\n" HARKEN_REAPER_EXPORT_SOURCE "${HARKEN_REAPER_EXPORT_SOURCE}")
     configure_file(src/clippackage/ReaperExportScript.h.in reaper-edit/ReaperExportScript.h @ONLY)
     target_include_directories(HarkenSearch PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/reaper-edit")
-    add_executable(TestReaperEditRunner EXCLUDE_FROM_ALL tests/reaper_edit_runner_smoke.cpp
-        src/clippackage/ReaperEditRunner.cpp src/clippackage/ReaperProject.cpp src/platform/process_launch_win32.cpp)
-    target_include_directories(TestReaperEditRunner PRIVATE src thirdparty "${CMAKE_CURRENT_BINARY_DIR}/reaper-edit")
-    target_compile_features(TestReaperEditRunner PRIVATE cxx_std_17)
-    if(MSVC)
-        target_compile_options(TestReaperEditRunner PRIVATE /utf-8)
-    endif()
 endif()
 
 add_executable(TestClipPackageDraft EXCLUDE_FROM_ALL tests/test_clip_package_draft.cpp
@@ -3539,7 +3535,7 @@ endif()
 add_test(NAME ClipPackageDraft COMMAND TestClipPackageDraft "${CMAKE_CURRENT_BINARY_DIR}/Testing/clip-package-draft")
 
 add_executable(TestReaperProjectLibrary EXCLUDE_FROM_ALL tests/test_reaper_project_library.cpp
-    src/clippackage/ReaperProject.cpp)
+    src/clippackage/ReaperProject.cpp src/platform/reaper_project_files.cpp)
 target_include_directories(TestReaperProjectLibrary PRIVATE src thirdparty)
 target_compile_features(TestReaperProjectLibrary PRIVATE cxx_std_17)
 if(MSVC)

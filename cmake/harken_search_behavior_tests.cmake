@@ -9547,3 +9547,16 @@ set_tests_properties(TestAlertDialogContract PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 aura_set_test_labels(TestAlertDialogContract core)
+
+# Needs the embedded export script configured by the root CMakeLists.
+if(WIN32)
+    add_executable(TestReaperEditRunner EXCLUDE_FROM_ALL tests/reaper_edit_runner_smoke.cpp
+        src/clippackage/ReaperEditRunner.cpp src/clippackage/ReaperProject.cpp src/platform/process_launch_win32.cpp
+        src/platform/reaper_project_files.cpp
+        src/platform/filesystem_std.cpp src/platform/filesystem_win32.cpp src/platform/text_encoding_win32.cpp)
+    target_include_directories(TestReaperEditRunner PRIVATE src thirdparty "${CMAKE_CURRENT_BINARY_DIR}/reaper-edit")
+    target_compile_features(TestReaperEditRunner PRIVATE cxx_std_17)
+    if(MSVC)
+        target_compile_options(TestReaperEditRunner PRIVATE /utf-8)
+    endif()
+endif()

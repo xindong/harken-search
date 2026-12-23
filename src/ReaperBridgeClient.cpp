@@ -3,12 +3,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <string>
-
-#if ARIS_PREVIEW_ISOLATION && defined(_WIN32)
-#include <windows.h>
-#endif
 
 namespace HarkenSearch::ReaperBridge {
 
@@ -30,10 +27,11 @@ PipeExchangeResult ExchangeMessage(
 #if ARIS_PREVIEW_ISOLATION && defined(_WIN32)
     wchar_t isolatedPipe[256]{};
     if (pipeName == kDefaultPipeName) {
-        const auto length = GetEnvironmentVariableW(L"ARIS_REAPER_BRIDGE_PIPE_NAME", isolatedPipe, 256);
-        if (length != 0) {
+        size_t length = 0;
+        const auto error = _wgetenv_s(&length, isolatedPipe, L"ARIS_REAPER_BRIDGE_PIPE_NAME");
+        if (error != 0 || length != 0) {
             const std::wstring_view candidate(isolatedPipe);
-            if (length >= 256 || candidate.rfind(L"\\\\.\\pipe\\", 0) != 0) {
+            if (error != 0 || candidate.rfind(L"\\\\.\\pipe\\", 0) != 0) {
                 result.detail = "invalid isolated REAPER bridge pipe";
                 return result;
             }

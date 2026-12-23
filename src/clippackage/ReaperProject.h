@@ -15,6 +15,8 @@ inline constexpr bool AppEnabled = false;
 #endif
 inline constexpr char Extension[] = ".rpp";
 inline constexpr char Format[] = "RPP";
+// Product name shown as the project list tag; a brand, so it is not translated.
+inline constexpr char HostName[] = "REAPER";
 inline constexpr char Sidecar[] = ".harken-reaper";
 inline constexpr char Incoming[] = ".harken-reaper-incoming";
 

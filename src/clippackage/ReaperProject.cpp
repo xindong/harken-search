@@ -1,11 +1,11 @@
 #include "ReaperProject.h"
 
 #include "nlohmann_json.hpp"
+#include "platform/reaper_project_files.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <fstream>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -13,6 +13,7 @@ namespace harken::reaper_project {
 namespace {
 
 namespace fs = std::filesystem;
+namespace files = Platform::ReaperProjectFiles;
 using Json = nlohmann::json;
 
 struct Publication {
@@ -34,24 +35,23 @@ bool IsBelow(const fs::path& root, const fs::path& path) {
 Publication OpenPublication(const fs::path& path) {
     const auto name = path.filename().u8string();
     Check(IsProjectPath(name) && !IsInternalPath(path.u8string()), "Not a library REAPER project");
-    const auto parent = fs::canonical(fs::absolute(path).parent_path());
+    const auto parent = files::Canonical(files::Absolute(path).parent_path());
     Publication publication;
-    publication.project = fs::canonical(path);
-    Check(publication.project.parent_path() == parent && fs::is_regular_file(publication.project),
+    publication.project = files::Canonical(path);
+    Check(publication.project.parent_path() == parent && files::IsRegularFile(publication.project),
           "Project file is missing or outside its directory");
-    publication.assets = fs::canonical(parent / Sidecar);
-    Check(publication.assets == parent / Sidecar && fs::is_directory(publication.assets),
+    publication.assets = files::Canonical(parent / Sidecar);
+    Check(publication.assets == parent / Sidecar && files::IsDirectory(publication.assets),
           "Preview directory is missing or redirected");
-    publication.manifest = fs::canonical(publication.assets / "preview.json");
-    Check(publication.manifest == publication.assets / "preview.json" && fs::is_regular_file(publication.manifest),
+    publication.manifest = files::Canonical(publication.assets / "preview.json");
+    Check(publication.manifest == publication.assets / "preview.json" && files::IsRegularFile(publication.manifest),
           "Preview manifest is missing or redirected");
     constexpr uintmax_t maxManifestBytes = 4 * 1024 * 1024;
-    const auto size = fs::file_size(publication.manifest);
+    const auto size = files::ByteSize(publication.manifest);
     Check(size > 0 && size <= maxManifestBytes, "Invalid preview manifest size");
-    std::ifstream file(publication.manifest, std::ios::binary);
+    files::Reader file(publication.manifest);
     std::string bytes(static_cast<size_t>(size), '\0');
-    Check(static_cast<bool>(file.read(bytes.data(), static_cast<std::streamsize>(size))),
-          "Cannot read preview manifest");
+    Check(file.Read(bytes.data(), bytes.size()), "Cannot read preview manifest");
     publication.json = Json::parse(bytes, [](int depth, Json::parse_event_t, Json&) {
         Check(depth <= 12, "Preview manifest exceeds nesting limit");
         return true;
@@ -69,8 +69,8 @@ fs::path ResolveWave(const fs::path& root, const std::string& relative) {
     Check(!path.has_root_path() && path.extension() == ".wav", "Invalid preview WAV path");
     for (const auto& part : path)
         Check(part != "." && part != ".." && !part.empty(), "Preview path escapes its directory");
-    const auto resolved = fs::canonical(root / path);
-    Check(IsBelow(root, resolved) && fs::is_regular_file(resolved), "Preview WAV is missing or outside its directory");
+    const auto resolved = files::Canonical(root / path);
+    Check(IsBelow(root, resolved) && files::IsRegularFile(resolved), "Preview WAV is missing or outside its directory");
     return resolved;
 }
 
@@ -82,10 +82,10 @@ uint32_t ReadLE(const unsigned char* data, size_t width) {
 }
 
 void CheckWave(const fs::path& path, uint32_t sampleRate, uint64_t frames) {
-    std::ifstream file(path, std::ios::binary);
+    files::Reader file(path);
     std::array<unsigned char, 40> bytes{};
     const auto read = [&file, &bytes](size_t size) {
-        Check(static_cast<bool>(file.read(reinterpret_cast<char*>(bytes.data()), size)), "Truncated preview WAV");
+        Check(file.Read(bytes.data(), size), "Truncated preview WAV");
     };
     const auto tag = [&bytes](size_t offset) {
         return std::string_view(reinterpret_cast<const char*>(bytes.data() + offset), 4);
@@ -93,11 +93,11 @@ void CheckWave(const fs::path& path, uint32_t sampleRate, uint64_t frames) {
     read(12);
     Check(tag(0) == "RIFF" && tag(8) == "WAVE", "Preview is not a RIFF WAV");
     const uint64_t end = 8ull + ReadLE(bytes.data() + 4, 4);
-    Check(end >= 12 && end <= fs::file_size(path), "Truncated preview WAV");
+    Check(end >= 12 && end <= files::ByteSize(path), "Truncated preview WAV");
     uint16_t stride = 0;
     bool foundData = false;
     for (uint64_t offset = 12; offset + 8 <= end;) {
-        file.seekg(static_cast<std::streamoff>(offset));
+        file.Seek(offset);
         read(8);
         const uint64_t size = ReadLE(bytes.data() + 4, 4);
         const uint64_t next = offset + 8 + size + (size & 1);
@@ -174,8 +174,8 @@ Preview ReadPreview(const fs::path& path) {
     try {
         const auto publication = OpenPublication(path);
         const auto& json = publication.json;
-        Check(UnsignedField(json, "projectBytes", UINT64_MAX) == fs::file_size(publication.project) &&
-              fs::last_write_time(publication.project) <= fs::last_write_time(publication.manifest),
+        Check(UnsignedField(json, "projectBytes", UINT64_MAX) == files::ByteSize(publication.project) &&
+              files::WrittenNoLaterThan(publication.project, publication.manifest),
               "Project changed; export the preview again");
         Preview preview;
         preview.renderStart = TimeField(json, "renderStartSeconds");

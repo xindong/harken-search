@@ -15697,7 +15697,6 @@
     {"id":"Batch_RuleModeSetFixed","type":"ui","zh":"设为固定值","en":"Set fixed value","ja":"固定値に設定"},
     {"id":"Batch_RuleModeAppendBefore","type":"ui","zh":"追加到前面","en":"Append before","ja":"前に追加"},
     {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"},
-    {"id":"View_ClipPackageTracks","type":"ui","zh":"剪辑包轨道","en":"Clip Package Tracks","ja":"クリップパッケージのトラック"},
     {"id":"ClipTracks_SelectPackage","type":"ui","zh":"选择一个剪辑包即可查看轨道。","en":"Select a clip package to see its tracks.","ja":"クリップパッケージを選択するとトラックを表示します。"},
     {"id":"ClipTracks_Reading","type":"ui","zh":"正在读取轨道…","en":"Reading tracks…","ja":"トラックを読み込み中…"},
     {"id":"ClipTracks_Unavailable","type":"ui","zh":"无法读取轨道编排","en":"Track layout unavailable","ja":"トラック構成を読み込めません"},
