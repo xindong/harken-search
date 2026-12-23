@@ -64,22 +64,36 @@ int main() {
     const char* mainCpp = AURA_SOURCE_DIR "/src/main.cpp";
     const char* audioEngineCpp = AURA_SOURCE_DIR "/src/AudioEngine.cpp";
     const char* macHost = AURA_SOURCE_DIR "/src/platform/macos_app_host.mm";
+    const char* frameLoop = AURA_SOURCE_DIR "/src/AppFrameLoop.cpp";
 #else
     const char* mainCpp = "src/main.cpp";
     const char* audioEngineCpp = "src/AudioEngine.cpp";
     const char* macHost = "src/platform/macos_app_host.mm";
+    const char* frameLoop = "src/AppFrameLoop.cpp";
 #endif
 
     const std::string macHostSource = readTextFile(macHost);
     const std::string macFrame = extractFunctionBody(macHostSource, "- (void)renderFrame {");
-    check(occursBefore(macFrame, "ImGui::NewFrame();", "PumpDatabaseSwitchIfPending(") &&
-          occursBefore(macFrame, "PumpDatabaseSwitchIfPending(", "RenderUI("),
+    const std::string frameLoopSource = readTextFile(frameLoop);
+    const std::string libraryWork = extractFunctionBody(frameLoopSource, "void PumpLibraryWork(");
+    const std::string deferredSearch =
+        extractFunctionBody(frameLoopSource, "void PumpDeferredSearchAfterSwitch(");
+    const std::string beginUiFrame = extractFunctionBody(frameLoopSource, "void BeginUiFrame(");
+
+    check(occursBefore(macFrame, "ImGui::NewFrame();", "harken::frame::PumpLibraryWork(") &&
+          occursBefore(macFrame, "harken::frame::PumpLibraryWork(", "RenderUI(") &&
+          libraryWork.find("PumpDatabaseSwitchIfPending(state);") != std::string::npos,
           "SEMANTIC: Mac applies database completion inside the frame before rendering");
-    check(occursBefore(macFrame, "if (state.dbSwitchNeedsRefresh)", "state.dbSwitchNeedsRefresh = false;") &&
-          occursBefore(macFrame, "state.dbSwitchNeedsRefresh = false;", "RefreshSearchResults(state, true);") &&
-          occursBefore(macFrame, "RefreshSearchResults(state, true);", "PumpDatabaseSwitchIfPending("),
+    check(occursBefore(macFrame, "harken::frame::PumpDeferredSearchAfterSwitch(",
+                      "harken::frame::PumpLibraryWork(") &&
+          occursBefore(deferredSearch, "if (state.dbSwitchNeedsRefresh)",
+                      "state.dbSwitchNeedsRefresh = false;") &&
+          occursBefore(deferredSearch, "state.dbSwitchNeedsRefresh = false;",
+                      "RefreshSearchResults(state, true);"),
           "SEMANTIC: Mac refreshes the first results on the following frame");
-    check(occursBefore(macFrame, "state.dbSwitchSettleFramesRemaining > 0",
+    check(occursBefore(macFrame, "harken::frame::PumpLibraryWork(", "harken::frame::BeginUiFrame(") &&
+          occursBefore(macFrame, "harken::frame::BeginUiFrame(", "RenderUI(") &&
+          occursBefore(beginUiFrame, "state.dbSwitchSettleFramesRemaining > 0",
                       "--state.dbSwitchSettleFramesRemaining;"),
           "SEMANTIC: Mac exits the post-switch settling interval");
     const std::string macShutdown =
