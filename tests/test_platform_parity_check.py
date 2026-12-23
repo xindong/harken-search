@@ -149,11 +149,11 @@ def test_mac_catching_up_flags_the_stale_pending_entry(repo_copy: Path):
     host = repo_copy / "src/platform/macos_app_host.mm"
     text = host.read_text(encoding="utf-8")
     marker = "        PumpFinderDropImport(state);\n"
-    host.write_text(text.replace(marker, marker + "        PumpCoverPrefetch(state, {});\n", 1),
+    host.write_text(text.replace(marker, marker + "        RenderInfoMetadataLeavePrompt(state);\n", 1),
                     encoding="utf-8")
     errors, _, _ = parity.check(repo_copy, repo_copy / "docs/platform/platform-parity-ledger.json")
     assert len(errors) == 1
-    assert "PumpCoverPrefetch" in errors[0] and "删掉" in errors[0]
+    assert "RenderInfoMetadataLeavePrompt" in errors[0] and "删掉" in errors[0]
 
 
 def test_new_windows_only_block_goes_red(repo_copy: Path):

@@ -621,6 +621,7 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
     int failures = 0;
     const std::string nativeSource = readSourceFile("src/main.cpp");
     const std::string qaSource = readSourceFile("src/WindowsMain.cpp");
+    const std::string frameLoopSource = readSourceFile("src/AppFrameLoop.cpp");
     const std::string scanPresentationSource = readSourceFile("src/ScanDialogPresentation.h");
     const std::string drainWorkflowSource =
         readSourceFile("src/ScanWaveformBackfillDrainWorkflow.cpp");
@@ -943,7 +944,7 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
               "!scanForegroundWaveformDrainActive &&",
               "state.waveformWorker.setThrottleMode(shouldThrottleWaveformWorker)",
           }) &&
-              containsAll(qaSource, {
+              containsAll(frameLoopSource, {
                   "scanForegroundWaveformDrainActive",
                   "state.scanCompletionWaveformsPending.load(std::memory_order_acquire)",
                   "throttleWaveformWorker",
@@ -952,17 +953,17 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
               }),
           "foreground scan mini completion disables waveform worker throttling so priority-0 scan backfill cannot starve",
           failures);
-    check(containsAll(qaSource, {
+    check(containsAll(frameLoopSource, {
               "if (result.hasBackfillJob)",
               "aura::BackfillCompletionOutcome::Success",
               "aura::BackfillCompletionOutcome::TransientFailure",
               "aura::BackfillCompletionOutcome::PermanentFailure",
               "state.backfillQueue.reportOutcome(result.backfillJob",
-              "CanClearBackfillPendingForJob(",
+              "MarkScanForegroundMiniTerminalForJob(",
               "state.database.clearBackfillPending(",
               "result.cacheOnly",
           }) &&
-              appearsBefore(qaSource,
+              appearsBefore(frameLoopSource,
                             "if (result.hasBackfillJob)",
                             "Drop stale/off-page list waveform results"),
           "runtime waveform result loop writes scan foreground mini terminal proof before dropping off-page UI waveforms",
@@ -984,13 +985,12 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
               qaSource.find("scan_completion_metadata_unresolved") != std::string::npos,
           "QA state exposes foreground completion pending-file and unresolved counts for CLI verification", failures);
     check(containsAll(qaSource, {
-              "BackfillResultConsume: consumed=%d cacheOnly=%d backfill=%d terminal=%d clear=%d deferred=%d staleDrop=%d uiDrop=%d durationMs=%.2f",
               "terminalUnitDelta",
               "terminalFileRate",
               "ScanCompletionThroughput: session=%lld total=%d pendingFiles=%d miniUnresolved=%d coverUnresolved=%d metadataUnresolved=%d terminalUnitDelta=%d terminalFileRate=%.2f miniDoneDelta=%d miniDoneRate=%.2f",
               "scanForegroundPending=%d",
           }) &&
-              appearsBefore(qaSource,
+              appearsBefore(frameLoopSource,
                             "int consumed = state.waveformWorker.pollResults",
                             "BackfillResultConsume: consumed=%d cacheOnly=%d backfill=%d terminal=%d clear=%d deferred=%d staleDrop=%d uiDrop=%d durationMs=%.2f") &&
               appearsBefore(qaSource,

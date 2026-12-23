@@ -100,19 +100,19 @@ void TestForegroundPlaybackPausesUnrelatedBackgroundIo() {
 
 void TestBrowserMiniWaveformWorkerDoesNotRequireOpenDatabaseContract() {
     const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() /
-                            "src" / "WindowsMain.cpp";
+                            "src" / "AppFrameLoop.cpp";
     const std::string source = ReadTextFile(sourcePath);
 
     Check(!source.empty(),
-          "BDD: Given Browser mini-worker startup contract validation runs, WindowsMain.cpp can be opened");
+          "BDD: Given Browser mini-worker startup contract validation runs, AppFrameLoop.cpp can be opened");
     Check(source.find("static bool waveformWorkerStarted = false;") != std::string::npos &&
-          source.find("!waveformWorkerStarted && !holdColdMiniWorker") != std::string::npos,
+          source.find("if (!waveformWorkerStarted && !probe.holdWorkerStart)") != std::string::npos,
           "BDD: Given direct-file Browser has no open database, its source-decode waveform worker still starts");
     Check(source.find("static bool searchWorkerStarted = false;") != std::string::npos &&
           source.find("!searchWorkerStarted && state.database.isOpen()") != std::string::npos,
           "BDD: Search worker keeps its database-open gate independently of Browser mini-waveforms");
-    Check(source.find("!wfWorkerStarted && state.database.isOpen() && !holdColdMiniWorker") ==
-              std::string::npos,
+    Check(source.find("state.waveformWorker.start(&state.database,") <
+              source.find("if (!searchWorkerStarted && state.database.isOpen())"),
           "BDD: Browser waveform startup is no longer coupled to the search database gate");
 }
 
@@ -3228,10 +3228,10 @@ void TestDawRunningProbeNeverBlocksRenderThreadContract() {
 }
 
 void TestCoverPrefetchYieldsToCoverWallPriorityContract() {
-    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "WindowsMain.cpp";
+    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "AppFrameLoop.cpp";
     std::ifstream input(sourcePath);
     Check(input.good(),
-          "BDD: Given cover prefetch priority contract validation runs, WindowsMain.cpp can be opened");
+          "BDD: Given cover prefetch priority contract validation runs, AppFrameLoop.cpp can be opened");
     if (!input.good()) {
         return;
     }

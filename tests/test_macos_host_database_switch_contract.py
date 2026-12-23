@@ -33,7 +33,11 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
                     self.assertEqual(source.count(step), 1, step)
                 positions = [source.index(step) for step in steps]
                 self.assertEqual(positions, sorted(positions))
-                self.assertIn("RenderUI(state);", source[positions[-1]:])
+                post_ui = "harken::frame::RunBackgroundWorkAfterUi("
+                self.assertEqual(source.count(post_ui), 1)
+                self.assertGreater(source.index("RenderUI(state);", positions[-1]), positions[-1])
+                self.assertLess(source.index("RenderUI(state);", positions[-1]), source.index(post_ui))
+                self.assertLess(source.index(post_ui), source.index("ImGui::Render();", source.index(post_ui)))
 
     def test_open_gl_view_leaves_keyboard_focus_to_text_responder(self):
         host = HOST.read_text(encoding="utf-8")

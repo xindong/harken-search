@@ -17,8 +17,13 @@
 //   FinishCoverRefresh
 //   BeginUiFrame
 //   [host: RenderUI and the panels drawn with it]
+//   RunBackgroundWorkAfterUi
+
+#include <string>
 
 struct AppState;
+struct WaveformResult;
+namespace aura { struct BackfillJob; }
 
 namespace harken::frame {
 
@@ -67,5 +72,21 @@ void FinishCoverRefresh(AppState& state, const CoverRefreshSignals& signals);
 // fills, the three light warm-up frames after the main UI appears, and the
 // library-switch settle countdown.
 void BeginUiFrame(AppState& state);
+
+// Optional instrumentation for the Windows cold-mini frame-budget probe.
+struct WaveformFrameProbe {
+    bool holdWorkerStart = false;
+    bool ignorePlaying = false;
+    bool* seedSubmitted = nullptr;
+};
+
+void RunBackgroundWorkAfterUi(AppState& state, WaveformFrameProbe probe = {});
+void WaitForFramePrewarm();
+
+bool MarkScanForegroundMiniTerminalForJob(AppState& state,
+                                         const aura::BackfillJob& job,
+                                         bool success, const std::string& reason);
+bool MergeWaveformMeterResult(AppState& state, WaveformResult& result);
+void QueueWaveformMeterFollowup(AppState& state, const WaveformResult& result);
 
 }  // namespace harken::frame

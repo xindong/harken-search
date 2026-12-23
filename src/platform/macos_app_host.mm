@@ -954,7 +954,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
         RenderUI(state);
         FlushSettingsDirty(state);
-        UpdateContinuousPlayback(state);
+        harken::frame::RunBackgroundWorkAfterUi(state);
     }
 
     if (self.window.finderDropHover) {
@@ -1061,6 +1061,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     [[self.glView openGLContext] makeCurrentContext];
     if (_appState) {
         WaitForDatabaseSwitchThread();
+        harken::frame::WaitForFramePrewarm();
         _appState->waveformWorker.stop();
         _appState->searchWorker.stop();
         _appState->requestCancelScanTask();
