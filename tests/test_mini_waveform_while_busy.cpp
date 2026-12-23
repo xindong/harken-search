@@ -181,7 +181,7 @@ struct Library {
 //    for again, and asks again once the rebuild ends.
 void testRebuildKeepsStoredMinisVisible() {
     Library lib("rebuild");
-    check(lib.open() && lib.add("rebuilding.wav", false) && lib.add("stored_a.wav", true) &&
+    check(lib.open() && lib.add("rebuilding.wav", true) && lib.add("stored_a.wav", true) &&
               lib.add("stored_b.wav", true) && lib.add("empty.wav", false),
           "a) fixture library opens with stored and missing minis");
     HangingDisk* disk = installDisk({"rebuilding.wav"});
@@ -195,6 +195,15 @@ void testRebuildKeepsStoredMinisVisible() {
     check(worker.submitFullRebuildRequest(lib.paths["rebuilding.wav"], lib.ids["rebuilding.wav"], true),
           "a) the rebuild takes its file");
     check(waitUntilStuck(*disk), "a) the rebuild is busy reading its file");
+
+#ifndef HARKEN_MINI_BUSY_BASELINE
+    const auto& rebuilding = lib.paths.at("rebuilding.wav");
+    check(worker.submitVisibleCacheRequest(rebuilding),
+          "a) an active decode cannot reject a stored mini lookup for the same file");
+    const auto samePath = collect(worker, {rebuilding}, std::chrono::milliseconds(1500));
+    check(shows(samePath, rebuilding) && samePath.at(rebuilding).fromCache,
+          "a) the cached mini for the file being rebuilt arrives without waiting for its decode");
+#endif
 
     // The list asks for the visible rows the way ScheduleMiniWaveformRequestsForRange does.
     for (const char* name : {"stored_a.wav", "stored_b.wav", "empty.wav"})
