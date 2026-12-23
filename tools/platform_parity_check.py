@@ -30,7 +30,8 @@ ledger, when a ledger entry no longer matches anything (delete or update it),
 or when an entry is incomplete.
 
 What counts as a Mac call: the name followed by `(` in the macOS host files,
-or in src/main.cpp outside Windows-only code, where the preceding token makes
+or in src/main.cpp or src/AppFrameLoop.cpp (the frame steps both hosts call)
+outside Windows-only code, where the preceding token makes
 it a call rather than a declaration or definition. This is a text scan, not a
 compiler: it does not prove the Mac caller runs every frame.
 
@@ -61,6 +62,9 @@ MAC_HOST_FILES = (
     Path("src/platform/windowsmain_macos.mm"),
 )
 SHARED_UI = Path("src/main.cpp")
+# Shared code both hosts call each frame (src/AppFrameLoop.h). A call there
+# runs on macOS as well, so it counts as a Mac call like one in main.cpp.
+SHARED_FRAME_LOOP = Path("src/AppFrameLoop.cpp")
 CMAKE_FILE = Path("CMakeLists.txt")
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp", ".mm", ".inl"}
 STUB_FILE = re.compile(r"(?:Stub|_unsupported)\.(?:c|cc|cpp|mm)$")
@@ -341,8 +345,10 @@ def mac_call_text(root: Path) -> str:
         path = root / relative
         if path.exists():
             parts.append(strip_comments_and_strings(path.read_text(encoding="utf-8", errors="replace")))
-    shared = root / SHARED_UI
-    if shared.exists():
+    for relative in (SHARED_UI, SHARED_FRAME_LOOP):
+        shared = root / relative
+        if not shared.exists():
+            continue
         raw = shared.read_text(encoding="utf-8", errors="replace")
         lines = strip_comments_and_strings(raw).split("\n")
         mask = windows_only_line_mask(raw.split("\n"))

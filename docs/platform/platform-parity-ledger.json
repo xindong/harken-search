@@ -223,13 +223,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "PumpDeferredWaveformDetail",
-   "status": "pending",
-   "feature": "切歌后补算详细波形",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "PumpFrameBudgetWorkload",
    "status": "mac-not-needed",
    "feature": "帧预算诊断负载",
@@ -538,13 +531,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "state.database.rebuildFolderIndex",
-   "status": "pending",
-   "feature": "扫描结束后重建左侧文件夹树",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "state.diagnosticOverlayMonitor.IsOpen",
    "status": "mac-not-needed",
    "feature": "诊断覆盖层",
@@ -569,13 +555,6 @@
    "key": "state.retiredRelinkSearchThreads.clear",
    "status": "pending",
    "feature": "退出时等待「重新定位丢失文件」后台搜索结束",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.scanThread.detach",
-   "status": "pending",
-   "feature": "扫描结束后重建左侧文件夹树",
    "card": "REQ-20261221-SHARED-FRAME-LOOP"
   },
   {

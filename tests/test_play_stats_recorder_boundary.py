@@ -9,6 +9,7 @@ ADAPTER_CPP = (ROOT / "src" / "PlaybackHistoryStateAdapter.cpp").read_text(
     encoding="utf-8"
 )
 WINDOWS_MAIN = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
+FRAME_LOOP = (ROOT / "src" / "AppFrameLoop.cpp").read_text(encoding="utf-8")
 MAC_HOST = (ROOT / "src" / "platform" / "macos_app_host.mm").read_text(encoding="utf-8")
 CMAKE = (ROOT / "cmake" / "harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 
@@ -38,21 +39,12 @@ def test_mark_file_played_does_not_write_play_stats_columns():
     assert "updateLastPlayed" not in mark_body
 
 
-def test_successful_pump_play_path_records_play_stats_after_play_if_load_ready():
-    pump_block = _extract_if_block(
-        WINDOWS_MAIN, "state.audioEngine.pumpLoadFileIfPending()"
-    )
-    play_pos = pump_block.find("state.audioEngine.playIfLoadReady();")
-    record_pos = pump_block.find("RecordSuccessfulPlayStats(")
-    assert play_pos != -1
-    assert record_pos != -1
-    assert play_pos < record_pos
-    else_block = _extract_if_block(
-        WINDOWS_MAIN, "std::string loadErr = state.audioEngine.getLastLoadError();"
-    )
-    assert "RecordSuccessfulPlayStats(" not in else_block
-    assert "incrementPlayCount" not in else_block
-    assert "updateLastPlayed" not in else_block
+def test_failed_windows_load_does_not_record_play_stats():
+    failed_load = _extract_if_block(WINDOWS_MAIN, "if (!harken::frame::PumpAudioLoad(state))")
+    assert "state.audioEngine.getLastLoadError();" in failed_load
+    assert "RecordSuccessfulPlayStats(" not in failed_load
+    assert "incrementPlayCount" not in failed_load
+    assert "updateLastPlayed" not in failed_load
 
 
 def test_play_stats_recorder_is_owned_by_playback_history_adapter():
@@ -64,39 +56,25 @@ def test_play_stats_recorder_is_owned_by_playback_history_adapter():
     assert "tests/test_play_stats_recorder_boundary.py" in CMAKE
 
 
-def test_mac_host_records_play_stats_only_after_playback_starts():
-    pump_block = _extract_if_block(MAC_HOST, "state.audioEngine.pumpLoadFileIfPending()")
-    play_pos = pump_block.index("state.audioEngine.playIfLoadReady();")
-    record_pos = pump_block.index("RecordSuccessfulPlayStats(")
-    assert play_pos < record_pos
-    assert "state.audioEngine.isPlaying()" in pump_block[record_pos:]
-    assert MAC_HOST.count("RecordSuccessfulPlayStats(") == 1
+def test_both_hosts_use_the_same_successful_load_and_play_stats_path():
+    for host in (WINDOWS_MAIN, MAC_HOST):
+        assert host.count("harken::frame::PumpAudioLoad(state)") == 1
+        assert "RecordSuccessfulPlayStats(" not in host
+        assert "MarkStartedPlaybackPlayed(" not in host
 
-def test_mac_host_records_once_only_after_a_new_audition_starts():
-    frame = _extract_if_block(MAC_HOST, "- (void)renderFrame")
-    pump = _extract_if_block(frame, "state.audioEngine.pumpLoadFileIfPending()")
+    pump = _extract_if_block(FRAME_LOOP, "bool PumpAudioLoad(AppState& state)")
+    pending = pump.index("if (!state.audioEngine.pumpLoadFileIfPending()) return false;")
     loaded = pump.index("OnAudioLoadPumped(state);")
     started = pump.index("state.audioEngine.playIfLoadReady();")
-    assert "RecordSuccessfulPlayStats(" in pump
+    marked = pump.index("aura::playback::MarkStartedPlaybackPlayed(")
     recorded = pump.index("RecordSuccessfulPlayStats(")
-    assert loaded < started < recorded
-    assert "state.currentFileId" in pump[started:recorded]
+    assert pending < loaded < started < marked < recorded
+    mark_call = pump[marked : pump.index(";", marked)]
+    assert "state.audioEngine.isPlaying()" in mark_call
+    assert "state.audioEngine.getLoadedFilePath()" in mark_call
+    assert "state.currentFileId" in pump[started:marked]
     assert "state.audioEngine.isPlaying()" in pump[recorded:]
-    assert MAC_HOST.count("RecordSuccessfulPlayStats(") == 1
     assert "updateCachedCount(state.searchResults)" in pump[recorded:]
-
-
-def test_both_hosts_mark_started_playback_as_played_in_the_load_pump():
-    # BUG-20261222-MAC-PLAYED-NAME-NOT-MARKED: the list's played colour reads
-    # playedFiles, so every load that starts playback must mark it, not only
-    # the click handler's PlaybackAction::Play branch.
-    for name, source in (("WindowsMain.cpp", WINDOWS_MAIN), ("macos_app_host.mm", MAC_HOST)):
-        pump = _extract_if_block(source, "state.audioEngine.pumpLoadFileIfPending()")
-        started = pump.index("state.audioEngine.playIfLoadReady();")
-        marked = pump.index("aura::playback::MarkStartedPlaybackPlayed(")
-        assert started < marked, name
-        call = pump[marked : pump.index(";", marked)]
-        assert "state.audioEngine.isPlaying()" in call, name
-        assert "state.audioEngine.getLoadedFilePath()" in call, name
-        assert source.count("MarkStartedPlaybackPlayed(") == 1, name
+    assert FRAME_LOOP.count("RecordSuccessfulPlayStats(") == 1
+    assert FRAME_LOOP.count("MarkStartedPlaybackPlayed(") == 1
     assert "RecordFilePlayed(state, path, id, false);" in ADAPTER_CPP

@@ -8,7 +8,9 @@ own loop, so a missing call silently leaves the job "running" forever on one
 platform (BUG-20261221-MAC-ACTIONS-NEVER-FINISH).
 
 These checks compare the macOS host against the Windows host so the two keep
-the same steps in the same order.
+the same steps in the same order. Since REQ-20261221-SHARED-FRAME-LOOP both
+hosts call the same frame steps from src/AppFrameLoop.cpp, so the order is
+checked there and each host must call that shared step.
 """
 
 import pathlib
@@ -20,6 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAC_HOST = ROOT / "src/platform/macos_app_host.mm"
 WINDOWS_MAIN = ROOT / "src/WindowsMain.cpp"
 WINDOWS_HEADER = ROOT / "src/WindowsMain.h"
+FRAME_LOOP = ROOT / "src/AppFrameLoop.cpp"
 
 
 def ordered_positions(text, steps):
@@ -47,6 +50,12 @@ def windows_frame_pumps():
         "RenderUI(state", 1)[0]
 
 
+def shared_library_work():
+    source = FRAME_LOOP.read_text(encoding="utf-8")
+    return source.split("void PumpLibraryWork(AppState& state, bool ingestMode) {", 1)[1].split(
+        "\n}\n", 1)[0]
+
+
 def windows_shutdown():
     source = WINDOWS_MAIN.read_text(encoding="utf-8")
     return source.split('logShutdownStage("CoverTaskThreadJoinEnd");', 1)[1].split(
@@ -64,17 +73,21 @@ class MacosHostAsyncCompletionContract(unittest.TestCase):
     def test_folder_removal_and_random_pool_complete_before_shared_ui(self):
         # Windows is the reference order: folder removal result, database
         # switch result, then the random pool built for the current results.
-        windows = windows_frame_pumps()
-        self.assertEqual(ordered_positions(windows, FRAME_PUMPS),
-                         sorted(ordered_positions(windows, FRAME_PUMPS)))
+        shared = shared_library_work()
+        self.assertEqual(ordered_positions(shared, FRAME_PUMPS),
+                         sorted(ordered_positions(shared, FRAME_PUMPS)))
+        for pump in FRAME_PUMPS:
+            self.assertEqual(shared.count(pump), 1, f"shared library work must call {pump} once")
 
+        windows = windows_frame_pumps()
+        self.assertEqual(windows.count("harken::frame::PumpLibraryWork(state, s_isIngestMode);"), 1)
         frame = mac_frame().split("RenderUI(state);", 1)
         self.assertEqual(len(frame), 2, "macOS frame no longer renders the shared UI")
         before_ui = frame[0]
+        self.assertEqual(before_ui.count("harken::frame::PumpLibraryWork(state, false);"), 1,
+                         "macOS frame must run the shared library work once before RenderUI")
         for pump in FRAME_PUMPS:
-            self.assertEqual(before_ui.count(pump), 1, f"macOS frame must call {pump} once before RenderUI")
-        positions = ordered_positions(before_ui, FRAME_PUMPS)
-        self.assertEqual(positions, sorted(positions), "macOS frame pumps ran out of Windows order")
+            self.assertNotIn(pump, before_ui, f"macOS frame must not keep its own copy of {pump}")
 
     def test_folder_removal_pump_is_shared_with_the_macos_host(self):
         header = WINDOWS_HEADER.read_text(encoding="utf-8")
