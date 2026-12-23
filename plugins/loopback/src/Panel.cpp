@@ -428,25 +428,64 @@ void Panel::Tick() {
 // ---- drawing -----------------------------------------------------------------
 
 void Panel::Draw(const HkPanelFrame& frame) {
-    auto area = frame.area;
-    if (const char* key = message_ ? message_ : ErrorKey(capture_.Error())) {
-        const char* text = Text(key);
-        const float width = std::max(1.0f, area.w); // Harken's frame around the area is the margin
-        float height = 0;
-        harken_.canvas->text_size(harken_.host, text, width, nullptr, &height);
-        harken_.canvas->text(harken_.host, area.x, area.y, width, Color(HK_COLOR_TEXT), text);
-        height += 6 * frame.scale;
-        area.y += height;
-        area.h -= height;
-    }
+    const auto area = frame.area;
     if (area.w < 1 || area.h < 1) return;
-    const float side = harken_.look->line_height(harken_.host), gap = 8 * frame.scale;
-    const float width = 3 * side + 2 * gap;
-    const HkRect controls{area.x + std::max(0.0f, area.w - width), area.y, width, side};
+    const auto* host = harken_.host;
+    const float full = std::min(harken_.look->line_height(host), area.h), gap = 8 * frame.scale;
+    const char* key = message_ ? message_ : ErrorKey(capture_.Error());
+    const char* text = key ? Text(key) : nullptr;
+    float notice = 0;
+    if (text) harken_.canvas->text_size(host, text, area.w, nullptr, &notice);
+    // The buttons lie over the top of the timeline. In a panel too low for that they would end up on its
+    // middle line or outside, so they stand beside it instead, a little smaller if the notice needs the room.
+    const bool beside = area.h - (text ? notice + 6 * frame.scale : 0) < 2 * full && area.w >= 6 * full + 3 * gap;
+    auto rest = area;
+    if (text) {
+        const float space = (beside ? 4 : 6) * frame.scale, least = beside ? 0.75f * full : full;
+        const float used = DrawNotice(text, {area.x, area.y, area.w, area.h - least - space});
+        if (used > 0) {
+            rest.y += used + space;
+            rest.h -= used + space;
+        }
+    }
+    const float side = std::min(full, rest.h), width = 3 * side + 2 * gap;
+    const HkRect controls{area.x + std::max(0.0f, area.w - width), rest.y, width, side};
+    auto shown = rest;
+    if (beside) shown.w = controls.x - gap - shown.x;
     const auto timeline = capture_.Audio().View();
-    DrawTimeline(timeline, area, controls);
+    DrawTimeline(timeline, shown, controls);
     DrawControls(controls, gap, timeline.bounds.Size() != 0);
     DrawMenu();
+}
+
+// As much of a notice as fits in the room it has. A shortened one shows in full when pointed at.
+float Panel::DrawNotice(const char* text, const HkRect& room) {
+    const auto* host = harken_.host;
+    const auto& canvas = *harken_.canvas;
+    const auto measure = [&](const std::string& shown) {
+        float height = 0;
+        canvas.text_size(host, shown.c_str(), room.w, nullptr, &height);
+        return height;
+    };
+    std::string shown = text;
+    float height = measure(shown);
+    const bool cut = height > room.h + 0.5f;
+    if (cut) {
+        std::vector<size_t> ends; // of every character
+        for (size_t at = 1; at < shown.size(); ++at)
+            if ((shown[at] & 0xC0) != 0x80) ends.push_back(at);
+        const auto shorten = [&](size_t end) { return std::string(text, end) + "\xE2\x80\xA6"; };
+        const auto over = std::partition_point(ends.begin(), ends.end(), [&](size_t end) { return measure(shorten(end)) <= room.h + 0.5f; });
+        if (over == ends.begin()) return 0;
+        shown = shorten(*std::prev(over));
+        height = measure(shown);
+    }
+    canvas.text(host, room.x, room.y, room.w, Color(HK_COLOR_TEXT), shown.c_str());
+    if (cut) {
+        canvas.area(host, "notice", {room.x, room.y, room.w, height});
+        canvas.tooltip(host, text);
+    }
+    return height;
 }
 
 void Panel::DrawControls(const HkRect& area, float gap, bool recorded) {

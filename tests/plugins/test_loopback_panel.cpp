@@ -55,6 +55,7 @@ struct App {
     std::map<std::string, HkRect> at; // where each of them was last drawn
     int drop = 0;                // let go over this target in the next frame
     std::int64_t dropId = 0;
+    HkRect area = kArea;         // of the panel
 
     App(const char* name, const char* mode, const char* source = "") : folder(root / name), data(folder / "data" / kId) {
         harken.data = (folder / "data").u8string();
@@ -90,7 +91,7 @@ struct App {
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({800, 600});
             ImGui::Begin("Panel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBringToFrontOnFocus);
-            if (auto* plugin = host->Find(kId)) host->Draw(*plugin, kArea, 1);
+            if (auto* plugin = host->Find(kId)) host->Draw(*plugin, area, 1);
             ImGui::End();
             if (drop) host->Dropped(kId, std::exchange(drop, 0), dropId);
             host->Frame();
@@ -456,6 +457,26 @@ void Trouble() {
     CHECK(app.Wait([&] { return app.texts.count("Output device disconnected. The recording so far is kept; reconnect to record again.") > 0; }));
     app.Select(0.25, 0.75);
     CHECK(app.harken.Logged("Selected 240000 frames from 120000"));
+
+    // Too low for the notice with the buttons over the timeline: the notice ends in an ellipsis, and
+    // the buttons stand beside the timeline below it. Nothing is drawn outside the panel.
+    app.area = {100, 100, 200, 55};
+    app.Frame(3);
+    std::string cut;
+    for (const auto& text : app.texts)
+        if (text.size() > 3 && text.compare(text.size() - 3, 3, "\xE2\x80\xA6") == 0) cut = text;
+    CHECK(cut.rfind("Output device", 0) == 0);
+    const float side = ImGui::GetFrameHeight(), buttons = 3 * side + 2 * 8;
+    const HkRect notice = app.at[cut];
+    app.Click(105, app.area.y + app.area.h - 3); // left of the selection: clears it
+    app.harken.carried = false;
+    app.Drag(105, app.area.y + app.area.h - 3, 1);
+    const auto timeline = app.harken.card.source;
+    CHECK(app.harken.carried && timeline.x == app.area.x && timeline.w == app.area.w - buttons - 8);
+    CHECK(timeline.y >= notice.y + notice.h && timeline.h >= side - 0.5f && timeline.y + timeline.h <= app.area.y + app.area.h + 0.5f);
+    app.Press(1, false);
+    app.Click(app.area.x + app.area.w - side * 2.5f - 16, timeline.y + side / 2); // record
+    CHECK(app.Wait([&] { return app.harken.asked > 0; }));           // what is there is not saved yet
 }
 
 }

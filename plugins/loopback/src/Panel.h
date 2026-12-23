@@ -80,6 +80,7 @@ private:
     void DrawTimeline(const Timeline& timeline, const HkRect& area, const HkRect& controls);
     std::vector<Range> DrawAnalysis(const Timeline& timeline, Range view, bool rolling, bool spectrum, Frame peakStep,
                                     const HkRect& area, float waveTop);
+    float DrawNotice(const char* text, const HkRect& room);
     void DrawControls(const HkRect& area, float gap, bool recorded);
     void DrawMenu();
     void OpenMenu();
