@@ -897,6 +897,7 @@ if(WIN32)
         src/WindowsMain.cpp
         src/platform/audio_drag_card.cpp
         src/platform/suppress_drag_image_win32.cpp
+        src/ProToolsExternalSpot.cpp
         src/DefaultAudioPlayerAssociation.cpp
         src/platform/filesystem_win32.cpp
         src/platform/floating_window_corners_win32.cpp
@@ -1878,6 +1879,13 @@ target_include_directories(HarkenSearch PRIVATE
     # WebView2 SDK includes
     ${WEBVIEW2_DIR}/include
 )
+if(WIN32)
+    set(_harken_cppwinrt "C:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/cppwinrt")
+    if(EXISTS "${_harken_cppwinrt}/winrt/base.h")
+        target_include_directories(HarkenSearch PRIVATE "${_harken_cppwinrt}")
+        target_compile_definitions(HarkenSearch PRIVATE HARKEN_HAS_WINRT_OCR=1)
+    endif()
+endif()
 if(ARIS_BOOTSTRAP_PACKAGE_KEY_ID AND ARIS_BOOTSTRAP_PACKAGE_PUBLIC_KEY_HEX)
     target_compile_definitions(HarkenSearch PRIVATE
         ARIS_BOOTSTRAP_PACKAGE_KEY_ID="${ARIS_BOOTSTRAP_PACKAGE_KEY_ID}"
@@ -1911,6 +1919,7 @@ if(WIN32)
         gdiplus
         dwmapi
         ole32
+        windowsapp
         windowscodecs
         mfplat
         mfreadwrite
@@ -2090,6 +2099,20 @@ if(MSVC AND WIN32)
     )
 endif()
 
+if(WIN32)
+    add_executable(HarkenSearchDrag WIN32 src/HarkenSearchDragHelper.cpp)
+    target_compile_definitions(HarkenSearchDrag PRIVATE UNICODE _UNICODE)
+    target_link_libraries(HarkenSearchDrag PRIVATE shell32 ole32)
+    if(MSVC)
+        target_link_options(HarkenSearchDrag PRIVATE
+            "/MANIFESTUAC:NO"
+            "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/resources/HarkenSearchDrag.manifest"
+        )
+    endif()
+    add_dependencies(HarkenSearch HarkenSearchDrag)
+endif()
+
+
 # Copy resources (if any)
 # add_custom_command(TARGET HarkenSearch POST_BUILD
 #     COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -2120,7 +2143,11 @@ if(WIN32)
         list(SORT _aris_msvc_redist_versions COMPARE NATURAL ORDER DESCENDING)
         set(_aris_msvc_redist_dir "")
         foreach(_aris_redist_version IN LISTS _aris_msvc_redist_versions)
-            if(EXISTS "${_aris_redist_version}/x64/Microsoft.VC143.CRT/msvcp140.dll"
+            if(EXISTS "${_aris_redist_version}/x64/Microsoft.VC145.CRT/msvcp140.dll"
+               AND EXISTS "${_aris_redist_version}/x64/Microsoft.VC145.OpenMP/vcomp140.dll")
+                set(_aris_msvc_redist_dir "${_aris_redist_version}/x64")
+                break()
+            elseif(EXISTS "${_aris_redist_version}/x64/Microsoft.VC143.CRT/msvcp140.dll"
                AND EXISTS "${_aris_redist_version}/x64/Microsoft.VC143.OpenMP/vcomp140.dll")
                 set(_aris_msvc_redist_dir "${_aris_redist_version}/x64")
                 break()

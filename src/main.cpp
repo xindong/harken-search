@@ -115,6 +115,7 @@
 #include "MetadataReader.h"
 #include "MetadataWriter.h"
 #include "SpotRequest.h"
+#include "ProToolsExternalSpot.h"
 #include "AIEngine.h"
 #include "AITranscriptionResultStateAdapter.h"
 #include "VoiceAssetOrganizer.h"
@@ -3043,6 +3044,10 @@ bool PitchKnob(const char* label, float* value, float minVal, float maxVal, floa
 class DropSource : public IDropSource {
 public:
     LONG m_refCount = 1;
+    bool proToolsSpot = false;
+    std::vector<std::string> files;
+
+    explicit DropSource(const std::vector<std::string>& dragFiles) : files(dragFiles) {}
 
     // IUnknown
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override {
@@ -3068,7 +3073,14 @@ public:
     // IDropSource
     HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL fEscapePressed, DWORD grfKeyState) override {
         if (fEscapePressed) return DRAGDROP_S_CANCEL;
-        if (!(grfKeyState & MK_LBUTTON)) return DRAGDROP_S_DROP;
+        if (!(grfKeyState & MK_LBUTTON)) {
+            HarkenSearch::ProToolsExternalSpot::LogDragReleaseDecision();
+            const auto decision = HarkenSearch::ProToolsExternalSpot::DecideDragRelease(files);
+            if (decision == HarkenSearch::ProToolsExternalSpot::DropDecision::Reject) {
+                return DRAGDROP_S_CANCEL;
+            }
+            return DRAGDROP_S_DROP;
+        }
         return S_OK;
     }
 
@@ -3265,9 +3277,11 @@ public:
             TYMED_HGLOBAL
         };
 
-        std::vector<FORMATETC> formats{fileFormat};
-        for (const auto& stored : m_storedFormats) formats.push_back(stored.format);
-        return SHCreateStdEnumFmtEtc(static_cast<UINT>(formats.size()), formats.data(), ppEnumFormatEtc);
+        // Shell drag-image formats (DragImageBits / DragContext) stay on this
+        // object so the transparent drag cursor still works, but they must not
+        // be enumerated. Pro Tools treats any extra format as an unsupported
+        // drop and rejects the file; other DAWs only need CF_HDROP here.
+        return SHCreateStdEnumFmtEtc(1, &fileFormat, ppEnumFormatEtc);
     }
     HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override { return OLE_E_ADVISENOTSUPPORTED; }
     HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
@@ -3441,6 +3455,77 @@ void SuppressDefaultDragImage(IDataObject* dataObject);
 bool StartMacAudioFileDrags(const std::vector<std::string>& paths);
 #endif
 
+static std::wstring NormalizeDragPath(const std::string& utf8Path) {
+    std::string fixed = utf8Path;
+    std::replace(fixed.begin(), fixed.end(), '/', '\\');
+    std::wstring wide = Utf8ToWide(fixed);
+    if (wide.rfind(L"\\\\?\\UNC\\", 0) == 0) {
+        wide.replace(0, 8, L"\\");
+    } else if (wide.rfind(L"\\\\?\\", 0) == 0) {
+        wide.erase(0, 4);
+    }
+    if (wide.empty()) return wide;
+    const DWORD needed = GetFullPathNameW(wide.c_str(), 0, nullptr, nullptr);
+    if (needed == 0) return wide;
+    std::wstring full(needed, L'\0');
+    const DWORD written = GetFullPathNameW(wide.c_str(), needed, full.data(), nullptr);
+    if (written == 0 || written >= needed) return wide;
+    full.resize(written);
+    return full;
+}
+
+// Pro Tools accepts the same shell file object Explorer drops.
+// A hand-built CF_HDROP is not enough for its edit window. COPY only,
+// because offering MOVE makes Pro Tools treat the drag as a cut.
+static IDataObject* CreateShellFileDataObject(const std::vector<std::string>& files) {
+    std::vector<PIDLIST_ABSOLUTE> idLists;
+    idLists.reserve(files.size());
+    for (const auto& file : files) {
+        const std::wstring path = NormalizeDragPath(file);
+        if (path.empty()) continue;
+        PIDLIST_ABSOLUTE idList = nullptr;
+        if (SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &idList, 0, nullptr)) && idList) {
+            idLists.push_back(idList);
+        }
+    }
+    if (idLists.empty()) return nullptr;
+
+    IShellItemArray* items = nullptr;
+    const HRESULT itemsHr = SHCreateShellItemArrayFromIDLists(
+        static_cast<UINT>(idLists.size()),
+        const_cast<PCIDLIST_ABSOLUTE*>(idLists.data()),
+        &items);
+    for (PIDLIST_ABSOLUTE idList : idLists) {
+        CoTaskMemFree(idList);
+    }
+    if (FAILED(itemsHr) || !items) return nullptr;
+
+    IDataObject* data = nullptr;
+    const HRESULT dataHr = items->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data));
+    items->Release();
+    if (FAILED(dataHr) || !data) return nullptr;
+
+    const CLIPFORMAT preferred = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT));
+    HGLOBAL memory = GlobalAlloc(GHND, sizeof(DWORD));
+    if (memory) {
+        auto* effect = static_cast<DWORD*>(GlobalLock(memory));
+        if (effect) {
+            *effect = DROPEFFECT_COPY;
+            GlobalUnlock(memory);
+            FORMATETC format{preferred, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+            STGMEDIUM medium{};
+            medium.tymed = TYMED_HGLOBAL;
+            medium.hGlobal = memory;
+            if (FAILED(data->SetData(&format, &medium, TRUE))) {
+                GlobalFree(memory);
+            }
+        } else {
+            GlobalFree(memory);
+        }
+    }
+    return data;
+}
+
 void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,
                    unsigned short fileFormat = 0) {
 #ifdef _WIN32
@@ -3515,9 +3600,14 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
                 g_mainWindowHiddenForDrag = true;
             }
         };
-        FileDataObject* pDataObject = new FileDataObject(files, fileFormat ? fileFormat : CF_HDROP);
-        DropSource* pDropSource = new DropSource();
-        SuppressDefaultDragImage(pDataObject);
+        IDataObject* pDataObject = CreateShellFileDataObject(files);
+        const bool shellData = pDataObject != nullptr;
+        if (!pDataObject) {
+            pDataObject = new FileDataObject(files, fileFormat ? fileFormat : CF_HDROP);
+            SuppressDefaultDragImage(pDataObject);
+        }
+        DropSource* pDropSource = new DropSource(files);
+        AppendDiagLogF(L"StartFileDrag: shellData=%d", shellData ? 1 : 0);
 
         // Diagnostic: log file count and first few paths for drag debugging
         AppendDiagLogF(L"StartFileDrag: fileCount=%d", (int)files.size());
@@ -3529,8 +3619,21 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         // Advertise COPY only; Pro Tools rejects MOVE for this external drag.
         DWORD dwEffect = 0;
         HarkenSearch::AudioDragCard::BeginDrag(card);
-        HRESULT dragHr = DoDragDrop(pDataObject, pDropSource, DROPEFFECT_COPY, &dwEffect);
-        const bool dropSucceeded = (dragHr == DRAGDROP_S_DROP && dwEffect != 0);
+        HRESULT dragHr = E_FAIL;
+        const bool mediumDrag = HarkenSearch::ProToolsExternalSpot::RunMediumIntegrityFileDrag(
+            files,
+            []() { HarkenSearch::AudioDragCard::UpdateDragPosition(); },
+            dragHr,
+            dwEffect);
+        bool proToolsSpotted = false;
+        if (!mediumDrag) {
+            dragHr = DoDragDrop(pDataObject, pDropSource, DROPEFFECT_COPY, &dwEffect);
+            proToolsSpotted = pDropSource->proToolsSpot;
+        }
+        HWND proToolsRoot = proToolsSpotted ? HarkenSearch::ProToolsExternalSpot::ProToolsRootUnderCursor() : nullptr;
+        AppendDiagLogF(L"StartFileDrag: proToolsNative hr=0x%08X effect=%lu",
+                       static_cast<unsigned int>(dragHr), static_cast<unsigned long>(dwEffect));
+        const bool dropSucceeded = proToolsSpotted || (dragHr == DRAGDROP_S_DROP && dwEffect != 0);
         HarkenSearch::AudioDragCard::EndDrag(dropSucceeded);
         if (FAILED(dragHr)) {
             AppendDiagLogF(L"StartFileDrag: DoDragDrop failed hr=0x%08X", (unsigned int)dragHr);
@@ -3545,8 +3648,8 @@ void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
                        (int)dropSucceeded, (int)shouldHideWindow, (void*)g_hwnd);
 
         // Find the drop target window (the window under cursor, likely DAW)
-        HWND dropTargetWnd = nullptr;
-        if (dropSucceeded) {
+        HWND dropTargetWnd = proToolsSpotted ? proToolsRoot : nullptr;
+        if (dropSucceeded && !dropTargetWnd) {
             POINT pt;
             GetCursorPos(&pt);
             dropTargetWnd = WindowFromPoint(pt);
