@@ -218,6 +218,7 @@
 #include "clippackage/PackCommand.h"
 #include "clippackage/TrackView.h"
 #include "clippackage/ReaperDropPlan.h"
+#include "clippackage/ReaperProject.h"
 #include "CoverRebuildRecordProcessor.h"
 #include "CoverRebuildLifecycleWorkflow.h"
 #include "CoverRebuildBatchCommitWorkflow.h"
@@ -4118,6 +4119,16 @@ static bool BuildTransferPayloadForPaths(AudioEngine& engine,
     for (size_t i = 0; i < count; ++i) {
         if (sourcePaths[i].empty()) continue;
 
+        if (harken::reaper_project::AppEnabled && harken::reaper_project::IsProjectPath(sourcePaths[i])) {
+            const auto native = harken::reaper_project::NativeTransferPath(Utf8ToPath(sourcePaths[i]));
+            if (native.empty()) {
+                outError = "REAPER 工程文件缺失或无法读取";
+                return false;
+            }
+            outFiles.push_back(PathToUtf8(native));
+            continue;
+        }
+
         std::string normalizedPath = sourcePaths[i];
         std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\');
 
@@ -5569,6 +5580,12 @@ static void DispatchPreparedSendToDAW(AppState& state,
                                       std::vector<std::string> files,
                                       HarkenSearch::CubaseAdapter::TransferActionKind transferAction) {
     const bool isReaperPipe = IsReaperNamedPipeTarget(target);
+    if (!isReaperPipe && std::any_of(files.begin(), files.end(), [](const std::string& path) {
+            return harken::reaper_project::IsProjectPath(path);
+        })) {
+        PublishDawSendFailure(state, LedgerText("REAPER 工程只能发送到 REAPER"));
+        return;
+    }
     const bool keepHarkenSearchProcessingSuffix = state.settings.keepHarkenSearchOutputProcessingSuffix;
     DawTarget targetCopy = target;
     if (!state.dawSendFeedback.begin(static_cast<int>(files.size()))) return;
@@ -5646,6 +5663,18 @@ static void SendToDAWForPaths(AppState& state,
     }
 
     DispatchPreparedSendToDAW(state, target, std::move(files), transferAction);
+}
+
+int harken::clippackage::ReaperProjectSendTarget(const AppState& state) {
+    const auto& targets = state.settings.dawTargets;
+    const auto target = std::find_if(targets.begin(), targets.end(), [](const DawTarget& candidate) {
+        return candidate.enabled && IsReaperNamedPipeTarget(candidate);
+    });
+    return target == targets.end() ? -1 : static_cast<int>(target - targets.begin());
+}
+
+void harken::clippackage::SendReaperProject(AppState& state, const std::string& path) {
+    SendToDAWForPaths(state, ReaperProjectSendTarget(state), {path});
 }
 
 static void OpenTransferDialogForRecords(AppState& state, const std::vector<AudioRecord>& records) {
@@ -39519,8 +39548,8 @@ void RenderUI(AppState& state) {
             }
             ImGui::MenuItem(L(View_Spectrogram), nullptr, &state.showSpectrogram);
             ImGui::MenuItem(L(View_LoudnessOverlay), nullptr, &state.showLoudnessOverlay);
-            if (harken::clippackage::AppEnabled &&
-                ImGui::MenuItem(L(View_ClipPackageTracks), nullptr, state.panelClipTracks.visible)) {
+            if (harken::clippackage::TrackWindowAvailable() &&
+                ImGui::MenuItem(harken::clippackage::TrackWindowTitle(), nullptr, state.panelClipTracks.visible)) {
                 if (state.panelClipTracks.visible) {
                     state.panelClipTracks.visible = false;
                     MarkSettingsDirty(state);
@@ -40182,7 +40211,7 @@ void RenderUI(AppState& state) {
     // one horizontal geometry. The preset dial can then terminate at the real
     // Results edge instead of drifting over the docked Info panel.
     const float minReadableCenterWidth = layoutTinyWidth ? 360.0f : (layoutCompactWidth ? 460.0f : 520.0f);
-    if constexpr (!harken::clippackage::AppEnabled) {
+    if (!harken::clippackage::TrackWindowAvailable()) {
         state.panelClipTracks.visible = false;
         state.dockTabGroups.Detach("mod-clip-tracks");
         if (g_dockLayout.Find("mod-clip-tracks")) g_dockLayout.Detach("mod-clip-tracks");
@@ -40197,7 +40226,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-transfer") return &state.panelTransfer;
         if (id == "mod-batch-edit") return &state.panelBatchEdit;
         if (id == "mod-relink") return &state.panelRelink;
-        if (harken::clippackage::AppEnabled && id == "mod-clip-tracks") return &state.panelClipTracks;
+        if (harken::clippackage::TrackWindowAvailable() && id == "mod-clip-tracks") return &state.panelClipTracks;
         return nullptr;
     };
     const auto tabAvailable = [&](std::string_view id) {
@@ -42837,7 +42866,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-workflow") return L(ModuleUI_WorkflowTitle);
         if (id == "mod-batch-edit") return L(Dlg_BatchOp);
         if (id == "mod-relink") return L(Relink_Title);
-        if (id == "mod-clip-tracks") return L(View_ClipPackageTracks);
+        if (id == "mod-clip-tracks") return harken::clippackage::TrackWindowTitle();
         return L(ModuleUI_TransferTitle);
     };
     auto detachDockTab = [&](std::string_view id, bool dragging) {
@@ -46306,7 +46335,8 @@ void RenderUI(AppState& state) {
 
                                 bool isMultiSelect = (state.browserSelectedIndicesSet.size() > 1 &&
                                                       state.browserSelectedIndicesSet.count(entryIndex) > 0);
-                                if (!isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
+                                if (!harken::reaper_project::IsProjectPath(entry.fullPath) &&
+                                    !isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
                                     // 单文件 + 有调整/选区：生成临时渲染文件，保证"所听即所得"
                                     StartRegionDrag(state.audioEngine, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                                                     state.settings.keepHarkenSearchOutputProcessingSuffix, nullptr,
@@ -46356,7 +46386,8 @@ void RenderUI(AppState& state) {
                         }
                     }
 
-                    if (state.panelClipTracks.visible && !entry.isDirectory && g_suppressImGuiDragTooltipFrames <= 0 &&
+                    if (harken::clippackage::AppEnabled && state.panelClipTracks.visible && !entry.isDirectory &&
+                        g_suppressImGuiDragTooltipFrames <= 0 &&
                         ImGui::BeginDragDropSource()) {
                         MaybePausePlaybackOnInScopeDragStart();
                         const auto* active = ImGui::GetDragDropPayload();
@@ -48161,7 +48192,8 @@ void RenderUI(AppState& state) {
 
                                 bool isMultiSelect = (state.selectedIndicesSet.size() > 1 &&
                                                       state.selectedIndicesSet.count(i) > 0);
-                                if (!isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
+                                if (!harken::reaper_project::IsProjectPath(record.filePath) &&
+                                    !isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
                                     // 单文件 + 有调整/选区：生成临时渲染文件，保证"所听即所得"
                                     StartRegionDrag(state.audioEngine, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                                                     state.settings.keepHarkenSearchOutputProcessingSuffix, nullptr,
@@ -48349,7 +48381,7 @@ void RenderUI(AppState& state) {
 
                         const bool waveActive = ImGui::IsItemActive();
                         bool dragWaveToTracks = false;
-                        if (waveActive && state.panelClipTracks.visible && record.id > 0) {
+                        if (harken::clippackage::AppEnabled && waveActive && state.panelClipTracks.visible && record.id > 0) {
                             const auto* payload = ImGui::GetDragDropPayload();
                             const float mouseY = ImGui::GetMousePos().y;
                             const float dragThreshold = ImGui::GetIO().MouseDragThreshold;
@@ -54839,7 +54871,7 @@ void RenderUI(AppState& state) {
     state.batchEditFocusRequested = false;
     const auto clipTracksMinimum = aura::ui::dock::DockModuleMinimum("mod-clip-tracks");
     renderFunctionFloatingWindow("mod-clip-tracks", state.panelClipTracks,
-        &state.panelClipTracks.visible, L(View_ClipPackageTracks),
+        &state.panelClipTracks.visible, harken::clippackage::TrackWindowTitle(),
         "##FloatClipTracksMenu", clipTracksMinimum.width, clipTracksMinimum.height);
 
     if (g_searchResultsDockPanel.visible && g_searchResultsDockPanel.floating &&
@@ -55301,7 +55333,7 @@ void RenderUI(AppState& state) {
             &state.showRelinkDialog, L(Relink_Title),
             "##DockedRelink", "##DockedRelinkMenu");
         renderFunctionDockedModule(leaf, "mod-clip-tracks", state.panelClipTracks,
-            &state.panelClipTracks.visible, L(View_ClipPackageTracks),
+            &state.panelClipTracks.visible, harken::clippackage::TrackWindowTitle(),
             "##DockedClipTracks", "##DockedClipTracksMenu");
     }
 

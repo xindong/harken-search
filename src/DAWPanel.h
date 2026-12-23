@@ -3,6 +3,7 @@
 // DAWPanel — "Send to DAW" capsule widget + custom dropdown
 
 #include "imgui.h"
+#include <optional>
 #include <string>
 
 struct AppState;
@@ -34,4 +35,5 @@ const char* GetCapabilityTag(const DawTarget& dt);
 void DrawDAWIcon(ImDrawList* dl, ImVec2 center, const std::string& dawName, ImU32 color);
 
 // Draw the capsule + dropdown. Returns true when Send button clicked.
-bool DrawSendToDAWWidget(AppState& state);
+bool DrawSendToDAWWidget(AppState& state, std::optional<int> fixedTarget = std::nullopt,
+                         bool sendEnabled = true);

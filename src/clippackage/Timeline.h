@@ -32,6 +32,7 @@ struct Track {
     std::string name;
     std::vector<Event> events;
     bool complete = true;
+    std::string auditionSource;
 };
 
 struct Timeline {

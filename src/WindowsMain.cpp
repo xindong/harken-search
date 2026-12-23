@@ -4,6 +4,7 @@
 
 #include "WindowsMain.h"
 #include "clippackage/ClipPackageFormat.h"
+#include "clippackage/ReaperProject.h"
 #include "DefaultAudioPlayerAssociation.h"
 #include "CoverBrowseSurfaceState.h"
 #include "PathUtils.h"  // Canonical folder filtering.
@@ -4191,6 +4192,79 @@ static std::string HandleQaUiPointerPhase(const AppState& state, const std::stri
         return R"({"ok":true,"phase":"up"})";
     }
     return R"({"ok":false,"error":"invalid_pointer_transition"})";
+}
+#endif
+
+#if ARIS_PREVIEW_ISOLATION
+static std::string CaptureQaResultsTable(AppState& state, const std::string& cmd, const std::string& raw) {
+    std::string result;
+    // Read back the real database results table: every column box its header
+    // occupies, the saved display order, and the visible row bands. Optional
+    // scroll_x applies one horizontal scroll request, so a driver can prove a
+    // column travels with the table instead of sticking to the right edge.
+    if (!MagicEqQaIsolationReady()) {
+        result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+    } else {
+        auto& qr = state.qaRegions;
+        const auto request = nlohmann::json::parse(raw, nullptr, false);
+        if (request.is_object() && request.contains("scroll_x") && request["scroll_x"].is_number()) {
+            qr.listPendingScrollX = request["scroll_x"].get<float>();
+        }
+        nlohmann::json columns = nlohmann::json::array();
+        for (const auto& column : qr.listColumns) {
+            columns.push_back({{"name", column.name}, {"index", column.index},
+                {"display_order", column.displayOrder}, {"enabled", column.enabled},
+                {"resizable", column.resizable}, {"hideable", column.hideable},
+                {"x0", column.x0}, {"y0", column.y0}, {"x1", column.x1}, {"y1", column.y1},
+                {"width", column.width}});
+        }
+        nlohmann::json rows = nlohmann::json::array();
+        for (const auto& row : qr.listRows) {
+            rows.push_back({{"name", row.name}, {"play_count", row.playCount},
+                {"y0", row.y0}, {"y1", row.y1}});
+        }
+        result = nlohmann::json({
+            {"ok", true}, {"cmd", cmd}, {"frame", ImGui::GetFrameCount()},
+            {"columns_frame", qr.listColumnsFrame}, {"rows_frame", qr.listRowsFrame},
+            {"columns", columns}, {"rows", rows},
+            {"scroll_x", qr.listTableScrollX}, {"scroll_max_x", qr.listTableScrollMaxX},
+            {"inner_width", qr.listTableInnerWidth}, {"outer_width", qr.listTableOuterWidth},
+            {"outer_x0", qr.listTableOuterX0}, {"outer_x1", qr.listTableOuterX1},
+            {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme},
+            {"heat_tooltip", qr.listHeatTooltip},
+            {"heat_cell", {qr.listHeatCellX0, qr.listHeatCellY0, qr.listHeatCellX1, qr.listHeatCellY1}}}
+        ).dump();
+    }
+    return result;
+}
+#endif
+
+#if ARIS_PREVIEW_ISOLATION
+static std::string HandleResultsQaCommand(AppState& state, const std::string& cmd, const std::string& raw) {
+    if (cmd == "results_table") return CaptureQaResultsTable(state, cmd, raw);
+    if (cmd == "filter_clear_pointer") return HandleQaFilterClearPointer(state, raw);
+    std::string result;
+    auto& qr = state.qaRegions;
+    char searchingText[96];
+    snprintf(searchingText, sizeof(searchingText), "[%.1f,%.1f,%.1f,%.1f]",
+             qr.resultsFeedbackSearchingText.x, qr.resultsFeedbackSearchingText.y,
+             qr.resultsFeedbackSearchingText.z, qr.resultsFeedbackSearchingText.w);
+    char buf[512];
+    snprintf(buf, sizeof(buf),
+        "{\"ok\":true,\"cmd\":\"results_feedback_state\","
+        "\"frame\":%d,\"current_frame\":%d,"
+        "\"empty_visible\":%s,\"searching_visible\":%s,"
+        "\"mouse\":[%.1f,%.1f],\"viewport\":[%.1f,%.1f],"
+        "\"searching_text\":%s}",
+        qr.resultsFeedbackFrame, ImGui::GetFrameCount(),
+        qr.resultsFeedbackEmptyVisible ? "true" : "false",
+        qr.resultsFeedbackSearchingVisible ? "true" : "false",
+        ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y,
+        ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y,
+        searchingText);
+    result = buf;
+
+    return result;
 }
 #endif
 
@@ -9538,72 +9612,8 @@ static void PollQaCommandFile(AppState& state) {
         result = buf;
 
 #if ARIS_PREVIEW_ISOLATION
-    } else if (cmd == "results_table") {
-        // Read back the real database results table: every column box its header
-        // occupies, the saved display order, and the visible row bands. Optional
-        // scroll_x applies one horizontal scroll request, so a driver can prove a
-        // column travels with the table instead of sticking to the right edge.
-        if (!MagicEqQaIsolationReady()) {
-            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
-        } else {
-            auto& qr = state.qaRegions;
-            const auto request = nlohmann::json::parse(raw, nullptr, false);
-            if (request.is_object() && request.contains("scroll_x") && request["scroll_x"].is_number()) {
-                qr.listPendingScrollX = request["scroll_x"].get<float>();
-            }
-            nlohmann::json columns = nlohmann::json::array();
-            for (const auto& column : qr.listColumns) {
-                columns.push_back({{"name", column.name}, {"index", column.index},
-                    {"display_order", column.displayOrder}, {"enabled", column.enabled},
-                    {"resizable", column.resizable}, {"hideable", column.hideable},
-                    {"x0", column.x0}, {"y0", column.y0}, {"x1", column.x1}, {"y1", column.y1},
-                    {"width", column.width}});
-            }
-            nlohmann::json rows = nlohmann::json::array();
-            for (const auto& row : qr.listRows) {
-                rows.push_back({{"name", row.name}, {"play_count", row.playCount},
-                    {"y0", row.y0}, {"y1", row.y1}});
-            }
-            result = nlohmann::json({
-                {"ok", true}, {"cmd", cmd}, {"frame", ImGui::GetFrameCount()},
-                {"columns_frame", qr.listColumnsFrame}, {"rows_frame", qr.listRowsFrame},
-                {"columns", columns}, {"rows", rows},
-                {"scroll_x", qr.listTableScrollX}, {"scroll_max_x", qr.listTableScrollMaxX},
-                {"inner_width", qr.listTableInnerWidth}, {"outer_width", qr.listTableOuterWidth},
-                {"outer_x0", qr.listTableOuterX0}, {"outer_x1", qr.listTableOuterX1},
-                {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme},
-                {"heat_tooltip", qr.listHeatTooltip},
-                {"heat_cell", {qr.listHeatCellX0, qr.listHeatCellY0, qr.listHeatCellX1, qr.listHeatCellY1}}}
-            ).dump();
-        }
-#endif
-
-#if ARIS_PREVIEW_ISOLATION
-    } else if (cmd == "results_feedback_state") {
-        auto& qr = state.qaRegions;
-        char searchingText[96];
-        snprintf(searchingText, sizeof(searchingText), "[%.1f,%.1f,%.1f,%.1f]",
-                 qr.resultsFeedbackSearchingText.x, qr.resultsFeedbackSearchingText.y,
-                 qr.resultsFeedbackSearchingText.z, qr.resultsFeedbackSearchingText.w);
-        char buf[512];
-        snprintf(buf, sizeof(buf),
-            "{\"ok\":true,\"cmd\":\"results_feedback_state\","
-            "\"frame\":%d,\"current_frame\":%d,"
-            "\"empty_visible\":%s,\"searching_visible\":%s,"
-            "\"mouse\":[%.1f,%.1f],\"viewport\":[%.1f,%.1f],"
-            "\"searching_text\":%s}",
-            qr.resultsFeedbackFrame, ImGui::GetFrameCount(),
-            qr.resultsFeedbackEmptyVisible ? "true" : "false",
-            qr.resultsFeedbackSearchingVisible ? "true" : "false",
-            ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y,
-            ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y,
-            searchingText);
-        result = buf;
-
-    } else if (cmd == "filter_clear_pointer") {
-        // Body lives in a helper: this dispatch chain sits at the MSVC block-nesting
-        // limit and one more level here would not compile.
-        result = HandleQaFilterClearPointer(state, raw);
+    } else if (cmd == "results_table" || cmd == "results_feedback_state" || cmd == "filter_clear_pointer") {
+        result = HandleResultsQaCommand(state, cmd, raw);
 #endif
 
     } else if (cmd == "ping") {        result = "{\"ok\":true,\"cmd\":\"ping\"}";
@@ -10661,7 +10671,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                      (pathUtf8[0] >= 'a' && pathUtf8[0] <= 'z'))) {
                     pathUtf8 += '\\';
                 }
-                if (Platform::FileSystem::Exists(pathUtf8)) {
+                if (!harken::reaper_project::IsInternalPath(pathUtf8) && Platform::FileSystem::Exists(pathUtf8)) {
 
                     if (Platform::FileSystem::IsDirectory(pathUtf8)) {
                         folders.push_back(pathUtf8);
@@ -10675,7 +10685,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         }
                         else if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg" ||
                             ext == ".wv" || (harken::clippackage::AppEnabled && ext == harken::clippackage::Extension) ||
-                            ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".wma") {
+                            ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".wma" ||
+                            (ext == harken::reaper_project::Extension && harken::reaper_project::IsIndexable(p))) {
                             files.push_back(pathUtf8);
                         }
                     }

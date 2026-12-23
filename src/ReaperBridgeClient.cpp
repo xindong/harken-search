@@ -6,6 +6,10 @@
 #include <limits>
 #include <string>
 
+#if ARIS_PREVIEW_ISOLATION && defined(_WIN32)
+#include <windows.h>
+#endif
+
 namespace HarkenSearch::ReaperBridge {
 
 PipeExchangeResult ExchangeMessage(
@@ -23,6 +27,20 @@ PipeExchangeResult ExchangeMessage(
         return result;
     }
     timeoutMilliseconds = (std::max)(1, timeoutMilliseconds);
+#if ARIS_PREVIEW_ISOLATION && defined(_WIN32)
+    wchar_t isolatedPipe[256]{};
+    if (pipeName == kDefaultPipeName) {
+        const auto length = GetEnvironmentVariableW(L"ARIS_REAPER_BRIDGE_PIPE_NAME", isolatedPipe, 256);
+        if (length != 0) {
+            const std::wstring_view candidate(isolatedPipe);
+            if (length >= 256 || candidate.rfind(L"\\\\.\\pipe\\", 0) != 0) {
+                result.detail = "invalid isolated REAPER bridge pipe";
+                return result;
+            }
+            pipeName = candidate;
+        }
+    }
+#endif
     const auto exchange = Platform::NamedPipe::ExchangeMessage(
         pipeName, message, static_cast<uint32_t>(timeoutMilliseconds));
     result.systemError = exchange.systemError;

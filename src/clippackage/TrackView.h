@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <vector>
 
 struct AppState;
@@ -14,10 +15,14 @@ inline constexpr char kBrowserAudioPathPayload[] = "HARKEN_BROWSER_AUDIO_PATHS";
 
 // Shows the clip package track window through the shared function-window shell.
 void OpenTrackWindow(AppState& state);
+bool TrackWindowAvailable();
+const char* TrackWindowTitle();
 
 // Body of the track window. The workspace host supplies the shell, title,
 // close control and padding; this draws no top-level window of its own.
 void RenderTrackWindowContent(AppState& state);
+int ReaperProjectSendTarget(const AppState& state);
+void SendReaperProject(AppState& state, const std::string& path);
 
 void DrawDraftContextItems(AppState& state, const std::vector<AudioRecord>& records);
 
