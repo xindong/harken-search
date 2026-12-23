@@ -20,6 +20,13 @@ WaveformRebuildRecordResult ProcessNextWaveformRebuildRecord(
     ++result.state.batchIndex;
     ++result.state.offset;
 
+    if (request.fullMode && request.deferIds && request.deferred &&
+        request.deferIds->count(record.id) > 0 && queuedIds.count(record.id) == 0) {
+        request.deferred->push_back(record);
+        result.outcome = WaveformRebuildRecordOutcome::Deferred;
+        return result;
+    }
+
     if (!queuedIds.insert(record.id).second) {
         result.outcome = WaveformRebuildRecordOutcome::Duplicate;
         return result;

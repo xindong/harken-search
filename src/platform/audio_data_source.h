@@ -135,6 +135,10 @@ ReadResult ReadPcmFrames(
     float* output,
     FrameCount requestedFrames) noexcept;
 OperationResult SeekPcmFrame(BorrowedSource source, FrameCount frame) noexcept;
+#ifdef HARKEN_TEST_DECODER_OPEN_COUNT
+// How many times a file was opened for decoding (every format, every caller).
+unsigned int DecoderOpenCountForTest() noexcept;
+#endif
 OperationResult InitializeDecoderFromFile(
     void* decoderStorage, const std::string& pathUtf8) noexcept;
 OperationResult InitializeDecoderFromFile(

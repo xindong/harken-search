@@ -226,6 +226,7 @@
 #include "LoadAllBatchRuntime.h"
 #include "SingleMusicAnalysisResultWorkflow.h"
 #include "WaveformRebuildRecordWorkflow.h"
+#include "WaveformRebuildEta.h"
 #include "WaveformRebuildBatchLifecycle.h"
 #include "WaveformRebuildCancellationRecovery.h"
 #include "WaveformRebuildCancellationRecoveryStateAdapter.h"
@@ -2583,7 +2584,6 @@ static bool EnsureMiniWaveTextureLoaded(const std::string& filePath, const Wavef
 
 // 3b：停滚后每帧最多补 2 个 mini 纹理；波形未 ready 时放回队列末尾，避免占位残留过久
 static void ProcessPendingMiniWaveTextures(AppState& state) {
-    if (state.waveformRebuildActive) return;
     if (!g_resultsMiniWaveColumnVisible) {
         ReleaseMiniWaveTextureResources();
         return;
@@ -2679,8 +2679,10 @@ static void ProcessPendingMiniWaveTextures(AppState& state) {
 }
 
 // 4b：释放被 MemoryBudget 淘汰的 waveform 条目（供 main 与 WindowsMain 统一释放）
+// A waveform rebuild does not stop this: stored minis are still read for the
+// visible rows; a row with nothing stored waits for the rebuild instead of
+// decoding on its own (AppState::holdVisibleMiniMissForRebuild).
 static void ScheduleMiniWaveformRequestsForRange(AppState& state, int displayStart, int displayEnd) {
-    if (state.waveformRebuildActive) return;
     if (state.dbSwitchSettleFramesRemaining > 0) return;
     if (!g_resultsMiniWaveColumnVisible && !g_resultsMeterColumnsVisible) return;
 
@@ -2769,7 +2771,6 @@ void ReleaseWaveformEvictedEntry(AppState& state, const std::string& key,
 // Splash 预上传：将已缓存的波形数据批量上传 GPU 纹理（绕过每帧限流）
 
 void PreUploadWaveformTextures(AppState& state, int count) {
-    if (state.waveformRebuildActive) return;
     if (!g_resultsMiniWaveColumnVisible) return;
 
     const int n = (std::min)(count, (int)state.searchResults.size());
@@ -3311,10 +3312,17 @@ public:
 };
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 static constexpr bool kExternalFileDragAvailable = true;
 #else
 static constexpr bool kExternalFileDragAvailable = false;
+#endif
+// Grabbing the top band of the main waveform to drag it out stays Windows-only;
+// the macOS waveform keeps its own region drag (BUG-20261221-MAC-LIST-DRAG-OUT scope).
+#ifdef _WIN32
+static constexpr bool kWaveformTopZoneDragAvailable = true;
+#else
+static constexpr bool kWaveformTopZoneDragAvailable = false;
 #endif
 
 // Drag operation guard to prevent multiple triggers
@@ -3465,6 +3473,9 @@ static bool TryGetCachedDragPeaks(const std::string& pathUtf8, std::vector<float
 void SuppressDefaultDragImage(IDataObject* dataObject);
 
 // Start drag operation for files
+#endif
+#ifdef __APPLE__
+bool StartMacAudioFileDrags(const std::vector<std::string>& paths);
 #endif
 
 bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,
@@ -3628,10 +3639,36 @@ bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         }
         finalizeDragState(false);
     }
+#elif defined(__APPLE__)
+    // AppKit runs the drag session on its own and returns at once, so the row
+    // that called us stays active until it ends. One attempt per mouse press,
+    // like the modal Windows drag; no drag card or window hiding on macOS.
+    (void)origin;
+    (void)fileFormat;
+    (void)inside; // plugin pages, which drop back into Harken, are Windows only
+    if (files.empty() || g_isDragging || g_dragInitiated) return false;
+    g_dragInitiated = true;
+    if (!StartMacAudioFileDrags(files)) {
+        if (g_appState) {
+            g_appState->loadErrorToast = L(Misc_DragFailed);
+            g_appState->loadErrorToastUntil = ImGui::GetTime() + 6.0;
+        }
+        return false;
+    }
+    // Release the row so letting go does not count as a click on it (no
+    // selection change, no audition). g_dragInitiated stays set until the
+    // release frame, which already cancels the deferred single-select, so the
+    // multi-selection stays like Windows. g_dragCompleted is not set: nothing
+    // on macOS would clear it before the next file-row press, and it would
+    // block folder clicks in the browser. (The macOS host never counts
+    // g_suppressImGuiDragTooltipFrames down, so that is not set either.)
+    ImGui::ClearActiveID();
+    MaybePausePlaybackOnInScopeDragStart();
 #else
     (void)files;
     (void)origin;
     (void)inside;
+    (void)fileFormat;
 #endif
     return false;
 }
@@ -3788,6 +3825,9 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
                                        keepHarkenSearchProcessingSuffix, harkenMetaJson)) {
         ImGui::ClearActiveID();
 #ifdef __APPLE__
+        // One attempt per mouse press: list and browser rows call this every
+        // frame while the press is active, and AppKit returns at once.
+        g_dragInitiated = true;
         if (StartMacAudioFileDrag(files.front())) {
             MaybePausePlaybackOnInScopeDragStart();
         } else {
@@ -4183,7 +4223,11 @@ static bool BuildTransferPayloadForPaths(AudioEngine& engine,
         if (sourcePaths[i].empty()) continue;
 
         std::string normalizedPath = sourcePaths[i];
+#ifdef _WIN32
+        // Windows paths only; macOS keeps its native '/' paths so AppKit and
+        // the exporter get a file that exists.
         std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\');
+#endif
 
         const bool isCurrentFile = !currentPath.empty() && currentPath == normalizedPath;
         const bool includeRegionForThisFile = !multiSelect && isCurrentFile && hasRegion;
@@ -13710,6 +13754,8 @@ static bool StartWaveformRebuild(AppState& state,
     state.waveformRebuildMiniTotal = miniTotal;
     state.waveformRebuildDetailTotal = detailTotal;
     state.waveformRebuildActive   = true;
+    state.waveformRebuildStartedAt = std::chrono::steady_clock::now();
+    state.waveformRebuildPaceLoggedAt = state.waveformRebuildStartedAt;
     DIAG_SYSTEM_FMT("Database",
         "Waveform rebuild state initialized: mode=%s policy=%s total=%lld mini=%lld detail=%lld db=%s",
         fullRebuild ? "full" : "incremental",
@@ -14118,7 +14164,11 @@ static bool StartFullWaveformRebuild(AppState& state) {
     state.waveformMiniCacheMiss.clear();
     const int64_t rebuildTotal = state.database.countAllFilesForWaveformRebuild();
     const int64_t detailTotal = state.database.countFilesEligibleForPersistentDetailCache();
-    return StartWaveformRebuild(state, true, rebuildTotal, rebuildTotal, detailTotal);
+    if (!StartWaveformRebuild(state, true, rebuildTotal, rebuildTotal, detailTotal)) return false;
+    // Files that failed before are done last: a bad file on a failing disk
+    // keeps the disk busy, and everything else should be finished by then.
+    state.waveformRebuildKnownBadIds = state.database.getWaveformFailedFileIds();
+    return true;
 }
 
 static void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state) {
@@ -14207,10 +14257,13 @@ static void PumpWaveformRebuild(AppState& state) {
         return;
     }
     const int capacityWorkerPending = state.waveformWorker.pendingCount();
+    // The list's own queue holds visible rows waiting to read their stored
+    // minis while the rebuild runs; those reads use the worker's lookup lane
+    // and must not slow the rebuild down, so they are not counted here.
     const auto capacityGate =
         aura::waveform_rebuild::EvaluateWaveformRebuildCapacityGate(
-            {state.waveformUrgentPending.size(),
-             state.waveformNormalPending.size(),
+            {0,
+             0,
              (size_t)capacityWorkerPending,
              WAVEFORM_REBUILD_QUEUE_THRESHOLD});
     size_t pending = capacityGate.pending;
@@ -14227,8 +14280,11 @@ static void PumpWaveformRebuild(AppState& state) {
         // Wait only for the worker thread queue to drain before fetching next batch.
         // UI browsing queues (urgent/normal) are continuously replenished by the
         // file list renderer and must NOT block rebuild completion.
+        // A file finished after this frame took the worker's results is not
+        // done for the rebuild until its result has been read.
         batchGateInput.workerPending =
-            (size_t)state.waveformWorker.pendingCount();
+            (size_t)state.waveformWorker.pendingCount() +
+            (size_t)state.waveformWorker.undeliveredResultCount();
     }
     const auto batchGate =
         aura::waveform_rebuild::EvaluateWaveformRebuildBatchGate(batchGateInput);
@@ -14259,6 +14315,17 @@ static void PumpWaveformRebuild(AppState& state) {
         state.adaptiveMiniWaveformFormatStampPending =
             lifecycle.finalization.state.stampPending;
         if (lifecycle.decision == aura::waveform_rebuild::
+                WaveformRebuildBatchLifecycleDecision::RebuildCompleted &&
+            !state.waveformRebuildDeferred.empty()) {
+            // Every other file is done; now the ones held back as known bad.
+            DIAG_SYSTEM_FMT("Waveform",
+                            "Waveform rebuild deferred pass: files=%zu",
+                            state.waveformRebuildDeferred.size());
+            state.waveformRebuildBatch = std::move(state.waveformRebuildDeferred);
+            state.waveformRebuildDeferred.clear();
+            state.waveformRebuildKnownBadIds.clear();
+            state.waveformRebuildBatchIdx = 0;
+        } else if (lifecycle.decision == aura::waveform_rebuild::
                 WaveformRebuildBatchLifecycleDecision::RebuildCompleted) {
             if (lifecycle.finalization.stampAttempted) {
                 DIAG_SYSTEM_FMT("Waveform",
@@ -14266,13 +14333,18 @@ static void PumpWaveformRebuild(AppState& state) {
                                 lifecycle.finalization.stampSucceeded ? 1 : 0,
                                 state.currentDbPathUtf8.c_str());
             }
+            const double rebuildSeconds = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - state.waveformRebuildStartedAt).count();
             DIAG_SYSTEM_FMT("Database",
-                "Waveform rebuild complete: mode=%s total=%lld progress=%lld skipped=%d failed=%d",
+                "Waveform rebuild complete: mode=%s total=%lld progress=%lld skipped=%d failed=%d seconds=%.1f perMinute=%.1f",
                 state.waveformRebuildFullMode ? "full" : "incremental",
                 (long long)state.waveformRebuildTotal,
                 (long long)state.waveformRebuildProgress,
                 state.waveformRebuildSkipped,
-                state.waveformRebuildFailed);
+                state.waveformRebuildFailed,
+                rebuildSeconds,
+                aura::waveform_rebuild::EstimateWaveformRebuildPace(
+                    state.waveformRebuildProgress, state.waveformRebuildTotal, rebuildSeconds).filesPerMinute);
             g_waveformRebuildRuntimeState.Reset(state, false);
             return;
         }
@@ -14299,13 +14371,30 @@ static void PumpWaveformRebuild(AppState& state) {
                   pending},
                  state.waveformRebuildFullMode,
                  g_waveformRebuildRuntimeState.incrementalMiniOnly(),
-                 g_waveformRebuildRuntimeState.batchMiniOnly()});
+                 g_waveformRebuildRuntimeState.batchMiniOnly(),
+                 &state.waveformRebuildKnownBadIds,
+                 &state.waveformRebuildDeferred});
         state.waveformRebuildBatchIdx = recordResult.state.batchIndex;
         state.waveformRebuildOffset = recordResult.state.offset;
         state.waveformRebuildProgress = recordResult.state.progress;
         state.waveformRebuildFailed = recordResult.state.failed;
         state.waveformRebuildSkipped = recordResult.state.skipped;
         pending = recordResult.state.pending;
+    }
+    const auto paceNow = std::chrono::steady_clock::now();
+    if (paceNow - state.waveformRebuildPaceLoggedAt >= std::chrono::seconds(30)) {
+        state.waveformRebuildPaceLoggedAt = paceNow;
+        const auto pace = aura::waveform_rebuild::EstimateWaveformRebuildPace(
+            state.waveformRebuildProgress, state.waveformRebuildTotal,
+            std::chrono::duration<double>(paceNow - state.waveformRebuildStartedAt).count());
+        DIAG_SYSTEM_FMT("Waveform",
+            "Waveform rebuild pace: done=%lld total=%lld failed=%d heldBack=%zu perMinute=%.1f remainingSeconds=%.0f",
+            (long long)state.waveformRebuildProgress,
+            (long long)state.waveformRebuildTotal,
+            state.waveformRebuildFailed,
+            state.waveformRebuildDeferred.size(),
+            pace.filesPerMinute,
+            pace.remainingSeconds.value_or(-1.0));
     }
 }
 
@@ -31740,7 +31829,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
             }
             const float exportTopH = std::max(12.0f, exportZoneH * 0.15f);
             isTop15 = mousePos.y >= exportZoneY0 && mousePos.y < exportZoneY0 + exportTopH;
-            dawTopZone = kExternalFileDragAvailable && isTop15;
+            dawTopZone = kWaveformTopZoneDragAvailable && isTop15;
 
             bool rawFadeIn = hitFadeInHandle(
                 mousePos.x, mousePos.y, inPt, outPt, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
@@ -36542,6 +36631,10 @@ void RenderUI(AppState& state) {
                                     : "Foreground completion cancel detected. Rolled back scan session.");
                         }
                     }
+                    if (!cancelled && state.isScanTaskCurrent(scanGeneration)) {
+                        HarkenSearch::ReportUnreadableScanFiles(
+                            state, scanDb, static_cast<int64_t>(scanGeneration), combined);
+                    }
                     const bool resumeBackground =
                         !cancelled &&
                         !state.scanCompletionPending.load(std::memory_order_acquire);
@@ -36914,7 +37007,9 @@ void RenderUI(AppState& state) {
                     // A single unreadable entry says what it is ("Unreadable"), not the
                     // folder-level "not found or no access" caption it would inherit
                     // from the path category.
-                    const char* rowCaption = HarkenSearch::IsScanFailureEntryRead(error)
+                    const char* rowCaption = HarkenSearch::IsScanFailureEntryRead(error) ||
+                                                     HarkenSearch::IsDiskFailure(error, HarkenSearch::kDiskReadErrorNote) ||
+                                                     HarkenSearch::IsDiskFailure(error, HarkenSearch::kDiskStalledNote)
                                                  ? L(ScanUi_FailedEntry)
                                                  : reasons[static_cast<size_t>(category)];
                     const auto row = HarkenSearch::ScanFailureRowLabel(error, rowCaption, represented);
@@ -49018,8 +49113,11 @@ void RenderUI(AppState& state) {
     state.waveformWorker.setThrottleMode(shouldThrottleWaveformWorker);
     PumpScanWaveformBackfillQueue(state);
 #ifdef __APPLE__
-    if (!state.waveformRebuildActive) {
-        // Let the worker check the cache and decode misses in one request.
+    {
+        // Visible rows first read what the library already stores, on the
+        // worker's own lookup lane, as on Windows: a rebuild, the busy-time
+        // limit or a stuck file cannot hide them. A miss is decoded only
+        // outside a rebuild (see the mini_cache_miss_no_decode handling below).
         int submitted = 0;
         constexpr int kVisibleMiniSubmissionsPerFrame = 4;
         std::string filePath;
@@ -49030,7 +49128,7 @@ void RenderUI(AppState& state) {
                 state.visibleFilePaths.count(filePath) == 0) {
                 continue;
             }
-            if (state.waveformWorker.submitVisibleRequest(filePath)) {
+            if (state.waveformWorker.submitVisibleCacheRequest(filePath)) {
                 ++submitted;
             }
         }
@@ -49150,6 +49248,7 @@ void RenderUI(AppState& state) {
                 }
             } else {
                 if (res.errorCode == "mini_cache_miss_no_decode") {
+                    if (state.holdVisibleMiniMissForRebuild(res.filePath)) continue;
                     state.waveformMiniCacheMiss.erase(res.filePath);
                     state.removePendingWaveform(res.filePath);
                     if (state.waveformWorker.submitVisibleRequest(res.filePath)) {
@@ -49160,6 +49259,12 @@ void RenderUI(AppState& state) {
                         state.addPendingWaveform(res.filePath, true);
                     }
                     continue;
+                }
+                // The progress line's "fail" count covers files the rebuild itself
+                // could not read, not only the ones it skipped up front.
+                if (res.fullRebuild && state.waveformRebuildActive && state.waveformRebuildFullMode &&
+                    res.errorCode != "cancelled") {
+                    ++state.waveformRebuildFailed;
                 }
                 state.waveformFailed.insert(res.filePath);
                 state.meterFollowupPending.erase(res.filePath);
@@ -53758,7 +53863,7 @@ void RenderUI(AppState& state) {
 #ifdef __APPLE__
             dawTopZone = isTop15 && inSelectedRegion;
 #else
-            dawTopZone = kExternalFileDragAvailable && isTop15;
+            dawTopZone = kWaveformTopZoneDragAvailable && isTop15;
 #endif
 
             bool rawFadeIn = hitFadeInHandle(

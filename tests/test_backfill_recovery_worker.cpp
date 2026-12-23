@@ -910,7 +910,7 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
                       "CoverModule::GetFolderCoverImagePathBackground(folderPath, resolved, true, true)",
                       "folderCoverLookupCache.emplace(folderPath,",
                       "m_folderCoverLookupCache.clear();",
-                      "processCoverJob(db, job, rec, transientFailure, m_folderCoverLookupMutex, m_folderCoverLookupCache)",
+                      "processCoverJob(db, job, rec, transientFailure, m_folderCoverLookupMutex, m_folderCoverLookupCache, &m_cancelRequested)",
                   }),
               "cover backfill caches per-folder cover lookup results for one worker-pool run",
               failures);

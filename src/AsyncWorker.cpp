@@ -2,6 +2,8 @@
 // AsyncWorker.cpp - 波形加载、搜索查询的异步处理实现
 
 #include "AsyncWorker.h"
+
+#include <optional>
 #include "Database.h"
 #include "MetadataReader.h"
 #include "PlaylistCoverScope.h"
@@ -295,8 +297,9 @@ void WaveformWorker::start(Database* db, int threadCount) {
     m_running.store(true);
     
     for (int i = 0; i < threadCount; ++i) {
-        m_threads.emplace_back(&WaveformWorker::workerThread, this);
+        m_threads.emplace_back(&WaveformWorker::workerThread, this, false);
     }
+    m_lookupThread = std::thread(&WaveformWorker::workerThread, this, true);
 }
 
 void WaveformWorker::ensureThreadCount(int threadCount) {
@@ -307,7 +310,7 @@ void WaveformWorker::ensureThreadCount(int threadCount) {
     }
 
     while ((int)m_threads.size() < threadCount) {
-        m_threads.emplace_back(&WaveformWorker::workerThread, this);
+        m_threads.emplace_back(&WaveformWorker::workerThread, this, false);
     }
     m_requestCv.notify_all();
 }
@@ -336,14 +339,18 @@ void WaveformWorker::stop() {
         }
         m_requestQueue.clear();
         m_requestSet.clear();
+        m_lookupQueue.clear();
+        m_lookupSet.clear();
         m_running.store(false);
     }
     m_requestCv.notify_all();
+    m_lookupCv.notify_all();
     
     for (auto& t : m_threads) {
         if (t.joinable()) t.join();
     }
     m_threads.clear();
+    if (m_lookupThread.joinable()) m_lookupThread.join();
     if (m_failureThread.joinable()) m_failureThread.join();
     {
         std::lock_guard<std::mutex> lk(m_processingMutex);
@@ -376,6 +383,43 @@ bool WaveformWorker::submitRequestInternal(const std::string& filePath,
         if (m_processingSet.count(filePath) > 0) return false;
     }
     
+    // Reading a stored mini waveform is not decode work: it gets its own
+    // queue so it never waits behind a rebuild, the busy-time limit, or a file
+    // whose read does not come back. A decode already queued for the same file
+    // does not block it either.
+    const bool storedLookup = !allowSourceDecode && !buildDetail && !fullRebuild &&
+                              !meterOnly && backfillJob == nullptr;
+    if (storedLookup) {
+        {
+            std::lock_guard<std::mutex> lk(m_requestMutex);
+            if (m_lookupSet.count(filePath) > 0) return false;
+            WaveformRequest req;
+            req.filePath = filePath;
+            req.fileId = fileId;
+            req.generation = m_generation.load(std::memory_order_relaxed);
+            req.failureBinding = m_failureBinding.load(std::memory_order_acquire);
+            req.priority = priority;
+            req.allowSourceDecode = false;
+            extern AppState* g_appState;
+            const bool musicMode = g_appState && g_appState->settings.productMode == ProductMode::Music;
+            const bool adaptiveMiniDensity = m_db && m_db->usesAdaptiveMiniWaveform();
+            req.miniTargetPeaks = adaptiveMiniDensity
+                ? 0
+                : (musicMode ? AppState::WAVEFORM_MINI_PEAKS_MUSIC : AppState::WAVEFORM_MINI_PEAKS);
+            req.miniPerChannel = musicMode;
+            req.wantMeterData = g_appState && g_appState->needsMeterDataComputation;
+            // Newest visible row first, as on the decode queue.
+            if (pushFront) {
+                m_lookupQueue.push_front(std::move(req));
+            } else {
+                m_lookupQueue.push_back(std::move(req));
+            }
+            m_lookupSet.insert(filePath);
+        }
+        m_lookupCv.notify_one();
+        return true;
+    }
+
     {
         std::lock_guard<std::mutex> lk(m_requestMutex);
         // Already queued; meter-only requests coexist with mini requests and are deduplicated on the main thread.
@@ -493,6 +537,8 @@ void WaveformWorker::cancelAllPending() {
         }
         m_requestQueue.swap(preservedRequests);
         m_requestSet.swap(preservedRequestSet);
+        m_lookupQueue.clear();
+        m_lookupSet.clear();
     }
     // Clear stale UI mini-wave results, but keep completed backfill outcomes.
     // Those jobs have already been dequeued from BackfillQueue, so dropping the
@@ -526,6 +572,11 @@ int WaveformWorker::pollResults(std::vector<WaveformResult>& outResults, int max
 bool WaveformWorker::hasPendingRequests() const {
     std::lock_guard<std::mutex> lk(m_requestMutex);
     return !m_requestQueue.empty();
+}
+
+int WaveformWorker::undeliveredResultCount() const {
+    std::lock_guard<std::mutex> lk(m_resultMutex);
+    return (int)m_resultQueue.size();
 }
 
 int WaveformWorker::pendingCount() const {
@@ -639,7 +690,7 @@ void WaveformWorker::failureWriterThread(Database::WaveformFailureWritePaths pat
     }
 }
 
-void WaveformWorker::workerThread() {
+void WaveformWorker::workerThread(bool storedLookupLane) {
     struct ActiveWorkerGuard {
         std::atomic<int>& activeCount;
         std::condition_variable& cv;
@@ -683,7 +734,18 @@ void WaveformWorker::workerThread() {
     while (m_running.load()) {
         WaveformRequest req;
 
-        {
+        if (storedLookupLane) {
+            // Stored-waveform reads only touch the library: no busy-time
+            // limit, and they do not take the single throttled decode slot.
+            std::unique_lock<std::mutex> lk(m_requestMutex);
+            m_lookupCv.wait(lk, [this] {
+                return !m_running.load() || !m_lookupQueue.empty();
+            });
+            if (!m_running.load()) break;
+            req = std::move(m_lookupQueue.front());
+            m_lookupQueue.pop_front();
+            m_lookupSet.erase(req.filePath);
+        } else {
             std::unique_lock<std::mutex> lk(m_requestMutex);
             // Sleep until work arrives or worker availability changes.
             m_requestCv.wait(lk, [this] {
@@ -727,7 +789,25 @@ void WaveformWorker::workerThread() {
             m_requestSet.erase(req.filePath);
         }
 
-        ActiveWorkerGuard guard(m_activeWorkers, m_requestCv);
+        // The lookup lane only reads the library. A file the library does not
+        // track (folder browsing) keeps its stored waveform keyed by the file's
+        // size and date, and reading those touches the disk; such a request
+        // goes to the decode lane, where it ran before this lane existed.
+        if (storedLookupLane && m_db && m_db->getFileByPath(req.filePath).id <= 0) {
+            {
+                std::lock_guard<std::mutex> lk(m_requestMutex);
+                if (m_running.load() &&
+                    req.generation == m_generation.load(std::memory_order_relaxed) &&
+                    m_requestSet.insert(req.filePath).second) {
+                    m_requestQueue.push_front(std::move(req));
+                }
+            }
+            m_requestCv.notify_one();
+            continue;
+        }
+
+        std::optional<ActiveWorkerGuard> guard;
+        if (!storedLookupLane) guard.emplace(m_activeWorkers, m_requestCv);
 
         const uint64_t activeGeneration = m_generation.load(std::memory_order_relaxed);
         if (!req.hasBackfillJob && req.generation != activeGeneration) continue;
@@ -764,6 +844,7 @@ void WaveformWorker::workerThread() {
         result.errorCode = "unknown";
         result.generation = req.generation;
         result.failureBinding = req.failureBinding;
+        result.fullRebuild = req.fullRebuild;
         auto markFailure = [&result](std::string reason) {
             result.failureObservedAt = static_cast<int64_t>(std::time(nullptr));
             result.errorCode = std::move(reason);
@@ -896,13 +977,17 @@ void WaveformWorker::workerThread() {
 
         if (detailPolicy.persistMainDetail) {
             WaveformExtractResult detail;
-            if (WaveformExtractor::ExtractDetail(
-                    filePath,
-                    detailPolicy.targetPeaks,
-                    true,
-                    detail,
-                    &m_cancelRequested) &&
-                !detail.peaks.empty()) {
+            // A full rebuild that also wants the list meters measures them from
+            // the same decode instead of queueing a second full read of the file.
+            WaveformData rebuildMeters;
+            bool rebuildMetersReady = false;
+            const bool detailOk = (req.fullRebuild && req.wantMeterData)
+                ? AudioEngine::extractDetailAndMeters(
+                      filePath, detailPolicy.targetPeaks, detail, rebuildMeters,
+                      rebuildMetersReady, &m_cancelRequested)
+                : WaveformExtractor::ExtractDetail(
+                      filePath, detailPolicy.targetPeaks, true, detail, &m_cancelRequested);
+            if (detailOk && !detail.peaks.empty()) {
                 if (!deferDbWrites &&
                     m_db->saveWaveformDetail(req.fileId, detail.peaks, detail.minPeaks, detail.channels)) {
                     // Adaptive DBs (miniTargetPeaks sentinel <=0) derive the mini
@@ -945,7 +1030,9 @@ void WaveformWorker::workerThread() {
                             m_db->saveMiniWaveformEnvelopeByPath(filePath,
                                                                 miniFromDetail,
                                                                 miniMinFromDetail,
-                                                                -200.0f,
+                                                                (rebuildMetersReady && rebuildMeters.hasTrueRms)
+                                                                    ? rebuildMeters.trueRmsDbfs
+                                                                    : -200.0f,
                                                                 miniChannels);
                         if (req.fullRebuild) {
                             if (!miniSaved) {
@@ -962,7 +1049,26 @@ void WaveformWorker::workerThread() {
                             result.waveform.isStereo = miniChannels >= 2;
                             result.waveform.filePath = filePath;
                             result.waveform.isReady = true;
-                            result.needsMeterFollowup = req.wantMeterData;
+                            if (rebuildMetersReady) {
+                                result.waveform.trueRmsDbfs = rebuildMeters.trueRmsDbfs;
+                                result.waveform.hasTrueRms = rebuildMeters.hasTrueRms;
+                                if (rebuildMeters.hasLoudnessData) {
+                                    result.waveform.integratedLUFS = rebuildMeters.integratedLUFS;
+                                    result.waveform.momentaryLUFS = rebuildMeters.momentaryLUFS;
+                                    result.waveform.shortTermLUFS = rebuildMeters.shortTermLUFS;
+                                    result.waveform.truePeakDBTP = rebuildMeters.truePeakDBTP;
+                                    result.waveform.hasLoudnessData = true;
+                                    m_db->saveLoudnessByPath(filePath,
+                                                             rebuildMeters.integratedLUFS,
+                                                             rebuildMeters.momentaryLUFS,
+                                                             rebuildMeters.shortTermLUFS,
+                                                             rebuildMeters.truePeakDBTP);
+                                }
+                            }
+                            // Only a file whose meters could not come from this decode
+                            // still gets the separate meter pass.
+                            result.needsMeterFollowup = req.wantMeterData &&
+                                !(rebuildMetersReady && rebuildMeters.hasLoudnessData);
                         }
                     }
                     DIAG_ACTION_FMT("Waveform",
@@ -1148,6 +1254,9 @@ void WaveformWorker::workerThread() {
             } else {
                 if (!req.allowSourceDecode) {
                     result.errorCode = "mini_cache_miss_no_decode";
+                    // Free the path first: the UI answers a miss by asking for a
+                    // decode of the same file, which a busy path would refuse.
+                    procGuard.release();
                     pushResult(std::move(result));
                     continue;
                 }

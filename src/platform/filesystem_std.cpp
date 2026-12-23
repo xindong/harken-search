@@ -1,5 +1,7 @@
 #include "filesystem.h"
 
+#include "../FileReadGuard.h"
+
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -22,6 +24,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <share.h>
 #include "text_encoding.h"
 #ifdef CopyFile
 #undef CopyFile
@@ -215,63 +218,96 @@ bool StreamWriter::IsOpen() const {
     return impl_->stream.is_open();
 }
 
+// C stdio instead of std::ifstream: only stdio says whether a short read was the
+// end of the file or a disk error, and FileReadGuard needs to know which.
+// The stream states below keep std::ifstream's rules for Read, Seek and Tell.
 struct StreamReader::Impl {
-    std::ifstream stream;
+    std::FILE* file = nullptr;
+    bool atEnd = false;
+    bool failed = false;
 };
 
 StreamReader::StreamReader() : impl_(std::make_unique<Impl>()) {}
-StreamReader::~StreamReader() = default;
+StreamReader::~StreamReader() {
+    if (impl_) Close();
+}
 StreamReader::StreamReader(StreamReader&&) noexcept = default;
-StreamReader& StreamReader::operator=(StreamReader&&) noexcept = default;
+StreamReader& StreamReader::operator=(StreamReader&& other) noexcept {
+    if (this != &other) {
+        if (impl_) Close();
+        impl_ = std::move(other.impl_);
+    }
+    return *this;
+}
 
 bool StreamReader::Open(const std::string& pathUtf8, bool binary) {
     Close();
-    std::ios::openmode mode = std::ios::in;
-    if (binary) mode |= std::ios::binary;
     try {
-        impl_->stream.open(std::filesystem::u8path(pathUtf8), mode);
+        const auto path = std::filesystem::u8path(pathUtf8);
+#ifdef _WIN32
+        impl_->file = _wfsopen(path.c_str(), binary ? L"rb" : L"r", _SH_DENYNO);
+#else
+        impl_->file = std::fopen(path.c_str(), binary ? "rb" : "r");
+#endif
     } catch (...) {
         return false;
     }
-    return impl_->stream.is_open();
+    impl_->failed = impl_->file == nullptr;
+    return impl_->file != nullptr;
 }
 
 size_t StreamReader::Read(void* destination, size_t bytes) {
-    if (!impl_->stream.is_open() || !destination || bytes == 0) return 0;
-    impl_->stream.read(static_cast<char*>(destination), static_cast<std::streamsize>(bytes));
-    return static_cast<size_t>(impl_->stream.gcount());
+    if (!impl_->file || !destination || bytes == 0) return 0;
+    if (impl_->atEnd || impl_->failed) {
+        impl_->failed = true;
+        return 0;
+    }
+    const size_t got = HarkenSearch::FileReadGuard::Read(destination, 1, bytes, impl_->file);
+    if (got < bytes) impl_->atEnd = impl_->failed = true;
+    return got;
 }
 
 bool StreamReader::Seek(int64_t offset, StreamSeekOrigin origin) {
-    if (!impl_->stream.is_open()) return false;
-    const auto direction = origin == StreamSeekOrigin::Begin
-        ? std::ios::beg
-        : (origin == StreamSeekOrigin::Current ? std::ios::cur : std::ios::end);
-    impl_->stream.seekg(static_cast<std::streamoff>(offset), direction);
-    return impl_->stream.good();
+    if (!impl_->file) return false;
+    impl_->atEnd = false;
+    if (impl_->failed) return false;
+    const int whence = origin == StreamSeekOrigin::Begin
+        ? SEEK_SET
+        : (origin == StreamSeekOrigin::Current ? SEEK_CUR : SEEK_END);
+#ifdef _WIN32
+    impl_->failed = _fseeki64(impl_->file, offset, whence) != 0;
+#else
+    impl_->failed = fseeko(impl_->file, static_cast<off_t>(offset), whence) != 0;
+#endif
+    return !impl_->failed;
 }
 
 int64_t StreamReader::Tell() const {
-    if (!impl_->stream.is_open()) return -1;
-    const auto position = impl_->stream.tellg();
-    return position < 0 ? -1 : static_cast<int64_t>(position);
+    if (!impl_->file || impl_->failed) return -1;
+#ifdef _WIN32
+    const int64_t position = _ftelli64(impl_->file);
+#else
+    const int64_t position = static_cast<int64_t>(ftello(impl_->file));
+#endif
+    return position < 0 ? -1 : position;
 }
 
 bool StreamReader::Good() const {
-    return impl_->stream.good();
+    return !impl_->atEnd && !impl_->failed;
 }
 
 void StreamReader::Clear() {
-    impl_->stream.clear();
+    impl_->atEnd = impl_->failed = false;
+    if (impl_->file) std::clearerr(impl_->file);
 }
 
 void StreamReader::Close() {
-    if (impl_->stream.is_open()) impl_->stream.close();
-    impl_->stream.clear();
+    if (impl_->file) std::fclose(impl_->file);
+    *impl_ = Impl{};
 }
 
 bool StreamReader::IsOpen() const {
-    return impl_->stream.is_open();
+    return impl_->file != nullptr;
 }
 
 bool CanOpenFileForRead(const std::string& pathUtf8) {

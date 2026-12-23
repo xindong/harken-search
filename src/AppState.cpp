@@ -1344,7 +1344,8 @@ void AppState::resetRandomSampling() {
 // 单线程 UI 主线程调用；若未来跨线程访问，必须补互斥保护。
 void AppState::addPendingWaveform(const std::string& path, bool isVisible) {
     if (path.empty()) return;
-    if (waveformRebuildActive) return;
+    // A waveform rebuild does not stop the list from reading stored minis;
+    // the caller decides whether a miss may decode (holdVisibleMiniMissForRebuild).
     if (waveformFailed.count(path) > 0) return;
     if (waveformMiniCacheMiss.count(path) > 0) return;
     if (waveformCache.count(path) > 0) return;
@@ -1390,6 +1391,20 @@ void AppState::addPendingWaveform(const std::string& path, bool isVisible) {
         waveformPendingSet.erase(oldest);
         --total;
     }
+}
+
+// 单线程 UI 主线程调用；若未来跨线程访问，必须补互斥保护。
+bool AppState::holdVisibleMiniMissForRebuild(const std::string& path) {
+    if (!waveformRebuildActive || path.empty()) return false;
+    waveformMiniCacheMiss.insert(path);
+    removePendingWaveform(path);
+    return true;
+}
+
+// 单线程 UI 主线程调用；若未来跨线程访问，必须补互斥保护。
+void AppState::refreshVisibleMiniWaveformRequests() {
+    waveformFailed.clear();
+    waveformMiniCacheMiss.clear();
 }
 
 // 单线程 UI 主线程调用；若未来跨线程访问，必须补互斥保护。

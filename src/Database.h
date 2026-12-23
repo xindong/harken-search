@@ -8,6 +8,7 @@
 #include <atomic>
 #include <unordered_map>
 #include <unordered_set>
+#include <set>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -236,6 +237,8 @@ struct ScanStats {
     int waveformCacheReused = 0;
     int waveformPendingFixedDone = 0;
     int waveformLongDetailSkipped = 0;
+    // Unchanged files, counted as skipped, that still went through the waveform step.
+    std::unordered_set<int64_t> skippedWaveformFileIds;
     std::vector<std::string> errorMessages;
     std::vector<int> errorMessageCounts;
     HarkenSearch::ScanFailureCategoryCounts errorCategoryCounts{};
@@ -317,6 +320,7 @@ struct ScanStats {
         waveformCacheReused += other.waveformCacheReused;
         waveformPendingFixedDone += other.waveformPendingFixedDone;
         waveformLongDetailSkipped += other.waveformLongDetailSkipped;
+        skippedWaveformFileIds.insert(other.skippedWaveformFileIds.begin(), other.skippedWaveformFileIds.end());
         for (size_t i = 0; i < other.errorMessages.size(); ++i) {
             if (other.errorMessages[i].empty()) continue;
             const int count = i < other.errorMessageCounts.size() ? other.errorMessageCounts[i] : 1;
@@ -342,6 +346,12 @@ enum class ScanForegroundTerminalState : int {
     Unsupported = 5,
     Suppressed = 6,
     Skipped = 7,
+};
+
+struct ScanUnreadableFile {
+    std::string filePath;
+    std::string reason;  // FileReadGuard::kReadFailedCode or kReadStalledCode
+    int64_t fileId = 0;
 };
 
 struct ScanForegroundCompletionCounts {
@@ -747,6 +757,8 @@ public:
                                             ScanForegroundTerminalState state,
                                             const std::string& reason);
     ScanForegroundCompletionCounts getScanForegroundCompletionCounts(int64_t scanSessionId);
+    // Indexed files whose audio could not be read off the disk afterwards.
+    std::vector<ScanUnreadableFile> getScanForegroundUnreadableFiles(int64_t scanSessionId);
     std::vector<BackfillPendingRow> getBackfillPendingRows(int limit,
                                                            int64_t afterEnqueuedAt = 0,
                                                            int64_t afterFileId = 0,
@@ -1058,6 +1070,8 @@ public:
     // Waveform cache helpers
     std::vector<int64_t> getFilesNeedingWaveformCache(int limit);
     int countFilesNeedingWaveformCache();
+    // Files whose last waveform attempt failed (unreadable, stalled, undecodable).
+    std::set<int64_t> getWaveformFailedFileIds();
     std::vector<int64_t> getFilesNeedingDetailCache(int limit);
     int countFilesNeedingDetailCache();
     int countFilesNeedingAnyWaveformCache();

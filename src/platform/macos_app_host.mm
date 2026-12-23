@@ -25,9 +25,11 @@
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
 #include "CoverCachedKeyItemBuilder.h"
+#include "CoverKeyCachePersistenceWorkflow.h"
 #include "CoverModule.h"
 #include "FileBrowser.h"
 #include "Localization.h"
+#include "ModuleUI.h"
 #include "PlaybackHistoryStateAdapter.h"
 #include "RelinkWorkflow.h"
 #include "StartupWebUi.h"
@@ -157,7 +159,7 @@ static void ProbeTheme(const AppState& state) {
     std::shared_ptr<const void> _dragTransfer;
     BOOL _draggingFile;
 }
-- (BOOL)startFileDrag:(NSURL*)url forReaper:(BOOL)forReaper
+- (BOOL)startFileDrag:(NSArray<NSURL*>*)urls forReaper:(BOOL)forReaper
                      event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer;
 @end
 
@@ -182,24 +184,32 @@ static void ProbeTheme(const AppState& state) {
     return YES;
 }
 
-- (BOOL)startFileDrag:(NSURL*)url forReaper:(BOOL)forReaper
+- (BOOL)startFileDrag:(NSArray<NSURL*>*)urls forReaper:(BOOL)forReaper
                      event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer {
-    if (_draggingFile) return NO;
-    id<NSPasteboardWriting> writer = url;
-    if (forReaper) {
-        NSPasteboardItem* item = [[[NSPasteboardItem alloc] init] autorelease];
-        NSString* type = [NSString stringWithUTF8String:harken::clippackage::ReaperDropPasteboardType];
-        [item setString:url.absoluteString forType:type];
-        writer = item;
-    }
-    NSDraggingItem* item = [[[NSDraggingItem alloc] initWithPasteboardWriter:writer] autorelease];
+    if (_draggingFile || urls.count == 0) return NO;
+    // REAPER's clip drop reads one item; every other drag carries one file URL per item.
+    if (forReaper && urls.count != 1) return NO;
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    NSImage* icon = [[NSWorkspace sharedWorkspace] iconForFile:url.path];
-    [item setDraggingFrame:NSMakeRect(point.x - 16, point.y - 16, 32, 32) contents:icon];
+    NSMutableArray<NSDraggingItem*>* items = [NSMutableArray arrayWithCapacity:urls.count];
+    for (NSUInteger i = 0; i < urls.count; ++i) {
+        NSURL* url = urls[i];
+        id<NSPasteboardWriting> writer = url;
+        if (forReaper) {
+            NSPasteboardItem* item = [[[NSPasteboardItem alloc] init] autorelease];
+            NSString* type = [NSString stringWithUTF8String:harken::clippackage::ReaperDropPasteboardType];
+            [item setString:url.absoluteString forType:type];
+            writer = item;
+        }
+        NSDraggingItem* item = [[[NSDraggingItem alloc] initWithPasteboardWriter:writer] autorelease];
+        NSImage* icon = [[NSWorkspace sharedWorkspace] iconForFile:url.path];
+        const CGFloat offset = (CGFloat)std::min<NSUInteger>(i, 4) * 4.0;
+        [item setDraggingFrame:NSMakeRect(point.x - 16 + offset, point.y - 16 - offset, 32, 32) contents:icon];
+        [items addObject:item];
+    }
 
     _draggingFile = YES;
     _dragTransfer = std::move(transfer);
-    if ([self beginDraggingSessionWithItems:@[item] event:event source:self]) return YES;
+    if ([self beginDraggingSessionWithItems:items event:event source:self]) return YES;
     _dragTransfer.reset();
     _draggingFile = NO;
     return NO;
@@ -214,32 +224,73 @@ static void ProbeTheme(const AppState& state) {
               operation:(NSDragOperation)operation {
     _dragTransfer.reset();
     _draggingFile = NO;
-    if (ImGui::GetCurrentContext()) ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    if (!ImGui::GetCurrentContext()) return;
+    // AppKit keeps mouse moves away from the view during the session, so report
+    // where the drag really ended before releasing the button; otherwise the
+    // release lands on the row the drag started from.
+    if (self.window) {
+        NSPoint inView = [self convertPoint:[self.window convertPointFromScreen:point] fromView:nil];
+        if (![self isFlipped]) inView.y = self.bounds.size.height - inView.y;
+        ImGui::GetIO().AddMousePosEvent((float)inView.x, (float)inView.y);
+    }
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 }
 
 @end
 
-static bool StartMacFileDrag(const std::string& path, bool reaperTransfer,
+// The left-button drag event AppKit needs to start a drag from our view. The
+// frame that decides to drag runs from the render timer, so NSApp.currentEvent
+// can be something else by then (the app was just activated by this press, or
+// a processed copy took a moment to render). While the button is still down,
+// stand in a drag event at the current pointer in the same window.
+static NSEvent* MacFileDragEvent(NSView** outView) {
+    if (!(NSEvent.pressedMouseButtons & 1)) return nil;
+    NSEvent* current = NSApp.currentEvent;
+    NSWindow* window = current.window ? current.window : (NSApp.keyWindow ? NSApp.keyWindow : NSApp.mainWindow);
+    NSView* view = window.contentView;
+    if (![view isKindOfClass:[HarkenAppOpenGLView class]]) return nil;
+    *outView = view;
+    if (current.type == NSEventTypeLeftMouseDragged && current.window == window) return current;
+    return [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                              location:[window mouseLocationOutsideOfEventStream]
+                         modifierFlags:NSEvent.modifierFlags
+                             timestamp:NSProcessInfo.processInfo.systemUptime
+                          windowNumber:window.windowNumber
+                               context:nil
+                           eventNumber:0
+                            clickCount:1
+                              pressure:1.0];
+}
+
+static bool StartMacFileDrag(const std::vector<std::string>& paths, bool reaperTransfer,
                              std::shared_ptr<const void> transfer) {
-    NSEvent* event = NSApp.currentEvent;
-    NSView* view = event.window.contentView;
-    if (event.type != NSEventTypeLeftMouseDragged || !(NSEvent.pressedMouseButtons & 1) ||
-        ![view isKindOfClass:[HarkenAppOpenGLView class]]) return false;
-    NSString* filename = [NSString stringWithUTF8String:path.c_str()];
-    if (filename.length == 0) return false;
-    return [(HarkenAppOpenGLView*)view startFileDrag:[NSURL fileURLWithPath:filename]
+    NSView* view = nil;
+    NSEvent* event = paths.empty() ? nil : MacFileDragEvent(&view);
+    if (!event) return false;
+    NSMutableArray<NSURL*>* urls = [NSMutableArray arrayWithCapacity:paths.size()];
+    for (const auto& path : paths) {
+        NSString* filename = [NSString stringWithUTF8String:path.c_str()];
+        if (filename.length == 0) return false;
+        [urls addObject:[NSURL fileURLWithPath:filename]];
+    }
+    return [(HarkenAppOpenGLView*)view startFileDrag:urls
                                           forReaper:reaperTransfer event:event
                                            transfer:std::move(transfer)];
 }
 
+// Every file the shared row, browser and Similar Sounds drags hand over, in one session.
+bool StartMacAudioFileDrags(const std::vector<std::string>& paths) {
+    return StartMacFileDrag(paths, false, {});
+}
+
 bool StartMacAudioFileDrag(const std::string& path) {
-    return StartMacFileDrag(path, false, {});
+    return StartMacAudioFileDrags({path});
 }
 
 bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
                             std::shared_ptr<const void> transfer) {
     return harken::clippackage::AppEnabled &&
-           StartMacFileDrag(path, reaperTransfer, std::move(transfer));
+           StartMacFileDrag({path}, reaperTransfer, std::move(transfer));
 }
 
 MacReaperClipDropInstall InstallMacReaperClipDrop() {
@@ -892,14 +943,19 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         }
     } else if (_appState) {
         AppState& state = *_appState;
+        // Same completion order as the Windows frame loop: the deferred
+        // refresh after a switch, a finished folder removal, the database
+        // switch, then the random-audition pool built for the new results.
         if (state.dbSwitchNeedsRefresh) {
             state.dbSwitchNeedsRefresh = false;
             RefreshSearchResults(state, true);
         }
+        PumpFolderSubtreeRemoval(state);
         PumpDatabaseSwitchIfPending(state);
         if (state.dbSwitchSettleFramesRemaining > 0) {
             --state.dbSwitchSettleFramesRemaining;
         }
+        PumpInitRandomSamplingPoolIfPending(state);
         PumpFinderDropImport(state);
 
         if (state.needsDatabaseRefresh.load() && !state.dbSwitchInProgress &&
@@ -925,6 +981,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             OnAudioLoadPumped(state);
             state.audioEngine.playIfLoadReady();
             const auto playedFileId = state.currentFileId;
+            aura::playback::MarkStartedPlaybackPlayed(
+                state, state.audioEngine.isPlaying(),
+                state.audioEngine.getLoadedFilePath(), playedFileId);
             if (aura::playback::RecordSuccessfulPlayStats(
                     state.database, _playStatsGate,
                     {true, state.audioEngine.isPlaying(), playedFileId, ++_playStatsLoadToken})) {
@@ -968,6 +1027,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     glClearColor(clear.x, clear.y, clear.z, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    // Mini waveform textures replaced this frame are no longer referenced by
+    // the submitted draw data; release them while the context is current.
+    FlushDeferredMiniWaveTextureDeletes();
     [[self.glView openGLContext] flushBuffer];
     if (_startup.active()) {
         // The shared progress bar animates for 280 ms. The native Ready
@@ -1062,6 +1124,18 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     }
     [[self.glView openGLContext] makeCurrentContext];
     CoverModule::ShutdownCoverWallPrecache();
+    if (_appState) {
+        // Windows exit order: jobs holding the library connection finish
+        // before it closes, the cover-key cache flushes after the last
+        // writer, and audio stops before the caches are released.
+        _appState->backfillQueue.onDbClosing(_appState->backfillDbGeneration);
+        _appState->folderRemoval.Wait();
+        _appState->metadataBatch.RequestCancel();
+        _appState->metadataBatch.Join();
+        _appState->database.close();
+        aura::cover_cache::FlushPersistence();
+        _appState->audioEngine.shutdown();
+    }
     CoverModule::ClearAllCoverCaches();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();

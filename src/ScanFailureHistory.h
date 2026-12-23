@@ -53,6 +53,7 @@ struct ScanFailureReportSummary {
 
 // Plain inputs for one report, so both scan entry points build it the same way.
 struct ScanFailureReportInput {
+    std::string id;  // set to rewrite a report already stored for this scan
     std::vector<std::string> folders;
     int discovered = 0;
     int succeeded = 0;

@@ -18,4 +18,9 @@ std::optional<bool> IsLossless(const void* decoder);
 unsigned int CorrectionVerificationCountForTest();
 #endif
 
+#ifdef HARKEN_TEST_WAVPACK_OPEN_COUNT
+// How many times the WavPack library was asked to open a file.
+unsigned int OpenAttemptCountForTest();
+#endif
+
 }  // namespace Platform::WavPack
