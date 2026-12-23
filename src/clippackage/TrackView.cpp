@@ -45,6 +45,7 @@
 #include <locale>
 #include <memory>
 #include <optional>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -649,7 +650,8 @@ struct DraftPlaylistKey {
 struct DraftWorkbench {
     Draft editor;
     DraftTime nativeDuration = 0;
-    std::set<ClipId> nativeTrimmable;
+    // Imported start and end of each trimmable REAPER clip; a trim can be dragged back to them.
+    std::map<ClipId, std::pair<DraftTime, DraftTime>> nativeTrimmable;
     ClipId selected = 0;
     std::size_t track = 0;
     bool trackSelected = false;
@@ -1027,6 +1029,11 @@ void UpdateGesture(DraftWorkbench& workbench, std::size_t lane, DraftTime delta,
     const auto snapped = [&](DraftTime value) {
         return SnapDraftTime(workbench, value, snapDistance, original.id);
     };
+    // A REAPER clip can give back what was trimmed, never more than it was imported with.
+    std::pair<DraftTime, DraftTime> imported{original.start, original.start + original.length};
+    const auto found = workbench.nativeTrimmable.find(original.id);
+    if (found != workbench.nativeTrimmable.end())
+        imported = found->second;
     switch (gesture.action) {
     case DraftGesture::Move:
         prospective.start = snapped(original.start + delta);
@@ -1034,7 +1041,7 @@ void UpdateGesture(DraftWorkbench& workbench, std::size_t lane, DraftTime delta,
         break;
     case DraftGesture::Left: {
         const auto shift = std::clamp(snapped(original.start + delta) - original.start,
-                                      workbench.nativeDuration ? DraftTime{0} : -original.sourceIn,
+                                      workbench.nativeDuration ? imported.first - original.start : -original.sourceIn,
                                       original.length - 1);
         prospective.start = original.start + shift;
         prospective.sourceIn += shift;
@@ -1043,7 +1050,7 @@ void UpdateGesture(DraftWorkbench& workbench, std::size_t lane, DraftTime delta,
     }
     case DraftGesture::Right:
         prospective.length = std::clamp(snapped(original.start + original.length + delta) - original.start,
-                                        DraftTime{1}, workbench.nativeDuration ? original.length :
+                                        DraftTime{1}, workbench.nativeDuration ? imported.second - original.start :
                                             original.sourceLength - original.sourceIn);
         break;
     case DraftGesture::FadeIn:
@@ -3860,7 +3867,7 @@ struct NativeWorkbench {
                 clip.length = length;
                 clip.sourceLength = duration;
                 if (std::abs(item.duration - item.length) < 0.000001)
-                    view.nativeTrimmable.insert(clip.id);
+                    view.nativeTrimmable[clip.id] = {start, start + length};
             }
         }
         if (view.editor.Reset(std::move(content))) {
@@ -4091,6 +4098,7 @@ static void DrawProjectWorkbench(AppState& state) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button(L(ReaperProject_Stop))) {
+        audio.cancelPendingAutoplay();
         if (current) audio.stop();
         if (native.requested == NativeAction::Play) native.requested.reset();
         native.view.playhead = 0;
