@@ -52,6 +52,7 @@ struct App {
     fs::path folder, data;
     std::unique_ptr<Host> host;
     std::set<std::string> texts; // drawn in the last frame
+    std::map<std::string, HkRect> at; // where each of them was last drawn
     int drop = 0;                // let go over this target in the next frame
     std::int64_t dropId = 0;
 
@@ -63,7 +64,7 @@ struct App {
         harken.values["plugin.harken.loopback.mode"] = mode;
         harken.values["plugin.harken.loopback.source"] = source;
         host = std::make_unique<Host>(harken, Store((folder / "plugins").u8string(), {}), *ParseVersion("999.0.0"));
-        host->watchText = [this](const char* text, const HkRect&, const HkRect&) { texts.insert(text); };
+        host->watchText = [this](const char* text, const HkRect& drawn, const HkRect&) { texts.insert(text); at[text] = drawn; };
         const fs::path source_folder = LOOPBACK_FOLDER;
         Files files{{"plugin.json", ReadFile(source_folder / "plugin.json")}, {"win-x64/HarkenLoopback.dll", ReadFile(LOOPBACK_TEST_PLUGIN)}};
         for (const char* language : {"zh", "en", "ja"}) {
@@ -445,7 +446,10 @@ void Trouble() {
         CHECK(options.size() == 4 && options[0].first.empty() && options[2].second == "Second" && options[3].first == "gone" && options[3].second == "Output device unavailable");
         app.PressRecord();
         app.Frame(2);
-        CHECK(app.texts.count("Recording source unavailable. Choose another one in Settings."));
+        constexpr char notice[] = "Recording source unavailable. Choose another one in Settings.";
+        CHECK(app.texts.count(notice));
+        // Harken's 12 px around the area is the whole margin: the notice starts where the area does.
+        CHECK(app.at[notice].x == kArea.x && app.at[notice].y == kArea.y && app.at[notice].w <= kArea.w);
     }
     App app("unplugged", "0", "unplugged");
     app.PressRecord();

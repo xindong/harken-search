@@ -42875,12 +42875,13 @@ void RenderUI(AppState& state) {
         const bool isInfo = module == "info";
         const bool isSimilar = module == "similar-sounds";
         // Docked tabs share this shell. Its 4px pad is the icon gap, not the
-        // content inset. Similar Sounds must keep 12px from the frame here too.
-        const float similarInset = aura::ui::workspace::kCoreWorkspaceMetrics.space12;
-        const float inset = isSimilar ? similarInset : (similarPerimeter ? 4.0f : 0.0f);
-        const float pad = isSimilar ? similarInset : shell.innerPad + inset;
-        const float top = isSimilar ? similarInset : (isInfo ? 8.0f : 4.0f) + inset;
-        const float bottom = isSimilar ? similarInset : (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
+        // content inset. Similar Sounds and plugin panels keep 12px from the frame.
+        const float framed = aura::ui::workspace::kCoreWorkspaceMetrics.space12;
+        const bool keepsFrame = isSimilar || module.substr(0, 11) == "mod-plugin-";
+        const float inset = keepsFrame ? 0.0f : (similarPerimeter ? 4.0f : 0.0f);
+        const float pad = keepsFrame ? framed : shell.innerPad + inset;
+        const float top = keepsFrame ? framed : (isInfo ? 8.0f : 4.0f) + inset;
+        const float bottom = keepsFrame ? framed : (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
         const ImVec2 bodySize(
             std::max(1.0f, shell.shellWidth - 2.0f * pad),
             std::max(1.0f, shellHeight - shell.titleHeight - shell.insetT - shell.insetB - top - bottom));
@@ -42892,7 +42893,16 @@ void RenderUI(AppState& state) {
     const auto renderFloatingToolBody = [&](std::string_view module, const ImVec2& outerSize,
                                             bool similarPerimeter, const char* sidebarScope) {
         const ImVec2 available = ImGui::GetContentRegionAvail();
-        const ImVec2 bodySize(std::max(1.0f, available.x), std::max(1.0f, available.y));
+        ImVec2 bodySize(std::max(1.0f, available.x), std::max(1.0f, available.y));
+        if (module.substr(0, 11) == "mod-plugin-") {
+            // A plugin draws up to the edge of what it is given, so the 12px are made here.
+            const float inset = aura::ui::workspace::kCoreWorkspaceMetrics.space12;
+            const ImVec2 window = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+            const float below = ImGui::GetCursorScreenPos().y - ImGui::GetCurrentWindowRead()->WindowPadding.y;
+            ImGui::SetCursorScreenPos(ImVec2(window.x + inset, below + inset));
+            bodySize = ImVec2(std::max(1.0f, size.x - 2.0f * inset),
+                              std::max(1.0f, window.y + size.y - inset - below - inset));
+        }
         renderDockToolBody(module, outerSize, bodySize, similarPerimeter, sidebarScope);
     };
 

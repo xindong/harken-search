@@ -431,11 +431,11 @@ void Panel::Draw(const HkPanelFrame& frame) {
     auto area = frame.area;
     if (const char* key = message_ ? message_ : ErrorKey(capture_.Error())) {
         const char* text = Text(key);
-        const float margin = 12 * frame.scale, width = std::max(1.0f, area.w - 2 * margin);
+        const float width = std::max(1.0f, area.w); // Harken's frame around the area is the margin
         float height = 0;
         harken_.canvas->text_size(harken_.host, text, width, nullptr, &height);
-        harken_.canvas->text(harken_.host, area.x + margin, area.y + margin / 2, width, Color(HK_COLOR_TEXT), text);
-        height += margin;
+        harken_.canvas->text(harken_.host, area.x, area.y, width, Color(HK_COLOR_TEXT), text);
+        height += 6 * frame.scale;
         area.y += height;
         area.h -= height;
     }

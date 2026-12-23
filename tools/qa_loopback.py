@@ -64,6 +64,34 @@ class Loopback(Session):
     def rect(self):
         return self.until(lambda: (self.panel(NAME) or {}).get("visible") and self.panel(NAME).get("rect"), "the panel is there")
 
+    def check_full_text(self, control, text):
+        """In a narrow window the choice is cut off; pointing at it has to show all of it."""
+        self.command(cmd="dock_viewport", width=716, height=638)
+        self.settle(6)
+        found = self.until(lambda: self.item(control), f"{control} is on the page")
+        if found["bounds"][3] > found["clip"][3]:
+            self.command(cmd="settings_ui", action="scroll", y=round(found["bounds"][1] - found["clip"][1] - 30))
+            self.settle(4)
+            found = self.item(control)
+        left, top, right, bottom = found["bounds"]
+        self.pointer("reset", 0, 0)
+        self.pointer("hover", (left + right) / 2, (top + bottom) / 2)
+        self.settle(6)
+        tip, dialog = self.item("full-text"), self.settings()["bounds"]
+        self.shot("04b-full-text")
+        self.pointer("reset", 0, 0)
+        self.check(tip is not None and tip["bounds"][0] >= 0 and tip["bounds"][2] <= 700, f"pointing at {control} shows {text}", tip)
+        self.check(dialog[0] >= 0 and dialog[2] <= 700, "Settings stays inside a window made narrower", dialog)
+        self.command(cmd="dock_viewport", width=1500, height=950)
+        self.open_settings()  # at its usual size again
+        self.settle(6)
+
+    def check_panel_frame(self):
+        """What the plugin draws into starts 12px off the frame around the panel."""
+        content, frame = self.panel(NAME)["rect"], self.command(cmd="dock_state")["panels"]["mod-plugin-" + NAME]
+        gap = content[0] - frame["label"]["x"]
+        self.check(abs(gap - 12) <= 1.5, "the panel's contents are 12px off its frame", (content, frame))
+
     def button_at(self, index):
         """The buttons at the top right: 0 record, 1 export everything, 2 settings."""
         x, y = self.record()
@@ -225,6 +253,7 @@ def run(options) -> int:
         session.button("应用更改")
         session.settle(6)
         session.open_settings()
+        session.check_full_text("plugin-source", session.device[1])
         session.click("plugin-next")
         session.rect()
         session.settle(6)
@@ -341,6 +370,7 @@ def run(options) -> int:
         session.settle(20)
         session.shot("15-no-source")
         session.check(any(line.startswith("Recording stopped: error=1") for line in session.log()), "a missing device is reported")
+        session.check_panel_frame()
         session.check(session.exit(), "nothing unsaved, nothing asked")
         left = [path.name for path in (root / "profile").rglob("*.pcm")]
         session.check(not left, "no temporary recording is left", left)
