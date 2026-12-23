@@ -2905,7 +2905,10 @@ struct AppState {
     int64_t waveformRebuildDetailTotal = 0;
     int64_t waveformRebuildProgress = 0;
     int waveformRebuildSkipped = 0;   // already cached, skipped
-    int waveformRebuildFailed  = 0;   // in waveformFailed set, skipped
+    int waveformRebuildFailed = 0;
+    // Path and worker reason for failures from this full rebuild only.
+    std::vector<std::pair<std::string, std::string>> waveformRebuildFailures;
+    bool showWaveformRebuildFailureDetails = false;
     std::vector<AudioRecord> waveformRebuildBatch;
     int waveformRebuildBatchIdx = 0;
     // Full rebuild: files whose waveform failed before are held back and done
