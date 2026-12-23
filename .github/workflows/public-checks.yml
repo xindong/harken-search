@@ -57,6 +57,10 @@ jobs:
           tests/test_scan_background_indicator_contract.py
           tests/test_scan_pause_resume_contract.py
           tests/test_scan_quick_start_contract.py
+      - name: Verify the macOS host finishes shared background work like Windows
+        run: python -m pytest -q tests/test_macos_host_async_completion_contract.py tests/test_macos_host_database_switch_contract.py
+      - name: Verify the list, browser and Similar Sounds drag files out on macOS like Windows
+        run: python -m pytest -q tests/test_macos_list_drag_out_contract.py tests/test_similar_sounds_drag_contract.py
       - name: Generate third-party SBOM
         run: python tools/generate_third_party_sbom.py --output artifacts/third-party-sbom.cdx.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -75,6 +79,10 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install -r requirements-ci.txt
+      - name: Check that every Windows-only step is wired on macOS or judged
+        run: python tools/platform_parity_check.py --summary
+      - name: Test the Windows/macOS parity check
+        run: python -m pytest -q tests/test_platform_parity_check.py
       - name: Configure a clean Windows build
         run: cmake -S . -B build/public -G "Visual Studio 17 2022" -A x64
       - name: Build product and delivery/input regression tests
@@ -87,11 +95,16 @@ jobs:
           TestUpdateCheckHttpsTransport TestUpdaterBaseVolume TestBootstrapExitExplanation
           TestUpdateFailureExplanation TestUpdateStaleError TestDetachedViewportInput TestSidebarMetadataPicker
           TestLibraryStatisticsWorker TestActionButtonStyle TestPreferenceDraft TestOutputDeviceComboItem TestSettingsFileAtomicSave TestAppSettingsDefaults
-          TestScanFailureDiagnostics
+          TestScanFailureDiagnostics TestUnreadableAudioFile
+          TestFullRebuildSpeed TestWavPackDecode TestWaveformRebuildRecordWorkflow
+          TestMiniWaveformWhileBusy
           TestAITaskQueueStop TestAITaskQueueStopLegacyWindow TestToolbarSearchControls
           TestLibraryTaskToastHitOrder
           TestMp3Id3Reader TestPreviewPinyinDatabase TestSelectedRecordRescanWorkflow
           HarkenExternalAiMcp TestExternalAiLibrary TestExternalAiClientLink TestExternalAiBridgeServer
+          PluginTests
+      - name: Run plugin host, package and tool tests
+        run: ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure -R "^Plugin"
       - name: Run update delivery and detached input tests
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
@@ -102,7 +115,15 @@ jobs:
       - name: Run scan failure diagnostics tests
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
-          -R "^ScanFailureDiagnostics$"
+          -R "^(ScanFailureDiagnostics|TestUnreadableAudioFile)$"
+      - name: Run waveform rebuild speed regressions
+        run: >-
+          ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
+          -R "^(TestFullRebuildSpeed|TestFullRebuildFailureCountContract|WavPackDecode|TestWaveformRebuildRecordWorkflow(Boundary)?)$"
+      - name: Run stored mini waveform visibility regressions
+        run: >-
+          ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
+          -R "^TestMiniWaveformWhileBusy$"
       - name: Run task toast hit-order tests
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
@@ -140,6 +161,10 @@ jobs:
         run: python -m pip install pytest cryptography==46.0.3
       - name: Run release notes packaging checks
         run: python -m pytest -q tests/test_release_notes_package_gate.py
+      - name: Check that every Windows-only step is wired on macOS or judged
+        run: python tools/platform_parity_check.py --summary
+      - name: Test the Windows/macOS parity check
+        run: python -m pytest -q tests/test_platform_parity_check.py
       - name: Verify Apple Silicon runner
         run: test "$(uname -m)" = arm64
       - name: Configure a clean macOS build
@@ -170,6 +195,11 @@ jobs:
           TestFolderAutoplay
           TestScanFailureDiagnostics
           TestScanWaveformCacheContract
+          TestUnreadableAudioFile
+          TestFullRebuildSpeed
+          TestWavPackDecode
+          TestWaveformRebuildRecordWorkflow
+          TestMiniWaveformWhileBusy
           HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary
           TestUpdateNoticePresentation
           TestUpdateNoticeContent
@@ -183,10 +213,14 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit update-tests.xml
           -R "^(UpdateNoticePresentation|UpdateNoticeContent|UpdateNoticeBundledHistory|MacBundledUpdateNoticeContent)$"
+      - name: Check the macOS application bundle icon
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^MacBundleIcon(File|Resource)$"
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit platform-tests.xml
-          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard)$"
+          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard|TestMacosHostAsyncCompletionContract|TestMacosHostDatabaseSwitchContract)$"
       - name: Run database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit database-tests.xml
@@ -210,7 +244,15 @@ jobs:
       - name: Run scan ingest and failure diagnostics regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit scan-tests.xml
-          -R "^(ScanFailureDiagnostics|TestScanWaveformCacheContract)$"
+          -R "^(ScanFailureDiagnostics|TestScanWaveformCacheContract|TestUnreadableAudioFile)$"
+      - name: Run waveform rebuild speed regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit rebuild-tests.xml
+          -R "^(TestFullRebuildSpeed|TestFullRebuildFailureCountContract|WavPackDecode|TestWaveformRebuildRecordWorkflow(Boundary)?)$"
+      - name: Run stored mini waveform visibility regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit mini-busy-tests.xml
+          -R "^TestMiniWaveformWhileBusy$"
       - name: Run shared external AI regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit external-ai-tests.xml

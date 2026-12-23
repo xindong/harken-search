@@ -30,8 +30,8 @@ for token in (
     assert token in HEADER, token
 
 assert MAIN.count("g_waveformRebuildRuntimeState;") == 1
-assert MAIN.count("g_waveformRebuildRuntimeState.Reset(") == 4
-assert MAIN.count("g_waveformRebuildRuntimeState.Reset(state,") == 4
+assert MAIN.count("g_waveformRebuildRuntimeState.Reset(") == 3
+assert MAIN.count("g_waveformRebuildRuntimeState.Complete(state)") == 1
 assert "runtimeState_.Reset(state_, false);" in RECOVERY_ADAPTER
 for removed in (
     "ResetWaveformRebuildRuntimeState",
@@ -41,7 +41,10 @@ for removed in (
     assert removed not in MAIN, removed
 
 assert CMAKE.count("src/WaveformRebuildRuntimeState.cpp") == 1
-assert BEHAVIOR.count("src/WaveformRebuildRuntimeState.cpp") == 1
+# Its own boundary test plus TestMiniWaveformWhileBusy (rows held during a
+# rebuild ask again once Reset ends it).
+assert BEHAVIOR.count("src/WaveformRebuildRuntimeState.cpp") == 2
+assert "add_executable(TestMiniWaveformWhileBusy" in BEHAVIOR
 assert "NAME TestWaveformRebuildRuntimeStateBoundary" in BEHAVIOR
 
 for owned in (

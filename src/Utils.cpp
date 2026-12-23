@@ -376,14 +376,14 @@ bool GetFileTimesUtf8(const std::string& filePathUtf8, int64_t& outCreationUnix,
 #endif
 }
 
-std::string BuildDatabasePackageMainPathUtf8(const std::string& requestedPathUtf8) {
+std::string BuildDatabasePackageMainPathUtf8(const std::string& requestedPathUtf8, bool acceptMainPath) {
     if (requestedPathUtf8.empty()) return "";
     try {
         fs::path requested = Utf8ToPath(requestedPathUtf8);
         fs::path parent = requested.parent_path();
         fs::path filename = requested.filename();
         const std::string fileLower = ToLowerAscii(PathToUtf8(filename));
-        if (fileLower == "main.db") {
+        if (acceptMainPath && fileLower == "main.db") {
             return PathToUtf8(requested.lexically_normal());
         }
 

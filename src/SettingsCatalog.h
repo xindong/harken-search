@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 namespace harken::settings {
-enum class Page { Common, Appearance, Audio, DawIntegration, Search, Library, Interaction, Personal, Backup, Diagnostics, ExternalAi };
+enum class Page { Common, Appearance, Audio, DawIntegration, Search, Library, Interaction, Personal, Backup, Diagnostics, ExternalAi, Plugins };
 struct Entry {
     std::string id; Page page; int group;
     std::string zh, en, ja, keywords;
@@ -108,6 +108,9 @@ inline const std::vector<Entry>& Catalog() {
         {u8"avatar",Page::Personal,0,LStr::SetUX_Avatar,u8"头像 图片 裁切"},
         {u8"exportPath",Page::Personal,0,LStr::Set_DefaultExportPath,u8"导出 输出 路径 文件夹"},
         {u8"suffix",Page::Personal,0,LStr::Main_ArisOutputSuffixCheck,u8"导出 处理 后缀"},
+#ifdef __APPLE__
+        {u8"preventDiskIdle",Page::Personal,0,LStr::Set_PreventDiskIdleWhileOpen,u8"机械硬盘 休眠 磁盘 电源"},
+#endif
         {u8"export",Page::Backup,0,LStr::Set_ExportSettings,u8"导出 备份 配置"},
         {u8"import",Page::Backup,0,LStr::Set_ImportSettings,u8"导入 恢复 配置"},
         {u8"resetTheme",Page::Backup,0,LStr::Set_RestoreDefaultTheme,u8"恢复 默认 主题"},
@@ -117,12 +120,25 @@ inline const std::vector<Entry>& Catalog() {
         {u8"overlay",Page::Diagnostics,0,LStr::Set_DiagShowOverlay,u8"诊断 浮层"},
         {u8"diagnosticTools",Page::Diagnostics,0,LStr::Set_DiagnosticsLogging,u8"诊断 日志 导出 清理 开发"},
         {u8"externalAi",Page::ExternalAi,0,LStr::SetUX_ExternalAiMcp,u8"外部 AI MCP 授权 访问 library external ai"},
+#ifdef _WIN32
+        {"plugins",Page::Plugins,0,LStr::Plugins_Title,u8"插件 安装 卸载 更新 扩展 plugin install uninstall update extension プラグイン"},
+#endif
     };
     return entries;
 }
 inline std::string FoldAscii(std::string value) {
     for (char& c : value) if (static_cast<unsigned char>(c) < 128) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return value;
+}
+inline std::vector<std::string> QueryWords(const std::string& query) {
+    std::istringstream stream(FoldAscii(query));
+    std::vector<std::string> words;
+    for (std::string word; stream >> word;) words.push_back(word);
+    return words;
+}
+inline bool ContainsAll(const std::string& text, const std::vector<std::string>& words) {
+    const auto folded = FoldAscii(text);
+    return std::all_of(words.begin(), words.end(), [&](const auto& word) { return folded.find(word) != std::string::npos; });
 }
 inline bool Available(const Entry& entry, bool diagnostics, bool schedule, bool lufs) {
     // Keep legacy field/translation identities, but expose only the unified mode.
@@ -133,15 +149,12 @@ inline bool Available(const Entry& entry, bool diagnostics, bool schedule, bool 
            (lufs || entry.id != "showLufs");
 }
 inline std::vector<const Entry*> Search(const std::string& query, bool diagnostics, bool schedule = true, bool lufs = true) {
-    std::istringstream stream(FoldAscii(query));
-    std::vector<std::string> tokens;
-    for (std::string token; stream >> token;) tokens.push_back(token);
+    const auto words = QueryWords(query);
     std::vector<const Entry*> results;
-    if (tokens.empty()) return results;
+    if (words.empty()) return results;
     for (const auto& entry : Catalog()) {
         if (!Available(entry, diagnostics, schedule, lufs)) continue;
-        const auto haystack = FoldAscii(entry.zh + " " + entry.en + " " + entry.ja + " " + entry.keywords);
-        if (std::all_of(tokens.begin(), tokens.end(), [&](const auto& token) { return haystack.find(token) != std::string::npos; })) results.push_back(&entry);
+        if (ContainsAll(entry.zh + " " + entry.en + " " + entry.ja + " " + entry.keywords, words)) results.push_back(&entry);
     }
     return results;
 }

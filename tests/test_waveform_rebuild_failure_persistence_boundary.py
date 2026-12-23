@@ -114,7 +114,7 @@ assert "writeFailure(" not in enqueue
 assert "result.failureObservedAt" in enqueue and "std::time(" not in enqueue, (
     "a delayed UI result must carry the time the worker failed, not the time the UI enqueues it"
 )
-producer = function_body(WORKER, "void WaveformWorker::workerThread()")
+producer = function_body(WORKER, "void WaveformWorker::workerThread(bool storedLookupLane)")
 assert "result.failureObservedAt = static_cast<int64_t>(std::time(nullptr))" in producer
 assert "markFailure(mini.errorCode.empty()" in producer
 assert 'markFailure("mini_waveform_empty")' in producer

@@ -5,6 +5,7 @@
 #include "CoverModule.h"
 #include "Database.h"
 #include "DiagnosticsLogger.h"
+#include "FileReadGuard.h"
 #include "MetadataReader.h"
 #include "TagVocabularyMapper.h"
 #include "Utils.h"
@@ -316,12 +317,37 @@ bool lookupFolderCoverImagePathCached(
     return !coverPath.empty();
 }
 
+// Reads one file's tags without tying this worker to a disk that stopped
+// answering. The parser works on its own copy, so it can be left behind.
+template <typename Tags, typename Reader>
+HarkenSearch::FileReadGuard::Outcome readTagsGuarded(const std::string& filePath,
+                                                     const std::atomic<bool>* cancelFlag,
+                                                     Tags& tags,
+                                                     bool& found,
+                                                     Reader reader) {
+    namespace FileReadGuard = HarkenSearch::FileReadGuard;
+    struct State {
+        Tags tags;
+        bool found = false;
+    };
+    auto state = std::make_shared<State>();
+    const auto outcome = FileReadGuard::Run<State>(
+        filePath, FileReadGuard::CancelledBy(cancelFlag), state,
+        [filePath, reader](State& result, const std::atomic<bool>&) {
+            result.found = reader(filePath, result.tags);
+        });
+    found = outcome == FileReadGuard::Outcome::Completed && state->found;
+    if (found) tags = std::move(state->tags);
+    return outcome;
+}
+
 bool processCoverJob(Database& db,
                      const BackfillJob& job,
                      const AudioRecord& rec,
                      bool& transientFailure,
                      std::mutex& folderCoverLookupMutex,
-                     std::unordered_map<std::string, std::string>& folderCoverLookupCache) {
+                     std::unordered_map<std::string, std::string>& folderCoverLookupCache,
+                     const std::atomic<bool>* cancelFlag) {
     transientFailure = false;
     if (rec.id <= 0 || rec.filePath.empty()) return false;
     if (rec.coverSuppressed) {
@@ -344,7 +370,24 @@ bool processCoverJob(Database& db,
     }
 
     AlbumArt art;
-    if (MetadataReader::readAlbumArt(rec.filePath, art) && art.hasData()) {
+    bool artFound = false;
+    const auto artRead = readTagsGuarded(
+        rec.filePath, cancelFlag, art, artFound,
+        [](const std::string& path, AlbumArt& out) { return MetadataReader::readAlbumArt(path, out); });
+    if (artRead == HarkenSearch::FileReadGuard::Outcome::Cancelled) {
+        transientFailure = true;
+        return false;
+    }
+    if (artRead == HarkenSearch::FileReadGuard::Outcome::Stalled) {
+        std::unique_lock<std::mutex> writeGate;
+        if (!TryAcquireBackfillWorkerWriteGate(writeGate)) {
+            transientFailure = true;
+            return false;
+        }
+        return markForegroundCoverFailureOrTransient(
+            db, job, transientFailure, HarkenSearch::FileReadGuard::kReadStalledCode);
+    }
+    if (artFound && art.hasData()) {
         const uint64_t h = (uint64_t)XXH3_64bits(art.data.data(), art.data.size());
         const std::string key = CoverModule::CanonicalCoverKey(
             std::string("E|") + hex64(h) + "|" + std::to_string(art.data.size()) + "|" + art.mimeType);
@@ -607,12 +650,25 @@ MetadataEditPatch buildMetadataPatchFromRecord(const AudioRecord& record) {
 bool processMetadataJob(Database& db,
                         const BackfillJob& job,
                         AudioRecord rec,
-                        bool& transientFailure) {
+                        bool& transientFailure,
+                        const std::atomic<bool>* cancelFlag) {
     transientFailure = false;
     if (rec.id <= 0 || rec.filePath.empty()) return false;
 
     AudioMetadata metadata;
-    if (!MetadataReader::readMetadata(rec.filePath, metadata)) {
+    bool metadataFound = false;
+    const auto metadataRead = readTagsGuarded(
+        rec.filePath, cancelFlag, metadata, metadataFound,
+        [](const std::string& path, AudioMetadata& out) { return MetadataReader::readMetadata(path, out); });
+    if (metadataRead == HarkenSearch::FileReadGuard::Outcome::Cancelled) {
+        transientFailure = true;
+        return false;
+    }
+    if (metadataRead == HarkenSearch::FileReadGuard::Outcome::Stalled) {
+        return markForegroundMetadataFailureOrTransient(
+            db, job, transientFailure, HarkenSearch::FileReadGuard::kReadStalledCode);
+    }
+    if (!metadataFound) {
         return markForegroundMetadataTerminal(
             db,
             job,
@@ -821,11 +877,11 @@ void BackfillWorkerPool::workerMain(int workerIndex) {
         bool ok = rec.id > 0;
         bool transientFailure = false;
         if (ok && job.kind == BackfillJobKind::CoverResolveAndThumb) {
-            ok = processCoverJob(db, job, rec, transientFailure, m_folderCoverLookupMutex, m_folderCoverLookupCache);
+            ok = processCoverJob(db, job, rec, transientFailure, m_folderCoverLookupMutex, m_folderCoverLookupCache, &m_cancelRequested);
         } else if (ok && job.kind == BackfillJobKind::WaveformL1Overview) {
             ok = processWaveformJob(db, job, rec, transientFailure, &m_cancelRequested);
         } else if (ok && job.kind == BackfillJobKind::MetadataRefresh) {
-            ok = processMetadataJob(db, job, rec, transientFailure);
+            ok = processMetadataJob(db, job, rec, transientFailure, &m_cancelRequested);
         } else if (!ok && job.kind == BackfillJobKind::CoverResolveAndThumb) {
             ok = markForegroundCoverFailureOrTransient(
                 db, job, transientFailure, "missing_audio_row");

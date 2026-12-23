@@ -339,6 +339,15 @@ bool IsPlaying(BorrowedSound sound) noexcept {
     return playing == MA_TRUE;
 }
 
+bool IsAtEnd(BorrowedSound sound) noexcept {
+    if (!sound.IsValid()) return false;
+#ifdef AURO_AUDIO_PLAYBACK_TESTING
+    return TestSeam::IsAtEnd(Detail::Access::Native(sound)) == MA_TRUE;
+#else
+    return ma_sound_at_end(static_cast<ma_sound*>(Detail::Access::Native(sound))) == MA_TRUE;
+#endif
+}
+
 void SetEngineVolume(BorrowedEngine engine, float volume) noexcept {
     if (!engine.IsValid()) return;
 #ifdef AURO_AUDIO_PLAYBACK_TESTING

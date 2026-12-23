@@ -14,6 +14,11 @@ SOURCE_SUFFIXES = HEADER_SUFFIXES | {".c", ".cc", ".cpp", ".cxx", ".mm"}
 INCLUDE_RE = re.compile(r"^\s*#\s*include\s*[<\"]([^>\"]+)[>\"]")
 REVIEWED_CONTRACTS = {
     "src/Id3CommentText.h": "tests/test_metadata_reader_content_encoding.cpp",
+    "src/plugins/PluginHost.h": "tests/plugins/test_plugin_host.cpp",
+    "src/plugins/PluginManifest.h": "tests/plugins/test_plugin_store.cpp",
+    "src/plugins/PluginPackage.h": "tests/plugins/test_plugin_store.cpp",
+    "src/plugins/PluginPackageName.h": "tests/plugins/test_plugin_store.cpp",
+    "src/plugins/PluginStore.h": "tests/plugins/test_plugin_store.cpp",
     "src/LibraryStatisticsWorker.h": "tests/test_feature_index_statistics.cpp",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",

@@ -28,6 +28,9 @@ constexpr std::uint32_t kQueryFlagNumber = 0x20000000u;
 } // namespace Internet
 
 bool IsSystemDarkMode();
+#ifdef __APPLE__
+void SetDiskIdlePrevention(bool enabled);
+#endif
 std::string GetMachineId();
 std::wstring LegacyHardwareFingerprint();
 bool ProtectUserData(std::string_view plaintext, std::string& protectedBytes);

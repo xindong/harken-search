@@ -6,6 +6,16 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <IOKit/IOKitLib.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
+#import <IOKit/storage/IOStorageDeviceCharacteristics.h>
+
+#include <dispatch/dispatch.h>
+#include <cstring>
+#include <fcntl.h>
+#include <map>
+#include <memory>
+#include <sys/mount.h>
+#include <sys/stat.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -37,6 +47,144 @@ bool IsSystemDarkMode() {
     NSString* appearance = [[NSUserDefaults standardUserDefaults]
         stringForKey:@"AppleInterfaceStyle"];
     return [appearance isEqualToString:@"Dark"];
+}
+
+namespace {
+
+struct DiskReadTarget {
+    std::string path;
+    off_t offset = 0;
+};
+
+bool IsExternalDiskVolume(NSURL* url) {
+    NSNumber* local = nil;
+    NSNumber* internal = nil;
+    if (![url getResourceValue:&local forKey:NSURLVolumeIsLocalKey error:nil]
+        || !local.boolValue
+        || ![url getResourceValue:&internal forKey:NSURLVolumeIsInternalKey error:nil]
+        || !internal || internal.boolValue) return false;
+
+    struct statfs volume {};
+    if (statfs(url.fileSystemRepresentation, &volume) != 0
+        || strncmp(volume.f_mntfromname, "/dev/disk", 9) != 0) return false;
+    const io_service_t media = IOServiceGetMatchingService(kIOMainPortDefault,
+        IOBSDNameMatching(kIOMainPortDefault, 0, volume.f_mntfromname + 5));
+    if (!media) return false;
+    CFDictionaryRef characteristics = static_cast<CFDictionaryRef>(IORegistryEntrySearchCFProperty(
+        media, kIOServicePlane, CFSTR(kIOPropertyDeviceCharacteristicsKey),
+        kCFAllocatorDefault, kIORegistryIterateRecursively | kIORegistryIterateParents));
+    IOObjectRelease(media);
+    if (!characteristics) return false;
+    const auto medium = CFDictionaryGetValue(characteristics, CFSTR(kIOPropertyMediumTypeKey));
+    // USB bridges can omit the medium type even when the drive is mechanical.
+    const bool couldBeRotational = !medium || CFEqual(medium, CFSTR(kIOPropertyMediumTypeRotationalKey));
+    CFRelease(characteristics);
+    return couldBeRotational;
+}
+
+bool ReadDiskBlock(DiskReadTarget& target, dev_t device) {
+    const int fd = open(target.path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd == -1) return false;
+
+    struct stat info {};
+    char block[4096];
+    bool readBlock = false;
+    if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_dev == device
+        && info.st_size > 0 && fcntl(fd, F_NOCACHE, 1) == 0) {
+        if (target.offset >= info.st_size) target.offset = 0;
+        const ssize_t count = pread(fd, block, sizeof(block), target.offset);
+        if (count > 0) {
+            target.offset += count;
+            readBlock = true;
+        }
+    }
+    close(fd);
+    return readBlock;
+}
+
+void TickleExternalDisks(std::map<std::string, DiskReadTarget>& targets,
+                         dispatch_source_t timer) {
+    NSFileManager* files = [NSFileManager defaultManager];
+    std::map<std::string, DiskReadTarget> previousTargets;
+    previousTargets.swap(targets);
+    for (NSURL* volume in [files mountedVolumeURLsIncludingResourceValuesForKeys:nil
+                options:NSVolumeEnumerationSkipHiddenVolumes]) {
+        if (dispatch_source_testcancel(timer)) return;
+        if (!IsExternalDiskVolume(volume)) continue;
+
+        const char* mount = volume.fileSystemRepresentation;
+        struct stat root {};
+        if (stat(mount, &root) != 0) continue;
+
+        auto previous = previousTargets.find(mount);
+        if (previous != previousTargets.end() && ReadDiskBlock(previous->second, root.st_dev)) {
+            targets.emplace(mount, std::move(previous->second));
+            continue;
+        }
+
+        NSDirectoryEnumerator* entries = [files enumeratorAtURL:volume
+            includingPropertiesForKeys:@[NSURLIsRegularFileKey]
+            options:NSDirectoryEnumerationSkipsHiddenFiles | NSDirectoryEnumerationSkipsPackageDescendants
+            errorHandler:nil];
+        for (NSURL* entry in entries) {
+            if (dispatch_source_testcancel(timer)) return;
+            NSNumber* regular = nil;
+            if (![entry getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil]
+                || !regular.boolValue) continue;
+            DiskReadTarget target{entry.fileSystemRepresentation};
+            if (ReadDiskBlock(target, root.st_dev)) {
+                targets.emplace(mount, std::move(target));
+                break;
+            }
+        }
+    }
+}
+
+} // namespace
+
+void SetDiskIdlePrevention(bool enabled) {
+    static IOPMAssertionID assertion = kIOPMNullAssertionID;
+    static dispatch_source_t timer = nullptr;
+    if (enabled && !timer) {
+        // Some external enclosures enter standby independently of macOS power policy.
+        auto queue = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+        auto source = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+        auto targets = std::make_shared<std::map<std::string, DiskReadTarget>>();
+        dispatch_source_set_timer(source, DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC, NSEC_PER_SEC);
+        dispatch_source_set_event_handler(source, ^{
+            @autoreleasepool {
+                if (!dispatch_source_testcancel(source)) TickleExternalDisks(*targets, source);
+            }
+        });
+        dispatch_activate(source);
+        timer = source;
+    } else if (!enabled && timer) {
+        dispatch_source_cancel(timer);
+#if !__has_feature(objc_arc)
+        dispatch_release(timer);
+#endif
+        timer = nullptr;
+    }
+
+    if (enabled == (assertion != kIOPMNullAssertionID)) return;
+    if (enabled) {
+        IOPMAssertionID newAssertion = kIOPMNullAssertionID;
+        IOReturn result = IOPMAssertionCreateWithName(
+            kIOPMAssertPreventDiskIdle, kIOPMAssertionLevelOn,
+            CFSTR("Harken Search: Keep disks awake while open"), &newAssertion);
+        if (result == kIOReturnSuccess) {
+            assertion = newAssertion;
+        } else {
+            NSLog(@"Unable to prevent disk idle (IOKit error 0x%08x)", static_cast<unsigned int>(result));
+        }
+    } else {
+        IOReturn result = IOPMAssertionRelease(assertion);
+        if (result == kIOReturnSuccess) {
+            assertion = kIOPMNullAssertionID;
+        } else {
+            NSLog(@"Unable to release disk idle assertion (IOKit error 0x%08x)", static_cast<unsigned int>(result));
+        }
+    }
 }
 
 void WriteDebuggerOutput(std::string_view) {}

@@ -21,7 +21,7 @@ BEHAVIOR = (ROOT / "cmake" / "harken_search_behavior_tests.cmake").read_text(
 
 
 IN_SCOPE_MARKERS = (
-    "void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr)",
+    "bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,",
     "if (ImGui::BeginDragDropSource",
     "g_playlistQuickDrag.active = true",
 )
@@ -58,7 +58,7 @@ def test_in_scope_drag_starts_share_one_pause_decision():
 def test_non_drag_and_resume_paths_stay_out_of_scope():
     assert "audioEngine.play(" not in POLICY
     assert "play()" not in POLICY
-    start_file_drag = MAIN[MAIN.index("void StartFileDrag(") :]
+    start_file_drag = MAIN[MAIN.index("bool StartFileDrag(") :]
     start_file_drag = start_file_drag[: start_file_drag.index("\nvoid StartRegionDrag")]
     assert "audioEngine.play(" not in start_file_drag
     assert "MaybePausePlaybackOnInScopeDragStart" in start_file_drag

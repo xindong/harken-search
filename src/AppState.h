@@ -968,6 +968,9 @@ struct AppSettings {
     bool defaultTransferUseSourceFormat = true;
     bool defaultTransferEmbedMetadata = true;
     bool keepHarkenSearchOutputProcessingSuffix = true;
+#ifdef __APPLE__
+    bool preventDiskIdleWhileOpen = false;
+#endif
     std::string namingPattern = "<Description>_<Category>";
     std::string namingPresetName = "Default";
     std::vector<NamingPreset> namingCustomPresets;
@@ -1071,6 +1074,8 @@ struct AppSettings {
 
     // --- Send to DAW ---
     std::vector<DawTarget> dawTargets;  // 数据层不限数量，UI/快捷键只暴露前 3 槽位
+    // What plugins keep ("plugin.<id>.<key>") and which of them are off ("plugins.disabled").
+    std::map<std::string, std::string> pluginValues;
     bool reaperSetupNoticeDismissed = false;
 
     // --- Shell integration ---
@@ -1192,6 +1197,18 @@ struct PanelState {
     float monitorRelY = 0.0f;
     bool hasMonitorRelative = false;
     bool restoreClampPending = true;
+};
+
+// A tool window a plugin brings along. Entries stay where they are for the whole session, since
+// the dock code holds on to them; while the plugin is not running its window is simply not visible.
+struct PluginPanel {
+    std::string module; // "mod-plugin-<id>"
+    std::string title;
+    PanelState state;
+    bool running = false;
+    bool wanted = false; // visible again once the plugin runs
+    bool open = false;   // as the plugin last heard it
+    std::function<void()> draw;
 };
 
 enum class ModulePanelType {
@@ -1743,6 +1760,9 @@ struct AppState {
     bool showPlaylistDialog = false;
     bool showCreateFolderDialog = false;
     bool showSettingsDialog = false;
+    std::string openPluginSettings; // the plugin whose page Settings opens on
+    std::string pluginAudition;     // file a plugin put into the main player; it is in no library
+    std::vector<std::string> pluginPackages; // opened, dropped or picked, waiting to be looked at
     bool openDawIntegrationSettings = false;
     bool openRelinkMaintenanceSettings = false;
 
@@ -2509,6 +2529,7 @@ struct AppState {
         if (token) token->store(true, std::memory_order_release);
     }
     void requestPauseScanTask() {
+        refreshVisibleMiniWaveformRequests();
         scanStopDisposition.store(
             HarkenSearch::ScanStopDisposition::PauseKeepCommitted,
             std::memory_order_release);
@@ -2901,9 +2922,18 @@ struct AppState {
     int64_t waveformRebuildDetailTotal = 0;
     int64_t waveformRebuildProgress = 0;
     int waveformRebuildSkipped = 0;   // already cached, skipped
-    int waveformRebuildFailed  = 0;   // in waveformFailed set, skipped
+    int waveformRebuildFailed = 0;
+    // Path and worker reason for failures from this full rebuild only.
+    std::vector<std::pair<std::string, std::string>> waveformRebuildFailures;
+    bool showWaveformRebuildFailureDetails = false;
     std::vector<AudioRecord> waveformRebuildBatch;
     int waveformRebuildBatchIdx = 0;
+    // Full rebuild: files whose waveform failed before are held back and done
+    // after every other file, so one bad file cannot slow the whole run.
+    std::set<int64_t> waveformRebuildKnownBadIds;
+    std::vector<AudioRecord> waveformRebuildDeferred;
+    std::chrono::steady_clock::time_point waveformRebuildStartedAt{};
+    std::chrono::steady_clock::time_point waveformRebuildPaceLoggedAt{};
 
     bool idleAssetBackfillActive = false;
     bool idleAssetBackfillOwnsBackfillPool = false;
@@ -2926,6 +2956,15 @@ struct AppState {
     void clearPendingWaveforms(bool cancelWorker = true);
     bool popNextPendingWaveform(std::string& out);
     void removePendingWaveform(const std::string& path);
+    // A visible row found no stored mini waveform. While a waveform rebuild
+    // runs, the rebuild computes that file, so the row is neither decoded on
+    // its own nor looked up again until the rebuild's result arrives; the
+    // rebuild's reset clears the hold. Returns true when the miss is held.
+    bool holdVisibleMiniMissForRebuild(const std::string& path);
+    // Visible rows ask again for their mini waveform: misses and failures
+    // noted while a scan owned the disk are forgotten. Called when the user
+    // pauses a scan and keeps what it found.
+    void refreshVisibleMiniWaveformRequests();
 
     // Panel states
     aura::ui::dock::DockTabGroups dockTabGroups;
@@ -3011,6 +3050,7 @@ struct AppState {
         panel.floatH = 320.0f;
         return panel;
     }();
+    std::deque<PluginPanel> pluginPanels;
     std::vector<ModulePanelInstanceState> modulePanels;
     ModulePanelLayoutState modulePanelLayout;
     

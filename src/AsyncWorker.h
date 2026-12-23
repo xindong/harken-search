@@ -59,6 +59,8 @@ struct WaveformResult {
     bool metersOnlyMerge = false;
     uint64_t failureBinding = 0;
     int64_t failureObservedAt = 0;
+    // Produced by a full waveform rebuild; its failures count on that progress line.
+    bool fullRebuild = false;
 };
 
 class WaveformWorker {
@@ -77,6 +79,9 @@ public:
     // 返回 false 如果该路径已在队列中或已在处理中
     bool submitRequest(const std::string& filePath);
     bool submitVisibleRequest(const std::string& filePath);
+    // Reads only the mini waveform already stored in the library. These run on
+    // their own lane: a rebuild, the busy-time limit or a file stuck in a read
+    // never holds them up, and they never decode audio.
     bool submitVisibleCacheRequest(const std::string& filePath);
     bool submitFullRebuildRequest(const std::string& filePath, int64_t fileId, bool miniOnly);
     bool submitDetailRequest(const std::string& filePath, int64_t fileId = 0);
@@ -92,6 +97,8 @@ public:
     // maxResults: 每帧最多处理的结果数
     // 返回实际取出的结果数
     int pollResults(std::vector<WaveformResult>& outResults, int maxResults = 3);
+    // Results finished by the workers but not yet taken by pollResults.
+    int undeliveredResultCount() const;
     void enqueueFailurePersistence(const WaveformResult& result);
     
     // 检查是否有待处理的请求
@@ -140,7 +147,7 @@ private:
         bool meterOnly = false;
     };
 
-    void workerThread();
+    void workerThread(bool storedLookupLane = false);
     void bindFailureWriter(Database& db);
     void failureWriterThread(Database::WaveformFailureWritePaths paths);
     void pushResult(WaveformResult&& res);
@@ -173,6 +180,13 @@ private:
     std::vector<aura::BackfillJob> m_stoppedBackfillJobs;
     mutable std::mutex m_requestMutex;
     std::condition_variable m_requestCv;
+    // Stored-waveform reads (submitVisibleCacheRequest). Guarded by
+    // m_requestMutex, served by m_lookupThread only, and left out of
+    // pendingCount()/hasPendingRequests() so they never look like decode work.
+    std::deque<WaveformRequest> m_lookupQueue;
+    std::unordered_set<std::string> m_lookupSet;
+    std::condition_variable m_lookupCv;
+    std::thread m_lookupThread;
     
     // 结果队列
     std::queue<WaveformResult> m_resultQueue;

@@ -14,6 +14,7 @@ REQUIRED = {
     ".github/workflows/qa-exe.yml",
     ".github/workflows/package-update.yml",
     ".github/workflows/settings-scroll-regression.yml",
+    ".github/workflows/full-test.yml",
     ".github/workflows/pr-merge-notify.yml",
 }
 

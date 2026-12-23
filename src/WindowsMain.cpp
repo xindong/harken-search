@@ -257,6 +257,10 @@ static void AcknowledgeBootstrapHealthAfterUiPresented() {
 
 #include "ExternalAiAuthorizationStore.h"
 #include "ExternalAiBridgeServer.h"
+#include "plugins/PluginPackageName.h"
+#ifdef _WIN32
+#include "platform/plugin_module.h"
+#endif
 #include "ExternalAiPlaylistService.h"
 
 // Forward declaration for ImGui Win32 handler
@@ -1750,6 +1754,11 @@ static LONG WINAPI HarkenSearchCrashHandler(EXCEPTION_POINTERS* pExceptionInfo) 
         g_trayIconAdded = false;
     }
 
+#ifdef _WIN32
+    bool pluginNoted = pExceptionInfo && pExceptionInfo->ExceptionRecord &&
+        Platform::PluginModule::NoteCrash(pExceptionInfo->ExceptionRecord->ExceptionAddress);
+#endif
+
     // ---- Write MiniDump for post-mortem debugging ----
     wchar_t dumpPath[MAX_PATH] = {};
     {
@@ -1899,6 +1908,10 @@ static LONG WINAPI HarkenSearchCrashHandler(EXCEPTION_POINTERS* pExceptionInfo) 
                             break;
                         }
                         if (sf.AddrPC.Offset == 0) break;
+#ifdef _WIN32
+                        pluginNoted = pluginNoted || Platform::PluginModule::NoteCrash(
+                            reinterpret_cast<const void*>(static_cast<uintptr_t>(sf.AddrPC.Offset)));
+#endif
 
                         DWORD64 displacement64 = 0;
                         DWORD   displacement32 = 0;
@@ -3697,6 +3710,10 @@ static bool BeginFolderScan(
         }
         if (!cancelled) {
             scanDb.discardScanRollbackSession();
+            if (state.isScanTaskCurrent(scanGeneration)) {
+                HarkenSearch::ReportUnreadableScanFiles(
+                    state, scanDb, static_cast<int64_t>(scanGeneration), combined);
+            }
         }
         if (!cancelled &&
             !state.scanCompletionPending.load(std::memory_order_acquire)) {
@@ -4160,6 +4177,79 @@ static std::string GetWaveformPaletteQaState(const AppState& state) {
     }).dump();
 }
 
+static std::string HandleQaResultsTable(AppState& state, const std::string& raw) {
+    // Read back the real database results table: every column box its header
+    // occupies, the saved display order, and the visible row bands. Optional
+    // scroll_x applies one horizontal scroll request, so a driver can prove a
+    // column travels with the table instead of sticking to the right edge.
+    if (!MagicEqQaIsolationReady()) {
+        return R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+    }
+    auto& qr = state.qaRegions;
+    const auto request = nlohmann::json::parse(raw, nullptr, false);
+    if (request.is_object() && request.contains("scroll_x") && request["scroll_x"].is_number()) {
+        qr.listPendingScrollX = request["scroll_x"].get<float>();
+    }
+    nlohmann::json columns = nlohmann::json::array();
+    for (const auto& column : qr.listColumns) {
+        columns.push_back({{"name", column.name}, {"index", column.index},
+            {"display_order", column.displayOrder}, {"enabled", column.enabled},
+            {"resizable", column.resizable}, {"hideable", column.hideable},
+            {"x0", column.x0}, {"y0", column.y0}, {"x1", column.x1}, {"y1", column.y1},
+            {"width", column.width}});
+    }
+    nlohmann::json rows = nlohmann::json::array();
+    for (const auto& row : qr.listRows) {
+        rows.push_back({{"name", row.name}, {"play_count", row.playCount},
+            {"y0", row.y0}, {"y1", row.y1}});
+    }
+    return nlohmann::json({
+        {"ok", true}, {"cmd", "results_table"}, {"frame", ImGui::GetFrameCount()},
+        {"columns_frame", qr.listColumnsFrame}, {"rows_frame", qr.listRowsFrame},
+        {"columns", columns}, {"rows", rows},
+        {"scroll_x", qr.listTableScrollX}, {"scroll_max_x", qr.listTableScrollMaxX},
+        {"inner_width", qr.listTableInnerWidth}, {"outer_width", qr.listTableOuterWidth},
+        {"outer_x0", qr.listTableOuterX0}, {"outer_x1", qr.listTableOuterX1},
+        {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme},
+        {"heat_tooltip", qr.listHeatTooltip},
+        {"heat_cell", {qr.listHeatCellX0, qr.listHeatCellY0, qr.listHeatCellX1, qr.listHeatCellY1}}}
+    ).dump();
+}
+
+extern std::string PluginsForQa(AppState& state, const std::string& raw);
+
+static std::string HandleQaResultsFeedbackState(AppState& state) {
+    auto& qr = state.qaRegions;
+    char searchingText[96];
+    snprintf(searchingText, sizeof(searchingText), "[%.1f,%.1f,%.1f,%.1f]",
+             qr.resultsFeedbackSearchingText.x, qr.resultsFeedbackSearchingText.y,
+             qr.resultsFeedbackSearchingText.z, qr.resultsFeedbackSearchingText.w);
+    char buf[512];
+    snprintf(buf, sizeof(buf),
+        "{\"ok\":true,\"cmd\":\"results_feedback_state\","
+        "\"frame\":%d,\"current_frame\":%d,"
+        "\"empty_visible\":%s,\"searching_visible\":%s,"
+        "\"mouse\":[%.1f,%.1f],\"viewport\":[%.1f,%.1f],"
+        "\"searching_text\":%s}",
+        qr.resultsFeedbackFrame, ImGui::GetFrameCount(),
+        qr.resultsFeedbackEmptyVisible ? "true" : "false",
+        qr.resultsFeedbackSearchingVisible ? "true" : "false",
+        ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y,
+        ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y,
+        searchingText);
+    return buf;
+}
+
+// Isolation-only commands. The dispatch chain in PollQaCommandFile is at the MSVC
+// block-nesting limit, so new ones go here. An empty result means "not mine".
+static std::string HandleQaIsolationCommand(AppState& state, const std::string& cmd, const std::string& raw) {
+    if (cmd == "plugins") return MagicEqQaIsolationReady() ? PluginsForQa(state, raw) : std::string{};
+    if (cmd == "results_table") return HandleQaResultsTable(state, raw);
+    if (cmd == "results_feedback_state") return HandleQaResultsFeedbackState(state);
+    if (cmd == "filter_clear_pointer") return HandleQaFilterClearPointer(state, raw);
+    return {};
+}
+
 static std::string HandleQaUiPointerPhase(const AppState& state, const std::string& phase,
                                           ImGuiMouseButton button, float x, float y) {
     if (!MagicEqQaIsolationReady()) return R"({"ok":false,"error":"fixed_preview_isolation_required"})";
@@ -4192,79 +4282,6 @@ static std::string HandleQaUiPointerPhase(const AppState& state, const std::stri
         return R"({"ok":true,"phase":"up"})";
     }
     return R"({"ok":false,"error":"invalid_pointer_transition"})";
-}
-#endif
-
-#if ARIS_PREVIEW_ISOLATION
-static std::string CaptureQaResultsTable(AppState& state, const std::string& cmd, const std::string& raw) {
-    std::string result;
-    // Read back the real database results table: every column box its header
-    // occupies, the saved display order, and the visible row bands. Optional
-    // scroll_x applies one horizontal scroll request, so a driver can prove a
-    // column travels with the table instead of sticking to the right edge.
-    if (!MagicEqQaIsolationReady()) {
-        result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
-    } else {
-        auto& qr = state.qaRegions;
-        const auto request = nlohmann::json::parse(raw, nullptr, false);
-        if (request.is_object() && request.contains("scroll_x") && request["scroll_x"].is_number()) {
-            qr.listPendingScrollX = request["scroll_x"].get<float>();
-        }
-        nlohmann::json columns = nlohmann::json::array();
-        for (const auto& column : qr.listColumns) {
-            columns.push_back({{"name", column.name}, {"index", column.index},
-                {"display_order", column.displayOrder}, {"enabled", column.enabled},
-                {"resizable", column.resizable}, {"hideable", column.hideable},
-                {"x0", column.x0}, {"y0", column.y0}, {"x1", column.x1}, {"y1", column.y1},
-                {"width", column.width}});
-        }
-        nlohmann::json rows = nlohmann::json::array();
-        for (const auto& row : qr.listRows) {
-            rows.push_back({{"name", row.name}, {"play_count", row.playCount},
-                {"y0", row.y0}, {"y1", row.y1}});
-        }
-        result = nlohmann::json({
-            {"ok", true}, {"cmd", cmd}, {"frame", ImGui::GetFrameCount()},
-            {"columns_frame", qr.listColumnsFrame}, {"rows_frame", qr.listRowsFrame},
-            {"columns", columns}, {"rows", rows},
-            {"scroll_x", qr.listTableScrollX}, {"scroll_max_x", qr.listTableScrollMaxX},
-            {"inner_width", qr.listTableInnerWidth}, {"outer_width", qr.listTableOuterWidth},
-            {"outer_x0", qr.listTableOuterX0}, {"outer_x1", qr.listTableOuterX1},
-            {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme},
-            {"heat_tooltip", qr.listHeatTooltip},
-            {"heat_cell", {qr.listHeatCellX0, qr.listHeatCellY0, qr.listHeatCellX1, qr.listHeatCellY1}}}
-        ).dump();
-    }
-    return result;
-}
-#endif
-
-#if ARIS_PREVIEW_ISOLATION
-static std::string HandleResultsQaCommand(AppState& state, const std::string& cmd, const std::string& raw) {
-    if (cmd == "results_table") return CaptureQaResultsTable(state, cmd, raw);
-    if (cmd == "filter_clear_pointer") return HandleQaFilterClearPointer(state, raw);
-    std::string result;
-    auto& qr = state.qaRegions;
-    char searchingText[96];
-    snprintf(searchingText, sizeof(searchingText), "[%.1f,%.1f,%.1f,%.1f]",
-             qr.resultsFeedbackSearchingText.x, qr.resultsFeedbackSearchingText.y,
-             qr.resultsFeedbackSearchingText.z, qr.resultsFeedbackSearchingText.w);
-    char buf[512];
-    snprintf(buf, sizeof(buf),
-        "{\"ok\":true,\"cmd\":\"results_feedback_state\","
-        "\"frame\":%d,\"current_frame\":%d,"
-        "\"empty_visible\":%s,\"searching_visible\":%s,"
-        "\"mouse\":[%.1f,%.1f],\"viewport\":[%.1f,%.1f],"
-        "\"searching_text\":%s}",
-        qr.resultsFeedbackFrame, ImGui::GetFrameCount(),
-        qr.resultsFeedbackEmptyVisible ? "true" : "false",
-        qr.resultsFeedbackSearchingVisible ? "true" : "false",
-        ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y,
-        ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y,
-        searchingText);
-    result = buf;
-
-    return result;
 }
 #endif
 
@@ -5327,6 +5344,7 @@ static void PollQaCommandFile(AppState& state) {
                 const auto page=getStr(raw,"page");
                 if(page=="daw") { su::SettingsEditor().page=su::Page::DawIntegration; su::SettingsEditor().scrollToTop=true; }
                 else if(page=="library") { su::SettingsEditor().page=su::Page::Library; su::SettingsEditor().scrollToTop=true; }
+                else if(page=="plugins") { su::SettingsEditor().page=su::Page::Plugins; su::SettingsEditor().scrollToTop=true; }
             }
             if (action == "tool") {
                 // QA helper: open a settings tool dialog without pointer input so a
@@ -9611,15 +9629,13 @@ static void PollQaCommandFile(AppState& state) {
             qr.listRowHeight, qr.listVisibleRows, qr.listScrollTopRow, qr.playingRowIndex);
         result = buf;
 
-#if ARIS_PREVIEW_ISOLATION
-    } else if (cmd == "results_table" || cmd == "results_feedback_state" || cmd == "filter_clear_pointer") {
-        result = HandleResultsQaCommand(state, cmd, raw);
-#endif
-
     } else if (cmd == "ping") {        result = "{\"ok\":true,\"cmd\":\"ping\"}";
 
     } else {
-        result = "{\"ok\":false,\"cmd\":\"" + cmd + "\",\"error\":\"unknown command\"}";
+#if ARIS_PREVIEW_ISOLATION
+        result = HandleQaIsolationCommand(state, cmd, raw);
+#endif
+        if (result.empty()) result = "{\"ok\":false,\"cmd\":\"" + cmd + "\",\"error\":\"unknown command\"}";
     }
 
     if (!requestId.empty() && !result.empty() && result.front() == '{') {
@@ -9886,6 +9902,10 @@ void RemoveTrayIconIfAny(HWND hwnd) {
     AppendDiagLogLine(L"托盘图标：NIM_DELETE");
 }
 
+#ifdef _WIN32
+bool HoldExitForPlugins();
+#endif
+
 void RequestHarkenSearchExit(HWND hwnd, const wchar_t* reason) {
     if (g_appState && RequestInfoMetadataLeave(*g_appState,[hwnd] {
         RequestHarkenSearchExit(hwnd,L"metadata-save-confirmed");
@@ -9897,6 +9917,14 @@ void RequestHarkenSearchExit(HWND hwnd, const wchar_t* reason) {
             ShowManagerWindowNow();
         return;
     }
+#ifdef _WIN32
+    if (g_appState && !g_loginPhaseActive && HoldExitForPlugins()) {
+        if (hwnd && Platform::WindowIsValid(hwnd) &&
+            (IsIconic(hwnd) || !Platform::WindowIsVisible(hwnd)))
+            ShowManagerWindowNow();
+        return;
+    }
+#endif
     static constexpr int kExitSettingsSaveAttempts = 3;
     g_explicitExitRequested.store(true, std::memory_order_release);
     AppendDiagLogF(L"ExitRequested: reason=%s hwnd=%p", reason ? reason : L"(unknown)", (void*)hwnd);
@@ -10622,6 +10650,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             // Validate: cbData must be at least 2 bytes and even (wchar_t pairs).
             if (cds->cbData >= 2 && (cds->cbData % sizeof(wchar_t)) == 0) {
                 std::wstring ws(wpath, cds->cbData / sizeof(wchar_t) - 1); // strip null terminator
+                if (harken::plugins::IsPackageName(WideToUtf8(ws))) {
+                    g_appState->pluginPackages.push_back(WideToUtf8(ws));
+                    ShowManagerWindowNow();
+                    return TRUE;
+                }
                 g_appState->pendingOpenFilePath = WideToUtf8(ws);
                 g_appState->filePlayerFastPathActive = true;
                 AppendDiagLogF(L"IPC: WM_COPYDATA open-file: %hs", g_appState->pendingOpenFilePath.c_str());
@@ -10682,6 +10715,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
                         if (ext == ".db") {
                             dbFiles.push_back(pathUtf8);
+                        }
+                        else if (harken::plugins::IsPackageName(pathUtf8)) {
+                            g_appState->pluginPackages.push_back(pathUtf8);
                         }
                         else if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg" ||
                             ext == ".wv" || (harken::clippackage::AppEnabled && ext == harken::clippackage::Extension) ||
@@ -13053,6 +13089,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Parse command-line to detect audio file so we can pass it to existing instance.
     std::wstring ipcFilePath;
+    bool startupPluginPackage = false;
     {
         const auto argument = Platform::ReadProcessArgument(1);
         if (argument.status == Platform::ProcessArgumentStatus::Success) {
@@ -13060,11 +13097,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             std::string p8 = WideToUtf8(wp);
             if (p8.size() >= 2 && p8.front() == '"' && p8.back() == '"')
                 p8 = p8.substr(1, p8.size() - 2);
-            if (IsAudioFileSupported(p8))
+            startupPluginPackage = harken::plugins::IsPackageName(p8);
+            if (IsAudioFileSupported(p8) || startupPluginPackage)
                 ipcFilePath = wp;
         }
     }
-    const std::string startupAudioFilePathUtf8 = ipcFilePath.empty() ? std::string() : WideToUtf8(ipcFilePath);
+    const std::string startupAudioFilePathUtf8 =
+        ipcFilePath.empty() || startupPluginPackage ? std::string() : WideToUtf8(ipcFilePath);
     const bool startupBypassForDirectFilePlayback = !startupAudioFilePathUtf8.empty();
 
     const std::wstring auroWindowClassName = GetHarkenSearchWindowClassNameW();
@@ -13420,6 +13459,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                             state.filePlayerFastPathActive = true;
                             AppendDiagLogF(L"CMDLINE: Open audio file in browser: %hs", cmdPath.c_str());
                         }
+                } else if (harken::plugins::IsPackageName(cmdPath)) {
+                    state.pluginPackages.push_back(cmdPath);
                 } else {
                     // Directory or other path: existing scan-dialog behavior.
                     state.pendingScanIsDirectDriveRootDrop = false;
@@ -14281,6 +14322,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             static aura::playback::PlayStatsGate s_playStatsGate;
             static std::uint64_t s_playStatsLoadToken = 0;
             const auto playedFileId = state.currentFileId;
+            aura::playback::MarkStartedPlaybackPlayed(
+                state, state.audioEngine.isPlaying(),
+                state.audioEngine.getLoadedFilePath(), playedFileId);
             if (aura::playback::RecordSuccessfulPlayStats(
                 state.database,
                 s_playStatsGate,
@@ -14528,69 +14572,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
         ProcessPendingProductModeToggle(state);
         
-        // Continuous playback
-        static bool wasPlayingLastFrame = false;
-        static float lastPlaybackPos = 0.0f;
-        static int consecutiveLoadFailures = 0;
-        
-        if (state.settings.continuousPlayback && !aura::ui::IsRelinkAudition(state) &&
-            state.viewMode != ViewMode::Browser) {
-            bool isPlaying = state.audioEngine.isPlaying();
-            float currentPos = state.audioEngine.getPlaybackPosition();
-            bool isLoaded = state.audioEngine.isLoaded();
-            
-            bool playbackEnded = (wasPlayingLastFrame && !isPlaying && lastPlaybackPos > 0.95f);
-            bool stuckAtEnd = (isLoaded && !isPlaying && currentPos > 0.99f && lastPlaybackPos > 0.99f);
-            
-            if ((playbackEnded || stuckAtEnd) && !state.audioEngine.isLoadFilePending()) {
-                bool success = false;
-
-                if (state.settings.shufflePlayback) {
-                    PlayRandomFile(state);
-                    // loadFileAsync 是异步的，不能立即检查 isPlaying
-                    // 重置检测状态，防止下一帧重复触发
-                    wasPlayingLastFrame = false;
-                    lastPlaybackPos = 0.0f;
-                    success = true;
-                } else {
-                    int nextIdx = state.selectedResultIndex + 1;
-                    if (nextIdx >= 0 && nextIdx < (int)state.searchResults.size()) {
-                        state.selectedResultIndex = nextIdx;
-                        state.selectedIndicesSet.clear();
-                        state.selectedIndicesSet.insert(nextIdx);
-                        state.lastClickedIndex = nextIdx;
-                        state.scrollToSelected = true;
-                        const auto& record = state.searchResults[nextIdx];
-                        if (!record.filePath.empty()) {
-                            state.audioEngine.loadFileAsync(record.filePath, true);
-                            ScheduleDeferredWaveformDetail(state, record.filePath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
-                            state.currentFileId = record.id;
-                            ResetWaveformZoom(state);
-                            MarkFilePlayed(state, record.filePath, record.id);
-                            success = true;
-                        }
-                        state.syncToTab();
-                    }
-                }
-                
-                if (success) {
-                    consecutiveLoadFailures = 0;
-                } else {
-                    consecutiveLoadFailures++;
-                    if (consecutiveLoadFailures > 3 && !state.settings.shufflePlayback) {
-                        state.selectedResultIndex += consecutiveLoadFailures;
-                        consecutiveLoadFailures = 0;
-                    }
-                }
-            }
-            
-            wasPlayingLastFrame = isPlaying;
-            lastPlaybackPos = currentPos;
-        } else {
-            wasPlayingLastFrame = state.audioEngine.isPlaying();
-            lastPlaybackPos = state.audioEngine.getPlaybackPosition();
-            consecutiveLoadFailures = 0;
-        }
+        UpdateContinuousPlayback(state);
 
         // Process pending waveform loading
         auto now_wf = std::chrono::steady_clock::now();
@@ -14661,7 +14643,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             const bool throttleWaveformWorker =
                 !scanForegroundWaveformDrainActive &&
                 (mainWaveformPending || miniDecision.throttleWorker);
-            int submitBudget = miniDecision.submitListBudget;
+            // List submissions here are stored-mini reads (submitVisibleCacheRequest).
+            // A rebuild keeps them going on the worker's lookup lane; a miss
+            // then waits for the rebuild instead of decoding.
+            int submitBudget = foregroundWaveformRebuild
+                ? miniDecision.rebuildStoredLookupBudget
+                : miniDecision.submitListBudget;
             if (state.postSearchMiniWaveThrottleFrames > 0 && !scanForegroundWaveformDrainActive) {
                 submitBudget = (std::min)(submitBudget, 1);
             }
@@ -14698,8 +14685,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
             // Dequeue urgent visible waveforms before normal work and recheck liveness.
             std::string filePath;
-            while (!foregroundWaveformRebuild &&
-                   submitted < submitBudget &&
+            while (submitted < submitBudget &&
                    state.popNextPendingWaveform(filePath)) {
                 // 1. 基础过滤：已加载或确认失败的跳过
                 if (state.waveformCache.count(filePath) > 0) continue;
@@ -14707,9 +14693,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
                 // 2. 存活校验：如果这个路径不在本帧可见列表里，说明是滚过去的陈旧任务，直接丢弃
                 // 这样能瞬间清空几万个积压请求，让真正需要显示的请求直接进入硬件
-                // 全库重建时绕过此检查，否则非可见文件永远不会被提交
-                if (!state.waveformRebuildActive &&
-                    state.visibleFilePaths.find(filePath) == state.visibleFilePaths.end()) {
+                // 全库重建自己提交文件，不经过这里；这里只读可见行已存的波形。
+                if (state.visibleFilePaths.find(filePath) == state.visibleFilePaths.end()) {
                     continue;
                 }
                 
@@ -14888,8 +14873,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
                     const char* reason = result.errorCode.empty() ? "unknown" : result.errorCode.c_str();
                     if (result.errorCode == "mini_cache_miss_no_decode") {
-                        state.waveformMiniCacheMiss.erase(result.filePath);
                         s_waveformRetryCount.erase(result.filePath);
+                        if (state.holdVisibleMiniMissForRebuild(result.filePath)) continue;
+                        state.waveformMiniCacheMiss.erase(result.filePath);
                         state.removePendingWaveform(result.filePath);
                         if (visibleDecodePromotionsThisFrame < visibleDecodePromotionBudget &&
                             state.waveformWorker.submitVisibleRequest(result.filePath)) {

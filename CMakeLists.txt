@@ -1443,14 +1443,27 @@ elseif(APPLE)
     set(HARKEN_MAC_RELEASE_NOTES "${CMAKE_CURRENT_BINARY_DIR}/aris_release_notes.json")
     configure_file(installer/harken_release_history.json "${HARKEN_MAC_RELEASE_NOTES}" COPYONLY)
     set_source_files_properties("${HARKEN_MAC_RELEASE_NOTES}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set(HARKEN_MAC_ICON "${CMAKE_CURRENT_BINARY_DIR}/HarkenSearch.icns")
+    add_custom_command(
+        OUTPUT "${HARKEN_MAC_ICON}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_mac_icns.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/HarkenSearch.ico"
+                "${HARKEN_MAC_ICON}"
+        DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/HarkenSearch.ico"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_mac_icns.py"
+        VERBATIM)
+    set_source_files_properties("${HARKEN_MAC_ICON}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     add_executable(HarkenSearch MACOSX_BUNDLE
         ${APP_SOURCES}
         ${IMGUI_SOURCES}
         ${SQLITE_SOURCES}
         "${HARKEN_MAC_RELEASE_NOTES}"
+        "${HARKEN_MAC_ICON}"
     )
     set_target_properties(HarkenSearch PROPERTIES
         MACOSX_BUNDLE_GUI_IDENTIFIER "com.harken.search"
+        MACOSX_BUNDLE_ICON_FILE "HarkenSearch.icns"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
     add_test(NAME MacBundledUpdateNoticeContent COMMAND TestUpdateNoticeContent
@@ -1461,6 +1474,14 @@ elseif(APPLE)
             "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
     set_tests_properties(MacBundleIdentifier PROPERTIES
         PASS_REGULAR_EXPRESSION "^com[.]harken[.]search[ \r\n]*$")
+    add_test(NAME MacBundleIconFile
+        COMMAND /usr/bin/plutil -extract CFBundleIconFile raw -expect string -o -
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Info.plist")
+    set_tests_properties(MacBundleIconFile PROPERTIES
+        PASS_REGULAR_EXPRESSION "^HarkenSearch[.]icns[ \r\n]*$")
+    add_test(NAME MacBundleIconResource
+        COMMAND /bin/test -s
+            "$<TARGET_BUNDLE_CONTENT_DIR:HarkenSearch>/Resources/HarkenSearch.icns")
     string(REPLACE "." "[.]" harken_bundle_version_pattern "${PROJECT_VERSION}")
     add_test(NAME MacBundleShortVersion
         COMMAND /usr/bin/plutil -extract CFBundleShortVersionString raw -expect string -o -
@@ -2268,6 +2289,7 @@ add_test(NAME TestUcsSubcategoryDatabase COMMAND TestDatabaseFeatures --ucs-subc
 set_tests_properties(TestUcsSubcategoryDatabase PROPERTIES TIMEOUT 180)
 aura_set_test_labels(TestUcsSubcategoryDatabase db)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_external_ai_mcp.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_plugins.cmake")
 
 option(HARKEN_YAMNET_QA_SCAN "Enable the internal isolated Windows YAMNet scan" OFF)
 if(HARKEN_YAMNET_QA_SCAN)
@@ -2725,6 +2747,14 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
     aura_set_test_labels(TestMacosHostDatabaseSwitchContract core)
+    add_test(
+        NAME TestMacosHostAsyncCompletionContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_async_completion_contract -v
+    )
+    set_tests_properties(TestMacosHostAsyncCompletionContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostAsyncCompletionContract core)
     add_test(
         NAME TestHarkenSearchDeliverableNamesScan
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_harken_search_deliverable_names_scan -v
@@ -3389,7 +3419,7 @@ target_include_directories(TestWavPackDecode PRIVATE
 )
 target_link_libraries(TestWavPackDecode PRIVATE harken_wavpack)
 target_compile_features(TestWavPackDecode PRIVATE cxx_std_17)
-target_compile_definitions(TestWavPackDecode PRIVATE HARKEN_TEST_WAVPACK_VERIFICATION_COUNT)
+target_compile_definitions(TestWavPackDecode PRIVATE HARKEN_TEST_WAVPACK_VERIFICATION_COUNT HARKEN_TEST_WAVPACK_OPEN_COUNT)
 if(MSVC)
     target_compile_options(TestWavPackDecode PRIVATE /W3 /utf-8)
 endif()
@@ -3604,3 +3634,33 @@ get_property(_harken_build_targets DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERT
 foreach(_harken_wavpack_target IN LISTS _harken_build_targets)
     _harken_attach_decoding_backends(${_harken_wavpack_target})
 endforeach()
+
+# Keep assert() working in test sources for every configuration. Only files under
+# tests/ are touched, so product code in a test is compiled exactly as shipped.
+add_executable(TestAssertionsEnabled EXCLUDE_FROM_ALL tests/test_assertions_enabled.cpp)
+add_test(NAME TestAssertionsEnabled COMMAND TestAssertionsEnabled)
+aura_set_test_labels(TestAssertionsEnabled core)
+set(_harken_test_sources "")
+foreach(_harken_test_target IN LISTS _harken_build_targets ITEMS TestAssertionsEnabled)
+    get_target_property(_harken_target_sources ${_harken_test_target} SOURCES)
+    if(_harken_target_sources)
+        list(APPEND _harken_test_sources ${_harken_target_sources})
+    endif()
+endforeach()
+list(FILTER _harken_test_sources INCLUDE REGEX "^(${CMAKE_CURRENT_SOURCE_DIR}/)?tests/.*[.](c|cpp|mm)$")
+list(REMOVE_DUPLICATES _harken_test_sources)
+if(MSVC)
+    set(_harken_keep_assertions "/FI${CMAKE_CURRENT_SOURCE_DIR}/tests/keep_assertions.h")
+else()
+    set(_harken_keep_assertions "-include;${CMAKE_CURRENT_SOURCE_DIR}/tests/keep_assertions.h")
+endif()
+set_property(SOURCE ${_harken_test_sources} APPEND PROPERTY COMPILE_OPTIONS "${_harken_keep_assertions}")
+
+# tools/behavior_regression_suite.py --full passes the programs the registered tests
+# start. One target builds them in a single parallel pass; naming hundreds of targets
+# on the command line would make MSBuild handle them one after another.
+set(HARKEN_FULL_TEST_PROGRAMS "" CACHE STRING "Targets built by HarkenFullTestPrograms")
+if(HARKEN_FULL_TEST_PROGRAMS)
+    add_custom_target(HarkenFullTestPrograms)
+    add_dependencies(HarkenFullTestPrograms ${HARKEN_FULL_TEST_PROGRAMS})
+endif()

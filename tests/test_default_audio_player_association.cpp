@@ -120,6 +120,11 @@ int main() {
     Expect(wavAssoc.status == Platform::RegistryStringStatus::Success &&
                wavAssoc.valueUtf8 == "Auro.AudioFile",
            "Capabilities FileAssociations maps .wav to Auro.AudioFile");
+    Expect(RegisterPluginPackagesUnder(kCapRoot), "the plugin package type can be written");
+    const auto plugin = Platform::ReadRegistryString(Platform::RegistryHive::CurrentUser,
+        std::string(kCapRoot) + "\\Software\\Classes\\HarkenSearch.Plugin\\shell\\open\\command", "");
+    Expect(plugin.status == Platform::RegistryStringStatus::Success && plugin.valueUtf8.find(".exe\" \"%1\"") != std::string::npos,
+           "opening a plugin package starts this program with it");
     DeleteTree(kCapRoot);
     return g_failures == 0 ? 0 : 1;
 }

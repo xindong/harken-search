@@ -1120,6 +1120,8 @@ Type: files; Name: "{app}\aura_diagnostics_live.jsonl"
 Type: files; Name: "{app}\user_actions.log"
 
 [UninstallDelete]
+Type: filesandordirs; Name: "{commonappdata}\HarkenSearchPlugins"
+Type: filesandordirs; Name: "{commonappdata}\HarkenSearchPlugins-dev"
 Type: files; Name: "{app}\ArisBootstrapCore.lib"
 Type: files; Name: "{app}\aris_thesaurus.json"
 Type: files; Name: "{app}\aura_diagnostics_live.jsonl"
@@ -1136,6 +1138,10 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Root: HKCR; Subkey: "Directory\shell\ArisScan"; ValueType: string; ValueName: ""; ValueData: "{cm:ScanDirectory}"; Flags: uninsdeletekey; Tasks: contextmenu
 Root: HKCR; Subkey: "Directory\shell\ArisScan"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"; Flags: uninsdeletekey; Tasks: contextmenu
 Root: HKCR; Subkey: "Directory\shell\ArisScan\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: contextmenu
+
+; 插件包类型由程序启动时登记，卸载时一并删除
+Root: HKCU; Subkey: "Software\Classes\.harkenplugin"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\HarkenSearch.Plugin"; Flags: dontcreatekey uninsdeletekey
 
 ; 文件关联（可选）：如果需要关联特定音频文件格式
 ; Root: HKCR; Subkey: ".wav"; ValueType: string; ValueName: ""; ValueData: "ArisAudioFile"; Flags: uninsdeletevalue
