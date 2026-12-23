@@ -2685,10 +2685,10 @@ static void ScheduleMiniWaveformRequestsForRange(AppState& state, int displaySta
     if (state.dbSwitchSettleFramesRemaining > 0) return;
     if (!g_resultsMiniWaveColumnVisible && !g_resultsMeterColumnsVisible) return;
 
-    // Only back off during very recent wheel/keyboard scroll bursts (40ms).
-    // Playback state and mouse hover do NOT block scheduling — sound designers
-    // need the list to keep populating while listening + browsing.
-    if (ImGui::GetTime() - g_lastScrollOrInputTime < 0.04) {
+    // During a rebuild the bounded visible-row queue only reads stored minis.
+    // Do not postpone those reads until scrolling stops.
+    if (!state.waveformRebuildActive &&
+        ImGui::GetTime() - g_lastScrollOrInputTime < 0.04) {
         return;
     }
 
@@ -48562,7 +48562,9 @@ void RenderUI(AppState& state) {
                             } else {
                                 g_pendingMiniWaveTextureScheduler.scheduleFrontCoalescedByPath(record.filePath, (int)cellW, (int)cellH);
                                 g_pendingMiniWaveTextureScheduler.trimBackExcess(kMaxPendingMiniWaveTextures);
-                                if (ImGui::GetTime() - g_lastScrollOrInputTime < 0.25) {
+                                // Ready data can bridge the bounded texture uploads during a rebuild.
+                                if (!state.waveformRebuildActive &&
+                                    ImGui::GetTime() - g_lastScrollOrInputTime < 0.25) {
                                     ImGui::Dummy(ImVec2(cellW, cellH));
                                     float cy = cellMin.y + cellH / 2.0f;
                                     ImGui::GetWindowDrawList()->AddLine(ImVec2(cellMin.x, cy), ImVec2(cellMin.x + cellW, cy), IM_COL32(50, 50, 55, 60));

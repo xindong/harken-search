@@ -377,8 +377,10 @@ bool WaveformWorker::submitRequestInternal(const std::string& filePath,
                                            bool fullRebuild) {
     if (filePath.empty() || !m_running.load()) return false;
     
-    // A full rebuild must still run after an in-flight cache lookup.
-    if (!fullRebuild) {
+    const bool storedLookup = !allowSourceDecode && !buildDetail && !fullRebuild &&
+                              !meterOnly && backfillJob == nullptr;
+    // Decode ownership does not prevent displaying the mini already in the library.
+    if (!fullRebuild && !storedLookup) {
         std::lock_guard<std::mutex> lk(m_processingMutex);
         if (m_processingSet.count(filePath) > 0) return false;
     }
@@ -387,8 +389,6 @@ bool WaveformWorker::submitRequestInternal(const std::string& filePath,
     // queue so it never waits behind a rebuild, the busy-time limit, or a file
     // whose read does not come back. A decode already queued for the same file
     // does not block it either.
-    const bool storedLookup = !allowSourceDecode && !buildDetail && !fullRebuild &&
-                              !meterOnly && backfillJob == nullptr;
     if (storedLookup) {
         {
             std::lock_guard<std::mutex> lk(m_requestMutex);
@@ -710,6 +710,7 @@ void WaveformWorker::workerThread(bool storedLookupLane) {
 
         ProcessingGuard(std::unordered_set<std::string>& s, std::mutex& m, std::string p)
             : procSet(s), procMutex(m), path(std::move(p)) {
+            if (path.empty()) return;
             std::lock_guard<std::mutex> lk(procMutex);
             procSet.insert(path);
         }
@@ -831,7 +832,9 @@ void WaveformWorker::workerThread(bool storedLookupLane) {
             }
         };
 
-        ProcessingGuard procGuard(m_processingSet, m_processingMutex, filePath);
+        // The lookup lane neither owns nor releases the decode for the same path.
+        ProcessingGuard procGuard(m_processingSet, m_processingMutex,
+                                  storedLookupLane ? std::string{} : filePath);
 
         WaveformResult result;
         result.filePath = filePath;
