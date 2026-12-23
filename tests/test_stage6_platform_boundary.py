@@ -2101,7 +2101,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             "struct AudioDecoderPrewarmResult", 1
         )[0]
         audio_body = source.split("static AudioDecoderPrewarmResult PrewarmAudioDecoder", 1)[1].split(
-            "static void EnqueueAudioDecoderPrewarmWindow", 1
+            "static BackgroundIoContext BuildBackgroundIoContext", 1
         )[0]
 
         for body in (main_body, audio_body):

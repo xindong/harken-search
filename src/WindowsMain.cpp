@@ -8614,7 +8614,7 @@ static void PollQaCommandFile(AppState& state) {
             state.lastClickedIndex = selectedRow;
             state.scrollToSelected = true;
             DIAG_ACTION_FMT("Browse", "SelectRow:%d", selectedRow);
-            EnqueueAudioDecoderPrewarmWindow(state, selectedRow, 1);
+            harken::frame::EnqueueAudioDecoderPrewarmWindow(state, selectedRow, 1);
             state.audioEngine.loadFileAsync(selectedPath, state.settings.autoplayOnSelect);
         }
 

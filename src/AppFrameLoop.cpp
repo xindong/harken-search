@@ -476,19 +476,6 @@ static AudioDecoderPrewarmResult PrewarmAudioDecoder(const std::string& path) {
     return r;
 }
 
-static void EnqueueAudioDecoderPrewarmWindow(AppState& state, int anchorIndex, int lookahead = 3) {
-    if (state.searchResults.empty()) return;
-    const int total = (int)state.searchResults.size();
-    if (anchorIndex < 0 || anchorIndex >= total) return;
-
-    lookahead = std::clamp(lookahead, 0, 3);
-    for (int offset = 1; offset <= lookahead; ++offset) {
-        const int idx = anchorIndex + offset;
-        if (idx >= total) break;
-        EnqueueAudioDecoderPrewarmCandidate(state.searchResults[(size_t)idx].filePath);
-    }
-}
-
 static BackgroundIoContext BuildBackgroundIoContext(AppState& state,
                                                     bool contextMenuHeavyFreeze,
                                                     bool coverWallPriorityMode,
@@ -585,6 +572,19 @@ static void PumpAudioDecoderPrewarm(AppState& state, const BackgroundIoContext& 
 }
 
 }  // namespace
+
+void EnqueueAudioDecoderPrewarmWindow(AppState& state, int anchorIndex, int lookahead) {
+    if (state.searchResults.empty()) return;
+    const int total = (int)state.searchResults.size();
+    if (anchorIndex < 0 || anchorIndex >= total) return;
+
+    lookahead = std::clamp(lookahead, 0, 3);
+    for (int offset = 1; offset <= lookahead; ++offset) {
+        const int idx = anchorIndex + offset;
+        if (idx >= total) break;
+        EnqueueAudioDecoderPrewarmCandidate(state.searchResults[(size_t)idx].filePath);
+    }
+}
 
 void PumpDeferredSearchAfterSwitch(AppState& state) {
     if (state.dbSwitchNeedsRefresh) {

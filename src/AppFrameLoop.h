@@ -83,6 +83,9 @@ struct WaveformFrameProbe {
 void RunBackgroundWorkAfterUi(AppState& state, WaveformFrameProbe probe = {});
 void WaitForFramePrewarm();
 
+// The Windows stacked-filter diagnostic explicitly warms the next result.
+void EnqueueAudioDecoderPrewarmWindow(AppState& state, int anchorIndex, int lookahead);
+
 bool MarkScanForegroundMiniTerminalForJob(AppState& state,
                                          const aura::BackfillJob& job,
                                          bool success, const std::string& reason);
