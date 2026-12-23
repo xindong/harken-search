@@ -2686,10 +2686,10 @@ static void ScheduleMiniWaveformRequestsForRange(AppState& state, int displaySta
     if (state.dbSwitchSettleFramesRemaining > 0) return;
     if (!g_resultsMiniWaveColumnVisible && !g_resultsMeterColumnsVisible) return;
 
-    // Only back off during very recent wheel/keyboard scroll bursts (40ms).
-    // Playback state and mouse hover do NOT block scheduling — sound designers
-    // need the list to keep populating while listening + browsing.
-    if (ImGui::GetTime() - g_lastScrollOrInputTime < 0.04) {
+    // During a rebuild the bounded visible-row queue only reads stored minis.
+    // Do not postpone those reads until scrolling stops.
+    if (!state.waveformRebuildActive &&
+        ImGui::GetTime() - g_lastScrollOrInputTime < 0.04) {
         return;
     }
 
@@ -2703,6 +2703,7 @@ static void ScheduleMiniWaveformRequestsForRange(AppState& state, int displaySta
     auto scheduleIfNeeded = [&](int idx) {
         const auto& record = state.searchResults[idx];
         if (record.filePath.empty()) return;
+        state.visibleFilePaths.insert(record.filePath);
         auto cacheIt = state.waveformCache.find(record.filePath);
         if (cacheIt != state.waveformCache.end()) {
             if (!cacheIt->second.isReady) return;
@@ -2714,7 +2715,6 @@ static void ScheduleMiniWaveformRequestsForRange(AppState& state, int displaySta
         if (state.waveformFailed.find(record.filePath) != state.waveformFailed.end()) return;
 
         state.addPendingWaveform(record.filePath, true);
-        state.visibleFilePaths.insert(record.filePath);
     };
 
     constexpr int kLookaheadRows = 10;
@@ -48532,7 +48532,9 @@ void RenderUI(AppState& state) {
                             } else {
                                 g_pendingMiniWaveTextureScheduler.scheduleFrontCoalescedByPath(record.filePath, (int)cellW, (int)cellH);
                                 g_pendingMiniWaveTextureScheduler.trimBackExcess(kMaxPendingMiniWaveTextures);
-                                if (ImGui::GetTime() - g_lastScrollOrInputTime < 0.25) {
+                                // Ready data can bridge the bounded texture uploads during a rebuild.
+                                if (!state.waveformRebuildActive &&
+                                    ImGui::GetTime() - g_lastScrollOrInputTime < 0.25) {
                                     ImGui::Dummy(ImVec2(cellW, cellH));
                                     float cy = cellMin.y + cellH / 2.0f;
                                     ImGui::GetWindowDrawList()->AddLine(ImVec2(cellMin.x, cy), ImVec2(cellMin.x + cellW, cy), IM_COL32(50, 50, 55, 60));
@@ -49294,6 +49296,18 @@ void RenderUI(AppState& state) {
                 continue;
             }
             if (res.success) {
+                // Full rebuilds already persisted these peaks. Streaming every
+                // off-screen result into the drawing cache evicts visible minis.
+                if (res.fullRebuild &&
+                    state.visibleFilePaths.count(res.filePath) == 0 &&
+                    state.waveformCache.count(res.filePath) == 0) {
+                    InvalidateMiniWaveTextureAfterFrame(res.filePath);
+                    state.waveformFailed.erase(res.filePath);
+                    state.waveformMiniCacheMiss.erase(res.filePath);
+                    state.meterFollowupPending.erase(res.filePath);
+                    state.removePendingWaveform(res.filePath);
+                    continue;
+                }
                 if (!state.memoryBudget &&
                     state.waveformCache.find(res.filePath) == state.waveformCache.end() &&
                     state.waveformCache.size() >= (size_t)AppState::MAX_WAVEFORM_CACHE_SIZE) {
