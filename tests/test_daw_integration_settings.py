@@ -13,7 +13,8 @@ def read(path):
 def test_native_settings_sidebar_and_search_share_the_existing_dialog():
     dialog = read("src/SettingsDialog.inl")
     catalog = read("src/SettingsCatalog.h")
-    assert "su::Page::Audio, su::Page::DawIntegration, su::Page::Search" in dialog
+    assert ("su::Page::Audio, su::Page::DawIntegration,\n#ifdef _WIN32\n            su::Page::Plugins,\n#endif\n"
+            "            su::Page::Search, su::Page::Library") in dialog.replace("\r", "")
     assert dialog.count('ImGui::OpenPopup("###HarkenSettings")') == 1
     for control in (
         "daw-reaper", "daw-pro-tools", "daw-cubase", "daw-nuendo", "daw-reaper-install"

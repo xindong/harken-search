@@ -258,6 +258,16 @@ void DrawCard(Graphics& graphics, const CardSpec& spec, float scaleX, float scal
         }
     }
     graphics.Restore(waveState);
+    if (spec.dropIndicator) {
+        const float right = kCardWidth - 7.0f;
+        const float top = 7.0f;
+        FillCard(graphics, RectF(right - 17.0f, top, 17.0f, 17.0f), kStackFirstFill, kSurfaceBorder, 255);
+        Pen pen(Color(kNameText), 1.1f);
+        graphics.DrawLine(&pen, right - 8.5f, top + 3.0f, right - 8.5f, top + 10.0f);
+        graphics.DrawLine(&pen, right - 11.5f, top + 7.0f, right - 8.5f, top + 10.0f);
+        graphics.DrawLine(&pen, right - 8.5f, top + 10.0f, right - 5.5f, top + 7.0f);
+        graphics.DrawLine(&pen, right - 12.0f, top + 13.0f, right - 5.0f, top + 13.0f);
+    }
 
     if (captionOpacity > 0) {
         const wchar_t* familyName = L"Microsoft YaHei UI";
@@ -577,6 +587,13 @@ void BeginDrag(const CardSpec& spec) {
 
 void UpdateDragPosition() {
     if (g_card.phase != Phase::Landing) TickIfDue();
+}
+
+void SetDropIndicator(bool active) {
+    if (!g_card.active || g_card.phase == Phase::Landing || g_card.spec.dropIndicator == active) return;
+    g_card.spec.dropIndicator = active;
+    g_card.frame.width = 0;
+    Tick();
 }
 
 void EndDrag(bool dropped) {

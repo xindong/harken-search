@@ -714,7 +714,8 @@ public:
 
     // File indexing
     bool addFile(const AudioRecord& record);
-    bool addExplicitLibraryFile(const AudioRecord& record);
+    // refreshFolderCount keeps the totals right; leave it out when adding very many at once.
+    bool addExplicitLibraryFile(const AudioRecord& record, bool refreshFolderCount = false);
     bool updateFile(const AudioRecord& record);
     bool probeAudioFileInfo(const std::string& filePath,
                             uint32_t& sampleRate,

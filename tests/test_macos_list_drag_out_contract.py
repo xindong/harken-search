@@ -58,7 +58,7 @@ def preprocessor_guard_for(text, needle):
 
 def start_file_drag_body():
     return between(main_source(),
-                   "void StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin",
+                   "bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin",
                    "\n// Drag temp files")
 
 
@@ -149,7 +149,7 @@ class MacBranchOfTheSharedDrag(unittest.TestCase):
     def test_macos_branch_keeps_selection_and_does_not_audition_on_release(self):
         branch = apple_branch_of_start_file_drag()
         # One attempt per press: rows call this every frame while AppKit drags.
-        self.assertIn("if (files.empty() || g_isDragging || g_dragInitiated) return;", branch)
+        self.assertIn("if (files.empty() || g_isDragging || g_dragInitiated) return false;", branch)
         self.assertLess(branch.index("g_dragInitiated = true;"), branch.index("StartMacAudioFileDrags(files)"))
         ok = branch[branch.index("StartMacAudioFileDrags(files)"):]
         # Releasing the row keeps the release from clicking it (selection/audition).

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -55,6 +56,12 @@ struct DockModuleTarget {
 };
 
 struct DockMinimumSize { float width = 160.0f; float height = 120.0f; };
+
+// Set by the tool windows that come with plugins; the built-in ones are listed below.
+inline std::map<std::string, DockMinimumSize, std::less<>>& PluginModuleMinimums() {
+    static std::map<std::string, DockMinimumSize, std::less<>> minimums;
+    return minimums;
+}
 enum class DockMinimumPurpose { Placement, Resize };
 
 // Content floors for the existing modules (title/padding included). Scaling is
@@ -76,6 +83,7 @@ inline DockMinimumSize DockModuleMinimum(
     else if (id == "mod-batch-edit") size = {480.0f, 440.0f};
     else if (id == "mod-relink") size = {560.0f, 420.0f};
     else if (id == "mod-clip-tracks") size = {420.0f, 200.0f};
+    else if (const auto plugin = PluginModuleMinimums().find(id); plugin != PluginModuleMinimums().end()) size = plugin->second;
     scale = std::isfinite(scale) ? std::clamp(scale, 0.5f, 4.0f) : 1.0f;
     return {size.width * scale, size.height * scale};
 }

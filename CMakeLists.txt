@@ -2289,6 +2289,7 @@ add_test(NAME TestUcsSubcategoryDatabase COMMAND TestDatabaseFeatures --ucs-subc
 set_tests_properties(TestUcsSubcategoryDatabase PROPERTIES TIMEOUT 180)
 aura_set_test_labels(TestUcsSubcategoryDatabase db)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_external_ai_mcp.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/harken_plugins.cmake")
 
 option(HARKEN_YAMNET_QA_SCAN "Enable the internal isolated Windows YAMNet scan" OFF)
 if(HARKEN_YAMNET_QA_SCAN)

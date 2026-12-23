@@ -18,6 +18,7 @@
 #include "platform/filesystem.h"
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,7 @@ inline const char* PageLabel(Page page) {
     case Page::Backup: return L(SetUX_BackupRestore);
     case Page::ExternalAi: return L(SetUX_ExternalAiMcp);
     case Page::Diagnostics: return L(SetUX_DiagnosticsLogs);
+    case Page::Plugins: return L(Plugins_Title);
     }
     return "";
 }
@@ -216,8 +218,13 @@ struct Editor {
     std::vector<OutputDeviceInfo> devices;
     std::vector<uint8_t> deviceIdentity, baselineDeviceIdentity;
     bool deviceEdited=false;
-    void Reset(const AppState& state) { app.Begin(CaptureSettings(state)); runtime.Begin(CaptureRuntime(state)); dawTargets.Begin(state.settings.dawTargets); reaperInstallConsent=false; deviceIdentity=state.audioEngine.getCurrentOutputDeviceId(); baselineDeviceIdentity=deviceIdentity; deviceEdited=false; error.clear(); recording=false; resetAll=false; clearSimilarTarget.clear(); clearSimilarConfirm=false; clearSimilarResult=-2; }
-    size_t ChangedCount() const { return app.ChangedCount()+runtime.ChangedCount()+dawTargets.ChangedCount()+(resetAll ? 1 : 0)+(deviceEdited&&deviceIdentity!=baselineDeviceIdentity ? 1 : 0); }
+    std::string plugin;        // whose card is unfolded
+    std::string pluginRemoval; // waiting for the user to confirm
+    std::map<std::string,std::string> pluginEdits; // settings of plugins, not applied yet
+    std::map<std::string,std::vector<std::pair<std::string,std::string>>> pluginOptions;
+    std::map<std::string,std::string> pluginNumbers; // as typed; kept while something else is chosen
+    void Reset(const AppState& state) { app.Begin(CaptureSettings(state)); runtime.Begin(CaptureRuntime(state)); dawTargets.Begin(state.settings.dawTargets); reaperInstallConsent=false; deviceIdentity=state.audioEngine.getCurrentOutputDeviceId(); baselineDeviceIdentity=deviceIdentity; deviceEdited=false; error.clear(); recording=false; resetAll=false; clearSimilarTarget.clear(); clearSimilarConfirm=false; clearSimilarResult=-2; pluginEdits.clear(); pluginOptions.clear(); pluginNumbers.clear(); pluginRemoval.clear(); }
+    size_t ChangedCount() const { return pluginEdits.size()+app.ChangedCount()+runtime.ChangedCount()+dawTargets.ChangedCount()+(resetAll ? 1 : 0)+(deviceEdited&&deviceIdentity!=baselineDeviceIdentity ? 1 : 0); }
 };
 inline Editor& SettingsEditor() { static Editor editor; return editor; }
 inline std::atomic<int>& QaRequestedSettingsPage() { static std::atomic<int> page{-1}; return page; }

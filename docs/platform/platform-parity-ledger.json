@@ -1711,6 +1711,139 @@
    "status": "mac-not-needed",
    "feature": "拖出/发送的路径写法",
    "reason": "BuildTransferPayloadForPaths 只在 Windows 把 / 换成反斜杠；macOS 用原生 / 路径，换了反而指向不存在的文件（BUG-20261221-MAC-LIST-DRAG-OUT）"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/PlaylistQuickBar.cpp|NotePluginPlaylist(chip.id);|1",
+   "status": "pending",
+   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/PlaylistQuickBar.cpp|NotePluginPlaylist(kids[k]->id);|1",
+   "status": "pending",
+   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/PlaylistQuickBar.cpp|void NotePluginPlaylist(int64_t playlistId);|1",
+   "status": "pending",
+   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/PluginWorkspace.inl|#include \"platform/plugin_module.h\"|1",
+   "status": "pending",
+   "feature": "插件页与插件运行（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsCatalog.h|{\"plugins\",Page::Plugins,0,LStr::Plugins_Title,u8\"插件 安装 卸载 更新 扩展 plugin install uninstall update extension プラグイン\"},|1",
+   "status": "pending",
+   "feature": "设置里的插件页、插件设置搜索和插件动作（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsDialog.inl|const auto words=su::QueryWords(editor.query);|1",
+   "status": "pending",
+   "feature": "设置里的插件页、插件设置搜索和插件动作（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsDialog.inl|if(editor.open && !editor.closePrompt && editor.action==\"update-harken\"){|1",
+   "status": "pending",
+   "feature": "设置里的插件页、插件设置搜索和插件动作（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsDialog.inl|su::Page::Plugins,|1",
+   "status": "pending",
+   "feature": "设置里的插件页、插件设置搜索和插件动作（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsDialog.inl|}else if(editor.page==su::Page::Plugins){|1",
+   "status": "pending",
+   "feature": "设置里的插件页、插件设置搜索和插件动作（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|#include \"platform/plugin_module.h\"|1",
+   "status": "pending",
+   "feature": "插件出错记录和退出前的插件确认（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|bool HoldExitForPlugins();|1",
+   "status": "pending",
+   "feature": "插件出错记录和退出前的插件确认（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|bool pluginNoted = pExceptionInfo && pExceptionInfo->ExceptionRecord &&|1",
+   "status": "pending",
+   "feature": "插件出错记录和退出前的插件确认（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|if (g_appState && !g_loginPhaseActive && HoldExitForPlugins()) {|1",
+   "status": "pending",
+   "feature": "插件出错记录和退出前的插件确认（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/WindowsMain.cpp|pluginNoted = pluginNoted || Platform::PluginModule::NoteCrash(|1",
+   "status": "pending",
+   "feature": "插件出错记录和退出前的插件确认（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|NotePluginList(state, librarySwitchBounds);|1",
+   "status": "pending",
+   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});|1",
+   "status": "pending",
+   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});|2",
+   "status": "pending",
+   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|NotePluginPlaylist(pl.id);|1",
+   "status": "pending",
+   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|StartPlugins(state);|1",
+   "status": "pending",
+   "feature": "插件页与插件运行（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
+   "card": "REQ-20261217-PLUGIN-HOST"
   }
  ]
 }

@@ -256,6 +256,10 @@ static void AcknowledgeBootstrapHealthAfterUiPresented() {
 
 #include "ExternalAiAuthorizationStore.h"
 #include "ExternalAiBridgeServer.h"
+#include "plugins/PluginPackageName.h"
+#ifdef _WIN32
+#include "platform/plugin_module.h"
+#endif
 #include "ExternalAiPlaylistService.h"
 
 // Forward declaration for ImGui Win32 handler
@@ -1749,6 +1753,11 @@ static LONG WINAPI HarkenSearchCrashHandler(EXCEPTION_POINTERS* pExceptionInfo) 
         g_trayIconAdded = false;
     }
 
+#ifdef _WIN32
+    bool pluginNoted = pExceptionInfo && pExceptionInfo->ExceptionRecord &&
+        Platform::PluginModule::NoteCrash(pExceptionInfo->ExceptionRecord->ExceptionAddress);
+#endif
+
     // ---- Write MiniDump for post-mortem debugging ----
     wchar_t dumpPath[MAX_PATH] = {};
     {
@@ -1898,6 +1907,10 @@ static LONG WINAPI HarkenSearchCrashHandler(EXCEPTION_POINTERS* pExceptionInfo) 
                             break;
                         }
                         if (sf.AddrPC.Offset == 0) break;
+#ifdef _WIN32
+                        pluginNoted = pluginNoted || Platform::PluginModule::NoteCrash(
+                            reinterpret_cast<const void*>(static_cast<uintptr_t>(sf.AddrPC.Offset)));
+#endif
 
                         DWORD64 displacement64 = 0;
                         DWORD   displacement32 = 0;
@@ -4163,6 +4176,79 @@ static std::string GetWaveformPaletteQaState(const AppState& state) {
     }).dump();
 }
 
+static std::string HandleQaResultsTable(AppState& state, const std::string& raw) {
+    // Read back the real database results table: every column box its header
+    // occupies, the saved display order, and the visible row bands. Optional
+    // scroll_x applies one horizontal scroll request, so a driver can prove a
+    // column travels with the table instead of sticking to the right edge.
+    if (!MagicEqQaIsolationReady()) {
+        return R"({"ok":false,"error":"fixed_preview_isolation_required"})";
+    }
+    auto& qr = state.qaRegions;
+    const auto request = nlohmann::json::parse(raw, nullptr, false);
+    if (request.is_object() && request.contains("scroll_x") && request["scroll_x"].is_number()) {
+        qr.listPendingScrollX = request["scroll_x"].get<float>();
+    }
+    nlohmann::json columns = nlohmann::json::array();
+    for (const auto& column : qr.listColumns) {
+        columns.push_back({{"name", column.name}, {"index", column.index},
+            {"display_order", column.displayOrder}, {"enabled", column.enabled},
+            {"resizable", column.resizable}, {"hideable", column.hideable},
+            {"x0", column.x0}, {"y0", column.y0}, {"x1", column.x1}, {"y1", column.y1},
+            {"width", column.width}});
+    }
+    nlohmann::json rows = nlohmann::json::array();
+    for (const auto& row : qr.listRows) {
+        rows.push_back({{"name", row.name}, {"play_count", row.playCount},
+            {"y0", row.y0}, {"y1", row.y1}});
+    }
+    return nlohmann::json({
+        {"ok", true}, {"cmd", "results_table"}, {"frame", ImGui::GetFrameCount()},
+        {"columns_frame", qr.listColumnsFrame}, {"rows_frame", qr.listRowsFrame},
+        {"columns", columns}, {"rows", rows},
+        {"scroll_x", qr.listTableScrollX}, {"scroll_max_x", qr.listTableScrollMaxX},
+        {"inner_width", qr.listTableInnerWidth}, {"outer_width", qr.listTableOuterWidth},
+        {"outer_x0", qr.listTableOuterX0}, {"outer_x1", qr.listTableOuterX1},
+        {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme},
+        {"heat_tooltip", qr.listHeatTooltip},
+        {"heat_cell", {qr.listHeatCellX0, qr.listHeatCellY0, qr.listHeatCellX1, qr.listHeatCellY1}}}
+    ).dump();
+}
+
+extern std::string PluginsForQa(AppState& state, const std::string& raw);
+
+static std::string HandleQaResultsFeedbackState(AppState& state) {
+    auto& qr = state.qaRegions;
+    char searchingText[96];
+    snprintf(searchingText, sizeof(searchingText), "[%.1f,%.1f,%.1f,%.1f]",
+             qr.resultsFeedbackSearchingText.x, qr.resultsFeedbackSearchingText.y,
+             qr.resultsFeedbackSearchingText.z, qr.resultsFeedbackSearchingText.w);
+    char buf[512];
+    snprintf(buf, sizeof(buf),
+        "{\"ok\":true,\"cmd\":\"results_feedback_state\","
+        "\"frame\":%d,\"current_frame\":%d,"
+        "\"empty_visible\":%s,\"searching_visible\":%s,"
+        "\"mouse\":[%.1f,%.1f],\"viewport\":[%.1f,%.1f],"
+        "\"searching_text\":%s}",
+        qr.resultsFeedbackFrame, ImGui::GetFrameCount(),
+        qr.resultsFeedbackEmptyVisible ? "true" : "false",
+        qr.resultsFeedbackSearchingVisible ? "true" : "false",
+        ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y,
+        ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y,
+        searchingText);
+    return buf;
+}
+
+// Isolation-only commands. The dispatch chain in PollQaCommandFile is at the MSVC
+// block-nesting limit, so new ones go here. An empty result means "not mine".
+static std::string HandleQaIsolationCommand(AppState& state, const std::string& cmd, const std::string& raw) {
+    if (cmd == "plugins") return MagicEqQaIsolationReady() ? PluginsForQa(state, raw) : std::string{};
+    if (cmd == "results_table") return HandleQaResultsTable(state, raw);
+    if (cmd == "results_feedback_state") return HandleQaResultsFeedbackState(state);
+    if (cmd == "filter_clear_pointer") return HandleQaFilterClearPointer(state, raw);
+    return {};
+}
+
 static std::string HandleQaUiPointerPhase(const AppState& state, const std::string& phase,
                                           ImGuiMouseButton button, float x, float y) {
     if (!MagicEqQaIsolationReady()) return R"({"ok":false,"error":"fixed_preview_isolation_required"})";
@@ -5257,6 +5343,7 @@ static void PollQaCommandFile(AppState& state) {
                 const auto page=getStr(raw,"page");
                 if(page=="daw") { su::SettingsEditor().page=su::Page::DawIntegration; su::SettingsEditor().scrollToTop=true; }
                 else if(page=="library") { su::SettingsEditor().page=su::Page::Library; su::SettingsEditor().scrollToTop=true; }
+                else if(page=="plugins") { su::SettingsEditor().page=su::Page::Plugins; su::SettingsEditor().scrollToTop=true; }
             }
             if (action == "tool") {
                 // QA helper: open a settings tool dialog without pointer input so a
@@ -9541,79 +9628,13 @@ static void PollQaCommandFile(AppState& state) {
             qr.listRowHeight, qr.listVisibleRows, qr.listScrollTopRow, qr.playingRowIndex);
         result = buf;
 
-#if ARIS_PREVIEW_ISOLATION
-    } else if (cmd == "results_table") {
-        // Read back the real database results table: every column box its header
-        // occupies, the saved display order, and the visible row bands. Optional
-        // scroll_x applies one horizontal scroll request, so a driver can prove a
-        // column travels with the table instead of sticking to the right edge.
-        if (!MagicEqQaIsolationReady()) {
-            result = R"({"ok":false,"error":"fixed_preview_isolation_required"})";
-        } else {
-            auto& qr = state.qaRegions;
-            const auto request = nlohmann::json::parse(raw, nullptr, false);
-            if (request.is_object() && request.contains("scroll_x") && request["scroll_x"].is_number()) {
-                qr.listPendingScrollX = request["scroll_x"].get<float>();
-            }
-            nlohmann::json columns = nlohmann::json::array();
-            for (const auto& column : qr.listColumns) {
-                columns.push_back({{"name", column.name}, {"index", column.index},
-                    {"display_order", column.displayOrder}, {"enabled", column.enabled},
-                    {"resizable", column.resizable}, {"hideable", column.hideable},
-                    {"x0", column.x0}, {"y0", column.y0}, {"x1", column.x1}, {"y1", column.y1},
-                    {"width", column.width}});
-            }
-            nlohmann::json rows = nlohmann::json::array();
-            for (const auto& row : qr.listRows) {
-                rows.push_back({{"name", row.name}, {"play_count", row.playCount},
-                    {"y0", row.y0}, {"y1", row.y1}});
-            }
-            result = nlohmann::json({
-                {"ok", true}, {"cmd", cmd}, {"frame", ImGui::GetFrameCount()},
-                {"columns_frame", qr.listColumnsFrame}, {"rows_frame", qr.listRowsFrame},
-                {"columns", columns}, {"rows", rows},
-                {"scroll_x", qr.listTableScrollX}, {"scroll_max_x", qr.listTableScrollMaxX},
-                {"inner_width", qr.listTableInnerWidth}, {"outer_width", qr.listTableOuterWidth},
-                {"outer_x0", qr.listTableOuterX0}, {"outer_x1", qr.listTableOuterX1},
-                {"row_height", qr.listRowHeight}, {"theme", (int)state.settings.theme},
-                {"heat_tooltip", qr.listHeatTooltip},
-                {"heat_cell", {qr.listHeatCellX0, qr.listHeatCellY0, qr.listHeatCellX1, qr.listHeatCellY1}}}
-            ).dump();
-        }
-#endif
-
-#if ARIS_PREVIEW_ISOLATION
-    } else if (cmd == "results_feedback_state") {
-        auto& qr = state.qaRegions;
-        char searchingText[96];
-        snprintf(searchingText, sizeof(searchingText), "[%.1f,%.1f,%.1f,%.1f]",
-                 qr.resultsFeedbackSearchingText.x, qr.resultsFeedbackSearchingText.y,
-                 qr.resultsFeedbackSearchingText.z, qr.resultsFeedbackSearchingText.w);
-        char buf[512];
-        snprintf(buf, sizeof(buf),
-            "{\"ok\":true,\"cmd\":\"results_feedback_state\","
-            "\"frame\":%d,\"current_frame\":%d,"
-            "\"empty_visible\":%s,\"searching_visible\":%s,"
-            "\"mouse\":[%.1f,%.1f],\"viewport\":[%.1f,%.1f],"
-            "\"searching_text\":%s}",
-            qr.resultsFeedbackFrame, ImGui::GetFrameCount(),
-            qr.resultsFeedbackEmptyVisible ? "true" : "false",
-            qr.resultsFeedbackSearchingVisible ? "true" : "false",
-            ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y,
-            ImGui::GetMainViewport()->Pos.x, ImGui::GetMainViewport()->Pos.y,
-            searchingText);
-        result = buf;
-
-    } else if (cmd == "filter_clear_pointer") {
-        // Body lives in a helper: this dispatch chain sits at the MSVC block-nesting
-        // limit and one more level here would not compile.
-        result = HandleQaFilterClearPointer(state, raw);
-#endif
-
     } else if (cmd == "ping") {        result = "{\"ok\":true,\"cmd\":\"ping\"}";
 
     } else {
-        result = "{\"ok\":false,\"cmd\":\"" + cmd + "\",\"error\":\"unknown command\"}";
+#if ARIS_PREVIEW_ISOLATION
+        result = HandleQaIsolationCommand(state, cmd, raw);
+#endif
+        if (result.empty()) result = "{\"ok\":false,\"cmd\":\"" + cmd + "\",\"error\":\"unknown command\"}";
     }
 
     if (!requestId.empty() && !result.empty() && result.front() == '{') {
@@ -9880,6 +9901,10 @@ void RemoveTrayIconIfAny(HWND hwnd) {
     AppendDiagLogLine(L"托盘图标：NIM_DELETE");
 }
 
+#ifdef _WIN32
+bool HoldExitForPlugins();
+#endif
+
 void RequestHarkenSearchExit(HWND hwnd, const wchar_t* reason) {
     if (g_appState && RequestInfoMetadataLeave(*g_appState,[hwnd] {
         RequestHarkenSearchExit(hwnd,L"metadata-save-confirmed");
@@ -9891,6 +9916,14 @@ void RequestHarkenSearchExit(HWND hwnd, const wchar_t* reason) {
             ShowManagerWindowNow();
         return;
     }
+#ifdef _WIN32
+    if (g_appState && !g_loginPhaseActive && HoldExitForPlugins()) {
+        if (hwnd && Platform::WindowIsValid(hwnd) &&
+            (IsIconic(hwnd) || !Platform::WindowIsVisible(hwnd)))
+            ShowManagerWindowNow();
+        return;
+    }
+#endif
     static constexpr int kExitSettingsSaveAttempts = 3;
     g_explicitExitRequested.store(true, std::memory_order_release);
     AppendDiagLogF(L"ExitRequested: reason=%s hwnd=%p", reason ? reason : L"(unknown)", (void*)hwnd);
@@ -10616,6 +10649,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             // Validate: cbData must be at least 2 bytes and even (wchar_t pairs).
             if (cds->cbData >= 2 && (cds->cbData % sizeof(wchar_t)) == 0) {
                 std::wstring ws(wpath, cds->cbData / sizeof(wchar_t) - 1); // strip null terminator
+                if (harken::plugins::IsPackageName(WideToUtf8(ws))) {
+                    g_appState->pluginPackages.push_back(WideToUtf8(ws));
+                    ShowManagerWindowNow();
+                    return TRUE;
+                }
                 g_appState->pendingOpenFilePath = WideToUtf8(ws);
                 g_appState->filePlayerFastPathActive = true;
                 AppendDiagLogF(L"IPC: WM_COPYDATA open-file: %hs", g_appState->pendingOpenFilePath.c_str());
@@ -10676,6 +10714,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
                         if (ext == ".db") {
                             dbFiles.push_back(pathUtf8);
+                        }
+                        else if (harken::plugins::IsPackageName(pathUtf8)) {
+                            g_appState->pluginPackages.push_back(pathUtf8);
                         }
                         else if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg" ||
                             ext == ".wv" || (harken::clippackage::AppEnabled && ext == harken::clippackage::Extension) ||
@@ -13046,6 +13087,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Parse command-line to detect audio file so we can pass it to existing instance.
     std::wstring ipcFilePath;
+    bool startupPluginPackage = false;
     {
         const auto argument = Platform::ReadProcessArgument(1);
         if (argument.status == Platform::ProcessArgumentStatus::Success) {
@@ -13053,11 +13095,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             std::string p8 = WideToUtf8(wp);
             if (p8.size() >= 2 && p8.front() == '"' && p8.back() == '"')
                 p8 = p8.substr(1, p8.size() - 2);
-            if (IsAudioFileSupported(p8))
+            startupPluginPackage = harken::plugins::IsPackageName(p8);
+            if (IsAudioFileSupported(p8) || startupPluginPackage)
                 ipcFilePath = wp;
         }
     }
-    const std::string startupAudioFilePathUtf8 = ipcFilePath.empty() ? std::string() : WideToUtf8(ipcFilePath);
+    const std::string startupAudioFilePathUtf8 =
+        ipcFilePath.empty() || startupPluginPackage ? std::string() : WideToUtf8(ipcFilePath);
     const bool startupBypassForDirectFilePlayback = !startupAudioFilePathUtf8.empty();
 
     const std::wstring auroWindowClassName = GetHarkenSearchWindowClassNameW();
@@ -13413,6 +13457,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                             state.filePlayerFastPathActive = true;
                             AppendDiagLogF(L"CMDLINE: Open audio file in browser: %hs", cmdPath.c_str());
                         }
+                } else if (harken::plugins::IsPackageName(cmdPath)) {
+                    state.pluginPackages.push_back(cmdPath);
                 } else {
                     // Directory or other path: existing scan-dialog behavior.
                     state.pendingScanIsDirectDriveRootDrop = false;

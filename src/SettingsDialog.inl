@@ -62,6 +62,8 @@
             return false;
         }
         next.reaperSetupNoticeDismissed=oldSettings.reaperSetupNoticeDismissed;
+        next.pluginValues=oldSettings.pluginValues;
+        for (const auto& [key,value]:editor.pluginEdits) next.pluginValues[key]=value;
         next.rowHeight=next.getEffectiveRowHeight();
         const auto nextRuntime=editor.runtime.MergeInto(oldRuntime,editor.resetAll);
         // Device identity is checked again at Apply, since a USB device can
@@ -247,6 +249,8 @@
         if (requestedPage >= 0)
             editor.focusId = requestedPage == static_cast<int>(su::Page::Interaction) ? "hotkey" : "themeEditor";
         else editor.focusId.clear();
+        editor.plugin=std::exchange(state.openPluginSettings,{});
+        if (!editor.plugin.empty()) {editor.page=su::Page::Plugins;editor.focusId="plugin."+editor.plugin;}
         editor.devices=state.audioEngine.enumerateOutputDevices();
         ImGui::OpenPopup("###HarkenSettings"); state.showSettingsDialog=false;
     }
@@ -365,8 +369,11 @@
                 preview.dialogPanelBG.z+(preview.controlAccent.z-preview.dialogPanelBG.z)*amount,1.f);
         };
         constexpr su::Page navigationPages[]{
-            su::Page::Appearance, su::Page::Audio, su::Page::DawIntegration, su::Page::Search,
-            su::Page::Library, su::Page::Interaction, su::Page::Personal, su::Page::Backup,
+            su::Page::Appearance, su::Page::Audio, su::Page::DawIntegration,
+#ifdef _WIN32
+            su::Page::Plugins,
+#endif
+            su::Page::Search, su::Page::Library, su::Page::Interaction, su::Page::Personal, su::Page::Backup,
             su::Page::Diagnostics, su::Page::ExternalAi,
         };
         for (const auto page : navigationPages) {
@@ -593,7 +600,22 @@
 #if defined(_WIN32)
             su::AppendReaperFieldSearchResults(results,editor.query);
 #endif
-            if(results.empty()) ImGui::TextWrapped("%s",L(SetUX_NoSettingsFoundTryVolumeFontOrShortcut));
+            bool found=!results.empty();
+#ifdef _WIN32
+            const auto words=su::QueryWords(editor.query);
+            for(const auto& plugin:g_plugins->host.Plugins()){
+                if(!PluginHasSettings(plugin)||words.empty())continue;
+                const auto& name=plugin.manifest.name;
+                for(const auto& field:plugin.manifest.settings){
+                    if(!su::ContainsAll(name.zh+" "+name.en+" "+field.group.zh+" "+field.group.en+" "+field.label.zh+" "+field.label.en+" "+field.label.ja,words))continue;
+                    found=true;
+                    const std::string label=field.label.In(PluginLanguage())+"  >  "+name.In(PluginLanguage())+"##"+plugin.id+field.key;
+                    if(ImGui::Selectable(label.c_str(),false,0,ImVec2(0,42))){editor.page=su::Page::Plugins;editor.plugin=plugin.id;editor.focusId="plugin."+plugin.id+"."+field.key;editor.query[0]=0;}
+                    su::Observe(("result-plugin."+plugin.id+"."+field.key).c_str());
+                }
+            }
+#endif
+            if(!found) ImGui::TextWrapped("%s",L(SetUX_NoSettingsFoundTryVolumeFontOrShortcut));
             for(const auto* entry:results){
                 ImGui::PushID(entry->id.c_str());
                 const std::string label=std::string(entry->Label((int)g_currentLanguage))+"  >  "+su::PageLabel(entry->page);
@@ -606,6 +628,10 @@
             ImGui::PushFont(GetUIFontEmphasis(),settingsTitlePx);ImGui::TextUnformatted(su::PageLabel(editor.page));su::Observe("page-title");ImGui::PopFont();ImGui::Dummy(ImVec2(0,8));
             if(editor.page==su::Page::ExternalAi){
 #include "ExternalAiSettingsPage.inl"
+#ifdef _WIN32
+            }else if(editor.page==su::Page::Plugins){
+#include "SettingsPluginsPage.inl"
+#endif
             }else if(editor.page==su::Page::Common){
                 for(const auto& group:std::vector<std::pair<const char*,std::vector<std::string>>>{
                     {L(SetUX_Listening),{"device","volume","normalize"}},
@@ -721,6 +747,12 @@
         ImGui::PopStyleVar();
         if(!editor.open){ImGui::CloseCurrentPopup();MarkSettingsDirty(state);}
 #include "SettingsActions.inl"
+#ifdef _WIN32
+        if(editor.open && !editor.closePrompt && editor.action=="update-harken"){
+            editor.action.clear();state.showUpdateCenter=true;editor.open=false;ImGui::CloseCurrentPopup();
+        }
+        if(RunPlugins(state) && editor.open) requestAction("update-harken");
+#endif
         editor.hadChildPopup=ImGui::GetCurrentContext()->OpenPopupStack.Size>ImGui::GetCurrentContext()->BeginPopupStack.Size;
         ImGui::PopFont();
         }

@@ -21,6 +21,7 @@ struct CardSpec {
     int sourceTop = 0;
     int sourceWidth = 0;
     int sourceHeight = 0;
+    bool dropIndicator = false;
     bool animationsEnabled = true;      // 系统关闭动画时保留卡片信息，不播缩放与落地
     unsigned int hideMainDelayMs = 0;   // >0 时在起拖后按原设置延时收起主窗口
     std::function<void()> onHideMainDelayElapsed;
@@ -35,6 +36,7 @@ bool RenderToPixels(const CardSpec& spec, float scaleX, float scaleY,
 void BeginDrag(const CardSpec& spec);
 
 void UpdateDragPosition();
+void SetDropIndicator(bool active);
 
 // OLE 拖放结束：dropped=true 播放轻放动效后收起，false 立即收起。
 void EndDrag(bool dropped);
