@@ -4,7 +4,7 @@
     auto& host=g_plugins->host;
     const char* language=PluginLanguage();
     const auto& style=ImGui::GetStyle();
-    std::string toggle,open,retry;
+    std::string toggle,open,retry; bool pickPackage=false;
 
     // From edge to edge of what is in the card.
     const auto rule=[&](float left,float right) {
@@ -172,6 +172,7 @@
         const char* more=PluginHasSettings(plugin) ? L(Menu_Settings) : L(Plugins_Details);
         const char* next=plugin.problem==hp::Problem::Crashed || plugin.problem==hp::Problem::WouldNotStart ? L(Plugins_Retry)
                        : plugin.problem==hp::Problem::NeedsHarken ? L(Plugins_UpdateHarken)
+                       : PluginDamaged(plugin.problem) ? L(Plugins_Reinstall)
                        : plugin.Running() && plugin.manifest.panel ? L(Plugins_Open) : nullptr;
 
         auto* draw=ImGui::GetWindowDrawList();
@@ -202,8 +203,12 @@
             const auto size=aura::ui::FittedActionButtonSize(next,ImVec2(0,frame));
             x-=style.ItemSpacing.x+size.x;
             ImGui::SetCursorPos(ImVec2(x,top));
-            if (aura::ui::ActionButton(next,size)) (next==L(Plugins_Open) ? open : next==L(Plugins_Retry) ? retry : editor.action)=
-                plugin.problem==hp::Problem::NeedsHarken ? std::string("update-harken") : plugin.id;
+            if (aura::ui::ActionButton(next,size)) {
+                // Updating closes Settings, so what is unsaved is asked about first.
+                if (plugin.problem==hp::Problem::NeedsHarken) requestAction("update-harken");
+                else if (PluginDamaged(plugin.problem)) pickPackage=true;
+                else (next==L(Plugins_Open) ? open : retry)=plugin.id;
+            }
             su::Observe("plugin-next");
         }
         const float textRight=x-style.ItemSpacing.x;
@@ -262,12 +267,13 @@
     ImGui::TextUnformatted(L(Plugins_Package));
     const auto size=aura::ui::FittedActionButtonSize(L(Plugins_FromFile));
     ImGui::SameLine(rowX+rowW-size.x);
-    if (aura::ui::ActionButton(L(Plugins_FromFile),size)) {
+    const bool fromFile=aura::ui::ActionButton(L(Plugins_FromFile),size);
+    su::Observe("plugin-from-file");
+    if (fromFile || pickPackage) {
         const auto file=Platform::OpenFileDialog(g_hwnd,L(Plugins_FromFile),
             std::string(L(Plugins_PackageFilter))+"|*"+std::string(hp::kPackageExtension));
         if (!file.empty()) state.pluginPackages.push_back(file);
     }
-    su::Observe("plugin-from-file");
 
     if (auto* plugin=host.Find(toggle)) host.SetEnabled(*plugin,!plugin->enabled || plugin->Stopping());
     if (auto* plugin=host.Find(retry)) host.SetEnabled(*plugin,true);

@@ -440,6 +440,9 @@ std::string PluginProblemText(const hp::Plugin* plugin, const hp::Manifest& mani
     return {};
 }
 
+// Installed files that no longer check out. Only installing the plugin again helps.
+bool PluginDamaged(hp::Problem problem) { return problem == hp::Problem::Broken || problem == hp::Problem::NotSigned; }
+
 std::string PluginPublisher() { return Plugins::Key().empty() ? L(Plugins_Unsigned) : "X.D. Network Inc."; }
 
 std::string PluginUses(const hp::Manifest& manifest) {
@@ -470,33 +473,41 @@ void PluginFacts(const std::vector<std::pair<const char*, std::string>>& facts, 
     }
 }
 
-void AskAboutPackage() {
+// True when the user asked to update Harken, because the package wants a newer one.
+bool AskAboutPackage() {
     auto& host = g_plugins->host;
     const auto* offer = host.Pending();
-    if (!offer) return;
+    if (!offer) return false;
     const auto& checked = offer->staged.checked;
     const auto& manifest = checked.manifest;
     const bool possible = checked.problem == hp::Problem::None;
     const auto name = manifest.name.In(PluginLanguage());
+    // The same version over damaged files. A damaged plugin.json leaves no version to compare.
+    const auto* there = host.Find(manifest.id);
+    const bool repair = offer->installed && there && PluginDamaged(there->problem) &&
+                        (*offer->installed == manifest.version || there->manifest.id.empty());
+    const bool outdated = checked.problem == hp::Problem::NeedsHarken;
     char title[256];
-    std::snprintf(title, sizeof(title), possible ? offer->installed ? L(Plugins_UpdateTitleFmt) : L(Plugins_InstallTitleFmt) : "%s",
+    std::snprintf(title, sizeof(title),
+                  !possible ? "%s" : repair ? L(Plugins_ReinstallTitleFmt) : offer->installed ? L(Plugins_UpdateTitleFmt) : L(Plugins_InstallTitleFmt),
                   possible ? name.c_str() : L(Plugins_CannotInstall));
-    if (!g_pluginQuestion.Begin("###plugin-package", title)) return;
+    if (!g_pluginQuestion.Begin("###plugin-package", title)) return false;
     const float right = ImGui::GetCursorPosX() + aura::ui::dpi::Px(420.0f);
     int answer = 0;
     if (possible) {
         auto version = manifest.version.Text();
-        if (offer->installed && !(*offer->installed == manifest.version)) version = offer->installed->Text() + " \xE2\x86\x92 " + version;
+        if (offer->installed && !repair && !(*offer->installed == manifest.version)) version = offer->installed->Text() + " \xE2\x86\x92 " + version;
         PluginFacts({{L(Plugins_Version), version}, {L(Plugins_Publisher), PluginPublisher()}, {L(Plugins_Uses), PluginUses(manifest)}}, right);
-        answer = g_pluginQuestion.End({L(Cancel), offer->installed ? L(Plugins_Update) : L(Plugins_Install)});
+        answer = g_pluginQuestion.End({L(Cancel), repair ? L(Plugins_Reinstall) : offer->installed ? L(Plugins_Update) : L(Plugins_Install)});
     } else {
         ImGui::PushTextWrapPos(right);
         if (!name.empty()) ImGui::TextUnformatted((name + " " + manifest.version.Text()).c_str());
         ImGui::TextUnformatted(PluginProblemText(nullptr, manifest, checked.problem).c_str());
         ImGui::PopTextWrapPos();
-        answer = g_pluginQuestion.End({L(Close)});
+        answer = outdated ? g_pluginQuestion.End({L(Close), L(Plugins_UpdateHarken)}) : g_pluginQuestion.End({L(Close)});
     }
     if (answer) host.Answer(possible && answer == 2);
+    return outdated && answer == 2;
 }
 
 // Follows a card picked up with the right button until it lands or is let go elsewhere.
@@ -522,9 +533,9 @@ void UpdatePluginCard(AppState& state) {
 }
 
 // Once per frame, as late as possible and inside Settings while that is open: a question has to
-// be drawn within the dialog it appears on top of.
-void RunPlugins(AppState& state) {
-    if (!g_plugins || g_plugins->frame == ImGui::GetFrameCount()) return;
+// be drawn within the dialog it appears on top of. True when the user asked to update Harken.
+bool RunPlugins(AppState& state) {
+    if (!g_plugins || g_plugins->frame == ImGui::GetFrameCount()) return false;
     g_plugins->frame = ImGui::GetFrameCount();
     g_plugins->services.NewFrame();
     g_pluginQuestion.CloseForgotten();
@@ -533,8 +544,9 @@ void RunPlugins(AppState& state) {
     if (const auto landing = std::exchange(g_pluginLanding, {}); landing.target)
         g_plugins->host.Dropped(landing.plugin, landing.target, landing.id);
     g_plugins->host.Frame();
-    AskAboutPackage();
+    const bool updateHarken = AskAboutPackage();
     UpdatePluginPanels(state);
+    return updateHarken;
 }
 
 bool PluginHasSettings(const hp::Plugin& plugin) { return plugin.Running() && !plugin.manifest.settings.empty(); }

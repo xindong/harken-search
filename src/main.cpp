@@ -33853,7 +33853,7 @@ void RenderUI(AppState& state) {
     // After everything else, whichever way this function is left.
     const struct PluginTurn {
         AppState& state;
-        ~PluginTurn() { RunPlugins(state); }
+        ~PluginTurn() { if (RunPlugins(state)) state.showUpdateCenter = true; }
     } pluginTurn{state};
 #endif
     // 批量改元数据是后台会话：每帧开头取一次结果，回填必须发生在界面线程。
