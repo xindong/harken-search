@@ -7064,8 +7064,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             ROOT / "src/WaveformRebuildCancellationRecoveryStateAdapter.cpp"
         ).read_text(encoding="utf-8")
 
-        self.assertEqual(main.count("g_waveformRebuildRuntimeState.Reset("), 4)
-        self.assertEqual(main.count("g_waveformRebuildRuntimeState.Reset(state,"), 4)
+        self.assertEqual(main.count("g_waveformRebuildRuntimeState.Reset("), 3)
+        self.assertEqual(main.count("g_waveformRebuildRuntimeState.Complete(state)"), 1)
         self.assertIn("runtimeState_.Reset(state_, false);", recovery_adapter)
         self.assertNotIn("ResetWaveformRebuildRuntimeState", main)
         self.assertNotIn("g_waveformRebuildBatchMiniOnly", main)

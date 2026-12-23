@@ -2,6 +2,8 @@
 
 #include "AppState.h"
 
+#include <utility>
+
 namespace aura::waveform_rebuild {
 
 void WaveformRebuildRuntimeState::Reset(
@@ -15,6 +17,8 @@ void WaveformRebuildRuntimeState::Reset(
     state.waveformRebuildProgress = 0;
     state.waveformRebuildSkipped = 0;
     state.waveformRebuildFailed = 0;
+    state.waveformRebuildFailures.clear();
+    state.showWaveformRebuildFailureDetails = false;
     state.waveformRebuildCancel = false;
     state.waveformRebuildOffset = 0;
     state.waveformRebuildBatch.clear();
@@ -28,6 +32,23 @@ void WaveformRebuildRuntimeState::Reset(
     state.waveformRebuildMiniOnlyMode = false;
     batchMiniOnly_ = false;
     incrementalMiniOnly_ = false;
+}
+
+void WaveformRebuildRuntimeState::RecordFailure(
+    AppState& state, const WaveformResult& result) {
+    if (!state.waveformRebuildActive || !state.waveformRebuildFullMode ||
+        state.waveformRebuildCancel || !result.fullRebuild || result.success ||
+        result.errorCode == "cancelled") {
+        return;
+    }
+    ++state.waveformRebuildFailed;
+    state.waveformRebuildFailures.emplace_back(result.filePath, result.errorCode);
+}
+
+void WaveformRebuildRuntimeState::Complete(AppState& state) {
+    auto failures = std::move(state.waveformRebuildFailures);
+    Reset(state, false);
+    state.waveformRebuildFailures = std::move(failures);
 }
 
 bool WaveformRebuildRuntimeState::batchMiniOnly() const noexcept {

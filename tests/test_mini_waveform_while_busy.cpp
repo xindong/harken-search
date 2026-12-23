@@ -322,12 +322,65 @@ void testPauseAndKeepRequestsVisibleRowsAgain() {
     g_appState = nullptr;
 }
 
+#ifndef HARKEN_MINI_BUSY_BASELINE
+void testFullRebuildRetainsOnlyItsOwnFailureDetails() {
+    Library lib("rebuild_failure");
+    if (!lib.open() || !lib.add("good.wav", false) || !lib.add("unreadable.wav", false)) {
+        check(false, "full rebuild failure fixture opens");
+        return;
+    }
+    const auto& good = lib.paths.at("good.wav");
+    const auto& bad = lib.paths.at("unreadable.wav");
+    { std::ofstream broken(bad, std::ios::binary | std::ios::trunc); broken << "not audio"; }
+
+    AppState state;
+    state.waveformRebuildActive = true;
+    state.waveformRebuildFullMode = true;
+    WaveformWorker worker;
+    worker.start(&lib.db, 1);
+    check(worker.submitFullRebuildRequest(good, lib.ids.at("good.wav"), true) &&
+          worker.submitFullRebuildRequest(bad, lib.ids.at("unreadable.wav"), true),
+          "full rebuild queues both files");
+    const auto results = collect(worker, {good, bad}, std::chrono::milliseconds(5000));
+    worker.stop();
+    const auto failure = results.find(bad);
+    check(results.count(good) && results.at(good).success &&
+          failure != results.end() && !failure->second.success &&
+          !failure->second.errorCode.empty(), "full rebuild delivers one success and one read failure");
+    if (failure == results.end()) return;
+
+    aura::waveform_rebuild::WaveformRebuildRuntimeState runtime;
+    for (const auto& [path, result] : results) runtime.RecordFailure(state, result);
+    auto unrelated = failure->second;
+    unrelated.fullRebuild = false;
+    runtime.RecordFailure(state, unrelated);
+    auto cancelled = failure->second;
+    cancelled.errorCode = "cancelled";
+    runtime.RecordFailure(state, cancelled);
+    check(state.waveformRebuildFailed == 1, "only the rebuild's failed result contributes to progress");
+
+    runtime.Complete(state);
+    check(!state.waveformRebuildActive && state.waveformRebuildFailures.size() == 1 &&
+          state.waveformRebuildFailures.front() == std::make_pair(bad, failure->second.errorCode),
+          "completed rebuild retains the exact failed path and reason");
+    runtime.RecordFailure(state, failure->second);
+    check(state.waveformRebuildFailures.size() == 1, "results after completion do not change the report");
+    runtime.Reset(state, false);
+    check(state.waveformRebuildFailures.empty(), "reset clears the previous report before the next run");
+    runtime.Complete(state);
+    check(state.waveformRebuildFailures.empty(), "a clean run has no failure report");
+}
+#endif
+
 }  // namespace
 
 int main() {
     testRebuildKeepsStoredMinisVisible();
     testStuckFileDoesNotHideStoredMinis();
     testPauseAndKeepRequestsVisibleRowsAgain();
+#ifndef HARKEN_MINI_BUSY_BASELINE
+    testFullRebuildRetainsOnlyItsOwnFailureDetails();
+#endif
     if (g_failures == 0) {
         std::cout << "All mini-waveform-while-busy checks passed" << std::endl;
         return 0;
