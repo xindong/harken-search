@@ -33,6 +33,19 @@ inline ScanFailureCategory ClassifyScanFailure(const std::string& error) {
     return ScanFailureCategory::Other;
 }
 
+// The failure row for a file the disk could not deliver. "Cannot read audio"
+// puts it in the Read category; the trailing note says what happened.
+inline constexpr const char* kDiskReadErrorNote = " (disk read error)";
+inline constexpr const char* kDiskStalledNote = " (the disk stopped responding)";
+inline std::string UnreadableAudioMessage(const std::string& path, bool stalled) {
+    return "Cannot read audio: " + path + (stalled ? kDiskStalledNote : kDiskReadErrorNote);
+}
+inline bool IsDiskFailure(const std::string& error, const char* note) {
+    const std::string ending = note;
+    return error.rfind("Cannot read audio: ", 0) == 0 && error.size() > ending.size() &&
+        error.compare(error.size() - ending.size(), ending.size(), ending) == 0;
+}
+
 // Full path a failure message names; empty when the message carries no absolute
 // path. The one place that reads the "prefix: <absolute path>" shape, so the
 // list row, the detail text and the CSV export cannot drift apart.

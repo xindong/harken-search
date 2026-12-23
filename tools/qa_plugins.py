@@ -205,6 +205,11 @@ class Session:
     def settings(self):
         return self.command(cmd="settings_ui")
 
+    def values_of(self, name) -> dict[str, str]:
+        """Settings of a plugin that are applied."""
+        prefix = f"plugin.{name}."
+        return {key[len(prefix):]: value for key, value in self.plugins()["values"].items() if key.startswith(prefix)}
+
     def edits(self) -> dict[str, str]:
         """Settings of plugins that are not applied yet."""
         return self.plugins()["edits"]

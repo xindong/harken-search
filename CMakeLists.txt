@@ -2748,6 +2748,14 @@ if(Python3_Interpreter_FOUND)
     )
     aura_set_test_labels(TestMacosHostDatabaseSwitchContract core)
     add_test(
+        NAME TestMacosHostAsyncCompletionContract
+        COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_macos_host_async_completion_contract -v
+    )
+    set_tests_properties(TestMacosHostAsyncCompletionContract PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    aura_set_test_labels(TestMacosHostAsyncCompletionContract core)
+    add_test(
         NAME TestHarkenSearchDeliverableNamesScan
         COMMAND ${Python3_EXECUTABLE} -m unittest tests.test_harken_search_deliverable_names_scan -v
     )
@@ -3411,7 +3419,7 @@ target_include_directories(TestWavPackDecode PRIVATE
 )
 target_link_libraries(TestWavPackDecode PRIVATE harken_wavpack)
 target_compile_features(TestWavPackDecode PRIVATE cxx_std_17)
-target_compile_definitions(TestWavPackDecode PRIVATE HARKEN_TEST_WAVPACK_VERIFICATION_COUNT)
+target_compile_definitions(TestWavPackDecode PRIVATE HARKEN_TEST_WAVPACK_VERIFICATION_COUNT HARKEN_TEST_WAVPACK_OPEN_COUNT)
 if(MSVC)
     target_compile_options(TestWavPackDecode PRIVATE /W3 /utf-8)
 endif()
@@ -3597,3 +3605,33 @@ get_property(_harken_build_targets DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERT
 foreach(_harken_wavpack_target IN LISTS _harken_build_targets)
     _harken_attach_decoding_backends(${_harken_wavpack_target})
 endforeach()
+
+# Keep assert() working in test sources for every configuration. Only files under
+# tests/ are touched, so product code in a test is compiled exactly as shipped.
+add_executable(TestAssertionsEnabled EXCLUDE_FROM_ALL tests/test_assertions_enabled.cpp)
+add_test(NAME TestAssertionsEnabled COMMAND TestAssertionsEnabled)
+aura_set_test_labels(TestAssertionsEnabled core)
+set(_harken_test_sources "")
+foreach(_harken_test_target IN LISTS _harken_build_targets ITEMS TestAssertionsEnabled)
+    get_target_property(_harken_target_sources ${_harken_test_target} SOURCES)
+    if(_harken_target_sources)
+        list(APPEND _harken_test_sources ${_harken_target_sources})
+    endif()
+endforeach()
+list(FILTER _harken_test_sources INCLUDE REGEX "^(${CMAKE_CURRENT_SOURCE_DIR}/)?tests/.*[.](c|cpp|mm)$")
+list(REMOVE_DUPLICATES _harken_test_sources)
+if(MSVC)
+    set(_harken_keep_assertions "/FI${CMAKE_CURRENT_SOURCE_DIR}/tests/keep_assertions.h")
+else()
+    set(_harken_keep_assertions "-include;${CMAKE_CURRENT_SOURCE_DIR}/tests/keep_assertions.h")
+endif()
+set_property(SOURCE ${_harken_test_sources} APPEND PROPERTY COMPILE_OPTIONS "${_harken_keep_assertions}")
+
+# tools/behavior_regression_suite.py --full passes the programs the registered tests
+# start. One target builds them in a single parallel pass; naming hundreds of targets
+# on the command line would make MSBuild handle them one after another.
+set(HARKEN_FULL_TEST_PROGRAMS "" CACHE STRING "Targets built by HarkenFullTestPrograms")
+if(HARKEN_FULL_TEST_PROGRAMS)
+    add_custom_target(HarkenFullTestPrograms)
+    add_dependencies(HarkenFullTestPrograms ${HARKEN_FULL_TEST_PROGRAMS})
+endif()

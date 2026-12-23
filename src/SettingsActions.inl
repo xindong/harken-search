@@ -1,6 +1,6 @@
 // Actions such as library repair and avatar editing have their own persistence.
 // Pending preferences are resolved explicitly before entering these tools.
-if (!editor.closePrompt && !editor.action.empty() && editor.action!="import-theme") {
+if (!editor.closePrompt && !editor.action.empty() && editor.action!="import-theme" && editor.action!="update-harken") {
     if (editor.action=="theme-editor" || editor.action=="day-editor" || editor.action=="night-editor" || editor.action=="shortcuts") {
         if (editor.action=="shortcuts") state.showShortcutsDialog=true;
         else {state.themeScheduleEditorPeriod=editor.action=="day-editor"?0:editor.action=="night-editor"?1:-1;state.showThemeEditor=true;}

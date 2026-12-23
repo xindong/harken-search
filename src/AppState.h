@@ -2529,6 +2529,7 @@ struct AppState {
         if (token) token->store(true, std::memory_order_release);
     }
     void requestPauseScanTask() {
+        refreshVisibleMiniWaveformRequests();
         scanStopDisposition.store(
             HarkenSearch::ScanStopDisposition::PauseKeepCommitted,
             std::memory_order_release);
@@ -2921,9 +2922,18 @@ struct AppState {
     int64_t waveformRebuildDetailTotal = 0;
     int64_t waveformRebuildProgress = 0;
     int waveformRebuildSkipped = 0;   // already cached, skipped
-    int waveformRebuildFailed  = 0;   // in waveformFailed set, skipped
+    int waveformRebuildFailed = 0;
+    // Path and worker reason for failures from this full rebuild only.
+    std::vector<std::pair<std::string, std::string>> waveformRebuildFailures;
+    bool showWaveformRebuildFailureDetails = false;
     std::vector<AudioRecord> waveformRebuildBatch;
     int waveformRebuildBatchIdx = 0;
+    // Full rebuild: files whose waveform failed before are held back and done
+    // after every other file, so one bad file cannot slow the whole run.
+    std::set<int64_t> waveformRebuildKnownBadIds;
+    std::vector<AudioRecord> waveformRebuildDeferred;
+    std::chrono::steady_clock::time_point waveformRebuildStartedAt{};
+    std::chrono::steady_clock::time_point waveformRebuildPaceLoggedAt{};
 
     bool idleAssetBackfillActive = false;
     bool idleAssetBackfillOwnsBackfillPool = false;
@@ -2946,6 +2956,15 @@ struct AppState {
     void clearPendingWaveforms(bool cancelWorker = true);
     bool popNextPendingWaveform(std::string& out);
     void removePendingWaveform(const std::string& path);
+    // A visible row found no stored mini waveform. While a waveform rebuild
+    // runs, the rebuild computes that file, so the row is neither decoded on
+    // its own nor looked up again until the rebuild's result arrives; the
+    // rebuild's reset clears the hold. Returns true when the miss is held.
+    bool holdVisibleMiniMissForRebuild(const std::string& path);
+    // Visible rows ask again for their mini waveform: misses and failures
+    // noted while a scan owned the disk are forgotten. Called when the user
+    // pauses a scan and keeps what it found.
+    void refreshVisibleMiniWaveformRequests();
 
     // Panel states
     aura::ui::dock::DockTabGroups dockTabGroups;

@@ -1,6 +1,7 @@
 #include "src/WaveformRebuildRecordWorkflow.h"
 
 #include "src/WaveformExtractor.h"
+#include "src/WaveformRebuildEta.h"
 
 #include <cstdio>
 #include <set>
@@ -282,6 +283,77 @@ int main() {
         const std::vector<std::string> expected{
             miniOnly ? "fullMini:path.wav:42" : "fullDetail:path.wav:42"};
         Check(trace == expected, "full rebuild forces the chosen cache mode");
+    }
+
+    // BUG-20261221-FULL-REBUILD-SLOW: a full rebuild holds files that failed
+    // before until every other file is done, and then still does them.
+    {
+        const std::vector<AudioRecord> library{
+            Record(1, "a.wav"), Record(2, "bad.wav"), Record(3, "b.wav"), Record(4, "c.wav")};
+        const std::set<int64_t> knownBad{2};
+        std::vector<AudioRecord> deferred;
+        std::vector<std::string> trace;
+        FakeFailureSink failure(trace);
+        FakeSubmissionPort submission(trace);
+        submission.accepted = true;
+        std::set<int64_t> queued;
+        const std::set<std::string> previous;
+        WaveformRebuildRecordState state{0, 0, 0, 0, 0, 0};
+        int deferredOutcomes = 0;
+        for (size_t i = 0; i < library.size(); ++i) {
+            auto request = Request(library, state, true, false, false);
+            request.deferIds = &knownBad;
+            request.deferred = &deferred;
+            const auto result = ProcessNextWaveformRebuildRecord(failure, submission, queued, previous, request);
+            if (result.outcome == WaveformRebuildRecordOutcome::Deferred) ++deferredOutcomes;
+            state = result.state;
+        }
+        Check(deferredOutcomes == 1 && deferred.size() == 1 && deferred[0].id == 2,
+              "a file that failed before is held back");
+        Check(trace == std::vector<std::string>{"fullDetail:a.wav:1", "fullDetail:b.wav:3", "fullDetail:c.wav:4"},
+              "every other file is submitted first, in library order");
+        Check(state.progress == 3 && state.offset == 4 && state.batchIndex == 4,
+              "the held-back file moves the cursor but is not counted as done yet");
+
+        // Deferred pass: the pump hands the held-back files over as the batch
+        // and no longer passes the known-bad set.
+        WaveformRebuildRecordState tail{0, state.offset, state.progress, state.failed, state.skipped, state.pending};
+        const auto result = ProcessNextWaveformRebuildRecord(
+            failure, submission, queued, previous, Request(deferred, tail, true, false, false));
+        Check(result.outcome == WaveformRebuildRecordOutcome::Submitted && trace.back() == "fullDetail:bad.wav:2",
+              "the held-back file is still rebuilt, after all the others");
+        Check(result.state.progress == 4, "progress reaches the library total");
+    }
+
+    {
+        // Not a full rebuild: the held-back list is ignored.
+        const std::set<int64_t> knownBad{42};
+        std::vector<AudioRecord> deferred;
+        std::vector<std::string> trace;
+        FakeFailureSink failure(trace);
+        FakeSubmissionPort submission(trace);
+        submission.accepted = true;
+        std::set<int64_t> queued;
+        const std::set<std::string> previous;
+        auto request = Request(batch, InitialState(), false, false, false);
+        request.deferIds = &knownBad;
+        request.deferred = &deferred;
+        const auto result = ProcessNextWaveformRebuildRecord(failure, submission, queued, previous, request);
+        Check(result.outcome == WaveformRebuildRecordOutcome::Submitted && deferred.empty(),
+              "only a full rebuild holds files back");
+    }
+
+    {
+        using aura::waveform_rebuild::EstimateWaveformRebuildPace;
+        const auto early = EstimateWaveformRebuildPace(2, 100, 3.0);
+        Check(!early.remainingSeconds.has_value(), "no time estimate from the first few files");
+        const auto pace = EstimateWaveformRebuildPace(60, 2533, 120.0);
+        Check(pace.filesPerMinute == 30.0, "pace is files per minute");
+        Check(pace.remainingSeconds.has_value() && *pace.remainingSeconds == 2473.0 * 2.0,
+              "remaining time follows the pace so far");
+        const auto done = EstimateWaveformRebuildPace(100, 100, 60.0);
+        Check(done.remainingSeconds.has_value() && *done.remainingSeconds == 0.0, "nothing left means no time left");
+        Check(EstimateWaveformRebuildPace(0, 100, 60.0).filesPerMinute == 0.0, "nothing done yet has no pace");
     }
 
     std::printf(

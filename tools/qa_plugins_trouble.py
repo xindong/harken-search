@@ -17,6 +17,7 @@ from pathlib import Path
 import win32con
 import win32gui
 
+from qa_owned_theme_dialog import start_file_dialog_worker
 from qa_plugins import LIBRARY, PLAYER, PLAYLIST, OtherProgram, Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sdk/tools"))
@@ -55,6 +56,16 @@ def run(options) -> int:
             session.button(accept)
         return offer
 
+    def update_center():
+        return session.command(cmd="update_notice", action="state")["visible"]
+
+    def whole(label):
+        """The button's text is inside the button, and the button inside what is shown."""
+        found = session.until(lambda: next((b for b in reversed(session.buttons()) if b["label"] == label), None), f"button {label}")
+        (left, top, right, bottom), (width, height), clip = found["bounds"], found["text_size"], found["clip"]
+        session.check(right - left >= width and bottom - top >= height and left >= clip[0] and top >= clip[1]
+                      and right <= clip[2] and bottom <= clip[3], f"{label} is drawn whole", found)
+
     def choose(mode):
         session.unfold()
         session.click("plugin-mode")
@@ -71,7 +82,15 @@ def run(options) -> int:
         offer = install(package(options.probe, packages, minHarken="99.0.0"), None)
         session.shot("01-needs-harken")
         session.check(offer["problem"] == 3, "a plugin for a newer Harken is refused", offer)
+        whole("更新 Harken")
         session.button("关闭")
+        session.check(not session.plugins()["offer"] and not update_center(), "closing only closes")
+        install(package(options.probe, packages, minHarken="99.0.0"), "更新 Harken")
+        session.until(update_center, "the refusal leads to the update center")
+        session.settle(6)
+        session.shot("01b-update-center")
+        session.check(not session.plugins()["offer"] and not session.plugins()["plugins"], "nothing was installed")
+        session.command(cmd="update_notice", action="close")
 
         install(package(options.probe, packages))
         session.until(lambda: (session.plugin(NAME) or {}).get("running"), "installed")
@@ -87,6 +106,26 @@ def run(options) -> int:
         session.settle(30)
         panel = session.panel(NAME)
         session.check(not panel["floating"] and panel["rect"] == place, "minimised and back, the panel is where it was", (place, panel))
+
+        # The same from within Settings, where unsaved settings are asked about first.
+        session.unfold()
+        session.click("plugin-mode")
+        session.settle(3)
+        session.click("option-ask")
+        session.check(session.edits(), "there is an unsaved setting")
+        install(package(options.probe, packages, minHarken="99.0.0"), None)
+        session.shot("01c-needs-harken-in-settings")
+        session.button("更新 Harken")
+        session.until(lambda: session.item("keep-editing"), "asks about the unsaved setting")
+        session.click("keep-editing")
+        session.settle(4)
+        session.check(session.settings()["open"] and session.edits() and not update_center(), "keeping on editing loses nothing")
+        install(package(options.probe, packages, minHarken="99.0.0"), "更新 Harken")
+        session.until(lambda: session.item("discard"), "asks again")
+        session.click("discard")
+        session.until(lambda: update_center() and not session.settings()["open"], "Settings give way to the update center")
+        session.check(session.values_of(NAME).get("mode", "ok") == "ok", "the discarded setting was not applied")
+        session.command(cmd="update_notice", action="close")
 
         for mode in ("draw-crash", "draw-throw"):
             session.check(choose(mode) == mode, f"the setting is applied: {mode}")
@@ -239,6 +278,48 @@ def run(options) -> int:
         session.open_settings()
         session.settle(4)
         session.shot("05-after-thread-crash")
+
+        # Files damaged after installing: the card says so and installs the plugin again.
+        session.command(cmd="plugins", set={f"plugin.{NAME}.mode": "ok"}, save=True)
+        session.click("plugin-next")  # 重新启用
+        session.until(lambda: session.plugin(NAME)["running"], "switched on again")
+        installed = Path(session.plugins()["folder"]) / session.plugin(NAME)["folder"]
+        session.check(session.exit(), "Harken closes")
+        (installed / "locale/en.json").write_bytes(b'{"hello":"jello"}')
+        session.start()
+        session.check(session.plugin(NAME)["problem"] == 1 and not session.plugin(NAME)["running"], "the damaged plugin stays off")
+        session.open_settings()
+        session.settle(4)
+        session.shot("06-damaged")
+        whole("重新安装")
+        thread, picked = start_file_dialog_worker(session.desktop, session.identity["pid"],
+                                                  package(options.probe, packages, "1.1.0"), out / "picker.json")
+        session.click("plugin-next")
+        thread.join(30)
+        session.check(picked.get("passed"), "the card asks for the plugin package", picked)
+        session.until(lambda: session.plugins()["offer"], "the package is looked at")
+        session.settle(4)
+        session.shot("07-reinstall-question")
+        whole("重新安装")
+        session.button("重新安装")
+        session.until(lambda: session.plugin(NAME)["running"] and session.plugin(NAME)["problem"] == 0, "installed again")
+        session.check(session.plugin(NAME)["version"] == "1.1.0", "it works again")
+
+        # An installed plugin that wants a newer Harken, as after going back to an older one.
+        installed = Path(session.plugins()["folder"]) / session.plugin(NAME)["folder"]
+        session.check(session.exit(), "Harken closes")
+        manifest = json.loads((installed / "plugin.json").read_text(encoding="utf-8"))
+        (installed / "plugin.json").write_text(json.dumps({**manifest, "minHarken": "99.0.0"}, ensure_ascii=False), encoding="utf-8")
+        session.start()
+        session.check(session.plugin(NAME)["problem"] == 3, "it is not loaded")
+        session.open_settings()
+        session.settle(4)
+        session.shot("08-installed-needs-harken")
+        whole("更新 Harken")
+        session.click("plugin-next")
+        session.until(lambda: update_center() and not session.settings()["open"], "the card leads to the update center")
+        session.check(True, "the card's update button opens the update center")
+        session.command(cmd="update_notice", action="close")
         session.check(session.exit(), "Harken closes")
     finally:
         session.close()

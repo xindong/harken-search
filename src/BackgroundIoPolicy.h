@@ -44,8 +44,15 @@ struct DecoderPrewarmDecision {
     const char* reason = "blocked";
 };
 
+// Stored-mini reads per frame for visible rows while a waveform rebuild runs.
+// They only read the library on the worker's lookup lane; decoding stays with
+// the rebuild.
+inline constexpr int kRebuildVisibleStoredMiniLookupsPerFrame = 4;
+
 struct MiniWaveformWorkerDecision {
     int submitListBudget = 0;
+    // Visible rows may still read stored minis during a rebuild (never decode).
+    int rebuildStoredLookupBudget = 0;
     bool throttleWorker = true;
     bool cancelQueuedListWork = false;
     bool allowCurrentFileFastLane = true;
@@ -246,6 +253,10 @@ inline MiniWaveformWorkerDecision ResolveMiniWaveformWorkerDecision(const Backgr
     if (ctx.waveformRebuildActive || ctx.scanning || ctx.dbSwitchInProgress || ctx.dbSwitchSettling) {
         decision.allowCurrentFileFastLane = false;
         decision.reason = "exclusive_job";
+        if (ctx.waveformRebuildActive && !ctx.scanning &&
+            !ctx.dbSwitchInProgress && !ctx.dbSwitchSettling) {
+            decision.rebuildStoredLookupBudget = kRebuildVisibleStoredMiniLookupsPerFrame;
+        }
         return decision;
     }
     if (IsForegroundCriticalForBackgroundIo(ctx)) {

@@ -1,12 +1,15 @@
 #pragma once
 
 struct AppState;
+struct WaveformResult;
 
 namespace aura::waveform_rebuild {
 
 class WaveformRebuildRuntimeState {
 public:
     void Reset(AppState& state, bool cancelWorkerQueue);
+    void RecordFailure(AppState& state, const WaveformResult& result);
+    void Complete(AppState& state);
 
     bool batchMiniOnly() const noexcept;
     void setBatchMiniOnly(bool value) noexcept;

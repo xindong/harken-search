@@ -15,6 +15,7 @@ enum class WaveformRebuildRecordOutcome {
     NoRecord,
     Duplicate,
     PreviousFailurePersisted,
+    Deferred,
     Submitted,
     Rejected,
 };
@@ -34,6 +35,10 @@ struct WaveformRebuildRecordRequest {
     bool fullMode = false;
     bool incrementalMiniOnly = false;
     bool batchMiniOnly = false;
+    // Full rebuild: records whose id is in deferIds are moved to deferred
+    // instead of being submitted, to be processed after every other file.
+    const std::set<std::int64_t>* deferIds = nullptr;
+    std::vector<AudioRecord>* deferred = nullptr;
 };
 
 struct WaveformRebuildRecordResult {

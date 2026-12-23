@@ -1006,6 +1006,114 @@ aura_set_test_labels(TestBackfillRecoveryWorker db)
 add_test(NAME TestAssetBackfillOverlay COMMAND TestBackfillRecoveryWorker --asset-progress)
 aura_set_test_labels(TestAssetBackfillOverlay db)
 
+# A file the disk cannot deliver is skipped, listed and never blocks a stop.
+add_executable(TestUnreadableAudioFile EXCLUDE_FROM_ALL
+    tests/test_unreadable_audio_file.cpp
+    tests/test_database_link_stubs.cpp
+    tests/test_appstate_link_stubs.cpp
+    src/AppState.cpp
+    src/FileTypeVisibilityPolicy.cpp
+    src/Database.cpp
+    src/CoverReplacementFoundation.cpp
+    src/BackfillQueue.cpp
+    src/ScanFailureHistory.cpp
+    src/BackfillWorkerPool.cpp
+    src/PathUtils.cpp
+    src/platform/file_watcher.cpp
+    src/platform/filesystem_win32.cpp
+    src/Utils.cpp
+    src/MetadataReader.cpp
+    src/SearchQuery.cpp
+    src/AudioEngine.cpp
+    src/platform/audio_playback_miniaudio.cpp
+    src/TagVocabularyMapper.cpp
+    src/DiagnosticsLogger.cpp
+    src/CenterSenseDataSource.cpp
+    src/CenterSenseDsp.cpp
+    src/WaveformExtractor.cpp
+    src/NativeFloatReader.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    ${AURO_AUDIO_TEXT_SOURCE}
+    src/TimeStretch.cpp
+    ${SQLITE_SOURCES}
+)
+target_include_directories(TestUnreadableAudioFile PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
+    ${SQLITE_DIR}
+    ${IMGUI_DIR}
+)
+harken_link_database_behavior_test(TestUnreadableAudioFile)
+target_compile_definitions(TestUnreadableAudioFile PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
+    HARKEN_FILE_READ_TEST_HOOKS
+)
+if(MSVC)
+    target_compile_options(TestUnreadableAudioFile PRIVATE /W3 /MP /utf-8)
+    set_target_properties(TestUnreadableAudioFile PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestUnreadableAudioFile COMMAND TestUnreadableAudioFile)
+aura_set_test_labels(TestUnreadableAudioFile db)
+
+# A full waveform rebuild decodes each file once with unchanged results, a
+# paused scan stops reading, and a stuck file does not hold up the others.
+add_executable(TestFullRebuildSpeed EXCLUDE_FROM_ALL
+    tests/test_full_rebuild_speed.cpp
+    tests/test_database_link_stubs.cpp
+    tests/test_appstate_link_stubs.cpp
+    src/AppState.cpp
+    src/FileTypeVisibilityPolicy.cpp
+    src/Database.cpp
+    src/CoverReplacementFoundation.cpp
+    src/BackfillQueue.cpp
+    src/ScanFailureHistory.cpp
+    src/BackfillWorkerPool.cpp
+    src/PathUtils.cpp
+    src/platform/file_watcher.cpp
+    src/platform/filesystem_win32.cpp
+    src/Utils.cpp
+    src/MetadataReader.cpp
+    src/SearchQuery.cpp
+    src/AudioEngine.cpp
+    src/platform/audio_playback_miniaudio.cpp
+    src/TagVocabularyMapper.cpp
+    src/DiagnosticsLogger.cpp
+    src/CenterSenseDataSource.cpp
+    src/CenterSenseDsp.cpp
+    src/WaveformExtractor.cpp
+    src/NativeFloatReader.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    ${AURO_AUDIO_TEXT_SOURCE}
+    src/TimeStretch.cpp
+    ${SQLITE_SOURCES}
+)
+target_include_directories(TestFullRebuildSpeed PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
+    ${SQLITE_DIR}
+    ${IMGUI_DIR}
+)
+harken_link_database_behavior_test(TestFullRebuildSpeed)
+target_compile_definitions(TestFullRebuildSpeed PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
+    HARKEN_FILE_READ_TEST_HOOKS
+    HARKEN_TEST_DECODER_OPEN_COUNT
+)
+if(MSVC)
+    target_compile_options(TestFullRebuildSpeed PRIVATE /W3 /MP /utf-8)
+    set_target_properties(TestFullRebuildSpeed PROPERTIES
+        LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE"
+        LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+    )
+endif()
+add_test(NAME TestFullRebuildSpeed COMMAND TestFullRebuildSpeed)
+aura_set_test_labels(TestFullRebuildSpeed db)
+
 # T1.3: head+tail+size XXH3 stream hash anti-collision ctest.
 # See docs/plans/2026-04-30-cover-folder-canonical-key-refactor.md (T1.3)
 
@@ -1123,6 +1231,73 @@ if(MSVC)
 endif()
 add_test(NAME TestWaveformFailureQueue COMMAND TestWaveformFailureQueue)
 aura_set_test_labels(TestWaveformFailureQueue db)
+
+# BUG-20261221-MINI-HIDDEN-WHILE-BUSY: stored mini waveforms reach the list
+# during a rebuild, past a file stuck in a read, and again after pause and keep.
+# Real WaveformWorker and Database; the read hook plays the disk that never answers.
+add_executable(TestMiniWaveformWhileBusy EXCLUDE_FROM_ALL
+    tests/test_mini_waveform_while_busy.cpp
+    tests/test_database_link_stubs.cpp
+    tests/test_scan_database_audio_probe_stub.cpp
+    tests/test_appstate_link_stubs.cpp
+    src/AsyncWorker.cpp
+    src/AppState.cpp
+    src/WaveformRebuildRuntimeState.cpp
+    src/FileTypeVisibilityPolicy.cpp
+    src/Database.cpp
+    src/BackfillQueue.cpp
+    src/BackfillWorkerPool.cpp
+    src/PathUtils.cpp
+    src/platform/file_watcher.cpp
+    src/Utils.cpp
+    src/MetadataReader.cpp
+    src/SearchQuery.cpp
+    src/AudioEngine.cpp
+    src/platform/audio_playback_miniaudio.cpp
+    src/TagVocabularyMapper.cpp
+    src/DiagnosticsLogger.cpp
+    src/CenterSenseDataSource.cpp
+    src/CenterSenseDsp.cpp
+    src/WaveformExtractor.cpp
+    src/TimeStretch.cpp
+    src/CoverReplacementFoundation.cpp
+    src/NativeFloatReader.cpp
+    src/platform/audio_data_source_miniaudio.cpp
+    src/platform/filesystem_std.cpp
+    ${AURO_THREAD_ID_SOURCE}
+    ${AURO_SEARCH_TEXT_GB2312_SOURCE}
+    ${AURO_AUDIO_TEXT_SOURCE}
+    ${AURO_MEDIA_FOUNDATION_AUDIO_SOURCE}
+    src/platform/audio_file_miniaudio.cpp
+    ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
+    ${AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE}
+    ${SQLITE_SOURCES}
+)
+target_include_directories(TestMiniWaveformWhileBusy PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty
+    ${SQLITE_DIR}
+    ${IMGUI_DIR}
+)
+harken_link_database_behavior_test(TestMiniWaveformWhileBusy)
+if(WIN32)
+    target_sources(TestMiniWaveformWhileBusy PRIVATE src/platform/filesystem_win32.cpp)
+    target_link_libraries(TestMiniWaveformWhileBusy PRIVATE mfplat mfreadwrite mfuuid)
+endif()
+target_compile_definitions(TestMiniWaveformWhileBusy PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX SQLITE_ENABLE_FTS5
+    AURO_TEST_REAL_ASYNC_WORKER=1
+    AURO_TEST_WAV_DATABASE_AUDIO_PROBE=1
+    AURO_TEST_EXTERNAL_PATH_ATTRIBUTES=1
+    HARKEN_FILE_READ_TEST_HOOKS
+)
+if(MSVC)
+    target_compile_options(TestMiniWaveformWhileBusy PRIVATE /W3 /MP /utf-8)
+    set_target_properties(TestMiniWaveformWhileBusy PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE" LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE")
+endif()
+add_test(NAME TestMiniWaveformWhileBusy COMMAND TestMiniWaveformWhileBusy)
+aura_set_test_labels(TestMiniWaveformWhileBusy db)
 
 add_executable(TestScanPauseResume EXCLUDE_FROM_ALL
     tests/test_scan_pause_resume.cpp
@@ -3005,6 +3180,17 @@ set_tests_properties(TestWaveformRebuildRecordWorkflowBoundary PROPERTIES
     TIMEOUT 60
 )
 aura_set_test_labels(TestWaveformRebuildRecordWorkflowBoundary core stage4)
+
+add_test(
+    NAME TestFullRebuildFailureCountContract
+    COMMAND ${Python3_EXECUTABLE} -m pytest -q
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_full_rebuild_failure_count_contract.py"
+)
+set_tests_properties(TestFullRebuildFailureCountContract PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    TIMEOUT 60
+)
+aura_set_test_labels(TestFullRebuildFailureCountContract core)
 
 add_executable(TestWaveformRebuildBatchLifecycle EXCLUDE_FROM_ALL
     tests/test_waveform_rebuild_batch_lifecycle.cpp
@@ -6341,6 +6527,8 @@ foreach(_auro_db_behavior_target
     TestTrigramE2E
     TestFuzzySearchPrd
     TestBackfillRecoveryWorker
+    TestUnreadableAudioFile
+    TestFullRebuildSpeed
     TestScanWaveformCacheContract
     TestWaveformFailureQueue
     TestImportPrecomputeWaveform
@@ -7217,6 +7405,8 @@ foreach(_auro_utils_test IN ITEMS
     TestTrigramE2E
     TestFuzzySearchPrd
     TestBackfillRecoveryWorker
+    TestUnreadableAudioFile
+    TestFullRebuildSpeed
     TestScanWaveformCacheContract
     TestWaveformFailureQueue
     TestScanPauseResume
@@ -7295,6 +7485,8 @@ set(AURO_WAVEFORM_TEXT_ENCODING_TARGETS
     TestTrigramE2E
     TestFuzzySearchPrd
     TestBackfillRecoveryWorker
+    TestUnreadableAudioFile
+    TestFullRebuildSpeed
     TestScanWaveformCacheContract
     TestScanPauseResume
     TestImportPrecomputeWaveform
@@ -7364,6 +7556,8 @@ set(AURO_METADATA_LEGACY_TAG_CONTENT_TARGETS
     TestTrigramE2E
     TestFuzzySearchPrd
     TestBackfillRecoveryWorker
+    TestUnreadableAudioFile
+    TestFullRebuildSpeed
     TestScanWaveformCacheContract
     TestScanPauseResume
     TestImportPrecomputeWaveform
@@ -7394,6 +7588,8 @@ set(AURO_SEARCH_TEXT_GB2312_TARGETS
     TestTrigramE2E
     TestFuzzySearchPrd
     TestBackfillRecoveryWorker
+    TestUnreadableAudioFile
+    TestFullRebuildSpeed
     TestScanWaveformCacheContract
     TestScanPauseResume
     TestImportPrecomputeWaveform
@@ -7650,7 +7846,7 @@ endif()
 foreach(_auro_diagnostics_test IN ITEMS
     TestStage6FileWatcherProbe TestStage6PlaybackLoadSeekProbe TestStage6ScanTerminalThroughputProbe
     TestSearchSemanticMatrix TestDbSearchFacets TestTrigramE2E TestFuzzySearchPrd
-    TestBackfillRecoveryWorker TestScanWaveformCacheContract TestScanPauseResume
+    TestBackfillRecoveryWorker TestUnreadableAudioFile TestFullRebuildSpeed TestScanWaveformCacheContract TestScanPauseResume
     TestImportPrecomputeWaveform TestCoverClickPerf TestCoverDiagnostics TestStartupReconciliation
     TestProcessedFileExport TestSingleChannelExport TestSearchWorkspace TestMultiTabSync
     TestSubPlaylists TestSetPlaylistParent TestCubaseDirectInsertContract TestDatabaseFeatures

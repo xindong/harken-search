@@ -751,7 +751,7 @@
         if(editor.open && !editor.closePrompt && editor.action=="update-harken"){
             editor.action.clear();state.showUpdateCenter=true;editor.open=false;ImGui::CloseCurrentPopup();
         }
-        RunPlugins(state);
+        if(RunPlugins(state) && editor.open) requestAction("update-harken");
 #endif
         editor.hadChildPopup=ImGui::GetCurrentContext()->OpenPopupStack.Size>ImGui::GetCurrentContext()->BeginPopupStack.Size;
         ImGui::PopFont();

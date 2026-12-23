@@ -329,6 +329,7 @@ std::string StoreScanFailureReport(const ScanFailureReportInput& input, const st
     ScanFailureHistoryStore store(directory);
     if (!store.Enabled()) return refuse(store.Error());
     ScanFailureReport report = MakeScanFailureReport(input);
+    report.id = input.id;
     if (!store.Save(report)) return refuse(store.Error());
     store.PruneExpired(nowMs);
     if (error) error->clear();

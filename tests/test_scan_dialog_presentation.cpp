@@ -235,6 +235,16 @@ int main(int argc, char** argv) {
     Check(ClassifyScanFailure(entryReadFailure) == ScanFailureCategory::Path, "unreadable entry is a path failure");
     Check(IsScanFailureEntryRead(entryReadFailure), "unreadable entry is distinguishable from a folder failure");
     Check(!IsScanFailureEntryRead("Cannot read directory: X:/lib"), "folder failures are not entry failures");
+    // A disk that cannot deliver a file is told apart from a damaged file.
+    const auto diskError = UnreadableAudioMessage("X:/lib/a (1).wav", false);
+    const auto diskStall = UnreadableAudioMessage("/Volumes/D/b.wav", true);
+    Check(ClassifyScanFailure(diskError) == ScanFailureCategory::Read &&
+              ClassifyScanFailure(diskStall) == ScanFailureCategory::Read, "disk failures are read failures");
+    Check(IsDiskFailure(diskError, kDiskReadErrorNote) && !IsDiskFailure(diskError, kDiskStalledNote) &&
+              IsDiskFailure(diskStall, kDiskStalledNote), "read error and no response are told apart");
+    Check(!IsDiskFailure("Failed to read audio info: X:/a.wav", kDiskReadErrorNote), "a damaged file is not a disk failure");
+    Check(ScanFailurePathText(diskError) == "X:/lib/a (1).wav" && ScanFailurePathText(diskStall) == "/Volumes/D/b.wav",
+          "disk failure rows keep the full path");
     Check(ScanFailureSubject(entryReadFailure) == "BOM_\xF0\x9F\x92\xA5.wav",
           "unreadable entry row names the file");
     Check(ScanFailurePathText(entryReadFailure) == "X:/lib/BOM_\xF0\x9F\x92\xA5.wav",

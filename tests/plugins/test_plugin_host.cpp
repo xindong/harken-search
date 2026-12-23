@@ -189,6 +189,16 @@ void Failing() {
     session.Restart();
     CHECK(!session.Probe().Running() && session.Probe().problem == Problem::Broken);
     CHECK(session.Install(Probe("test.probe", "1.0.1")) == Problem::None && session.Probe().Running());
+
+    // Damaged while Harken is open, after its library was loaded: switching it on again finds out,
+    // and installing the same package again repairs it without a restart.
+    session.host->SetEnabled(session.Probe(), false);
+    Frame(*session.host);
+    Write(session.folder / session.Probe().folder / "locale/en.json", R"({"hello":"Jello"})");
+    session.host->SetEnabled(session.Probe(), true);
+    CHECK(!session.Probe().Running() && session.Probe().problem == Problem::Broken);
+    CHECK(session.Install(Probe("test.probe", "1.0.1")) == Problem::None);
+    CHECK(session.Probe().Running() && session.Probe().problem == Problem::None);
 }
 
 void Compatibility() {
