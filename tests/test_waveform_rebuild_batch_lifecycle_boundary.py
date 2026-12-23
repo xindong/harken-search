@@ -54,7 +54,7 @@ def test_batch_lifecycle_owns_load_and_completion_transaction():
         assert removed not in load_branch
     assert load_branch.index("lifecycle.finalization.stampAttempted") < load_branch.index(
         'DIAG_SYSTEM_FMT("Database"'
-    ) < load_branch.index("g_waveformRebuildRuntimeState.Reset(state, false)")
+    ) < load_branch.index("g_waveformRebuildRuntimeState.Complete(state)")
 
 
 def test_batch_lifecycle_has_one_way_dependencies():

@@ -2,10 +2,9 @@
 progress line ("fail: N"); before, only files skipped up front were counted, so a
 rebuild over unreadable files showed fail: 0.
 
-The counting sits in the app's frame loop, which has no unit seam; the real-app run
-with injected read faults is in the card's evidence. This contract keeps the wiring."""
+The runtime records and retains failures when the frame loop drains results.
+This contract keeps the app's counting and completion UI wired to that runtime."""
 from pathlib import Path
-import re
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,16 +17,16 @@ def test_worker_marks_full_rebuild_results():
     assert "result.fullRebuild = req.fullRebuild;" in source
 
 
-def test_failed_full_rebuild_result_counts_once_and_not_when_cancelled():
+def test_failed_full_rebuild_result_reaches_the_completion_notice():
     main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-    match = re.search(
-        r"if \(res\.fullRebuild && state\.waveformRebuildActive && state\.waveformRebuildFullMode &&\s*"
-        r"res\.errorCode != \"cancelled\"\) \{\s*\+\+state\.waveformRebuildFailed;\s*\}\s*"
-        r"state\.waveformFailed\.insert\(res\.filePath\);",
-        main,
-    )
-    assert match, "failed full-rebuild results must add to waveformRebuildFailed before being recorded"
-    assert main.count("++state.waveformRebuildFailed;") == 1
+    assert main.count("g_waveformRebuildRuntimeState.RecordFailure(state, res);") == 1
+    assert (
+        "g_waveformRebuildRuntimeState.RecordFailure(state, res);\n"
+        "                state.waveformFailed.insert(res.filePath);"
+    ) in main
+    assert main.count("g_waveformRebuildRuntimeState.Complete(state);") == 1
+    assert "LibraryTaskKind::Waveform, Phase::Failed" in main
+    assert "const auto& [path, code] = failures[" in main
 
 
 def test_rebuild_does_not_close_before_the_last_result_is_read():

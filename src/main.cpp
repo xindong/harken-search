@@ -14345,7 +14345,7 @@ static void PumpWaveformRebuild(AppState& state) {
                 rebuildSeconds,
                 aura::waveform_rebuild::EstimateWaveformRebuildPace(
                     state.waveformRebuildProgress, state.waveformRebuildTotal, rebuildSeconds).filesPerMinute);
-            g_waveformRebuildRuntimeState.Reset(state, false);
+            g_waveformRebuildRuntimeState.Complete(state);
             return;
         }
     }
@@ -33267,11 +33267,20 @@ static std::vector<LibraryTaskRow> BuildLibraryTaskRows(
     };
 
     const bool waveformMenuVisible = state.waveformMenuVisibleFrame >= ImGui::GetFrameCount() - 1;
-    pushDerivedRow(LibraryTaskKind::Waveform, state.waveformRebuildActive && !waveformMenuVisible,
-                   state.waveformRebuildProgress, state.waveformRebuildTotal,
-                   L(Ctx_RebuildWaveform), &state.waveformTaskWasActive, &state.waveformTaskDoneAt,
-                   &state.waveformTaskLastPhase,
-                   state.waveformRebuildCancel && !state.waveformRebuildActive);
+    if (!state.waveformRebuildActive && !state.waveformRebuildFailures.empty()) {
+        state.waveformTaskWasActive = false;
+        state.waveformTaskDoneAt = 0.0;
+        char detail[96];
+        std::snprintf(detail, sizeof(detail), L(ScanUi_FailuresTitleFmt),
+                      static_cast<int>(state.waveformRebuildFailures.size()));
+        rows.push_back({LibraryTaskKind::Waveform, Phase::Failed, L(Ctx_RebuildWaveform), detail});
+    } else {
+        pushDerivedRow(LibraryTaskKind::Waveform, state.waveformRebuildActive && !waveformMenuVisible,
+                       state.waveformRebuildProgress, state.waveformRebuildTotal,
+                       L(Ctx_RebuildWaveform), &state.waveformTaskWasActive, &state.waveformTaskDoneAt,
+                       &state.waveformTaskLastPhase,
+                       state.waveformRebuildCancel && !state.waveformRebuildActive);
+    }
     pushDerivedRow(LibraryTaskKind::Cover, state.coverRebuildActive,
                    state.coverRebuildProgress, state.coverRebuildTotal,
                    L(Set_RebuildCoverIndex), &state.coverTaskWasActive, &state.coverTaskDoneAt,
@@ -33562,6 +33571,7 @@ static void DrawLibraryTaskToasts(AppState& state, const std::vector<LibraryTask
                     if (stoppable) state.RequestMetadataBatchCancel();
                     else if (row.kind == LibraryTaskKind::Scan) state.scanTaskNotice.Dismiss();
                     else if (row.kind == LibraryTaskKind::Similarity) state.manualSimilarityNotice.Dismiss();
+                    else if (row.kind == LibraryTaskKind::Waveform) state.waveformRebuildFailures.clear();
                     else if (row.kind == LibraryTaskKind::Update) state.updateTaskDismissed = true;
                     else if (row.kind == LibraryTaskKind::Wwise) state.wwiseTaskDismissed = true;
                     else if (row.kind == LibraryTaskKind::Metadata) state.metadataTaskDismissed = true;
@@ -33580,10 +33590,18 @@ static void DrawLibraryTaskToasts(AppState& state, const std::vector<LibraryTask
 
             ImGui::SetCursorScreenPos(origin);
             ImGui::InvisibleButton("##row", ImVec2(closable ? rowWidth - 18.0f : rowWidth, 20.0f));
-            if (ImGui::IsItemHovered()) HarkenSearch::SetTooltipUngated("%s  ·  %s", row.title, row.detail.c_str());
-            if (ImGui::IsItemClicked() && !closable) {
-                if (row.kind == LibraryTaskKind::Scan) state.showScanDialog = true;
-                else if (row.kind == LibraryTaskKind::Similarity) state.showScanSimilarityDialog = true;
+            const bool waveformFailure = row.kind == LibraryTaskKind::Waveform && failed;
+            if (ImGui::IsItemHovered()) {
+                HarkenSearch::SetTooltipUngated("%s  ·  %s", row.title,
+                    waveformFailure ? L(ScanUi_ViewFailures) : row.detail.c_str());
+            }
+            if (ImGui::IsItemClicked()) {
+                if (waveformFailure) {
+                    state.showWaveformRebuildFailureDetails = true;
+                } else if (!closable) {
+                    if (row.kind == LibraryTaskKind::Scan) state.showScanDialog = true;
+                    else if (row.kind == LibraryTaskKind::Similarity) state.showScanSimilarityDialog = true;
+                }
             }
 
             // 进度条
@@ -37425,6 +37443,64 @@ void RenderUI(AppState& state) {
         if (aura::ui::ActionButton(L(Cancel), ImVec2(100, 35), aura::ui::ButtonVariant::Quiet)) {
             ImGui::CloseCurrentPopup();
         }
+        }
+        aura::ui::EndAlertDialog();
+    }
+
+    constexpr char waveformFailurePopup[] = "##WaveformRebuildFailureDetails";
+    if (state.showWaveformRebuildFailureDetails) {
+        state.showWaveformRebuildFailureDetails = false;
+        ImGui::OpenPopup(waveformFailurePopup);
+    }
+    const auto* waveformFailureViewport = ImGui::GetMainViewport();
+    PlaceDialogInMainViewport(waveformFailurePopup,
+        std::min(460.f, waveformFailureViewport->WorkSize.x - 32.f),
+        waveformFailureViewport->WorkSize.y - 32.f);
+    if (aura::ui::BeginAlertDialog(waveformFailurePopup, L(Ctx_RebuildWaveform))) {
+        {
+            ReadingTextScope reading;
+            EscClosePopup();
+            const auto& failures = state.waveformRebuildFailures;
+            if (failures.empty()) {
+                ImGui::CloseCurrentPopup();
+            } else {
+                ImGui::Text(L(ScanUi_FailuresTitleFmt), static_cast<int>(failures.size()));
+                const float rowHeight = ImGui::GetTextLineHeightWithSpacing() + 6.f;
+                const float height = std::min(220.f, rowHeight * failures.size() + 12.f);
+                BeginTransientScrollbarChild("WaveformRebuildFailures", ImVec2(0, height), false);
+                if (BeginTransientScrollbarTable("##waveformFailures", 2, ImGuiTableFlags_SizingStretchSame)) {
+                    ImGuiListClipper clipper;
+                    clipper.Begin(static_cast<int>(failures.size()));
+                    while (clipper.Step()) {
+                        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                            const auto& [path, code] = failures[static_cast<size_t>(i)];
+                            const auto name = BaseNameFromUtf8Path(path);
+                            const char* reason = L(ScanUi_FailedOther);
+                            if (code == "decoder_init_failed" || code == "decoder_read_failed" ||
+                                code == "read_failed" || code == "read_stalled") {
+                                reason = L(ScanUi_FailedEntry);
+                            } else if (code == "empty_audio" || code == "mini_waveform_empty") {
+                                reason = L(ScanUi_FailedEmpty);
+                            } else if (code == "detail_save_db_failed" || code == "mini_save_db_failed") {
+                                reason = L(ScanUi_FailedSave);
+                            }
+                            ImGui::TableNextRow();
+                            ImGui::TableSetColumnIndex(0);
+                            ImGui::TextUnformatted(name.c_str());
+                            if (ImGui::IsItemHovered())
+                                HarkenSearch::SetTooltipUngated("%s", path.c_str());
+                            ImGui::TableSetColumnIndex(1);
+                            ImGui::TextUnformatted(reason);
+                            if (ImGui::IsItemHovered() && !code.empty())
+                                HarkenSearch::SetTooltipUngated("%s", code.c_str());
+                        }
+                    }
+                    ImGui::EndTable();
+                }
+                ImGui::EndChild();
+                if (aura::ui::ActionButton(L(Done), ImVec2(100.f, 32.f), aura::ui::ButtonVariant::PrimarySearch))
+                    ImGui::CloseCurrentPopup();
+            }
         }
         aura::ui::EndAlertDialog();
     }
@@ -49260,12 +49336,7 @@ void RenderUI(AppState& state) {
                     }
                     continue;
                 }
-                // The progress line's "fail" count covers files the rebuild itself
-                // could not read, not only the ones it skipped up front.
-                if (res.fullRebuild && state.waveformRebuildActive && state.waveformRebuildFullMode &&
-                    res.errorCode != "cancelled") {
-                    ++state.waveformRebuildFailed;
-                }
+                g_waveformRebuildRuntimeState.RecordFailure(state, res);
                 state.waveformFailed.insert(res.filePath);
                 state.meterFollowupPending.erase(res.filePath);
                 state.waveformWorker.enqueueFailurePersistence(res);

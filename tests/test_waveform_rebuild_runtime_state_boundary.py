@@ -30,8 +30,8 @@ for token in (
     assert token in HEADER, token
 
 assert MAIN.count("g_waveformRebuildRuntimeState;") == 1
-assert MAIN.count("g_waveformRebuildRuntimeState.Reset(") == 4
-assert MAIN.count("g_waveformRebuildRuntimeState.Reset(state,") == 4
+assert MAIN.count("g_waveformRebuildRuntimeState.Reset(") == 3
+assert MAIN.count("g_waveformRebuildRuntimeState.Complete(state)") == 1
 assert "runtimeState_.Reset(state_, false);" in RECOVERY_ADAPTER
 for removed in (
     "ResetWaveformRebuildRuntimeState",
