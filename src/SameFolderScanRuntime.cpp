@@ -1,6 +1,7 @@
 #include "SameFolderScanRuntime.h"
 
 #include "clippackage/ClipPackageFormat.h"
+#include "clippackage/ReaperProject.h"
 #include "platform/filesystem.h"
 
 #include <algorithm>
@@ -74,7 +75,7 @@ struct SameFolderScanRuntime::Impl {
             while (iterator.Next(entry, &iteratorError) ==
                    Platform::FileSystem::DirectoryReadStatus::Entry) {
                 if (isCanceled(request.generation)) break;
-                if (!entry.isRegularFile) continue;
+                if (!entry.isRegularFile || harken::reaper_project::IsInternalPath(entry.pathUtf8)) continue;
 
                 std::string extension =
                     std::filesystem::u8path(entry.pathUtf8).extension().u8string();
@@ -86,7 +87,9 @@ struct SameFolderScanRuntime::Impl {
                 static const std::unordered_set<std::string> kAudioExtensions = {
                     ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension};
                 if (harken::clippackage::IsOfflinePath(extension) ||
-                    kAudioExtensions.find(extension) == kAudioExtensions.end()) {
+                    (harken::reaper_project::IsProjectPath(extension)
+                        ? !harken::reaper_project::IsIndexable(std::filesystem::u8path(entry.pathUtf8))
+                        : kAudioExtensions.find(extension) == kAudioExtensions.end())) {
                     continue;
                 }
 

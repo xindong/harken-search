@@ -26,6 +26,7 @@ struct ProcessLaunchResult {
 struct ProcessLaunchOptions {
     bool noWindow = true;
     bool inheritHandles = false;
+    bool hideWindow = false;
 };
 
 enum class ProcessRunStatus {

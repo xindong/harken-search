@@ -940,6 +940,13 @@
   },
   {
    "kind": "windows-only-block",
+   "key": "src/ReaperBridgeClient.cpp|wchar_t isolatedPipe[256]{};|1",
+   "status": "mac-not-needed",
+   "feature": "隔离测试用的 REAPER 通道名覆盖",
+   "reason": "只在隔离测试构建里读取环境变量，避免自动化测试连到正在使用的 REAPER，不是用户功能"
+  },
+  {
+   "kind": "windows-only-block",
    "key": "src/SettingsActions.inl|const bool registered=IsRegisteredAsDefault();|1",
    "status": "mac-not-needed",
    "feature": "设为系统默认播放器",
@@ -1129,6 +1136,20 @@
    "status": "mac-not-needed",
    "feature": "启动器文件系统测试钩子",
    "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/clippackage/ReaperEditRunner.cpp|#include \"ReaperExportScript.h\"|1",
+   "status": "pending",
+   "feature": "DAW 工作台：裁边/音量后用 REAPER 重新渲染",
+   "card": "REQ-20261215-REAPER-PROJECT-LIBRARY"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/clippackage/ReaperEditRunner.cpp|namespace {|1",
+   "status": "pending",
+   "feature": "DAW 工作台：裁边/音量后用 REAPER 重新渲染",
+   "card": "REQ-20261215-REAPER-PROJECT-LIBRARY"
   },
   {
    "kind": "windows-only-block",

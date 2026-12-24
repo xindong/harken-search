@@ -16,6 +16,7 @@
 #include "BackfillQueue.h"
 #include "BackfillWorkerPool.h"
 #include "clippackage/ClipPackageFormat.h"
+#include "clippackage/ReaperProject.h"
 #include "BackgroundIoPolicy.h"
 #include "CoverModule.h"  // InvalidateCoverForPath clears stale UI artwork after a path change.
 #include "CoverWallSelectionKey.h"
@@ -1229,6 +1230,12 @@ static bool isAudioFile(const std::string& ext) {
     std::transform(lower.begin(), lower.end(), lower.begin(),
                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return AUDIO_EXTENSIONS.find(lower) != AUDIO_EXTENSIONS.end();
+}
+
+static bool isIndexableFile(const fs::path& path, const std::string& extension) {
+    if (harken::reaper_project::IsInternalPath(path.u8string())) return false;
+    if (harken::reaper_project::IsProjectPath(extension)) return harken::reaper_project::IsIndexable(path);
+    return isAudioFile(extension);
 }
 
 // 系统/临时/回收站等绝不应该扫描的目录名（大小写不敏感比较）
@@ -7940,7 +7947,9 @@ Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter
     // Include only known audio extensions
     if (filter.includeOnlyKnownExts) {
         bq.whereClause += " AND " + col_sec("extension") + " COLLATE NOCASE IN ("
-            "'.wav','.wave','.mp3','.flac','.ogg','.aiff','.aif','.m4a','.wma','.wv','.clippackage')";
+            "'.wav','.wave','.mp3','.flac','.ogg','.aiff','.aif','.m4a','.wma','.wv','.clippackage'";
+        if (harken::reaper_project::AppEnabled) bq.whereClause += ",'.rpp'";
+        bq.whereClause += ")";
     }
     if (filter.losslessWavPackOnly) {
         bq.whereClause += " AND (" + col_sec("extension") + " COLLATE NOCASE IS NOT '.wv' OR " +
@@ -8225,6 +8234,7 @@ int64_t Database::searchFilesCount(const SearchFilter& filter) {
 
         std::unordered_set<std::string> known;
         for (const char* ext : kKnownExts) known.insert(ext);
+        if (harken::reaper_project::AppEnabled) known.insert(harken::reaper_project::Extension);
 
         std::unordered_map<std::string, int64_t> byExt;
         sqlite3_stmt* stmt = nullptr;
@@ -15041,7 +15051,7 @@ Database::RelinkSearchResult Database::collectRelinkSources(
                 const auto nativePath = Utf8ToPath(entry.pathUtf8);
                 auto ext = nativePath.extension().string();
                 std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                if (!isAudioFile(ext)) continue;
+                if (!isIndexableFile(nativePath, ext)) continue;
 
                 std::string diskName = PathToUtf8(nativePath.filename());
                 const auto fileInfo = Platform::FileSystem::ProbeRegularFile(entry.pathUtf8);
@@ -15946,6 +15956,7 @@ static std::string ReaperImportFormatFromExtension(std::string ext) {
     if (ext == ".m4a") return "M4A";
     if (ext == ".wma") return "WMA";
     if (ext == harken::clippackage::Extension) return harken::clippackage::Format;
+    if (harken::reaper_project::IsProjectPath(ext)) return harken::reaper_project::Format;
     if (ext == ".wv") return "WV";
     return "Unknown";
 }
@@ -15960,7 +15971,7 @@ static bool BuildReaperImportAudioRecord(const std::string& pathUtf8, AudioRecor
         if (!fileInfo.isRegularFile) return false;
 
         const std::string ext = PathToUtf8(path.extension());
-        if (!isAudioFile(ext)) return false;
+        if (!isIndexableFile(path, ext)) return false;
 
         out.filePath = PathToUtf8(path);
         out.fileName = PathToUtf8(path.filename());
@@ -17771,6 +17782,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
             else if (ext == ".m4a") record.format = "M4A";
             else if (ext == ".wma") record.format = "WMA";
             else if (ext == harken::clippackage::Extension) record.format = harken::clippackage::Format;
+            else if (harken::reaper_project::IsProjectPath(ext)) record.format = harken::reaper_project::Format;
             else if (ext == ".wv") record.format = "WV";
             else record.format = "Unknown";
         };
@@ -19253,7 +19265,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 // 导致整个根目录 total=0、errors=1，看起来就像整个文件夹被漏收。
                 try {
                 // Skip hidden, system, and temporary files or directories.
-                if (isHiddenPath(rawPath)) {
+                if (harken::reaper_project::IsInternalPath(entry.pathUtf8) || isHiddenPath(rawPath)) {
                     continue;
                 }
 
@@ -19266,7 +19278,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 } else if (isFile) {
                     std::string ext;
                     try { ext = PathToUtf8(rawPath.extension()); } catch (...) {}
-                    if (isAudioFile(ext)) {
+                    if (isIndexableFile(rawPath, ext)) {
                         stats.total++;
                         if (callback && (stats.total % 200 == 0)) {
                             try { callback(completed.load(), stats.total, PathToUtf8(rawPath.filename()), false); } catch (...) {}
@@ -24758,8 +24770,32 @@ void Database::startFileSystemWatcher(const std::vector<std::string>& watchDirec
 
         const auto newExtension = GetExtensionUtf8(event.path);
         const auto oldExtension = GetExtensionUtf8(event.oldPath);
-        const bool newIsAudio = isAudioFile(newExtension);
-        const bool oldIsAudio = isAudioFile(oldExtension);
+        const auto isCandidate = [](const std::string& path, const std::string& extension) {
+            return !harken::reaper_project::IsInternalPath(path) &&
+                   (isAudioFile(extension) ||
+                    (harken::reaper_project::AppEnabled && harken::reaper_project::IsProjectPath(extension)));
+        };
+        const bool newIsAudio = isCandidate(event.path, newExtension);
+        const bool oldIsAudio = isCandidate(event.oldPath, oldExtension);
+
+        if (harken::reaper_project::AppEnabled && harken::reaper_project::IsInternalPath(event.path) &&
+            (event.type == FileSystemWatcher::EventType::FileRenamed ||
+             event.type == FileSystemWatcher::EventType::FileAdded)) {
+            const auto marker = Utf8ToPath(event.path);
+            if (marker.filename() == "preview.json" && marker.parent_path().filename() == harken::reaper_project::Sidecar) {
+                const auto folder = marker.parent_path().parent_path();
+                const auto folderUtf8 = PathToUtf8(folder);
+                Platform::FileSystem::DirectoryIterator iterator;
+                if (!harken::reaper_project::IsInternalPath(folderUtf8) && iterator.Open(folderUtf8, false, true)) {
+                    Platform::FileSystem::DirectoryEntry entry;
+                    while (iterator.Next(entry) == Platform::FileSystem::DirectoryReadStatus::Entry) {
+                        if (entry.isRegularFile && harken::reaper_project::IsProjectPath(entry.pathUtf8))
+                            handleFileSystemEvent(entry.pathUtf8, true, false, false);
+                    }
+                }
+            }
+            return;
+        }
 
         switch (event.type) {
             case FileSystemWatcher::EventType::FileAdded:
@@ -24877,7 +24913,8 @@ void Database::notifyWatcherChange(WatcherChangeType type, const std::string& pa
 }
 
 void Database::handleFileSystemEvent(const std::string& filePath, bool isAdded, bool isDeleted, bool isModified) {
-    if (!m_db || filePath.empty() || harken::clippackage::IsOfflinePath(filePath)) return;
+    if (!m_db || filePath.empty() || harken::clippackage::IsOfflinePath(filePath) ||
+        harken::reaper_project::IsInternalPath(filePath)) return;
 
     const auto pathStatus = Platform::FileSystem::ProbePath(filePath);
     if (isDeleted) {
@@ -24913,6 +24950,7 @@ void Database::handleFileSystemEvent(const std::string& filePath, bool isAdded, 
 
         record.extension = GetExtensionUtf8(filePath);
         if (harken::clippackage::IsPackagePath(record.extension)) record.format = harken::clippackage::Format;
+        if (harken::reaper_project::IsProjectPath(record.extension)) record.format = harken::reaper_project::Format;
         record.fileSize = fileInfo.sizeBytes;
         record.fileMtime = Platform::FileSystem::LastWriteTimeUnixSeconds(filePath);
         if (!readAudioFileInfo(path, record.sampleRate, record.channels, record.totalFrames,

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <string>
 
@@ -23,6 +24,21 @@ PipeExchangeResult ExchangeMessage(
         return result;
     }
     timeoutMilliseconds = (std::max)(1, timeoutMilliseconds);
+#if ARIS_PREVIEW_ISOLATION && defined(_WIN32)
+    wchar_t isolatedPipe[256]{};
+    if (pipeName == kDefaultPipeName) {
+        size_t length = 0;
+        const auto error = _wgetenv_s(&length, isolatedPipe, L"ARIS_REAPER_BRIDGE_PIPE_NAME");
+        if (error != 0 || length != 0) {
+            const std::wstring_view candidate(isolatedPipe);
+            if (error != 0 || candidate.rfind(L"\\\\.\\pipe\\", 0) != 0) {
+                result.detail = "invalid isolated REAPER bridge pipe";
+                return result;
+            }
+            pipeName = candidate;
+        }
+    }
+#endif
     const auto exchange = Platform::NamedPipe::ExchangeMessage(
         pipeName, message, static_cast<uint32_t>(timeoutMilliseconds));
     result.systemError = exchange.systemError;
