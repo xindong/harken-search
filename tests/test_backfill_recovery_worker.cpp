@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -1700,9 +1701,55 @@ int testAssetBackfillNoticeUsesRemainingCount() {
     return failures;
 }
 
+int testWorkerPoolConcurrentLifecycle() {
+    int failures = 0;
+    const fs::path root = makeTempRoot("backfill_pool_lifecycle");
+    const std::string dbPath = (root / "library.db").string();
+    Database db;
+    if (!db.open(dbPath)) {
+        check(false, "open isolated lifecycle test database", failures);
+        fs::remove_all(root);
+        return failures;
+    }
+
+    aura::BackfillQueue queue;
+    queue.onDbOpened(dbPath, 1);
+    aura::BackfillWorkerPool pool;
+    constexpr int attempts = 32;
+    for (int i = 0; i < attempts; ++i) {
+        std::promise<void> release;
+        const auto begin = release.get_future().share();
+        pool.start(dbPath, 1, &queue, 2);
+        std::thread replacement([&] {
+            begin.wait();
+            pool.start(dbPath, 1, &queue, 2);
+        });
+        std::thread stop([&] {
+            begin.wait();
+            pool.stop();
+        });
+        release.set_value();
+        replacement.join();
+        stop.join();
+        pool.stop();
+    }
+    check(!pool.running(), "concurrent replacement and stop both return", failures);
+    pool.start(dbPath, 1, &queue, 1);
+    check(pool.running(), "pool can restart after concurrent lifecycle operations", failures);
+    pool.stop();
+    check(!pool.running(), "final stop drains the replacement pool", failures);
+    queue.shutdown();
+    db.close();
+    fs::remove_all(root);
+    return failures;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--concurrent-lifecycle") {
+        return testWorkerPoolConcurrentLifecycle() == 0 ? 0 : 1;
+    }
     if (argc == 2 && std::string(argv[1]) == "--asset-progress") {
         const int coverFailures = testWorkerPoolMarksForegroundCoverNoSourceTerminal(true);
         return coverFailures + testAssetBackfillNoticeUsesRemainingCount() == 0 ? 0 : 1;
