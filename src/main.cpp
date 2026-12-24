@@ -11190,24 +11190,20 @@ void PumpDeferredWaveformDetail(AppState& state) {
 
 }
 
-// 移除整个目录后用它一次清完，避免逐个文件查表/删纹理造成的界面卡顿。
-static void ClearWaveformUiCachesForFolderPrefix(AppState& state, const std::string& folderPrefix) {
-    if (folderPrefix.empty()) return;
-    const auto hasPrefix = [&](const std::string& path) {
-        return path.size() >= folderPrefix.size() &&
-            _strnicmp(path.c_str(), folderPrefix.c_str(), folderPrefix.size()) == 0;
-    };
+// Sweep the caches once when a folder removal completes.
+template <typename MatchesPath>
+static void ClearWaveformUiCachesMatching(AppState& state, MatchesPath matchesPath) {
     for (auto it = state.waveformCache.begin(); it != state.waveformCache.end();) {
-        it = hasPrefix(it->first) ? state.waveformCache.erase(it) : std::next(it);
+        it = matchesPath(it->first) ? state.waveformCache.erase(it) : std::next(it);
     }
     for (auto it = state.waveformFailed.begin(); it != state.waveformFailed.end();) {
-        it = hasPrefix(*it) ? state.waveformFailed.erase(it) : std::next(it);
+        it = matchesPath(*it) ? state.waveformFailed.erase(it) : std::next(it);
     }
     for (auto it = state.waveformMiniCacheMiss.begin(); it != state.waveformMiniCacheMiss.end();) {
-        it = hasPrefix(*it) ? state.waveformMiniCacheMiss.erase(it) : std::next(it);
+        it = matchesPath(*it) ? state.waveformMiniCacheMiss.erase(it) : std::next(it);
     }
     for (auto it = g_miniWaveTextureCache.begin(); it != g_miniWaveTextureCache.end();) {
-        if (!hasPrefix(it->first)) { ++it; continue; }
+        if (!matchesPath(it->first)) { ++it; continue; }
         if (it->second.textureId != 0) DeleteMiniWaveTexture(it->second.textureId);
         it = g_miniWaveTextureCache.erase(it);
     }
@@ -17173,8 +17169,16 @@ void FinalizeFolderSubtreeDbRemoval(AppState& state,
             })) {
         state.clearSelection();
     }
-    // 目录移除：按前缀一次清完，逐条遍历在万级文件时会明显卡一下。
-    ClearWaveformUiCachesForFolderPrefix(state, canonTarget + "\\");
+#ifdef _WIN32
+    const std::string folderPrefix = canonTarget + "\\";
+    ClearWaveformUiCachesMatching(state, [&](const std::string& path) {
+        return path.size() >= folderPrefix.size() &&
+            _strnicmp(path.c_str(), folderPrefix.c_str(), folderPrefix.size()) == 0;
+    });
+#else
+    // Use the committed row paths so case-distinct Mac folders keep their cache entries.
+    ClearWaveformUiCachesMatching(state, removedPath);
+#endif
     if (loadedFileRemoved || currentRecordRemoved) {
         state.audioEngine.stop();
         state.audioEngine.clearCurrentWaveformVisual();

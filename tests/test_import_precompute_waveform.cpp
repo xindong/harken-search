@@ -237,8 +237,17 @@ static void checkScanDialogPrecomputeControlContract() {
           "BDD: Native scan logs when the mini waveform warm-drain budget expires before full completion");
     check(source.find("ScanComplete: total=%d added=%d updated=%d skipped=%d removed=%d errors=%d ingested=%d ingestMs=%lld cancelled=%d waveformCacheRequested=%d") != std::string::npos,
           "BDD: Native scan completion is emitted independently from waveform cache drain completion");
-    check(source.find("state.database.consumePostProcessCoverRefresh()") != std::string::npos &&
-              source.find("aura::ConsumeCoverBackfillUiRefresh()") != std::string::npos,
+    const size_t postProcessRefresh =
+        source.find("state.database.consumePostProcessCoverRefresh()");
+    const size_t backfillRefresh =
+        source.find("aura::ConsumeCoverBackfillUiRefresh(state.backfillDbGeneration);",
+                    postProcessRefresh);
+    const size_t coverDebtUpdate =
+        source.find("MarkScanReadyToWorkCoversSatisfied(state);", postProcessRefresh);
+    check(postProcessRefresh < backfillRefresh && backfillRefresh < coverDebtUpdate &&
+              source.find("if (backfillCoverRefresh && !state.dbSwitchInProgress)",
+                          coverDebtUpdate) < source.find("RefreshScanReadyToWorkState(state);",
+                                                        coverDebtUpdate),
           "BDD: Main UI consumes deferred cover refresh signals before clearing ready-to-work cover debt");
     check(source.find("completionCounts.coverUnresolved > 0") != std::string::npos &&
               source.find("state.database.getScanForegroundCompletionCounts(") != std::string::npos,
@@ -311,13 +320,24 @@ static void checkScanDialogPrecomputeControlContract() {
     check(source.find("} else if (state.scanCompletionPending.load(std::memory_order_acquire) &&\n                   state.scanTotal.load() > 0) {") != std::string::npos &&
               source.find("} else if (state.scanSummaryToastUntil > ImGui::GetTime() && state.scanTotal.load() > 0) {") != std::string::npos,
           "BDD: Status bar only promotes to the completed import toast after foreground completion debt fully settles");
-    check(source.find("L(Main_IndexReadyNote)") == std::string::npos &&
-              source.find("ImGui::TextDisabled(L(Main_MiniWaveBackfillNote));") != std::string::npos,
-          "BDD: Fast scan completion keeps one concise background mini-wave note");
-    check(source.find("if (!state.settings.cacheWaveformsOnScan) {") != std::string::npos &&
-              source.find("ImGui::TextDisabled(L(Main_MiniWaveBackfillNote));") != std::string::npos &&
-              ledgerEntryContains(ledger, "Main_MiniWaveBackfillNote", u8"波形后台渐进补齐"),
-          "BDD: Fast scan completion toast still discloses background mini waveform fill after Done becomes available");
+    const std::string appState = readFirstExistingTextFile({"src/AppState.h"});
+    const std::string beginScan = extractFunctionBody(appState, "void beginScanWorkflow(");
+    const std::string activity = extractFunctionBody(source, "static bool ScanActivityIndicatorVisible(");
+    const size_t backgroundFlag = activity.find("if (!state.scanMiniWaveformsContinueInBackground.load(");
+    const size_t queueCheck = activity.find("state.backfillQueue.snapshot()", backgroundFlag);
+    check(source.find("state.beginScanWorkflow(state.settings.cacheWaveformsOnScan);") != std::string::npos &&
+              beginScan.find("scanMiniWaveformsContinueInBackground.store(!requireMiniWaveforms,") != std::string::npos &&
+              backgroundFlag < queueCheck &&
+              activity.find("return false;", backgroundFlag) < queueCheck,
+          "BDD: Fast scan alone enables the activity indicator for deferred mini-wave work");
+    check(activity.find("return queuedBackfillJobs > 0", queueCheck) != std::string::npos &&
+              activity.find("snapshot.inFlight > 0", queueCheck) != std::string::npos &&
+              activity.find("snapshot.pendingTableRows > 0", queueCheck) != std::string::npos &&
+              source.find("if (scanIsCleanup || scanView.surface != HarkenSearch::ScanDialogSurface::Progress)\n"
+                          "            DrawScanActivityIndicator(state, statusTextH);") != std::string::npos &&
+              extractFunctionBody(source, "static void ResetScanDialogResult(")
+                      .find("scanMiniWaveformsContinueInBackground") == std::string::npos,
+          "BDD: The status bar signals remaining background work after the scan result can close");
     check(source.find("const auto scanView = HarkenSearch::BuildScanDialogView({") != std::string::npos &&
               scanPresentation.find("if (input.scanning || input.completionPending) {") != std::string::npos &&
               scanPresentation.find("view.surface = ScanDialogSurface::Progress;") != std::string::npos,
@@ -349,7 +369,7 @@ static void checkScanDialogPrecomputeControlContract() {
               source.find("if (scanView.canStop) {") != std::string::npos &&
               source.find("L(Main_StopBtn)") != std::string::npos,
           "BDD: Foreground completion keeps the stop choice actionable");
-    const size_t doneButtonBlock = source.find("if (aura::ui::ActionButton(L(Done), ImVec2(100.f, 32.f)");
+    const size_t doneButtonBlock = source.find("if (aura::ui::ActionButton(L(Done), doneSize,");
     const size_t doneButtonClose = doneButtonBlock == std::string::npos
         ? std::string::npos
         : source.find("ImGui::CloseCurrentPopup();", doneButtonBlock);
@@ -359,8 +379,16 @@ static void checkScanDialogPrecomputeControlContract() {
             : source.substr(doneButtonBlock, doneButtonClose - doneButtonBlock);
     check(!doneButtonBody.empty(),
           "BDD: Scan dialog Done button body is inspectable");
-    check(source.find("state.isScanning = false;\n                        state.needsDatabaseRefresh = true;") != std::string::npos &&
-              doneButtonBody.find("ResetScanDialogResult(state);") != std::string::npos,
+    const size_t scanOutcome = source.find("state.setScanOutcome(",
+                                          source.find("state.beginScanWorkflow("));
+    const size_t scanFinished = source.find("state.isScanning = false;", scanOutcome);
+    const size_t queueRefresh = source.find("state.needsDatabaseRefresh = true;", scanFinished);
+    const std::string resetResult = extractFunctionBody(source, "static void ResetScanDialogResult(");
+    check(scanOutcome < scanFinished && scanFinished < queueRefresh && queueRefresh < doneButtonBlock &&
+              doneButtonBody.find("ResetScanDialogResult(state);") != std::string::npos &&
+              resetResult.find("state.needsDatabaseRefresh = true;") <
+                  resetResult.find("state.clearScanWorkflowState();") &&
+              resetResult.find("state.needsDatabaseRefresh = false;") == std::string::npos,
           "BDD: Scan completion queues refresh before the result Done button clears presentation state");
     check(doneButtonBody.find("state.needsDatabaseRefresh = false;") == std::string::npos,
           "BDD: Result Done does not cancel the queued database refresh");
@@ -1015,10 +1043,19 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
             : source.substr(popup, nextDialog - popup);
 
     check(!clearCacheBlock.empty(), "folder remove-path confirmation block is discoverable");
-    check(clearCacheBlock.find("removeFolderSubtreeFromDb(targetPath)") != std::string::npos,
-          "BDD: Folder-tree remove path deletes all Aris DB records for the subtree");
-    check(clearCacheBlock.find("FinalizeFolderSubtreeDbRemoval(state, targetPath, removed)") != std::string::npos,
-          "BDD: Folder-tree remove path runs full UI/database refresh finalization");
+    const std::string removalWorker = extractFunctionBody(source, "static void StartFolderSubtreeRemoval(");
+    check(clearCacheBlock.find("StartFolderSubtreeRemoval(state, targetPath, g_pendingClearCacheDbGeneration);") != std::string::npos &&
+              removalWorker.find("state.folderRemoval.Start(generation, path,") != std::string::npos &&
+              removalWorker.find("database->removeFolderSubtreeFromLibraryOnWorker(target)") != std::string::npos,
+          "BDD: Folder-tree confirmation starts background database removal for the selected subtree");
+    const std::string removalPump = extractFunctionBody(source, "void PumpFolderSubtreeRemoval(");
+    const std::string macHost = readFirstExistingTextFile({"src/platform/macos_app_host.mm"});
+    const std::string windowsHost = readFirstExistingTextFile({"src/WindowsMain.cpp"});
+    check(removalPump.find("state.folderRemoval.Poll(state.backfillDbGeneration)") != std::string::npos &&
+              removalPump.find("FinalizeFolderSubtreeDbRemoval(state, completed->path, completed->result)") != std::string::npos &&
+              macHost.find("PumpFolderSubtreeRemoval(state);") != std::string::npos &&
+              windowsHost.find("PumpFolderSubtreeRemoval(state);") != std::string::npos,
+          "BDD: Both hosts finalize completed folder removal on the active library's frame");
     check(clearCacheBlock.find("clearWaveformCacheByFolder(targetPath)") == std::string::npos,
           "BDD: Folder-tree remove path does not regress to waveform-only cache clearing");
     check(clearCacheBlock.find(u8"波形缓存记录") == std::string::npos,
@@ -1027,8 +1064,8 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
     const std::string removeDbPopupBody =
         extractFunctionBody(source, "static void RenderRemoveFolderDbConfirmPopup");
     check(!removeDbPopupBody.empty(), "folder remove-path secondary confirmation body can be inspected");
-    check(removeDbPopupBody.find("removeFolderSubtreeFromDb(targetPath)") != std::string::npos,
-          "BDD: Secondary folder remove path entry deletes all Aris DB records for the subtree");
+    check(removeDbPopupBody.find("StartFolderSubtreeRemoval(state, targetPath, state.pendingRemoveFolderDbGeneration);") != std::string::npos,
+          "BDD: Secondary folder confirmation starts the same subtree removal worker");
     const std::string ledger = readFirstExistingTextFile({"locale/harken.ui.strings.json"});
     check(removeDbPopupBody.find("L(Main_ClearPathExplainWrap)") != std::string::npos &&
               ledgerEntryContains(ledger, "Main_ClearPathExplainWrap", u8"数据库记录"),
@@ -1047,11 +1084,19 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
         finalizerBody = extractFunctionBody(source, "void FinalizeFolderSubtreeDbRemoval");
     }
     check(!finalizerBody.empty(), "folder removal finalizer body can be inspected");
-    check(finalizerBody.find("ClearAllWaveformUiCaches(state)") != std::string::npos,
-          "BDD: Folder removal clears mini/main waveform UI caches on the same frame");
+    const std::string cacheSweep = extractFunctionBody(source, "static void ClearWaveformUiCachesMatching(");
+    check(finalizerBody.find("std::binary_search(result.removedPaths.begin(), result.removedPaths.end(), path)") != std::string::npos &&
+              finalizerBody.find("ClearWaveformUiCachesMatching(state, removedPath);") != std::string::npos &&
+              cacheSweep.find("matchesPath(it->first) ? state.waveformCache.erase(it)") != std::string::npos &&
+              cacheSweep.find("if (!matchesPath(it->first))") != std::string::npos &&
+              cacheSweep.find("g_miniWaveTextureCache.erase(it)") != std::string::npos,
+          "BDD: Mac folder removal clears waveform data and textures for committed row paths in the completion frame");
     check(finalizerBody.find("state.audioEngine.clearCurrentWaveformVisual()") != std::string::npos,
           "BDD: Folder removal clears the currently rendered waveform visual");
-    check(finalizerBody.find("RefreshFolderTreeAfterDbRemoval(state)") != std::string::npos,
+    const std::string treeRefresh = extractFunctionBody(source, "static void RefreshFolderTreeAfterDbRemoval(");
+    check(finalizerBody.find("RefreshFolderTreeAfterDbRemoval(state, canonTarget)") != std::string::npos &&
+              treeRefresh.find("state.database.getFolderHierarchyFromIndex(") != std::string::npos &&
+              treeRefresh.find("state.setFolderHierarchy(std::move(refreshedTree), state.currentDbPathUtf8)") != std::string::npos,
           "BDD: Folder removal rebuilds and reloads the folder tree");
     check(finalizerBody.find("ForceCoverWallReload(state)") != std::string::npos,
           "BDD: Folder removal refreshes cover/facet caches after deleted rows");
@@ -1068,8 +1113,8 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
     });
     check(!databaseSource.empty(), "Database.cpp source is readable for folder remove-path latency contract");
     const std::string removeFolderBody =
-        extractFunctionBody(databaseSource, "int Database::removeFolderSubtreeFromDb");
-    check(!removeFolderBody.empty(), "Database::removeFolderSubtreeFromDb body can be inspected");
+        extractFunctionBody(databaseSource, "FolderSubtreeRemovalResult Database::removeFolderSubtreeFromDbImpl(");
+    check(!removeFolderBody.empty(), "Database::removeFolderSubtreeFromDbImpl body can be inspected");
     check(removeFolderBody.find("compactCachePackageBestEffort") == std::string::npos,
           "BDD: Folder remove path does not run synchronous cache-package compact/VACUUM from the confirm action");
     check(removeFolderBody.find("CREATE TEMP TABLE IF NOT EXISTS temp.remove_folder_subtree_candidates") != std::string::npos,
