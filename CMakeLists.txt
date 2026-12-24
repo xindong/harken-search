@@ -2097,6 +2097,24 @@ endif()
 #     $<TARGET_FILE_DIR:HarkenSearch>/resources
 # )
 
+# The isolated QA configuration compiles branches of WindowsMain.cpp that the default build never
+# sees, and its command chain sits close to MSVC's block-nesting limit (C1061). Compile that one
+# file the isolated way so CI notices before someone needs an isolated package. New isolation-only
+# commands belong in HandleQaIsolationCommand, not in the chain.
+if(MSVC AND WIN32 AND NOT ARIS_PREVIEW_ISOLATION)
+    add_library(HarkenSearchIsolationCompileCheck OBJECT EXCLUDE_FROM_ALL src/WindowsMain.cpp)
+    target_compile_definitions(HarkenSearchIsolationCompileCheck PRIVATE
+        $<TARGET_PROPERTY:HarkenSearch,COMPILE_DEFINITIONS>
+        ARIS_PREVIEW_ISOLATION=1
+        ARIS_PREVIEW_ISOLATION_ROOT_UTF8="${CMAKE_CURRENT_BINARY_DIR}/Testing/isolation-compile-check")
+    target_include_directories(HarkenSearchIsolationCompileCheck PRIVATE
+        $<TARGET_PROPERTY:HarkenSearch,INCLUDE_DIRECTORIES>)
+    target_compile_options(HarkenSearchIsolationCompileCheck PRIVATE
+        $<TARGET_PROPERTY:HarkenSearch,COMPILE_OPTIONS>)
+    target_link_libraries(HarkenSearchIsolationCompileCheck PRIVATE
+        $<TARGET_PROPERTY:HarkenSearch,LINK_LIBRARIES>)
+endif()
+
 # Optional pre-build step closes a running HarkenSearch.exe so the linker can replace it without LNK1104.
 option(AURA_BUILD_CLOSE_RUNNING_AURO "Force-close running HarkenSearch.exe before linking" OFF)
 if(WIN32 AND AURA_BUILD_CLOSE_RUNNING_AURO)
