@@ -2,12 +2,16 @@
 #include "ReaperBridgeProtocol.h"
 #include "ClipPackageDrop.h"
 #include "clippackage/ClipPackageFormat.h"
+#include "clippackage/ReaperProject.h"
 
 #include <windows.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <queue>
 #include <string>
@@ -29,6 +33,11 @@ static std::queue<InsertBatchRequest> g_insertQueue;
 static std::mutex g_queueMutex;
 
 using fn_InsertMedia = int (*)(const char*, int);
+using fn_CountSelectedTracks = int (*)(ReaProject*);
+using fn_GetSelectedTrack = MediaTrack* (*)(ReaProject*, int);
+using fn_GetActiveTake = void* (*)(MediaItem*);
+using fn_GetMediaItemTake_Source = PCM_source* (*)(void*);
+using fn_GetMediaSourceType = void (*)(PCM_source*, char*, int);
 using fn_GetCursorPosition = double (*)(void);
 using fn_SetEditCurPos = void (*)(double, bool, bool);
 using fn_CountMediaItems = int (*)(ReaProject*);
@@ -46,6 +55,11 @@ using fn_Undo_EndBlock = void (*)(const char*, int);
 using fn_ShowConsoleMsg = void (*)(const char*);
 
 static fn_InsertMedia InsertMedia_fn = nullptr;
+static fn_CountSelectedTracks CountSelectedTracks_fn = nullptr;
+static fn_GetSelectedTrack GetSelectedTrack_fn = nullptr;
+static fn_GetActiveTake GetActiveTake_fn = nullptr;
+static fn_GetMediaItemTake_Source GetMediaItemTake_Source_fn = nullptr;
+static fn_GetMediaSourceType GetMediaSourceType_fn = nullptr;
 static fn_GetCursorPosition GetCursorPosition_fn = nullptr;
 static fn_SetEditCurPos SetEditCurPos_fn = nullptr;
 static fn_CountMediaItems CountMediaItems_fn = nullptr;
@@ -66,6 +80,11 @@ static fn_ShowConsoleMsg ShowConsoleMsg_fn = nullptr;
 
 static bool LoadReaperAPI() {
     LOAD_API(InsertMedia);
+    LOAD_API(CountSelectedTracks);
+    LOAD_API(GetSelectedTrack);
+    LOAD_API(GetActiveTake);
+    LOAD_API(GetMediaItemTake_Source);
+    LOAD_API(GetMediaSourceType);
     LOAD_API(GetCursorPosition);
     LOAD_API(SetEditCurPos);
     LOAD_API(CountMediaItems);
@@ -266,6 +285,22 @@ static bool InsertBatchAtEditCursor(
     std::string& error)
 {
     error.clear();
+    MediaTrack* projectTrack = nullptr;
+    const bool insertsProject = std::any_of(filePaths.begin(), filePaths.end(), [](const std::string& path) {
+        return harken::reaper_project::IsProjectPath(path);
+    });
+    if (insertsProject) {
+        if (!CountSelectedTracks_fn || !GetSelectedTrack_fn || !GetActiveTake_fn ||
+            !GetMediaItemTake_Source_fn || !GetMediaSourceType_fn) {
+            error = "REAPER 无法插入原生工程";
+            return false;
+        }
+        if (CountSelectedTracks_fn(nullptr) == 1) projectTrack = GetSelectedTrack_fn(nullptr, 0);
+        if (!projectTrack) {
+            error = "请在 REAPER 只选中一条目标轨道";
+            return false;
+        }
+    }
     for (const std::string& path : filePaths) {
         if (!Utf8FileExists(path)) {
             error = "文件不存在或不可读：" + path;
@@ -287,7 +322,21 @@ static bool InsertBatchAtEditCursor(
         const int inserted = InsertMedia_fn(filePaths[fileIndex].c_str(), 0);
         std::vector<MediaItem*> newItems = FindNewItems(itemsBefore);
         createdItems.insert(createdItems.end(), newItems.begin(), newItems.end());
-        if (inserted <= 0 || newItems.empty()) {
+        const bool nativeProject = harken::reaper_project::IsProjectPath(filePaths[fileIndex]);
+        if (nativeProject && inserted > 0 && newItems.size() == 1) {
+            char sourceType[64]{};
+            if (auto* take = GetActiveTake_fn(newItems.front())) {
+                if (auto* source = GetMediaItemTake_Source_fn(take))
+                    GetMediaSourceType_fn(source, sourceType, sizeof(sourceType));
+            }
+            if (GetMediaItemTrack_fn(newItems.front()) != projectTrack || std::string_view(sourceType) != "RPP_PROJECT") {
+                error = "REAPER 未在所选轨道插入可编辑的工程";
+                RollBackBatch(createdItems, tracksBefore, originalCursor);
+                if (Undo_EndBlock_fn) Undo_EndBlock_fn("Harken Search: REAPER batch rolled back", -1);
+                return false;
+            }
+        }
+        if (inserted <= 0 || newItems.empty() || (nativeProject && newItems.size() != 1)) {
             error = "REAPER 插入第 " + std::to_string(fileIndex + 1) + " 个文件失败";
             RollBackBatch(createdItems, tracksBefore, originalCursor);
             if (Undo_EndBlock_fn) Undo_EndBlock_fn("Harken Search: REAPER batch rolled back", -1);
@@ -368,6 +417,44 @@ static bool OnAction(int command, int) {
 static void OnTimer() { ProcessInsertQueue(); }
 static bool HookCommand(int command, int flag) { return OnAction(command, flag); }
 
+static bool RegisterProjectExportAction(HINSTANCE instance, int resourceId, const char* filename) {
+    using GetResourcePath = const char* (*)();
+    using AddRemoveReaScript = int (*)(bool, int, const char*, bool);
+    auto resourcePath = reinterpret_cast<GetResourcePath>(g_rec->GetFunc("GetResourcePath"));
+    auto registerScript = reinterpret_cast<AddRemoveReaScript>(g_rec->GetFunc("AddRemoveReaScript"));
+    const auto embedded = FindResourceW(instance, MAKEINTRESOURCEW(resourceId), MAKEINTRESOURCEW(10));
+    if (!resourcePath || !registerScript || !embedded) return false;
+    try {
+        const auto bytes = static_cast<const char*>(LockResource(LoadResource(instance, embedded)));
+        const auto size = SizeofResource(instance, embedded);
+        if (!bytes || !size) return false;
+        namespace fs = std::filesystem;
+        const auto directory = fs::u8path(resourcePath()) / "Scripts" / "HarkenSearch";
+        fs::create_directories(directory);
+        const auto script = directory / filename;
+        std::string existing;
+        if (fs::is_regular_file(script) && fs::file_size(script) == size) {
+            std::ifstream file(script, std::ios::binary);
+            existing.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        }
+        if (std::string_view(existing) != std::string_view(bytes, size)) {
+            auto temporary = script;
+            temporary += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
+            std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+            file.write(bytes, size);
+            file.close();
+            if (!file || !MoveFileExW(temporary.c_str(), script.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                std::error_code ignored;
+                fs::remove(temporary, ignored);
+                return false;
+            }
+        }
+        return registerScript(true, 0, script.u8string().c_str(), true) != 0;
+    } catch (...) {
+        return false;
+    }
+}
+
 extern "C" __declspec(dllexport)
 int ReaperPluginEntry(HINSTANCE instance, reaper_plugin_info_t* rec) {
     if (!rec) {
@@ -419,6 +506,11 @@ int ReaperPluginEntry(HINSTANCE instance, reaper_plugin_info_t* rec) {
     g_pipeThread = CreateThread(nullptr, 0, PipeServerThread, nullptr, 0, nullptr);
     if (harken::clippackage::AppEnabled && g_pipeThread)
         harken::reaper::RegisterClipPackageDrop(instance, rec);
+
+    if (g_pipeThread &&
+        (!RegisterProjectExportAction(instance, 101, "Harken_ExportProject.lua") ||
+         !RegisterProjectExportAction(instance, 102, "Harken_ExportProjectToFolder.lua")) && ShowConsoleMsg_fn)
+        ShowConsoleMsg_fn("[Harken Search] Could not register the project export actions\n");
 
     if (ShowConsoleMsg_fn) {
         const std::string message = "[Harken Search] REAPER bridge " +

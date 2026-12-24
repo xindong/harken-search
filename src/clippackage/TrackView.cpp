@@ -3,9 +3,13 @@
 #include "ClipPackageFormat.h"
 #include "Draft.h"
 #include "PackageWriter.h"
+#include "ReaperEditRunner.h"
+#include "ReaperProject.h"
 #include "Timeline.h"
 
 #include "AppState.h"
+#include "DAWPanel.h"
+#include "DawBridgeInstaller.h"
 #include "HarkenSearchMetrics.h"
 #include "HarkenSearchWidgets.h"
 #include "Localization.h"
@@ -41,6 +45,7 @@
 #include <locale>
 #include <memory>
 #include <optional>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -75,6 +80,7 @@ struct PackageKey {
 // waveform renderer draws, converted once when the read completes.
 struct Arrangement {
     Timeline timeline;
+    std::optional<reaper_project::Preview> project;
     // Indexed like timeline.tracks[track].events[event].
     std::vector<std::vector<WaveformData>> waveforms;
 };
@@ -107,6 +113,45 @@ Arrangement ToArrangement(Timeline&& timeline) {
     return arrangement;
 }
 
+Timeline ReadReaperTimeline(const reaper_project::Preview& preview, const std::atomic<bool>& cancelled) {
+    Timeline timeline;
+    timeline.duration = preview.Duration();
+    timeline.hasPreview = true;
+    for (const auto& source : preview.tracks) {
+        if (cancelled.load()) throw std::runtime_error("Preview cancelled");
+        Track track;
+        track.name = source.name;
+        track.auditionSource = PathToUtf8(source.stem);
+        WaveformExtractResult stem;
+        WaveformExtractor::ExtractMini(track.auditionSource, 2048, stem, false, &cancelled);
+        const auto count = stem.peaks.size();
+        for (const auto& item : source.items) {
+            if (item.duration <= 0.0) continue;
+            Event event;
+            event.name = track.name;
+            event.start = item.start;
+            event.duration = item.duration;
+            if (stem.ok && count > 0) {
+                const auto first = std::min(count - 1, static_cast<size_t>(item.start / timeline.duration * count));
+                const auto last = std::clamp(
+                    static_cast<size_t>(std::ceil((item.start + item.duration) / timeline.duration * count)),
+                    first + 1, count);
+                auto& waveform = event.waveform;
+                waveform.peaks.assign(stem.peaks.begin() + first, stem.peaks.begin() + last);
+                if (stem.minPeaks.size() == count)
+                    waveform.minPeaks.assign(stem.minPeaks.begin() + first, stem.minPeaks.begin() + last);
+                waveform.channels = 1;
+                waveform.sampleRate = stem.sampleRate;
+                waveform.samplesPerPeak = stem.samplesPerPeak;
+                waveform.ok = true;
+            }
+            track.events.push_back(std::move(event));
+        }
+        timeline.tracks.push_back(std::move(track));
+    }
+    return timeline;
+}
+
 // Reads one arrangement at a time off the UI thread and keeps only the result
 // for the most recent package. Changing the package never blocks the UI: the
 // running read is asked to stop and its result is dropped when it returns.
@@ -130,9 +175,9 @@ class ArrangementLoader {
                 return;
             const bool current = !cancel_->load() && workerKey_ == wanted_;
             try {
-                Timeline timeline = worker_.get();
+                Arrangement arrangement = worker_.get();
                 if (current)
-                    arrangement_ = ToArrangement(std::move(timeline));
+                    arrangement_ = std::move(arrangement);
             } catch (...) {
                 if (current)
                     failed_ = true;
@@ -144,8 +189,14 @@ class ArrangementLoader {
         workerKey_ = wanted_;
         cancel_ = std::make_shared<std::atomic<bool>>(false);
         worker_ = std::async(std::launch::async, [path = wanted_.path, cancel = cancel_] {
+            if (reaper_project::IsProjectPath(path)) {
+                auto preview = reaper_project::ReadPreview(Utf8ToPath(path));
+                auto result = ToArrangement(ReadReaperTimeline(preview, *cancel));
+                result.project = std::move(preview);
+                return result;
+            }
             const auto cancelled = [cancel] { return cancel->load(); };
-            return ReadTimeline(Utf8ToPath(path), cancelled);
+            return ToArrangement(ReadTimeline(Utf8ToPath(path), cancelled));
         });
     }
 
@@ -159,7 +210,7 @@ class ArrangementLoader {
     std::optional<Arrangement> arrangement_;
     bool failed_ = false;
     std::shared_ptr<std::atomic<bool>> cancel_;
-    std::future<Timeline> worker_;
+    std::future<Arrangement> worker_;
 };
 
 ArrangementLoader& Loader() {
@@ -502,9 +553,10 @@ void DrawLanes(AppState& state, const PackageKey& package, const Arrangement& ar
             ImGui::TableSetColumnIndex(0);
             const auto rowY = ImGui::GetCursorPosY();
             ImGui::SetCursorPosY(rowY + std::max(0.0f, (rowHeight - ImGui::GetFrameHeight()) * 0.5f));
-            const auto stem = std::to_string(index) + ".wav";
+            const bool nativeProject = reaper_project::IsProjectPath(package.path);
+            const std::string stem = nativeProject ? FileNameOf(track.auditionSource) : std::to_string(index) + ".wav";
             const bool solo = currentStem == stem;
-            const bool canSolo = CanSolo(track, timeline.duration);
+            const bool canSolo = nativeProject ? !track.auditionSource.empty() : CanSolo(track, timeline.duration);
             ImGui::BeginDisabled(!canSolo);
             // A soloed track keeps its lit button under the pointer as well; the
             // hover tint would otherwise hide the new state right after the click.
@@ -515,10 +567,19 @@ void DrawLanes(AppState& state, const PackageKey& package, const Arrangement& ar
             }
             if (ImGui::Button(L(ClipTracks_SoloButton))) {
                 const bool running = audio.isPlaying() && audio.getLoadedFilePath() == package.path;
-                const float position = running ? audio.getPlaybackPosition() : 0.0f;
+                const float position = (nativeProject && audio.getLoadedFilePath() == package.path) || running
+                    ? audio.getPlaybackPosition() : 0.0f;
                 // Leaving solo reloads the package itself, which plays its mix.
                 PrepareAuditionFile prepare;
-                if (!solo) {
+                if (!solo && nativeProject) {
+                    prepare = [source = Utf8ToPath(package.path), index,
+                               expected = track.auditionSource]() -> AuditionFile {
+                        const auto preview = reaper_project::ReadPreview(source);
+                        if (index >= preview.tracks.size() || PathToUtf8(preview.tracks[index].stem) != expected)
+                            return {};
+                        return std::make_shared<const std::string>(expected);
+                    };
+                } else if (!solo) {
                     prepare = [source = Utf8ToPath(package.path), track, duration = timeline.duration,
                                stem]() -> AuditionFile {
                         auto wave = NewWaveDirectory();
@@ -588,6 +649,9 @@ struct DraftPlaylistKey {
 
 struct DraftWorkbench {
     Draft editor;
+    DraftTime nativeDuration = 0;
+    // Imported start and end of each trimmable REAPER clip; a trim can be dragged back to them.
+    std::map<ClipId, std::pair<DraftTime, DraftTime>> nativeTrimmable;
     ClipId selected = 0;
     std::size_t track = 0;
     bool trackSelected = false;
@@ -737,6 +801,18 @@ void ReportDraft(AppState& state, DraftWorkbench& workbench, const char* status,
     state.loadErrorToastUntil = ImGui::GetTime() + 5;
 }
 
+// A stem can disappear or be cut short while its project stays open; the next
+// solo or play says so instead of going silent. Only headers are read.
+bool ReaperPreviewReadable(const std::string& project)
+{
+    try {
+        reaper_project::ReadPreview(Utf8ToPath(project));
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 void SetDraftAudition(AppState& state, DraftWorkbench& workbench, bool play)
 {
     auto& audio = state.audioEngine;
@@ -766,7 +842,8 @@ bool SwitchDraft(AppState& state, DraftWorkbench& workbench, DraftContent conten
         ReportDraft(state, workbench, L(ClipDraft_SaveFailed));
         return false;
     }
-    if (state.audioEngine.getLoadedFilePath() == workbench.auditionId)
+    if (state.audioEngine.getLoadedFilePath() == workbench.auditionId ||
+        reaper_project::IsProjectPath(state.audioEngine.getLoadedFilePath()))
         state.audioEngine.stop();
     workbench.editor.Reset(std::move(content));
     workbench.selected = 0;
@@ -964,6 +1041,11 @@ void UpdateGesture(DraftWorkbench& workbench, std::size_t lane, DraftTime delta,
     const auto snapped = [&](DraftTime value) {
         return SnapDraftTime(workbench, value, snapDistance, original.id);
     };
+    // A REAPER clip can give back what was trimmed, never more than it was imported with.
+    std::pair<DraftTime, DraftTime> imported{original.start, original.start + original.length};
+    const auto found = workbench.nativeTrimmable.find(original.id);
+    if (found != workbench.nativeTrimmable.end())
+        imported = found->second;
     switch (gesture.action) {
     case DraftGesture::Move:
         prospective.start = snapped(original.start + delta);
@@ -971,7 +1053,8 @@ void UpdateGesture(DraftWorkbench& workbench, std::size_t lane, DraftTime delta,
         break;
     case DraftGesture::Left: {
         const auto shift = std::clamp(snapped(original.start + delta) - original.start,
-                                      -original.sourceIn, original.length - 1);
+                                      workbench.nativeDuration ? imported.first - original.start : -original.sourceIn,
+                                      original.length - 1);
         prospective.start = original.start + shift;
         prospective.sourceIn += shift;
         prospective.length -= shift;
@@ -979,7 +1062,8 @@ void UpdateGesture(DraftWorkbench& workbench, std::size_t lane, DraftTime delta,
     }
     case DraftGesture::Right:
         prospective.length = std::clamp(snapped(original.start + original.length + delta) - original.start,
-                                        DraftTime{1}, original.sourceLength - original.sourceIn);
+                                        DraftTime{1}, workbench.nativeDuration ? imported.second - original.start :
+                                            original.sourceLength - original.sourceIn);
         break;
     case DraftGesture::FadeIn:
         prospective.fadeIn = std::clamp(original.fadeIn + delta, DraftTime{0},
@@ -1721,6 +1805,15 @@ void DrawDraftClip(DraftWorkbench& workbench, const DraftStyle& style,
 }
 
 
+// Matches the label drawn in the clip header, including the part scrolled out of view.
+bool DraftClipNameCut(const DraftClip& clip, const ClipBox& box, float viewLeft, float viewRight)
+{
+    const float left = box.min.x + 7;
+    const float width = GetUIFontEmphasis()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, clip.name.c_str()).x;
+    const float right = std::min((box.ShowTools() ? box.gain().Min.x : box.max.x) - 2, viewRight);
+    return left < viewLeft || left + width > right;
+}
+
 void DrawDraftTrackMenu(AppState& state, DraftWorkbench& workbench);
 void DrawDraftClipMenu(AppState& state, DraftWorkbench& workbench);
 void DrawDraftFadeMenu(DraftWorkbench& workbench);
@@ -1763,6 +1856,7 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     const auto& tracks = content.tracks;
     const auto rows = DraftVisibleTracks(content);
     const auto audible = DraftAudibleTracks(content);
+    const bool nativeProject = workbench.nativeDuration > 0;
     std::vector<int> rowOf(tracks.size(), -1);
     for (std::size_t row = 0; row < rows.size(); ++row)
         rowOf[rows[row]] = static_cast<int>(row);
@@ -1780,7 +1874,7 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     const float timeWidth = std::max(130.0f, width - rail);
     const float zoomedWidth = timeWidth * workbench.zoom;
     const float height = std::max(ruler + row * (rows.size() + .58f), ImGui::GetContentRegionAvail().y);
-    const auto end = DraftEnd(content);
+    const auto end = nativeProject ? workbench.nativeDuration : DraftEnd(content);
     const auto span = std::max<DraftTime>(2400000, end + end / 4);
     const double scale = double(zoomedWidth - 3) / span;
 
@@ -1825,22 +1919,29 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
             hoveredClip = &clip;
             hoverBox = box;
             hoverGesture = ClipGestureAt(clip, box, mouse, scale);
+            if (nativeProject && hoverGesture && *hoverGesture != DraftGesture::Gain &&
+                (!IsTrimGesture(*hoverGesture) || !workbench.nativeTrimmable.count(clip.id)))
+                hoverGesture.reset();
             break;
         }
     }
     const ClipId hoveredId = hoveredClip ? hoveredClip->id : 0;
+    // Copied now: an edit later in this frame can move the clip in memory.
+    const std::string cutName = hoveredClip && DraftClipNameCut(*hoveredClip, hoverBox, clipLeft, viewRight)
+        ? hoveredClip->name : std::string();
     if (onSurface && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
         const bool rightClick = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
         if (hoveredClip) {
             workbench.track = lane;
             workbench.selected = hoveredId;
             workbench.trackSelected = false;
-            const auto fade = rightClick ? FadeGestureAt(*hoveredClip, hoverBox, mouse, scale) : std::nullopt;
+            const auto fade = !nativeProject && rightClick ?
+                FadeGestureAt(*hoveredClip, hoverBox, mouse, scale) : std::nullopt;
             if (fade) {
                 workbench.menuClip = hoveredId;
                 workbench.menuFadeOut = *fade == DraftGesture::FadeOut;
                 ImGui::OpenPopup("##draft-fade-shape");
-            } else if (rightClick || (hoverBox.ShowTools() && hoverBox.menu().Contains(mouse))) {
+            } else if (!nativeProject && (rightClick || (hoverBox.ShowTools() && hoverBox.menu().Contains(mouse)))) {
                 workbench.menuClip = hoveredId;
                 ImGui::OpenPopup("##draft-clip-actions");
             } else if (hoverGesture) {
@@ -1903,6 +2004,8 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     if (trimHover) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         aura::ui::Tooltip(*hoverGesture == DraftGesture::Left ? L(ClipDraft_DragTrimStart) : L(ClipDraft_DragTrimEnd));
+    } else if (!cutName.empty() && !workbench.gesture && !ImGui::IsAnyMouseDown() && !ImGui::GetDragDropPayload()) {
+        aura::ui::Tooltip(cutName.c_str());
     } else if (workbench.gesture && IsTrimGesture(workbench.gesture->action)) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     }
@@ -1911,7 +2014,7 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     std::optional<std::size_t> dropTrack;
     DraftTime dropTime = 0;
     bool dropPreview = false;
-    if (mouse.x >= clipLeft && mouse.y >= frozenY + ruler && ImGui::BeginDragDropTarget()) {
+    if (!nativeProject && mouse.x >= clipLeft && mouse.y >= frozenY + ruler && ImGui::BeginDragDropTarget()) {
         const auto* pending = ImGui::GetDragDropPayload();
         if (pending && (pending->IsDataType("AUDIO_FILES") || pending->IsDataType(kBrowserAudioPathPayload))) {
             const auto* data = ImGui::AcceptDragDropPayload(pending->DataType,
@@ -2092,9 +2195,17 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
             std::snprintf(number, sizeof(number), "%02u", unsigned(index + 1));
             DrawDraftLabel(draw, GetUIFontMono(), lead, titleCenter, style.muted, number);
         }
-        const float nameX = lead + 22;
-        const ImVec4 nameClip(nameX, y, clipLeft - more - 12, y + row);
-        DrawDraftLabel(draw, GetUIFontEmphasis(), nameX, titleCenter, style.text, track.name.c_str(), &nameClip);
+        const float nameX = lead + std::max(22.0f, GetUIFontMono()->CalcTextSizeA(
+            ImGui::GetFontSize(), FLT_MAX, 0.0f, "00").x + metrics::kGap8);
+        const float nameRight = std::max(nameX, clipLeft - more - 12);
+        ImGui::PushFont(GetUIFontEmphasis());
+        const ImVec2 nameSize = ImGui::CalcTextSize(track.name.c_str());
+        const float nameY = DraftLabelY(GetUIFontEmphasis(), ImGui::GetFontSize(), track.name.c_str(), titleCenter);
+        ImGui::PushStyleColor(ImGuiCol_Text, style.text);
+        ImGui::RenderTextEllipsis(draw, ImVec2(nameX, nameY), ImVec2(nameRight, y + row), nameRight,
+                                  track.name.c_str(), nullptr, &nameSize);
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
         const bool menu = DraftTitleIcon("track-more", kMoreIcon, L(ClipDraft_TrackMenu),
                                          clipLeft - m.inset - more + metrics::kGap4, titleCenter);
         const ImRect railRow(ImVec2(viewport.x, y), ImVec2(clipLeft, y + row));
@@ -2110,15 +2221,17 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
         ImGui::InvisibleButton("##track-row", railRow.GetSize());
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
             SelectDraftTrack(workbench, index);
+        if (nameSize.x > nameRight - nameX && ImGui::IsItemHovered())
+            aura::ui::Tooltip(track.name.c_str());
         ImGui::PopID();
-        if (menu || context)
+        if (!nativeProject && (menu || context))
             OpenTrackMenu(workbench, index);
     }
     draw->PopClipRect();
     draw->AddLine(ImVec2(clipLeft, frozenY), ImVec2(clipLeft, start.y + height), style.edge);
     const ImRect trackHeader(viewport, ImVec2(clipLeft, railTop));
     const bool add = DrawDraftColumnTitle(style, m, trackHeader, L(ClipTracks_ColumnTrack), "new-track",
-                                          ICON_LC_PLUS, L(ClipDraft_NewTrack), tracks.size() < DraftTrackLimit);
+                                          ICON_LC_PLUS, L(ClipDraft_NewTrack), !nativeProject && tracks.size() < DraftTrackLimit);
     // End exactly at the canvas bottom: the item spacing below it would
     // otherwise add a scroll range the timeline does not have. Submit a
     // zero-size item so the content size still grows to the canvas bottom
@@ -2140,10 +2253,12 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     }
     if (add && workbench.editor.AddTrack(L(ClipTracks_ColumnTrack)))
         SelectDraftTrack(workbench, tracks.size() - 1);
-    DrawDraftTrackMenu(state, workbench);
-    DrawDraftTrackDelete(workbench);
-    DrawDraftClipMenu(state, workbench);
-    DrawDraftFadeMenu(workbench);
+    if (!nativeProject) {
+        DrawDraftTrackMenu(state, workbench);
+        DrawDraftTrackDelete(workbench);
+        DrawDraftClipMenu(state, workbench);
+        DrawDraftFadeMenu(workbench);
+    }
     ImGui::EndChild();
     if (!dropped.empty())
         QueueDraftDrop(state, workbench, std::move(dropped), dropTime, dropTrack);
@@ -2235,7 +2350,8 @@ void DrawDraftFileItems(AppState& state, DraftWorkbench& workbench)
                             workbench.editing && DraftEnd(workbench.editor.Content()) > 0))
             workbench.requestExport = true;
     }
-    if (ImGui::MenuItem(L(ClipDraft_ViewPackage), nullptr, !workbench.editing, workbench.editing)) {
+    const auto* browseLabel = reaper_project::AppEnabled ? L(ReaperProject_Library) : L(ClipDraft_ViewPackage);
+    if (ImGui::MenuItem(browseLabel, nullptr, !workbench.editing, workbench.editing)) {
         if (state.audioEngine.getLoadedFilePath() == workbench.auditionId)
             state.audioEngine.stop();
         workbench.editing = false;
@@ -3622,10 +3738,24 @@ void OpenRecordsInWorkbench(AppState& state, const std::vector<AudioRecord>& rec
     AddRecordsToDraft(state, records, true, 0);
 }
 
+bool TrackWindowAvailable() {
+    return AppEnabled || reaper_project::AppEnabled;
+}
+
+const char* TrackWindowTitle() {
+    return L(ReaperProject_Workbench);
+}
+
 void OpenTrackWindow(AppState& state) {
-    if (!AppEnabled) return;
+    if (!TrackWindowAvailable()) return;
     constexpr char moduleId[] = "mod-clip-tracks";
     state.panelClipTracks.visible = true;
+    if (reaper_project::AppEnabled && !AppEnabled &&
+        !state.dockTabGroups.Find(moduleId)) {
+        state.panelClipTracks.floating = true;
+        state.panelClipTracks.floatW = std::max(state.panelClipTracks.floatW, 1120.0f);
+        state.panelClipTracks.floatH = std::max(state.panelClipTracks.floatH, 545.0f);
+    }
     // Opens docked like the other function windows; inside a tab group it
     // becomes the selected tab.
     if (const auto* group = state.dockTabGroups.Find(moduleId))
@@ -3633,8 +3763,10 @@ void OpenTrackWindow(AppState& state) {
     MarkSettingsDirty(state);
 }
 
+static void DrawProjectWorkbench(AppState& state);
+
 void RenderTrackWindowContent(AppState& state) {
-    if (!AppEnabled) return;
+    if (!TrackWindowAvailable()) return;
     auto& workbench = Workbench();
     PollDraftExport(state, workbench);
     const auto previous = workbench.editor.Revision();
@@ -3644,6 +3776,11 @@ void RenderTrackWindowContent(AppState& state) {
         DrawWorkbench(state, workbench, previous);
         return;
     }
+    if (reaper_project::AppEnabled && SelectedPackage(state).path.empty()) {
+        DrawProjectWorkbench(state);
+        return;
+    }
+    if (!AppEnabled) return;
     // Selecting a package opens it for editing, so the panel never strands the
     // user in the read-only view of the very thing they picked.
     {
@@ -3679,6 +3816,424 @@ void RenderTrackWindowContent(AppState& state) {
         }
     }
     ImGui::PopStyleVar();
+}
+
+namespace {
+
+struct NativeClip {
+    std::string id;
+    double projectStart = 0;
+    double projectLength = 0;
+    DraftTime start = 0;
+    DraftTime length = 0;
+};
+
+enum class NativeAction { Play, Send, PrepareDrag };
+
+struct NativeWorkbench {
+    DraftWorkbench view;
+    PackageKey source;
+    std::vector<NativeClip> clips;
+    std::vector<std::string> tracks;
+    bool loaded = false;
+    std::future<reaper_project::EditResult> job;
+    std::optional<reaper_project::EditResult> cache;
+    PackageKey jobSource;
+    std::uint64_t jobRevision = 0;
+    std::uint64_t cacheRevision = 0;
+    std::optional<NativeAction> requested;
+
+    void SetSource(const PackageKey& key) {
+        if (source == key) return;
+        source = key;
+        loaded = false;
+        cache.reset();
+        requested.reset();
+        view.nativeDuration = 0;
+        view.nativeTrimmable.clear();
+        view.gesture.reset();
+        view.status.clear();
+        view.selected = 0;
+        view.track = 0;
+        view.trackSelected = false;
+        view.playhead = 0;
+        view.zoom = 1;
+        view.auditionId = key.path;
+        view.auditionRevision = 0;
+        if (view.stopWaveform) view.stopWaveform->store(true);
+        view.peaks.clear();
+        view.detail.clear();
+        clips.clear();
+        tracks.clear();
+    }
+
+    void Load(const reaper_project::Preview& preview) {
+        if (loaded) return;
+        loaded = true;
+        if (preview.tracks.size() > DraftTrackLimit || preview.Duration() * DraftSecond > DraftTimeLimit)
+            return;
+        const auto duration = SecondsToDraft(preview.Duration());
+        DraftContent content;
+        for (const auto& original : preview.tracks) {
+            tracks.push_back(original.id);
+            auto& track = content.tracks.emplace_back();
+            track.name = original.name;
+            const auto path = PathToUtf8(original.stem);
+            for (const auto& item : original.items) {
+                const auto start = SecondsToDraft(item.start);
+                const auto length = std::min(SecondsToDraft(item.duration), duration - start);
+                if (length <= 0) continue;
+                if (clips.size() >= DraftClipLimit) return;
+                clips.push_back({item.id, item.projectStart, item.length, start, length});
+                auto& clip = track.clips.emplace_back();
+                clip.id = clips.size();
+                clip.path = path;
+                clip.name = track.name;
+                clip.start = clip.sourceIn = start;
+                clip.length = length;
+                clip.sourceLength = duration;
+                if (std::abs(item.duration - item.length) < 0.000001)
+                    view.nativeTrimmable[clip.id] = {start, start + length};
+            }
+        }
+        if (view.editor.Reset(std::move(content))) {
+            view.nativeDuration = duration;
+            view.snap = false;
+        }
+    }
+
+    reaper_project::EditRequest Request() const {
+        reaper_project::EditRequest request;
+        request.project = Utf8ToPath(source.path);
+        if (view.nativeDuration <= 0) return request;
+        const auto& content = view.editor.Content();
+        for (const auto& track : content.tracks) {
+            for (const auto& clip : track.clips) {
+                const auto& original = clips.at(clip.id - 1);
+                reaper_project::ItemEdit edit;
+                edit.id = original.id;
+                if (clip.start != original.start || clip.length != original.length) {
+                    const auto head = clip.start - original.start;
+                    const auto tail = original.start + original.length - clip.start - clip.length;
+                    edit.start = original.projectStart + double(head) / DraftSecond;
+                    edit.length = original.projectLength - double(head + tail) / DraftSecond;
+                }
+                if (clip.gainDb != 0) edit.gainScale = std::pow(10.0, clip.gainDb / 20.0);
+                if (edit.start || edit.gainScale) request.edits.push_back(std::move(edit));
+            }
+        }
+        const auto audible = DraftAudibleTracks(content);
+        if (std::find(audible.begin(), audible.end(), false) != audible.end()) {
+            request.auditionTracks.emplace();
+            for (std::size_t index = 0; index < tracks.size(); ++index)
+                if (audible[index]) request.auditionTracks->push_back(tracks[index]);
+        }
+        return request;
+    }
+
+    const reaper_project::EditResult* CurrentCache() const {
+        return cache && cacheRevision == view.editor.Revision() ? &*cache : nullptr;
+    }
+
+    void Play(AppState& state, const std::filesystem::path& wave) {
+        auto& audio = state.audioEngine;
+        view.auditionRevision = view.editor.Revision();
+        if (view.playhead >= view.nativeDuration) view.playhead = 0;
+        auto path = std::make_shared<const std::string>(PathToUtf8(wave));
+        audio.loadFileWithAuditionAsync(source.path, [path] { return path; }, true);
+        if (view.playhead > 0 && view.nativeDuration > 0)
+            audio.seekToPosition(static_cast<float>(double(view.playhead) / view.nativeDuration));
+    }
+
+    void Use(AppState& state, NativeAction action, const reaper_project::EditResult& result) {
+        if (action == NativeAction::Play)
+            Play(state, result.audition);
+        if (action == NativeAction::Send)
+            SendReaperProject(state, PathToUtf8(result.project));
+    }
+
+    void Poll(AppState& state) {
+        if (!job.valid() || job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        const bool current = jobSource == source && jobRevision == view.editor.Revision();
+        const auto action = std::exchange(requested, std::nullopt);
+        try {
+            auto result = job.get();
+            if (current) {
+                cache = std::move(result);
+                cacheRevision = jobRevision;
+                if (action) Use(state, *action, *cache);
+            }
+        } catch (const std::exception& error) {
+            if (current) ReportDraft(state, view, L(ReaperProject_RenderFailed), error.what());
+        }
+    }
+
+    void Run(AppState& state, NativeAction action, int target, const reaper_project::Preview& preview) {
+        auto request = Request();
+        view.status.clear();
+        if (action == NativeAction::Play && !ReaperPreviewReadable(source.path)) {
+            ReportDraft(state, view, L(ReaperProject_PreviewUnavailable));
+            return;
+        }
+        if (action == NativeAction::Send && request.edits.empty()) {
+            SendReaperProject(state, source.path);
+            return;
+        }
+        if (const auto* result = CurrentCache()) {
+            Use(state, action, *result);
+            return;
+        }
+        if (action == NativeAction::Play && request.edits.empty()) {
+            if (!request.auditionTracks) {
+                Play(state, preview.mix);
+                return;
+            }
+            if (request.auditionTracks->size() == 1) {
+                const auto& id = request.auditionTracks->front();
+                for (const auto& track : preview.tracks)
+                    if (track.id == id) {
+                        Play(state, track.stem);
+                        return;
+                    }
+            }
+        }
+        if (job.valid()) return;
+        const auto configured = target >= 0 ? state.settings.dawTargets[target].exePath : std::string{};
+        const auto revisions = Utf8ToPath(Platform::GetAppDataDir()) / "daw-project-edits";
+        try {
+            jobSource = source;
+            jobRevision = view.editor.Revision();
+            requested = action;
+            job = std::async(std::launch::async, [configured, revisions, request = std::move(request)] {
+                auto executable = Utf8ToPath(configured);
+                if (executable.empty()) {
+                    const auto root = HarkenSearch::DawBridge::AutoDetectReaperRootPath();
+                    if (!root.empty()) executable = Utf8ToPath(root) / "reaper.exe";
+                }
+                auto resources = executable.parent_path();
+                std::error_code missing;
+                if (!executable.empty() &&
+                    !Platform::FileSystem::IsRegularFile(resources / "reaper.ini", missing)) {
+                    HarkenSearch::DawBridge::ReaperBridgeProbeOptions options;
+                    options.configuredReaperExePath = PathToUtf8(executable);
+                    resources = Utf8ToPath(HarkenSearch::DawBridge::ProbeReaperBridge(options).resourcePath);
+                }
+                return reaper_project::RenderEditedProject(executable, revisions, request, resources);
+            });
+        } catch (const std::exception& error) {
+            requested.reset();
+            ReportDraft(state, view, L(ReaperProject_RenderFailed), error.what());
+        }
+    }
+};
+
+}
+
+static void DrawProjectWorkbench(AppState& state) {
+    static ArrangementLoader projectLoader;
+    static NativeWorkbench native;
+    static std::vector<AudioRecord> projects;
+    static char query[256]{};
+    static std::string appliedQuery;
+    static std::string appliedDatabase;
+    static uint64_t appliedRevision = std::numeric_limits<uint64_t>::max();
+    static bool sawScan = false;
+    static PackageKey selected;
+    static PackageKey stamped;
+    static double nextRefresh = 0;
+    static double nextCheck = 0;
+    static bool libraryOpen = true;
+    const double now = ImGui::GetTime();
+    const float inset = std::max(0.0f, metrics::kGap12 - (ImGui::GetCursorScreenPos().x - ImGui::GetWindowPos().x));
+    const float width = ImGui::GetContentRegionAvail().x - 2.0f * inset;
+    // The sidebar and the transport follow the text size, so every interface scale keeps the same proportions.
+    const float em = ImGui::GetFontSize();
+    // A scan inserts rows without moving the data revision, and a reopened window may have missed one.
+    // Ask again once the scan is over, never while it is writing.
+    const bool scanning = state.isScanning.load();
+    sawScan = sawScan || scanning;
+    if (ImGui::IsWindowAppearing() || (sawScan && !scanning)) {
+        sawScan = scanning;
+        appliedRevision = std::numeric_limits<uint64_t>::max();
+        nextRefresh = now;
+    }
+    if (now >= nextRefresh && state.database.isOpen()) {
+        const auto revision = state.database.dataRevision();
+        const bool switched = appliedDatabase != state.currentDbPathUtf8;
+        if (switched || appliedQuery != query || appliedRevision != revision) {
+            SearchFilter filter;
+            filter.keyword = query;
+            filter.format = reaper_project::Format;
+            projects = state.database.searchFiles(filter, 256);
+            appliedQuery = query;
+            appliedRevision = revision;
+            if (switched) {
+                appliedDatabase = state.currentDbPathUtf8;
+                selected = {};
+                stamped = {};
+            }
+        }
+        nextRefresh = now + 0.25;
+    }
+    const auto select = [&](const AudioRecord& record) {
+        if (record.filePath == selected.path) return;
+        if (!selected.path.empty() && (state.audioEngine.getLoadedFilePath() == selected.path ||
+                                     state.audioEngine.isLoadFilePending()))
+            state.audioEngine.unload();
+        selected = {record.filePath, record.fileSize, record.fileMtime};
+    };
+    if (selected.path.empty() && !projects.empty()) select(projects.front());
+    if (stamped.path != selected.path || now >= nextCheck) {
+        nextCheck = now + 0.5;
+        stamped = selected;
+        if (!selected.path.empty()) {
+            const auto path = Utf8ToPath(selected.path);
+            std::error_code error;
+            stamped.size = Platform::FileSystem::FileByteSize(path, error);
+            std::int64_t written = 0;
+            Platform::FileSystem::LastWriteNanoseconds(path, written, error);
+            stamped.modified = written;
+            std::int64_t markerWritten = 0;
+            Platform::FileSystem::LastWriteNanoseconds(
+                path.parent_path() / reaper_project::Sidecar / "preview.json", markerWritten, error);
+            stamped.size ^= static_cast<uint64_t>(markerWritten);
+        }
+    }
+    projectLoader.Poll(stamped);
+    const auto* arrangement = projectLoader.Result();
+    auto& audio = state.audioEngine;
+    const bool current = !selected.path.empty() && audio.getLoadedFilePath() == selected.path;
+    if (current && (!(native.source == stamped) || projectLoader.Failed())) audio.unload();
+    native.SetSource(stamped);
+    const auto* preview = arrangement && arrangement->project ? &*arrangement->project : nullptr;
+    if (preview) native.Load(*preview);
+    native.Poll(state);
+    const int sendTarget = ReaperProjectSendTarget(state);
+    const bool editable = native.view.nativeDuration > 0;
+    const bool playing = current && audio.isPlaying();
+    ImGui::Indent(inset);
+    ImGui::BeginChild("##ProjectBody", ImVec2(width, 0.0f), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::BeginDisabled(!preview || native.job.valid());
+    if (ImGui::Button(playing ? L(ReaperProject_Pause) : L(ReaperProject_Play))) {
+        if (playing)
+            audio.pause();
+        else if (current && audio.isLoaded() && (!editable ||
+                 native.view.auditionRevision == native.view.editor.Revision()))
+            audio.play();
+        else if (editable)
+            native.Run(state, NativeAction::Play, sendTarget, *preview);
+        else audio.loadFileAsync(selected.path);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(L(ReaperProject_Stop))) {
+        audio.cancelPendingAutoplay();
+        if (current) audio.stop();
+        if (native.requested == NativeAction::Play) native.requested.reset();
+        native.view.playhead = 0;
+    }
+    const auto duration = arrangement ? arrangement->timeline.duration : 0.0;
+    const auto milliseconds = static_cast<long long>(
+        1000.0 * duration * (current ? GetSmoothedPlaybackPosition(state) : 0.0f));
+    char time[32]{};
+    std::snprintf(time, sizeof(time), "%02lld:%02lld.%03lld",
+                  milliseconds / 60000, milliseconds / 1000 % 60, milliseconds % 1000);
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(time);
+    if (native.job.valid()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", L(ReaperProject_Rendering));
+    }
+    const auto padding = ImGui::GetStyle().FramePadding.x;
+    const auto actionsWidth = ImGui::CalcTextSize(L(ReaperProject_Library)).x + 2 * padding;
+    const float usedWidth = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+    if (usedWidth + ImGui::GetStyle().ItemSpacing.x + actionsWidth <= ImGui::GetWindowContentRegionMax().x)
+        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - actionsWidth);
+    if (ImGui::Button(L(ReaperProject_Library))) libraryOpen = !libraryOpen;
+    ImGui::Separator();
+
+    const auto palette = ResolvePalette();
+    const float timelineHeight = sendTarget < 0 ? 0.0f : -ImGui::GetFrameHeightWithSpacing();
+    if (libraryOpen) {
+        const float sidebar = std::min(width * 0.4f, std::min(18.0f * em, std::max(8.0f * em, width * 0.27f)));
+        if (ImGui::BeginChild("##ProjectLibrary", ImVec2(sidebar, timelineHeight), ImGuiChildFlags_None)) {
+            ImGui::TextUnformatted(L(ReaperProject_Library));
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputTextWithHint("##SearchProjects", L(ReaperProject_Search), query, sizeof(query));
+            if (ImGui::IsItemHovered() && ImGui::CalcTextSize(L(ReaperProject_Search)).x >
+                    ImGui::GetItemRectSize().x - 2 * padding)
+                aura::ui::Tooltip(L(ReaperProject_Search));
+            if (projects.empty())
+                ImGui::TextDisabled("%s", L(ReaperProject_NoProjects));
+            for (const auto& record : projects) {
+                const auto name = PathToUtf8(Utf8ToPath(record.filePath).stem());
+                ImGui::PushID(record.filePath.c_str());
+                const float rowHeight = ImGui::GetFrameHeight();
+                if (ImGui::Selectable("##ProjectRow", selected.path == record.filePath,
+                                      ImGuiSelectableFlags_None, ImVec2(0.0f, rowHeight)))
+                    select(record);
+                const auto lower = ImGui::GetItemRectMin();
+                const auto upper = ImGui::GetItemRectMax();
+                // A narrow list gives the whole row to the project name; the full path stays on hover.
+                const float tagWidth = upper.x - lower.x >= 14.0f * em ? ImGui::CalcTextSize(reaper_project::HostName).x : 0.0f;
+                const float textY = lower.y + (upper.y - lower.y - ImGui::GetTextLineHeight()) * 0.5f;
+                auto* draw = ImGui::GetWindowDrawList();
+                const float nameRight = upper.x - padding - (tagWidth > 0 ? tagWidth + padding : 0.0f);
+                ImGui::RenderTextEllipsis(draw, ImVec2(lower.x + padding, textY), ImVec2(nameRight, upper.y),
+                                          nameRight, name.c_str(), nullptr, nullptr);
+                if (tagWidth > 0)
+                    draw->AddText(ImVec2(upper.x - tagWidth - padding, textY),
+                                  ImGui::GetColorU32(ImGuiCol_TextDisabled), reaper_project::HostName);
+                if (ImGui::IsItemHovered())
+                    aura::ui::Tooltip(record.filePath.c_str());
+                if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                    if (preview && editable && stamped.path == record.filePath && !native.Request().edits.empty()) {
+                        if (const auto* result = native.CurrentCache())
+                            StartAudioFileDrag(state, PathToUtf8(result->project));
+                        else native.Run(state, NativeAction::PrepareDrag, sendTarget, *preview);
+                    } else if (stamped.path == record.filePath && preview) {
+                        StartAudioFileDrag(state, record.filePath);
+                    }
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+    }
+    if (ImGui::BeginChild("##ProjectTimeline", ImVec2(0, timelineHeight), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoScrollbar) && !selected.path.empty()) {
+        ImGui::PushID(selected.path.c_str());
+        if (arrangement && stamped.path == selected.path) {
+            if (editable) {
+                if (!native.view.status.empty()) DrawNotice(native.view.status.c_str(), palette);
+                const auto previous = native.view.editor.Revision();
+                PollDraftWaveform(native.view);
+                const auto metrics = ResolveDraftMetrics(ImGui::GetContentRegionAvail().x);
+                DrawDraftTimeline(state, native.view, ResolveDraftStyle(), metrics, ImGui::GetContentRegionAvail().y);
+                if (previous != native.view.editor.Revision()) {
+                    if (current) audio.unload();
+                    native.view.status.clear();
+                    if (!ReaperPreviewReadable(selected.path))
+                        ReportDraft(state, native.view, L(ReaperProject_PreviewUnavailable));
+                }
+            } else DrawLanes(state, selected, *arrangement, palette);
+        } else {
+            DrawNotice(projectLoader.Failed() ? L(ReaperProject_PreviewUnavailable) : L(ClipTracks_Reading),
+                       palette);
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    if (sendTarget >= 0 &&
+        DrawSendToDAWWidget(state, sendTarget, preview && selected.path == stamped.path && !native.job.valid())) {
+        if (editable) native.Run(state, NativeAction::Send, sendTarget, *preview);
+        else SendReaperProject(state, selected.path);
+    }
+    ImGui::EndChild();
+    ImGui::Unindent(inset);
 }
 
 void DrawDraftContextItems(AppState& state, const std::vector<AudioRecord>& records)
