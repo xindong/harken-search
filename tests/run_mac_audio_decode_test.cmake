@@ -10,7 +10,7 @@ foreach(index RANGE 2)
     list(GET extensions ${index} extension)
     set(fixture "${fixtures}/音频 sample.${extension}")
     execute_process(
-        COMMAND /usr/bin/afconvert -f ${format} -d aac
+        COMMAND /usr/bin/afconvert -f ${format} -d aac@44100
                 /System/Library/Sounds/Pop.aiff "${fixture}"
         RESULT_VARIABLE result)
     if(NOT result STREQUAL "0")

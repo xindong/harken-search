@@ -327,10 +327,13 @@ def test_mac_stubs_added_through_source_variables_are_found(mini: Path):
     assert keys == ["src/platform/decoder_unsupported.cpp"]
 
 
-def test_real_cmake_media_foundation_stub_is_in_the_inventory():
+def test_mac_audio_toolbox_replaces_the_media_foundation_stub():
     keys = {f.key for f in parity.scan_mac_stubs(ROOT)}
-    assert "src/platform/media_foundation_audio_unsupported.cpp" in keys
-    assert "src/platform/media_foundation_audio_win32.cpp" not in keys
+    assert "src/platform/media_foundation_audio_unsupported.cpp" not in keys
+    coverage = {entry["key"]: entry for entry in json.loads(LEDGER.read_text(encoding="utf-8"))["items"]}
+    backend = coverage["src/MediaFoundationAudioDecoder.h|namespace detail {|1"]
+    assert backend["status"] == "aligned"
+    assert "src/platform/media_foundation_audio_macos.cpp" in backend["mac"]
 
 
 def test_incomplete_or_unknown_entries_fail(mini: Path):

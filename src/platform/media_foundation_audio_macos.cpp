@@ -3,6 +3,12 @@
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreFoundation/CoreFoundation.h>
 
+#if defined(HARKEN_MAC_AUDIO_STREAM)
+#include "../../thirdparty/miniaudio.h"
+#include "audio_toolbox_stream.h"
+#include <new>
+#endif
+
 #include <limits>
 #include <utility>
 
@@ -64,6 +70,42 @@ bool IsCancelled(const std::atomic<bool>* cancelFlag) {
     return cancelFlag && cancelFlag->load(std::memory_order_acquire);
 }
 
+constexpr UInt32 kFramesPerRead = 4096;
+
+bool ConfigurePcm(const AudioFile& file,
+                  const AudioStreamBasicDescription& sourceFormat,
+                  AudioStreamBasicDescription& pcm,
+                  std::string* error) {
+    const UInt32 channels = sourceFormat.mChannelsPerFrame;
+    if (channels > std::numeric_limits<UInt32>::max() / (sizeof(float) * kFramesPerRead)) {
+        return Fail(error, "audio_toolbox_invalid_channel_count");
+    }
+
+    pcm.mSampleRate = sourceFormat.mSampleRate;
+    pcm.mFormatID = kAudioFormatLinearPCM;
+    pcm.mFormatFlags = kAudioFormatFlagsNativeFloatPacked;
+    pcm.mBytesPerPacket = channels * sizeof(float);
+    pcm.mFramesPerPacket = 1;
+    pcm.mBytesPerFrame = pcm.mBytesPerPacket;
+    pcm.mChannelsPerFrame = channels;
+    pcm.mBitsPerChannel = sizeof(float) * 8;
+
+    const OSStatus status = ExtAudioFileSetProperty(
+        file.ref, kExtAudioFileProperty_ClientDataFormat, sizeof(pcm), &pcm);
+    if (status != noErr) {
+        return Fail(error, "audio_toolbox_pcm_format_failed:" + std::to_string(status));
+    }
+    return true;
+}
+
+OSStatus ReadPcm(const AudioFile& file, const AudioStreamBasicDescription& pcm,
+                 UInt32& frames, void* output) {
+    AudioBufferList buffers{
+        1, {{pcm.mChannelsPerFrame, frames * pcm.mBytesPerFrame, output}}
+    };
+    return ExtAudioFileRead(file.ref, &frames, &buffers);
+}
+
 } // namespace
 
 bool Probe(const std::string& path,
@@ -110,34 +152,15 @@ bool Decode(const std::string& path,
     AudioStreamBasicDescription sourceFormat{};
     if (!Open(path, file, error) || !ReadFormat(file, sourceFormat, error)) return false;
 
-    constexpr UInt32 framesPerRead = 4096;
-    const UInt32 channels = sourceFormat.mChannelsPerFrame;
-    if (channels > std::numeric_limits<UInt32>::max() / (sizeof(float) * framesPerRead)) {
-        return Fail(error, "audio_toolbox_invalid_channel_count");
-    }
-
     AudioStreamBasicDescription pcm{};
-    pcm.mSampleRate = sourceFormat.mSampleRate;
-    pcm.mFormatID = kAudioFormatLinearPCM;
-    pcm.mFormatFlags = kAudioFormatFlagsNativeFloatPacked;
-    pcm.mBytesPerPacket = channels * sizeof(float);
-    pcm.mFramesPerPacket = 1;
-    pcm.mBytesPerFrame = pcm.mBytesPerPacket;
-    pcm.mChannelsPerFrame = channels;
-    pcm.mBitsPerChannel = sizeof(float) * 8;
-
-    OSStatus status = ExtAudioFileSetProperty(
-        file.ref, kExtAudioFileProperty_ClientDataFormat, sizeof(pcm), &pcm);
-    if (status != noErr) {
-        return Fail(error, "audio_toolbox_pcm_format_failed:" + std::to_string(status));
-    }
+    if (!ConfigurePcm(file, sourceFormat, pcm, error)) return false;
+    const UInt32 channels = pcm.mChannelsPerFrame;
 
     std::vector<float> samples;
-    std::vector<float> buffer(static_cast<size_t>(framesPerRead) * channels);
+    std::vector<float> buffer(static_cast<size_t>(kFramesPerRead) * channels);
     while (!IsCancelled(cancelFlag)) {
-        UInt32 frames = framesPerRead;
-        AudioBufferList buffers{1, {{channels, framesPerRead * pcm.mBytesPerFrame, buffer.data()}}};
-        status = ExtAudioFileRead(file.ref, &frames, &buffers);
+        UInt32 frames = kFramesPerRead;
+        const OSStatus status = ReadPcm(file, pcm, frames, buffer.data());
         if (status != noErr) {
             return Fail(error, "audio_toolbox_read_failed:" + std::to_string(status));
         }
@@ -157,3 +180,117 @@ bool Decode(const std::string& path,
 }
 
 } // namespace HarkenSearch::MediaFoundationAudio
+
+#if defined(HARKEN_MAC_AUDIO_STREAM)
+namespace HarkenSearch::MediaFoundationAudio {
+namespace {
+
+struct StreamDecoder {
+    ma_data_source_base base{};
+    AudioFile file;
+    AudioStreamBasicDescription pcm{};
+    SInt64 length = 0;
+};
+
+StreamDecoder& StreamFromSource(ma_data_source* source) {
+    return *reinterpret_cast<StreamDecoder*>(source);
+}
+
+ma_result StreamRead(ma_data_source* source, void* output, ma_uint64 count, ma_uint64* framesRead) {
+    auto& stream = StreamFromSource(source);
+    UInt32 frames = static_cast<UInt32>(std::min<ma_uint64>(count, kFramesPerRead));
+    const OSStatus status = ReadPcm(stream.file, stream.pcm, frames, output);
+    if (framesRead) *framesRead = status == noErr ? frames : 0;
+    if (status != noErr) return MA_ERROR;
+    return frames > 0 ? MA_SUCCESS : MA_AT_END;
+}
+
+ma_result StreamSeek(ma_data_source* source, ma_uint64 frame) {
+    auto& stream = StreamFromSource(source);
+    if (frame > static_cast<ma_uint64>(stream.length)) return MA_INVALID_ARGS;
+    return ExtAudioFileSeek(stream.file.ref, static_cast<SInt64>(frame)) == noErr
+        ? MA_SUCCESS : MA_ERROR;
+}
+
+ma_result StreamFormat(ma_data_source* source, ma_format* format, ma_uint32* channels,
+                       ma_uint32* sampleRate, ma_channel* map, size_t capacity) {
+    const auto& pcm = StreamFromSource(source).pcm;
+    if (format) *format = ma_format_f32;
+    if (channels) *channels = pcm.mChannelsPerFrame;
+    if (sampleRate) *sampleRate = static_cast<ma_uint32>(pcm.mSampleRate);
+    if (map) {
+        ma_channel_map_init_standard(
+            ma_standard_channel_map_default, map, capacity, pcm.mChannelsPerFrame);
+    }
+    return MA_SUCCESS;
+}
+
+ma_result StreamCursor(ma_data_source* source, ma_uint64* cursor) {
+    SInt64 position = 0;
+    if (ExtAudioFileTell(StreamFromSource(source).file.ref, &position) != noErr || position < 0) {
+        return MA_ERROR;
+    }
+    if (cursor) *cursor = static_cast<ma_uint64>(position);
+    return MA_SUCCESS;
+}
+
+ma_result StreamLength(ma_data_source* source, ma_uint64* length) {
+    if (length) *length = static_cast<ma_uint64>(StreamFromSource(source).length);
+    return MA_SUCCESS;
+}
+
+const ma_data_source_vtable kStreamVtable{
+    StreamRead, StreamSeek, StreamFormat, StreamCursor, StreamLength, nullptr, 0
+};
+
+ma_result OpenStream(void*, const char* path, const ma_decoding_backend_config*,
+                     const ma_allocation_callbacks*, ma_data_source** backend) {
+    auto* stream = new (std::nothrow) StreamDecoder;
+    if (!stream) return MA_OUT_OF_MEMORY;
+
+    AudioStreamBasicDescription format{};
+    UInt32 lengthSize = sizeof(stream->length);
+    if (!Open(path, stream->file, nullptr) || !ReadFormat(stream->file, format, nullptr) ||
+        format.mChannelsPerFrame > MA_MAX_CHANNELS ||
+        !ConfigurePcm(stream->file, format, stream->pcm, nullptr) ||
+        ExtAudioFileGetProperty(stream->file.ref, kExtAudioFileProperty_FileLengthFrames,
+                                &lengthSize, &stream->length) != noErr ||
+        stream->length <= 0) {
+        delete stream;
+        return MA_NO_BACKEND;
+    }
+
+    ma_data_source_config config = ma_data_source_config_init();
+    config.vtable = &kStreamVtable;
+    const ma_result result = ma_data_source_init(&config, &stream->base);
+    if (result != MA_SUCCESS) {
+        delete stream;
+        return result;
+    }
+    *backend = &stream->base;
+    return MA_SUCCESS;
+}
+
+void CloseStream(void*, ma_data_source* source, const ma_allocation_callbacks*) {
+    auto& stream = StreamFromSource(source);
+    ma_data_source_uninit(&stream.base);
+    delete &stream;
+}
+
+ma_decoding_backend_vtable kBackend{nullptr, OpenStream, nullptr, nullptr, CloseStream};
+ma_decoding_backend_vtable* kBackends[]{&kBackend};
+
+} // namespace
+
+bool ConfigureAudioToolboxStream(void* decoderConfig, const std::string& path) {
+    const std::string ext = LowerExtension(path);
+    if (ext != ".m4a" && ext != ".aac" && ext != ".mp4") return false;
+
+    auto& config = *static_cast<ma_decoder_config*>(decoderConfig);
+    config.ppCustomBackendVTables = kBackends;
+    config.customBackendCount = 1;
+    return true;
+}
+
+} // namespace HarkenSearch::MediaFoundationAudio
+#endif

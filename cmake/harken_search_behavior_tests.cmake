@@ -2195,6 +2195,9 @@ if(WIN32)
         src/platform/text_encoding_win32.cpp)
     target_link_libraries(TestDatabaseAudioProbeIntegration PRIVATE
         mfplat mfreadwrite mfuuid)
+elseif(APPLE)
+    target_sources(TestDatabaseAudioProbeIntegration PRIVATE
+        src/platform/audio_data_source_miniaudio.cpp)
 endif()
 target_include_directories(TestDatabaseAudioProbeIntegration PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src)

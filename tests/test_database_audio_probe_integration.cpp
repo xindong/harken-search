@@ -1,4 +1,7 @@
 #include "platform/database_audio_probe.h"
+#if defined(__APPLE__)
+#include "platform/audio_data_source.h"
+#endif
 
 #include <chrono>
 #include <cmath>
@@ -146,6 +149,34 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
                   compressed.sampleRate > 0 && compressed.channels > 0 &&
                   compressed.totalFrames > 0 && compressed.durationSeconds > 0,
               "database import probe reads compressed audio metadata");
+
+        namespace AudioDataSource = Platform::AudioDataSource;
+        AudioDataSource::Decoder decoder;
+        const auto init = AudioDataSource::InitializeDecoderFromFileWithFormat(
+            decoder, argv[i], 1, 48000);
+        Check(init.Succeeded(), "spectrogram streaming decoder opens compressed audio");
+        if (!init.Succeeded()) continue;
+
+        const auto source = AudioDataSource::BorrowDataSource(decoder);
+        const auto format = AudioDataSource::QueryDataFormat(source);
+        Check(format.Succeeded() && format.channels == 1 && format.sampleRate == 48000,
+              "streaming decoder supplies mono at the requested sample rate");
+        std::vector<float> pcm(8192);
+        const auto read = AudioDataSource::ReadPcmFrames(source, pcm.data(), pcm.size());
+        Check(read.framesRead == pcm.size(), "streaming decoder fills a multi-chunk read");
+        Check(AudioDataSource::SeekPcmFrame(source, 0).Succeeded(),
+              "streaming decoder seeks to the start");
+        std::vector<float> replay(pcm.size());
+        const auto reread = AudioDataSource::ReadPcmFrames(source, replay.data(), replay.size());
+        Check(reread.framesRead == read.framesRead && replay == pcm,
+              "streaming decoder repeats the same frames after seek");
+        std::size_t frameCount = static_cast<std::size_t>(reread.framesRead);
+        while (true) {
+            const auto chunk = AudioDataSource::ReadPcmFrames(source, pcm.data(), pcm.size());
+            if (chunk.framesRead == 0) break;
+            frameCount += static_cast<std::size_t>(chunk.framesRead);
+        }
+        Check(frameCount > replay.size(), "streaming decoder reads past the first chunk to EOF");
     }
     const auto wma = base / "unsupported.wma";
     Check(Write(wma, {'a', 's', 'f'}), "write unsupported WMA fixture");
