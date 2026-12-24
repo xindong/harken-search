@@ -20,6 +20,7 @@ bool Ready();
 bool ControlsTheme(const AppState& state);
 std::optional<ManualAppearance> ManualAppearanceForSettings(const AppState& state);
 void SetMode(AppState& state, Mode mode);
+bool TrySetMode(AppState& state, Mode mode, const std::function<bool()>& persistSettings);
 void OnManualThemeSelected(AppState& state);
 bool TrySaveImportedAppearance(AppState& state, const std::string& name,
                                const std::function<bool()>& persistSettings);

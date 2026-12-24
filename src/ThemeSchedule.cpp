@@ -1,4 +1,5 @@
 #include "ThemeSchedule.h"
+#include "ThemeScheduleModePersistence.h"
 #include "ThemeSchedulePaletteFiles.h"
 #include "ThemeSchedulePaletteCodec.h"
 #include "BuiltinThemeScheme.h"
@@ -103,6 +104,10 @@ void SetMode(AppState& state, Mode mode) {
         ThemeColors::markPendingUiChromeResync();
     }
     Invalidate();
+}
+bool TrySetMode(AppState& state, Mode mode, const std::function<bool()>& persistSettings) {
+    return PersistModeChange(state.settings, mode, ManualAppearanceForSettings(state),
+        persistSettings, [&] { SetMode(state, mode); });
 }
 void OnManualThemeSelected(AppState& state) {
     if (ControlsTheme(state))
