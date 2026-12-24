@@ -315,6 +315,8 @@ public:
     // Initialize/shutdown（periodSizeMs：缓冲周期 ms，越小延迟越低、对 CPU 要求越高）
     bool initialize(int periodSizeMs = 10);
     void shutdown();
+    // The waveform worker reads the library database: stop it before closing that database.
+    void stopWaveformWorker();
 
     // File operations
     bool loadFile(const std::string& filePath);
@@ -585,7 +587,6 @@ private:
     bool loadReversedAudio();  // Load audio data in reverse for reverse playback
     bool reloadWithReverseState();  // Reload file with current reverse state
     void ensureWaveformWorkerStarted();
-    void stopWaveformWorker();
     void waveformWorkerLoop();
 
     static WaveformData BuildDisplayWaveformFromSource(const WaveformData& source,

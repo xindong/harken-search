@@ -874,13 +874,6 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/ModuleUI.cpp|std::string folder = Platform::BrowseFolderDialogModern(|1",
-   "status": "pending",
-   "feature": "传输目标文件夹「浏览」按钮",
-   "card": "BUG-20261221-MAC-DEAD-BUTTONS"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/PathUtils.cpp|bool StartsWithAsciiCaseInsensitive(const std::string& s, const char* prefix) {|1",
    "status": "mac-not-needed",
    "feature": "长路径前缀",
@@ -1042,13 +1035,6 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/SettingsThesaurusTools.inl|const std::string importPath =|1",
-   "status": "pending",
-   "feature": "同义词库「合并导入」按钮",
-   "card": "BUG-20261221-MAC-DEAD-BUTTONS"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/SimilarityQueryV2.cpp|std::replace(path.begin(), path.end(), '/', '\\\\');|1",
    "status": "pending",
    "feature": "只差大小写的同一文件识别",
@@ -1074,27 +1060,6 @@
    "status": "pending",
    "feature": "只差大小写的同一文件识别",
    "card": "BUG-20261221-MAC-PATH-CASE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ThemeEditor.cpp|SaveAppSettings(state);|1",
-   "status": "pending",
-   "feature": "主题另存为后立即保存设置",
-   "card": "BUG-20261221-MAC-THEME-SAVE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ThemeScheduleUI.cpp|#include \"WindowsMain.h\"|1",
-   "status": "mac-not-needed",
-   "feature": "头文件引用",
-   "reason": "只为 Windows 的 SaveAppSettings 声明"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ThemeScheduleUI.cpp|SaveAppSettings(state);|1",
-   "status": "pending",
-   "feature": "「自动切换日夜」开关立即保存",
-   "card": "BUG-20261221-MAC-THEME-SAVE"
   },
   {
    "kind": "windows-only-block",
@@ -1865,6 +1830,13 @@
    "status": "pending",
    "feature": "插件页与插件运行（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
    "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.audioEngine.stopWaveformWorker",
+   "status": "pending",
+   "feature": "退出时先停波形线程再关资料库，避免播过极短素材后进程不结束（Mac 宿主的退出顺序同样需要接上，随共用主流程卡处理）",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
   }
  ]
 }

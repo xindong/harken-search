@@ -111,7 +111,14 @@ int main() {
     assert(edit.Value().device == "external" && edit.ChangedCount() == 0);
     assert(edit.Commit(live, [&] { ++writes; return true; }));
     assert(writes == 2);
+    edit.Value().device = "pending-device";
+    live.realtime = false;
+    edit.AdoptCommittedField(&Preferences::realtime, live.realtime);
+    assert(!edit.Baseline().realtime && !edit.Value().realtime);
+    assert(edit.ChangedCount() == 1 && edit.Value().device == "pending-device");
+    assert(edit.MergeInto(live).device == "pending-device");
     edit.Value().realtime = false;
+    live.realtime = true;
     edit.Begin(live);
     assert(edit.Value().realtime);
     live.volume = 42;

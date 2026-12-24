@@ -200,6 +200,13 @@ int main() {
     const std::string startupGate = SliceAfter(windowsMain, "if (!bypassStartupLoadingGate && useBetaSplashFallback)", 5000);
     RequireContains(startupGate, "StartupExitRequestedBeforeMainUi", "startup gate returns before main UI");
 
+    // 波形线程查库，必须在关库前停掉（BUG-20261224-SHORT-CLIP-EXIT-HANG）。
+    const size_t stopWaveform = windowsMain.find("state.audioEngine.stopWaveformWorker();");
+    if (stopWaveform == std::string::npos ||
+        stopWaveform > windowsMain.find("state.database.close();")) {
+        std::cerr << "Audio waveform worker must stop before the database closes\n";
+        return 1;
+    }
     RequireContains(mainCpp, "RequestHarkenSearchExit(g_hwnd, L\"close-choice-exit\")", "close-choice Exit uses helper");
     RequireContains(mainCpp, "RequestHarkenSearchExit(g_hwnd, L\"file-menu-exit\")", "File Exit uses helper");
 
