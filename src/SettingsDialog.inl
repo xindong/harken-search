@@ -46,6 +46,24 @@
             else if (!setReverseForVisibility(true)) state.pendingReverseRestore=true;
         }
     };
+    auto refreshCommittedTheme=[&](AppTheme previousTheme) {
+        ThemeColors::deactivateCustomTheme();
+        if (state.settings.theme==AppTheme::Custom && !state.settings.customThemeName.empty()) {
+            std::string customThemePath = GetExeDirUtf8()+"\\theme_custom.json";
+            if (!g_appSettingsPathUtf8.empty()) {
+                const std::filesystem::path customPath =
+                    harken::theme_library::CustomThemePath(std::filesystem::u8path(g_appSettingsPathUtf8));
+                if (!customPath.empty()) {
+                    std::string adoptError;
+                    harken::theme_library::AdoptLegacyCustomTheme(
+                        std::filesystem::u8path(GetExeDirUtf8()+"\\theme_custom.json"), customPath, adoptError);
+                    customThemePath = customPath.u8string();
+                }
+            }
+            ThemeColors::loadAndApplyThemeFile(customThemePath,nullptr,false,"SettingsApply",(int)previousTheme,ThemeDiagName(previousTheme),false);
+        }
+        ThemeColors::markPendingUiChromeResync();
+    };
     auto apply=[&]() -> bool {
         editor.error.clear();
         if (!editor.ChangedCount()) return true;
@@ -194,22 +212,7 @@
             state.settings.themeScheduleMode==schedule::Mode::Off && state.settings.theme==AppTheme::Custom;
         if (themePreferencesChanged && (oldSettings.theme!=state.settings.theme ||
             oldSettings.useCustomColors!=state.settings.useCustomColors || restoreManualTheme)) {
-            ThemeColors::deactivateCustomTheme();
-            if (state.settings.theme==AppTheme::Custom && !state.settings.customThemeName.empty()) {
-                std::string customThemePath = GetExeDirUtf8()+"\\theme_custom.json";
-                if (!g_appSettingsPathUtf8.empty()) {
-                    const std::filesystem::path customPath =
-                        harken::theme_library::CustomThemePath(std::filesystem::u8path(g_appSettingsPathUtf8));
-                    if (!customPath.empty()) {
-                        std::string adoptError;
-                        harken::theme_library::AdoptLegacyCustomTheme(
-                            std::filesystem::u8path(GetExeDirUtf8()+"\\theme_custom.json"), customPath, adoptError);
-                        customThemePath = customPath.u8string();
-                    }
-                }
-                ThemeColors::loadAndApplyThemeFile(customThemePath,nullptr,false,"SettingsApply",(int)oldSettings.theme,ThemeDiagName(oldSettings.theme),false);
-            }
-            ThemeColors::markPendingUiChromeResync();
+            refreshCommittedTheme(oldSettings.theme);
         }
         DevTools_SetEnabled(state.settings.diagnosticMode); SetDiagnosticFileEnabled(state.settings.diagnosticMode);
         editor.Reset(state);

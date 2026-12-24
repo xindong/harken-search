@@ -1056,27 +1056,6 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/ThemeEditor.cpp|SaveAppSettings(state);|1",
-   "status": "pending",
-   "feature": "主题另存为后立即保存设置",
-   "card": "BUG-20261221-MAC-THEME-SAVE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ThemeScheduleUI.cpp|#include \"WindowsMain.h\"|1",
-   "status": "mac-not-needed",
-   "feature": "头文件引用",
-   "reason": "只为 Windows 的 SaveAppSettings 声明"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ThemeScheduleUI.cpp|SaveAppSettings(state);|1",
-   "status": "pending",
-   "feature": "「自动切换日夜」开关立即保存",
-   "card": "BUG-20261221-MAC-THEME-SAVE"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/Utils.h|#ifndef NOMINMAX|1",
    "status": "mac-not-needed",
    "feature": "头文件宏",

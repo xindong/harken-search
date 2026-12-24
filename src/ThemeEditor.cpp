@@ -383,9 +383,7 @@ static bool SaveDraftAsCustomTheme(AppState& state, std::string& statusMsg) {
     g_ed.openSnapshot = g_ed.draft;
     g_ed.openRelationState = g_ed.relationState;
 
-#ifdef _WIN32
     SaveAppSettings(state);
-#endif
     char savedMsg[512];
     std::snprintf(savedMsg, sizeof(savedMsg), L(TE_SaveAsFmt), g_ed.themeName);
     if (statusMsg.empty()) statusMsg = savedMsg;

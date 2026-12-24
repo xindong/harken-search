@@ -5,9 +5,7 @@
 #include "HarkenSearchWidgets.h"
 #include "ThemeModuleColors.h"
 #include "Localization.h"
-#ifdef _WIN32
 #include "WindowsMain.h"
-#endif
 #include "imgui.h"
 #include <algorithm>
 #include <array>
@@ -112,9 +110,7 @@ bool RenderSettings(AppState& state) {
     bool automatic = state.settings.themeScheduleMode == Mode::Automatic;
     if (aura::ui::Checkbox(L(ThemeSchedule_Automatic), &automatic)) {
         SetMode(state, automatic ? Mode::Automatic : Mode::Off);
-#ifdef _WIN32
         SaveAppSettings(state);
-#endif
     }
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
     g_autoToggleBounds = ItemBounds();
