@@ -1359,6 +1359,72 @@ static void checkEndUserPackagingContract() {
           "BDD: End-user installer does not publish superseded product artifacts");
 }
 
+#ifdef __APPLE__
+static void checkMacFolderRemovalPreservesCaseDistinctSiblings() {
+    const fs::path root = makeTempDir("case_distinct_removal");
+    Database db;
+    const bool opened = db.open((root / "case.db").string());
+    check(opened, "Mac subtree removal fixture opens");
+    if (opened) {
+        // Store indexed paths without creating directories on the host volume.
+        const auto target = root / "Library" / "Clips";
+        const auto sibling = root / "Library" / "clips";
+        db.mergeLibraryRoots({(root / "Library").string()});
+        AudioRecord row;
+        row.extension = ".wav";
+        row.format = "WAV";
+        row.fileSize = 10;
+        row.sampleRate = 48000;
+        row.channels = 1;
+        row.totalFrames = 48000;
+        row.durationSeconds = 1.0f;
+        row.fileName = "hit.wav";
+        row.filePath = (target / row.fileName).string();
+        const auto targetPath = row.filePath;
+        check(db.addFile(row), "Mac subtree removal fixture indexes Clips/hit.wav");
+        row.fileName = "keep.wav";
+        row.filePath = (sibling / row.fileName).string();
+        const auto siblingPath = row.filePath;
+        check(db.addFile(row), "Mac subtree removal fixture indexes clips/keep.wav");
+
+        const auto removed = db.removeFolderSubtreeFromLibraryOnWorker(target.string());
+        check(removed.status == FolderSubtreeRemovalStatus::Removed &&
+                  removed.removedFiles == 1 &&
+                  removed.removedPaths == std::vector<std::string>{targetPath},
+              "Mac worker reports only the exact subtree rows it removed");
+        check(!db.fileExists(targetPath), "Mac worker removes the selected subtree row");
+        check(db.fileExists(siblingPath), "Mac worker preserves the case-distinct sibling row");
+
+        const auto protectedRoot = root / "Library" / "Protected";
+        db.mergeLibraryRoots({protectedRoot.string()});
+        const auto registeredRoots = db.getLibraryRoots();
+        check(std::find(registeredRoots.begin(), registeredRoots.end(), protectedRoot.string()) != registeredRoots.end(),
+              "Mac subtree removal fixture registers the protected nested root");
+        row.fileName = "protected.wav";
+        row.filePath = (protectedRoot / row.fileName).string();
+        check(db.addFile(row), "Mac subtree removal fixture indexes a registered nested root");
+        const auto protectedPath = row.filePath;
+        row.fileName = "unregistered.wav";
+        row.filePath = (root / "Library" / "protected" / row.fileName).string();
+        check(db.addFile(row), "Mac subtree removal fixture indexes a case-distinct unregistered root");
+        const auto unregisteredPath = row.filePath;
+        const auto parentRemoved = db.removeFolderSubtreeFromLibraryOnWorker((root / "Library").string());
+        if (!parentRemoved.error.empty()) {
+            std::printf("Mac parent removal reported: %s\n", parentRemoved.error.c_str());
+        }
+        check(parentRemoved.status == FolderSubtreeRemovalStatus::Removed &&
+                  parentRemoved.removedPaths ==
+                      std::vector<std::string>{siblingPath, unregisteredPath},
+              "Mac worker excludes only the exact registered nested root");
+        check(db.fileExists(protectedPath) && !db.fileExists(unregisteredPath),
+              "Mac worker preserves registered rows while removing the differently cased subtree");
+        db.close();
+    }
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+#endif
+
 int main() {
     checkScanDialogPrecomputeControlContract();
     checkLibraryWaveformCacheModeContracts();
@@ -1379,6 +1445,9 @@ int main() {
     checkFilePlayerStartupBypassContract();
     checkReadyToWorkStartupBypassContract();
     checkEndUserPackagingContract();
+#ifdef __APPLE__
+    checkMacFolderRemovalPreservesCaseDistinctSiblings();
+#endif
 
     fs::path dbDir = makeTempDir("db");
     fs::path scanDir = makeTempDir("scan");

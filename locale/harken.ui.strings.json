@@ -9491,13 +9491,6 @@
       "ja": "上半分: フェードハンドル · 下半分: イン/アウト端点"
     },
     {
-      "id": "Main_MiniWaveBackfillNote",
-      "type": "ui",
-      "zh": "迷你波形后台渐进补齐",
-      "en": "mini waveforms are filled in gradually in the background",
-      "ja": "ミニ波形はバックグラウンドで順次補完"
-    },
-    {
       "id": "Main_BracketStatusFmt",
       "type": "ui",
       "zh": "[%s]",
@@ -10316,13 +10309,6 @@
       "zh": "总耗时：%s",
       "en": "Total elapsed: %s",
       "ja": "総所要時間：%s"
-    },
-    {
-      "id": "Main_IndexReadyNote",
-      "type": "ui",
-      "zh": "已可开始工作；迷你波形将按需或后台渐进补齐。",
-      "en": "Ready to work; mini waveforms fill on demand or gradually in background.",
-      "ja": "作業開始できます。ミニ波形は都度またはバックグラウンドで順次補完します。"
     },
     {
       "id": "Main_SimIndexCheckingFmt",

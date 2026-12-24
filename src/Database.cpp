@@ -21461,7 +21461,8 @@ FolderSubtreeRemovalResult Database::removeFolderSubtreeFromDbImpl(const std::st
                                       "removeFolderSubtreeFromDb: fast candidate insert failed")) {
         return rollbackWithError();
     }
-    // 大小写不敏感的补查总是跑一遗：只在前一轮零命中时才补会把「部分命中」的
+#ifndef __APPLE__
+    // 大小写不敏感的补查总是跑一遍：只在前一轮零命中时才补会把「部分命中」的
     // 其他大小写形式漏在库里（移除了但还剩一半）。INSERT OR IGNORE 保证幂等。
     {
         const char* insertCandidatesNoCaseSql =
@@ -21476,12 +21477,20 @@ FolderSubtreeRemovalResult Database::removeFolderSubtreeFromDbImpl(const std::st
             return rollbackWithError();
         }
     }
+#endif
     const char* removeProtectedCandidatesSql =
         "DELETE FROM temp.remove_folder_subtree_candidates WHERE id IN ("
         "SELECT id FROM main.audio_files "
+#ifdef __APPLE__
+        // Indexed Mac paths can contain case-distinct folders, including nested roots.
+        "WHERE folder_path = ? "
+        "   OR (folder_path >= ? AND folder_path < ?) "
+        "   OR (file_path >= ? AND file_path < ?));";
+#else
         "WHERE folder_path = ? COLLATE NOCASE "
         "   OR (folder_path >= ? COLLATE NOCASE AND folder_path < ? COLLATE NOCASE) "
         "   OR (file_path >= ? COLLATE NOCASE AND file_path < ? COLLATE NOCASE));";
+#endif
     for (const auto& rootKey : protectedRootKeys) {
         if (!queryCandidatesForMatchPaths(BuildFolderSubtreeMatchPaths(rootKey, rootKey), removeProtectedCandidatesSql,
                                           "removeFolderSubtreeFromDb: exclude nested root candidates failed")) {
@@ -21492,10 +21501,12 @@ FolderSubtreeRemovalResult Database::removeFolderSubtreeFromDbImpl(const std::st
     if (!strictScalarInt64(m_db, "SELECT COUNT(*) FROM temp.remove_folder_subtree_candidates;", candidateCount)) {
         return rollbackWithSqliteError("count candidates");
     }
+#ifndef __APPLE__
     if (candidateCount > 0) {
         DIAG_ACTION_FMT("Database", "RemoveFolderSubtreeNoCaseFallback path=%s candidates=%lld",
                         targetPath.c_str(), static_cast<long long>(candidateCount));
     }
+#endif
     if (candidateCount == 0 && !unregisterRoot) {
         if (!commitTransaction()) return rollbackWithError();
         return {FolderSubtreeRemovalStatus::NoMatch, 0, false, {}};
