@@ -220,6 +220,7 @@
 #include "clippackage/PackCommand.h"
 #include "clippackage/TrackView.h"
 #include "clippackage/ReaperDropPlan.h"
+#include "clippackage/ReaperProject.h"
 #include "CoverRebuildRecordProcessor.h"
 #include "CoverRebuildLifecycleWorkflow.h"
 #include "CoverRebuildBatchCommitWorkflow.h"
@@ -4222,6 +4223,16 @@ static bool BuildTransferPayloadForPaths(AudioEngine& engine,
     for (size_t i = 0; i < count; ++i) {
         if (sourcePaths[i].empty()) continue;
 
+        if (harken::reaper_project::AppEnabled && harken::reaper_project::IsProjectPath(sourcePaths[i])) {
+            const auto native = harken::reaper_project::NativeTransferPath(Utf8ToPath(sourcePaths[i]));
+            if (native.empty()) {
+                outError = "REAPER 工程文件缺失或无法读取";
+                return false;
+            }
+            outFiles.push_back(PathToUtf8(native));
+            continue;
+        }
+
         std::string normalizedPath = sourcePaths[i];
 #ifdef _WIN32
         // Windows paths only; macOS keeps its native '/' paths so AppKit and
@@ -5677,6 +5688,12 @@ static void DispatchPreparedSendToDAW(AppState& state,
                                       std::vector<std::string> files,
                                       HarkenSearch::CubaseAdapter::TransferActionKind transferAction) {
     const bool isReaperPipe = IsReaperNamedPipeTarget(target);
+    if (!isReaperPipe && std::any_of(files.begin(), files.end(), [](const std::string& path) {
+            return harken::reaper_project::IsProjectPath(path);
+        })) {
+        PublishDawSendFailure(state, LedgerText("REAPER 工程只能发送到 REAPER"));
+        return;
+    }
     const bool keepHarkenSearchProcessingSuffix = state.settings.keepHarkenSearchOutputProcessingSuffix;
     DawTarget targetCopy = target;
     if (!state.dawSendFeedback.begin(static_cast<int>(files.size()))) return;
@@ -5754,6 +5771,18 @@ static void SendToDAWForPaths(AppState& state,
     }
 
     DispatchPreparedSendToDAW(state, target, std::move(files), transferAction);
+}
+
+int harken::clippackage::ReaperProjectSendTarget(const AppState& state) {
+    const auto& targets = state.settings.dawTargets;
+    const auto target = std::find_if(targets.begin(), targets.end(), [](const DawTarget& candidate) {
+        return candidate.enabled && IsReaperNamedPipeTarget(candidate);
+    });
+    return target == targets.end() ? -1 : static_cast<int>(target - targets.begin());
+}
+
+void harken::clippackage::SendReaperProject(AppState& state, const std::string& path) {
+    SendToDAWForPaths(state, ReaperProjectSendTarget(state), {path});
 }
 
 static void OpenTransferDialogForRecords(AppState& state, const std::vector<AudioRecord>& records) {
@@ -5956,6 +5985,11 @@ void LoadAppSettings(AppState& state) {
     state.settings.pluginValues.clear();
     for (const auto& [key, value] : kv)
         if (key.compare(0, 7, "plugin.") == 0 || key.compare(0, 8, "plugins.") == 0) state.settings.pluginValues[key] = value;
+    // Loopback was built in before it became a plugin; what was chosen back then still counts.
+    for (const auto& [before, now] : {std::pair{"loopbackSeconds", "mode"}, {"loopbackEndpoint", "source"},
+                                      {"loopbackDisplay", "display"}, {"loopbackLibraryPath", "folder"}})
+        if (const auto value = kv.find(before); value != kv.end())
+            state.settings.pluginValues.emplace(std::string("plugin.harken.loopback.") + now, value->second);
     loadPanel("panelSidebar", state.panelSidebar);
     loadPanel("panelFileInfo", state.panelFileInfo);
     loadPanel("panelWaveform", state.panelWaveform);
@@ -39730,8 +39764,8 @@ void RenderUI(AppState& state) {
                 if (plugin.running && ImGui::MenuItem(plugin.title.c_str(), nullptr, &plugin.state.visible)) MarkSettingsDirty(state);
                 ImGui::PopID();
             }
-            if (harken::clippackage::AppEnabled &&
-                ImGui::MenuItem(L(View_ClipPackageTracks), nullptr, state.panelClipTracks.visible)) {
+            if (harken::clippackage::TrackWindowAvailable() &&
+                ImGui::MenuItem(harken::clippackage::TrackWindowTitle(), nullptr, state.panelClipTracks.visible)) {
                 if (state.panelClipTracks.visible) {
                     state.panelClipTracks.visible = false;
                     MarkSettingsDirty(state);
@@ -40393,7 +40427,7 @@ void RenderUI(AppState& state) {
     // one horizontal geometry. The preset dial can then terminate at the real
     // Results edge instead of drifting over the docked Info panel.
     const float minReadableCenterWidth = layoutTinyWidth ? 360.0f : (layoutCompactWidth ? 460.0f : 520.0f);
-    if constexpr (!harken::clippackage::AppEnabled) {
+    if (!harken::clippackage::TrackWindowAvailable()) {
         state.panelClipTracks.visible = false;
         state.dockTabGroups.Detach("mod-clip-tracks");
         if (g_dockLayout.Find("mod-clip-tracks")) g_dockLayout.Detach("mod-clip-tracks");
@@ -40408,7 +40442,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-transfer") return &state.panelTransfer;
         if (id == "mod-batch-edit") return &state.panelBatchEdit;
         if (id == "mod-relink") return &state.panelRelink;
-        if (harken::clippackage::AppEnabled && id == "mod-clip-tracks") return &state.panelClipTracks;
+        if (harken::clippackage::TrackWindowAvailable() && id == "mod-clip-tracks") return &state.panelClipTracks;
         if (auto* plugin = FindPluginPanel(state, id)) return &plugin->state;
         return nullptr;
     };
@@ -42873,12 +42907,13 @@ void RenderUI(AppState& state) {
         const bool isInfo = module == "info";
         const bool isSimilar = module == "similar-sounds";
         // Docked tabs share this shell. Its 4px pad is the icon gap, not the
-        // content inset. Similar Sounds must keep 12px from the frame here too.
-        const float similarInset = aura::ui::workspace::kCoreWorkspaceMetrics.space12;
-        const float inset = isSimilar ? similarInset : (similarPerimeter ? 4.0f : 0.0f);
-        const float pad = isSimilar ? similarInset : shell.innerPad + inset;
-        const float top = isSimilar ? similarInset : (isInfo ? 8.0f : 4.0f) + inset;
-        const float bottom = isSimilar ? similarInset : (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
+        // content inset. Similar Sounds and plugin panels keep 12px from the frame.
+        const float framed = aura::ui::workspace::kCoreWorkspaceMetrics.space12;
+        const bool keepsFrame = isSimilar || module.substr(0, 11) == "mod-plugin-";
+        const float inset = keepsFrame ? 0.0f : (similarPerimeter ? 4.0f : 0.0f);
+        const float pad = keepsFrame ? framed : shell.innerPad + inset;
+        const float top = keepsFrame ? framed : (isInfo ? 8.0f : 4.0f) + inset;
+        const float bottom = keepsFrame ? framed : (isInfo ? 8.0f : (isFilter ? 2.0f : 4.0f)) + inset;
         const ImVec2 bodySize(
             std::max(1.0f, shell.shellWidth - 2.0f * pad),
             std::max(1.0f, shellHeight - shell.titleHeight - shell.insetT - shell.insetB - top - bottom));
@@ -42890,7 +42925,16 @@ void RenderUI(AppState& state) {
     const auto renderFloatingToolBody = [&](std::string_view module, const ImVec2& outerSize,
                                             bool similarPerimeter, const char* sidebarScope) {
         const ImVec2 available = ImGui::GetContentRegionAvail();
-        const ImVec2 bodySize(std::max(1.0f, available.x), std::max(1.0f, available.y));
+        ImVec2 bodySize(std::max(1.0f, available.x), std::max(1.0f, available.y));
+        if (module.substr(0, 11) == "mod-plugin-") {
+            // A plugin draws up to the edge of what it is given, so the 12px are made here.
+            const float inset = aura::ui::workspace::kCoreWorkspaceMetrics.space12;
+            const ImVec2 window = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+            const float below = ImGui::GetCursorScreenPos().y - ImGui::GetCurrentWindowRead()->WindowPadding.y;
+            ImGui::SetCursorScreenPos(ImVec2(window.x + inset, below + inset));
+            bodySize = ImVec2(std::max(1.0f, size.x - 2.0f * inset),
+                              std::max(1.0f, window.y + size.y - inset - below - inset));
+        }
         renderDockToolBody(module, outerSize, bodySize, similarPerimeter, sidebarScope);
     };
 
@@ -43058,7 +43102,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-workflow") return L(ModuleUI_WorkflowTitle);
         if (id == "mod-batch-edit") return L(Dlg_BatchOp);
         if (id == "mod-relink") return L(Relink_Title);
-        if (id == "mod-clip-tracks") return L(View_ClipPackageTracks);
+        if (id == "mod-clip-tracks") return harken::clippackage::TrackWindowTitle();
         if (const auto* plugin = FindPluginPanel(state, id)) return plugin->title.c_str();
         return L(ModuleUI_TransferTitle);
     };
@@ -46528,7 +46572,8 @@ void RenderUI(AppState& state) {
 
                                 bool isMultiSelect = (state.browserSelectedIndicesSet.size() > 1 &&
                                                       state.browserSelectedIndicesSet.count(entryIndex) > 0);
-                                if (!isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
+                                if (!harken::reaper_project::IsProjectPath(entry.fullPath) &&
+                                    !isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
                                     // 单文件 + 有调整/选区：生成临时渲染文件，保证"所听即所得"
                                     StartRegionDrag(state.audioEngine, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                                                     state.settings.keepHarkenSearchOutputProcessingSuffix, nullptr,
@@ -46578,7 +46623,8 @@ void RenderUI(AppState& state) {
                         }
                     }
 
-                    if (state.panelClipTracks.visible && !entry.isDirectory && g_suppressImGuiDragTooltipFrames <= 0 &&
+                    if (harken::clippackage::AppEnabled && state.panelClipTracks.visible && !entry.isDirectory &&
+                        g_suppressImGuiDragTooltipFrames <= 0 &&
                         ImGui::BeginDragDropSource()) {
                         MaybePausePlaybackOnInScopeDragStart();
                         const auto* active = ImGui::GetDragDropPayload();
@@ -48383,7 +48429,8 @@ void RenderUI(AppState& state) {
 
                                 bool isMultiSelect = (state.selectedIndicesSet.size() > 1 &&
                                                       state.selectedIndicesSet.count(i) > 0);
-                                if (!isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
+                                if (!harken::reaper_project::IsProjectPath(record.filePath) &&
+                                    !isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
                                     // 单文件 + 有调整/选区：生成临时渲染文件，保证"所听即所得"
                                     StartRegionDrag(state.audioEngine, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                                                     state.settings.keepHarkenSearchOutputProcessingSuffix, nullptr,
@@ -48573,7 +48620,7 @@ void RenderUI(AppState& state) {
 
                         const bool waveActive = ImGui::IsItemActive();
                         bool dragWaveToTracks = false;
-                        if (waveActive && state.panelClipTracks.visible && record.id > 0) {
+                        if (harken::clippackage::AppEnabled && waveActive && state.panelClipTracks.visible && record.id > 0) {
                             const auto* payload = ImGui::GetDragDropPayload();
                             const float mouseY = ImGui::GetMousePos().y;
                             const float dragThreshold = ImGui::GetIO().MouseDragThreshold;
@@ -55122,7 +55169,7 @@ void RenderUI(AppState& state) {
     state.batchEditFocusRequested = false;
     const auto clipTracksMinimum = aura::ui::dock::DockModuleMinimum("mod-clip-tracks");
     renderFunctionFloatingWindow("mod-clip-tracks", state.panelClipTracks,
-        &state.panelClipTracks.visible, L(View_ClipPackageTracks),
+        &state.panelClipTracks.visible, harken::clippackage::TrackWindowTitle(),
         "##FloatClipTracksMenu", clipTracksMinimum.width, clipTracksMinimum.height);
     for (auto& plugin : state.pluginPanels) {
         const auto minimum = aura::ui::dock::DockModuleMinimum(plugin.module);
@@ -55589,7 +55636,7 @@ void RenderUI(AppState& state) {
             &state.showRelinkDialog, L(Relink_Title),
             "##DockedRelink", "##DockedRelinkMenu");
         renderFunctionDockedModule(leaf, "mod-clip-tracks", state.panelClipTracks,
-            &state.panelClipTracks.visible, L(View_ClipPackageTracks),
+            &state.panelClipTracks.visible, harken::clippackage::TrackWindowTitle(),
             "##DockedClipTracks", "##DockedClipTracksMenu");
         for (auto& plugin : state.pluginPanels)
             renderFunctionDockedModule(leaf, plugin.module.c_str(), plugin.state, &plugin.state.visible,

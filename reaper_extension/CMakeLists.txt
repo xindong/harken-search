@@ -33,7 +33,11 @@ target_compile_features(reaper_harken PRIVATE cxx_std_17)
 target_include_directories(reaper_harken PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/thirdparty
+    ${CMAKE_SOURCE_DIR}/resources/reaper
 )
+set_property(SOURCE reaper_harken.rc APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_SOURCE_DIR}/resources/reaper/Harken_ExportProject.lua"
+    "${CMAKE_SOURCE_DIR}/resources/reaper/Harken_ExportProjectToFolder.lua")
 
 # Windows-only, link kernel32 for Named Pipes + process APIs
 target_link_libraries(reaper_harken PRIVATE kernel32 ole32 shell32 user32 gdi32)

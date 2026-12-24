@@ -31,6 +31,14 @@ def main() -> int:
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
 
+    def build(source: Path, name: str) -> tuple[Path, Path]:
+        out = folder / name
+        for command in (("-S", source, "-B", out, f"-DHARKEN_SDK={(ROOT / 'sdk').as_posix()}"), ("--build", out, "--config", "Release")):
+            done = run(options.cmake, *command)
+            assert done.returncode == 0, done.stdout + done.stderr
+        target = Path(json.loads((source / "plugin.json").read_text(encoding="utf-8"))["platforms"]["win-x64"]).name
+        return next(out.rglob("*.harkenplugin")), next(out.rglob(target))
+
     # From the template to a package with three commands.
     assert run(sys.executable, TOOLS / "new_plugin.py", "Not.Valid", "--out", folder).returncode != 0
     made = run(sys.executable, TOOLS / "new_plugin.py", "test.from-template", "--name", "Made", "--out", folder)
@@ -42,16 +50,7 @@ def main() -> int:
     assert (written["name"], written["author"]) == (odd, odd), written
     assert (folder / "odd/NOTICE").read_text(encoding="utf-8").startswith(odd + "\n")
     plugin = folder / "from-template"
-    configured = run(options.cmake, "-S", plugin, "-B", folder / "build", f"-DHARKEN_SDK={(ROOT / 'sdk').as_posix()}")
-    assert configured.returncode == 0, configured.stdout + configured.stderr
-
-    def build():
-        built = run(options.cmake, "--build", folder / "build", "--config", "Release")
-        assert built.returncode == 0, built.stdout + built.stderr
-
-    build()
-    package = next((folder / "build").rglob("*.harkenplugin"))
-    library = next((folder / "build").rglob("TestFromTemplate.dll"))
+    package, library = build(plugin, "build")
 
     def check(source=plugin, packed=package, runner=options.runner) -> dict[str, str]:
         done = run(sys.executable, TOOLS / "check_plugin.py", source, "--package", packed, "--runner", runner)
@@ -72,11 +71,17 @@ def main() -> int:
     english = plugin / "locale/en.json"
     before = english.read_bytes()
     english.write_bytes(before + b"\n")
-    build()
+    build(plugin, "build")
     with zipfile.ZipFile(package) as source:
         assert source.read("locale/en.json") == before + b"\n"
     english.write_bytes(before)
-    build()
+    build(plugin, "build")
+
+    # So does every plugin in this repository, built the way anybody would build it.
+    for manifest in sorted((ROOT / "plugins").glob("*/plugin.json")):
+        source = manifest.parent
+        verdicts = check(source, build(source, f"build-{source.name}")[0])
+        assert "FAIL" not in verdicts.values(), (source.name, verdicts)
 
     # Slow once is the computer, slow every time is the plugin.
     measured = {**json.loads(run(options.runner, package).stdout), "load_ms": 20, "draw_ms": 0.1, "hidden_ms": 0.01}

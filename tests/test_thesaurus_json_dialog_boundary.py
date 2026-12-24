@@ -4,10 +4,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HEADER_PATH = ROOT / "src/platform/thesaurus_json_dialog.h"
 WIN32_PATH = ROOT / "src/platform/thesaurus_json_dialog_win32.cpp"
+MACOS_PATH = ROOT / "src/platform/thesaurus_json_dialog_macos.mm"
 PORTABLE_PATH = ROOT / "src/platform/thesaurus_json_dialog_std.cpp"
 
 assert HEADER_PATH.is_file()
 assert WIN32_PATH.is_file()
+assert MACOS_PATH.is_file()
 assert PORTABLE_PATH.is_file()
 
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
@@ -71,8 +73,8 @@ merge_body = SETTINGS_THESAURUS[merge_button:reset_button]
 assert "OPENFILENAMEW" not in merge_body
 assert "GetOpenFileNameW" not in merge_body
 
-guard = SETTINGS_THESAURUS.index("#ifdef _WIN32", merge_button, reset_button)
-call = SETTINGS_THESAURUS.index(qualified_call, guard, reset_button)
+assert "#if" not in merge_body
+call = SETTINGS_THESAURUS.index(qualified_call, merge_button, reset_button)
 empty_check = SETTINGS_THESAURUS.index("if (!importPath.empty())", call, reset_button)
 json_decl = SETTINGS_THESAURUS.index("std::string json;", empty_check, reset_button)
 read = SETTINGS_THESAURUS.index(
@@ -82,10 +84,8 @@ groups = SETTINGS_THESAURUS.index("std::vector<ThesaurusGroup> imported;", read,
 parse = SETTINGS_THESAURUS.index("ParseThesaurusJson(json, imported);", groups, reset_button)
 append = SETTINGS_THESAURUS.index("g_userThesaurus.insert(", parse, reset_button)
 save = SETTINGS_THESAURUS.index("SaveThesaurusJson();", append, reset_button)
-guard_end = SETTINGS_THESAURUS.index("#endif", save, reset_button)
 assert (
     merge_button
-    < guard
     < call
     < empty_check
     < json_decl
@@ -94,11 +94,13 @@ assert (
     < parse
     < append
     < save
-    < guard_end
     < reset_button
 )
 
-assert "AURO_THESAURUS_JSON_DIALOG_SOURCE" in CMAKE
+assert (
+    "set(AURO_THESAURUS_JSON_DIALOG_SOURCE "
+    "src/platform/thesaurus_json_dialog_macos.mm)"
+) in CMAKE
 assert CMAKE.count("${AURO_THESAURUS_JSON_DIALOG_SOURCE}") == 1
 assert "NAME TestThesaurusJsonDialogBoundary" in BEHAVIOR
 assert "tests/test_thesaurus_json_dialog_boundary.py" in BEHAVIOR

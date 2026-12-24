@@ -105,24 +105,37 @@
             const std::string before=value;
 
             ImGui::PushID(field.key.c_str());
+            const bool listed=field.kind==hp::SettingKind::Choice || field.kind==hp::SettingKind::Dynamic;
+            // Asking a plugin for its choices may be slow (sound devices), so once per look.
+            auto* options=listed ? &editor.pluginOptions[key] : nullptr;
+            if (options && options->empty()) *options=host.Options(plugin,field);
+            const auto chosen=[&]() -> std::string {
+                const auto current=std::find_if(options->begin(),options->end(),[&](const auto& option){return option.first==value;});
+                return current==options->end() ? value : current->second;
+            };
+            // A choice that is too long takes the room its label leaves.
+            float width=controlW;
+            if (listed) {
+                const float needed=std::ceil(ImGui::CalcTextSize(chosen().c_str()).x+style.FramePadding.x+ImGui::GetFrameHeight())+1.f;
+                const float free=right-left-ImGui::CalcTextSize(field.label.In(language).c_str()).x-style.ItemSpacing.x;
+                if (needed>width && free>width) width=std::min(needed,std::floor(free));
+            }
+            const float fieldX=right-width;
             const float rowY=ImGui::GetCursorPosY();
             ImGui::SetCursorPosX(left);
             ImGui::AlignTextToFramePadding();
-            ImGui::PushTextWrapPos(controlX-style.ItemSpacing.x);
+            ImGui::PushTextWrapPos(fieldX-style.ItemSpacing.x);
             ImGui::TextUnformatted(field.label.In(language).c_str());
             ImGui::PopTextWrapPos();
             const float labelBottom=ImGui::GetCursorPosY();
-            ImGui::SetCursorPos(ImVec2(controlX,rowY));
-            ImGui::SetNextItemWidth(controlW);
+            ImGui::SetCursorPos(ImVec2(fieldX,rowY));
+            ImGui::SetNextItemWidth(width);
             ImGui::BeginGroup();
-            if (field.kind==hp::SettingKind::Choice || field.kind==hp::SettingKind::Dynamic) {
-                // Asking a plugin for its choices may be slow (sound devices), so once per look.
-                auto& options=editor.pluginOptions[key];
-                if (options.empty()) options=host.Options(plugin,field);
+            if (listed) {
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12,8));
                 if (ImGui::BeginCombo("##value","",ImGuiComboFlags_HeightLarge)) {
-                    if (ImGui::IsWindowAppearing()) options=host.Options(plugin,field);
-                    for (const auto& [choice,label]:options) {
+                    if (ImGui::IsWindowAppearing()) *options=host.Options(plugin,field);
+                    for (const auto& [choice,label]:*options) {
                         ImGui::PushID(choice.c_str());
                         if (ImGui::Selectable(label.c_str(),choice==value)) value=choice;
                         su::Observe(("option-"+choice).c_str());
@@ -132,13 +145,14 @@
                     ImGui::EndCombo();
                 }
                 // Looked up last: opening the list has just replaced the choices.
-                const auto current=std::find_if(options.begin(),options.end(),[&](const auto& option){return option.first==value;});
-                centeredComboText(current==options.end() ? value.c_str() : current->second.c_str());
+                centeredComboText(chosen().c_str());
                 ImGui::PopStyleVar();
             } else if (field.kind==hp::SettingKind::Number) {
                 number(field,key,value,controlW);
             } else if (field.kind==hp::SettingKind::Folder) {
                 stringInput(value);
+                if (ImGui::CalcTextSize(value.c_str()).x>ImGui::GetItemRectSize().x-2.f*style.FramePadding.x &&
+                    ImGui::IsItemHovered() && !ImGui::IsItemActive()) fullTextTooltip(value.c_str());
                 if (aura::ui::SmallActionButton(L(Browse)))
                     if (const auto folder=OpenFolderDialog(g_hwnd); !folder.empty()) value=folder;
             } else {

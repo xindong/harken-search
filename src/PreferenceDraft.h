@@ -26,6 +26,10 @@ public:
     T& Value() { return draft_; }
     const T& Value() const { return draft_; }
     const T& Baseline() const { return baseline_; }
+    template<class V> void AdoptCommittedField(V T::* member, const V& value) {
+        baseline_.*member = value;
+        draft_.*member = value;
+    }
     size_t ChangedCount() const {
         size_t count = 0;
         for (const auto& field : fields_) if (!field.equal(baseline_, draft_)) ++count;

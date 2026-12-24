@@ -1,69 +1,12 @@
 // Real libraries in a real (windowless) interface: starting, drawing, failing in every way we
 // could think of, updating, removing, and closing Harken with something unsaved.
-#include "package_fixture.h"
+#include "fake_harken.h"
 
 #include "platform/plugin_module.h"
-#include "plugins/PluginHost.h"
-
-#include "imgui.h"
-#include "imgui_internal.h"
 
 #include <windows.h>
 
-#include <algorithm>
-#include <mutex>
-
 namespace {
-
-class Harken : public Services {
-public:
-    std::map<std::string, std::string> values;
-    std::vector<std::string> log;
-    std::string language = "en", library = "C:/Sounds/harken.db";
-    int saves = 0, exits = 0, answer = 0, asked = 0;
-    bool click = false;
-
-    bool Logged(const std::string& text) {
-        const std::lock_guard guard(lock_);
-        return std::any_of(log.begin(), log.end(), [&](const std::string& line) { return line.find(text) != std::string::npos; });
-    }
-    void Forget() { log.clear(); }
-
-    void Log(int, const std::string& text) override {
-        const std::lock_guard guard(lock_);
-        log.push_back(text);
-    }
-    void Exit() override { ++exits; }
-    std::map<std::string, std::string>& Values() override { return values; }
-    void Save() override { ++saves; }
-    void OpenSettings(const std::string&) override {}
-    const char* Language() override { return language.c_str(); }
-    std::uint32_t Color(int) override { return IM_COL32(10, 20, 30, 200); }
-    bool Button(const char* label, float w, float h, bool) override { return ImGui::Button(label, {w, h}) || click; }
-    int Ask(const std::string&, const std::string&, const std::string&, const std::vector<std::string>&) override {
-        ++asked;
-        return answer;
-    }
-    std::uint64_t Image(std::uint64_t, std::uint32_t, std::uint32_t, const std::uint8_t*) override { return 1; }
-    void FreeImage(std::uint64_t) override {}
-    bool DragFiles(const std::string&, const std::vector<std::string>&, std::uint32_t, const DragCard&) override { return false; }
-    void DragInside(const std::string&, std::uint32_t, const DragCard&) override {}
-    float SpectrogramShare() override { return 0.5f; }
-    std::string DataFolder(const std::string& plugin) override { return (root / "data" / plugin).u8string(); }
-    std::string DefaultExportFolder(const std::string& name) override { return "C:/Exports/" + name; }
-    std::string AskSave(const std::string&) override { return {}; }
-    std::string AskFolder() override { return {}; }
-    std::string Library() override { return library; }
-    int AddFiles(const std::string&, const std::vector<std::string>& paths, std::int64_t) override { return static_cast<int>(paths.size()); }
-    bool PlaylistAt(std::uint32_t, std::int64_t&, std::string&) override { return false; }
-    void Play(const std::string&, bool) override {}
-    std::string Loaded() override { return {}; }
-    std::string OutputName() override { return {}; }
-    float WaveformScale() override { return 1; }
-
-private:
-    std::mutex lock_;
-};
 
 std::string Library() {
     static const std::string bytes = [] {
@@ -89,8 +32,7 @@ std::string Probe(const std::string& id, const std::string& version, const std::
 
 void Frame(Host& host, int count = 1) {
     while (count-- > 0) {
-        ImGui::GetIO().DeltaTime = 1.0f / 60;
-        ImGui::NewFrame();
+        BeginFrame();
         host.Frame();
         ImGui::SetNextWindowSize({400, 300});
         ImGui::Begin("Panel");
@@ -101,13 +43,12 @@ void Frame(Host& host, int count = 1) {
         ImGui::TextUnformatted("after"); // whatever the plugin did, Harken's own drawing goes on
         ImGui::End();
         CHECK(ImGui::GetCurrentContext()->CurrentWindowStack.Size == 1 && ImGui::GetCurrentContext()->ColorStack.Size == 0);
-        ImGui::Render();
-        for (auto* texture : ImGui::GetPlatformIO().Textures) texture->SetStatus(ImTextureStatus_OK);
+        EndFrame();
     }
 }
 
 struct Session {
-    Harken harken;
+    FakeHarken harken;
     fs::path folder;
     std::unique_ptr<Host> host;
 
@@ -367,7 +308,7 @@ LONG WINAPI CrashHandler(EXCEPTION_POINTERS* info) {
 // Runs in a process of its own: a crash on the plugin's own thread ends Harken.
 int CrashOnThread(const char* folder) {
     SetUnhandledExceptionFilter(CrashHandler);
-    Harken harken;
+    FakeHarken harken;
     harken.values["plugin.test.probe.mode"] = "thread-crash";
     Host host(harken, Store(folder, {}), *ParseVersion("2.0.0"));
     host.Start();
@@ -393,7 +334,7 @@ void CrashingElsewhere() {
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     CHECK(code == 77);
-    Harken harken;
+    FakeHarken harken;
     {
         Host host(harken, store, *ParseVersion("2.0.0"));
         host.Start();
@@ -407,11 +348,7 @@ void CrashingElsewhere() {
 
 int main(int count, char** arguments) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-    ImGui::CreateContext();
-    auto& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.DisplaySize = {800, 600};
-    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    CreateInterface();
     if (count == 3 && !strcmp(arguments[1], "--crash")) return CrashOnThread(arguments[2]);
     return RunTests("host", {Living, Failing, Compatibility, Updating, Closing, CrashingElsewhere});
 }

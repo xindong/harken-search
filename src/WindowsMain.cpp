@@ -249,6 +249,7 @@ static void AcknowledgeBootstrapHealthAfterUiPresented() {
 #else
 #define SM_HAS_WEBVIEW2 0
 #endif
+#include "clippackage/ReaperProject.h"
 
 #ifndef WM_COPYGLOBALDATA
 #define WM_COPYGLOBALDATA 0x0049
@@ -10703,7 +10704,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                      (pathUtf8[0] >= 'a' && pathUtf8[0] <= 'z'))) {
                     pathUtf8 += '\\';
                 }
-                if (Platform::FileSystem::Exists(pathUtf8)) {
+                if (!harken::reaper_project::IsInternalPath(pathUtf8) && Platform::FileSystem::Exists(pathUtf8)) {
 
                     if (Platform::FileSystem::IsDirectory(pathUtf8)) {
                         folders.push_back(pathUtf8);
@@ -10720,7 +10721,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         }
                         else if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg" ||
                             ext == ".wv" || (harken::clippackage::AppEnabled && ext == harken::clippackage::Extension) ||
-                            ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".wma") {
+                            ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".wma" ||
+                            (ext == harken::reaper_project::Extension && harken::reaper_project::IsIndexable(p))) {
                             files.push_back(pathUtf8);
                         }
                     }
@@ -15252,6 +15254,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Cleanup
     logShutdownStage("Begin");
+    // 主循环已结束。波形线程会读资料库，必须在下面关库前停掉，否则它撞上已关闭的
+    // 连接崩溃，退出时一直等它，进程结束不了（BUG-20261224-SHORT-CLIP-EXIT-HANG）。
+    state.audioEngine.stopWaveformWorker();
     logShutdownStage("BatchFeatureThreadJoinBegin");
     state.batchFeatureCancelRequested.store(true);
     logShutdownStage("DatabaseSwitchThreadJoinBegin");

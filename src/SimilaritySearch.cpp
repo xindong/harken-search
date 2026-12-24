@@ -3,6 +3,7 @@
 #include "SimilaritySearch.h"
 #include "Database.h"
 #include "platform/text_encoding.h"
+#include "platform/macos_path_case.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -155,7 +156,22 @@ std::string_view NormalizePathIdentity(std::string_view rawPath,
     return scratch.normalized;
 }
 
+bool SamePathIdentity(std::string_view first, std::string_view second) {
+    if (first == second) return true;
+#ifdef __APPLE__
+    using namespace Platform::FileSystem;
+    return FoldMacPathCase(first) == FoldMacPathCase(second) &&
+           SameMacPathSpelling(std::string(first), std::string(second));
+#else
+    return false;
+#endif
+}
+
 uint64_t HashPathIdentity(std::string_view identity) {
+#ifdef __APPLE__
+    const auto folded = Platform::FileSystem::FoldMacPathCase(identity);
+    identity = folded;
+#endif
     if (identity.empty()) return 0;
     uint64_t hash = 1469598103934665603ull;
     for (unsigned char byte : identity) {
@@ -393,8 +409,8 @@ void SimilaritySearch::recomputeStatsLocked() {
                 m_cache[cacheIndex].filePath, currentScratch);
             bool duplicate = false;
             for (const size_t existingIndex : uniqueHashGroup) {
-                if (NormalizePathIdentity(m_cache[existingIndex].filePath,
-                                          existingScratch) == currentIdentity) {
+                if (SamePathIdentity(NormalizePathIdentity(m_cache[existingIndex].filePath,
+                                                         existingScratch), currentIdentity)) {
                     duplicate = true;
                     break;
                 }
@@ -510,8 +526,8 @@ std::vector<SimilarityResult> SimilaritySearch::findSimilar(
         if (entry.fileId == excludeFileId) continue;
         if (excludedIdentityHash != 0 &&
             entry.pathIdentityHash == excludedIdentityHash &&
-            NormalizePathIdentity(entry.filePath, candidateScratch) ==
-                excludedIdentity) {
+            SamePathIdentity(NormalizePathIdentity(entry.filePath, candidateScratch),
+                             excludedIdentity)) {
             continue;
         }
 
@@ -538,8 +554,8 @@ std::vector<SimilarityResult> SimilaritySearch::findSimilar(
             for (size_t index = 0; index < best.size(); ++index) {
                 const auto& existing = m_cache[best[index].cacheIndex];
                 if (existing.pathIdentityHash != entry.pathIdentityHash ||
-                    NormalizePathIdentity(existing.filePath, existingScratch) !=
-                        NormalizePathIdentity(entry.filePath, candidateScratch)) {
+                    !SamePathIdentity(NormalizePathIdentity(existing.filePath, existingScratch),
+                                      NormalizePathIdentity(entry.filePath, candidateScratch))) {
                     continue;
                 }
                 replacedDuplicate = true;
