@@ -714,9 +714,10 @@
   {
    "kind": "windows-only-block",
    "key": "src/Database.cpp|if (!folderPath.empty() && !record.fileName.empty()) {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/Database.cpp 的 FindMacStoredFilePath 和 upsertFile"
   },
   {
    "kind": "windows-only-block",
@@ -749,16 +750,18 @@
   {
    "kind": "windows-only-block",
    "key": "src/Database.cpp|std::string folderPath = record.folderPath;|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/Database.cpp 的 scanDirectoryEx 写入批次用 FindMacStoredFilePath 复用素材 ID"
   },
   {
    "kind": "windows-only-block",
    "key": "src/Database.cpp|if (record.id <= 0) {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/Database.cpp 的 getWatcherFileByPath"
   },
   {
    "kind": "windows-only-block",
@@ -1036,16 +1039,18 @@
   {
    "kind": "windows-only-block",
    "key": "src/SimilarityQueryV2.cpp|std::replace(path.begin(), path.end(), '/', '\\\\');|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/SimilarityQueryV2.cpp 的 QueryPathKey 和 QueryPath"
   },
   {
    "kind": "windows-only-block",
    "key": "src/SimilaritySearch.cpp|std::string uppercaseUtf8;|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/SimilaritySearch.cpp 的 HashPathIdentity 和 SamePathIdentity"
   },
   {
    "kind": "windows-only-block",
@@ -1057,9 +1062,10 @@
   {
    "kind": "windows-only-block",
    "key": "src/SimilaritySearch.cpp|if (hasNonAscii &&|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/platform/macos_path_case.h 的 FoldMacPathCase 和 SameMacPathSpelling"
   },
   {
    "kind": "windows-only-block",
