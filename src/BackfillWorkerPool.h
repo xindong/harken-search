@@ -30,7 +30,12 @@ public:
     bool running() const { return m_running.load(std::memory_order_acquire); }
 
 private:
+    void stopLocked();
     void workerMain(int workerIndex);
+
+    // Only lifecycle callers take this lock. Workers must be able to exit
+    // while a lifecycle caller holds it and joins them.
+    std::mutex m_lifecycleMutex;
 
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_cancelRequested{false};
