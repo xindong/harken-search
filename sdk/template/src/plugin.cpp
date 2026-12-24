@@ -39,7 +39,7 @@ HkPlugin* Create(const HkHostApi* api) {
 void Destroy(HkPlugin* self) { delete self; }
 
 void Draw(HkPlugin* self, const HkPanelFrame* frame) {
-    const float margin = 12 * frame->scale;
+    const float gap = 12 * frame->scale; // between things; Harken keeps the frame around the area
     const float line = self->look->line_height(self->host);
     const HkRect area = frame->area;
 
@@ -48,16 +48,16 @@ void Draw(HkPlugin* self, const HkPanelFrame* frame) {
     const char* label = self->look->text(self->host, "count");
     float labelWidth = 0, height = 0;
     self->canvas->text_size(self->host, label, 0, &labelWidth, &height);
-    const float y = area.y + margin;
+    const float y = area.y;
     const auto muted = self->look->color(self->host, HK_COLOR_TEXT_MUTED, 1);
     const auto ink = self->look->color(self->host, HK_COLOR_TEXT, 1);
-    self->canvas->text(self->host, area.x + margin, y, 0, muted, label);
-    self->canvas->text(self->host, area.x + margin + labelWidth + margin, y, 0, ink, number);
+    self->canvas->text(self->host, area.x, y, 0, muted, label);
+    self->canvas->text(self->host, area.x + labelWidth + gap, y, 0, ink, number);
 
     const char* add = self->look->text(self->host, "add");
     float width = 0;
     self->canvas->text_size(self->host, add, 0, &width, nullptr);
-    const HkRect button{area.x + margin, y + height + margin, width + 4 * margin, line};
+    const HkRect button{area.x, y + height + gap, width + 4 * gap, line};
     if (self->canvas->button(self->host, "add", button, add, HK_BUTTON_PRIMARY)) {
         self->count += self->step;
         std::snprintf(number, sizeof(number), "%d", self->count);

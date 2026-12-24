@@ -53,7 +53,8 @@ enum { HK_LOG_INFO = 0, HK_LOG_WARNING = 1, HK_LOG_ERROR = 2 };
 
 typedef struct HkPanelFrame {
     uint32_t size;
-    HkRect area;    /* where to draw, in screen pixels */
+    HkRect area;    /* where to draw, in screen pixels; Harken already keeps it
+                       12 px off the panel's frame, so add no margin of your own */
     float scale;    /* 1.0 at 100% interface scale */
     uint64_t frame; /* grows by one per drawn frame */
 } HkPanelFrame;
