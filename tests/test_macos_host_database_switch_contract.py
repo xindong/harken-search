@@ -3,10 +3,42 @@ import re
 import unittest
 
 
-HOST = pathlib.Path(__file__).resolve().parents[1] / "src/platform/macos_app_host.mm"
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+HOST = ROOT / "src/platform/macos_app_host.mm"
+WINDOWS_HOST = ROOT / "src/WindowsMain.cpp"
+FRAME_LOOP = ROOT / "src/AppFrameLoop.cpp"
+
+
+def shared_step(name):
+    source = FRAME_LOOP.read_text(encoding="utf-8")
+    return source.split(name, 1)[1].split("\n}\n", 1)[0]
 
 
 class MacosHostDatabaseSwitchContract(unittest.TestCase):
+    def test_both_hosts_run_shared_steps_once_in_the_same_order(self):
+        steps = (
+            "harken::frame::PumpDeferredSearchAfterSwitch(",
+            "harken::frame::PumpLibraryWork(",
+            "harken::frame::PumpAudioLoad(",
+            "harken::frame::PumpAfterAudioLoad(",
+            "harken::frame::PumpScanResults(",
+            "harken::frame::ConsumeCoverRefreshSignals(",
+            "harken::frame::FinishCoverRefresh(",
+            "harken::frame::BeginUiFrame(",
+        )
+        for path, entry in ((HOST, "- (void)renderFrame {"), (WINDOWS_HOST, "int WINAPI WinMain(")):
+            with self.subTest(host=path.name):
+                source = path.read_text(encoding="utf-8").split(entry, 1)[1]
+                for step in steps:
+                    self.assertEqual(source.count(step), 1, step)
+                positions = [source.index(step) for step in steps]
+                self.assertEqual(positions, sorted(positions))
+                post_ui = "harken::frame::RunBackgroundWorkAfterUi("
+                self.assertEqual(source.count(post_ui), 1)
+                self.assertGreater(source.index("RenderUI(state);", positions[-1]), positions[-1])
+                self.assertLess(source.index("RenderUI(state);", positions[-1]), source.index(post_ui))
+                self.assertLess(source.index(post_ui), source.index("ImGui::Render();", source.index(post_ui)))
+
     def test_open_gl_view_leaves_keyboard_focus_to_text_responder(self):
         host = HOST.read_text(encoding="utf-8")
         view = host.split("@implementation HarkenAppOpenGLView", 1)[1].split("@end", 1)[0]
@@ -15,42 +47,54 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
     def test_database_switch_completion_and_settling_precede_shared_ui(self):
         host = HOST.read_text(encoding="utf-8")
         frame = host.split("- (void)renderFrame {", 1)[1].split("ImGui::Render();", 1)[0]
-        self.assertEqual(frame.count("--state.dbSwitchSettleFramesRemaining;"), 1)
+        self.assertNotIn("--state.dbSwitchSettleFramesRemaining;", frame)
         self.assertRegex(
             re.sub(r"\s+", " ", frame),
+            r"harken::frame::PumpDeferredSearchAfterSwitch\(state\); "
+            r"harken::frame::PumpLibraryWork\(state, false\); "
+            r".*harken::frame::BeginUiFrame\(state\); .*RenderUI\(state\);",
+        )
+        self.assertRegex(
+            re.sub(r"\s+", " ", shared_step("void PumpDeferredSearchAfterSwitch(AppState& state) {")),
             r"if \(state\.dbSwitchNeedsRefresh\) \{ "
             r"state\.dbSwitchNeedsRefresh = false; "
-            r"RefreshSearchResults\(state, true\); \} "
-            r"PumpFolderSubtreeRemoval\(state\); "
-            r"PumpDatabaseSwitchIfPending\(state\); "
-            r"if \(state\.dbSwitchSettleFramesRemaining > 0\) \{ "
-            r"--state\.dbSwitchSettleFramesRemaining; \} .*RenderUI\(state\);",
+            r"RefreshSearchResults\(state, true\); \}",
         )
+        self.assertRegex(
+            re.sub(r"\s+", " ", shared_step("void PumpLibraryWork(AppState& state, bool ingestMode) {")),
+            r"PumpFolderSubtreeRemoval\(state\); PumpDatabaseSwitchIfPending\(state\);",
+        )
+        begin = shared_step("void BeginUiFrame(AppState& state) {")
+        self.assertEqual(begin.count("--state.dbSwitchSettleFramesRemaining;"), 1)
 
     def test_workers_stop_before_app_state_is_destroyed(self):
         host = HOST.read_text(encoding="utf-8")
         shutdown = host.split("- (void)applicationWillTerminate:", 1)[1].split("\n}", 1)[0]
-        shutdown_steps = (
+        host_steps = (
             "[self.renderTimer invalidate];",
             "self.renderTimer = nil;",
-            "WaitForDatabaseSwitchThread();",
-            "_appState->waveformWorker.stop();",
-            "_appState->searchWorker.stop();",
-            "_appState->requestCancelScanTask();",
-            "_appState->scanThread.join();",
-            "_appState->joinRetiredScanThreads();",
-            "aura::ui::ShutdownRelinkWorkflow(*_appState);",
-            "aura::GlobalBackfillWorkerPool().stop();",
-            "_appState->database.stopFileSystemWatcher();",
-            "CoverModule::ShutdownCoverWallPrecache();",
-            "CoverModule::ClearAllCoverCaches();",
+            "harken::frame::ShutdownBackgroundWork(*_appState, logShutdownStage);",
+            "harken::frame::ShutdownLibraryAndAudio(*_appState, logShutdownStage);",
             "ImGui::DestroyContext();",
             "_appState.reset();",
         )
-        positions = []
-        for step in shutdown_steps:
-            self.assertIn(step, shutdown)
-            positions.append(shutdown.index(step))
+        positions = [shutdown.index(step) for step in host_steps]
+        self.assertEqual(positions, sorted(positions))
+
+        background = shared_step("void ShutdownBackgroundWork(AppState& state, ShutdownTrace trace) {")
+        worker_steps = (
+            "WaitForDatabaseSwitchThread();",
+            "state.requestCancelScanTask();",
+            "state.scanThread.join();",
+            "state.joinRetiredScanThreads();",
+            "WaitForFramePrewarm();",
+            "ShutdownSelectedWaveformRebuild();",
+            "state.waveformWorker.stop();",
+            "state.searchWorker.stop();",
+            "aura::GlobalBackfillWorkerPool().stop();",
+            "state.database.stopFileSystemWatcher();",
+        )
+        positions = [background.index(step) for step in worker_steps]
         self.assertEqual(positions, sorted(positions), "Shutdown operations ran out of order")
 
     def test_scan_completion_requeries_before_rendering_the_database(self):
@@ -58,11 +102,18 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
         frame = host.split("- (void)renderFrame {", 1)[1].split("ImGui::Render();", 1)[0]
         self.assertRegex(
             re.sub(r"\s+", " ", frame),
-            r"PumpDatabaseSwitchIfPending\(state\); .*"
-            r"if \(state\.needsDatabaseRefresh\.load\(\) && !state\.dbSwitchInProgress && "
-            r"!state\.isScanning\.load\(\) && !ImGui::IsPopupOpen\(L\(Dlg_ScanFolder\)\) && "
+            r"harken::frame::PumpLibraryWork\(state, false\); .*"
+            r"harken::frame::PumpScanResults\(state\); .*RenderUI\(state\);",
+        )
+        self.assertNotIn("needsDatabaseRefresh", frame, "macOS must use the shared scan finish")
+        scan = re.sub(r"\s+", " ", shared_step("void PumpScanResults(AppState& state) {"))
+        self.assertRegex(
+            scan,
+            r"const bool scanPopupOpen = ImGui::IsPopupOpen\(L\(Dlg_ScanFolder\)\); .*"
+            r"if \(!scanPopupOpen && !state\.dbSwitchInProgress && !state\.isScanning\.load\(\) && "
             r"state\.needsDatabaseRefresh\.exchange\(false\)\) \{ "
-            r"state\.invalidateCoverWallAfterDatabaseContentChange\(\); "
-            r"state\.viewMode = ViewMode::Database; "
-            r"RefreshSearchResults\(state, true\); \} .*RenderUI\(state\);",
+            r"state\.invalidateCoverWallAfterDatabaseContentChange\(\); .*"
+            r"state\.database\.rebuildFolderIndex\(\); .*"
+            r"state\.viewMode = ViewMode::Database; .*"
+            r"RefreshSearchResults\(state, true\);",
         )

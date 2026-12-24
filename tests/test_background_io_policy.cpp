@@ -100,19 +100,19 @@ void TestForegroundPlaybackPausesUnrelatedBackgroundIo() {
 
 void TestBrowserMiniWaveformWorkerDoesNotRequireOpenDatabaseContract() {
     const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() /
-                            "src" / "WindowsMain.cpp";
+                            "src" / "AppFrameLoop.cpp";
     const std::string source = ReadTextFile(sourcePath);
 
     Check(!source.empty(),
-          "BDD: Given Browser mini-worker startup contract validation runs, WindowsMain.cpp can be opened");
+          "BDD: Given Browser mini-worker startup contract validation runs, AppFrameLoop.cpp can be opened");
     Check(source.find("static bool waveformWorkerStarted = false;") != std::string::npos &&
-          source.find("!waveformWorkerStarted && !holdColdMiniWorker") != std::string::npos,
+          source.find("if (!waveformWorkerStarted && !probe.holdWorkerStart)") != std::string::npos,
           "BDD: Given direct-file Browser has no open database, its source-decode waveform worker still starts");
     Check(source.find("static bool searchWorkerStarted = false;") != std::string::npos &&
           source.find("!searchWorkerStarted && state.database.isOpen()") != std::string::npos,
           "BDD: Search worker keeps its database-open gate independently of Browser mini-waveforms");
-    Check(source.find("!wfWorkerStarted && state.database.isOpen() && !holdColdMiniWorker") ==
-              std::string::npos,
+    Check(source.find("state.waveformWorker.start(&state.database,") <
+              source.find("if (!searchWorkerStarted && state.database.isOpen())"),
           "BDD: Browser waveform startup is no longer coupled to the search database gate");
 }
 
@@ -1424,10 +1424,11 @@ void TestCoverWallResetEntrypointsSeparateDatabaseInvalidationContract() {
 }
 
 void TestQaScanCompletionRefreshesDatabaseViewContract() {
-    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "WindowsMain.cpp";
+    const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
+    const auto sourcePath = root / "src" / "AppFrameLoop.cpp";
     std::ifstream input(sourcePath);
     Check(input.good(),
-          "BDD: Given QA scan completion contract validation runs, WindowsMain.cpp can be opened");
+          "BDD: Given QA scan completion contract validation runs, AppFrameLoop.cpp can be opened");
     if (!input.good()) {
         return;
     }
@@ -1436,7 +1437,7 @@ void TestQaScanCompletionRefreshesDatabaseViewContract() {
     buffer << input.rdbuf();
     const std::string source = buffer.str();
 
-    const size_t refreshBlock = source.find("if (state.needsDatabaseRefresh && !scanPopupOpen)");
+    const size_t refreshBlock = source.find("state.needsDatabaseRefresh.exchange(false)");
     Check(refreshBlock != std::string::npos,
           "BDD: QA scan completion refresh block is inspectable");
     const size_t refreshCall = source.find("RefreshSearchResults(state, true);", refreshBlock);
@@ -1445,31 +1446,34 @@ void TestQaScanCompletionRefreshesDatabaseViewContract() {
           refreshCall != std::string::npos &&
           forceDbView < refreshCall,
           "BDD: QA scan completion normalizes back to Database view before refreshing results");
-    Check(source.find("case ViewMode::PlaylistLibrary: return \"playlist_library\";") != std::string::npos,
+    std::ifstream windowsInput(root / "src" / "WindowsMain.cpp");
+    std::ostringstream windowsSource;
+    windowsSource << windowsInput.rdbuf();
+    Check(windowsSource.str().find("case ViewMode::PlaylistLibrary: return \"playlist_library\";") != std::string::npos,
           "BDD: QA get_state exposes PlaylistLibrary instead of reporting unknown active_view");
 }
 
 void TestDeferredCoverBackfillRefreshesCoverWallAfterStoppedScanContract() {
     const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
     const auto workerPath = root / "src" / "BackfillWorkerPool.cpp";
-    const auto windowsMainPath = root / "src" / "WindowsMain.cpp";
+    const auto frameLoopPath = root / "src" / "AppFrameLoop.cpp";
 
     std::ifstream workerInput(workerPath);
-    std::ifstream windowsInput(windowsMainPath);
+    std::ifstream frameInput(frameLoopPath);
     Check(workerInput.good(),
           "BDD: Given deferred cover-backfill contract validation runs, BackfillWorkerPool.cpp can be opened");
-    Check(windowsInput.good(),
-          "BDD: Given deferred cover-backfill contract validation runs, WindowsMain.cpp can be opened");
-    if (!workerInput.good() || !windowsInput.good()) {
+    Check(frameInput.good(),
+          "BDD: Given deferred cover-backfill contract validation runs, AppFrameLoop.cpp can be opened");
+    if (!workerInput.good() || !frameInput.good()) {
         return;
     }
 
     std::ostringstream workerBuffer;
-    std::ostringstream windowsBuffer;
+    std::ostringstream frameBuffer;
     workerBuffer << workerInput.rdbuf();
-    windowsBuffer << windowsInput.rdbuf();
+    frameBuffer << frameInput.rdbuf();
     const std::string workerSource = workerBuffer.str();
-    const std::string windowsSource = windowsBuffer.str();
+    const std::string frameSource = frameBuffer.str();
 
     const std::string coverJobBody = ExtractFunctionBody(
         workerSource, "bool processCoverJob(Database& db,");
@@ -1480,12 +1484,12 @@ void TestDeferredCoverBackfillRefreshesCoverWallAfterStoppedScanContract() {
     Check(coverJobBody.find("RequestCoverBackfillUiRefresh(job.dbGeneration);") != std::string::npos,
           "BDD: When cover backfill writes cover keys or registry rows, it requests a cover-wall refresh signal");
     const size_t consume =
-        windowsSource.find("aura::ConsumeCoverBackfillUiRefresh(state.backfillDbGeneration)");
+        frameSource.find("aura::ConsumeCoverBackfillUiRefresh(state.backfillDbGeneration)");
     Check(consume != std::string::npos,
           "BDD: Main UI loop consumes cover-backfill refresh signals from worker DB connections");
     const std::string backfillBranchBody = consume != std::string::npos
-        ? ExtractFunctionBody(windowsSource.substr(consume),
-                              "if (backfillCoverRefresh && !state.dbSwitchInProgress)")
+        ? ExtractFunctionBody(frameSource.substr(consume),
+                              "if (signals.backfillCoverRefresh && !state.dbSwitchInProgress)")
         : std::string();
     Check(!backfillBranchBody.empty() &&
           backfillBranchBody.find("state.scanCoverResultsRefresh.scanGeneration == 0") != std::string::npos &&
@@ -3224,10 +3228,10 @@ void TestDawRunningProbeNeverBlocksRenderThreadContract() {
 }
 
 void TestCoverPrefetchYieldsToCoverWallPriorityContract() {
-    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "WindowsMain.cpp";
+    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "AppFrameLoop.cpp";
     std::ifstream input(sourcePath);
     Check(input.good(),
-          "BDD: Given cover prefetch priority contract validation runs, WindowsMain.cpp can be opened");
+          "BDD: Given cover prefetch priority contract validation runs, AppFrameLoop.cpp can be opened");
     if (!input.good()) {
         return;
     }

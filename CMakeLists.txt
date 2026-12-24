@@ -766,6 +766,8 @@ set(APP_SOURCES
     src/SingleChannelExportCompletionWorkflow.cpp
     src/CoverKeyCachePersistenceWorkflow.cpp
     src/DeferredSidebarBootstrapWorkflow.cpp
+    # Per-frame business steps both platform hosts call (WinMain, macOS host)
+    src/AppFrameLoop.cpp
     src/ReaperFileListImportWorkflow.cpp
     src/HarkenSearchThemeManager.cpp
     # New metadata and workflow modules

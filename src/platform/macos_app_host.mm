@@ -22,16 +22,14 @@
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_osx.h"
 
+#include "AppFrameLoop.h"
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
 #include "CoverCachedKeyItemBuilder.h"
-#include "CoverKeyCachePersistenceWorkflow.h"
 #include "CoverModule.h"
 #include "FileBrowser.h"
 #include "Localization.h"
 #include "ModuleUI.h"
-#include "PlaybackHistoryStateAdapter.h"
-#include "RelinkWorkflow.h"
 #include "StartupWebUi.h"
 #include "Theme.h"
 #include "ThemeSchedule.h"
@@ -55,7 +53,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <future>
-#include <limits>
 #include <memory>
 #include <string>
 #include <unordered_set>
@@ -548,8 +545,6 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 @interface HarkenAppDelegate : NSObject
     <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler> {
     std::unique_ptr<AppState> _appState;
-    aura::playback::PlayStatsGate _playStatsGate;
-    std::uint64_t _playStatsLoadToken;
     StartupProgress _startup;
     int64_t _deferredUcsStartupGeneration;
     StartupProgress::Clock::time_point _startupDeadline;
@@ -943,68 +938,21 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         }
     } else if (_appState) {
         AppState& state = *_appState;
-        // Same completion order as the Windows frame loop: the deferred
-        // refresh after a switch, a finished folder removal, the database
-        // switch, then the random-audition pool built for the new results.
-        if (state.dbSwitchNeedsRefresh) {
-            state.dbSwitchNeedsRefresh = false;
-            RefreshSearchResults(state, true);
-        }
-        PumpFolderSubtreeRemoval(state);
-        PumpDatabaseSwitchIfPending(state);
-        if (state.dbSwitchSettleFramesRemaining > 0) {
-            --state.dbSwitchSettleFramesRemaining;
-        }
-        PumpInitRandomSamplingPoolIfPending(state);
+        // The frame's business steps are shared with WinMain, in its order:
+        // src/AppFrameLoop.h. Only the Finder drop import is macOS's own.
+        harken::frame::PumpDeferredSearchAfterSwitch(state);
+        harken::frame::PumpLibraryWork(state, false);
         PumpFinderDropImport(state);
-
-        if (state.needsDatabaseRefresh.load() && !state.dbSwitchInProgress &&
-            !state.isScanning.load() && !ImGui::IsPopupOpen(L(Dlg_ScanFolder)) &&
-            state.needsDatabaseRefresh.exchange(false)) {
-            state.invalidateCoverWallAfterDatabaseContentChange();
-            state.viewMode = ViewMode::Database;
-            RefreshSearchResults(state, true);
-        }
-
-        const double watcherNow = ImGui::GetTime();
-        if (!state.dbSwitchInProgress && !state.isScanning.load() &&
-            state.database.ucsIndexStartupState() == Database::UcsIndexStartupState::Ready &&
-            watcherNow - state.lastWatcherRefreshTime >= 1.0) {
-            state.lastWatcherRefreshTime = watcherNow;
-            state.database.refreshFileSystemWatcher();
-        }
-
-        if (state.audioEngine.pumpLoadFileIfPending()) {
-            state.lastSelectionOrLoadTime = ImGui::GetTime();
-            state.loadErrorToast.clear();
-            state.loadErrorToastUntil = 0.0;
-            OnAudioLoadPumped(state);
-            state.audioEngine.playIfLoadReady();
-            const auto playedFileId = state.currentFileId;
-            aura::playback::MarkStartedPlaybackPlayed(
-                state, state.audioEngine.isPlaying(),
-                state.audioEngine.getLoadedFilePath(), playedFileId);
-            if (aura::playback::RecordSuccessfulPlayStats(
-                    state.database, _playStatsGate,
-                    {true, state.audioEngine.isPlaying(), playedFileId, ++_playStatsLoadToken})) {
-                const auto updateCachedCount = [playedFileId](std::vector<AudioRecord>& rows) {
-                    for (auto& record : rows) {
-                        if (record.id == playedFileId && record.playCount < (std::numeric_limits<int>::max)()) {
-                            ++record.playCount;
-                        }
-                    }
-                };
-                updateCachedCount(state.searchResults);
-                updateCachedCount(state.albumGrid.expandedTracks);
-                for (auto& tab : state.listTabs) {
-                    if (tab.searchResultsSnapshotValid) updateCachedCount(tab.searchResults);
-                }
-            }
-        }
+        harken::frame::PumpAudioLoad(state);
+        harken::frame::PumpAfterAudioLoad(state);
+        harken::frame::PumpScanResults(state);
+        const auto coverRefresh = harken::frame::ConsumeCoverRefreshSignals(state);
+        harken::frame::FinishCoverRefresh(state, coverRefresh);
+        harken::frame::BeginUiFrame(state);
 
         RenderUI(state);
         FlushSettingsDirty(state);
-        UpdateContinuousPlayback(state);
+        harken::frame::RunBackgroundWorkAfterUi(state);
     }
 
     if (self.window.finderDropHover) {
@@ -1110,33 +1058,15 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     }
     [[self.glView openGLContext] makeCurrentContext];
     if (_appState) {
-        WaitForDatabaseSwitchThread();
-        _appState->waveformWorker.stop();
-        _appState->searchWorker.stop();
-        _appState->requestCancelScanTask();
-        if (_appState->scanThread.joinable()) {
-            _appState->scanThread.join();
-        }
-        _appState->joinRetiredScanThreads();
-        aura::ui::ShutdownRelinkWorkflow(*_appState);
-        aura::GlobalBackfillWorkerPool().stop();
-        _appState->database.stopFileSystemWatcher();
+        const auto logShutdownStage = [](const char* stage) {
+            AppendDiagLogF(L"Shutdown Stage:%hs", stage);
+        };
+        harken::frame::ShutdownBackgroundWork(*_appState, logShutdownStage);
+        harken::frame::ShutdownLibraryAndAudio(*_appState, logShutdownStage);
+    } else {
+        CoverModule::ShutdownCoverWallPrecache();
+        CoverModule::ClearAllCoverCaches();
     }
-    [[self.glView openGLContext] makeCurrentContext];
-    CoverModule::ShutdownCoverWallPrecache();
-    if (_appState) {
-        // Windows exit order: jobs holding the library connection finish
-        // before it closes, the cover-key cache flushes after the last
-        // writer, and audio stops before the caches are released.
-        _appState->backfillQueue.onDbClosing(_appState->backfillDbGeneration);
-        _appState->folderRemoval.Wait();
-        _appState->metadataBatch.RequestCancel();
-        _appState->metadataBatch.Join();
-        _appState->database.close();
-        aura::cover_cache::FlushPersistence();
-        _appState->audioEngine.shutdown();
-    }
-    CoverModule::ClearAllCoverCaches();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();
     ImGui::DestroyContext();

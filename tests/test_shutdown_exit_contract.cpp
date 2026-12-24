@@ -45,36 +45,30 @@ bool ConditionMentions(const std::string& condition, const char* token) {
     return condition.find(token) != std::string::npos;
 }
 
-void RequireCleanupDrainUnconditional(const std::string& windowsMain) {
-    const std::string cleanupMarker = "    // Cleanup";
-    const size_t cleanupPos = windowsMain.find(cleanupMarker);
+void RequireCleanupDrainUnconditional(const std::string& source, const char* cleanupMarker,
+                                      const std::vector<std::string>& requiredCalls) {
+    const size_t cleanupPos = source.find(cleanupMarker);
     if (cleanupPos == std::string::npos) {
-        std::cerr << "Missing Cleanup marker in WindowsMain.cpp\n";
+        std::cerr << "Missing cleanup marker: " << cleanupMarker << "\n";
         std::exit(1);
     }
 
-    const char* requiredCalls[] = {
-        "state.requestCancelScanTask();",
-        "state.waveformWorker.stop();",
-        "state.searchWorker.stop();",
-        "aura::GlobalBackfillWorkerPool().stop();",
-    };
-    bool found[4] = {};
+    std::vector<bool> found(requiredCalls.size());
 
     std::vector<std::string> stack;
     size_t lineStart = 0;
     bool inCleanup = false;
     int lineNo = 1;
-    auto failWrapped = [&](const char* call, const std::string& cond) {
+    auto failWrapped = [&](const std::string& call, const std::string& cond) {
         std::cerr << "Cleanup drain is wrapped by preprocessor condition at line " << lineNo
                   << ": " << call << " inside " << cond << "\n";
         std::exit(1);
     };
 
-    while (lineStart < windowsMain.size()) {
-        size_t lineEnd = windowsMain.find('\n', lineStart);
-        if (lineEnd == std::string::npos) lineEnd = windowsMain.size();
-        const std::string line = windowsMain.substr(lineStart, lineEnd - lineStart);
+    while (lineStart < source.size()) {
+        size_t lineEnd = source.find('\n', lineStart);
+        if (lineEnd == std::string::npos) lineEnd = source.size();
+        const std::string line = source.substr(lineStart, lineEnd - lineStart);
         if (lineStart <= cleanupPos && cleanupPos < lineEnd) {
             inCleanup = true;
         }
@@ -92,7 +86,7 @@ void RequireCleanupDrainUnconditional(const std::string& windowsMain) {
         }
 
         if (inCleanup) {
-            for (int i = 0; i < 4; ++i) {
+            for (std::size_t i = 0; i < requiredCalls.size(); ++i) {
                 if (line.find(requiredCalls[i]) == std::string::npos) continue;
                 found[i] = true;
                 for (const auto& cond : stack) {
@@ -105,12 +99,12 @@ void RequireCleanupDrainUnconditional(const std::string& windowsMain) {
             }
         }
 
-        if (lineEnd == windowsMain.size()) break;
+        if (lineEnd == source.size()) break;
         lineStart = lineEnd + 1;
         ++lineNo;
     }
 
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < requiredCalls.size(); ++i) {
         if (!found[i]) {
             std::cerr << "Missing unconditional Cleanup drain: " << requiredCalls[i] << "\n";
             std::exit(1);
@@ -139,18 +133,23 @@ void RequireWaveformStopWakesIdleWorkers(const std::string& asyncWorker) {
     }
 }
 
-void RequireMacScanShutdownBeforeStateReset(const std::string& macHost) {
+void RequireMacScanShutdownBeforeStateReset(const std::string& macHost,
+                                            const std::string& frameLoop) {
     const auto shutdown = macHost.find("- (void)applicationWillTerminate:");
     const auto stopTimer = macHost.find("[self.renderTimer invalidate];", shutdown);
-    const auto waitForSwitch = macHost.find("WaitForDatabaseSwitchThread();", stopTimer);
-    const auto cancelScan = macHost.find("_appState->requestCancelScanTask();", waitForSwitch);
-    const auto joinScan = macHost.find("_appState->scanThread.join();", cancelScan);
-    const auto joinRetired = macHost.find("_appState->joinRetiredScanThreads();", joinScan);
-    const auto stopBackfill = macHost.find("aura::GlobalBackfillWorkerPool().stop();", shutdown);
-    const auto destroy = macHost.find("_appState.reset();", shutdown);
-    if (!(shutdown < stopTimer && stopTimer < waitForSwitch && waitForSwitch < cancelScan &&
-          cancelScan < joinScan && joinScan < joinRetired && joinRetired < stopBackfill &&
-          stopBackfill < destroy && destroy != std::string::npos)) {
+    const auto drain = macHost.find("harken::frame::ShutdownBackgroundWork(", stopTimer);
+    const auto close = macHost.find("harken::frame::ShutdownLibraryAndAudio(", drain);
+    const auto destroy = macHost.find("_appState.reset();", close);
+    const auto background = frameLoop.find("void ShutdownBackgroundWork(");
+    const auto waitForSwitch = frameLoop.find("WaitForDatabaseSwitchThread();", background);
+    const auto cancelScan = frameLoop.find("state.requestCancelScanTask();", waitForSwitch);
+    const auto joinScan = frameLoop.find("state.scanThread.join();", cancelScan);
+    const auto joinRetired = frameLoop.find("state.joinRetiredScanThreads();", joinScan);
+    const auto stopBackfill = frameLoop.find("aura::GlobalBackfillWorkerPool().stop();", joinRetired);
+    if (!(shutdown < stopTimer && stopTimer < drain && drain < close && close < destroy &&
+          destroy != std::string::npos && background < waitForSwitch &&
+          waitForSwitch < cancelScan && cancelScan < joinScan && joinScan < joinRetired &&
+          joinRetired < stopBackfill && stopBackfill != std::string::npos)) {
         std::cerr << "macOS must cancel and join the active and retired scans before "
                      "stopping backfill or releasing application state\n";
         std::exit(1);
@@ -163,6 +162,7 @@ int main() {
     const std::string windowsMain = ReadText(root / "src" / "WindowsMain.cpp");
     const std::string windowsHeader = ReadText(root / "src" / "WindowsMain.h");
     const std::string mainCpp = ReadText(root / "src" / "main.cpp");
+    const std::string frameLoop = ReadText(root / "src" / "AppFrameLoop.cpp");
 
     RequireContains(windowsHeader,
                     "void RequestHarkenSearchExit(HWND hwnd, const wchar_t* reason);",
@@ -200,11 +200,21 @@ int main() {
     const std::string startupGate = SliceAfter(windowsMain, "if (!bypassStartupLoadingGate && useBetaSplashFallback)", 5000);
     RequireContains(startupGate, "StartupExitRequestedBeforeMainUi", "startup gate returns before main UI");
 
-    // 波形线程查库，必须在关库前停掉（BUG-20261224-SHORT-CLIP-EXIT-HANG）。
-    const size_t stopWaveform = windowsMain.find("state.audioEngine.stopWaveformWorker();");
-    if (stopWaveform == std::string::npos ||
-        stopWaveform > windowsMain.find("state.database.close();")) {
-        std::cerr << "Audio waveform worker must stop before the database closes\n";
+    // The audio waveform worker reads the library during shutdown.
+    const auto libraryShutdown = frameLoop.find("void ShutdownLibraryAndAudio(");
+    const auto libraryShutdownEnd = frameLoop.find("\n}", libraryShutdown);
+    if (libraryShutdownEnd == std::string::npos) {
+        std::cerr << "Missing shared library and audio shutdown definition\n";
+        return 1;
+    }
+    const auto shutdownBody = std::string_view(frameLoop).substr(
+        libraryShutdown, libraryShutdownEnd - libraryShutdown);
+    const auto stopAudioWaveform = shutdownBody.find("state.audioEngine.stopWaveformWorker();");
+    const auto closeDatabase = shutdownBody.find("state.database.close();");
+    const auto shutdownAudio = shutdownBody.find("state.audioEngine.shutdown();");
+    if (!(stopAudioWaveform < closeDatabase && closeDatabase < shutdownAudio &&
+          shutdownAudio != std::string::npos)) {
+        std::cerr << "Shared shutdown must stop audio waveform work before closing the database\n";
         return 1;
     }
     RequireContains(mainCpp, "RequestHarkenSearchExit(g_hwnd, L\"close-choice-exit\")", "close-choice Exit uses helper");
@@ -212,15 +222,28 @@ int main() {
 
     RequireContains(windowsMain, "auto logShutdownStage = [](const char* stage)", "shutdown stage logger");
     RequireContains(windowsMain, "logShutdownStage(\"Begin\")", "shutdown begin marker");
-    RequireContains(windowsMain, "logShutdownStage(\"DawSendThreadJoinBegin\")", "DAW join begin marker");
-    RequireContains(windowsMain, "logShutdownStage(\"WaveformWorkerStopBegin\")", "waveform worker stop begin marker");
-    RequireContains(windowsMain, "logShutdownStage(\"DatabaseCloseBegin\")", "database close begin marker");
-    RequireContains(windowsMain, "logShutdownStage(\"AudioEngineShutdownBegin\")", "audio shutdown begin marker");
+    RequireContains(frameLoop, "trace(\"DawSendThreadJoinBegin\")", "DAW join begin marker");
+    RequireContains(frameLoop, "trace(\"WaveformWorkerStopBegin\")", "waveform worker stop begin marker");
+    RequireContains(frameLoop, "trace(\"DatabaseCloseBegin\")", "database close begin marker");
+    RequireContains(frameLoop, "trace(\"AudioEngineShutdownBegin\")", "audio shutdown begin marker");
     RequireContains(windowsMain, "logShutdownStage(\"Complete\")", "shutdown complete marker");
 
-    RequireCleanupDrainUnconditional(windowsMain);
+    RequireCleanupDrainUnconditional(windowsMain, "    // Cleanup", {
+        "harken::frame::ShutdownBackgroundWork(state, logShutdownStage);",
+        "harken::frame::ShutdownLibraryAndAudio(state, logShutdownStage, stopQaScan);",
+    });
+    RequireCleanupDrainUnconditional(frameLoop, "void ShutdownBackgroundWork(", {
+        "state.requestCancelScanTask();",
+        "state.waveformWorker.stop();",
+        "state.searchWorker.stop();",
+        "aura::GlobalBackfillWorkerPool().stop();",
+    });
+    RequireCleanupDrainUnconditional(frameLoop, "void ShutdownLibraryAndAudio(", {
+        "state.audioEngine.stopWaveformWorker();",
+        "state.database.close();",
+    });
     RequireWaveformStopWakesIdleWorkers(ReadText(root / "src" / "AsyncWorker.cpp"));
-    RequireMacScanShutdownBeforeStateReset(ReadText(root / "src" / "platform" / "macos_app_host.mm"));
+    RequireMacScanShutdownBeforeStateReset(ReadText(root / "src" / "platform" / "macos_app_host.mm"), frameLoop);
 
     std::cout << "Shutdown exit contract passed\n";
     return 0;

@@ -32,13 +32,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "BuildBackgroundIoContextForWindowsMain",
-   "status": "pending",
-   "feature": "后台读盘让路（封面/波形/预热按忙闲调度）",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "CloseNativeHandle",
    "status": "mac-not-needed",
    "feature": "退出时释放单实例互斥量",
@@ -160,13 +153,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "JoinRelinkThreadWithTimeout",
-   "status": "pending",
-   "feature": "退出时等待「重新定位丢失文件」后台搜索结束",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "MagicEqQaIsolationReady",
    "status": "mac-not-needed",
    "feature": "Magic EQ 自动化测试",
@@ -209,45 +195,10 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "PumpAudioDecoderPrewarm",
-   "status": "pending",
-   "feature": "预热下一首的解码器（切歌更快）",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "PumpCoverPrefetch",
-   "status": "pending",
-   "feature": "封面预取",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "PumpDeferredWaveformDetail",
-   "status": "pending",
-   "feature": "切歌后补算详细波形",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "PumpFrameBudgetWorkload",
    "status": "mac-not-needed",
    "feature": "帧预算诊断负载",
    "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "PumpMainDetailPrewarm",
-   "status": "pending",
-   "feature": "预热详细波形缓存",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "PumpPlayedMetadataCache",
-   "status": "pending",
-   "feature": "播放过的文件元数据缓存",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
   },
   {
    "kind": "frame-loop-call",
@@ -314,13 +265,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "ResolveMiniWaveformWorkerDecision",
-   "status": "pending",
-   "feature": "列表 Mini 波形按忙闲限流",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "RestoreFrameBudgetVolume",
    "status": "mac-not-needed",
    "feature": "帧预算诊断音量恢复",
@@ -353,13 +297,6 @@
    "status": "mac-not-needed",
    "feature": "YAMNet QA 扫描退出",
    "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "ShutdownSelectedWaveformRebuild",
-   "status": "pending",
-   "feature": "退出时停止「重建选中波形」任务",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
   },
   {
    "kind": "frame-loop-call",
@@ -416,13 +353,6 @@
    "status": "mac-not-needed",
    "feature": "YAMNet QA 扫描",
    "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "WaitForNativeThreadHandle",
-   "status": "pending",
-   "feature": "退出时等待「重新定位丢失文件」后台搜索结束",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
   },
   {
    "kind": "frame-loop-call",
@@ -538,13 +468,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "state.database.rebuildFolderIndex",
-   "status": "pending",
-   "feature": "扫描结束后重建左侧文件夹树",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "state.diagnosticOverlayMonitor.IsOpen",
    "status": "mac-not-needed",
    "feature": "诊断覆盖层",
@@ -556,48 +479,6 @@
    "status": "mac-not-needed",
    "feature": "诊断覆盖层",
    "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.meterFollowupPending.clear",
-   "status": "pending",
-   "feature": "列表 Mini 波形按忙闲限流",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.retiredRelinkSearchThreads.clear",
-   "status": "pending",
-   "feature": "退出时等待「重新定位丢失文件」后台搜索结束",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.scanThread.detach",
-   "status": "pending",
-   "feature": "扫描结束后重建左侧文件夹树",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.visibleFilePaths.end",
-   "status": "pending",
-   "feature": "列表 Mini 波形只给可见行排队",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.visibleFilePaths.find",
-   "status": "pending",
-   "feature": "列表 Mini 波形只给可见行排队",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.waveformWorker.hasPendingRequests",
-   "status": "pending",
-   "feature": "底部「后台缓存中」状态",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
   },
   {
    "kind": "windows-only-block",
@@ -1073,41 +954,6 @@
    "status": "mac-not-needed",
    "feature": "Wwise 调试日志目录",
    "reason": "调试追踪文件位置，Mac 回落到默认目录"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/WindowsMain.cpp|Platform::SetThreadBackgroundMode(true);|1",
-   "status": "pending",
-   "feature": "预热详细波形缓存（后台低优先级）",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/WindowsMain.cpp|Platform::SetThreadBackgroundMode(false);|1",
-   "status": "pending",
-   "feature": "预热详细波形缓存（后台低优先级）",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/WindowsMain.cpp|static std::wstring ToWinLongPathForPrewarm(const std::wstring& path) {|1",
-   "status": "pending",
-   "feature": "预热下一首的解码器（切歌更快）",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/WindowsMain.cpp|Platform::SetThreadBackgroundMode(true);|2",
-   "status": "pending",
-   "feature": "预热下一首的解码器（切歌更快）",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/WindowsMain.cpp|Platform::SetThreadBackgroundMode(false);|2",
-   "status": "pending",
-   "feature": "预热下一首的解码器（切歌更快）",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
   },
   {
    "kind": "windows-only-block",
@@ -1815,13 +1661,6 @@
    "status": "pending",
    "feature": "插件页与插件运行（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
    "card": "REQ-20261217-PLUGIN-HOST"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.audioEngine.stopWaveformWorker",
-   "status": "pending",
-   "feature": "退出时先停波形线程再关资料库，避免播过极短素材后进程不结束（Mac 宿主的退出顺序同样需要接上，随共用主流程卡处理）",
-   "card": "REQ-20261221-SHARED-FRAME-LOOP"
   }
  ]
 }

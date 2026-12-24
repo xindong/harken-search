@@ -80,7 +80,10 @@ def test_database_switch_retires_writer_before_any_database_close_or_replacement
 
 def test_normal_exit_drains_after_producers_and_primary_writers_stop():
     windows_main = WINDOWS_MAIN.read_text(encoding="utf-8")
-    shutdown = windows_main.split('logShutdownStage("CoverTaskThreadJoinEnd");', 1)[1]
+    after_cover_thread = windows_main.split('logShutdownStage("CoverTaskThreadJoinEnd");', 1)[1]
+    assert "harken::frame::ShutdownLibraryAndAudio(state, logShutdownStage, stopQaScan);" in after_cover_thread
+    shared = (ROOT / "src/AppFrameLoop.cpp").read_text(encoding="utf-8")
+    shutdown = shared.split("void ShutdownLibraryAndAudio(", 1)[1]
     stages = (
         "CoverModule::ShutdownCoverWallPrecache();",
         "state.database.close();",

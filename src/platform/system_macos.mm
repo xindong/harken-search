@@ -641,8 +641,18 @@ void SetThreadBackgroundPriority() {
     pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
 }
 
-void SetThreadBackgroundMode(bool /*enable*/) {
-    // No-op on macOS.
+void SetThreadBackgroundMode(bool enable) {
+    thread_local qos_class_t savedQos = QOS_CLASS_UNSPECIFIED;
+    thread_local int savedPriority = 0;
+    if (enable) {
+        if (pthread_get_qos_class_np(pthread_self(), &savedQos, &savedPriority) != 0)
+            savedQos = QOS_CLASS_UNSPECIFIED;
+        SetThreadBackgroundPriority();
+    } else {
+        const bool hasSavedQos = savedQos != QOS_CLASS_UNSPECIFIED;
+        pthread_set_qos_class_self_np(hasSavedQos ? savedQos : QOS_CLASS_DEFAULT,
+                                      hasSavedQos ? savedPriority : 0);
+    }
 }
 
 std::string OpenFileDialog(void* /*ownerWindow*/, const std::string& title, const std::string& filter) {

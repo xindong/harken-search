@@ -2095,13 +2095,13 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertIn("Platform::SetThreadBackgroundPriority();", body)
         self.assertNotIn("SetThreadPriority(", body)
 
-    def test_windows_main_background_workers_use_thread_background_mode_pal(self) -> None:
-        source = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
+    def test_shared_prewarm_workers_use_thread_background_mode_pal(self) -> None:
+        source = (ROOT / "src/AppFrameLoop.cpp").read_text(encoding="utf-8")
         main_body = source.split("static void PumpMainDetailPrewarm", 1)[1].split(
             "struct AudioDecoderPrewarmResult", 1
         )[0]
         audio_body = source.split("static AudioDecoderPrewarmResult PrewarmAudioDecoder", 1)[1].split(
-            "static void EnqueueAudioDecoderPrewarmWindow", 1
+            "static BackgroundIoContext BuildBackgroundIoContext", 1
         )[0]
 
         for body in (main_body, audio_body):
