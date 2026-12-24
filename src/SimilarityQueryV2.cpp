@@ -1,6 +1,7 @@
 #include "SimilarityQueryV2.h"
 #include "SimilarityIndexer.h"
 #include "platform/text_encoding.h"
+#include "platform/macos_path_case.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -26,6 +27,27 @@ std::string PathKey(std::string path) {
     try { return std::filesystem::u8path(path).lexically_normal().u8string(); }
     catch (...) { return path; }
 }
+#ifdef __APPLE__
+struct QueryPath {
+    std::string spelling;
+    std::string folded;
+
+    bool operator==(const QueryPath& other) const {
+        return folded == other.folded &&
+               Platform::FileSystem::SameMacPathSpelling(spelling, other.spelling);
+    }
+    bool operator!=(const QueryPath& other) const { return !(*this == other); }
+};
+
+QueryPath QueryPathKey(const std::string& path) {
+    auto spelling = PathKey(path);
+    auto folded = Platform::FileSystem::FoldMacPathCase(spelling);
+    return {std::move(spelling), std::move(folded)};
+}
+#else
+using QueryPath = std::string;
+QueryPath QueryPathKey(const std::string& path) { return PathKey(path); }
+#endif
 class EmbeddingIndex {
 public:
     void Reset(size_t capacity) {
@@ -135,7 +157,7 @@ struct SimilarityQueryV2::Impl {
     SimilarityAnalysisStore store;
     int64_t revision = -1;
     std::vector<SimilarityAnalysisEntry> entries;
-    std::vector<std::string> pathKeys;
+    std::vector<QueryPath> pathKeys;
     EmbeddingIndex pooledIndex;
     std::unordered_map<int64_t,size_t> positions;
     bool EnsureModel() {
@@ -152,7 +174,7 @@ struct SimilarityQueryV2::Impl {
             for (size_t i=0;i<fresh.size();++i) {
                 if (cancel && cancel()) { revision=-1; return false; }
                 positions[fresh[i].file.id]=i;
-                pathKeys.push_back(PathKey(fresh[i].file.path));
+                pathKeys.push_back(QueryPathKey(fresh[i].file.path));
                 if (fresh[i].hasSemantic && indexedContent.insert(fresh[i].identity.sha256).second) pooledIndex.Add(fresh[i].embedding,i);
             }
             if(store.Revision()!=current) { revision=-1; return false; }
@@ -181,8 +203,14 @@ SimilarityCompletion SimilarityQueryV2::Execute(const SimilarityRequest& request
     if(identityToken.empty()) return fail(SimilarityWorkflowError::DatabaseUnavailable);
     if(identityToken != p.libraryIdentity) { p.libraryIdentity=identityToken; p.revision=-1; }
     SimilarityFile referenceFile;
-    if(!p.store.GetFile(request.reference.fileId,referenceFile) || referenceFile.path!=request.reference.filePath)
+    if (!p.store.GetFile(request.reference.fileId, referenceFile))
         return fail(SimilarityWorkflowError::ReferenceUnreadable);
+    if (referenceFile.path != request.reference.filePath) {
+#ifdef __APPLE__
+        if (QueryPathKey(referenceFile.path) != QueryPathKey(request.reference.filePath))
+#endif
+            return fail(SimilarityWorkflowError::ReferenceUnreadable);
+    }
     SimilarityFileIdentity identity;
     if(!ReadSimilarityFileIdentity(referenceFile.path,identity,cancel)) return fail(cancelled()?SimilarityWorkflowError::Cancelled:SimilarityWorkflowError::ReferenceUnreadable);
     SimilarityAnalysisEntry reference;
@@ -204,13 +232,32 @@ SimilarityCompletion SimilarityQueryV2::Execute(const SimilarityRequest& request
         std::to_string(reference.file.id) + ":" + std::to_string(int(request.options.mode)) + ":" +
         std::to_string(request.options.deep) + ":" + std::to_string(int(request.options.preset)) + ":" + kSimilarityModelRevision;
     const bool continuing = request.historyToken == result.historyToken;
-    std::unordered_set<std::string> shownContent, shownPaths;
+    std::unordered_set<std::string> shownContent;
+#ifdef __APPLE__
+    std::unordered_multimap<std::string, QueryPath> shownPaths;
+#else
+    std::unordered_set<std::string> shownPaths;
+#endif
     if (continuing) for (const auto& shown : request.shownSounds) {
         if (!shown.contentFingerprint.empty()) shownContent.insert(shown.contentFingerprint);
-        else shownPaths.insert(PathKey(shown.filePath));
+#ifdef __APPLE__
+        else {
+            auto key = QueryPathKey(shown.filePath);
+            shownPaths.emplace(key.folded, std::move(key));
+        }
+#else
+        else shownPaths.insert(QueryPathKey(shown.filePath));
+#endif
     }
     auto alreadyShown = [&](size_t index) {
-        return shownContent.count(p.entries[index].identity.sha256) || shownPaths.count(p.pathKeys[index]);
+        if (shownContent.count(p.entries[index].identity.sha256)) return true;
+        const auto& candidate = p.pathKeys[index];
+#ifdef __APPLE__
+        auto [begin, end] = shownPaths.equal_range(candidate.folded);
+        return std::any_of(begin, end, [&](const auto& shown) { return candidate == shown.second; });
+#else
+        return shownPaths.count(candidate) != 0;
+#endif
     };
     const size_t acousticBudget=request.options.deep?(semanticAvailable?500:2000):(semanticAvailable?150:300);
     const size_t semanticBudget=request.options.deep?500:150;
@@ -219,7 +266,7 @@ SimilarityCompletion SimilarityQueryV2::Execute(const SimilarityRequest& request
     std::vector<uint8_t> eligible(p.entries.size(), 0);
     std::unordered_set<std::string> acousticContent;
     SimilarityOptions coarse=request.options; coarse.deep=false;
-    const std::string referenceKey = PathKey(reference.file.path);
+    const auto referenceKey = QueryPathKey(reference.file.path);
     for(size_t i=0;i<p.entries.size();++i) {
         if(cancelled()) return fail(SimilarityWorkflowError::Cancelled);
         const auto& entry=p.entries[i];

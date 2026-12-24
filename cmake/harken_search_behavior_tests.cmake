@@ -8024,6 +8024,10 @@ add_executable(TestSimilaritySearch EXCLUDE_FROM_ALL
 target_include_directories(TestSimilaritySearch PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+if(APPLE)
+    target_link_libraries(TestSimilaritySearch PRIVATE "-framework CoreFoundation")
+    target_link_libraries(SimilarityBench PRIVATE "-framework CoreFoundation")
+endif()
 if(MSVC)
     target_compile_options(TestSimilaritySearch PRIVATE /W3 /utf-8)
     set_target_properties(TestSimilaritySearch PROPERTIES
