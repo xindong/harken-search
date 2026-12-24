@@ -33520,6 +33520,9 @@ static void DrawLibraryTaskToasts(AppState& state, const std::vector<LibraryTask
                viewport->WorkPos.y + viewport->WorkSize.y - inset),
         ImGuiCond_Always, ImVec2(1.0f, 1.0f));
     ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    // Stay inside the main window. A card first shown during startup could otherwise get its own
+    // OS window, which drops behind the main window on the next click.
+    ImGui::SetNextWindowViewport(viewport->ID);
 
     const auto modules = ResolveThemeModuleColors(ThemeColors::current());
     ImGui::PushStyleColor(ImGuiCol_WindowBg, modules.surface.toolbar);
