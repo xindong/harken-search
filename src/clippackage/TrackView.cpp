@@ -801,6 +801,18 @@ void ReportDraft(AppState& state, DraftWorkbench& workbench, const char* status,
     state.loadErrorToastUntil = ImGui::GetTime() + 5;
 }
 
+// A stem can disappear or be cut short while its project stays open; the next
+// solo or play says so instead of going silent. Only headers are read.
+bool ReaperPreviewReadable(const std::string& project)
+{
+    try {
+        reaper_project::ReadPreview(Utf8ToPath(project));
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 void SetDraftAudition(AppState& state, DraftWorkbench& workbench, bool play)
 {
     auto& audio = state.audioEngine;
@@ -1793,6 +1805,15 @@ void DrawDraftClip(DraftWorkbench& workbench, const DraftStyle& style,
 }
 
 
+// Matches the label drawn in the clip header, including the part scrolled out of view.
+bool DraftClipNameCut(const DraftClip& clip, const ClipBox& box, float viewLeft, float viewRight)
+{
+    const float left = box.min.x + 7;
+    const float width = GetUIFontEmphasis()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, clip.name.c_str()).x;
+    const float right = std::min((box.ShowTools() ? box.gain().Min.x : box.max.x) - 2, viewRight);
+    return left < viewLeft || left + width > right;
+}
+
 void DrawDraftTrackMenu(AppState& state, DraftWorkbench& workbench);
 void DrawDraftClipMenu(AppState& state, DraftWorkbench& workbench);
 void DrawDraftFadeMenu(DraftWorkbench& workbench);
@@ -1905,6 +1926,9 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
         }
     }
     const ClipId hoveredId = hoveredClip ? hoveredClip->id : 0;
+    // Copied now: an edit later in this frame can move the clip in memory.
+    const std::string cutName = hoveredClip && DraftClipNameCut(*hoveredClip, hoverBox, clipLeft, viewRight)
+        ? hoveredClip->name : std::string();
     if (onSurface && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
         const bool rightClick = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
         if (hoveredClip) {
@@ -1980,6 +2004,8 @@ void DrawDraftTimeline(AppState& state, DraftWorkbench& workbench, const DraftSt
     if (trimHover) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         aura::ui::Tooltip(*hoverGesture == DraftGesture::Left ? L(ClipDraft_DragTrimStart) : L(ClipDraft_DragTrimEnd));
+    } else if (!cutName.empty() && !workbench.gesture && !ImGui::IsAnyMouseDown() && !ImGui::GetDragDropPayload()) {
+        aura::ui::Tooltip(cutName.c_str());
     } else if (workbench.gesture && IsTrimGesture(workbench.gesture->action)) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     }
@@ -3945,6 +3971,10 @@ struct NativeWorkbench {
     void Run(AppState& state, NativeAction action, int target, const reaper_project::Preview& preview) {
         auto request = Request();
         view.status.clear();
+        if (action == NativeAction::Play && !ReaperPreviewReadable(source.path)) {
+            ReportDraft(state, view, L(ReaperProject_PreviewUnavailable));
+            return;
+        }
         if (action == NativeAction::Send && request.edits.empty()) {
             SendReaperProject(state, source.path);
             return;
@@ -4186,6 +4216,8 @@ static void DrawProjectWorkbench(AppState& state) {
                 if (previous != native.view.editor.Revision()) {
                     if (current) audio.unload();
                     native.view.status.clear();
+                    if (!ReaperPreviewReadable(selected.path))
+                        ReportDraft(state, native.view, L(ReaperProject_PreviewUnavailable));
                 }
             } else DrawLanes(state, selected, *arrangement, palette);
         } else {
