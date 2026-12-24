@@ -1,5 +1,8 @@
 #include "MediaFoundationAudioDecoder.h"
 #include "platform/text_encoding.h"
+#if defined(__APPLE__)
+#include "FileReadGuard.h"
+#endif
 
 #include <cstdio>
 #include <filesystem>
@@ -255,7 +258,13 @@ static void checkMacDecode(const std::string& path) {
           "AudioToolbox probes compressed audio metadata");
 
     DecodedAudioBuffer decoded;
-    check(Decode(path, decoded, &error) && error.empty() &&
+    HarkenSearch::FileReadGuard::Session readSession(path);
+    HarkenSearch::FileReadGuard::CurrentSession() = &readSession;
+    const bool decodedOk = Decode(path, decoded, &error);
+    HarkenSearch::FileReadGuard::CurrentSession() = nullptr;
+    check(readSession.progress.load() > 0 && !readSession.failed.load(),
+          "successful AudioToolbox reads refresh the disk stall guard");
+    check(decodedOk && error.empty() &&
               decoded.sampleRate == rate && decoded.channels == channels &&
               decoded.totalFrames > 0 &&
               decoded.interleaved.size() == decoded.totalFrames * channels,

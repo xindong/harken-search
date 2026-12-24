@@ -1,4 +1,5 @@
 #include "../MediaFoundationAudioDecoder.h"
+#include "../FileReadGuard.h"
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -6,10 +7,10 @@
 #if defined(HARKEN_MAC_AUDIO_STREAM)
 #include "../../thirdparty/miniaudio.h"
 #include "audio_toolbox_stream.h"
-#include <new>
 #endif
 
 #include <limits>
+#include <new>
 #include <utility>
 
 namespace HarkenSearch::MediaFoundationAudio {
@@ -26,6 +27,13 @@ struct AudioFile {
 bool Fail(std::string* error, const std::string& detail) {
     if (error) *error = detail;
     return false;
+}
+
+bool IsDiskReadError(OSStatus status) {
+    // AudioToolbox can return the File Manager ioErr or a POSIX I/O error.
+    constexpr OSStatus kFileManagerIoError = -36;
+    return status == kFileManagerIoError || status == EIO ||
+           status == ENXIO || status == ENODEV;
 }
 
 bool Open(const std::string& path, AudioFile& file, std::string* error) {
@@ -47,6 +55,7 @@ bool Open(const std::string& path, AudioFile& file, std::string* error) {
     const OSStatus status = ExtAudioFileOpenURL(url, &file.ref);
     CFRelease(url);
     if (status != noErr) {
+        if (IsDiskReadError(status)) FileReadGuard::NoteReadError();
         return Fail(error, "audio_toolbox_open_failed:" + std::to_string(status));
     }
     return true;
@@ -103,7 +112,10 @@ OSStatus ReadPcm(const AudioFile& file, const AudioStreamBasicDescription& pcm,
     AudioBufferList buffers{
         1, {{pcm.mChannelsPerFrame, frames * pcm.mBytesPerFrame, output}}
     };
-    return ExtAudioFileRead(file.ref, &frames, &buffers);
+    const OSStatus status = ExtAudioFileRead(file.ref, &frames, &buffers);
+    if (IsDiskReadError(status)) FileReadGuard::NoteReadError();
+    else if (status == noErr && frames > 0) FileReadGuard::NoteProgress();
+    return status;
 }
 
 } // namespace
@@ -156,17 +168,45 @@ bool Decode(const std::string& path,
     if (!ConfigurePcm(file, sourceFormat, pcm, error)) return false;
     const UInt32 channels = pcm.mChannelsPerFrame;
 
+    // Playback and spectrograms can stream. Callers of this API require
+    // a complete PCM buffer, so bound both its size and allocation growth.
+    constexpr size_t maxBufferedSamples = size_t{256} * 1024 * 1024 / sizeof(float);
+    const size_t chunkSamples = static_cast<size_t>(kFramesPerRead) * channels;
+    if (chunkSamples > maxBufferedSamples) {
+        return Fail(error, "audio_toolbox_buffer_limit");
+    }
+    SInt64 reportedFrames = 0;
+    UInt32 lengthSize = sizeof(reportedFrames);
+    if (ExtAudioFileGetProperty(file.ref, kExtAudioFileProperty_FileLengthFrames,
+                                &lengthSize, &reportedFrames) == noErr &&
+        reportedFrames > static_cast<SInt64>(maxBufferedSamples / channels)) {
+        return Fail(error, "audio_toolbox_buffer_limit");
+    }
+
     std::vector<float> samples;
-    std::vector<float> buffer(static_cast<size_t>(kFramesPerRead) * channels);
-    while (!IsCancelled(cancelFlag)) {
-        UInt32 frames = kFramesPerRead;
-        const OSStatus status = ReadPcm(file, pcm, frames, buffer.data());
-        if (status != noErr) {
-            return Fail(error, "audio_toolbox_read_failed:" + std::to_string(status));
+    try {
+        std::vector<float> buffer(chunkSamples);
+        while (!IsCancelled(cancelFlag)) {
+            UInt32 frames = kFramesPerRead;
+            const OSStatus status = ReadPcm(file, pcm, frames, buffer.data());
+            if (status != noErr) {
+                return Fail(error, "audio_toolbox_read_failed:" + std::to_string(status));
+            }
+            if (frames == 0) break;
+
+            const size_t samplesRead = static_cast<size_t>(frames) * channels;
+            if (samplesRead > maxBufferedSamples - samples.size()) {
+                return Fail(error, "audio_toolbox_buffer_limit");
+            }
+            const size_t required = samples.size() + samplesRead;
+            if (required > samples.capacity()) {
+                const size_t growth = std::min(samples.capacity() * 2, maxBufferedSamples);
+                samples.reserve(std::max(required, growth));
+            }
+            samples.insert(samples.end(), buffer.begin(), buffer.begin() + samplesRead);
         }
-        if (frames == 0) break;
-        samples.insert(samples.end(), buffer.begin(),
-                       buffer.begin() + static_cast<size_t>(frames) * channels);
+    } catch (const std::bad_alloc&) {
+        return Fail(error, "audio_toolbox_buffer_allocation_failed");
     }
     if (IsCancelled(cancelFlag)) return Fail(error, "cancelled");
     if (samples.empty()) return Fail(error, "audio_toolbox_empty_audio");
