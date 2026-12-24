@@ -1830,6 +1830,13 @@
    "status": "pending",
    "feature": "插件页与插件运行（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
    "card": "REQ-20261217-PLUGIN-HOST"
+  },
+  {
+   "kind": "frame-loop-call",
+   "key": "state.audioEngine.stopWaveformWorker",
+   "status": "pending",
+   "feature": "退出时先停波形线程再关资料库，避免播过极短素材后进程不结束（Mac 宿主的退出顺序同样需要接上，随共用主流程卡处理）",
+   "card": "REQ-20261221-SHARED-FRAME-LOOP"
   }
  ]
 }

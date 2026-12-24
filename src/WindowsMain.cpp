@@ -15252,6 +15252,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Cleanup
     logShutdownStage("Begin");
+    // 主循环已结束。波形线程会读资料库，必须在下面关库前停掉，否则它撞上已关闭的
+    // 连接崩溃，退出时一直等它，进程结束不了（BUG-20261224-SHORT-CLIP-EXIT-HANG）。
+    state.audioEngine.stopWaveformWorker();
     logShutdownStage("BatchFeatureThreadJoinBegin");
     state.batchFeatureCancelRequested.store(true);
     logShutdownStage("DatabaseSwitchThreadJoinBegin");

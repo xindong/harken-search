@@ -6,6 +6,7 @@
 // for a bad sector that never answers.
 #include "AppState.h"
 #include "AsyncWorker.h"
+#include "AudioEngine.h"
 #include "BackgroundIoPolicy.h"
 #include "Database.h"
 #include "FileReadGuard.h"
@@ -381,9 +382,34 @@ void testFullRebuildRetainsOnlyItsOwnFailureDetails() {
 }
 #endif
 
+// BUG-20261224-SHORT-CLIP-EXIT-HANG：0.05 秒素材解码出的采样数少于主波形请求的格数。
+// 请求必须算作已完成，否则波形线程一直重解码并查库，关闭时撞上已关掉的数据库而退不出去。
+void testShortClipDetailRequestCompletes() {
+    const fs::path wav = fs::temp_directory_path() / "harken_short_clip_detail.wav";
+    writeToneWav(wav, 2400);  // 0.05 s at 48 kHz, fewer than the requested 3000 peaks
+    {
+        AudioEngine engine;
+        if (!engine.initialize()) {
+            std::cout << "Short-clip detail check skipped: no audio output device" << std::endl;
+        } else {
+            check(engine.loadFile(wav.u8string()), "short clip loads");
+            engine.requestWaveformDetail(3000);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (engine.isWaveformDetailPending() && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            check(!engine.isWaveformDetailPending(), "detail request for a 0.05 s clip completes");
+            engine.shutdown();
+        }
+    }
+    std::error_code ignored;
+    fs::remove(wav, ignored);
+}
+
 }  // namespace
 
 int main() {
+    testShortClipDetailRequestCompletes();
     testRebuildKeepsStoredMinisVisible();
     testStuckFileDoesNotHideStoredMinis();
     testPauseAndKeepRequestsVisibleRowsAgain();
