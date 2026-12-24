@@ -12,7 +12,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -22,6 +24,7 @@
 #include "src/Database.h"
 #include "src/DiagnosticsLogger.h"
 #include "src/WaveformCachePolicy.h"
+#include "src/WaveformCacheRemoval.h"
 
 namespace fs = std::filesystem;
 
@@ -1084,13 +1087,15 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
         finalizerBody = extractFunctionBody(source, "void FinalizeFolderSubtreeDbRemoval");
     }
     check(!finalizerBody.empty(), "folder removal finalizer body can be inspected");
-    const std::string cacheSweep = extractFunctionBody(source, "static void ClearWaveformUiCachesMatching(");
-    check(finalizerBody.find("std::binary_search(result.removedPaths.begin(), result.removedPaths.end(), path)") != std::string::npos &&
-              finalizerBody.find("ClearWaveformUiCachesMatching(state, removedPath);") != std::string::npos &&
-              cacheSweep.find("matchesPath(it->first) ? state.waveformCache.erase(it)") != std::string::npos &&
-              cacheSweep.find("if (!matchesPath(it->first))") != std::string::npos &&
-              cacheSweep.find("g_miniWaveTextureCache.erase(it)") != std::string::npos,
-          "BDD: Mac folder removal clears waveform data and textures for committed row paths in the completion frame");
+    const size_t windowsCacheBranch = finalizerBody.find("#ifdef _WIN32\n    const std::string folderPrefix");
+    const size_t macCacheBranch = finalizerBody.find("#else", windowsCacheBranch);
+    const size_t cacheBranchEnd = finalizerBody.find("#endif", macCacheBranch);
+    const size_t clearCommittedPaths = finalizerBody.find(
+        "aura::waveform::ClearRemovedWaveformUiCaches(\n"
+        "        state, g_miniWaveTextureCache, result.removedPaths, DeleteMiniWaveTexture);",
+        windowsCacheBranch);
+    check(macCacheBranch < clearCommittedPaths && clearCommittedPaths < cacheBranchEnd,
+          "BDD: Mac folder removal sends committed row paths to waveform cache cleanup in the completion frame");
     check(finalizerBody.find("state.audioEngine.clearCurrentWaveformVisual()") != std::string::npos,
           "BDD: Folder removal clears the currently rendered waveform visual");
     const std::string treeRefresh = extractFunctionBody(source, "static void RefreshFolderTreeAfterDbRemoval(");
@@ -1359,6 +1364,42 @@ static void checkEndUserPackagingContract() {
           "BDD: End-user installer does not publish superseded product artifacts");
 }
 
+static void checkRemovedFolderWaveformCaches() {
+    struct CacheState {
+        std::map<std::string, bool> waveformCache;
+        std::set<std::string> waveformFailed;
+        std::set<std::string> waveformMiniCacheMiss;
+    };
+    struct Texture {
+        unsigned textureId;
+    };
+    const std::string removed = "/Audio/A.wav";
+    const std::string retained = "/audio/B.wav";
+    const std::string withoutTexture = "/Audio/Empty.wav";
+    CacheState state{
+        {{removed, true}, {retained, true}},
+        {removed, retained},
+        {removed, retained},
+    };
+    std::map<std::string, Texture> textures{
+        {removed, {17}}, {retained, {23}}, {withoutTexture, {0}},
+    };
+    std::vector<unsigned> released;
+
+    aura::waveform::ClearRemovedWaveformUiCaches(state, textures, {removed, withoutTexture},
+        [&](unsigned id) { released.push_back(id); });
+
+    check(state.waveformCache.size() == 1 && state.waveformCache.count(retained) == 1,
+          "Mac waveform cleanup preserves data for the case-distinct sibling");
+    check(state.waveformFailed == std::set<std::string>{retained} &&
+              state.waveformMiniCacheMiss == std::set<std::string>{retained},
+          "Mac waveform cleanup removes miss and failure entries only for committed paths");
+    check(textures.size() == 1 && textures.count(retained) == 1 && textures.at(retained).textureId == 23,
+          "Mac waveform cleanup preserves the case-distinct sibling texture");
+    check(released == std::vector<unsigned>{17},
+          "Mac waveform cleanup releases only the committed nonzero texture");
+}
+
 #ifdef __APPLE__
 static void checkMacFolderRemovalPreservesCaseDistinctSiblings() {
     const fs::path root = makeTempDir("case_distinct_removal");
@@ -1445,6 +1486,7 @@ int main() {
     checkFilePlayerStartupBypassContract();
     checkReadyToWorkStartupBypassContract();
     checkEndUserPackagingContract();
+    checkRemovedFolderWaveformCaches();
 #ifdef __APPLE__
     checkMacFolderRemovalPreservesCaseDistinctSiblings();
 #endif

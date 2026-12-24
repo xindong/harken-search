@@ -282,6 +282,7 @@
 #include "AsyncSnapshotWorker.h"
 #include "BetaFeatureFlags.h"
 #include "WaveformPresentationPolicy.h"
+#include "WaveformCacheRemoval.h"
 #include "WaveformExtractor.h"
 #include "WaveformRegionEditor.h"
 #include "MiniWaveformGeometry.h"
@@ -11219,25 +11220,6 @@ void PumpDeferredWaveformDetail(AppState& state) {
 
 }
 
-// Sweep the caches once when a folder removal completes.
-template <typename MatchesPath>
-static void ClearWaveformUiCachesMatching(AppState& state, MatchesPath matchesPath) {
-    for (auto it = state.waveformCache.begin(); it != state.waveformCache.end();) {
-        it = matchesPath(it->first) ? state.waveformCache.erase(it) : std::next(it);
-    }
-    for (auto it = state.waveformFailed.begin(); it != state.waveformFailed.end();) {
-        it = matchesPath(*it) ? state.waveformFailed.erase(it) : std::next(it);
-    }
-    for (auto it = state.waveformMiniCacheMiss.begin(); it != state.waveformMiniCacheMiss.end();) {
-        it = matchesPath(*it) ? state.waveformMiniCacheMiss.erase(it) : std::next(it);
-    }
-    for (auto it = g_miniWaveTextureCache.begin(); it != g_miniWaveTextureCache.end();) {
-        if (!matchesPath(it->first)) { ++it; continue; }
-        if (it->second.textureId != 0) DeleteMiniWaveTexture(it->second.textureId);
-        it = g_miniWaveTextureCache.erase(it);
-    }
-}
-
 static void ClearWaveformUiCachesForPath(AppState& state, const std::string& filePath) {
     if (filePath.empty()) return;
     state.waveformCache.erase(filePath);
@@ -17200,13 +17182,14 @@ void FinalizeFolderSubtreeDbRemoval(AppState& state,
     }
 #ifdef _WIN32
     const std::string folderPrefix = canonTarget + "\\";
-    ClearWaveformUiCachesMatching(state, [&](const std::string& path) {
+    aura::waveform::ClearWaveformUiCachesMatching(state, g_miniWaveTextureCache, [&](const std::string& path) {
         return path.size() >= folderPrefix.size() &&
             _strnicmp(path.c_str(), folderPrefix.c_str(), folderPrefix.size()) == 0;
-    });
+    }, DeleteMiniWaveTexture);
 #else
     // Use the committed row paths so case-distinct Mac folders keep their cache entries.
-    ClearWaveformUiCachesMatching(state, removedPath);
+    aura::waveform::ClearRemovedWaveformUiCaches(
+        state, g_miniWaveTextureCache, result.removedPaths, DeleteMiniWaveTexture);
 #endif
     if (loadedFileRemoved || currentRecordRemoved) {
         state.audioEngine.stop();
