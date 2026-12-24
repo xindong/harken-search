@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <regex>
 #include <sstream>
 #include <string>
 
@@ -2775,11 +2776,16 @@ void TestGlobalCoverWallCompletenessCeilingAndDiagnosticsContract() {
         (globalModeStart != std::string::npos && globalModeEnd != std::string::npos)
             ? renderBody.substr(globalModeStart, globalModeEnd - globalModeStart)
             : std::string();
+    const std::regex boundedReloadLimit(
+        R"(\breloadLimit\s*=\s*static_cast<int>\(std::clamp\(\s*cw\.scanBackfillReloadItemCount,\s*size_t\{kGlobalCoverWallPageSize\},\s*size_t\{50000\}\)\);)");
+    const std::string globalReload = ExtractLambdaBody(
+        globalMode, "cw.entriesFuture = std::async(std::launch::async, [dbPath, reloadLimit]");
     Check(!globalMode.empty() &&
           globalMode.find("BuildCoverWallItemsFromCoverFacets") == std::string::npos &&
           globalMode.find("state.currentCoverFacets") == std::string::npos &&
           globalMode.find("currentTotal <= 50000") == std::string::npos &&
-          globalMode.find("return LoadGlobalCoverWallPage(dbPath, {}, reloadLimit);") != std::string::npos,
+          std::regex_search(globalMode, boundedReloadLimit) &&
+          globalReload.find("return LoadGlobalCoverWallPage(dbPath, {}, reloadLimit);") != std::string::npos,
           "BDD: Every no-filter library keeps file-list page order even when filtered facets finish first");
     Check(databaseSource.find("AppendString(out, e.sourcePath)") != std::string::npos &&
           databaseSource.find("cover_cluster_v5") != std::string::npos &&
@@ -3190,9 +3196,11 @@ void TestDawRunningProbeNeverBlocksRenderThreadContract() {
     const size_t makeWorker = dispatchBody.find(
         "auto worker = HarkenSearch::UI::MakeDawSendWorker(state.dawSendFeedback, std::move(dispatch),");
     const size_t startWorker = dispatchBody.find("state.dawSendThread = std::thread(std::move(worker));");
+    const std::regex inlineDispatch(R"(\b(?:dispatch|worker)\s*\()");
     Check(sendDispatch.find("PrepareReaperBridgeForSend") != std::string::npos &&
           reaperPreflight < makeWorker && makeWorker < startWorker && startWorker != std::string::npos &&
           reaperPreflight == dispatchBody.rfind("PrepareReaperBridgeForSend") &&
+          !std::regex_search(dispatchBody, inlineDispatch) &&
           workerBody.find("sendFeedback.finish(dispatch());") != std::string::npos,
           "BDD: DAW send dispatch preflights REAPER only inside its worker");
     Check(reaperUpdateBody.find("compare_exchange_strong") != std::string::npos &&
