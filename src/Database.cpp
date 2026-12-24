@@ -159,7 +159,9 @@ static void AppendId3TextValues(std::string& text,
 
 #ifdef __APPLE__
 namespace {
-std::string FindMacStoredFilePath(sqlite3* db, const std::string& path, bool checkExact = true);
+enum class MacPathLookup { IncludeExact, AliasOnly, MissingAlias };
+std::string FindMacStoredFilePath(sqlite3* db, const std::string& path,
+                                  MacPathLookup lookup = MacPathLookup::IncludeExact);
 }
 #endif
 
@@ -4953,12 +4955,32 @@ bool RememberExplicitLibraryFile(sqlite3* db, const std::string& filePath) {
 }
 
 #ifdef __APPLE__
-std::string FindMacStoredFilePath(sqlite3* db, const std::string& path, bool checkExact) {
+std::string MacTrigramPhrase(std::string_view value) {
+    std::string phrase = "\"";
+    for (const char c : value) {
+        if (c == '"') phrase += '"';
+        phrase += c;
+    }
+    phrase += '"';
+    return phrase;
+}
+
+bool MayNeedMacTrigramFallback(std::string_view text) {
+    if (std::any_of(text.begin(), text.end(), [](unsigned char c) { return c >= 128; }))
+        return true;
+    const auto folded = Platform::FileSystem::FoldMacPathCase(text);
+    // These ASCII sequences can also be represented by a single ligature or
+    // sharp S. The SQLite trigram tokenizer does not expand every such form.
+    for (const auto sequence : {"ss", "ff", "fi", "fl", "st"}) {
+        if (folded.find(sequence) != std::string::npos) return true;
+    }
+    return false;
+}
+
+std::string FindMacStoredFilePath(sqlite3* db, const std::string& path, MacPathLookup lookup) {
     using namespace Platform::FileSystem;
-    if (!db || path.empty()) return {};
-    // Preserve an exact match even if a historical library already contains
-    // multiple rows resolving to this file.
-    if (checkExact) {
+    if (!db || path.empty() || path.front() != '/') return {};
+    if (lookup == MacPathLookup::IncludeExact) {
         sqlite3_stmt* raw = nullptr;
         if (sqlite3_prepare_v2(db, "SELECT 1 FROM audio_files WHERE file_path = ?",
                                -1, &raw, nullptr) != SQLITE_OK) return {};
@@ -4966,33 +4988,71 @@ std::string FindMacStoredFilePath(sqlite3* db, const std::string& path, bool che
         sqlite3_bind_text(exact.get(), 1, path.c_str(), -1, SQLITE_TRANSIENT);
         if (sqlite3_step(exact.get()) != SQLITE_DONE) return {};
     }
-    if (!IsMacCaseInsensitivePath(path)) return {};
 
-    const auto name = std::string_view(path).substr(path.find_last_of('/') + 1);
-    // Reuse the filename index to narrow the search. The native path check
-    // below confirms identity even when parent directory spellings differ.
-    std::string match = "file_name : \"";
-    for (const char c : name) {
-        if (c == '"') match += '"';
-        match += c;
+    const auto parentPath = [](const std::string& value) {
+        const auto slash = value.find_last_of('/');
+        return slash == 0 ? std::string("/") : value.substr(0, slash);
+    };
+    const auto parent = parentPath(path);
+    const bool missing = lookup == MacPathLookup::MissingAlias;
+    // For a deletion, use the existing parent to check the volume and
+    // compare directory identity even though neither filename resolves.
+    char parentIdentity[PATH_MAX];
+    if (missing) {
+        if (!IsMacCaseInsensitivePath(parent) || !realpath(parent.c_str(), parentIdentity))
+            return {};
+    } else if (!IsMacCaseInsensitivePath(path)) {
+        return {};
     }
-    match += '"';
-    static constexpr char sql[] =
-        "SELECT af.file_path FROM audio_files_name_trigram "
-        "JOIN audio_files af ON af.id = audio_files_name_trigram.rowid "
-        "WHERE audio_files_name_trigram MATCH ? ORDER BY af.id";
-    sqlite3_stmt* raw = nullptr;
-    if (sqlite3_prepare_v2(db, sql, -1, &raw, nullptr) != SQLITE_OK) return {};
-    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> candidates(raw, sqlite3_finalize);
-    sqlite3_bind_text(candidates.get(), 1, match.c_str(), -1, SQLITE_TRANSIENT);
+
     const auto folded = FoldMacPathCase(path);
-    while (sqlite3_step(candidates.get()) == SQLITE_ROW) {
-        const auto* value = reinterpret_cast<const char*>(sqlite3_column_text(candidates.get(), 0));
-        if (value && FoldMacPathCase(value) == folded && SameMacPathSpelling(path, value)) {
-            return value;
+    const auto find = [&](const std::string& match) {
+        static constexpr char sql[] =
+            "SELECT af.file_path FROM audio_files_name_trigram "
+            "JOIN audio_files af ON af.id = audio_files_name_trigram.rowid "
+            "WHERE audio_files_name_trigram MATCH ? ORDER BY af.id";
+        sqlite3_stmt* raw = nullptr;
+        if (sqlite3_prepare_v2(db, sql, -1, &raw, nullptr) != SQLITE_OK) return std::string{};
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> candidates(raw, sqlite3_finalize);
+        sqlite3_bind_text(candidates.get(), 1, match.c_str(), -1, SQLITE_TRANSIENT);
+        std::string found;
+        while (sqlite3_step(candidates.get()) == SQLITE_ROW) {
+            const auto* value = reinterpret_cast<const char*>(sqlite3_column_text(candidates.get(), 0));
+            if (!value || FoldMacPathCase(value) != folded) continue;
+            if (!missing) {
+                if (SameMacPathSpelling(path, value)) return std::string(value);
+                continue;
+            }
+            char candidateParent[PATH_MAX];
+            if (ProbePath(value) != PathStatus::Missing ||
+                !realpath(parentPath(value).c_str(), candidateParent) ||
+                std::strcmp(candidateParent, parentIdentity) != 0) continue;
+            // Leave ambiguous historical duplicates for explicit repair.
+            if (!found.empty()) return std::string{};
+            found = value;
         }
+        return found;
+    };
+    const auto name = std::string_view(path).substr(path.find_last_of('/') + 1);
+    // A trigram hit supplies a candidate. APFS decides whether the two
+    // spellings address the same file.
+    const auto exactName = "file_name : " + MacTrigramPhrase(name);
+    const auto extension = name.find_last_of('.');
+    if (extension == std::string_view::npos || name.size() - extension < 3 ||
+        !MayNeedMacTrigramFallback(name)) {
+        return find(exactName);
     }
-    return {};
+    if (!missing) {
+        auto result = find(exactName);
+        if (!result.empty()) return result;
+    }
+    // SQLite does not index all expanding folds and composed/decomposed
+    // spellings as equal. Search by the audio extension in that case.
+    auto fallback = "file_name : " + MacTrigramPhrase(name.substr(extension));
+    if (parent.size() >= 3 && !MayNeedMacTrigramFallback(parent)) {
+        fallback += " AND folder_path : " + MacTrigramPhrase(parent);
+    }
+    return find(fallback);
 }
 #endif
 
@@ -18228,7 +18288,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
                 sqlite3_reset(stmtGetId);
 #ifdef __APPLE__
                 if (!actuallyExists) {
-                    auto alias = FindMacStoredFilePath(m_db, wr.record.filePath, false);
+                    auto alias = FindMacStoredFilePath(m_db, wr.record.filePath, MacPathLookup::AliasOnly);
                     if (!alias.empty()) {
                         wr.record.filePath = std::move(alias);
                         wr.record.folderPath = PathToUtf8(Utf8ToPath(wr.record.filePath).parent_path());
@@ -18867,7 +18927,7 @@ ScanStats Database::scanDirectoryEx(const std::string& dirPath,
 #ifdef __APPLE__
             if (result == SQLITE_DONE) {
                 sqlite3_reset(stmtExists);
-                auto alias = FindMacStoredFilePath(m_db, wi.filePath, false);
+                auto alias = FindMacStoredFilePath(m_db, wi.filePath, MacPathLookup::AliasOnly);
                 if (!alias.empty()) {
                     wi.filePath = std::move(alias);
                     wi.folderPath = PathToUtf8(Utf8ToPath(wi.filePath).parent_path());
@@ -24761,7 +24821,7 @@ AudioRecord Database::getWatcherFileByPath(const std::string& filePath) {
     auto record = getFileByPath(filePath);
 #ifdef __APPLE__
     if (record.id <= 0) {
-        const auto alias = FindMacStoredFilePath(m_db, filePath, false);
+        const auto alias = FindMacStoredFilePath(m_db, filePath, MacPathLookup::AliasOnly);
         if (!alias.empty()) record = getFileByPath(alias);
     }
 #endif
@@ -24822,7 +24882,15 @@ void Database::handleFileSystemEvent(const std::string& filePath, bool isAdded, 
     const auto pathStatus = Platform::FileSystem::ProbePath(filePath);
     if (isDeleted) {
         if (pathStatus != Platform::FileSystem::PathStatus::Missing) return;
-        const auto record = getWatcherFileByPath(filePath);
+        auto record = getWatcherFileByPath(filePath);
+#ifdef __APPLE__
+        if (record.id <= 0) {
+            const auto alias = FindMacStoredFilePath(m_db, filePath, MacPathLookup::MissingAlias);
+            if (!alias.empty()) record = getFileByPath(alias);
+        }
+        if (record.id > 0 && Platform::FileSystem::ProbePath(record.filePath) !=
+                             Platform::FileSystem::PathStatus::Missing) return;
+#endif
         if (record.id > 0 && removeFileByPath(record.filePath))
             notifyWatcherChange(WatcherChangeType::Deleted, record.filePath);
         return;
