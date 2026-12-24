@@ -99,7 +99,7 @@ fs::path UniqueTempDirectory() {
 }
 } // namespace
 
-int main() {
+int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     const fs::path base = UniqueTempDirectory();
     Check(!base.empty(), "unique temporary directory created");
     if (base.empty()) {
@@ -136,6 +136,23 @@ int main() {
     Check(Probe(disguised, disguisedInfo), "disguised WAV content is detected");
     Check(disguisedInfo.status == Status::Success, "disguised WAV reports Success status");
     Check(Same(disguisedInfo, expected), "disguised WAV reports 22050/1/4");
+
+#ifdef __APPLE__
+    Check(argc == 4, "M4A, ADTS AAC and MP4 fixtures supplied");
+    for (int i = 1; i < argc; ++i) {
+        Info compressed{};
+        Check(Probe(fs::u8path(argv[i]), compressed) &&
+                  compressed.status == Status::Success &&
+                  compressed.sampleRate > 0 && compressed.channels > 0 &&
+                  compressed.totalFrames > 0 && compressed.durationSeconds > 0,
+              "database import probe reads compressed audio metadata");
+    }
+    const auto wma = base / "unsupported.wma";
+    Check(Write(wma, {'a', 's', 'f'}), "write unsupported WMA fixture");
+    Info unsupported{};
+    Check(!Probe(wma, unsupported) && unsupported.status == Status::Unsupported,
+          "database import probe marks WMA unsupported on macOS");
+#endif
 
     std::error_code cleanupError;
     fs::remove_all(base, cleanupError);
