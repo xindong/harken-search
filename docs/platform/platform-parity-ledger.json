@@ -765,6 +765,22 @@
   },
   {
    "kind": "windows-only-block",
+   "key": "src/Database.cpp|{|1",
+   "status": "mac-not-needed",
+   "feature": "目录移除的大小写不敏感补查",
+   "reason": "Windows 保留旧索引的大小写兼容查询。Mac 按索引中实际保存的路径匹配，避免把大小写不同的目录一并删除。",
+   "card": "BUG-20261224-MAC-IMPORT-PRECOMPUTE-TEST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|if (candidateCount > 0) {|1",
+   "status": "mac-not-needed",
+   "feature": "目录移除的大小写补查诊断",
+   "reason": "该日志记录大小写不敏感查询的候选数量。Mac 目录移除没有执行该查询。",
+   "card": "BUG-20261224-MAC-IMPORT-PRECOMPUTE-TEST"
+  },
+  {
+   "kind": "windows-only-block",
    "key": "src/DevToolsHarkenSearchSmoke.cpp|std::free(section);|1",
    "status": "mac-not-needed",
    "feature": "冒烟窗口环境变量",
