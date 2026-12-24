@@ -788,7 +788,8 @@ bool TryAcquireBackfillWorkerWriteGate(std::unique_lock<std::mutex>& lock) {
 
 void BackfillWorkerPool::start(const std::string& dbPath, int64_t dbGeneration,
                                BackfillQueue* queue, int threadCount) {
-    stop();
+    std::lock_guard<std::mutex> lifecycleLock(m_lifecycleMutex);
+    stopLocked();
     if (dbPath.empty() || dbGeneration <= 0 || queue == nullptr) return;
     if (threadCount <= 0) threadCount = 1;
     threadCount = std::clamp(threadCount, 1, 16);
@@ -802,12 +803,22 @@ void BackfillWorkerPool::start(const std::string& dbPath, int64_t dbGeneration,
     }
     m_cancelRequested.store(false, std::memory_order_release);
     m_running.store(true, std::memory_order_release);
-    for (int i = 0; i < threadCount; ++i) {
-        m_threads.emplace_back([this, i]() { workerMain(i); });
+    try {
+        for (int i = 0; i < threadCount; ++i) {
+            m_threads.emplace_back([this, i]() { workerMain(i); });
+        }
+    } catch (...) {
+        stopLocked();
+        throw;
     }
 }
 
 void BackfillWorkerPool::stop() {
+    std::lock_guard<std::mutex> lifecycleLock(m_lifecycleMutex);
+    stopLocked();
+}
+
+void BackfillWorkerPool::stopLocked() {
     const auto stopStart = std::chrono::steady_clock::now();
     m_cancelRequested.store(true, std::memory_order_release);
     m_running.store(false, std::memory_order_release);
