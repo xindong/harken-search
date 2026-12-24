@@ -1,4 +1,5 @@
 #include "ThemeScheduleClock.h"
+#include "ThemeScheduleModePersistence.h"
 
 #include <array>
 #include <cstdio>
@@ -21,9 +22,51 @@ void Check(bool ok, const char* name) {
         std::printf("FAIL %s\n", name);
     }
 }
+
+void CheckImmediateModePersistence() {
+    using harken::theme_schedule::PersistModeChange;
+    enum class Theme { Manual, Scheduled };
+    struct Appearance { Theme theme; bool useCustomColors; };
+    struct Settings { Mode themeScheduleMode; Theme theme; bool useCustomColors; };
+    const std::optional<Appearance> manual = Appearance{Theme::Manual, true};
+    Settings settings{Mode::Automatic, Theme::Scheduled, false};
+    int writes = 0;
+    int applications = 0;
+
+    auto writeOff = [&](bool succeeds) {
+        ++writes;
+        Check(settings.themeScheduleMode == Mode::Off, "writer sees the new off mode");
+        Check(settings.theme == Theme::Manual && settings.useCustomColors,
+              "turning off writes the remembered manual appearance");
+        return succeeds;
+    };
+    auto applyOff = [&] {
+        ++applications;
+        Check(settings.themeScheduleMode == Mode::Automatic && settings.theme == Theme::Scheduled &&
+              !settings.useCustomColors, "runtime transition starts from the unchanged live state");
+        settings = {Mode::Off, Theme::Manual, true};
+    };
+    Check(!PersistModeChange(settings, Mode::Off, manual, [&] { return writeOff(false); }, applyOff),
+          "write failure is reported");
+    Check(settings.themeScheduleMode == Mode::Automatic && settings.theme == Theme::Scheduled &&
+          !settings.useCustomColors && applications == 0, "write failure leaves current mode and appearance active");
+    Check(PersistModeChange(settings, Mode::Off, manual, [&] { return writeOff(true); }, applyOff),
+          "successful write applies the new mode");
+    Check(settings.themeScheduleMode == Mode::Off && settings.theme == Theme::Manual &&
+          settings.useCustomColors && writes == 2 && applications == 1, "success restores the manual theme once");
+    Check(PersistModeChange(settings, Mode::Off, manual, [&] { return writeOff(true); }, applyOff) &&
+          writes == 2 && applications == 1, "unchanged mode does not write or apply");
+
+    Check(PersistModeChange(settings, Mode::Automatic, std::optional<Appearance>{}, [&] {
+        Check(settings.themeScheduleMode == Mode::Automatic && settings.theme == Theme::Manual &&
+              settings.useCustomColors, "turning on writes automatic mode and retains the manual theme");
+        return true;
+    }, [&] { settings.themeScheduleMode = Mode::Automatic; }), "automatic mode applies after a successful write");
+}
 }
 
 int main() {
+    CheckImmediateModePersistence();
     struct Case { int hour; int minute; Period expected; const char* name; };
     constexpr std::array<Case, 8> cases{{
         {0, 0, Period::Night, "midnight"},

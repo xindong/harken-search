@@ -1,4 +1,5 @@
 #include "ThemeSchedule.h"
+#include "ThemeScheduleModePersistence.h"
 #include "ThemeSchedulePaletteFiles.h"
 #include "ThemeSchedulePaletteCodec.h"
 #include "BuiltinThemeScheme.h"
@@ -105,27 +106,8 @@ void SetMode(AppState& state, Mode mode) {
     Invalidate();
 }
 bool TrySetMode(AppState& state, Mode mode, const std::function<bool()>& persistSettings) {
-    auto& settings = state.settings;
-    const auto previousMode = settings.themeScheduleMode;
-    if (mode == previousMode) return true;
-
-    // Serialize the new mode with the remembered manual theme. Change the
-    // runtime schedule and the displayed theme only after the settings write.
-    const auto manual = ManualAppearanceForSettings(state);
-    const auto theme = settings.theme;
-    const auto useCustomColors = settings.useCustomColors;
-    settings.themeScheduleMode = mode;
-    if (manual && mode == Mode::Off) {
-        settings.theme = manual->theme;
-        settings.useCustomColors = manual->useCustomColors;
-    }
-    const bool saved = persistSettings();
-    settings.theme = theme;
-    settings.useCustomColors = useCustomColors;
-    settings.themeScheduleMode = previousMode;
-    if (!saved) return false;
-    SetMode(state, mode);
-    return true;
+    return PersistModeChange(state.settings, mode, ManualAppearanceForSettings(state),
+        persistSettings, [&] { SetMode(state, mode); });
 }
 void OnManualThemeSelected(AppState& state) {
     if (ControlsTheme(state))
