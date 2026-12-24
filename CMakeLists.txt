@@ -822,7 +822,6 @@ set(APP_SOURCES
     src/update/HarkenSearchUpdateFailureExplanation.cpp
     src/update/HarkenSearchUpdateNoticeUi.cpp
     src/platform/animation_preferences_win32.cpp
-    src/platform/animation_preferences_unsupported.cpp
     src/update/HarkenSearchUpdateNoticeModel.cpp
     src/release_notes/ReleaseNotes.cpp
     src/bootstrap/HarkenSearchBootstrapPlan.cpp
@@ -929,6 +928,7 @@ elseif(APPLE)
     list(APPEND APP_SOURCES
         src/main.cpp
         src/platform/image_codec_macos.mm
+        src/platform/animation_preferences_macos.mm
         src/platform/platform_macos.mm
         src/platform/system_macos.mm
         ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
@@ -954,6 +954,10 @@ elseif(APPLE)
     # whisper.cpp and aubio are not available on macOS; use no-op stubs.
     list(REMOVE_ITEM APP_SOURCES src/AIEngine.cpp src/BpmDetector.cpp src/KeyDetector.cpp)
     list(APPEND APP_SOURCES src/AIEngineStub.cpp src/BpmDetectorStub.cpp src/KeyDetectorStub.cpp)
+endif()
+
+if(NOT APPLE AND NOT WIN32)
+    list(APPEND APP_SOURCES src/platform/animation_preferences_unsupported.cpp)
 endif()
 
 
