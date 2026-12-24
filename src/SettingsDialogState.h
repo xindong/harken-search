@@ -219,6 +219,7 @@ struct Editor {
     std::vector<uint8_t> deviceIdentity, baselineDeviceIdentity;
     bool deviceEdited=false;
     std::string plugin;        // whose card is unfolded
+    ImVec2 workSize;           // of the window the dialog was last drawn in
     std::string pluginRemoval; // waiting for the user to confirm
     std::map<std::string,std::string> pluginEdits; // settings of plugins, not applied yet
     std::map<std::string,std::vector<std::pair<std::string,std::string>>> pluginOptions;

@@ -150,7 +150,12 @@ std::uint32_t Area(const HkHost* host, const char* id, HkRect rect) {
 }
 
 void Tooltip(const HkHost* host, const char* text) {
-    if (Painter(host) && text && *text) HarkenSearch::SetTooltipUngated("%s", text);
+    if (!Painter(host) || !text || !*text || !HarkenSearch::TooltipItemHoverDwelled()) return;
+    if (!ImGui::BeginTooltip()) return;
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22.0f);
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
 }
 
 void ClipPush(const HkHost* host, HkRect rect) {
