@@ -44,7 +44,24 @@ else if(id=="theme") {
     ImGui::TextDisabled("%s",su::StockLabel(current));
     if(draft.themeScheduleMode!=schedule::Mode::Off)ImGui::TextDisabled("%s",L(SetUX_UsedWhenScheduleIsOff));
 }
-else if(id=="automatic") {bool value=draft.themeScheduleMode!=schedule::Mode::Off;if(ImGui::Checkbox("##value",&value))draft.themeScheduleMode=value?schedule::Mode::Automatic:schedule::Mode::Off;}
+else if(id=="automatic") {
+    bool value = draft.themeScheduleMode != schedule::Mode::Off;
+    if (ImGui::Checkbox("##value", &value)) {
+        const auto mode = value ? schedule::Mode::Automatic : schedule::Mode::Off;
+#ifdef __APPLE__
+        const auto previousTheme = state.settings.theme;
+        if (schedule::TrySetMode(state, mode, [&] { return TrySaveAppSettings(state); })) {
+            editor.app.AdoptCommittedField(&AppSettings::themeScheduleMode, mode);
+            editor.error.clear();
+            if (mode == schedule::Mode::Off) refreshCommittedTheme(previousTheme);
+        } else {
+            editor.error = L(SetUX_SaveFailedChangesAreKeptCheckTheSettingsFolderAndRetry);
+        }
+#else
+        draft.themeScheduleMode = mode;
+#endif
+    }
+}
 else if(id=="day") {themedSelector(runtime.day,runtime.dayImported,"day-editor");su::Observe("day-combo");}
 else if(id=="night") {
     themedSelector(runtime.night,runtime.nightImported);su::Observe("night-combo");
