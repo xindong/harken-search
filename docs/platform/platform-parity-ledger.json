@@ -1352,9 +1352,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/platform/animation_preferences_win32.cpp|#define WIN32_LEAN_AND_MEAN|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "界面动画跟随系统设置",
-   "card": "REQ-20261221-MAC-REDUCE-MOTION"
+   "mac": "src/platform/animation_preferences_macos.mm 通过 NSWorkspace 读取系统减弱动态效果设置"
   },
   {
    "kind": "windows-only-block",
@@ -1670,13 +1670,6 @@
    "status": "pending",
    "feature": "调性（Key）检测",
    "card": "REQ-20261221-MAC-KEY-DETECT"
-  },
-  {
-   "kind": "mac-stub",
-   "key": "src/platform/animation_preferences_unsupported.cpp",
-   "status": "pending",
-   "feature": "界面动画跟随系统设置",
-   "card": "REQ-20261221-MAC-REDUCE-MOTION"
   },
   {
    "kind": "mac-stub",
