@@ -874,13 +874,6 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/ModuleUI.cpp|std::string folder = Platform::BrowseFolderDialogModern(|1",
-   "status": "pending",
-   "feature": "传输目标文件夹「浏览」按钮",
-   "card": "BUG-20261221-MAC-DEAD-BUTTONS"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/PathUtils.cpp|bool StartsWithAsciiCaseInsensitive(const std::string& s, const char* prefix) {|1",
    "status": "mac-not-needed",
    "feature": "长路径前缀",
@@ -1032,13 +1025,6 @@
    "status": "aligned",
    "feature": "波形缓存维护区",
    "mac": "Mac 在同文件第 349 行的 __APPLE__ 分支里提前画 drawWaveCache"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/SettingsThesaurusTools.inl|const std::string importPath =|1",
-   "status": "pending",
-   "feature": "同义词库「合并导入」按钮",
-   "card": "BUG-20261221-MAC-DEAD-BUTTONS"
   },
   {
    "kind": "windows-only-block",

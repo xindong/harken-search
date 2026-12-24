@@ -1046,13 +1046,11 @@ void RenderTransferDialogContent(AppState& state) {
     ImGui::InputText("##TransferDest", state.transferDestFolder, sizeof(state.transferDestFolder));
     ImGui::SameLine();
     if (aura::ui::ActionButton(L(ModuleUI_TransferBrowseBtn))) {
-#ifdef _WIN32
         std::string folder = Platform::BrowseFolderDialogModern(
             HarkenSearch::UiHost::MainWindowOwner(), L(Folder_PickAudioFolder));
         if (!folder.empty()) {
             snprintf(state.transferDestFolder, sizeof(state.transferDestFolder), "%s", folder.c_str());
         }
-#endif
     }
 
     ImGui::Separator();
