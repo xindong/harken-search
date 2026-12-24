@@ -198,6 +198,8 @@ jobs:
           TestUnreadableAudioFile
           TestFullRebuildSpeed
           TestWavPackDecode
+          TestWmaDecodeSupport
+          TestDatabaseAudioProbeIntegration
           TestWaveformRebuildRecordWorkflow
           TestMiniWaveformWhileBusy
           HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary
@@ -221,6 +223,10 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit platform-tests.xml
           -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard|TestMacosHostAsyncCompletionContract|TestMacosHostDatabaseSwitchContract)$"
+      - name: Run macOS AAC decode and import regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit aac-tests.xml
+          -R "^(TestWmaDecodeSupport|TestDatabaseAudioProbeIntegration)$"
       - name: Run database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit database-tests.xml

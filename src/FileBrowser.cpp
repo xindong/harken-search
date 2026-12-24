@@ -27,7 +27,10 @@ static fs::path Utf8ToPath(const std::string& str) {
 
 // Supported audio extensions
 static const std::set<std::string> AUDIO_EXTENSIONS = {
-    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension
+    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension,
+#if defined(__APPLE__)
+    ".aac", ".mp4",
+#endif
 };
 
 FileBrowser::FileBrowser() {

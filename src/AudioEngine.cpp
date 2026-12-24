@@ -3225,6 +3225,9 @@ void AudioEngine::loadFileWorkerLoop() {
             else if (ext == ".ogg") result.fileInfo.format = "OGG";
             else if (ext == ".m4a") result.fileInfo.format = "M4A";
             else if (ext == ".aac") result.fileInfo.format = "AAC";
+#if defined(__APPLE__)
+            else if (ext == ".mp4") result.fileInfo.format = "MP4";
+#endif
             else if (ext == ".wma") result.fileInfo.format = "WMA";
             else if (ext == harken::clippackage::Extension) result.fileInfo.format = harken::clippackage::Format;
             else if (ext == ".wv") result.fileInfo.format = "WV";

@@ -887,9 +887,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/MediaFoundationAudioDecoder.h|namespace detail {|1",
-   "status": "pending",
-   "feature": "M4A/AAC/MP4/WMA 解码",
-   "card": "REQ-20261221-MAC-AAC-WMA-DECODE"
+   "status": "aligned",
+   "feature": "M4A/AAC/MP4 音频解码",
+   "mac": "src/platform/media_foundation_audio_macos.cpp（AudioToolbox；macOS 不支持 WMA）"
   },
   {
    "kind": "windows-only-block",
@@ -1684,13 +1684,6 @@
    "status": "mac-not-needed",
    "feature": "功能裁剪清单签名校验",
    "reason": "只用于 Windows 发行包按签名清单裁剪功能；Mac 上校验不可用时 isEnabled 一律放行，用户不会少功能"
-  },
-  {
-   "kind": "mac-stub",
-   "key": "src/platform/media_foundation_audio_unsupported.cpp",
-   "status": "pending",
-   "feature": "M4A/AAC/MP4/WMA 解码",
-   "card": "REQ-20261221-MAC-AAC-WMA-DECODE"
   },
   {
    "kind": "mac-stub",

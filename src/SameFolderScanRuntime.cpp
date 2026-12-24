@@ -85,7 +85,11 @@ struct SameFolderScanRuntime::Impl {
                         return static_cast<char>(std::tolower(value));
                     });
                 static const std::unordered_set<std::string> kAudioExtensions = {
-                    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension};
+                    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension,
+#if defined(__APPLE__)
+                    ".aac", ".mp4",
+#endif
+                };
                 if (harken::clippackage::IsOfflinePath(extension) ||
                     (harken::reaper_project::IsProjectPath(extension)
                         ? !harken::reaper_project::IsIndexable(std::filesystem::u8path(entry.pathUtf8))
