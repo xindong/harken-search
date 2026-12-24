@@ -200,6 +200,23 @@ int main() {
     const std::string startupGate = SliceAfter(windowsMain, "if (!bypassStartupLoadingGate && useBetaSplashFallback)", 5000);
     RequireContains(startupGate, "StartupExitRequestedBeforeMainUi", "startup gate returns before main UI");
 
+    // The audio waveform worker reads the library during shutdown.
+    const auto libraryShutdown = frameLoop.find("void ShutdownLibraryAndAudio(");
+    const auto libraryShutdownEnd = frameLoop.find("\n}", libraryShutdown);
+    if (libraryShutdownEnd == std::string::npos) {
+        std::cerr << "Missing shared library and audio shutdown definition\n";
+        return 1;
+    }
+    const auto shutdownBody = std::string_view(frameLoop).substr(
+        libraryShutdown, libraryShutdownEnd - libraryShutdown);
+    const auto stopAudioWaveform = shutdownBody.find("state.audioEngine.stopWaveformWorker();");
+    const auto closeDatabase = shutdownBody.find("state.database.close();");
+    const auto shutdownAudio = shutdownBody.find("state.audioEngine.shutdown();");
+    if (!(stopAudioWaveform < closeDatabase && closeDatabase < shutdownAudio &&
+          shutdownAudio != std::string::npos)) {
+        std::cerr << "Shared shutdown must stop audio waveform work before closing the database\n";
+        return 1;
+    }
     RequireContains(mainCpp, "RequestHarkenSearchExit(g_hwnd, L\"close-choice-exit\")", "close-choice Exit uses helper");
     RequireContains(mainCpp, "RequestHarkenSearchExit(g_hwnd, L\"file-menu-exit\")", "File Exit uses helper");
 
@@ -220,6 +237,10 @@ int main() {
         "state.waveformWorker.stop();",
         "state.searchWorker.stop();",
         "aura::GlobalBackfillWorkerPool().stop();",
+    });
+    RequireCleanupDrainUnconditional(frameLoop, "void ShutdownLibraryAndAudio(", {
+        "state.audioEngine.stopWaveformWorker();",
+        "state.database.close();",
     });
     RequireWaveformStopWakesIdleWorkers(ReadText(root / "src" / "AsyncWorker.cpp"));
     RequireMacScanShutdownBeforeStateReset(ReadText(root / "src" / "platform" / "macos_app_host.mm"), frameLoop);

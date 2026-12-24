@@ -21,8 +21,8 @@ namespace fs = std::filesystem;
 using Files = std::map<std::string, std::string>;
 
 static int failures = 0;
-#define CHECK(condition) \
-    do { if (!(condition)) { ++failures; std::printf("%s:%d  %s\n", __FILE__, __LINE__, #condition); } } while (0)
+#define CHECK(...) \
+    do { if (!(__VA_ARGS__)) { ++failures; std::printf("%s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
 
 static fs::path root;
 

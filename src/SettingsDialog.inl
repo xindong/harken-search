@@ -46,6 +46,24 @@
             else if (!setReverseForVisibility(true)) state.pendingReverseRestore=true;
         }
     };
+    auto refreshCommittedTheme=[&](AppTheme previousTheme) {
+        ThemeColors::deactivateCustomTheme();
+        if (state.settings.theme==AppTheme::Custom && !state.settings.customThemeName.empty()) {
+            std::string customThemePath = GetExeDirUtf8()+"\\theme_custom.json";
+            if (!g_appSettingsPathUtf8.empty()) {
+                const std::filesystem::path customPath =
+                    harken::theme_library::CustomThemePath(std::filesystem::u8path(g_appSettingsPathUtf8));
+                if (!customPath.empty()) {
+                    std::string adoptError;
+                    harken::theme_library::AdoptLegacyCustomTheme(
+                        std::filesystem::u8path(GetExeDirUtf8()+"\\theme_custom.json"), customPath, adoptError);
+                    customThemePath = customPath.u8string();
+                }
+            }
+            ThemeColors::loadAndApplyThemeFile(customThemePath,nullptr,false,"SettingsApply",(int)previousTheme,ThemeDiagName(previousTheme),false);
+        }
+        ThemeColors::markPendingUiChromeResync();
+    };
     auto apply=[&]() -> bool {
         editor.error.clear();
         if (!editor.ChangedCount()) return true;
@@ -194,22 +212,7 @@
             state.settings.themeScheduleMode==schedule::Mode::Off && state.settings.theme==AppTheme::Custom;
         if (themePreferencesChanged && (oldSettings.theme!=state.settings.theme ||
             oldSettings.useCustomColors!=state.settings.useCustomColors || restoreManualTheme)) {
-            ThemeColors::deactivateCustomTheme();
-            if (state.settings.theme==AppTheme::Custom && !state.settings.customThemeName.empty()) {
-                std::string customThemePath = GetExeDirUtf8()+"\\theme_custom.json";
-                if (!g_appSettingsPathUtf8.empty()) {
-                    const std::filesystem::path customPath =
-                        harken::theme_library::CustomThemePath(std::filesystem::u8path(g_appSettingsPathUtf8));
-                    if (!customPath.empty()) {
-                        std::string adoptError;
-                        harken::theme_library::AdoptLegacyCustomTheme(
-                            std::filesystem::u8path(GetExeDirUtf8()+"\\theme_custom.json"), customPath, adoptError);
-                        customThemePath = customPath.u8string();
-                    }
-                }
-                ThemeColors::loadAndApplyThemeFile(customThemePath,nullptr,false,"SettingsApply",(int)oldSettings.theme,ThemeDiagName(oldSettings.theme),false);
-            }
-            ThemeColors::markPendingUiChromeResync();
+            refreshCommittedTheme(oldSettings.theme);
         }
         DevTools_SetEnabled(state.settings.diagnosticMode); SetDiagnosticFileEnabled(state.settings.diagnosticMode);
         editor.Reset(state);
@@ -267,7 +270,10 @@
     if (savedW<=860 && savedH<=560) {savedW=1120;savedH=800;}
 #endif
     ImGui::SetNextWindowSize(ImVec2(std::clamp(savedW,minimum.x,maxW),std::clamp(savedH,minimum.y,maxH)),ImGuiCond_Appearing);
-    ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(.5f,.5f));
+    // A window made smaller while Settings is open would leave the dialog hanging over its edge.
+    const bool shrunk=viewport->WorkSize.x<editor.workSize.x || viewport->WorkSize.y<editor.workSize.y;
+    editor.workSize=viewport->WorkSize;
+    ImGui::SetNextWindowPos(viewport->GetCenter(),shrunk?ImGuiCond_Always:ImGuiCond_Appearing,ImVec2(.5f,.5f));
     ImGui::SetNextWindowSizeConstraints(minimum,ImVec2(maxW,maxH));
     // The main interface previews the same draft before this dialog is drawn.
     // Committed preferences remain unchanged until Apply succeeds.
@@ -440,6 +446,19 @@
         auto actionButton=[&](const char* label,const char* action){if(aura::ui::ActionButton(label))requestAction(action);};
         // Settings values read as one centered column. The native combo preview is
         // left aligned, so keep the frame and popup and paint the same text centered.
+        // What does not fit its control is read by pointing at it.
+        auto fullTextTooltip=[&](const char* text){
+            const float widest=ImGui::GetMainViewport()->WorkSize.x-48.f;
+            const float wrap=std::max(1.f,std::min(widest,ImGui::CalcTextSize(text).x+1.f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12,8));
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+wrap);
+            ImGui::TextUnformatted(text);
+            su::Observe("full-text");
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+            ImGui::PopStyleVar();
+        };
         auto centeredComboText=[&](const char* text){
             if(!text||!text[0])return;
             const ImVec2 min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
@@ -452,6 +471,7 @@
             if(size.x>avail)ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),pos,ImVec2(right,pos.y+size.y),right,text,nullptr,&size);
             else ImGui::GetWindowDrawList()->AddText(ImVec2(pos.x+(avail-size.x)*.5f,pos.y),ImGui::GetColorU32(ImGuiCol_Text),text);
             ImGui::PopClipRect();
+            if(size.x>avail && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))fullTextTooltip(text);
         };
         auto combo=[&](int& value,std::initializer_list<const char*> options){
             std::vector<const char*> list(options);bool changed=false;

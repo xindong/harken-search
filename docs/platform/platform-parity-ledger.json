@@ -595,9 +595,10 @@
   {
    "kind": "windows-only-block",
    "key": "src/Database.cpp|if (!folderPath.empty() && !record.fileName.empty()) {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/Database.cpp 的 FindMacStoredFilePath 和 upsertFile"
   },
   {
    "kind": "windows-only-block",
@@ -630,16 +631,18 @@
   {
    "kind": "windows-only-block",
    "key": "src/Database.cpp|std::string folderPath = record.folderPath;|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/Database.cpp 的 scanDirectoryEx 写入批次用 FindMacStoredFilePath 复用素材 ID"
   },
   {
    "kind": "windows-only-block",
    "key": "src/Database.cpp|if (record.id <= 0) {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/Database.cpp 的 getWatcherFileByPath"
   },
   {
    "kind": "windows-only-block",
@@ -752,13 +755,6 @@
    "status": "pending",
    "feature": "M4A/AAC/MP4/WMA 解码",
    "card": "REQ-20261221-MAC-AAC-WMA-DECODE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ModuleUI.cpp|std::string folder = Platform::BrowseFolderDialogModern(|1",
-   "status": "pending",
-   "feature": "传输目标文件夹「浏览」按钮",
-   "card": "BUG-20261221-MAC-DEAD-BUTTONS"
   },
   {
    "kind": "windows-only-block",
@@ -916,24 +912,19 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/SettingsThesaurusTools.inl|const std::string importPath =|1",
-   "status": "pending",
-   "feature": "同义词库「合并导入」按钮",
-   "card": "BUG-20261221-MAC-DEAD-BUTTONS"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/SimilarityQueryV2.cpp|std::replace(path.begin(), path.end(), '/', '\\\\');|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/SimilarityQueryV2.cpp 的 QueryPathKey 和 QueryPath"
   },
   {
    "kind": "windows-only-block",
    "key": "src/SimilaritySearch.cpp|std::string uppercaseUtf8;|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/SimilaritySearch.cpp 的 HashPathIdentity 和 SamePathIdentity"
   },
   {
    "kind": "windows-only-block",
@@ -945,30 +936,10 @@
   {
    "kind": "windows-only-block",
    "key": "src/SimilaritySearch.cpp|if (hasNonAscii &&|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "只差大小写的同一文件识别",
-   "card": "BUG-20261221-MAC-PATH-CASE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ThemeEditor.cpp|SaveAppSettings(state);|1",
-   "status": "pending",
-   "feature": "主题另存为后立即保存设置",
-   "card": "BUG-20261221-MAC-THEME-SAVE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ThemeScheduleUI.cpp|#include \"WindowsMain.h\"|1",
-   "status": "mac-not-needed",
-   "feature": "头文件引用",
-   "reason": "只为 Windows 的 SaveAppSettings 声明"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ThemeScheduleUI.cpp|SaveAppSettings(state);|1",
-   "status": "pending",
-   "feature": "「自动切换日夜」开关立即保存",
-   "card": "BUG-20261221-MAC-THEME-SAVE"
+   "card": "BUG-20261221-MAC-PATH-CASE",
+   "mac": "src/platform/macos_path_case.h 的 FoldMacPathCase 和 SameMacPathSpelling"
   },
   {
    "kind": "windows-only-block",

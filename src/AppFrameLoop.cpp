@@ -1413,6 +1413,10 @@ void ShutdownBackgroundWork(AppState& state, ShutdownTrace trace) {
 }
 
 void ShutdownLibraryAndAudio(AppState& state, ShutdownTrace trace, void (*stopQaScan)()) {
+    // The audio waveform worker reads the library. Join it while the
+    // database connection is still open on both platforms.
+    state.audioEngine.stopWaveformWorker();
+
     trace("CoverWallPrecacheStopBegin");
     CoverModule::ShutdownCoverWallPrecache();
     trace("CoverWallPrecacheStopEnd");

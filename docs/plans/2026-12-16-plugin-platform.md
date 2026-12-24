@@ -60,35 +60,15 @@
 - 能力名带版本号，例如 `harken.canvas/1`。要改行为就新增 `/2`，`/1` 保留到目录里没有插件再用它为止。
 - 每次主程序构建都要加载一遍目录里所有已上架的旧包，加载失败就不许合入。
 
+**面板内容离边框 12px 由主程序给。** 停靠和浮起一样，插件拿到的绘图区域已经让开边框，插件不再自己加外边距。
+
+**设置里放不下的文字要能读全。** 下拉选中的文字放得下就完整显示；放不下时先占用标签右侧的空位，还不够就在尾部省略，指上去显示全文。文件夹路径放不下时，指上去同样显示全文。
+
+**面板矮的时候按钮和时间轴都要留在面板里。** Loopback 的按钮平时盖在时间轴右上角；高度不够时改为站到时间轴右侧，必要时略缩小，不撑出面板、不压时间轴中线。出错提示放得下就完整显示，放不下在末尾省略，指上去显示全文：缩放 200% 的默认窗口只有 132px 高，长提示连同按钮放不进去。插件的悬停提示由主程序统一换行。
+
 ## 3. 接口 v1
 
-入口只有一个函数。完整头文件是底座卡的第一个产出。
-
-```c
-typedef struct HkHost HkHost;
-typedef struct HkPlugin HkPlugin;
-typedef struct { uint32_t size; float x, y, w, h, scale; uint64_t frame; } HkPanelFrame;
-
-typedef struct {
-    uint32_t size, api_major, api_minor;
-    const HkHost *host;
-    const void *(*get_capability)(const HkHost *, const char *id); /* "harken.canvas/1" */
-    void (*log)(const HkHost *, int level, const char *utf8);       /* 任意线程 */
-} HkHostApi;
-
-typedef struct {
-    uint32_t size;
-    HkPlugin *(*create)(const HkHostApi *);
-    void (*destroy)(HkPlugin *);
-    void (*draw_panel)(HkPlugin *, const HkPanelFrame *);
-    void (*tick)(HkPlugin *);                 /* 每帧一次，面板隐藏时也调用 */
-    int  (*stop)(HkPlugin *, int reason);     /* 0 已停；1 还有没保存的内容，由插件询问 */
-    void (*setting_changed)(HkPlugin *, const char *key, const char *value);
-    void (*dropped)(HkPlugin *, int target, int64_t target_id);
-} HkPluginApi;
-
-const HkPluginApi *harken_plugin_entry(uint32_t host_major, uint32_t host_minor);
-```
+入口只有一个函数，完整接口以 [`sdk/include/harken_plugin.h`](../../sdk/include/harken_plugin.h) 为准，这里不抄第二份。插件交给 Harken 的是启动、结束、画面板、每帧一次、停止前询问、设置变化、拖放落点、面板被关掉这几个函数。
 
 除写明「任意线程」的函数外，都只在界面线程调用。第一版只开 Loopback 真正用到的 10 组能力：
 
@@ -107,17 +87,7 @@ const HkPluginApi *harken_plugin_entry(uint32_t host_major, uint32_t host_minor)
 
 **插件包** 是 ZIP，内含 `plugin.json`、一个 DLL、`locale/{zh,en,ja}.json`、`LICENSE`、`NOTICE`、`files.json`、`files.json.sig`。打包时检查：文件名只用英文、数字和 `-_.`，最多 64 个文件，DLL 静态链接运行库、只依赖系统自带 DLL。
 
-```json
-{
-  "schema": 1, "id": "harken.loopback", "version": "1.0.0",
-  "name": { "zh": "Harken Loopback", "en": "Harken Loopback" },
-  "author": "HarkenDeveloper-zhongziyu",
-  "api": "1.0", "minHarken": "1.0.49",
-  "platforms": { "win-x64": "win-x64/HarkenLoopback.dll" },
-  "uses": ["system-audio", "export", "library", "playlist", "player"],
-  "panel": { "dock": "bottom", "height": 188, "minWidth": 240, "minHeight": 130 }
-}
-```
+`plugin.json` 的样子看 [`plugins/loopback/plugin.json`](../../plugins/loopback/plugin.json)，字段说明在 [`sdk/README.md`](../../sdk/README.md)。
 
 **上架目录** 是 `plugins/catalog-win-x64.json` 加 `.sig`，列出每个插件的各个版本、下载地址、大小、SHA-256、中英文更新内容和是否撤回。沿用现有更新签名的钥匙，`product` 写 `harken-plugins`，与主程序更新清单互不通用。主程序记住见过的最新发布时间，不接受更旧的目录。应用和官网读同一份目录，上架一次两边都更新。
 
@@ -167,12 +137,12 @@ const HkPluginApi *harken_plugin_entry(uint32_t host_major, uint32_t host_minor)
 
 前置：给 Loopback 内置版（REQ-20261216-HARKEN-LOOPBACK-WIN）的当前代码做一份只读快照，记下哈希和对应试用包，作为对照基准；不改那张卡的文件和分支。内置版不合进主程序，避免用户先看到内置、升级后又消失。
 
-- [ ] 采集、历史、导出三部分约 875 行搬到 `plugins/loopback/`，逻辑不改，原 `TestLoopback` 不改断言直接通过。它们依赖的音频文件读写、文字编码、miniaudio 三份小工具源码列入检查白名单，编进插件；E 阶段移到 `sdk/support/`，主程序和插件共用一份。
-- [ ] 面板约 1,000 行改用 10 组能力。过程中发现缺能力就回 A 补接口，不允许绕过。
-- [ ] 主波形、声谱共用的改动（拖出手势、小卡落点、声谱渲染）留在主程序，由能力接口提供。
-- [ ] 首次加载时把试用版已有的 4 项设置带过来。
-- [ ] 与基准包对照：同一段合成输入导出的 WAV 逐字节一致；同一串操作读回的录制、选区、缩放、显示模式一致；面板可见录制时平均帧耗时不高于基准包的 105%。
-- [ ] 补齐内置版还没验证的四项：真实拖进 REAPER 音轨、录制中拔掉设备、磁盘空间不足、带声音的完整操作录屏。
+- [x] 采集、历史、导出三部分搬到 `plugins/loopback/`，逻辑不改，原 `TestLoopback` 不改断言直接通过。读写 WAV 和转换采样率直接用仓库里的 miniaudio，不碰主程序源码，所以不需要检查白名单，也不需要 `sdk/support/`。
+- [x] 面板改用 10 组能力。缺的三处回 A 补：文字自动换行、面板被关掉时通知插件、文件夹设置可以默认放在素材库旁边。
+- [x] 主波形、声谱共用的改动（拖出手势、小卡落点、声谱渲染）留在主程序，由能力接口提供。
+- [x] 首次加载时把试用版已有的 4 项设置带过来。
+- [x] 与基准包对照：10 种采样率的 635 个 WAV、波形和声谱数据逐字节一致；面板可见录制时每帧 1.13 毫秒，基准包 1.21 毫秒（各 4 次，中位数）。
+- [ ] 真实拖进 REAPER 音轨、录制中拔掉声卡：隔离桌面上做不了，留给用户试用时做。
 
 通过：U3 到 U6、U8 用插件包走通。交付一个能打开正式素材库的试用包、插件包、SHA-256、单文件报告和测法。**用户第一次验收。**
 

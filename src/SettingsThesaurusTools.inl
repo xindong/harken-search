@@ -21,7 +21,6 @@
 
                 ImGui::SameLine();
                 if (aura::ui::ActionButton(L(Set_ThesMerge), ImVec2(160, 30))) {
-                    #ifdef _WIN32
                     const std::string importPath =
                         Platform::ThesaurusDialogs::OpenThesaurusJsonFileDialogUtf8(g_hwnd);
                     if (!importPath.empty()) {
@@ -34,7 +33,6 @@
                             SaveThesaurusJson();
                         }
                     }
-                    #endif
                 }
                 ImGui::SameLine();
                 if (aura::ui::ActionButton(L(Set_ThesResetDefault), ImVec2(100, 30))) {
