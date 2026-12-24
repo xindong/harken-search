@@ -2524,7 +2524,9 @@ void AudioEngine::waveformWorkerLoop() {
                         ? (int)p->peaks.size() / p->numChannels
                         : (int)p->peaks.size();
                 std::atomic_store(&m_waveform, p);
-                m_waveformGeneratedPeaks.store(finalGeneratedPeaks);
+                // A very short clip has fewer frames than requested peaks. The request is
+                // still satisfied, otherwise the worker decodes the same file forever.
+                m_waveformGeneratedPeaks.store((std::max)(req, finalGeneratedPeaks));
                 DIAG_ACTION_FMT("Waveform",
                     "MainDetailReady path=%s peaks=%d loadedFromDb=%d",
                     path.c_str(),
