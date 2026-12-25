@@ -1666,13 +1666,6 @@
   },
   {
    "kind": "mac-stub",
-   "key": "src/KeyDetectorStub.cpp",
-   "status": "pending",
-   "feature": "调性（Key）检测",
-   "card": "REQ-20261221-MAC-KEY-DETECT"
-  },
-  {
-   "kind": "mac-stub",
    "key": "src/platform/hmac_sha256_unsupported.cpp",
    "status": "mac-not-needed",
    "feature": "功能裁剪清单签名校验",

@@ -952,8 +952,18 @@ elseif(APPLE)
         src/platform/macos_app_host.mm
     )
     # whisper.cpp and aubio are not available on macOS; use no-op stubs.
-    list(REMOVE_ITEM APP_SOURCES src/AIEngine.cpp src/BpmDetector.cpp src/KeyDetector.cpp)
-    list(APPEND APP_SOURCES src/AIEngineStub.cpp src/BpmDetectorStub.cpp src/KeyDetectorStub.cpp)
+    list(REMOVE_ITEM APP_SOURCES src/AIEngine.cpp src/BpmDetector.cpp)
+    list(APPEND APP_SOURCES src/AIEngineStub.cpp src/BpmDetectorStub.cpp)
+
+    add_executable(TestMacKeyDetector EXCLUDE_FROM_ALL
+        tests/test_key_detector_macos.cpp
+        tests/miniaudio_impl.cpp
+        src/KeyDetector.cpp
+        src/platform/audio_file_miniaudio.cpp
+    )
+    target_include_directories(TestMacKeyDetector PRIVATE src thirdparty)
+    target_compile_features(TestMacKeyDetector PRIVATE cxx_std_17)
+    add_test(NAME MacKeyDetector COMMAND TestMacKeyDetector "${CMAKE_CURRENT_BINARY_DIR}/key-detector-test.wav")
 endif()
 
 if(NOT APPLE AND NOT WIN32)
