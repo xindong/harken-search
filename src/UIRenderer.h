@@ -42,6 +42,8 @@ float GetSmoothedPlaybackPosition(AppState& state);
 
 // Main UI rendering entry point
 void RenderUI(AppState& state);
+// Alternative for a hidden drawable. Run once inside a UI frame, never alongside RenderUI.
+void PumpHiddenFrame(AppState& state);
 
 // Similar Sounds index controls; UI-thread only, reuses the app-owned batch task.
 void DrawSimilarityIndexPanel(AppState& state, bool independentLayout);

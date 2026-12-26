@@ -36,6 +36,20 @@ class MacFramePacingContract(unittest.TestCase):
         self.assertIn("windowDidDeminiaturize:", MAC)
         self.assertIn("[self.renderTimer setFireDate:", MAC)
 
+    def test_hidden_frames_maintain_playback_and_scan_results_without_drawing(self):
+        self.assertIn("else PumpHiddenFrame(state);", MAC)
+        hidden = MAIN.split("void PumpHiddenFrame(AppState& state) {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("state.audioEngine.pumpRegionPlayback();", hidden)
+        self.assertNotIn("RenderUI(", hidden)
+        self.assertLess(hidden.index("PumpFrameResults(state);"), hidden.index("PumpFrameScanCompletion(state);"))
+        results = MAIN.split("static void PumpFrameResults(AppState& state) {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(results.index("PumpScanWaveformBackfillQueue(state);"),
+                        results.index("state.waveformWorker.pollResults("))
+        scan = MAIN.split("static void PumpFrameScanCompletion(AppState& state) {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("RefreshScanCompletionState(state);", scan)
+        for pump in ("PumpFrameResults(state);", "PumpFrameScanCompletion(state);"):
+            self.assertEqual(MAIN.count(pump), 2)
+
     def test_current_pixels_are_staged_before_transfer_and_binding_is_restored(self):
         upload = MAIN.split("static bool StageSpectrogramPixels(", 1)[1].split(
             "static void PumpSpectrogramAsync(", 1)[0]

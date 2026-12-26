@@ -1084,6 +1084,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         // Keep completion pumps, playback transitions and dirty settings alive
         // even while the drawable is hidden.
         if (visible) RenderUI(state);
+        else PumpHiddenFrame(state);
         FlushSettingsDirty(state);
         UpdateContinuousPlayback(state);
     }
@@ -1111,9 +1112,10 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         glClearColor(clear.x, clear.y, clear.z, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        // Mini waveform textures replaced this frame are no longer referenced by
-        // the submitted draw data; release them while the context is current.
-        FlushDeferredMiniWaveTextureDeletes();
+    }
+    // Both paths have finished using the old textures, and GL is still current.
+    FlushDeferredMiniWaveTextureDeletes();
+    if (visible) {
         [[self.glView openGLContext] flushBuffer];
         if (_startup.active()) {
             // The shared progress bar animates for 280 ms. The native Ready
