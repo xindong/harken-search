@@ -102,7 +102,7 @@ jobs:
           TestLibraryTaskToastHitOrder
           TestMp3Id3Reader TestPreviewPinyinDatabase TestSelectedRecordRescanWorkflow
           HarkenExternalAiMcp TestExternalAiLibrary TestExternalAiClientLink TestExternalAiBridgeServer
-          PluginTests
+          PluginTests HarkenSearchIsolationCompileCheck
       - name: Run plugin host, package and tool tests
         run: ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure -R "^Plugin"
       - name: Run update delivery and detached input tests
