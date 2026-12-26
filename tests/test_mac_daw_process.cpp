@@ -1,12 +1,16 @@
 #include "platform/process_query.h"
 #include "platform/system.h"
 #include "platform/daw_helper_macos.h"
+#include "ReaperBridgeVersion.h"
 #include <algorithm>
 #include <iostream>
 #include <unistd.h>
 
 int main(int argc, char** argv) {
     if (argc == 2) return std::string(argv[1]) == "中文 path ' $HOME" ? 23 : 24;
+    if (argc != 3 || std::string(argv[1]) != "--module" ||
+        !Platform::MatchesReaperModule(argv[2], ARIS_REAPER_BRIDGE_VERSION_STRING,
+                                       ARIS_REAPER_BRIDGE_MANIFEST)) return 10;
     const auto path = Platform::ReadProcessImagePath(getpid());
     if (path.status != Platform::ProcessImagePathStatus::Success) return 1;
     const auto ids = Platform::FindProcessIdsByImageName("testmacdawprocess");
