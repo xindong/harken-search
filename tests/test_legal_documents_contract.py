@@ -120,6 +120,8 @@ def test_macos_requires_bundled_documents_before_opening_the_product():
     launch = host.split("- (void)applicationDidFinishLaunching:", 1)[1].split("\n}", 1)[0]
     gate = launch.index("aris::legal::EnsureRequiredConsent(")
     assert launch.index("g_appSettingsPathUtf8 =") < gate
+    assert launch.index('settings.find("language")') < launch.index("g_currentLanguage =") < gate
+    assert "Platform::MacOS::ReadConsentDocument, documentLanguage" in launch
     assert 'Platform::GetExeDir() + "/docs/legal"' in launch
     assert "Platform::MacOS::ReadConsentDocument" in launch
     rejected = launch.index("consent != aris::legal::ConsentResult::Accepted", gate)

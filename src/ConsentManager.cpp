@@ -62,13 +62,14 @@ std::string consentRecordPath(const std::string& settingsPath) {
 }  // namespace
 
 bool LoadLegalDocuments(const std::string& legalDocumentRootUtf8,
-                        LegalDocuments& documents) {
+                        LegalDocuments& documents, LegalDocumentLanguage language) {
     documents = {};
     const auto root = std::filesystem::u8path(legalDocumentRootUtf8);
+    const bool english = language == LegalDocumentLanguage::English;
     if (!Platform::FileSystem::ReadFileText(
-            (root / "EULA.md").u8string(), documents.eulaText) ||
+            (root / (english ? "EULA.en.md" : "EULA.md")).u8string(), documents.eulaText) ||
         !Platform::FileSystem::ReadFileText(
-            (root / "PRIVACY_POLICY.md").u8string(), documents.privacyText)) {
+            (root / (english ? "PRIVACY_POLICY.en.md" : "PRIVACY_POLICY.md")).u8string(), documents.privacyText)) {
         documents = {};
         return false;
     }
@@ -390,7 +391,8 @@ ConsentResult EnsureRequiredConsent(void* ownerWindow,
                                     const std::string& appVersion,
                                     const std::string& legalDocumentRootUtf8,
                                     ConsentUiPresentedCallback onFirstConsentUiPresented,
-                                    ConsentDocumentReader reader) {
+                                    ConsentDocumentReader reader,
+                                    LegalDocumentLanguage language) {
     ConsentManager manager(settingsPath);
 #ifdef _WIN32
     void* consentMutex = nullptr;
@@ -445,7 +447,7 @@ ConsentResult EnsureRequiredConsent(void* ownerWindow,
 #endif
 
     LegalDocuments documents;
-    if (!LoadLegalDocuments(legalDocumentRootUtf8, documents)) return failure();
+    if (!LoadLegalDocuments(legalDocumentRootUtf8, documents, language)) return failure();
 #ifdef _WIN32
     const std::wstring eulaBody = utf8ToWide(documents.eulaText);
     const std::wstring privacyBody = utf8ToWide(documents.privacyText);

@@ -92,6 +92,12 @@ int main() {
         Check(run(1) == ConsentResult::Rejected && pages == 1, "version change prompts again");
         std::filesystem::remove(dir / "PRIVACY_POLICY.md");
         Check(run(0) == ConsentResult::TechnicalFailure && !pages, "missing document fails closed");
+        LegalDocuments translated;
+        Check(Platform::FileSystem::WriteFileText((dir / "EULA.en.md").string(), "English terms") &&
+              Platform::FileSystem::WriteFileText((dir / "PRIVACY_POLICY.en.md").string(), "English policy") &&
+              LoadLegalDocuments(dir.string(), translated, LegalDocumentLanguage::English) &&
+              translated.eulaText == "English terms" && translated.privacyText == "English policy",
+              "English documents must be selected together");
         [driver invalidate];
         std::filesystem::remove_all(dir);
         std::puts("PASS: Cocoa exact end, scroll back, decline either, accept both, restart, update, missing file");

@@ -735,10 +735,24 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     const auto layout = Platform::HarkenUserData::EnsureLayout();
     const auto settingsDir = Platform::HarkenUserData::WideToUtf8Path(layout.activeSettingsDir);
     g_appSettingsPathUtf8 = Platform::HarkenUserData::JoinExeFileUtf8(settingsDir, "settings.ini");
+    // Use the saved interface language before AppState exists. As in the
+    // installer, non-Chinese readers use the packaged English legal text.
+    if (!settingsDir.empty()) {
+        const auto settings = LoadKeyValueFile(g_appSettingsPathUtf8);
+        const auto it = settings.find("language");
+        if (it != settings.end()) {
+            const int language = ParseInt(it->second, 0);
+            if (language >= 0 && language <= static_cast<int>(AppLanguage::Japanese)) {
+                g_currentLanguage = static_cast<AppLanguage>(language);
+            }
+        }
+    }
+    const auto documentLanguage = g_currentLanguage == AppLanguage::Chinese
+        ? aris::legal::LegalDocumentLanguage::Chinese : aris::legal::LegalDocumentLanguage::English;
     const auto consent = settingsDir.empty() ? aris::legal::ConsentResult::TechnicalFailure
         : aris::legal::EnsureRequiredConsent(nullptr, g_appSettingsPathUtf8,
               SOUNDMANAGER_VERSION_STRING, Platform::GetExeDir() + "/docs/legal",
-              nullptr, Platform::MacOS::ReadConsentDocument);
+              nullptr, Platform::MacOS::ReadConsentDocument, documentLanguage);
     if (consent != aris::legal::ConsentResult::Accepted) {
         if (consent == aris::legal::ConsentResult::TechnicalFailure) {
             NSAlert* alert = [[[NSAlert alloc] init] autorelease];

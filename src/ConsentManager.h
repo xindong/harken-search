@@ -12,10 +12,13 @@ struct LegalDocuments {
     std::string privacyText;
 };
 
+enum class LegalDocumentLanguage { Chinese, English };
+
 // Loads both packaged legal documents without displaying UI or changing state.
 // A missing or unreadable document returns false so startup can fail closed.
 bool LoadLegalDocuments(const std::string& legalDocumentRootUtf8,
-                        LegalDocuments& documents);
+                        LegalDocuments& documents,
+                        LegalDocumentLanguage language = LegalDocumentLanguage::Chinese);
 
 #ifdef _WIN32
 struct ConsentDialogRuntimeTestResult {
@@ -80,6 +83,7 @@ ConsentResult EnsureRequiredConsent(void* ownerWindow,
                                     const std::string& appVersion,
                                     const std::string& legalDocumentRootUtf8,
                                     ConsentUiPresentedCallback onFirstConsentUiPresented = nullptr,
-                                    ConsentDocumentReader reader = nullptr);
+                                    ConsentDocumentReader reader = nullptr,
+                                    LegalDocumentLanguage language = LegalDocumentLanguage::Chinese);
 
 }  // namespace aris::legal
