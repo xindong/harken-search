@@ -133,13 +133,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "HandleShowManagerHotkeyToggle",
-   "status": "pending",
-   "feature": "「显示/隐藏 Harken」全局快捷键",
-   "card": "REQ-20261221-MAC-GLOBAL-HOTKEY"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "HarkenSearchHasHostedPlatformViewports",
    "status": "pending",
    "feature": "面板拖出成为独立浮窗",
@@ -148,9 +141,11 @@
   {
    "kind": "frame-loop-call",
    "key": "IsGlobalHotkeyPressedOnce",
-   "status": "pending",
+   "status": "aligned",
    "feature": "「显示/隐藏 Harken」全局快捷键",
-   "card": "REQ-20261221-MAC-GLOBAL-HOTKEY"
+   "card": "REQ-20261221-MAC-GLOBAL-HOTKEY",
+   "mac": "启动和设置保存时通过 Carbon 注册，按下与释放事件去重，无需逐帧轮询。",
+   "macSymbol": "ApplyShowManagerGlobalHotkey"
   },
   {
    "kind": "frame-loop-call",

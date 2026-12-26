@@ -48,6 +48,7 @@
 #include "macos_startup_progress.h"
 #include "macos_consent.h"
 #include "platform/shim_window.h"
+#include "platform/macos_global_hotkey.h"
 #include "platform/system.h"
 #include "platform/text_encoding.h"
 #include "ui/UiScale.h"
@@ -852,6 +853,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     [self showStartupPages];
 
     Platform::Shim::RegisterMainWindow((__bridge void*)self.window);
+    ApplyShowManagerGlobalHotkey(_appState->settings);
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     self.shouldClose = NO;
@@ -1225,6 +1227,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
     if (!_appState) return;  // Consent ended before ImGui and the backends started.
+    Platform::MacHotkey::Reset();
     Platform::Shim::RegisterMainWindow(nullptr);
     [self.renderTimer invalidate];
     self.renderTimer = nil;
