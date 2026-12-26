@@ -202,6 +202,7 @@ jobs:
           TestWavPackDecode
           TestWmaDecodeSupport
           TestDatabaseAudioProbeIntegration
+          TestMacKeyDetector
           TestWaveformRebuildRecordWorkflow
           TestMiniWaveformWhileBusy
           HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary TestExternalAiBridgeServer
@@ -233,6 +234,8 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit aac-tests.xml
           -R "^(TestWmaDecodeSupport|TestDatabaseAudioProbeIntegration)$"
+      - name: Run macOS key detection regression
+        run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^MacKeyDetector$"
       - name: Run database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit database-tests.xml
