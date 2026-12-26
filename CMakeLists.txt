@@ -949,6 +949,7 @@ elseif(APPLE)
         # The macOS host (WindowsMain.cpp's counterpart) plus the shell
         # services RenderUI calls by their WindowsMain.h names.
         src/platform/windowsmain_macos.mm
+        src/platform/macos_global_hotkey.mm
         src/platform/macos_app_host.mm
         src/platform/macos_consent.mm
     )
@@ -2000,6 +2001,18 @@ elseif(APPLE)
     target_link_options(TestPlatformMacFloatingWindowSize PRIVATE LINKER:-dead_strip)
     add_test(NAME TestPlatformMacFloatingWindowSize COMMAND TestPlatformMacFloatingWindowSize)
     aura_set_test_labels(TestPlatformMacFloatingWindowSize core)
+    add_executable(TestMacGlobalHotkey EXCLUDE_FROM_ALL
+        tests/test_macos_global_hotkey.mm
+        src/platform/macos_global_hotkey.mm
+        ${IMGUI_DIR}/backends/imgui_impl_osx.mm
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestMacGlobalHotkey PRIVATE src ${IMGUI_DIR})
+    target_compile_features(TestMacGlobalHotkey PRIVATE cxx_std_17)
+    target_link_libraries(TestMacGlobalHotkey PRIVATE "-framework Cocoa" "-framework GameController" "-framework Carbon")
+    add_test(NAME TestMacGlobalHotkey COMMAND TestMacGlobalHotkey)
+    aura_set_test_labels(TestMacGlobalHotkey ui)
     add_executable(TestPlatformMacOpenShortcutInput EXCLUDE_FROM_ALL
         tests/test_platform_mac_open_shortcut_input.mm
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
@@ -2029,6 +2042,7 @@ elseif(APPLE)
         Threads::Threads
         "-framework Cocoa"
         "-framework WebKit"
+        "-framework Carbon"          # RegisterEventHotKey
         "-framework CoreServices"      # FSEvents
         "-framework OpenGL"
         "-framework ImageIO"           # Image encode/decode
