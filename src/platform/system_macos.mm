@@ -283,12 +283,6 @@ bool CanOpenExclusiveWritePath(const std::string& /*pathUtf8*/) {
     return true;
 }
 
-ProcessImagePathResult ReadProcessImagePath(uint32_t /*processId*/) {
-    ProcessImagePathResult result;
-    result.status = ProcessImagePathStatus::Unsupported;
-    return result;
-}
-
 std::string GetMachineId() {
     io_service_t platformExpert = IOServiceGetMatchingService(
         kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"));
@@ -480,14 +474,6 @@ bool WindowSetForeground(void* /*windowHandle*/) {
 
 bool WindowShow(void* /*windowHandle*/, int /*command*/) {
     return false;
-}
-
-ProcessImageLookupResult FindProcessByImageName(
-    const std::string& /*imageNameUtf8*/,
-    const std::string& /*preferredExecutablePathUtf8*/) {
-    ProcessImageLookupResult result;
-    result.status = ProcessImageLookupStatus::Unsupported;
-    return result;
 }
 
 RegisteredExecutablePathResult ReadRegisteredExecutablePath(

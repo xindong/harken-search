@@ -129,7 +129,11 @@ class ReaperBridgeClientPlatformContract(unittest.TestCase):
         options = NAMED_WIN32.split("MessageExchangeResult ExchangeMessageWithOptions", 1)[1]
         self.assertIn("fixedAttempts ? 0 : ClientClock()", options)
 
-    def test_named_pipe_options_have_unsupported_macos_parity(self):
+    def test_macos_routes_only_the_daw_channels(self):
+        self.assertIn("CFMessagePortSendRequest", NAMED_MACOS)
+        self.assertIn("if (!service) return {MessageExchangeStatus::Unsupported}", NAMED_MACOS)
+        for channel in ("reaper.v3", "cubase.v1", "nuendo.v1"):
+            self.assertIn("com.harken.search." + channel, NAMED_MACOS)
         self.assertIn("ExchangeMessageWithOptions", NAMED_MACOS)
         self.assertIn("MessageExchangeStatus::Unsupported", NAMED_MACOS)
 

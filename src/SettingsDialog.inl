@@ -229,7 +229,8 @@
     if (state.showSettingsDialog) {
         editor.Reset(state); editor.open=true; editor.closePrompt=false; editor.action.clear();
         editor.themeImportResult.clear();
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
+        editor.dawExpanded.fill(false);
         editor.reaperConfigOpen=false;
         editor.reaperDiagnosticsOpen=false;
         editor.reaperFocusPath=false;
@@ -556,7 +557,7 @@
         auto drawEntry=[&](const su::Entry& entry,bool trailingSeparator=true,float rightInset=0.f){
             const auto& id=entry.id;
             if (!su::Available(entry,AURA_BUILD_DIAGNOSTICS!=0,draft.themeScheduleMode!=schedule::Mode::Off,kEnableLufsUiAndDetection)) return;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
             if (id=="daw-reaper-install") { drawReaperInstallAction(); return; }
             if (const auto dawIndex=su::FindSettingsDawPresetIndex(id); dawIndex<su::kSettingsDawPresets.size()) {
                 drawDawCard(entry,dawIndex); return;
@@ -617,7 +618,7 @@
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(0,10));
             ImGui::TextDisabled("%s",L(SetUX_SEARCHRESULTS));
             auto results=su::Search(editor.query,AURA_BUILD_DIAGNOSTICS!=0,draft.themeScheduleMode!=schedule::Mode::Off,kEnableLufsUiAndDetection);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
             su::AppendReaperFieldSearchResults(results,editor.query);
 #endif
             bool found=!results.empty();
