@@ -9,6 +9,10 @@
 #include "platform/file_hash.h"
 #include "platform/filesystem.h"
 #include "platform/pe_inspection.h"
+#ifdef __APPLE__
+#include "platform/daw_helper_macos.h"
+#include "platform/process_query.h"
+#endif
 #include "platform/system.h"
 #include "platform/text_encoding.h"
 
@@ -60,7 +64,11 @@ fs::path ExecutableDirectory() {
 }
 
 fs::path BundledReaperPlugin() {
-    const fs::path exe = ExecutableDirectory();
+    auto exe = ExecutableDirectory();
+#ifdef __APPLE__
+    if (exe.empty()) return {};
+    exe = exe.parent_path() / "PlugIns";
+#endif
     const fs::path neu = exe / Platform::HarkenUserData::CanonicalReaperPluginFileName();
     if (FileExists(neu)) return neu;
     const fs::path old = exe / Platform::HarkenUserData::LegacyReaperPluginFileName();
@@ -93,6 +101,12 @@ fs::path NormalizeReaperRoot(const std::string& rootOrExecutableUtf8) {
     if (input.empty()) return {};
     input = input.lexically_normal();
     const std::string filename = input.filename().u8string();
+#ifdef __APPLE__
+    if (filename == "REAPER" && input.parent_path().filename() == "MacOS" &&
+        input.parent_path().parent_path().filename() == "Contents")
+        return input.parent_path().parent_path().parent_path();
+    if (DirectoryExists(input / "REAPER.app")) return input / "REAPER.app";
+#endif
     if (Platform::TextEncoding::EqualsAsciiCaseInsensitive(filename, "reaper.exe")) {
         return input.parent_path();
     }
@@ -176,7 +190,16 @@ ResolvedReaperTarget ResolveReaperTarget(const ReaperBridgeProbeOptions& options
     target.configuredRoot = NormalizeReaperRoot(configuredInput);
     target.configuredPathExists = !target.configuredRoot.empty() &&
                                   DirectoryExists(target.configuredRoot);
+#ifdef __APPLE__
+    if (target.configuredRoot.empty() && !target.configured)
+        target.configuredRoot = fs::u8path(AutoDetectReaperRootPath());
+    if (!target.configuredRoot.empty()) target.configured = true;
+    target.configuredPathExists = !target.configuredRoot.empty() && DirectoryExists(target.configuredRoot);
+    if (target.configuredPathExists && target.configuredRoot.extension() == ".app")
+        target.hostExecutable = target.configuredRoot / "Contents/MacOS/REAPER";
+#else
     target.hostExecutable = target.configuredRoot / L"reaper.exe";
+#endif
     target.hostInstalled = FileExists(target.hostExecutable);
     if (target.hostInstalled) target.hostArchitecture = ReadPeArchitecture(target.hostExecutable);
 
@@ -207,10 +230,16 @@ ResolvedReaperTarget ResolveReaperTarget(const ReaperBridgeProbeOptions& options
 
     if (!target.hostInstalled) return target;
     const fs::path standardResource = AppDataReaperDirectory();
-    if (FileExists(target.configuredRoot / L"reaper.ini")) {
-        target.resourcePath = target.configuredRoot;
+#ifdef __APPLE__
+    // Portable REAPER keeps reaper.ini beside the application, never inside a signed bundle.
+    const auto portableRoot = target.configuredRoot.parent_path();
+#else
+    const auto& portableRoot = target.configuredRoot;
+#endif
+    if (FileExists(portableRoot / L"reaper.ini")) {
+        target.resourcePath = portableRoot;
         target.pluginDirectory = target.resourcePath / L"UserPlugins";
-        target.alternatePlugin = standardResource / L"UserPlugins" / L"reaper_harken.dll";
+        target.alternatePlugin = standardResource / L"UserPlugins" / Platform::HarkenUserData::CanonicalReaperPluginFileName();
         target.targetResolved = true;
         target.resolution = target.hostRunning &&
                             SamePath(fs::path(runningExecutable), target.hostExecutable)
@@ -219,7 +248,7 @@ ResolvedReaperTarget ResolveReaperTarget(const ReaperBridgeProbeOptions& options
     } else if (!standardResource.empty()) {
         target.resourcePath = standardResource;
         target.pluginDirectory = standardResource / L"UserPlugins";
-        target.alternatePlugin = target.configuredRoot / L"UserPlugins" / L"reaper_harken.dll";
+        target.alternatePlugin = portableRoot / L"UserPlugins" / Platform::HarkenUserData::CanonicalReaperPluginFileName();
         target.targetResolved = true;
         target.resolution = ReaperBridgeTargetResolution::StandardResourcePath;
     }
@@ -419,6 +448,15 @@ const char* ReaperBridgeDoctorActionKey(ReaperBridgeDoctorAction action) {
 
 std::string AutoDetectReaperRootPath() {
     const std::wstring running = FindRunningReaperExecutable();
+#ifdef __APPLE__
+    if (!running.empty()) return NormalizeReaperRoot(WideToUtf8Local(running)).u8string();
+    const auto support = AppDataReaperDirectory();
+    for (const auto& app : {fs::path("/Applications/REAPER.app"),
+                            support.parent_path().parent_path().parent_path() / "Applications/REAPER.app"}) {
+        if (app.is_absolute() && FileExists(app / "Contents/MacOS/REAPER")) return app.u8string();
+    }
+    return {};
+#else
     if (!running.empty()) return WideToUtf8Local(fs::path(running).parent_path().wstring());
     for (const Platform::RegisteredExecutableScope scope : {
              Platform::RegisteredExecutableScope::CurrentUser,
@@ -445,6 +483,7 @@ std::string AutoDetectReaperRootPath() {
         }
     }
     return {};
+#endif
 }
 
 bool ReaperProcessDefinitelyStopped() {
@@ -464,6 +503,22 @@ BridgeBinaryInfo ProbeBridgeBinary(const std::string& pathUtf8) {
     info.version = ReadFileVersion(path);
     info.architecture = ReadPeArchitecture(path);
     info.sha256 = ComputeSha256(path);
+#ifdef __APPLE__
+    // Compare bytes to our packaged module, including while staging. Never dlopen
+    // an untrusted file from UserPlugins just to read its version.
+    const auto reference = BundledReaperPlugin();
+    if (!info.sha256.empty() && !reference.empty() && info.sha256 == ComputeSha256(reference) &&
+        info.architecture == ReaperBridge::CurrentArchitecture() &&
+        Platform::MatchesReaperModule(reference.u8string(), ReaperBridge::kBridgeVersion,
+                                      ReaperBridge::kBridgeManifest)) {
+        info.productName = "HarkenSearch";
+        info.fileDescription = "HarkenSearch REAPER Extension";
+        info.trustedSource = true;
+        info.version = ReaperBridge::kBridgeVersion;
+        info.protocolVersion = ReaperBridge::kProtocolVersion;
+        info.manifest = ReaperBridge::kBridgeManifest;
+    }
+#else
     info.productName = ReadVersionString(path, L"ProductName");
     info.fileDescription = ReadVersionString(path, L"FileDescription");
     info.manifest = ReadVersionString(path, L"BridgeManifest");
@@ -481,6 +536,7 @@ BridgeBinaryInfo ProbeBridgeBinary(const std::string& pathUtf8) {
         info.fileDescription == "Aris REAPER Extension";
     info.legacySignature = info.trustedSource || legacyProductIdentity ||
         (IsManagedReaperPluginName(path) && HasReaperPluginEntry(path));
+#endif
     return info;
 }
 
@@ -491,7 +547,7 @@ InstallStatus ProbeReaperBridge(const ReaperBridgeProbeOptions& options) {
         ? BundledReaperPlugin()
         : fs::path(Utf8ToWideLocal(options.bundledDllPathOverride));
     const fs::path installedPath = target.targetResolved
-        ? target.pluginDirectory / L"reaper_harken.dll"
+        ? target.pluginDirectory / Platform::HarkenUserData::CanonicalReaperPluginFileName()
         : fs::path();
     const BridgeBinaryInfo bundled = ProbeBridgeBinary(WideToUtf8Local(bundledPath.wstring()));
     const BridgeBinaryInfo installed = ProbeBridgeBinary(WideToUtf8Local(installedPath.wstring()));
@@ -501,6 +557,15 @@ InstallStatus ProbeReaperBridge(const ReaperBridgeProbeOptions& options) {
     ReaperBridge::HandshakeResult handshake;
     handshake.code = ReaperBridge::HandshakeCode::TransportUnavailable;
     handshake.detail = "REAPER is not running";
+#ifdef __APPLE__
+    // The v3 endpoint is per login session, so do not route an insert to an
+    // ambiguous instance or to a different bundle than the configured target.
+    if (target.hostRunning && options.pipeNameOverride.empty() &&
+        (Platform::FindProcessIdsByImageName("REAPER").size() != 1 ||
+         !SamePath(target.hostExecutable, fs::path(FindRunningReaperExecutable())))) {
+        handshake.detail = "Start only the configured REAPER application to send media";
+    } else
+#endif
     if (target.hostRunning) {
         const std::wstring_view pipeName = options.pipeNameOverride.empty()
             ? std::wstring_view(ReaperBridge::kDefaultPipeName)
@@ -615,7 +680,7 @@ static InstallResult InstallReaperBridgeBinaryWithPolicy(
         result.detail.setKey(LStr::DBflow_UserPluginsUnknown);
         return result;
     }
-    const fs::path target = targetDirectory / L"reaper_harken.dll";
+    const fs::path target = targetDirectory / Platform::HarkenUserData::CanonicalReaperPluginFileName();
     result.installedPath = WideToUtf8Local(target.wstring());
     const fs::path legacyTarget = targetDirectory /
         Utf8ToWideLocal(Platform::HarkenUserData::LegacyReaperPluginFileName());

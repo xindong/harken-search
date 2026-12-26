@@ -6,6 +6,7 @@ cmake_minimum_required(VERSION 3.16)
 if(APPLE)
     add_library(reaper_harken MODULE
         ClipPackageDrop_macos.mm
+        reaper_harken.cpp
         ${CMAKE_SOURCE_DIR}/src/clippackage/Draft.cpp
         ${CMAKE_SOURCE_DIR}/thirdparty/tinyxml2/tinyxml2.cpp
         ${CMAKE_SOURCE_DIR}/src/platform/filesystem_std.cpp

@@ -118,11 +118,13 @@ def test_reaper_row_keeps_probing_and_keeps_editors_out_of_the_collapsed_row():
     assert "OpenPopup" not in row[:disclosure]
 
 
-def test_other_daws_share_the_card_and_cannot_open_configuration():
+def test_other_daws_share_the_card_and_only_mac_enables_their_configuration():
     fields = read("src/SettingsDawFields.inl")
     header = fields.split("auto drawDawCard", 1)[1].split("if (sendReady && editor.reaperConfigOpen)", 1)[0]
     assert "const bool sendReady=index==0;" in header
-    assert header.count("drawDawDisclosure(L(DawPrefs_Configure)") == 1
+    assert header.count("drawDawDisclosure(L(DawPrefs_Configure)") == 2
+    assert "sendReady ? editor.reaperConfigOpen : editor.dawExpanded[index]" in header
+    assert "expanded,true,false,configObservation.c_str()" in header
     assert 'sendReady ? "daw-reaper-config" : entry.id+"-config-disabled"' in header
     assert "editor.reaperConfigOpen,sendReady,false,configObservation.c_str()" in header
     disclosure = fields.split("auto drawDawDisclosure", 1)[1].split("auto drawDawCard", 1)[0]
@@ -143,9 +145,9 @@ def test_unsupported_daw_cards_show_only_name_and_disabled_configuration():
     assert '"-send-unavailable"' not in header
     disclosure = fields.split("auto drawDawDisclosure", 1)[1].split("auto drawDawCard", 1)[0]
     assert "Tooltip" not in disclosure
-    assert re.findall(r"ImGui::\w*Tooltip\([^\n]+", header) == [
-        'ImGui::SetTooltip("%s",L(DawPrefs_Consent));',
-        'ImGui::SetTooltip("%s",pathState);',
+    assert re.findall(r"HarkenSearch::SetTooltipUngated\([^\n]+", header) == [
+        'HarkenSearch::SetTooltipUngated("%s",L(DawPrefs_Consent));',
+        'HarkenSearch::SetTooltipUngated("%s",pathState);',
     ]
     labels = {row["id"]: row for row in json.loads(read("locale/harken.ui.strings.json"))["entries"]}
     assert "DawPrefs_SendUnavailable" not in labels
@@ -166,10 +168,10 @@ def test_reaper_install_controls_only_exist_when_install_is_available():
 def test_reaper_path_selector_offers_only_confirmed_detection_and_edits_the_draft():
     fields = read("src/SettingsDawFields.inl")
     assert "g_reaperSetupStatusPath.empty()" in fields
-    assert 'if (!editor.reaperDetectedPath.empty())' in fields
+    assert 'if (sendReady && !editor.reaperDetectedPath.empty())' in fields
     assert "target.exePath=editor.reaperDetectedPath;" in fields
     assert 'su::Observe("daw-reaper-use-detected-path")' in fields
-    assert "if (target.exePath!=previousPath)" in fields
+    assert "if (sendReady && target.exePath!=previousPath)" in fields
     assert "!target.exePath.empty() && status && status->hostInstalled" in fields
     assert "state.settings.dawTargets" not in fields
 

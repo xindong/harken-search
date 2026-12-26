@@ -6166,7 +6166,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertLess(probe, final_break)
         self.assertLess(final_break, sleep)
         self.assertLess(sleep, increment)
-        self.assertIn("#ifdef _WIN32", body)
+        self.assertIn("#if defined(_WIN32) || defined(__APPLE__)", body)
         self.assertNotIn("Sleep(", body)
 
     def test_cubase_pipe_client_transport_is_fault_characterized(self) -> None:

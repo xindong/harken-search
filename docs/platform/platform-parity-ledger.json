@@ -697,10 +697,17 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/CubaseAdapter.cpp|Platform::SleepMilliseconds(static_cast<uint32_t>(pollIntervalMs));|1",
-   "status": "pending",
-   "feature": "发送到 Cubase 时等待对方响应",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+   "key": "src/CubaseAdapter.cpp|if (kind != SteinbergHostKind::Nuendo) {|1",
+   "status": "aligned",
+   "feature": "Cubase 和 Nuendo 组件路径",
+   "mac": "Mac 为两种宿主查找 Contents/Helpers 下的可执行文件。"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/CubaseAdapter.cpp|std::replace(normalized.begin(), normalized.end(), '/', '\\\\');|1",
+   "status": "aligned",
+   "feature": "Steinberg 发送路径",
+   "mac": "Mac 保留原始 POSIX 路径和 UTF-8 文件名。"
   },
   {
    "kind": "windows-only-block",
@@ -870,38 +877,17 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/ProToolsBridge.cpp|const Platform::ExecutablePathResult executablePath = Platform::GetExecutablePath();|1",
-   "status": "pending",
-   "feature": "Pro Tools 发送",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/ProToolsBridge.cpp|bool PathExistsWin32(const std::string& path) {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "Pro Tools 发送",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ProToolsBridge.cpp|const Platform::ExecutablePathResult executablePath = Platform::GetExecutablePath();|2",
-   "status": "pending",
-   "feature": "Pro Tools 发送",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ProToolsBridge.cpp|Platform::SleepMilliseconds(50);|1",
-   "status": "pending",
-   "feature": "Pro Tools 发送",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+   "mac": "ProToolsBridge.cpp 在 Mac 上检查应用包可执行文件、当前用户进程和本机 PTSL 库。"
   },
   {
    "kind": "windows-only-block",
    "key": "src/ProToolsBridge.cpp|TerminateProcessesByImageName(kProToolsBridgeHelperExeName);|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "Pro Tools 发送",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+   "mac": "Mac 采用独立单次请求。daw_helper_macos.mm 只终止并回收本次超时的子进程。"
   },
   {
    "kind": "windows-only-block",
@@ -919,45 +905,10 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/SettingsDawFields.inl|ImVec4 dawCardFill=ImLerp(preview.dialogBG,preview.interfaceText,.06f);|1",
-   "status": "pending",
-   "feature": "设置里的 DAW 集成页",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/SettingsDialog.inl|editor.reaperConfigOpen=false;|1",
-   "status": "pending",
-   "feature": "设置里的 DAW 集成页",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/SettingsDialog.inl|if (id==\"daw-reaper-install\") { drawReaperInstallAction(); return; }|1",
-   "status": "pending",
-   "feature": "设置里的 DAW 集成页",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/SettingsDialog.inl|su::AppendReaperFieldSearchResults(results,editor.query);|1",
-   "status": "pending",
-   "feature": "设置里的 DAW 集成页",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/SettingsDialogState.h|bool reaperConfigOpen=false, reaperDiagnosticsOpen=false, reaperFocusPath=false;|1",
-   "status": "pending",
-   "feature": "设置里的 DAW 集成页",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/SettingsDialogState.h|inline void AppendReaperFieldSearchResults(std::vector<const Entry*>& results,const char* query) {|1",
-   "status": "pending",
-   "feature": "设置里的 DAW 集成页",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+   "key": "src/SettingsDawFields.inl|folderPath ? Platform::BrowseFolderDialogModern(g_hwnd,L(Main_ReaperRootDir)) :|1",
+   "status": "aligned",
+   "feature": "REAPER 应用选择",
+   "mac": "Mac 使用 NSOpenPanel 选择并校验应用包，根据应用包位置查找配置。"
   },
   {
    "kind": "windows-only-block",
@@ -1202,17 +1153,10 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|if (setupPagePath && (!g_reaperSetupPageStatus || *setupPagePath != g_reaperSetupStatusPath |||1",
-   "status": "pending",
-   "feature": "REAPER 组件安装提示",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/main.cpp|static std::wstring FindReaperUserPluginsDir(const DawTarget& target) {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "REAPER 组件安装",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+   "mac": "ReaperBridgeDoctor.cpp 解析应用包旁的便携配置或用户 Application Support/REAPER/UserPlugins。"
   },
   {
    "kind": "windows-only-block",
@@ -1490,9 +1434,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/platform/process_query_win32.cpp|#include \"process_query.h\"|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "识别 DAW 是否已打开",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+   "mac": "process_query_macos.cpp 通过 libproc 同用户枚举及可执行文件路径识别 DAW。"
   },
   {
    "kind": "windows-only-block",
@@ -1591,13 +1535,6 @@
    "status": "mac-not-needed",
    "feature": "功能裁剪清单签名校验",
    "reason": "只用于 Windows 发行包按签名清单裁剪功能；Mac 上校验不可用时 isEnabled 一律放行，用户不会少功能"
-  },
-  {
-   "kind": "mac-stub",
-   "key": "src/platform/process_query_unsupported.cpp",
-   "status": "pending",
-   "feature": "识别 DAW 是否已打开、结束卡住的 Pro Tools 桥接进程",
-   "card": "REQ-20261221-MAC-DAW-INTEGRATION"
   },
   {
    "kind": "mac-stub",

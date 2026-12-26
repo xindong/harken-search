@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = (ROOT / "src" / "platform" / "system.h").read_text(encoding="utf-8")
 WIN32 = (ROOT / "src" / "platform" / "system_win32.cpp").read_text(encoding="utf-8")
-MACOS = (ROOT / "src" / "platform" / "system_macos.mm").read_text(encoding="utf-8")
+MACOS = (ROOT / "src" / "platform" / "process_query_macos.cpp").read_text(encoding="utf-8")
 DOCTOR = (ROOT / "src" / "ReaperBridgeDoctor.cpp").read_text(encoding="utf-8")
 
 
@@ -55,12 +55,12 @@ class ReaperBridgeDoctorProcessQueryContract(unittest.TestCase):
         self.assertLess(source.index("CloseHandle(snapshot)"),
                         source.index("OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION"))
 
-    def test_macos_is_explicitly_unsupported_without_libproc(self):
-        self.assertIn("ProcessImageLookupResult FindProcessByImageName(", MACOS)
-        start = MACOS.find("ProcessImageLookupResult FindProcessByImageName(")
-        source = MACOS[start:] if start != -1 else ""
-        self.assertIn("ProcessImageLookupStatus::Unsupported", source)
-        self.assertNotIn("libproc", source)
+    def test_macos_queries_current_user_processes_without_termination_by_name(self):
+        for token in ("ProcessImageLookupResult FindProcessByImageName(",
+                      "proc_listpids(PROC_UID_ONLY, getuid()", "proc_pidpath(",
+                      "ProcessImageLookupStatus::Found", "ProcessImageLookupStatus::QueryFailed"):
+            self.assertIn(token, MACOS)
+        self.assertNotIn("kill(", MACOS)
 
     def test_doctor_delegates_and_keeps_pe_native_scope(self):
         self.assertIn("Platform::FindProcessByImageName", DOCTOR)

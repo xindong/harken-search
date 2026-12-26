@@ -2,6 +2,9 @@
 #include "platform/executable_path.h"
 #include "platform/filesystem.h"
 #include "platform/process_launch.h"
+#ifdef __APPLE__
+#include "platform/daw_helper_macos.h"
+#endif
 #include "platform/process_query.h"
 #include "platform/system.h"
 #include "platform/text_encoding.h"
@@ -19,18 +22,26 @@ namespace HarkenSearch::ProTools {
 namespace {
 
 constexpr unsigned long kProToolsBridgeTimeoutMs = 30000;
+#ifdef __APPLE__
+constexpr const char* kProToolsBridgeHelperExeName = "HarkenSearchProToolsBridge";
+#else
 constexpr const char* kProToolsBridgeHelperExeName = "HarkenSearchProToolsBridge.exe";
+#endif
 constexpr const char* kProToolsSessionCacheFileName = "auro-protools-ptsl-session.txt";
 
 std::string JoinPath(std::string base, const std::string& leaf) {
     if (base.empty()) {
         return leaf;
     }
+#ifdef __APPLE__
+    return (std::filesystem::u8path(base) / leaf).u8string();
+#else
     std::replace(base.begin(), base.end(), '/', '\\');
     if (base.back() != '\\') {
         base.push_back('\\');
     }
     return base + leaf;
+#endif
 }
 
 std::filesystem::path ProToolsSessionCachePath() {
@@ -67,7 +78,13 @@ void ClearProToolsSessionCache() {
 }
 
 std::string DefaultUserSdkDirectory() {
-#ifdef _WIN32
+#ifdef __APPLE__
+#ifdef HARKEN_PTSL_LIBRARY_PATH
+    return std::filesystem::u8path(HARKEN_PTSL_LIBRARY_PATH).parent_path().u8string();
+#else
+    return {};
+#endif
+#elif defined(_WIN32)
     const Platform::ExecutablePathResult executablePath = Platform::GetExecutablePath();
     if (executablePath.status == Platform::ExecutablePathStatus::Success &&
         !executablePath.pathUtf8.empty()) {
@@ -424,6 +441,23 @@ const char* FailureCodeKey(FailureCode code) {
 
 InstallProbePlan BuildInstallProbePlan(const std::string& avidProToolsRootUtf8) {
     InstallProbePlan plan;
+#ifdef __APPLE__
+    plan.installRootUtf8 = avidProToolsRootUtf8.empty() ? "/Applications/Pro Tools.app" : avidProToolsRootUtf8;
+    if (avidProToolsRootUtf8.empty()) {
+        const auto running = Platform::FindProcessByImageName("Pro Tools");
+        if (!running.executablePathUtf8.empty())
+            plan.installRootUtf8 = std::filesystem::u8path(running.executablePathUtf8)
+                .parent_path().parent_path().parent_path().u8string();
+        else if (Platform::FileSystem::IsDirectory("/Applications/Avid/Pro Tools.app"))
+            plan.installRootUtf8 = "/Applications/Avid/Pro Tools.app";
+    }
+    plan.proToolsExePathUtf8 = Platform::DawExecutablePath(plan.installRootUtf8);
+    plan.userSdkDirectoryUtf8 = DefaultUserSdkDirectory();
+#ifdef HARKEN_PTSL_LIBRARY_PATH
+    plan.userPtslClientDllPathUtf8 = HARKEN_PTSL_LIBRARY_PATH;
+#endif
+    plan.sdkDownloadUrl = "https://developer.avid.com/scripting/";
+#else
     plan.installRootUtf8 = avidProToolsRootUtf8.empty()
         ? "C:\\Program Files\\Avid\\Pro Tools"
         : avidProToolsRootUtf8;
@@ -444,6 +478,7 @@ InstallProbePlan BuildInstallProbePlan(const std::string& avidProToolsRootUtf8) 
     plan.activationWindowClasses = {
         "PACEEdenExperienceProxy",
     };
+#endif
     return plan;
 }
 
@@ -521,6 +556,19 @@ CapabilitySnapshot ProbeInstalledCapability(const InstallProbePlan& plan) {
         !snapshot.activationProxyVisible && snapshot.summary.find("host window") == std::string::npos) {
         snapshot.summary += " (ProTools.exe is running but no live Digi/Avid host window was detected)";
     }
+    return snapshot;
+#elif defined(__APPLE__)
+    const auto process = Platform::FindProcessByImageName("Pro Tools", plan.proToolsExePathUtf8);
+    const bool running = process.status == Platform::ProcessImageLookupStatus::Found &&
+                         process.executablePathUtf8 == plan.proToolsExePathUtf8;
+    auto snapshot = EvaluateCapability(plan, [](const std::string& path) {
+        return !path.empty() && Platform::FileSystem::ProbeRegularFile(path).isRegularFile;
+    }, running, false);
+    snapshot.proToolsProcessRunning = running;
+    if (snapshot.failure == FailureCode::PtslMissing)
+        snapshot.summary = "Build the Mac helper with a local Avid PTSL SDK (AURO_PROTOOLS_PTSL_SDK_ROOT)";
+    else if (snapshot.readiness == Readiness::LivePtslPossible)
+        snapshot.summary = "Pro Tools is running. PTSL must confirm an open session before insertion.";
     return snapshot;
 #else
     (void)plan;
@@ -987,7 +1035,12 @@ std::string ResolveProToolsBridgeHelperPath() {
         }
     }
 #endif
-#ifdef _WIN32
+#ifdef __APPLE__
+    const auto app = Platform::GetExecutablePath();
+    if (app.pathUtf8.empty()) return {};
+    return (std::filesystem::u8path(app.pathUtf8).parent_path().parent_path() /
+            "Helpers" / kProToolsBridgeHelperExeName).u8string();
+#elif defined(_WIN32)
     const Platform::ExecutablePathResult executablePath = Platform::GetExecutablePath();
     if (executablePath.status == Platform::ExecutablePathStatus::Success &&
         !executablePath.pathUtf8.empty()) {
@@ -1032,7 +1085,7 @@ bool WaitForProToolsBridgeResponse(const std::filesystem::path& responsePath,
             if (!Platform::FileSystem::ReadFileText(responsePath.u8string(), json)) return false;
             return !json.empty();
         }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         Platform::SleepMilliseconds(50);
 #endif
     }
@@ -1108,7 +1161,7 @@ LivePtslDispatchResult DispatchLivePtslHelper(const LivePtslSpotRequest* request
     result.helperPathUtf8 = ResolveProToolsBridgeHelperPath();
 
     if (!Platform::FileSystem::Exists(result.helperPathUtf8)) {
-        result.detail = "HarkenSearchProToolsBridge.exe not found";
+        result.detail = std::string(kProToolsBridgeHelperExeName) + " not found";
         result.response.parseOk = true;
         result.response.ok = false;
         result.response.path = DeliveryPath::LivePtslSpot;
@@ -1129,11 +1182,28 @@ LivePtslDispatchResult DispatchLivePtslHelper(const LivePtslSpotRequest* request
     result.responsePathUtf8 = responsePath.u8string();
 
     if (!smokeOnly && request) {
-        Platform::FileSystem::WriteFileText(
+        const bool written = Platform::FileSystem::WriteFileText(
             requestPath.u8string(), BuildLivePtslSpotRequestJson(*request));
+#ifdef __APPLE__
+        if (!written) {
+            Platform::FileSystem::RemoveFile(result.requestPathUtf8);
+            result.response.errorCode = "requestWriteFailed";
+            result.detail = "Could not write the Pro Tools request";
+            return result;
+        }
+#else
+        (void)written;
+#endif
     }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
+#ifdef __APPLE__
+    std::vector<std::string> args;
+    if (smokeOnly) args = {"--smoke"};
+    else args = {"--request", result.requestPathUtf8};
+    args.insert(args.end(), {"--response", result.responsePathUtf8});
+    const auto run = Platform::RunDawHelper(result.helperPathUtf8, args, kProToolsBridgeTimeoutMs);
+#else
     std::string commandLineUtf8 = "\"" + result.helperPathUtf8 + "\" ";
     if (smokeOnly) {
         commandLineUtf8 += "--smoke ";
@@ -1149,8 +1219,12 @@ LivePtslDispatchResult DispatchLivePtslHelper(const LivePtslSpotRequest* request
     const auto run = Platform::RunProcessAndWait(
         applicationName, commandLine, launchOptions,
         kProToolsBridgeTimeoutMs, 1460);
+#endif
     if (run.status == Platform::ProcessRunStatus::LaunchFailed) {
-        result.detail = "HarkenSearchProToolsBridge.exe failed to start";
+#ifdef __APPLE__
+        if (!smokeOnly) Platform::FileSystem::RemoveFile(result.requestPathUtf8);
+#endif
+        result.detail = std::string(kProToolsBridgeHelperExeName) + " failed to start";
         result.response.parseOk = true;
         result.response.ok = false;
         result.response.errorCode = "helperLaunchFailed";
@@ -1159,7 +1233,7 @@ LivePtslDispatchResult DispatchLivePtslHelper(const LivePtslSpotRequest* request
     }
     result.exitCode = run.exitCode;
     if (run.status == Platform::ProcessRunStatus::TimedOut) {
-        result.detail = "HarkenSearchProToolsBridge.exe timed out while waiting for Pro Tools PTSL readiness";
+        result.detail = std::string(kProToolsBridgeHelperExeName) + " timed out while waiting for Pro Tools PTSL readiness";
         result.response.parseOk = true;
         result.response.ok = false;
         result.response.path = DeliveryPath::LivePtslSpot;
@@ -1169,7 +1243,7 @@ LivePtslDispatchResult DispatchLivePtslHelper(const LivePtslSpotRequest* request
             "Pro Tools did not become available to PTSL quickly enough. "
             "Wait until Pro Tools is fully loaded with a session open, then retry.";
     } else if (run.status == Platform::ProcessRunStatus::WaitFailed) {
-        result.detail = "HarkenSearchProToolsBridge.exe wait failed";
+        result.detail = std::string(kProToolsBridgeHelperExeName) + " wait failed";
         result.response.parseOk = true;
         result.response.ok = false;
         result.response.path = DeliveryPath::LivePtslSpot;
@@ -1183,6 +1257,11 @@ LivePtslDispatchResult DispatchLivePtslHelper(const LivePtslSpotRequest* request
 
     std::string responseJson;
     Platform::FileSystem::ReadFileText(responsePath.u8string(), responseJson);
+#ifdef __APPLE__
+    if (!smokeOnly) Platform::FileSystem::RemoveFile(result.requestPathUtf8);
+    Platform::FileSystem::RemoveFile(result.responsePathUtf8);
+    if (run.status != Platform::ProcessRunStatus::Completed) return result;
+#endif
     if (result.response.errorCode == "helperTimedOut" && responseJson.empty()) {
         return result;
     }
@@ -1191,7 +1270,7 @@ LivePtslDispatchResult DispatchLivePtslHelper(const LivePtslSpotRequest* request
         result.response.parseOk = true;
         result.response.ok = false;
         result.response.errorCode = "responseMissing";
-        result.response.errorMessage = "HarkenSearchProToolsBridge.exe did not write a parseable response";
+        result.response.errorMessage = std::string(kProToolsBridgeHelperExeName) + " did not write a parseable response";
     }
     return result;
 }
@@ -1201,7 +1280,11 @@ LivePtslDispatchResult DispatchLivePtslSmokeTest() {
 }
 
 LivePtslDispatchResult DispatchLivePtslSpotRequest(const LivePtslSpotRequest& request) {
+#ifdef __APPLE__
+    return DispatchLivePtslHelper(&request, false);
+#else
     return DispatchLivePtslPersistentRequest(request);
+#endif
 }
 
 namespace {

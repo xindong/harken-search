@@ -549,7 +549,11 @@ else()
         set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
         set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_std.cpp)
     endif()
-    set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_std.cpp)
+    if(APPLE)
+        set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_macos.mm)
+    else()
+        set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_std.cpp)
+    endif()
     set(AURO_AVATAR_IMAGE_FILE_DIALOG_SOURCE src/platform/avatar_image_file_dialog_std.cpp)
     set(AURO_REAPER_FILE_LIST_DIALOG_SOURCE src/platform/reaper_file_list_dialog_std.cpp)
     set(AURO_THESAURUS_JSON_DIALOG_SOURCE src/platform/thesaurus_json_dialog_std.cpp)
@@ -942,7 +946,8 @@ elseif(APPLE)
         src/platform/harken_user_data_layout_macos.cpp
         src/platform/hmac_sha256_unsupported.cpp
         src/platform/process_launch_macos.cpp
-        src/platform/process_query_unsupported.cpp
+        src/platform/daw_helper_macos.mm
+        src/platform/process_query_macos.cpp
         src/platform/durable_file_ops_macos.cpp
         src/platform/shim_window_macos.mm
         src/platform/ui_fonts_macos.cpp
@@ -1872,6 +1877,36 @@ if(WIN32)
             LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
         )
     endif()
+endif()
+
+if(APPLE)
+    add_executable(HarkenSearchProToolsBridge
+        src/HarkenSearchProToolsBridgeMain.cpp src/ProToolsBridge.cpp
+        ${AURO_PROTOOLS_PATH_ENCODING_SOURCE}
+        src/platform/filesystem_std.cpp src/platform/text_encoding_std.cpp
+        src/platform/text_encoding_ascii.cpp src/platform/executable_path_macos.mm
+        src/platform/daw_helper_macos.mm src/platform/process_query_macos.cpp
+        src/platform/system_macos.mm)
+    target_include_directories(HarkenSearchProToolsBridge PRIVATE . src)
+    target_link_libraries(HarkenSearchProToolsBridge PRIVATE "-framework Cocoa" "-framework IOKit")
+    target_link_options(HarkenSearchProToolsBridge PRIVATE "-Wl,-dead_strip")
+    if(AURO_PROTOOLS_PTSL_SDK_ROOT)
+        # The licensed SDK stays on the developer's machine.
+        find_path(HARKEN_MAC_PTSL_INCLUDE PTSLC_CPP/CppPTSLClient.h
+            PATHS "${AURO_PROTOOLS_PTSL_SDK_ROOT}" PATH_SUFFIXES include NO_DEFAULT_PATH REQUIRED)
+        find_library(HARKEN_MAC_PTSL_LIBRARY PTSLC_CPP
+            PATHS "${AURO_PROTOOLS_PTSL_SDK_ROOT}" PATH_SUFFIXES lib NO_DEFAULT_PATH REQUIRED)
+        target_compile_definitions(HarkenSearchProToolsBridge PRIVATE AURO_PROTOOLS_PTSL_ENABLED=1)
+        target_include_directories(HarkenSearchProToolsBridge PRIVATE "${HARKEN_MAC_PTSL_INCLUDE}")
+        target_link_libraries(HarkenSearchProToolsBridge PRIVATE "${HARKEN_MAC_PTSL_LIBRARY}")
+        target_compile_definitions(HarkenSearch PRIVATE HARKEN_PTSL_LIBRARY_PATH="${HARKEN_MAC_PTSL_LIBRARY}")
+    endif()
+    add_dependencies(HarkenSearch HarkenSearchProToolsBridge)
+    set_property(TARGET HarkenSearch APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:HarkenSearchProToolsBridge>")
+    add_custom_command(TARGET HarkenSearch POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:HarkenSearch>/Contents/Helpers"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:HarkenSearchProToolsBridge>"
+            "$<TARGET_BUNDLE_DIR:HarkenSearch>/Contents/Helpers/" VERBATIM)
 endif()
 
 add_dependencies(HarkenSearch ArisLocalizationGenerated)
@@ -3693,4 +3728,14 @@ set(HARKEN_FULL_TEST_PROGRAMS "" CACHE STRING "Targets built by HarkenFullTestPr
 if(HARKEN_FULL_TEST_PROGRAMS)
     add_custom_target(HarkenFullTestPrograms)
     add_dependencies(HarkenFullTestPrograms ${HARKEN_FULL_TEST_PROGRAMS})
+endif()
+
+if(APPLE)
+    add_executable(TestMacDawProcess EXCLUDE_FROM_ALL tests/test_mac_daw_process.cpp
+        src/platform/process_query_macos.cpp src/platform/daw_helper_macos.mm)
+    target_link_libraries(TestMacDawProcess PRIVATE "-framework Foundation")
+    target_include_directories(TestMacDawProcess PRIVATE src)
+    target_compile_features(TestMacDawProcess PRIVATE cxx_std_17)
+    add_dependencies(TestMacDawProcess reaper_harken)
+    add_test(NAME TestMacDawProcess COMMAND TestMacDawProcess --module $<TARGET_FILE:reaper_harken>)
 endif()
