@@ -341,16 +341,36 @@ bool RestorePreviousBridge(const fs::path& target,
 void DescribeStatus(InstallStatus& status, const ReaperBridge::HandshakeResult& handshake) {
     switch (status.state) {
     case InstallState::Unconfigured:
+#ifdef __APPLE__
+        status.detail.setKey(LStr::DawMac_NoApp);
+#else
         status.detail.setKey(LStr::DBst_UnconfD);
+#endif
+#ifdef __APPLE__
+        status.remediation.setKey(LStr::DawMac_SelectApp);
+#else
         status.remediation.setKey(LStr::DBst_UnconfR);
+#endif
         break;
     case InstallState::ReaperPathMissing:
         status.detail.setKey(LStr::DBst_PathMissD);
+#ifdef __APPLE__
+        status.remediation.setKey(LStr::DawMac_SelectApp);
+#else
         status.remediation.setKey(LStr::DBst_PathMissR);
+#endif
         break;
     case InstallState::ReaperExecutableMissing:
+#ifdef __APPLE__
+        status.detail.setKey(LStr::DawMac_InvalidApp);
+#else
         status.detail.setKey(LStr::DBst_ExeMissD);
+#endif
+#ifdef __APPLE__
+        status.remediation.setKey(LStr::DawMac_SelectApp);
+#else
         status.remediation.setKey(LStr::DBst_ExeMissR);
+#endif
         break;
     case InstallState::WaitingForHostExit:
         status.detail.setKey(LStr::DBst_RunningD);
@@ -389,7 +409,11 @@ void DescribeStatus(InstallStatus& status, const ReaperBridge::HandshakeResult& 
         status.remediation.setKey(LStr::DBst_CorruptR);
         break;
     case InstallState::UnknownSource:
+#ifdef __APPLE__
+        status.detail.setKey(LStr::DawMac_Unknown);
+#else
         status.detail.setKey(LStr::DBst_UnknownD);
+#endif
         status.remediation.setKey(LStr::DBst_UnknownR);
         break;
     case InstallState::FileInstalled:
@@ -406,7 +430,11 @@ void DescribeStatus(InstallStatus& status, const ReaperBridge::HandshakeResult& 
         break;
     case InstallState::ResourcePathUnconfirmed:
         status.detail.setKey(LStr::DBst_RootUnconfD);
+#ifdef __APPLE__
+        status.remediation.setKey(LStr::DawMac_SelectApp);
+#else
         status.remediation.setKey(LStr::DBst_RootUnconfR);
+#endif
         break;
     case InstallState::HandshakeFailed:
         if (handshake.detail.empty())
@@ -450,9 +478,9 @@ std::string AutoDetectReaperRootPath() {
     const std::wstring running = FindRunningReaperExecutable();
 #ifdef __APPLE__
     if (!running.empty()) return NormalizeReaperRoot(WideToUtf8Local(running)).u8string();
-    const auto support = AppDataReaperDirectory();
+    const auto home = Platform::ReadEnvironmentVariable("HOME");
     for (const auto& app : {fs::path("/Applications/REAPER.app"),
-                            support.parent_path().parent_path().parent_path() / "Applications/REAPER.app"}) {
+                            fs::u8path(home.valueUtf8) / "Applications/REAPER.app"}) {
         if (app.is_absolute() && FileExists(app / "Contents/MacOS/REAPER")) return app.u8string();
     }
     return {};
@@ -658,7 +686,11 @@ static InstallResult InstallReaperBridgeBinaryWithPolicy(
     const BridgeBinaryInfo source = ProbeBridgeBinary(sourceDllUtf8);
     if (!source.exists) {
         result.failureCode = "bundled-component-missing";
+#ifdef __APPLE__
+        result.detail.setKeyStr(LStr::DawMac_MissingFmt, sourceDllUtf8);
+#else
         result.detail.setKeyStr(LStr::DBflow_BundledMissingFmt, sourceDllUtf8);
+#endif
         return result;
     }
     if (!source.trustedSource || source.version != ReaperBridge::kBridgeVersion ||
@@ -687,7 +719,11 @@ static InstallResult InstallReaperBridgeBinaryWithPolicy(
     const BridgeBinaryInfo existing = ProbeBridgeBinary(result.installedPath);
     if (existing.exists && !existing.trustedSource && !existing.legacySignature) {
         result.failureCode = "target-source-untrusted";
+#ifdef __APPLE__
+        result.detail.setKey(LStr::DawMac_Unknown);
+#else
         result.detail.setKey(LStr::DBflow_UnknownTarget);
+#endif
         return result;
     }
     const bool alreadyCurrent = existing.exists &&
@@ -864,7 +900,11 @@ static InstallResult InstallReaperBridgeWithPolicy(
     if (!target.targetResolved) {
         InstallResult result;
         result.failureCode = "target-path-unresolved";
+#ifdef __APPLE__
+        result.detail.setKey(LStr::DawMac_Plugins);
+#else
         result.detail.setKey(LStr::DBflow_UserPluginsUnlocatable);
+#endif
         return result;
     }
     if (installMissingOnly && !target.alternatePlugin.empty() &&
