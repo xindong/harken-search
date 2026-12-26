@@ -1,5 +1,8 @@
 #include "MediaFoundationAudioDecoder.h"
 #include "platform/text_encoding.h"
+#if defined(__APPLE__)
+#include "FileReadGuard.h"
+#endif
 
 #include <cstdio>
 #include <filesystem>
@@ -116,9 +119,15 @@ static void checkNegativeProbeContract() {
     std::filesystem::remove(temp, ec);
 
     check(!ok, "TDD-WMA-005: invalid WMA probe fails without crashing");
+#ifdef __APPLE__
+    check(error == "audio_toolbox_wma_unsupported_on_macos" &&
+              HarkenSearch::MediaFoundationAudio::ClassifyFailure(error) == error,
+          "macOS identifies WMA as unsupported");
+#else
     check(error.find("wma_media_foundation_unsupported") != std::string::npos ||
               error.find("media_foundation_unavailable") != std::string::npos,
           "TDD-WMA-005: invalid WMA probe returns classified failure");
+#endif
 }
 
 struct PeakResult {
@@ -234,7 +243,51 @@ static void checkWindowsPathContract() {
 }
 #endif
 
-int main() {
+#ifdef __APPLE__
+static void checkMacDecode(const std::string& path) {
+    using namespace HarkenSearch::MediaFoundationAudio;
+    std::printf("macOS fixture: %s\n", path.c_str());
+
+    uint32_t rate = 0;
+    uint32_t channels = 0;
+    uint64_t frames = 0;
+    float duration = 0;
+    std::string error = "stale";
+    check(Probe(path, rate, channels, frames, duration, &error) &&
+              rate > 0 && channels > 0 && frames > 0 && duration > 0 && error.empty(),
+          "AudioToolbox probes compressed audio metadata");
+
+    DecodedAudioBuffer decoded;
+    HarkenSearch::FileReadGuard::Session readSession(path);
+    HarkenSearch::FileReadGuard::CurrentSession() = &readSession;
+    const bool decodedOk = Decode(path, decoded, &error);
+    HarkenSearch::FileReadGuard::CurrentSession() = nullptr;
+    check(readSession.progress.load() > 0 && !readSession.failed.load(),
+          "successful AudioToolbox reads refresh the disk stall guard");
+    check(decodedOk && error.empty() &&
+              decoded.sampleRate == rate && decoded.channels == channels &&
+              decoded.totalFrames > 0 &&
+              decoded.interleaved.size() == decoded.totalFrames * channels,
+          "AudioToolbox decodes interleaved PCM with consistent metadata");
+
+    PeakResult peaks;
+    check(BuildPeaksFromDecoded(decoded, 32, true, false, peaks) &&
+              std::any_of(peaks.peaks.begin(), peaks.peaks.end(),
+                          [](float peak) { return peak > 0.01f; }) &&
+              peaks.decodedFrames == decoded.totalFrames && peaks.hasTrueRms,
+          "Compressed audio produces waveform peaks and RMS");
+
+    const std::atomic<bool> cancel{true};
+    check(!Decode(path, decoded, &error, &cancel) &&
+              decoded.interleaved.empty() && decoded.totalFrames == 0 && error == "cancelled",
+          "Cancellation discards decoded output");
+    check(!Decode(path + ".missing.m4a", decoded, &error) && decoded.interleaved.empty() &&
+              error.rfind("audio_toolbox_open_failed:", 0) == 0,
+          "Missing compressed audio fails with the backend error");
+}
+#endif
+
+int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     std::printf("=== TestWmaDecodeSupport ===\n");
     check(HarkenSearch::MediaFoundationAudio::HasWmaExtension("song.wma"),
           "TDD-WMA-001: helper recognizes .wma");
@@ -263,6 +316,10 @@ int main() {
     checkWindowsPathContract();
 #endif
     checkNegativeProbeContract();
+#ifdef __APPLE__
+    check(argc == 4, "M4A, ADTS AAC and MP4 fixtures supplied");
+    for (int i = 1; i < argc; ++i) checkMacDecode(argv[i]);
+#endif
     std::printf("\nResults: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail > 0 ? 1 : 0;
 }

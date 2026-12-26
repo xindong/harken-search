@@ -1848,7 +1848,13 @@ if(MSVC)
         LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
     )
 endif()
-add_test(NAME TestWmaDecodeSupport COMMAND TestWmaDecodeSupport)
+if(APPLE)
+    add_test(NAME TestWmaDecodeSupport COMMAND ${CMAKE_COMMAND}
+        "-DTEST_BINARY=$<TARGET_FILE:TestWmaDecodeSupport>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_mac_audio_decode_test.cmake")
+else()
+    add_test(NAME TestWmaDecodeSupport COMMAND TestWmaDecodeSupport)
+endif()
 aura_set_test_labels(TestWmaDecodeSupport core)
 
 add_executable(TestMediaFoundationHeaderSelfContained EXCLUDE_FROM_ALL
@@ -2189,6 +2195,9 @@ if(WIN32)
         src/platform/text_encoding_win32.cpp)
     target_link_libraries(TestDatabaseAudioProbeIntegration PRIVATE
         mfplat mfreadwrite mfuuid)
+elseif(APPLE)
+    target_sources(TestDatabaseAudioProbeIntegration PRIVATE
+        src/platform/audio_data_source_miniaudio.cpp)
 endif()
 target_include_directories(TestDatabaseAudioProbeIntegration PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -2206,6 +2215,9 @@ endforeach()
 if(WIN32)
     set(_auro_database_probe_selected_mf media_foundation_audio_win32.cpp)
     set(_auro_database_probe_unselected_mf media_foundation_audio_unsupported.cpp)
+elseif(APPLE)
+    set(_auro_database_probe_selected_mf media_foundation_audio_macos.cpp)
+    set(_auro_database_probe_unselected_mf media_foundation_audio_win32.cpp)
 else()
     set(_auro_database_probe_selected_mf media_foundation_audio_unsupported.cpp)
     set(_auro_database_probe_unselected_mf media_foundation_audio_win32.cpp)
@@ -2239,7 +2251,13 @@ if(MSVC)
     set_target_properties(TestDatabaseAudioProbeIntegration PROPERTIES
         LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE" LINK_FLAGS_RELEASE "/SUBSYSTEM:CONSOLE")
 endif()
-add_test(NAME TestDatabaseAudioProbeIntegration COMMAND TestDatabaseAudioProbeIntegration)
+if(APPLE)
+    add_test(NAME TestDatabaseAudioProbeIntegration COMMAND ${CMAKE_COMMAND}
+        "-DTEST_BINARY=$<TARGET_FILE:TestDatabaseAudioProbeIntegration>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_mac_audio_decode_test.cmake")
+else()
+    add_test(NAME TestDatabaseAudioProbeIntegration COMMAND TestDatabaseAudioProbeIntegration)
+endif()
 aura_set_test_labels(TestDatabaseAudioProbeIntegration core)
 add_executable(TestCenterSense EXCLUDE_FROM_ALL
     tests/test_center_sense.cpp

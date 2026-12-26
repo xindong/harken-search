@@ -3,6 +3,9 @@
 #include "../../thirdparty/miniaudio.h"
 #include "text_encoding.h"
 #include "audio_decoding_backends.h"
+#if defined(HARKEN_MAC_AUDIO_STREAM)
+#include "audio_toolbox_stream.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -248,7 +251,12 @@ OperationResult InitializeDecoderFromFileWithFormat(
     auto* decoder = static_cast<ma_decoder*>(decoderStorage);
     ma_decoder_config config = ma_decoder_config_init(
         ma_format_f32, channels, sampleRate);
-    Platform::Audio::ApplyApplicationDecodingBackends(&config);
+#if defined(HARKEN_MAC_AUDIO_STREAM)
+    if (!HarkenSearch::MediaFoundationAudio::ConfigureAudioToolboxStream(&config, pathUtf8))
+#endif
+    {
+        Platform::Audio::ApplyApplicationDecodingBackends(&config);
+    }
     ma_result result = MA_ERROR;
 #ifdef _WIN32
     const std::wstring widePath = Platform::TextEncoding::Utf8ToWidePermissive(pathUtf8);
@@ -286,7 +294,12 @@ OperationResult InitializeDecoderFromFileWithFormatAndChannelMap(
     auto* decoder = static_cast<ma_decoder*>(decoderStorage);
     ma_decoder_config config = ma_decoder_config_init(
         ma_format_f32, channels, sampleRate);
-    Platform::Audio::ApplyApplicationDecodingBackends(&config);
+#if defined(HARKEN_MAC_AUDIO_STREAM)
+    if (!HarkenSearch::MediaFoundationAudio::ConfigureAudioToolboxStream(&config, pathUtf8))
+#endif
+    {
+        Platform::Audio::ApplyApplicationDecodingBackends(&config);
+    }
     ma_channel channelMap[1] = {MA_CHANNEL_NONE};
     switch (channelSoloMode) {
     case 1: channelMap[0] = MA_CHANNEL_FRONT_LEFT; break;

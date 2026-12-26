@@ -310,6 +310,21 @@ bool Probe(const std::filesystem::path& path, Info& out) {
         out.status = Status::Success;
         return true;
     }
+#if defined(__APPLE__) && !defined(AURO_DATABASE_AUDIO_PROBE_TEST_STD)
+    const std::string utf8Path = PathString(path);
+    if (Detail::CanDecodeExtension(utf8Path) && !Detail::IsFlacExtension(utf8Path)) {
+        std::string error;
+        if (Detail::ProbeMediaFoundation(utf8Path, out, error)) {
+            out.status = Status::Success;
+            return true;
+        }
+        DIAG_ACTION_FMT("Scan", "AudioToolboxProbeFailed: path=%s format=%s error=%s",
+                        utf8Path.c_str(), FormatName(utf8Path), error.c_str());
+        out.status = error == "audio_toolbox_wma_unsupported_on_macos"
+            ? Status::Unsupported : Status::Failure;
+        return false;
+    }
+#endif
     std::string ext = PathString(path.extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
     if (ext == ".wav" || ext == ".wave" || ext == ".mp3" ||

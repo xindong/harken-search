@@ -765,6 +765,22 @@
   },
   {
    "kind": "windows-only-block",
+   "key": "src/Database.cpp|{|1",
+   "status": "mac-not-needed",
+   "feature": "目录移除的大小写不敏感补查",
+   "reason": "Windows 保留旧索引的大小写兼容查询。Mac 按索引中实际保存的路径匹配，避免把大小写不同的目录一并删除。",
+   "card": "BUG-20261224-MAC-IMPORT-PRECOMPUTE-TEST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|if (candidateCount > 0) {|1",
+   "status": "mac-not-needed",
+   "feature": "目录移除的大小写补查诊断",
+   "reason": "该日志记录大小写不敏感查询的候选数量。Mac 目录移除没有执行该查询。",
+   "card": "BUG-20261224-MAC-IMPORT-PRECOMPUTE-TEST"
+  },
+  {
+   "kind": "windows-only-block",
    "key": "src/DevToolsHarkenSearchSmoke.cpp|std::free(section);|1",
    "status": "mac-not-needed",
    "feature": "冒烟窗口环境变量",
@@ -772,59 +788,10 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/ExternalAiAuthorization.cpp|std::wstring Fold(const std::wstring& value)|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/ExternalAiLibrary.cpp|if (name.back() == L'.' || name.back() == L' ') {|1",
    "status": "mac-not-needed",
    "feature": "文件名结尾的点和空格",
    "reason": "Windows 文件名规则，Mac 允许"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|, path(database)|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|fs::path path;|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|ExternalAiWin32::GuardPtr windows_ = ExternalAiWin32::MakeGuard();|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|class LiteralTokenizer final {|1",
-   "status": "pending",
-   "feature": "外部 AI 助手按原文搜索",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|literalTokenizer_.Initialize(raw) &&|1",
-   "status": "pending",
-   "feature": "外部 AI 助手按原文搜索",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|LiteralTokenizer literalTokenizer_;|1",
-   "status": "pending",
-   "feature": "外部 AI 助手按原文搜索",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
   },
   {
    "kind": "windows-only-block",
@@ -871,9 +838,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/MediaFoundationAudioDecoder.h|namespace detail {|1",
-   "status": "pending",
-   "feature": "M4A/AAC/MP4/WMA 解码",
-   "card": "REQ-20261221-MAC-AAC-WMA-DECODE"
+   "status": "aligned",
+   "feature": "M4A/AAC/MP4 音频解码",
+   "mac": "src/platform/media_foundation_audio_macos.cpp（AudioToolbox；macOS 不支持 WMA）"
   },
   {
    "kind": "windows-only-block",
@@ -1336,9 +1303,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/platform/animation_preferences_win32.cpp|#define WIN32_LEAN_AND_MEAN|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "界面动画跟随系统设置",
-   "card": "REQ-20261221-MAC-REDUCE-MOTION"
+   "mac": "src/platform/animation_preferences_macos.mm 通过 NSWorkspace 读取系统减弱动态效果设置"
   },
   {
    "kind": "windows-only-block",
@@ -1430,27 +1397,6 @@
    "status": "aligned",
    "feature": "平台适配层（整文件只在 Windows 编译）",
    "mac": "CMake 在 macOS 编译 executable_path_macos.mm"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/platform/external_ai_bridge_server.cpp|#include <windows.h>|1",
-   "status": "mac-not-needed",
-   "feature": "头文件宏",
-   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/platform/external_ai_bridge_server.cpp|constexpr DWORD kMaxRequestBytes = 64 * 1024;|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/platform/external_ai_bridge_server.cpp|Owner().Stop();|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
   },
   {
    "kind": "windows-only-block",
@@ -1657,24 +1603,10 @@
   },
   {
    "kind": "mac-stub",
-   "key": "src/platform/animation_preferences_unsupported.cpp",
-   "status": "pending",
-   "feature": "界面动画跟随系统设置",
-   "card": "REQ-20261221-MAC-REDUCE-MOTION"
-  },
-  {
-   "kind": "mac-stub",
    "key": "src/platform/hmac_sha256_unsupported.cpp",
    "status": "mac-not-needed",
    "feature": "功能裁剪清单签名校验",
    "reason": "只用于 Windows 发行包按签名清单裁剪功能；Mac 上校验不可用时 isEnabled 一律放行，用户不会少功能"
-  },
-  {
-   "kind": "mac-stub",
-   "key": "src/platform/media_foundation_audio_unsupported.cpp",
-   "status": "pending",
-   "feature": "M4A/AAC/MP4/WMA 解码",
-   "card": "REQ-20261221-MAC-AAC-WMA-DECODE"
   },
   {
    "kind": "mac-stub",

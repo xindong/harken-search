@@ -530,7 +530,11 @@ if(WIN32)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_win32.cpp)
     set(AURO_PROTOOLS_PATH_ENCODING_SOURCE src/platform/pro_tools_path_encoding_win32.cpp)
 else()
-    set(AURO_MEDIA_FOUNDATION_AUDIO_SOURCE src/platform/media_foundation_audio_unsupported.cpp)
+    if(APPLE)
+        set(AURO_MEDIA_FOUNDATION_AUDIO_SOURCE src/platform/media_foundation_audio_macos.cpp)
+    else()
+        set(AURO_MEDIA_FOUNDATION_AUDIO_SOURCE src/platform/media_foundation_audio_unsupported.cpp)
+    endif()
     set(AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE src/platform/metadata_legacy_tag_content_std.cpp)
     set(AURO_SEARCH_TEXT_GB2312_SOURCE src/platform/search_text_gb2312_std.cpp)
     set(AURO_THEME_JSON_DIALOGS_SOURCE src/platform/theme_json_dialogs_std.cpp)
@@ -818,7 +822,6 @@ set(APP_SOURCES
     src/update/HarkenSearchUpdateFailureExplanation.cpp
     src/update/HarkenSearchUpdateNoticeUi.cpp
     src/platform/animation_preferences_win32.cpp
-    src/platform/animation_preferences_unsupported.cpp
     src/update/HarkenSearchUpdateNoticeModel.cpp
     src/release_notes/ReleaseNotes.cpp
     src/bootstrap/HarkenSearchBootstrapPlan.cpp
@@ -925,6 +928,7 @@ elseif(APPLE)
     list(APPEND APP_SOURCES
         src/main.cpp
         src/platform/image_codec_macos.mm
+        src/platform/animation_preferences_macos.mm
         src/platform/platform_macos.mm
         src/platform/system_macos.mm
         ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
@@ -950,6 +954,10 @@ elseif(APPLE)
     # whisper.cpp and aubio are not available on macOS; use no-op stubs.
     list(REMOVE_ITEM APP_SOURCES src/AIEngine.cpp src/BpmDetector.cpp src/KeyDetector.cpp)
     list(APPEND APP_SOURCES src/AIEngineStub.cpp src/BpmDetectorStub.cpp src/KeyDetectorStub.cpp)
+endif()
+
+if(NOT APPLE AND NOT WIN32)
+    list(APPEND APP_SOURCES src/platform/animation_preferences_unsupported.cpp)
 endif()
 
 
@@ -3607,12 +3615,21 @@ function(_harken_attach_decoding_backends target)
     set(_harken_needs_decoder FALSE)
     set(_harken_reads_metadata FALSE)
     set(_harken_has_decoder_source FALSE)
+    set(_harken_has_audio_toolbox FALSE)
+    set(_harken_has_audio_data_source FALSE)
     set(_harken_defines_miniz FALSE)
     foreach(_harken_source IN LISTS _harken_sources)
         get_filename_component(_harken_source_name "${_harken_source}" NAME)
         if(_harken_source_name IN_LIST HARKEN_MINIZ_DEFINING_SOURCES
            OR _harken_source_name MATCHES "[Mm]iniz")
             set(_harken_defines_miniz TRUE)
+        endif()
+        if(APPLE AND _harken_source_name STREQUAL "media_foundation_audio_macos.cpp")
+            target_link_libraries(${target} PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
+            set(_harken_has_audio_toolbox TRUE)
+        endif()
+        if(_harken_source_name STREQUAL "audio_data_source_miniaudio.cpp")
+            set(_harken_has_audio_data_source TRUE)
         endif()
         if(_harken_source_name STREQUAL "audio_file_miniaudio.cpp"
            OR _harken_source_name STREQUAL "audio_data_source_miniaudio.cpp"
@@ -3624,6 +3641,9 @@ function(_harken_attach_decoding_backends target)
             set(_harken_has_decoder_source TRUE)
         endif()
     endforeach()
+    if(_harken_has_audio_toolbox AND _harken_has_audio_data_source)
+        target_compile_definitions(${target} PRIVATE HARKEN_MAC_AUDIO_STREAM=1)
+    endif()
     if(NOT (_harken_needs_decoder OR _harken_reads_metadata OR _harken_has_decoder_source))
         return()
     endif()

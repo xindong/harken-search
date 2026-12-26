@@ -342,7 +342,7 @@ void TestShortMetadataAndLiteralSearch(const fs::path& scratch) {
         fixture.Add(writer.get(), 12, fixture.root / "wind" / "wind% literal.wav", u8"\u8f7b\u811a\u6b65");
         fixture.Add(writer.get(), 13, fixture.root / "wind" / "001.wav", "wind% gust");
         fixture.Add(writer.get(), 14, fixture.root / fs::u8path(u8"\u811a\u6b65\u96e8") / "privacy.wav");
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         fixture.Add(writer.get(), 15, fixture.root / "wind" / fs::u8path(u8"\u0412\u0435\u0442\u0435\u0440.wav"));
         fixture.Add(writer.get(), 16, fixture.root / "wind" / fs::u8path(u8"Stra\u1e9ee.wav"));
         fixture.Add(writer.get(), 17, fixture.root / "wind" / fs::u8path(u8"Stra\u1e9ee%.wav"));
@@ -364,9 +364,9 @@ void TestShortMetadataAndLiteralSearch(const fs::path& scratch) {
     Check(Ids(library.SearchAudio("wind%", 1)) == std::vector<std::int64_t>({12}) &&
         Ids(library.SearchAudio("wind%", 10)) == std::vector<std::int64_t>({12, 13}),
         "long indexed queries verify literal punctuation before limit, including metadata");
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     Check(Ids(library.SearchAudio(u8"\u0432\u0435\u0442\u0435\u0440", 10)) == std::vector<std::int64_t>({15}),
-        "Windows literal verification matches Cyrillic filename case invariantly");
+        "literal verification matches Cyrillic filename case invariantly");
     Check(Ids(library.SearchAudio(u8"stra\u00dfe", 10)) == std::vector<std::int64_t>({16, 17}),
         "indexed sharp-S matches survive literal case verification");
     Check(Ids(library.SearchAudio(u8"stra\u00dfe%", 1)) == std::vector<std::int64_t>({17}) &&
@@ -608,6 +608,9 @@ void TestCatalogParentGuard(const fs::path& scratch) {
         "catalog access succeeds again after the directory reservation is released");
 }
 
+#endif
+
+#if defined(_WIN32) || defined(__APPLE__)
 void TestCatalogIdentityPersistsUntilReauthorized(const fs::path& scratch) {
     Fixture fixture(scratch);
     fixture.Seed().reset();
@@ -719,6 +722,8 @@ int main(int argc, char** argv) {
         TestWalReadOnly(scratch);
 #ifdef _WIN32
         TestCatalogParentGuard(scratch);
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
         TestCatalogIdentityPersistsUntilReauthorized(scratch);
 #endif
         TestRootRemainsAuthorized(scratch);

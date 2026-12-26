@@ -1,4 +1,5 @@
 #include "ExternalAiBridgeServer.h"
+#include "external_ai_bridge_endpoint.h"
 
 #include <algorithm>
 #include <atomic>
@@ -12,34 +13,40 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__APPLE__)
+#include "external_ai_socket_macos.h"
+#include <sys/file.h>
 #endif
 
 namespace HarkenSearch {
 
 namespace {
 
-std::string HashLibraryId(const std::string& libraryId)
+struct PendingRequest {
+    std::string request;
+    std::string response;
+    bool answered = false;
+    bool inProgress = false;
+};
+
+template<typename State>
+std::string WaitForReply(State& state, const std::shared_ptr<PendingRequest>& request)
 {
-    // FNV-1a, rendered as 16 hex digits: stable pipe name per library, no path leak.
-    uint64_t value = 1469598103934665603ull;
-    for (const char unit : libraryId) {
-        value ^= static_cast<unsigned char>(unit);
-        value *= 1099511628211ull;
-    }
-    static const char* hex = "0123456789abcdef";
-    std::string out(16, '0');
-    for (int index = 15; index >= 0; --index) {
-        out[static_cast<std::size_t>(index)] = hex[value & 0x0F];
-        value >>= 4;
-    }
-    return out;
+    std::unique_lock<std::mutex> lock(state.mutex);
+    if (state.Stopping()) return {};
+    state.pending = request;
+    state.answered.wait_for(lock, std::chrono::seconds(15),
+        [&] { return state.pending != request || request->answered; });
+    if (state.pending != request) return {};
+    state.pending.reset();
+    return request->answered ? std::move(request->response)
+                             : R"({"status":"failed","reason":"bridge_timeout"})";
 }
 
 #ifdef _WIN32
 
 constexpr DWORD kMaxRequestBytes = 64 * 1024;
 constexpr DWORD kClientIoTimeoutMs = 5000;
-constexpr DWORD kResponseTimeoutMs = 15000;
 constexpr DWORD kShutdownWaitMs = 100;
 
 class OwnedHandle {
@@ -55,17 +62,11 @@ private:
     HANDLE handle_;
 };
 
-struct PendingRequest {
-    std::string request;
-    std::string response;
-    bool answered = false;
-    bool inProgress = false;
-};
-
 struct ServerState {
     explicit ServerState(const std::string& id)
         : libraryId(id), stop(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
 
+    bool Ready() const { return static_cast<bool>(stop); }
     bool Stopping() const { return WaitForSingleObject(stop.get(), 0) == WAIT_OBJECT_0; }
 
     const std::string libraryId;
@@ -188,19 +189,6 @@ bool ReadRequestLine(PipeIo& io, std::string& request)
     return false;
 }
 
-std::string WaitForReply(ServerState& state, const std::shared_ptr<PendingRequest>& request)
-{
-    std::unique_lock<std::mutex> lock(state.mutex);
-    if (state.Stopping()) return {};
-    state.pending = request;
-    state.answered.wait_for(lock, std::chrono::milliseconds(kResponseTimeoutMs),
-        [&] { return state.pending != request || request->answered; });
-    if (state.pending != request) return {};
-    state.pending.reset();
-    return request->answered ? std::move(request->response)
-                             : R"({"status":"failed","reason":"bridge_timeout"})";
-}
-
 void WorkerLoop(ServerState& state)
 {
     const auto pipeName = ExternalAiBridgePipeName(state.libraryId);
@@ -226,18 +214,102 @@ void WorkerLoop(ServerState& state)
     }
 }
 
-#endif  // _WIN32
+#elif defined(__APPLE__)
+
+using namespace Platform::ExternalAiSocket;
+
+struct ServerState {
+    explicit ServerState(const std::string& id) : libraryId(id) {}
+    bool Ready() const { return true; }
+    bool Stopping() const { return stopping.load(); }
+
+    const std::string libraryId;
+    std::atomic<bool> stopping{false};
+    std::atomic<bool> finished{false};
+    std::mutex mutex;
+    std::condition_variable answered;
+    std::shared_ptr<PendingRequest> pending;
+};
+
+struct ServerOwner {
+    ~ServerOwner() { Stop(); }
+
+    void Stop()
+    {
+        const auto previous = std::move(active);
+        if (!previous) return;
+        {
+            std::lock_guard<std::mutex> lock(previous->mutex);
+            previous->stopping = true;
+            previous->pending.reset();
+        }
+        previous->answered.notify_all();
+        worker.join();
+    }
+
+    std::shared_ptr<ServerState> active;
+    std::thread worker;
+};
+
+ServerOwner& Owner()
+{
+    static ServerOwner owner;
+    return owner;
+}
+
+void WorkerLoop(ServerState& state)
+{
+    const auto path = ExternalAiBridgeEndpoint(state.libraryId);
+    sockaddr_un address{};
+    if (!Address(path, address)) return;
+
+    // The endpoint lives in a private per-user directory. The lock prevents
+    // a second app instance from unlinking a live listener during startup.
+    const Descriptor lock(open((path + ".lock").c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600));
+    if (!lock || flock(lock.get(), LOCK_EX | LOCK_NB) != 0) return;
+    struct stat oldEndpoint{};
+    if (lstat(path.c_str(), &oldEndpoint) == 0 &&
+        (!S_ISSOCK(oldEndpoint.st_mode) || oldEndpoint.st_uid != geteuid() || unlink(path.c_str()) != 0)) {
+        return;
+    }
+
+    const Descriptor listener(socket(AF_UNIX, SOCK_STREAM, 0));
+    if (!listener || !Configure(listener.get()) ||
+        bind(listener.get(), reinterpret_cast<const sockaddr*>(&address), address.sun_len) != 0) {
+        return;
+    }
+    const auto stopped = [&state] { return state.Stopping(); };
+    if (listen(listener.get(), 1) == 0) {
+        while (Wait(listener.get(), POLLIN, Clock::time_point::max(), stopped)) {
+            const Descriptor connection(accept(listener.get(), nullptr, nullptr));
+            if (!connection) {
+                if (errno == EINTR || errno == EAGAIN) continue;
+                break;
+            }
+            if (!SameUser(connection.get()) || !Configure(connection.get())) continue;
+            auto request = std::make_shared<PendingRequest>();
+            if (!ReadLine(connection.get(), request->request, Clock::now() + std::chrono::seconds(5), stopped)) {
+                continue;
+            }
+            auto response = WaitForReply(state, request);
+            WriteLine(connection.get(), std::move(response), Clock::now() + std::chrono::seconds(5), stopped);
+        }
+    }
+    unlink(path.c_str());
+}
+
+#endif
 
 }  // namespace
 
 std::string ExternalAiBridgePipeName(const std::string& libraryId)
 {
-    return "\\\\.\\pipe\\harken-external-ai-" + HashLibraryId(libraryId);
+    return ExternalAiBridgeEndpoint(libraryId);
 }
 
 void StartExternalAiBridgeServer(const std::string& libraryId)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     auto& owner = Owner();
     if (owner.active && owner.active->libraryId == libraryId && !owner.active->finished.load()) return;
     owner.Stop();
@@ -245,7 +317,7 @@ void StartExternalAiBridgeServer(const std::string& libraryId)
         return;
     }
     auto state = std::make_shared<ServerState>(libraryId);
-    if (!state->stop) return;
+    if (!state->Ready()) return;
     owner.worker = std::thread([state] {
         WorkerLoop(*state);
         state->finished.store(true);
@@ -258,14 +330,14 @@ void StartExternalAiBridgeServer(const std::string& libraryId)
 
 void StopExternalAiBridgeServer()
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     Owner().Stop();
 #endif
 }
 
 bool ExternalAiBridgeServerRunning()
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     const auto& active = Owner().active;
     return active && !active->finished.load();
 #else
@@ -275,7 +347,7 @@ bool ExternalAiBridgeServerRunning()
 
 void DrainExternalAiBridgeServer(const std::function<std::string(const std::string&)>& handler)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     const auto state = Owner().active;
     if (!state) return;
     std::shared_ptr<PendingRequest> request;
