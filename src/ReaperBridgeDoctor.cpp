@@ -545,6 +545,15 @@ BridgeBinaryInfo ProbeBridgeBinary(const std::string& pathUtf8) {
         info.version = ReaperBridge::kBridgeVersion;
         info.protocolVersion = ReaperBridge::kProtocolVersion;
         info.manifest = ReaperBridge::kBridgeManifest;
+    } else if (IsManagedReaperPluginName(path) && !info.sha256.empty() &&
+               !SamePath(path, reference) &&
+               (Platform::MatchesReaperModule(path.u8string(), "com.harken.search.reaper.v3",
+                                              "aris-reaper-bridge-") ||
+                Platform::MatchesReaperModule(path.u8string(), "harken_draft", "6harken11clippackage"))) {
+        // Older Harken send builds and the original Mac clip-package module
+        // can be replaced by an explicit update. Neither is a trusted source
+        // for installation, and installMissingOnly still refuses to overwrite.
+        info.legacySignature = true;
     }
 #else
     info.productName = ReadVersionString(path, L"ProductName");

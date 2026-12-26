@@ -79,11 +79,7 @@ void ClearProToolsSessionCache() {
 
 std::string DefaultUserSdkDirectory() {
 #ifdef __APPLE__
-#ifdef HARKEN_PTSL_LIBRARY_PATH
-    return std::filesystem::u8path(HARKEN_PTSL_LIBRARY_PATH).parent_path().u8string();
-#else
-    return {};
-#endif
+    return std::filesystem::u8path(ResolveProToolsBridgeHelperPath()).parent_path().u8string();
 #elif defined(_WIN32)
     const Platform::ExecutablePathResult executablePath = Platform::GetExecutablePath();
     if (executablePath.status == Platform::ExecutablePathStatus::Success &&
@@ -453,9 +449,19 @@ InstallProbePlan BuildInstallProbePlan(const std::string& avidProToolsRootUtf8) 
     }
     plan.proToolsExePathUtf8 = Platform::DawExecutablePath(plan.installRootUtf8);
     plan.userSdkDirectoryUtf8 = DefaultUserSdkDirectory();
-#ifdef HARKEN_PTSL_LIBRARY_PATH
-    plan.userPtslClientDllPathUtf8 = HARKEN_PTSL_LIBRARY_PATH;
-#endif
+    if (!plan.proToolsExePathUtf8.empty() &&
+        Platform::FileSystem::ProbeRegularFile(plan.proToolsExePathUtf8).isRegularFile) {
+        // Probe once per process. An SDK-linked helper may resolve its runtime
+        // via @rpath or a local install on a different Mac.
+        static const std::string capableHelper = [] {
+            auto helper = ResolveProToolsBridgeHelperPath();
+            const auto result = Platform::RunDawHelper(helper, {"--sdk-capability"}, 1500);
+            if (result.status != Platform::ProcessRunStatus::Completed || result.exitCode != 0)
+                helper.clear();
+            return helper;
+        }();
+        plan.userPtslClientDllPathUtf8 = capableHelper;
+    }
     plan.sdkDownloadUrl = "https://developer.avid.com/scripting/";
 #else
     plan.installRootUtf8 = avidProToolsRootUtf8.empty()
