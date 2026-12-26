@@ -9,6 +9,7 @@
 #include "PreferenceDraft.h"
 #include "PreferencePreview.h"
 #include "SettingsCatalog.h"
+#include "ShowManagerHotkeyInput.h"
 #include "SettingsDawTargets.h"
 #include "BuiltinThemeScheme.h"
 #include "ThemeSchedule.h"

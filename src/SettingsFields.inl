@@ -202,14 +202,10 @@ else if(id=="hotkey") {
         else for(int k=ImGuiKey_NamedKey_BEGIN;k<ImGuiKey_NamedKey_END;++k){auto key=(ImGuiKey)k;
             if(key==ImGuiKey_LeftCtrl||key==ImGuiKey_RightCtrl||key==ImGuiKey_LeftShift||key==ImGuiKey_RightShift||key==ImGuiKey_LeftAlt||key==ImGuiKey_RightAlt||key==ImGuiKey_LeftSuper||key==ImGuiKey_RightSuper||key>=ImGuiKey_MouseLeft)continue;
             if(ImGui::IsKeyPressed(key)){
-                const auto& io = ImGui::GetIO();
-                // The stored labels are physical Ctrl/Alt. ImGui swaps Cmd and Ctrl on macOS.
-                if (io.ConfigMacOSXBehaviors && io.KeyCtrl) continue; // No Cmd field in this binding.
                 auto& binding=draft.showManagerHotkey;
+                if (!harken::settings::CaptureShowManagerModifiers(
+                        ImGui::GetIO(), binding.ctrl, binding.shift, binding.alt)) continue;
                 binding.key=key;
-                binding.ctrl=io.ConfigMacOSXBehaviors ? io.KeySuper : io.KeyCtrl;
-                binding.shift=io.KeyShift;
-                binding.alt=io.KeyAlt;
                 editor.recording=false;
                 break;
             }

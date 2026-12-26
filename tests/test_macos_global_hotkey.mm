@@ -1,10 +1,33 @@
 #include "platform/macos_global_hotkey.h"
+#include "ShowManagerHotkeyInput.h"
 
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
 #include <cstdio>
 
 namespace {
+bool CheckRecording(bool mac, ImGuiKey modifier, bool expectedCapture) {
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigMacOSXBehaviors = mac;
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(640, 480);
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.AddKeyEvent(modifier, true);
+    io.AddKeyEvent(ImGuiMod_Alt, true);
+    io.AddKeyEvent(ImGuiKey_J, true);
+    ImGui::NewFrame();
+    bool ctrl = false, shift = true, alt = false;
+    bool captured = harken::settings::CaptureShowManagerModifiers(io, ctrl, shift, alt);
+    bool ok = ImGui::IsKeyPressed(ImGuiKey_J) && captured == expectedCapture &&
+              ctrl == expectedCapture && shift != expectedCapture && alt == expectedCapture;
+    ImGui::EndFrame();
+    ImGui::DestroyContext();
+    return ok;
+}
+
 int toggles = 0;
 void Toggle() { ++toggles; }
 
@@ -33,6 +56,9 @@ bool Available(UInt32 key) {
 int main() {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        CHECK(CheckRecording(true, ImGuiMod_Ctrl, true));
+        CHECK(CheckRecording(true, ImGuiMod_Super, false));
+        CHECK(CheckRecording(false, ImGuiMod_Ctrl, true));
         using namespace Platform::MacHotkey;
         CHECK(Register(ImGuiKey_A, true, true, true, Toggle)); // virtual code zero
         CHECK(!Available(kVK_ANSI_A));
@@ -56,6 +82,6 @@ int main() {
         CHECK(Register(ImGuiKey_F17, true, true, true, Toggle));
         Reset();
         CHECK(Available(kVK_F17));
-        std::puts("PASS mapping, repeat, rebind, stale event, clear, conflict, retry, teardown");
+        std::puts("PASS recording, mapping, repeat, rebind, stale event, clear, conflict, retry, teardown");
     }
 }
