@@ -82,17 +82,6 @@ std::optional<fs::path> Canonical(const std::string& value)
     return resolved;
 }
 
-#ifdef _WIN32
-std::wstring Fold(const std::wstring& value)
-{
-    std::wstring folded = value;
-    std::transform(folded.begin(), folded.end(), folded.begin(), [](wchar_t unit) {
-        return unit >= L'A' && unit <= L'Z' ? static_cast<wchar_t>(unit - L'A' + L'a') : unit;
-    });
-    return folded;
-}
-#endif
-
 std::vector<fs::path::string_type> Components(const fs::path& path)
 {
     std::vector<fs::path::string_type> parts;
@@ -102,28 +91,42 @@ std::vector<fs::path::string_type> Components(const fs::path& path)
     return parts;
 }
 
-bool SameComponent(const fs::path::string_type& left, const fs::path::string_type& right)
+bool SameComponent(const fs::path::string_type& left, const fs::path::string_type& right, bool foldCase)
 {
-#ifdef _WIN32
-    return Fold(left) == Fold(right);
-#else
-    return left == right;
-#endif
+    if (!foldCase) return left == right;
+    const auto fold = [](fs::path::value_type unit) {
+        return unit >= 'A' && unit <= 'Z' ? unit - 'A' + 'a' : unit;
+    };
+    return std::equal(left.begin(), left.end(), right.begin(), right.end(),
+        [&fold](auto a, auto b) { return fold(a) == fold(b); });
 }
 
 bool InsideRoot(const fs::path& root, const fs::path& target)
 {
+#if defined(_WIN32)
+    constexpr bool foldCase = true;
+#else
+    constexpr bool foldCase = false;
+#endif
     const auto rootParts = Components(root);
     const auto targetParts = Components(target);
     if (rootParts.empty() || targetParts.size() < rootParts.size()) {
         return false;
     }
-    for (std::size_t index = 0; index < rootParts.size(); ++index) {
-        if (!SameComponent(rootParts[index], targetParts[index])) {
-            return false;
-        }
+    if (std::equal(rootParts.begin(), rootParts.end(), targetParts.begin(),
+        [foldCase](const auto& left, const auto& right) { return SameComponent(left, right, foldCase); })) {
+        return true;
     }
-    return true;
+#ifdef __APPLE__
+    fs::path prefix;
+    for (std::size_t index = 0; index < rootParts.size(); ++index) prefix /= targetParts[index];
+    std::error_code error;
+    // Ask the filesystem about aliases without assuming one case policy for
+    // every ancestor of a directory on a mount point.
+    return fs::equivalent(root, prefix, error) && !error;
+#else
+    return false;
+#endif
 }
 
 }  // namespace

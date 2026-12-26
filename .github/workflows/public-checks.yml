@@ -202,7 +202,7 @@ jobs:
           TestDatabaseAudioProbeIntegration
           TestWaveformRebuildRecordWorkflow
           TestMiniWaveformWhileBusy
-          HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary
+          HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary TestExternalAiBridgeServer
           TestUpdateNoticePresentation
           TestUpdateNoticeContent
           TestUpdateNoticeBundledHistory
@@ -262,7 +262,7 @@ jobs:
       - name: Run shared external AI regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit external-ai-tests.xml
-          -R "^TestExternalAi(Authorization|ClientLink|Library|Mcp)$"
+          -R "^TestExternalAi(Authorization|ClientLink|Library|Mcp|BridgeServer_Mac)$"
       - name: Retain macOS test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

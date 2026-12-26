@@ -19,7 +19,11 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
 #include "platform/external_ai_library_win32.h"
+#elif defined(__APPLE__)
+#include "platform/external_ai_library_macos.h"
+#endif
 
 
 namespace HarkenSearch {
@@ -180,6 +184,8 @@ struct CatalogLocation {
     explicit CatalogLocation(const fs::path& database) : uri(ReadOnlyUri(database))
 #ifdef _WIN32
         , path(database)
+#elif defined(__APPLE__)
+        , pin(database)
 #endif
     {}
 
@@ -188,6 +194,8 @@ struct CatalogLocation {
     fs::path path;
     ExternalAiWin32::Handle authorizedDatabase;
     ExternalAiWin32::Handle authorizedParent;
+#elif defined(__APPLE__)
+    ExternalAiMac::CatalogPin pin;
 #endif
 };
 
@@ -195,6 +203,8 @@ class ReadOnlyVfs final : public sqlite3_vfs {
 public:
 #ifdef _WIN32
     ReadOnlyVfs() : sqlite3_vfs{}, native_(sqlite3_vfs_find("win32")) {}
+#elif defined(__APPLE__)
+    ReadOnlyVfs() : sqlite3_vfs{}, native_(sqlite3_vfs_find("unix")) {}
 #else
     ReadOnlyVfs() : sqlite3_vfs{}, native_(sqlite3_vfs_find(nullptr)) {}
 #endif
@@ -212,6 +222,8 @@ public:
         if (!ExternalAiWin32::PinCatalog(*windows_, catalog.path, catalog.authorizedDatabase, catalog.authorizedParent)) {
             return false;
         }
+#elif defined(__APPLE__)
+        if (!readScope_.Enter(native_, catalog.pin)) return false;
 #else
         static_cast<void>(catalog);
 #endif
@@ -256,6 +268,8 @@ private:
 
 #ifdef _WIN32
     ExternalAiWin32::GuardPtr windows_ = ExternalAiWin32::MakeGuard();
+#elif defined(__APPLE__)
+    ExternalAiMac::ReadScope readScope_;
 #endif
     sqlite3_vfs* native_;
     std::string name_;
@@ -280,12 +294,28 @@ std::optional<std::string> CatalogRelativePath(const LibraryScope& scope, std::s
     const auto catalogParts = candidate.relative_path();
     const auto rootParts = scope.root.relative_path();
     auto component = catalogParts.begin();
+#ifdef __APPLE__
+    auto prefix = candidate.root_path();
+    for (auto authorized = rootParts.begin(); authorized != rootParts.end(); ++authorized, ++component) {
+        if (component == catalogParts.end() || !CleanComponent(*component)) return std::nullopt;
+        prefix /= *component;
+        // Match alternate spelling only for a real local directory.
+        if (*component != *authorized && !LocalEntry(prefix, true)) return std::nullopt;
+    }
+    if (prefix != scope.root) {
+        std::error_code error;
+        if (!fs::equivalent(prefix, scope.root, error) || error || !LocalAbsolutePath(prefix.u8string(), true)) {
+            return std::nullopt;
+        }
+    }
+#else
     for (const auto& authorized : rootParts) {
         if (component == catalogParts.end() || !SamePathPart(*component, authorized, scope.foldRootCase)) {
             return std::nullopt;
         }
         ++component;
     }
+#endif
     fs::path relative;
     fs::path absolute = scope.root;
     bool missing = false;
@@ -369,7 +399,7 @@ void ParentPath(sqlite3_context* context, int, sqlite3_value** args) noexcept {
     sqlite3_result_null(context);
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 class LiteralTokenizer final {
 public:
     bool Initialize(sqlite3* database) {
@@ -533,6 +563,14 @@ public:
         if (result != SQLITE_OK || sqlite3_db_readonly(raw, "main") != 1) {
             return false;
         }
+#ifdef __APPLE__
+        // Unix SQLite may reuse a descriptor without calling open again.
+        int moved = 0;
+        if (!catalog.pin.StillNamed() ||
+            sqlite3_file_control(raw, "main", SQLITE_FCNTL_HAS_MOVED, &moved) != SQLITE_OK || moved) {
+            return false;
+        }
+#endif
         sqlite3_progress_handler(raw, 500, [](void* value) {
             return static_cast<ReadSession*>(value)->Expired() ? 1 : 0;
         }, this);
@@ -546,7 +584,7 @@ public:
                 &scope_, ScopedPath, nullptr, nullptr, nullptr) == SQLITE_OK &&
             sqlite3_create_function_v2(raw, "harken_parent_path", 1, functionFlags | SQLITE_DETERMINISTIC,
                 nullptr, ParentPath, nullptr, nullptr, nullptr) == SQLITE_OK &&
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
             literalTokenizer_.Initialize(raw) &&
             sqlite3_create_function_v2(raw, "harken_literal_contains", 2, functionFlags | SQLITE_DETERMINISTIC,
                 &literalTokenizer_, LiteralContains, nullptr, nullptr, nullptr) == SQLITE_OK &&
@@ -560,7 +598,7 @@ public:
 private:
     ReadPathScope scope_;
     ReadOnlyVfs vfs_;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     LiteralTokenizer literalTokenizer_;
 #endif
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> connection_{nullptr, sqlite3_close};
@@ -783,7 +821,7 @@ Json ExternalAiLibrary::SearchAudio(const std::string& query, int limit, int off
         "AND instr(audio.file_name,'/')=0 AND instr(audio.file_name,char(92))=0 AND instr(audio.file_name,':')=0 "
         "AND (0";
     for (const auto column : *columns) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         sql += " OR harken_literal_contains(audio.";
         sql += column;
         sql += ",?1)";

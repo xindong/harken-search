@@ -151,6 +151,60 @@ bool Run(const std::string& scenario, const std::string& library) {
 }
 
 }
+#elif defined(__APPLE__)
+#include "platform/named_pipe_exchange.h"
+
+#include <atomic>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+
+bool RoundTrip(const std::string& endpoint)
+{
+    std::atomic<bool> finished{false};
+    bool correct = false;
+    std::thread client([&] {
+        std::string response;
+        correct = Platform::ExchangeNamedPipeLine(endpoint, R"({"ping":1})", response, 2000) &&
+                  response == R"({"pong":1})";
+        finished = true;
+    });
+    const auto deadline = Clock::now() + 3s;
+    while (!finished && Clock::now() < deadline) {
+        HarkenSearch::DrainExternalAiBridgeServer([](const std::string& request) {
+            return request == R"({"ping":1})" ? R"({"pong":1})" : "{}";
+        });
+        std::this_thread::sleep_for(1ms);
+    }
+    if (!finished) HarkenSearch::StopExternalAiBridgeServer();
+    client.join();
+    return correct;
+}
+
+bool Run()
+{
+    const auto suffix = std::to_string(Clock::now().time_since_epoch().count());
+    const auto library = "mac-bridge-fixture-" + std::to_string(getpid()) + "-" + suffix;
+    const auto endpoint = HarkenSearch::ExternalAiBridgePipeName(library);
+    HarkenSearch::StartExternalAiBridgeServer(library);
+    struct stat status{};
+    const auto deadline = Clock::now() + 2s;
+    while (lstat(endpoint.c_str(), &status) != 0 && Clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    const bool passed = S_ISSOCK(status.st_mode) && RoundTrip(endpoint) && RoundTrip(endpoint);
+    HarkenSearch::StopExternalAiBridgeServer();
+    unlink((endpoint + ".lock").c_str());
+    return passed && !HarkenSearch::ExternalAiBridgeServerRunning() &&
+           lstat(endpoint.c_str(), &status) != 0;
+}
+
+}
+
 #endif
 
 int main(int argc, char** argv) {
@@ -163,6 +217,12 @@ int main(int argc, char** argv) {
     const bool passed = Run(scenario, library);
     StopExternalAiBridgeServer();
     std::cout << (passed ? "PASS " : "FAIL ") << scenario << '\n';
+    return passed ? 0 : 1;
+#elif defined(__APPLE__)
+    (void)argc;
+    (void)argv;
+    const bool passed = Run();
+    std::cout << (passed ? "PASS" : "FAIL") << " macOS Unix socket bridge round trip\n";
     return passed ? 0 : 1;
 #else
     (void)argc;

@@ -788,59 +788,10 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/ExternalAiAuthorization.cpp|std::wstring Fold(const std::wstring& value)|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/ExternalAiLibrary.cpp|if (name.back() == L'.' || name.back() == L' ') {|1",
    "status": "mac-not-needed",
    "feature": "文件名结尾的点和空格",
    "reason": "Windows 文件名规则，Mac 允许"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|, path(database)|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|fs::path path;|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|ExternalAiWin32::GuardPtr windows_ = ExternalAiWin32::MakeGuard();|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|class LiteralTokenizer final {|1",
-   "status": "pending",
-   "feature": "外部 AI 助手按原文搜索",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|literalTokenizer_.Initialize(raw) &&|1",
-   "status": "pending",
-   "feature": "外部 AI 助手按原文搜索",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|LiteralTokenizer literalTokenizer_;|1",
-   "status": "pending",
-   "feature": "外部 AI 助手按原文搜索",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
   },
   {
    "kind": "windows-only-block",
@@ -1446,27 +1397,6 @@
    "status": "aligned",
    "feature": "平台适配层（整文件只在 Windows 编译）",
    "mac": "CMake 在 macOS 编译 executable_path_macos.mm"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/platform/external_ai_bridge_server.cpp|#include <windows.h>|1",
-   "status": "mac-not-needed",
-   "feature": "头文件宏",
-   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/platform/external_ai_bridge_server.cpp|constexpr DWORD kMaxRequestBytes = 64 * 1024;|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/platform/external_ai_bridge_server.cpp|Owner().Stop();|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
   },
   {
    "kind": "windows-only-block",
