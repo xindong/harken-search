@@ -14,7 +14,7 @@ base: 13fb21d1
 - 每轮取当轮一消一规则：`GET /v1/workflow-rules/one-in-one-out`，或插件 `cuevi_workflow_rule`（它不回退插件缓存）。
 - 操作手法按插件技能 `cuevi-one-in-one-out`；本页只补 Harken 差异。
 - 本页与规则冲突时**规则赢**；本页只能在规则之上加更严的、这个仓库专属的要求。
-- 验收收尾走 `harken-card-closeout`；正式发布走 `harken-release`；建卡走 `harken-record`。
+- 验收收尾走 `harken-card-closeout`；正式发布走 Cuevi 蓝图「正式发布」页（规则模块 `harken-release`，不是 Skill）；建卡走 `harken-record`。
 
 ## 2. 本项目参数
 
