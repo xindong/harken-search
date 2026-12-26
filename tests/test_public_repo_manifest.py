@@ -888,7 +888,6 @@ class PublicRepoManifestTests(unittest.TestCase):
     def test_contributing_is_public_and_omits_internal_governance_wording(self):
         text = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
         banned = (
-            "qa/current",
             "shared `main` workspace",
             "共享 main 工作区",
             "中文入口规则",
@@ -899,6 +898,7 @@ class PublicRepoManifestTests(unittest.TestCase):
         )
         hits = [phrase for phrase in banned if phrase in text]
         self.assertEqual(hits, [], "CONTRIBUTING still names internal governance wording")
+        self.assertIn("base branch to `qa/current`", text)
         self.assertIn("CODE_OF_CONDUCT.md", text)
         self.assertTrue("SECURITY.md" in text or ".github/SECURITY.md" in text)
         self.assertRegex(text, r"(?i)\bDCO\b")
