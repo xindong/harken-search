@@ -1,10 +1,16 @@
 #include "reaper_plugin.h"
 #include "ReaperBridgeProtocol.h"
+#ifdef _WIN32
 #include "ClipPackageDrop.h"
+#endif
 #include "clippackage/ClipPackageFormat.h"
 #include "clippackage/ReaperProject.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -19,6 +25,7 @@
 #include <vector>
 
 static reaper_plugin_info_t* g_rec = nullptr;
+#ifdef _WIN32
 static volatile bool g_pipeRunning = false;
 static HANDLE g_pipeThread = nullptr;
 static int g_actionCmdId = 0;
@@ -31,6 +38,7 @@ struct InsertBatchRequest {
 
 static std::queue<InsertBatchRequest> g_insertQueue;
 static std::mutex g_queueMutex;
+#endif
 
 using fn_InsertMedia = int (*)(const char*, int);
 using fn_CountSelectedTracks = int (*)(ReaProject*);
@@ -105,6 +113,7 @@ static bool LoadReaperAPI() {
            SetMediaItemInfo_Value_fn && GetMediaItemTrack_fn &&
            DeleteTrackMediaItem_fn && CountTracks_fn && GetTrack_fn && DeleteTrack_fn;
 }
+#ifdef _WIN32
 static void PipeWriteResponse(HANDLE pipe, const std::string& message) {
     if (pipe == INVALID_HANDLE_VALUE) return;
     DWORD written = 0;
@@ -211,6 +220,14 @@ static DWORD WINAPI PipeServerThread(LPVOID) {
     }
     return 0;
 }
+
+#else
+static bool Utf8FileExists(const std::string& path) {
+    std::error_code ec;
+    return !path.empty() && path[0] == '/' && path.find('\0') == std::string::npos &&
+        std::filesystem::is_regular_file(std::filesystem::u8path(path), ec);
+}
+#endif
 
 static std::unordered_set<MediaItem*> SnapshotItems() {
     std::unordered_set<MediaItem*> items;
@@ -380,6 +397,7 @@ static bool InsertBatchAtEditCursor(
     return true;
 }
 
+#ifdef _WIN32
 static void ProcessInsertQueue() {
     for (;;) {
         InsertBatchRequest request;
@@ -520,3 +538,66 @@ int ReaperPluginEntry(HINSTANCE instance, reaper_plugin_info_t* rec) {
     }
     return g_pipeThread ? 1 : 0;
 }
+
+#else
+// REAPER's API may only be called on the host main thread. The main run
+// loop services the request and returns the same verified v3 batch receipt.
+namespace {
+CFMessagePortRef port = nullptr;
+CFRunLoopSourceRef source = nullptr;
+
+std::string ProcessMacRequest(std::string_view request) {
+    using namespace HarkenSearch::ReaperBridge;
+    if (request == BuildHelloRequest()) return BuildHelloResponse(0);
+    std::vector<std::string> paths;
+    std::string error;
+    if (!ParseInsertBatchRequest(request, paths, error)) return "ERR|PROTOCOL|" + error;
+    for (const auto& path : paths) {
+        if (harken::reaper_project::IsProjectPath(path)) return "ERR|INSERT|audio files only";
+    }
+    double start = 0, end = 0;
+    if (!InsertBatchAtEditCursor(paths, start, end, error)) return "ERR|INSERT|" + error;
+    return BuildInsertBatchSuccessResponse(static_cast<int>(paths.size()), start, end);
+}
+
+CFDataRef Receive(CFMessagePortRef, SInt32, CFDataRef data, void*) {
+    if (!data || CFDataGetLength(data) <= 0 ||
+        CFDataGetLength(data) > HarkenSearch::ReaperBridge::kMaxProtocolMessageBytes) return nullptr;
+    try {
+        auto response = ProcessMacRequest({reinterpret_cast<const char*>(CFDataGetBytePtr(data)),
+                                          static_cast<size_t>(CFDataGetLength(data))});
+        return CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(response.data()), response.size());
+    } catch (...) { return nullptr; }
+}
+} // namespace
+
+bool StartReaperSend(reaper_plugin_info_t* host) {
+    g_rec = host;
+    if (!LoadReaperAPI()) return false;
+    port = CFMessagePortCreateLocal(nullptr, CFSTR("com.harken.search.reaper.v3"), Receive, nullptr, nullptr);
+    if (!port) return false;
+    source = CFMessagePortCreateRunLoopSource(nullptr, port, 0);
+    if (!source) {
+        CFMessagePortInvalidate(port);
+        CFRelease(port);
+        port = nullptr;
+        return false;
+    }
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+    return true;
+}
+
+void StopReaperSend() {
+    if (source) {
+        CFRunLoopSourceInvalidate(source);
+        CFRelease(source);
+        source = nullptr;
+    }
+    if (port) {
+        CFMessagePortInvalidate(port);
+        CFRelease(port);
+        port = nullptr;
+    }
+    g_rec = nullptr;
+}
+#endif

@@ -5,6 +5,10 @@
 #include "platform/filesystem.h"
 #include "platform/named_pipe.h"
 #include "platform/process_launch.h"
+#ifdef __APPLE__
+#include "platform/daw_helper_macos.h"
+#include <filesystem>
+#endif
 #include "platform/system.h"
 #include "platform/text_encoding.h"
 
@@ -125,6 +129,10 @@ std::string GetProtocolVersion(SteinbergHostKind kind) {
 }
 
 std::string GetEndpointName(SteinbergHostKind kind) {
+#ifdef __APPLE__
+    return kind == SteinbergHostKind::Nuendo ? "com.harken.search.nuendo.v1" :
+                                              "com.harken.search.cubase.v1";
+#else
     switch (kind) {
     case SteinbergHostKind::Nuendo:
         return R"(\\.\pipe\auro_nuendo_direct_insert_v1)";
@@ -133,6 +141,7 @@ std::string GetEndpointName(SteinbergHostKind kind) {
     default:
         return R"(\\.\pipe\auro_cubase_direct_insert_v1)";
     }
+#endif
 }
 
 SteinbergHostKind DetectHostKindFromEndpoint(const std::string& endpointName) {
@@ -146,6 +155,10 @@ SteinbergHostKind DetectHostKindFromEndpoint(const std::string& endpointName) {
 }
 
 std::vector<std::string> GetHelperBinaryCandidates(SteinbergHostKind kind) {
+#ifdef __APPLE__
+    return {kind == SteinbergHostKind::Nuendo ? "HarkenSearchNuendoBridge" : "HarkenSearchCubaseBridge",
+            "HarkenSearchSteinbergBridge"};
+#else
     switch (kind) {
     case SteinbergHostKind::Nuendo:
         return {
@@ -166,9 +179,14 @@ std::vector<std::string> GetHelperBinaryCandidates(SteinbergHostKind kind) {
             "HarkenSearchNuendoBridgeStub.exe",
         };
     }
+#endif
 }
 
 std::vector<std::string> GetHelperPathEnvCandidates(SteinbergHostKind kind) {
+#ifdef __APPLE__
+    return {kind == SteinbergHostKind::Nuendo ? "HARKEN_NUENDO_BRIDGE_PATH" : "HARKEN_CUBASE_BRIDGE_PATH",
+            "HARKEN_STEINBERG_BRIDGE_PATH"};
+#else
     switch (kind) {
     case SteinbergHostKind::Nuendo:
         return {
@@ -189,6 +207,7 @@ std::vector<std::string> GetHelperPathEnvCandidates(SteinbergHostKind kind) {
             "AURO_NUENDO_BRIDGE_STUB_PATH",
         };
     }
+#endif
 }
 
 std::vector<std::string> GetHelperFlagEnvCandidates(SteinbergHostKind kind) {
@@ -232,13 +251,18 @@ std::string ReplaceFilename(const std::string& path, const std::string& fileName
 bool IsBridgeStubExecutablePath(const std::string& path);
 
 std::string CurrentProcessPathUtf8() {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     const auto result = Platform::GetExecutablePath();
     if (result.status != Platform::ExecutablePathStatus::Success ||
         result.pathUtf8.empty()) {
         return {};
     }
+#ifdef __APPLE__
+    return (std::filesystem::u8path(result.pathUtf8).parent_path().parent_path() /
+            "Helpers" / "HarkenSearch").u8string();
+#else
     return result.pathUtf8;
+#endif
 #else
     return {};
 #endif
@@ -273,9 +297,11 @@ bool IsAdapterInstalled(SteinbergHostKind kind = SteinbergHostKind::Unknown) {
     if (HasBridgeFlagOverride(kind) || HasBridgePathOverride(kind)) {
         return true;
     }
+#ifndef __APPLE__
     if (kind != SteinbergHostKind::Nuendo) {
         return false;
     }
+#endif
     return ResolveBundledBridgeHelper(kind).available;
 }
 
@@ -550,7 +576,7 @@ bool SendPipeMessage(const BridgeEndpoint& endpoint,
                      const std::string& message,
                      std::string& response,
                      int timeoutMs = 1500) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     const std::wstring pipeName(endpoint.endpointName.begin(), endpoint.endpointName.end());
     Platform::NamedPipe::MessageExchangeOptions options;
     options.connectAttempts = 5;
@@ -744,7 +770,11 @@ InsertRequest BuildInsertRequest(const DawTarget& target,
     InsertRequest request;
     request.protocolVersion = GetProtocolVersion(DetectSteinbergHostKind(target));
     request.targetName = target.name;
+#ifdef __APPLE__
+    request.executablePath = Platform::DawExecutablePath(target.exePath);
+#else
     request.executablePath = target.exePath;
+#endif
     request.processName = target.processName;
     request.hostRunning = target.isRunning;
     request.adapterAvailable = IsAdapterInstalled(DetectSteinbergHostKind(target));
@@ -827,6 +857,10 @@ BridgeExecutableResolution ResolveBridgeExecutable(const InsertRequest& request)
         return resolution;
     }
 
+#ifdef __APPLE__
+    // Do not start a similarly named binary found alongside a third-party application.
+    return ResolveBundledBridgeHelper(hostKind);
+#else
     if (hostKind == SteinbergHostKind::Nuendo && !HasBridgeFlagOverride(hostKind)) {
         const auto bundledResolution = ResolveBundledBridgeHelper(hostKind);
         if (bundledResolution.available) {
@@ -859,6 +893,7 @@ BridgeExecutableResolution ResolveBridgeExecutable(const InsertRequest& request)
     resolution.available = false;
     resolution.detail = "Bridge helper was not found next to " + hostName + " host: " + resolution.executablePath;
     return resolution;
+#endif
 }
 
 BridgeBinaryContract BuildBridgeBinaryContract(const InsertRequest& request) {
@@ -985,6 +1020,15 @@ BridgeLaunchPlan BuildBridgeLaunchPlan(const InsertRequest& request) {
     plan.endpointPollIntervalMs = 100;
     plan.helperExecutablePath = helperResolution.executablePath;
     plan.helperLaunchArguments = BuildBridgeLaunchArguments(request, endpoint);
+#ifdef __APPLE__
+    plan.helperArgv = {"--pipe", endpoint.endpointName, "--token", endpoint.handshakeToken,
+                       "--target", request.targetName};
+    if (!request.executablePath.empty())
+        plan.helperArgv.insert(plan.helperArgv.end(), {"--hostExe", request.executablePath});
+    if (!request.processName.empty())
+        plan.helperArgv.insert(plan.helperArgv.end(), {"--hostProcess", request.processName});
+    if (request.keepBridgeHelperAlive) plan.helperArgv.push_back("--stay-alive");
+#endif
     std::ostringstream oss;
     if (plan.shouldLaunchHost) {
         oss << "Launch " << hostName << " host, then attach helper";
@@ -1039,7 +1083,10 @@ BridgeLaunchAttemptResult ExecuteBridgeLaunchAttempt(const BridgeLaunchPlan& pla
         return result;
     }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
+#ifdef __APPLE__
+    const auto launch = Platform::StartDawHelper(plan.helperExecutablePath, plan.helperArgv);
+#else
     const std::wstring helperExe =
         Platform::TextEncoding::Utf8ToWidePermissive(plan.helperExecutablePath);
     const std::wstring helperArgs =
@@ -1070,6 +1117,7 @@ BridgeLaunchAttemptResult ExecuteBridgeLaunchAttempt(const BridgeLaunchPlan& pla
 
     Platform::ProcessLaunchOptions launchOptions;
     const auto launch = Platform::LaunchProcess(helperExe, commandLine, launchOptions);
+#endif
     if (launch.status == Platform::ProcessLaunchStatus::Ok) {
         result.success = true;
         result.processId = launch.processId;
@@ -1123,7 +1171,7 @@ BridgeEndpointWaitResult WaitForBridgeEndpoint(const BridgeLaunchPlan& plan,
             break;
         }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         Platform::SleepMilliseconds(static_cast<uint32_t>(pollIntervalMs));
 #endif
         waitedMs = std::min(plan.endpointWaitTimeoutMs, waitedMs + pollIntervalMs);
@@ -1235,7 +1283,9 @@ std::string BuildBridgeInsertMessage(const InsertRequest& request) {
     }
     for (const auto& file : request.files) {
         std::string normalized = file.filePath;
+#ifndef __APPLE__
         std::replace(normalized.begin(), normalized.end(), '/', '\\');
+#endif
         oss << "|" << normalized;
     }
     oss << "\n";
@@ -1367,7 +1417,11 @@ BridgeProbeResult ProbeBridgeEndpoint(const BridgeEndpoint& endpoint) {
     }
 
     if (!IsAdapterInstalled(DetectHostKindFromEndpoint(endpoint.endpointName))) {
+#ifdef __APPLE__
+        probe.detail = "Steinberg macOS bridge is not installed";
+#else
         probe.detail = "Steinberg bridge transport stub is not installed";
+#endif
         DIAG_SYSTEM_FMT("SteinbergBridge", "ProbeResult available=0 reason=%s", probe.detail.c_str());
         return probe;
     }
@@ -1392,7 +1446,11 @@ BridgeProbeResult ProbeBridgeEndpoint(const BridgeEndpoint& endpoint) {
     probe.supportsCursorTrack = ParseFlagField(fields, "supportsCursorTrack");
     probe.supportsAppendToTrack = ParseFlagField(fields, "supportsAppendToTrack");
     probe.supportsSpreadAcrossSelection = ParseFlagField(fields, "supportsSpreadAcrossSelection");
+#ifdef __APPLE__
+    probe.detail = parsed.ok ? "Steinberg bridge responded to HELLO" : parsed.detail;
+#else
     probe.detail = parsed.ok ? "Steinberg bridge transport stub responded to HELLO" : parsed.detail;
+#endif
     DIAG_SYSTEM_FMT("SteinbergBridge",
                     "ProbeResult available=%d code=%s session=%s snapshot=%s project=%s selectedTrack=%s cursor=%s projectState=%d trackState=%d detail=%s",
                     probe.available ? 1 : 0,
@@ -1481,6 +1539,13 @@ DispatchResult ExecuteInsertRequest(const InsertRequest& request) {
 
     const SteinbergHostKind hostKind =
         DetectHostKindFromStrings(request.targetName, request.processName, request.executablePath);
+#ifdef __APPLE__
+    if (helperResolution.stubExecutable) {
+        result.code = ResultCode::BridgeNotImplemented;
+        result.status = hostName + " requires a live macOS bridge, not a protocol stub";
+        return result;
+    }
+#endif
     if (hostKind == SteinbergHostKind::Nuendo &&
         helperResolution.stubExecutable) {
         result.code = ResultCode::BridgeNotImplemented;
@@ -1492,6 +1557,15 @@ DispatchResult ExecuteInsertRequest(const InsertRequest& request) {
         return result;
     }
 
+#ifdef __APPLE__
+    for (const auto& file : request.files) {
+        if (file.filePath.find_first_of("|\r\n") != std::string::npos) {
+            result.code = ResultCode::BridgeUnavailable;
+            result.status = "The Steinberg v1 protocol cannot encode this file name";
+            return result;
+        }
+    }
+#endif
     const auto attachPreparation = PrepareBridgeAttach(request);
     if (!attachPreparation.ready) {
         result.code = ResultCode::BridgeUnavailable;

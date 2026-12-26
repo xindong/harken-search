@@ -145,11 +145,14 @@ void AddDropTarget()
 } // namespace
 } // namespace harken::reaper
 
+bool StartReaperSend(reaper_plugin_info_t* host);
+void StopReaperSend();
+
 extern "C" int ReaperPluginEntry(void*, reaper_plugin_info_t* host)
 {
-    if (!harken::clippackage::AppEnabled) return 0;
     using namespace harken::reaper;
     if (!host) {
+        StopReaperSend();
         if (reaperHost) reaperHost->Register("-timer", reinterpret_cast<void*>(AddDropTarget));
         RemoveDropTarget();
         findView = nullptr;
@@ -158,9 +161,11 @@ extern "C" int ReaperPluginEntry(void*, reaper_plugin_info_t* host)
         return 0;
     }
     if (host->caller_version != ReaperPluginVersion || !host->Register || !host->GetFunc) return 0;
+    const bool sending = StartReaperSend(host);
+    if (!harken::clippackage::AppEnabled) return sending;
     reaperHost = host;
     if (LoadReaper() && host->Register("timer", reinterpret_cast<void*>(AddDropTarget))) return 1;
     reaperHost = nullptr;
     apiLoaded = false;
-    return 0;
+    return sending;
 }

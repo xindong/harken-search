@@ -238,6 +238,9 @@ struct BridgeLaunchPlan {
     int endpointPollIntervalMs = 0;
     std::string helperExecutablePath;
     std::string helperLaunchArguments;
+#ifdef __APPLE__
+    std::vector<std::string> helperArgv;
+#endif
     std::string summary;
 };
 

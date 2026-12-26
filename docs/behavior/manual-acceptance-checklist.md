@@ -459,3 +459,9 @@ Pass signals:
 - 你要做视觉、交互、听感、体感层面的判断
 
 这份是“人验产品”的入口；命令行那份 [acceptance-checklist.md](acceptance-checklist.md) 仍保留给工程侧使用。
+
+### DAW 集成（REQ-20261221-MAC-DAW-INTEGRATION，发布前双端复核）
+
+- Windows 在设置里打开 DAW 集成，核对原有配置按钮状态、REAPER 安装确认和路径选择。确认取消不写文件，运行中不会覆盖组件。
+- Mac 逐项打开四张配置卡，选择对应应用包，保存并重启。确认 REAPER 组件在预期的 UserPlugins 目录，启动宿主后握手就绪。
+- 两端用各自可用的正式桥接组件，分别在 REAPER、Pro Tools、Cubase、Nuendo 空工程向光标发送带空格及中文路径的音频。核对轨道、位置、数量和回执。关闭宿主或移除桥接后重试，界面必须显示原因且不能报成功。

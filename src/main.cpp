@@ -4640,7 +4640,7 @@ static void UpdateDAWRunningState(AppState& state) {
     DawRunningProbeBatch requests;
     std::unordered_set<std::string> submittedKeys;
     bool submitStartup = false;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     if (setupPagePath && (!g_reaperSetupPageStatus || *setupPagePath != g_reaperSetupStatusPath ||
                          now - g_reaperSetupStatusAt >= kProbeIntervalSeconds)) {
         DawRunningProbeRequest request;
@@ -4861,7 +4861,11 @@ static std::string GetCapabilityDetail(const DawTarget& dt) {
         return detail;
     }
     if (IsProToolsLaunchTarget(dt)) {
+#ifdef __APPLE__
+        const auto plan = HarkenSearch::ProTools::BuildInstallProbePlan(dt.exePath);
+#else
         const auto plan = HarkenSearch::ProTools::BuildInstallProbePlan();
+#endif
         const auto capability = HarkenSearch::ProTools::ProbeInstalledCapability(plan);
         const auto presentation = HarkenSearch::ProTools::BuildTimelineSendPresentation(
             capability,
@@ -5095,6 +5099,10 @@ static std::vector<std::wstring> GetSteinbergExecutableCandidates(const DawTarge
         CaseInsensitiveContains(target.name, "nuendo") ||
         CaseInsensitiveContains(target.processName, "nuendo");
 
+#ifdef __APPLE__
+    // macOS process lookup already handles versioned Steinberg bundle executables.
+    if (isCubase || isNuendo) return {isCubase ? L"Cubase" : L"Nuendo"};
+#endif
     if (isCubase) {
         for (const wchar_t* name : {L"Cubase14.exe", L"Cubase13.exe", L"Cubase12.exe",
                                     L"Cubase11.exe", L"Cubase10.5.exe", L"Cubase10.exe",
@@ -5391,7 +5399,7 @@ static bool SendFilesToProToolsTarget(
     DawSendFeedbackSnapshot& feedback,
     HarkenSearch::CubaseAdapter::TransferActionKind transferAction,
     bool keepHarkenSearchProcessingSuffix) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     (void)transferAction;
     constexpr const char* kProToolsCategory = "ProToolsSend";
     constexpr const char* kHostSendStageReadyLiteral = "HostSend.StageReady";

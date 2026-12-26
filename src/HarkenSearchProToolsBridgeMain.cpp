@@ -1653,6 +1653,17 @@ int RunPersistentQueueServer(const std::string& queueDirUtf8) {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef __APPLE__
+    // dyld has already resolved this exact helper's dependencies. Never start
+    // Pro Tools or register a client just to report SDK availability.
+    if (argc == 2 && std::string(argv[1]) == "--sdk-capability") {
+#ifdef AURO_PROTOOLS_PTSL_ENABLED
+        return 0;
+#else
+        return 3;
+#endif
+    }
+#endif
     const bool smokeOnly = ArgPresent(argc, argv, "--smoke");
     const bool serverMode = ArgPresent(argc, argv, "--server");
     const std::string requestPath = ArgValue(argc, argv, "--request");

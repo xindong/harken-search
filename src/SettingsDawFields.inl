@@ -1,4 +1,4 @@
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 ImVec4 dawCardFill=ImLerp(preview.dialogBG,preview.interfaceText,.06f);
 dawCardFill.w=1.f;
 const ImVec4 dawCardRule=ImLerp(dawCardFill,preview.interfaceText,.15f);
@@ -59,8 +59,7 @@ auto drawDawCard=[&](const su::Entry& entry,size_t index) {
     auto& targets=editor.dawTargets.Value();
     if (index>=targets.size()) return;
     auto& target=targets[index];
-    // Only REAPER sending is implemented; the other DAWs share the same card but
-    // cannot open their configuration yet.
+    // Only REAPER owns install consent, automatic discovery and bridge diagnostics.
     const bool sendReady=index==0;
     if (sendReady) g_reaperSetupPageProbePath=target.exePath;
     const auto* status=sendReady ? reaperStatusFor(target) : nullptr;
@@ -152,6 +151,23 @@ auto drawDawCard=[&](const su::Entry& entry,size_t index) {
         if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) HarkenSearch::SetTooltipUngated("%s",pathState);
     }
     ImGui::SetCursorPos(ImVec2(configX,headerY));
+#ifdef __APPLE__
+    bool& expanded=sendReady ? editor.reaperConfigOpen : editor.dawExpanded[index];
+    if (!sendReady && editor.focusId==entry.id) {
+        expanded=true;
+        editor.focusId.clear();
+        ImGui::SetScrollHereY(.25f);
+    }
+    const std::string configObservation=entry.id+"-config";
+    if (drawDawDisclosure(L(DawPrefs_Configure),ImVec2(configWidth,frameHeight),
+                          expanded,true,false,configObservation.c_str())) {
+        expanded=!expanded;
+        if (sendReady) {
+            if (!expanded) editor.reaperDiagnosticsOpen=false;
+            editor.reaperFocusPath=false;
+        }
+    }
+#else
     const std::string configObservation=sendReady ? "daw-reaper-config" : entry.id+"-config-disabled";
     if (drawDawDisclosure(L(DawPrefs_Configure),ImVec2(configWidth,frameHeight),
                           editor.reaperConfigOpen,sendReady,false,configObservation.c_str())) {
@@ -159,10 +175,15 @@ auto drawDawCard=[&](const su::Entry& entry,size_t index) {
         if (!editor.reaperConfigOpen) editor.reaperDiagnosticsOpen=false;
         editor.reaperFocusPath=false;
     }
+#endif
     ImGui::EndGroup();
     su::Observe(entry.id.c_str());
 
+#ifdef __APPLE__
+    if (expanded) {
+#else
     if (sendReady && editor.reaperConfigOpen) {
+#endif
         ImGui::SetCursorPosX(nameX);
         ImGui::BeginGroup();
         const ImU32 divider=ImGui::GetColorU32(dawCardRule);
@@ -214,13 +235,13 @@ auto drawDawCard=[&](const su::Entry& entry,size_t index) {
             draw->AddRect(pathMin,pathMax,ImGui::GetColorU32(preview.controlAccent),
                           ImGui::GetStyle().FrameRounding,0,1.5f);
         }
-        su::Observe("daw-reaper-path");
+        if (sendReady) su::Observe("daw-reaper-path");
         finishReaperFocus(focusPath);
         ImGui::SameLine(0,0);
         bool browseRequested=false;
         const ImGuiID pathMenu=ImGui::GetID("##reaper-path-menu");
         if (ImGui::ArrowButton("##reaper-path-selector",ImGuiDir_Down)) ImGui::OpenPopup(pathMenu);
-        su::Observe("daw-reaper-path-selector");
+        if (sendReady) su::Observe("daw-reaper-path-selector");
         const ImRect pathAnchor(pathMin,ImGui::GetItemRectMax());
         const bool selectorVisible=ImGui::IsItemVisible();
         if (selectorVisible) {
@@ -233,7 +254,7 @@ auto drawDawCard=[&](const su::Entry& entry,size_t index) {
                 editor.reaperFocusPath=true;
                 ImGui::CloseCurrentPopup();
             } else {
-                if (!editor.reaperDetectedPath.empty()) {
+                if (sendReady && !editor.reaperDetectedPath.empty()) {
                     const std::string detectedLabel=std::string(L(DawPrefs_UseDetectedPath))+": "+
                         editor.reaperDetectedPath+"###reaper-detected";
                     if (ImGui::Selectable(detectedLabel.c_str(),target.exePath==editor.reaperDetectedPath,0,
@@ -256,13 +277,15 @@ auto drawDawCard=[&](const su::Entry& entry,size_t index) {
             ImGui::EndCombo();
         }
         if (browseRequested) {
-            const std::string picked=folderPath
-                ? Platform::BrowseFolderDialogModern(g_hwnd,L(Main_ReaperRootDir))
-                : Platform::ExecutableDialogs::OpenExecutableFileDialogUtf8(
+            const std::string picked=
+#ifndef __APPLE__
+                folderPath ? Platform::BrowseFolderDialogModern(g_hwnd,L(Main_ReaperRootDir)) :
+#endif
+                Platform::ExecutableDialogs::OpenExecutableFileDialogUtf8(
                     g_hwnd,Utf8ToWide(pathLabel),Utf8ToWide(target.exePath));
             if (!picked.empty()) target.exePath=picked;
         }
-        if (target.exePath!=previousPath) {
+        if (sendReady && target.exePath!=previousPath) {
             editor.reaperInstallConsent=false;
             editor.reaperConsentDestination.clear();
             g_reaperSetupPageProbePath=target.exePath;
@@ -278,9 +301,10 @@ auto drawDawCard=[&](const su::Entry& entry,size_t index) {
         if (ImGui::CalcTextSize(sendLabel).x+style.ItemSpacing.x+42.f<=configRight-nameX) ImGui::SameLine();
         if (focusSending) ImGui::SetKeyboardFocusHere();
         transportSwitch(target.enabled,configRight-ImGui::GetCursorPosX()+2.f);
-        su::Observe("daw-reaper-enabled");
+        if (sendReady) su::Observe("daw-reaper-enabled");
         ImGui::PopStyleVar();
         finishReaperFocus(focusSending);
+        if (sendReady) {
         status=reaperStatusFor(target);
         // The send pipeline already keeps a live bridge status for this target; the
         // settings page shows the same one the old DAW window used instead of
@@ -361,6 +385,7 @@ auto drawDawCard=[&](const su::Entry& entry,size_t index) {
         }
         finishReaperFocus(focusDiagnostic);
         ImGui::PopTextWrapPos();
+        }
         ImGui::EndGroup();
     }
     ImGui::SetCursorPos(ImVec2(cardOrigin.x,ImGui::GetCursorPosY()-ImGui::GetStyle().ItemSpacing.y));
