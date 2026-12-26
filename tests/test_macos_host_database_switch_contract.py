@@ -20,12 +20,23 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
             re.sub(r"\s+", " ", frame),
             r"if \(state\.dbSwitchNeedsRefresh\) \{ "
             r"state\.dbSwitchNeedsRefresh = false; "
+            r"UpdateDatabaseWindowTitle\(self\.window, state\); "
             r"RefreshSearchResults\(state, true\); \} "
             r"PumpFolderSubtreeRemoval\(state\); "
             r"PumpDatabaseSwitchIfPending\(state\); "
             r"if \(state\.dbSwitchSettleFramesRemaining > 0\) \{ "
             r"--state\.dbSwitchSettleFramesRemaining; \} .*RenderUI\(state\);",
         )
+
+    def test_reopening_and_switching_update_the_native_library_title(self):
+        host = HOST.read_text(encoding="utf-8")
+        startup = host.split("- (void)advanceStartupAfterPresent {", 1)[1].split(
+            "case StartupPhase::WaitForResults:", 1)[0]
+        self.assertRegex(startup, r"if \(state\.dbSwitchNeedsRefresh\) \{\s*"
+                         r"state\.dbSwitchNeedsRefresh = false;\s*"
+                         r"UpdateDatabaseWindowTitle\(self\.window, state\);")
+        self.assertIn("BuildDatabaseWindowTitleUtf8(state.currentDbPathUtf8, state.database.getFileCount())", host)
+        self.assertIn("[window setTitle:", host)
 
     def test_workers_stop_before_app_state_is_destroyed(self):
         host = HOST.read_text(encoding="utf-8")

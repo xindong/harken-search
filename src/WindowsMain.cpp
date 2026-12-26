@@ -73,6 +73,7 @@
 #include "ui/dock/DockCaptionWndProc.h"
 #include "ViewportGlLifecycle.h"
 #include "Utils.h"
+#include "DatabaseWindowTitle.h"
 #include "platform/harken_user_data_layout.h"
 #include "UIRenderer.h"
 #include "SimilarSoundsWindow.h"
@@ -13921,14 +13922,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         if (state.startupNeedsDatabaseSetup && !state.database.isOpen()) {
             title = Lw(WinTitle_NoDatabase);
         } else {
-            int64_t fileCount = state.database.getFileCount();
-            {
-                const std::wstring fmt = Lw(WinTitle_DatabaseFmt);
-                const std::wstring dbNameW = Utf8ToWide(GetDatabaseDisplayNameUtf8(state.currentDbPathUtf8));
-                wchar_t titleBuf[1024];
-                swprintf_s(titleBuf, fmt.c_str(), dbNameW.c_str(), (long long)fileCount);
-                title = titleBuf;
-            }        }
+            title = Utf8ToWide(BuildDatabaseWindowTitleUtf8(state.currentDbPathUtf8, state.database.getFileCount()));
+        }
         SetWindowTextW(hwnd, title.c_str());
 
     // Setup file browser callback
@@ -14377,15 +14372,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         MaybeSkipLeadingSilence(state);
         if (state.dbSwitchJustCompleted) {
             state.dbSwitchJustCompleted = false;
-            std::string dbName = GetDatabaseDisplayNameUtf8(state.currentDbPathUtf8);
-            std::wstring title;
-            {
-                const std::wstring fmt = Lw(WinTitle_DatabaseFmt);
-                const std::wstring dbNameW = Utf8ToWide(dbName);
-                wchar_t titleBuf[1024];
-                swprintf_s(titleBuf, fmt.c_str(), dbNameW.c_str(), (long long)state.database.getFileCount());
-                title = titleBuf;
-            }            SetWindowTextW(hwnd, title.c_str());
+            const auto title = Utf8ToWide(BuildDatabaseWindowTitleUtf8(state.currentDbPathUtf8, state.database.getFileCount()));
+            SetWindowTextW(hwnd, title.c_str());
         }
         DevTools_EndFramePhase();
 

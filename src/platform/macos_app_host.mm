@@ -27,6 +27,7 @@
 #include "CoverCachedKeyItemBuilder.h"
 #include "CoverKeyCachePersistenceWorkflow.h"
 #include "CoverModule.h"
+#include "DatabaseWindowTitle.h"
 #include "FileBrowser.h"
 #include "Localization.h"
 #include "ModuleUI.h"
@@ -494,6 +495,14 @@ static void PumpFinderDropImport(AppState& state) {
 @end
 
 using Platform::MacOS::StartupProgress;
+
+// The deferred refresh runs once per opened library. Leave dbSwitchJustCompleted
+// available to the cover cache, and never query a connection mid-switch.
+static void UpdateDatabaseWindowTitle(NSWindow* window, AppState& state) {
+    if (state.dbSwitchInProgress || !state.database.isOpen()) return;
+    const auto title = BuildDatabaseWindowTitleUtf8(state.currentDbPathUtf8, state.database.getFileCount());
+    [window setTitle:[NSString stringWithUTF8String:title.c_str()]];
+}
 using StartupPhase = StartupProgress::Phase;
 using HarkenSearch::StartupWebUi::BuildFlashUiWelcomeHtml;
 using HarkenSearch::StartupWebUi::BuildFlashUiLoadingHtml;
@@ -854,6 +863,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         case StartupPhase::StartSearch:
             if (state.dbSwitchNeedsRefresh) {
                 state.dbSwitchNeedsRefresh = false;
+                UpdateDatabaseWindowTitle(self.window, state);
                 RefreshSearchResults(state, true);
             }
             _startupDeadline = StartupProgress::Clock::now() + std::chrono::milliseconds(2800);
@@ -948,6 +958,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         // switch, then the random-audition pool built for the new results.
         if (state.dbSwitchNeedsRefresh) {
             state.dbSwitchNeedsRefresh = false;
+            UpdateDatabaseWindowTitle(self.window, state);
             RefreshSearchResults(state, true);
         }
         PumpFolderSubtreeRemoval(state);
