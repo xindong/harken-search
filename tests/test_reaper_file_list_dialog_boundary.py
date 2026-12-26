@@ -4,6 +4,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HEADER_PATH = ROOT / "src/platform/reaper_file_list_dialog.h"
 WIN32_PATH = ROOT / "src/platform/reaper_file_list_dialog_win32.cpp"
+MAC_PATH = ROOT / "src/platform/reaper_file_list_dialog_macos.mm"
+MAC = MAC_PATH.read_text(encoding="utf-8")
+RESULT_UI = (ROOT / "src/ReaperFileListImportUI.inl").read_text(encoding="utf-8")
 PORTABLE_PATH = ROOT / "src/platform/reaper_file_list_dialog_std.cpp"
 
 assert HEADER_PATH.is_file()
@@ -32,6 +35,7 @@ for forbidden in (
 ):
     assert forbidden not in WIN32
     assert forbidden not in PORTABLE
+    assert forbidden not in MAC
 
 for required in (
     "OPENFILENAMEW ofn = {};",
@@ -58,8 +62,31 @@ assert MAIN.count(qualified_call) == 1
 assert "static std::string OpenReaperFileListDialogUtf8(HWND owner)" not in MAIN
 assert MAIN.count("OpenReaperFileListDialogUtf8(") == 1
 
-menu = MAIN.index('ImGui::MenuItem(L(Main_ImportReaperList))')
-guard = MAIN.rfind("#ifdef _WIN32", 0, menu)
+menu = MAIN.index('ImGui::MenuItem(reaperImportLabel)')
+guard = MAIN.rindex("#if defined(_WIN32) || defined(__APPLE__)", 0, menu)
+labels = MAIN[guard:menu]
+assert "ImGui::BeginDisabled(state.isScanning.load())" in labels
+assert "#ifdef _WIN32" in labels and "L(Main_ImportReaperList)" in labels
+assert "#else" in labels and "L(PL_ReaperImportMenu)" in labels
+assert labels.rstrip().endswith("#endif\n            if (")
+for token in ("NSOpenPanel", "canChooseDirectories = NO", "allowsMultipleSelection = NO",
+              '@"ReaperFileList"', "NSModalResponseOK", "panel.URL.isFileURL", "UTF8String"):
+    assert token in MAC
+assert "set(AURO_REAPER_FILE_LIST_DIALOG_SOURCE src/platform/reaper_file_list_dialog_macos.mm)" in CMAKE
+assert MAIN.count("#if defined(_WIN32) || defined(__APPLE__)\n    PumpReaperFileListImportResult(state);") == 2
+assert "reaperImportResultReady.exchange(false" in RESULT_UI
+assert "ActivatePlaylistView(state, result.playlistId" in RESULT_UI
+assert "Platform::ShowMessageBox" in RESULT_UI and "Lw(MB_ReaperImportTitle)" in RESULT_UI
+assert "aura::ui::BeginAlertDialog" in RESULT_UI
+assert "ImGui::TextUnformatted(state.reaperImportFeedback.c_str())" in RESULT_UI
+assert "DrawReaperImportResultPopup(state);" in MAIN
+alert = RESULT_UI.split("if (aura::ui::BeginAlertDialog", 1)[1].split("aura::ui::EndAlertDialog();", 1)[0]
+assert "{ { ReadingTextScope reading;" in " ".join(alert.split())
+assert alert.count("{") == alert.count("}") + 1
+after_scan = RESULT_UI.split("ResetScanDialogResult(state);", 1)[1]
+assert "state.needsDatabaseRefresh = false;" in after_scan and "state.reaperImportTitlePending = true;" in after_scan
+assert "if (state.reaperImportTitlePending)" in (ROOT / "src/platform/macos_app_host.mm").read_text(encoding="utf-8")
+assert "DrawReaperImportResultPopup" not in MAIN.split("void PumpHiddenFrame(AppState& state) {", 1)[1]
 call = MAIN.index(qualified_call, menu)
 empty_check = MAIN.index("if (!importPath.empty())", call)
 snapshot = MAIN.index("state.playlists = state.database.getAllPlaylists();", empty_check)

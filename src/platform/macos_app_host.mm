@@ -1120,6 +1120,10 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         else PumpHiddenFrame(state);
         FlushSettingsDirty(state);
         UpdateContinuousPlayback(state);
+        if (state.reaperImportTitlePending) {
+            state.reaperImportTitlePending = false;
+            UpdateDatabaseWindowTitle(self.window, state);
+        }
     }
 
     if (!visible) {

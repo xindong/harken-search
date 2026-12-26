@@ -2362,6 +2362,10 @@ struct AppState {
     Database::PlaylistImportResult reaperImportResult_;
     std::string reaperImportPlaylistName_;
     std::atomic<bool> reaperImportResultReady{false};
+    // UI thread only. A hidden frame may finish the import before a popup can be drawn.
+    std::string reaperImportFeedback;
+    bool reaperImportPopupPending = false;
+    bool reaperImportTitlePending = false;
 
     void invalidateCoverWallAfterDatabaseContentChange() {
         coverWallDatabaseInvalidationRequested = true;
