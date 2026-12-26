@@ -670,23 +670,16 @@
   {
    "kind": "windows-only-block",
    "key": "src/ConsentManager.cpp|namespace {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "首次启动的用户协议与隐私确认",
-   "card": "REQ-20261221-MAC-FIRST-RUN-CONSENT"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ConsentManager.cpp|void* consentMutex = nullptr;|1",
-   "status": "pending",
-   "feature": "首次启动的用户协议与隐私确认",
-   "card": "REQ-20261221-MAC-FIRST-RUN-CONSENT"
+   "mac": "macos_app_host.mm 启动时调用 EnsureRequiredConsent，macos_consent.mm 逐份显示随包文档，只在当前文末允许同意。"
   },
   {
    "kind": "windows-only-block",
    "key": "src/ConsentManager.h|struct ConsentDialogRuntimeTestResult {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "首次启动的用户协议与隐私确认",
-   "card": "REQ-20261221-MAC-FIRST-RUN-CONSENT"
+   "mac": "TestMacConsentReader 在 Cocoa 实际阅读窗口上检查未到底、精确到底、滚回和拒绝，并验证完整确认流程与重启。"
   },
   {
    "kind": "windows-only-block",

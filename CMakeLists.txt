@@ -950,6 +950,7 @@ elseif(APPLE)
         # services RenderUI calls by their WindowsMain.h names.
         src/platform/windowsmain_macos.mm
         src/platform/macos_app_host.mm
+        src/platform/macos_consent.mm
     )
     # whisper.cpp and aubio are not available on macOS; use no-op stubs.
     list(REMOVE_ITEM APP_SOURCES src/AIEngine.cpp src/BpmDetector.cpp src/KeyDetector.cpp)
@@ -1972,6 +1973,18 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
     target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
     add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestMacConsentReader EXCLUDE_FROM_ALL
+        tests/test_macos_consent.mm
+        src/platform/macos_consent.mm
+        src/ConsentManager.cpp
+        src/platform/filesystem_std.cpp
+        src/Localization.cpp
+    )
+    target_include_directories(TestMacConsentReader PRIVATE src)
+    target_link_libraries(TestMacConsentReader PRIVATE "-framework Cocoa")
+    add_test(NAME TestMacConsentReader COMMAND TestMacConsentReader)
+    set_tests_properties(TestMacConsentReader PROPERTIES TIMEOUT 30)
+    aura_set_test_labels(TestMacConsentReader ui legal)
     add_executable(TestPlatformMacFloatingWindowSize EXCLUDE_FROM_ALL
         tests/test_platform_mac_floating_window_size.cpp
         src/HarkenSearchWidgets.cpp

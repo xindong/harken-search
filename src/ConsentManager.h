@@ -42,6 +42,10 @@ enum class ConsentResult {
 
 using ConsentUiPresentedCallback = void (*)();
 
+enum class ConsentDocument { Eula, Privacy };
+using ConsentDocumentReader = ConsentResult (*)(ConsentDocument, const std::string&,
+                                                ConsentUiPresentedCallback);
+
 struct ConsentRecord {
     std::string eulaVersion;
     std::string privacyVersion;
@@ -69,12 +73,13 @@ private:
 };
 
 // Reads the two packaged legal documents and presents modal, scrollable
-// document readers before recording consent. The owner is an opaque HWND so
-// this header remains usable by the standalone persistence test.
+// document readers before recording consent. Windows uses the built-in HWND
+// reader. Other hosts supply a native reader, keeping this layer UI-free.
 ConsentResult EnsureRequiredConsent(void* ownerWindow,
                                     const std::string& settingsPath,
                                     const std::string& appVersion,
                                     const std::string& legalDocumentRootUtf8,
-                                    ConsentUiPresentedCallback onFirstConsentUiPresented = nullptr);
+                                    ConsentUiPresentedCallback onFirstConsentUiPresented = nullptr,
+                                    ConsentDocumentReader reader = nullptr);
 
 }  // namespace aris::legal
