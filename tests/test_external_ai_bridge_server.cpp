@@ -152,6 +152,7 @@ bool Run(const std::string& scenario, const std::string& library) {
 
 }
 #elif defined(__APPLE__)
+#include "platform/external_ai_socket_macos.h"
 #include "platform/named_pipe_exchange.h"
 
 #include <atomic>
@@ -185,20 +186,39 @@ bool RoundTrip(const std::string& endpoint)
     return correct;
 }
 
+bool WaitUntilListening(const std::string& endpoint)
+{
+    using namespace Platform::ExternalAiSocket;
+    sockaddr_un address{};
+    if (!Address(endpoint, address)) return false;
+    const auto deadline = Clock::now() + 2s;
+    while (Clock::now() < deadline) {
+        const Descriptor probe(socket(AF_UNIX, SOCK_STREAM, 0));
+        if (!probe) return false;
+        if (connect(probe.get(), reinterpret_cast<const sockaddr*>(&address), address.sun_len) == 0) {
+            // Wait until the server consumes our EOF and closes this probe,
+            // so the real request does not compete with it for the accept slot.
+            if (shutdown(probe.get(), SHUT_WR) != 0 ||
+                !Wait(probe.get(), POLLIN, deadline, [] { return false; })) return false;
+            char unexpected{};
+            return read(probe.get(), &unexpected, 1) == 0;
+        }
+        if (errno != ENOENT && errno != ECONNREFUSED && errno != EINTR) return false;
+        std::this_thread::sleep_for(1ms);
+    }
+    return false;
+}
+
 bool Run()
 {
     const auto suffix = std::to_string(Clock::now().time_since_epoch().count());
     const auto library = "mac-bridge-fixture-" + std::to_string(getpid()) + "-" + suffix;
     const auto endpoint = HarkenSearch::ExternalAiBridgePipeName(library);
     HarkenSearch::StartExternalAiBridgeServer(library);
-    struct stat status{};
-    const auto deadline = Clock::now() + 2s;
-    while (lstat(endpoint.c_str(), &status) != 0 && Clock::now() < deadline) {
-        std::this_thread::sleep_for(1ms);
-    }
-    const bool passed = S_ISSOCK(status.st_mode) && RoundTrip(endpoint) && RoundTrip(endpoint);
+    const bool passed = WaitUntilListening(endpoint) && RoundTrip(endpoint) && RoundTrip(endpoint);
     HarkenSearch::StopExternalAiBridgeServer();
     unlink((endpoint + ".lock").c_str());
+    struct stat status{};
     return passed && !HarkenSearch::ExternalAiBridgeServerRunning() &&
            lstat(endpoint.c_str(), &status) != 0;
 }
