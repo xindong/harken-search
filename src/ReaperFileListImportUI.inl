@@ -56,6 +56,11 @@ static void PumpReaperFileListImportResult(AppState& state) {
 
     const bool success = result.playlistId > 0 && result.error.empty();
     if (success) {
+#ifdef __APPLE__
+        // The worker wrote through its own connection. Invalidate the UI
+        // connection's cached total and tab snapshots before opening the list.
+        state.database.bumpDataRevision();
+#endif
         state.playlists = state.database.getAllPlaylists();
         if (std::find(state.settings.playlistQuickBarOrder.begin(),
                       state.settings.playlistQuickBarOrder.end(),

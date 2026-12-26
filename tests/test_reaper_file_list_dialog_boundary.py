@@ -75,7 +75,7 @@ for token in ("NSOpenPanel", "canChooseDirectories = NO", "allowsMultipleSelecti
 assert "set(AURO_REAPER_FILE_LIST_DIALOG_SOURCE src/platform/reaper_file_list_dialog_macos.mm)" in CMAKE
 assert MAIN.count("#if defined(_WIN32) || defined(__APPLE__)\n    PumpReaperFileListImportResult(state);") == 2
 assert "reaperImportResultReady.exchange(false" in RESULT_UI
-assert "ActivatePlaylistView(state, result.playlistId" in RESULT_UI
+assert RESULT_UI.index("state.database.bumpDataRevision();") < RESULT_UI.index("ActivatePlaylistView(state, result.playlistId")
 assert "Platform::ShowMessageBox" in RESULT_UI and "Lw(MB_ReaperImportTitle)" in RESULT_UI
 assert "aura::ui::BeginAlertDialog" in RESULT_UI
 assert "ImGui::TextUnformatted(state.reaperImportFeedback.c_str())" in RESULT_UI
