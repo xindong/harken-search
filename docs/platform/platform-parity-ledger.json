@@ -336,9 +336,10 @@
   {
    "kind": "frame-loop-call",
    "key": "SetWindowTextW",
-   "status": "pending",
+   "status": "aligned",
    "feature": "窗口标题显示当前资料库和文件数",
-   "card": "REQ-20261221-MAC-WINDOW-TITLE"
+   "mac": "src/platform/macos_app_host.mm 在启动重开和切库刷新时用 NSWindow setTitle 应用共用标题",
+   "macSymbol": "UpdateDatabaseWindowTitle"
   },
   {
    "kind": "frame-loop-call",
