@@ -61,9 +61,10 @@
   {
    "kind": "frame-loop-call",
    "key": "CurrentProcessId",
-   "status": "pending",
+   "status": "aligned",
    "feature": "窗口在后台时降低刷新频率",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+   "macSymbol": "Decide",
+   "mac": "macos_app_host.mm 将应用激活、窗口可见、遮挡及最小化状态交给共用 FramePacing::Decide，隐藏时只处理后台工作。"
   },
   {
    "kind": "frame-loop-call",
@@ -154,9 +155,10 @@
   {
    "kind": "frame-loop-call",
    "key": "IsIconic",
-   "status": "pending",
+   "status": "aligned",
    "feature": "窗口最小化/隐藏时暂停绘制省电",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+   "macSymbol": "Decide",
+   "mac": "macos_app_host.mm 将应用激活、窗口可见、遮挡及最小化状态交给共用 FramePacing::Decide，隐藏时只处理后台工作。"
   },
   {
    "kind": "frame-loop-call",
@@ -435,16 +437,18 @@
   {
    "kind": "frame-loop-call",
    "key": "WindowIsVisible",
-   "status": "pending",
+   "status": "aligned",
    "feature": "窗口最小化/隐藏时暂停绘制省电",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+   "macSymbol": "Decide",
+   "mac": "macos_app_host.mm 将应用激活、窗口可见、遮挡及最小化状态交给共用 FramePacing::Decide，隐藏时只处理后台工作。"
   },
   {
    "kind": "frame-loop-call",
    "key": "WindowProcessId",
-   "status": "pending",
+   "status": "aligned",
    "feature": "窗口在后台时降低刷新频率",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+   "macSymbol": "Decide",
+   "mac": "macos_app_host.mm 将应用激活、窗口可见、遮挡及最小化状态交给共用 FramePacing::Decide，隐藏时只处理后台工作。"
   },
   {
    "kind": "frame-loop-call",
@@ -1157,9 +1161,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/main.cpp|typedef BOOL(WINAPI* PFNWGLSWAPINTERVALEXTPROC)(int interval);|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "帧率上限与垂直同步",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+   "mac": "macos_app_host.mm 按 fpsLimit 更新定时器，按共用 SwapInterval 切换 OpenGL 垂直同步。"
   },
   {
    "kind": "windows-only-block",
@@ -1244,20 +1248,6 @@
    "status": "pending",
    "feature": "从 REAPER 文件列表导入歌单",
    "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|typedef void (WINAPI * PFNGLGENBUFFERSPROC) (GLsizei n, GLuint *buffers);|1",
-   "status": "pending",
-   "feature": "频谱图异步上传（GPU 缓冲）",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|glGenBuffers = (PFNGLGENBUFFERSPROC)wglGetProcAddress(\"glGenBuffers\");|1",
-   "status": "pending",
-   "feature": "频谱图异步上传（GPU 缓冲）",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
   },
   {
    "kind": "windows-only-block",

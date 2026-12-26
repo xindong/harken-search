@@ -1,4 +1,5 @@
 #include "BackgroundIoPolicy.h"
+#include "FramePacing.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -3710,7 +3711,35 @@ void TestNaturalFilenameSortUsesSharedComparatorContract() {
 
 } // namespace
 
+static void TestFramePacing() {
+    using namespace harken::frame;
+    Check(Decide(true, true, false, false, false, 2.0, 3).delayMs == 0 &&
+          Decide(true, true, false, false, false, 2.1, 3).delayMs == 66,
+          "foreground idle only after two seconds");
+    Check(Decide(true, true, true, false, false, 5, 5).delayMs == 0 &&
+          Decide(true, true, false, false, true, 5, 5).delayMs == 0,
+          "playback and work keep focused rendering active");
+    Check(Decide(false, false, false, false, false, 5, 0.49).delayMs == 16 &&
+          Decide(false, true, false, false, false, 1.99, 3).delayMs == 16,
+          "interaction wakes a background window before other work");
+    Check(Decide(false, true, false, true, true, 5, 5).delayMs == 16 &&
+          Decide(false, true, false, false, true, 5, 5).delayMs == 33,
+          "scan completion takes priority over background work");
+    Check(Decide(false, true, false, false, false, 2, 2).delayMs == 66 &&
+          Decide(false, false, true, false, false, 5, 5).delayMs == 66 &&
+          Decide(false, false, false, false, false, 5, 0.5).delayMs == 250,
+          "visible or playing background windows differ from hidden idle windows");
+    Check(TimerInterval(30, 60, 16) == 1.0 / 30 && TimerInterval(60, 120, 0) == 1.0 / 60 &&
+          TimerInterval(120, 60, 0) == 1.0 / 120 && TimerInterval(144, 60, 0) == 1.0 / 144 &&
+          TimerInterval(0, 120, 0) == 1.0 / 120 && TimerInterval(0, 0, 0) == 1.0 / 60 &&
+          TimerInterval(144, 60, 250) == 0.25,
+          "frame cap and idle delay select the slower cadence");
+    Check(SwapInterval(0) == 0 && SwapInterval(30) == 1 && SwapInterval(60) == 1 &&
+          SwapInterval(120) == 0 && SwapInterval(144) == 0, "vsync follows the selected cap");
+}
+
 int main() {
+    TestFramePacing();
     TestForegroundPlaybackPausesUnrelatedBackgroundIo();
     TestBrowserMiniWaveformWorkerDoesNotRequireOpenDatabaseContract();
     TestWaveformRebuildPausesAllBackgroundIo();

@@ -1,0 +1,55 @@
+"""Host wiring complements the shared timing tests in TestBackgroundIoPolicy."""
+
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MAC = (ROOT / "src/platform/macos_app_host.mm").read_text(encoding="utf-8")
+MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+WIN = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
+
+
+class MacFramePacingContract(unittest.TestCase):
+    def test_hosts_share_the_decision_and_swap_policy(self):
+        for host in (MAC, WIN):
+            for entry in ("Decide", "HasPendingWork", "SwapInterval"):
+                self.assertIn("harken::frame::" + entry + "(", host)
+        self.assertIn("const int limit = app.settings.fpsLimit;", MAC)
+        self.assertIn("TimerInterval(limit, displayHz,", MAC)
+        self.assertIn("[self scheduleFrames:interval]", MAC)
+        self.assertNotIn("scheduledTimerWithTimeInterval:1.0 / 60.0", MAC)
+        self.assertIn("NSEventTrackingRunLoopMode", MAC)
+
+    def test_hidden_window_pumps_completions_without_presenting(self):
+        frame = MAC.split("- (void)renderFrame {", 1)[1].split("\n}", 1)[0]
+        for term in ("self.window.visible", "!self.window.miniaturized", "!NSApp.hidden",
+                     "NSWindowOcclusionStateVisible", "visible && NSApp.active"):
+            self.assertIn(term, frame)
+        pump, draw = frame.split("if (visible) RenderUI(state);")
+        self.assertIn("PumpDatabaseSwitchIfPending(state);", pump)
+        self.assertIn("pumpLoadFileIfPending()", pump)
+        maintenance, present = draw.split("ImGui::EndFrame();")
+        self.assertIn("UpdateContinuousPlayback(state);", maintenance)
+        self.assertIn("if (!visible) {", maintenance)
+        self.assertIn("flushBuffer]", present)
+        self.assertIn("windowDidDeminiaturize:", MAC)
+        self.assertIn("[self.renderTimer setFireDate:", MAC)
+
+    def test_current_pixels_are_staged_before_transfer_and_binding_is_restored(self):
+        upload = MAIN.split("static bool StageSpectrogramPixels(", 1)[1].split(
+            "static void PumpSpectrogramAsync(", 1)[0]
+        positions = [upload.index(token) for token in (
+            "glBufferData(GL_PIXEL_UNPACK_BUFFER", "glMapBuffer(GL_PIXEL_UNPACK_BUFFER",
+            "std::memcpy(mapped, pixels, bytes)", "if (!glUnmapBuffer(",
+            "glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING", "const void* source = pixels.data();",
+            "StageSpectrogramPixels(pixels.data(), bytes)", "if (buffered) source = nullptr;",
+            "else glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);", "glTexSubImage2D(",
+            "static_cast<GLuint>(previousBuffer)")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("if (!mapped) return false;", upload)
+        self.assertIn("if (pixels.size() < bytes) return;", upload)
+        self.assertEqual(upload.count("glTexSubImage2D("), 1)
+        shutdown = MAC.split("- (void)applicationWillTerminate:", 1)[1]
+        self.assertLess(shutdown.index("makeCurrentContext]"), shutdown.index("ReleaseSpectrogramUploadBuffers();"))
+        self.assertLess(shutdown.index("ReleaseSpectrogramUploadBuffers();"), shutdown.index("ImGui_ImplOpenGL3_Shutdown();"))

@@ -25653,62 +25653,57 @@ static bool GenerateSpectrogramPixels(const std::string& filePath, std::vector<u
     return true;
 }
 
-// OpenGL PBO (Pixel Buffer Object) 扩展与底层加速
+// Spectrogram results are independent requests. A buffer can be reused,
+// but its previous pixels must never be submitted for the next request.
+#ifdef __APPLE__
+static GLuint s_spectrogramBuffers[2]{};
+static unsigned s_nextSpectrogramBuffer = 0;
 
-#ifndef GL_PIXEL_UNPACK_BUFFER
-#define GL_PIXEL_UNPACK_BUFFER 0x88EC
-#define GL_STREAM_DRAW 0x88E0
-#define GL_WRITE_ONLY 0x88B9
-#endif
-
-#ifndef GLsizeiptr
-typedef ptrdiff_t GLsizeiptr;
-#endif
-
-#ifdef _WIN32
-typedef void (WINAPI * PFNGLGENBUFFERSPROC) (GLsizei n, GLuint *buffers);
-typedef void (WINAPI * PFNGLBINDBUFFERPROC) (GLenum target, GLuint buffer);
-typedef void (WINAPI * PFNGLBUFFERDATAPROC) (GLenum target, GLsizeiptr size, const void *data, GLenum usage);
-typedef void* (WINAPI * PFNGLMAPBUFFERPROC) (GLenum target, GLenum access);
-typedef GLboolean (WINAPI * PFNGLUNMAPBUFFERPROC) (GLenum target);
-
-static PFNGLGENBUFFERSPROC glGenBuffers = nullptr;
-static PFNGLBINDBUFFERPROC glBindBuffer = nullptr;
-static PFNGLBUFFERDATAPROC glBufferData = nullptr;
-static PFNGLMAPBUFFERPROC glMapBuffer = nullptr;
-static PFNGLUNMAPBUFFERPROC glUnmapBuffer = nullptr;
-#endif
-
-static bool s_pboInitialized = false;
-static GLuint s_pboIds[2] = {0, 0};
-static int s_pboIndex = 0;
-
-static void InitOpenGLPBO() {
-    if (s_pboInitialized) return;
-#ifdef _WIN32
-    glGenBuffers = (PFNGLGENBUFFERSPROC)wglGetProcAddress("glGenBuffers");
-    glBindBuffer = (PFNGLBINDBUFFERPROC)wglGetProcAddress("glBindBuffer");
-    glBufferData = (PFNGLBUFFERDATAPROC)wglGetProcAddress("glBufferData");
-    glMapBuffer = (PFNGLMAPBUFFERPROC)wglGetProcAddress("glMapBuffer");
-    glUnmapBuffer = (PFNGLUNMAPBUFFERPROC)wglGetProcAddress("glUnmapBuffer");
-
-    if (glGenBuffers && glBindBuffer && glBufferData && glMapBuffer && glUnmapBuffer) {
-        glGenBuffers(2, s_pboIds);
-        s_pboInitialized = true;
-    }
-#endif
+void ReleaseSpectrogramUploadBuffers() {
+    glDeleteBuffers(2, s_spectrogramBuffers);
+    s_spectrogramBuffers[0] = s_spectrogramBuffers[1] = 0;
+    s_nextSpectrogramBuffer = 0;
 }
 
-// Non-blocking ping-pong texture uploader.
+static bool StageSpectrogramPixels(const uint8_t* pixels, size_t bytes) {
+    if (!s_spectrogramBuffers[0]) glGenBuffers(2, s_spectrogramBuffers);
+    const GLuint buffer = s_spectrogramBuffers[s_nextSpectrogramBuffer];
+    if (!buffer) return false;
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+    // Orphan storage first so pending transfers can finish without a CPU wait.
+    glBufferData(GL_PIXEL_UNPACK_BUFFER, bytes, nullptr, GL_STREAM_DRAW);
+    GLint capacity = 0;
+    glGetBufferParameteriv(GL_PIXEL_UNPACK_BUFFER, GL_BUFFER_SIZE, &capacity);
+    if (capacity <= 0 || static_cast<size_t>(capacity) != bytes) return false;
+    void* mapped = glMapBuffer(GL_PIXEL_UNPACK_BUFFER, GL_WRITE_ONLY);
+    if (!mapped) return false;
+    std::memcpy(mapped, pixels, bytes);
+    if (!glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER)) return false;
+    s_nextSpectrogramBuffer ^= 1;
+    return true;
+}
+#else
+#ifndef GL_PIXEL_UNPACK_BUFFER
+#define GL_PIXEL_UNPACK_BUFFER 0x88EC
+#endif
+#endif
+
 static void UploadSpectrogramTexture(GLuint& texId, int& outWidth, int& outHeight,
                                      const std::vector<uint8_t>& pixels, int texWidth, int texHeight) {
     DIAG_SCOPED_DETAIL("Spectrogram", "uploadTexture");
     if (pixels.empty() || texWidth <= 0 || texHeight <= 0) return;
-    InitOpenGLPBO();
-
-    size_t dataSize = (size_t)texWidth * texHeight * 4;
-
-    bool needsDirectUpload = false;
+    const size_t bytes = static_cast<size_t>(texWidth) * texHeight * 4;
+    if (pixels.size() < bytes) return;
+#ifdef __APPLE__
+    GLint previousBuffer = 0;
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previousBuffer);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+#else
+    using BindBuffer = void (WINAPI*)(GLenum, GLuint);
+    static const auto bindBuffer = reinterpret_cast<BindBuffer>(wglGetProcAddress("glBindBuffer"));
+    if (bindBuffer) bindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+#endif
+    const bool resized = !texId || outWidth != texWidth || outHeight != texHeight;
     if (texId == 0) {
         glGenTextures(1, &texId);
         if (texId != 0) {
@@ -25722,52 +25717,30 @@ static void UploadSpectrogramTexture(GLuint& texId, int& outWidth, int& outHeigh
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texWidth, texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        needsDirectUpload = true; // PBO 尚未填充，首次必须直传
-    } else if (outWidth != texWidth || outHeight != texHeight) {
-        glBindTexture(GL_TEXTURE_2D, texId);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texWidth, texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        needsDirectUpload = true; // 尺寸变化，PBO 旧数据无效
     } else {
         glBindTexture(GL_TEXTURE_2D, texId);
     }
-
-    // Spectrogram uploads are request-scoped, not per-frame streaming. Upload
-    // the current CPU pixels directly so same-size refreshes cannot submit a
-    // stale ping-pong PBO and visually double/ghost the waveform layer.
-    if (glBindBuffer) {
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    if (resized) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texWidth, texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     }
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    if (!needsDirectUpload) {
+    const void* source = pixels.data();
+#ifdef __APPLE__
+    const bool buffered = StageSpectrogramPixels(pixels.data(), bytes);
+    if (buffered) source = nullptr; // offset zero in the buffer just filled
+    else glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+#endif
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, source);
+#ifdef __APPLE__
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, static_cast<GLuint>(previousBuffer));
+    if (std::getenv("HARKEN_FRAME_PACING_PROBE")) {
+        std::fprintf(stderr, "[spectrum] pbo=%d size=%dx%d bytes=%zu buffer=%u\n",
+            buffered, texWidth, texHeight, bytes, buffered ? s_spectrogramBuffers[s_nextSpectrogramBuffer ^ 1] : 0);
+    }
+#else
+    if (!resized) {
         DIAG_ACTION_FMT("Spectrogram", "DirectUploadCurrentPixels: tex=%dx%d", texWidth, texHeight);
     }
-    outWidth = texWidth;
-    outHeight = texHeight;
-    return;
-
-    if (needsDirectUpload || !s_pboInitialized) {
-        // 首次或尺寸变化：直接上传，避免 PBO 未填充导致纹理显示垃圾/旧数据
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    } else {
-        // 乒乓缓冲：当前帧用 PBO_A 上传，同时向 PBO_B 写数据
-        s_pboIndex = (s_pboIndex + 1) % 2;
-        int nextIndex = (s_pboIndex + 1) % 2;
-
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, s_pboIds[s_pboIndex]);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, 0);
-
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, s_pboIds[nextIndex]);
-        glBufferData(GL_PIXEL_UNPACK_BUFFER, dataSize, 0, GL_STREAM_DRAW);
-        void* ptr = glMapBuffer(GL_PIXEL_UNPACK_BUFFER, GL_WRITE_ONLY);
-        if (ptr) {
-            memcpy(ptr, pixels.data(), dataSize);
-            glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
-        }
-
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-    }
-
+#endif
     outWidth = texWidth;
     outHeight = texHeight;
 }

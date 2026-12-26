@@ -3,6 +3,7 @@
 // Platform code extracted from main.cpp.
 
 #include "WindowsMain.h"
+#include "FramePacing.h"
 #include "clippackage/ClipPackageFormat.h"
 #include "DefaultAudioPlayerAssociation.h"
 #include "CoverBrowseSurfaceState.h"
@@ -14117,13 +14118,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         }
 
         // Frame pacing follows focus, recent input, and playback state.
-        // 目标：空闲时保持极低 CPU / GPU 占用。
-        //
-        // 三级策略：
-        //   1. 后台无播放  → ~4fps  (Sleep 250)   最省电
-        //   2. 后台有播放  → ~15fps (Sleep 66)    走带条仍流畅
-        //   3. 前台空闲    → ~15fps (Sleep 66)    无输入无播放时自动降速
-        //   4. 前台活跃    → fpsLimit (默认 60)   正常交互
         bool intentionalFrameThrottleSleep = false;
         float intentionalThrottleSleepMs = 0.0f;
         auto intentionalSleep = [&](int ms) {
@@ -14154,52 +14148,37 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             // "没输入" 不等于 "没工作"：封面墙预加载、异步查询等都算活跃
             const bool scanForegroundPending =
                 state.scanCompletionPending.load(std::memory_order_acquire);
-            const bool hasPendingWork = state.audioEngine.isWaveformDetailPending()
-                || state.pendingSearchRequestId != 0
-                || state.isScanning.load(std::memory_order_relaxed)
-                || scanForegroundPending
-                || state.waveformRebuildActive
-                || state.dbSwitchSettleFramesRemaining > 0
-                || state.coverWall.entriesInFlight
-                || state.coverWall.foldersInFlight
-                || state.coverWall.loading
-                || state.coverWall.preloadInFlight;
-            const bool foregroundIdle = windowFocused && !audioPlaying && !hasPendingWork && idleSec > 2.0;
-
-            if (!windowFocused) {
-                const bool visibleNotMinimized = Platform::WindowIsVisible(hwnd) && !IsIconic(hwnd);
-                // 用户刚点过/敲过键/滚过轮（< 0.5s），说明注意力在本窗口。此时无论
-                // GetForegroundWindow() 报什么，都必须快速响应，不能被 250ms 吞掉。
-                // Recent input overrides transient foreground-window races while
-                // settings or child windows move focus between process-owned HWNDs.
-                if (interactIdleSec < 0.5) {
-                    DIAG_ACTION_FMT("FrameThrottle", "BG_interact_wake sleep=16 interactIdle=%.2f", interactIdleSec);
-                    intentionalSleep(16);
-                } else if (visibleNotMinimized && idleSec < 2.0) {
-                    DIAG_ACTION_FMT("FrameThrottle", "BG_visible_recent_input sleep=16 idle=%.2f", idleSec);
-                    intentionalSleep(16);
-                } else if (scanForegroundPending) {
-                    DIAG_ACTION_FMT("FrameThrottle", "BG_scan_completion_pending sleep=16 scanForegroundPending=%d", (int)scanForegroundPending);
-                    intentionalSleep(16);
-                } else if (hasPendingWork) {
-                    // 后台有活（封面去重/预加载/扫描）时跑 ~30fps 让准备工作尽快完成
-                    DIAG_ACTION_FMT("FrameThrottle", "BG_pending sleep=33 playing=%d scanForegroundPending=%d", (int)audioPlaying, (int)scanForegroundPending);
-                    intentionalSleep(33);
-                } else if (visibleNotMinimized) {
-                    DIAG_ACTION_FMT("FrameThrottle", "BG_visible_idle sleep=66 idle=%.1f", idleSec);
-                    intentionalSleep(66);
-                } else {
-                    // 真正空闲：~4fps 省电
-                    int ms = audioPlaying ? 66 : 250;
-                    DIAG_ACTION_FMT("FrameThrottle", "BG sleep=%d playing=%d idle=%.1f", ms, (int)audioPlaying, idleSec);
-                    intentionalSleep(ms);
-                }
-            } else if (foregroundIdle) {
-                // 前台但完全空闲：降到 ~15fps，肉眼无感但 CPU/GPU 降 75%
+            const bool hasPendingWork = harken::frame::HasPendingWork(state) || scanForegroundPending;
+            const bool visibleNotMinimized = !windowFocused && Platform::WindowIsVisible(hwnd) && !IsIconic(hwnd);
+            const auto decision = harken::frame::Decide(windowFocused, visibleNotMinimized,
+                audioPlaying, scanForegroundPending, hasPendingWork, idleSec, interactIdleSec);
+            using harken::frame::Pace;
+            switch (decision.pace) {
+            case Pace::Interaction:
+                DIAG_ACTION_FMT("FrameThrottle", "BG_interact_wake sleep=16 interactIdle=%.2f", interactIdleSec);
+                break;
+            case Pace::RecentInput:
+                DIAG_ACTION_FMT("FrameThrottle", "BG_visible_recent_input sleep=16 idle=%.2f", idleSec);
+                break;
+            case Pace::ScanCompletion:
+                DIAG_ACTION_FMT("FrameThrottle", "BG_scan_completion_pending sleep=16 scanForegroundPending=%d", (int)scanForegroundPending);
+                break;
+            case Pace::Busy:
+                DIAG_ACTION_FMT("FrameThrottle", "BG_pending sleep=33 playing=%d scanForegroundPending=%d", (int)audioPlaying, (int)scanForegroundPending);
+                break;
+            case Pace::VisibleIdle:
+                DIAG_ACTION_FMT("FrameThrottle", "BG_visible_idle sleep=66 idle=%.1f", idleSec);
+                break;
+            case Pace::Background:
+                DIAG_ACTION_FMT("FrameThrottle", "BG sleep=%d playing=%d idle=%.1f", decision.delayMs, (int)audioPlaying, idleSec);
+                break;
+            case Pace::ForegroundIdle:
                 DIAG_ACTION_FMT("FrameThrottle", "FG_idle sleep=66 idle=%.1f pending=%d scanForegroundPending=%d", idleSec, (int)hasPendingWork, (int)scanForegroundPending);
-                intentionalSleep(66);
+                break;
+            case Pace::Active:
+                break;
             }
-            // else: 前台活跃，不额外 Sleep，由 fpsLimit 控制
+            if (decision.delayMs) intentionalSleep(decision.delayMs);
         }
 
         aura::diagnostics::FrameBudgetDiagnostics::beginCpuWork();
@@ -15222,7 +15201,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
         // 动态 VSync 控制
         static int s_currentVSync = 1;
-        int targetVSync = (state.settings.fpsLimit == 0 || state.settings.fpsLimit >= 120) ? 0 : 1;
+        int targetVSync = harken::frame::SwapInterval(state.settings.fpsLimit);
         if (s_currentVSync != targetVSync && wglSwapIntervalEXT) {
             wglSwapIntervalEXT(targetVSync);
             s_currentVSync = targetVSync;

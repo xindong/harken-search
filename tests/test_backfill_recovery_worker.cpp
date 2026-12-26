@@ -1055,10 +1055,13 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
     }
     check(containsAll(qaSource, {
               "|| scanForegroundPending",
-              "if (scanForegroundPending) {",
+              "case Pace::ScanCompletion:",
               "BG_scan_completion_pending sleep=16 scanForegroundPending=%d",
               "BG_pending sleep=33 playing=%d scanForegroundPending=%d",
           }) &&
+              appearsBefore(readSourceFile("src/FramePacing.h"),
+                            "if (scanCompletion) return {Pace::ScanCompletion, 16}",
+                            "if (pending) return {Pace::Busy, 33}") &&
               appearsBefore(qaSource,
                             "BG_scan_completion_pending sleep=16 scanForegroundPending=%d",
                             "BG_pending sleep=33 playing=%d scanForegroundPending=%d"),
