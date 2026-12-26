@@ -13,6 +13,12 @@
 #include <utility>
 #include <vector>
 
+#ifdef __APPLE__
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -56,13 +62,14 @@ std::string consentRecordPath(const std::string& settingsPath) {
 }  // namespace
 
 bool LoadLegalDocuments(const std::string& legalDocumentRootUtf8,
-                        LegalDocuments& documents) {
+                        LegalDocuments& documents, LegalDocumentLanguage language) {
     documents = {};
     const auto root = std::filesystem::u8path(legalDocumentRootUtf8);
+    const bool english = language == LegalDocumentLanguage::English;
     if (!Platform::FileSystem::ReadFileText(
-            (root / "EULA.md").u8string(), documents.eulaText) ||
+            (root / (english ? "EULA.en.md" : "EULA.md")).u8string(), documents.eulaText) ||
         !Platform::FileSystem::ReadFileText(
-            (root / "PRIVACY_POLICY.md").u8string(), documents.privacyText)) {
+            (root / (english ? "PRIVACY_POLICY.en.md" : "PRIVACY_POLICY.md")).u8string(), documents.privacyText)) {
         documents = {};
         return false;
     }
@@ -383,9 +390,13 @@ ConsentResult EnsureRequiredConsent(void* ownerWindow,
                                     const std::string& settingsPath,
                                     const std::string& appVersion,
                                     const std::string& legalDocumentRootUtf8,
-                                    ConsentUiPresentedCallback onFirstConsentUiPresented) {
+                                    ConsentUiPresentedCallback onFirstConsentUiPresented,
+                                    ConsentDocumentReader reader,
+                                    LegalDocumentLanguage language) {
+    ConsentManager manager(settingsPath);
 #ifdef _WIN32
     void* consentMutex = nullptr;
+    (void)reader;
     bool joinedExistingFlow = false;
     bool abandonedConsentFlow = false;
     if (!Platform::AcquireNamedMutex(kConsentFlowMutexName, consentMutex,
@@ -398,9 +409,24 @@ ConsentResult EnsureRequiredConsent(void* ownerWindow,
             Platform::ReleaseNamedMutex(handle);
         }
     } consentMutexGuard{consentMutex};
+#elif defined(__APPLE__)
+    if (!manager.requiresConsent(kCurrentEulaVersion, kCurrentPrivacyVersion)) {
+        return ConsentResult::Accepted;
+    }
+    // Finder and a direct launch can race. Keep one reader per settings
+    // directory and never let a second launch write a competing decision.
+    const int lock = open((consentRecordPath(settingsPath) + ".lock").c_str(),
+                          O_CREAT | O_RDWR | O_EXLOCK | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (lock < 0) {
+        return errno == EWOULDBLOCK ? ConsentResult::Rejected : ConsentResult::TechnicalFailure;
+    }
+    struct ConsentLock {
+        int fd;
+        ~ConsentLock() { close(fd); }
+    } guard{lock};
 #endif
 
-    ConsentManager manager(settingsPath);
+    // Recheck under the lock in case another launch just finished.
     if (!manager.requiresConsent(kCurrentEulaVersion, kCurrentPrivacyVersion)) {
         return ConsentResult::Accepted;
     }
@@ -413,31 +439,37 @@ ConsentResult EnsureRequiredConsent(void* ownerWindow,
         return ConsentResult::Rejected;
     }
 
+    const auto owner = reinterpret_cast<HWND>(ownerWindow);
+    auto failure = [owner] { return reportTechnicalFailure(owner); };
+#else
+    (void)ownerWindow;
+    auto failure = [] { return ConsentResult::TechnicalFailure; };
+#endif
+
     LegalDocuments documents;
-    if (!LoadLegalDocuments(legalDocumentRootUtf8, documents)) {
-        return reportTechnicalFailure(reinterpret_cast<HWND>(ownerWindow));
-    }
+    if (!LoadLegalDocuments(legalDocumentRootUtf8, documents, language)) return failure();
+#ifdef _WIN32
     const std::wstring eulaBody = utf8ToWide(documents.eulaText);
     const std::wstring privacyBody = utf8ToWide(documents.privacyText);
-    if (eulaBody.empty() || privacyBody.empty()) return reportTechnicalFailure(reinterpret_cast<HWND>(ownerWindow));
-    const auto owner = reinterpret_cast<HWND>(ownerWindow);
+    if (eulaBody.empty() || privacyBody.empty()) return failure();
     const ConsentResult eulaResult = showConsentDocument(owner, Lw(Consent_EulaCaption),
                                                          eulaBody, onFirstConsentUiPresented);
     if (eulaResult != ConsentResult::Accepted) return eulaResult;
-    const ConsentResult privacyResult = showConsentDocument(owner, Lw(Consent_PrivacyCaption),                                                            privacyBody);
+    const ConsentResult privacyResult = showConsentDocument(owner, Lw(Consent_PrivacyCaption),
+                                                            privacyBody);
+#else
+    if (!reader) return failure();
+    const auto eulaResult = reader(ConsentDocument::Eula, documents.eulaText, onFirstConsentUiPresented);
+    if (eulaResult != ConsentResult::Accepted) return eulaResult;
+    const auto privacyResult = reader(ConsentDocument::Privacy, documents.privacyText, nullptr);
+#endif
     if (privacyResult != ConsentResult::Accepted) return privacyResult;
-#else
-    (void)ownerWindow;
-    (void)legalDocumentRootUtf8;
-    return ConsentResult::TechnicalFailure;
+    if (!manager.recordCurrentConsent(appVersion)) return failure();
+#ifdef __APPLE__
+    // A buffered write can fail on close. Do not start without a usable record.
+    if (manager.requiresConsent(kCurrentEulaVersion, kCurrentPrivacyVersion)) return failure();
 #endif
-    return manager.recordCurrentConsent(appVersion)
-        ? ConsentResult::Accepted
-#ifdef _WIN32
-        : reportTechnicalFailure(reinterpret_cast<HWND>(ownerWindow));
-#else
-        : ConsentResult::TechnicalFailure;
-#endif
+    return ConsentResult::Accepted;
 }
 
 }  // namespace aris::legal

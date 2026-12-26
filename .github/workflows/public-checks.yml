@@ -182,6 +182,8 @@ jobs:
           TestPlatformMacWindowCoordinates
           TestPlatformMacFloatingWindowSize
           TestPlatformMacUiFonts
+          TestConsentManager
+          TestMacConsentReader
           TestStartupReconciliation
           TestSwitchDatabaseBoundary
           TestDatabaseFeatures
@@ -223,6 +225,10 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit platform-tests.xml
           -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard|TestMacosHostAsyncCompletionContract|TestMacosHostDatabaseSwitchContract)$"
+      - name: Run macOS first-launch consent and native reader regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit consent-tests.xml
+          -R "^(TestConsentManager|TestMacConsentReader)$"
       - name: Run macOS AAC decode and import regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit aac-tests.xml

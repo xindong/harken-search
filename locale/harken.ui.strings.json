@@ -15861,6 +15861,10 @@
     {"id": "Plugins_Crashed", "type": "ui", "zh": "上次运行出错，已停用", "en": "Stopped after an error", "ja": "エラーが発生したため停止しました"},
     {"id": "Plugins_WouldNotStart", "type": "ui", "zh": "无法启动", "en": "Could not start", "ja": "起動できません"},
     {"id": "Plugins_Stopping", "type": "ui", "zh": "正在停止…", "en": "Stopping…", "ja": "停止しています…"},
-    {"id": "Plugins_Retry", "type": "ui", "zh": "重新启用", "en": "Turn on again", "ja": "再度有効にする"}
+    {"id": "Plugins_Retry", "type": "ui", "zh": "重新启用", "en": "Turn on again", "ja": "再度有効にする"},
+    {"id": "Consent_ReadEula", "type": "ui", "zh": "用户协议", "en": "User agreement", "ja": "利用規約"},
+    {"id": "Consent_ReadPrivacy", "type": "ui", "zh": "隐私政策", "en": "Privacy policy", "ja": "プライバシーポリシー"},
+    {"id": "Consent_ScrollHint", "type": "ui", "zh": "请阅读并滚动到文末，再选择是否同意。", "en": "Read and scroll to the end before agreeing.", "ja": "最後までスクロールして内容をご確認ください。"},
+    {"id": "Consent_Unavailable", "type": "ui", "zh": "无法完成确认。请检查协议文件是否完整、设置目录是否可写，然后重新启动。", "en": "Could not complete confirmation. Check the documents and settings folder permissions, then restart.", "ja": "確認を完了できません。文書と設定フォルダの書き込み権限を確認し、再起動してください。"}
   ]
 }

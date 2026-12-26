@@ -115,6 +115,25 @@ def _real_code_depths(source: str, pattern: str) -> list[int]:
     return depths
 
 
+def test_macos_requires_bundled_documents_before_opening_the_product():
+    host = (ROOT / "src/platform/macos_app_host.mm").read_text(encoding="utf-8")
+    launch = host.split("- (void)applicationDidFinishLaunching:", 1)[1].split("\n}", 1)[0]
+    gate = launch.index("aris::legal::EnsureRequiredConsent(")
+    assert launch.index("g_appSettingsPathUtf8 =") < gate
+    assert launch.index('settings.find("language")') < launch.index("g_currentLanguage =") < gate
+    assert "Platform::MacOS::ReadConsentDocument, documentLanguage" in launch
+    assert 'Platform::GetExeDir() + "/docs/legal"' in launch
+    assert "Platform::MacOS::ReadConsentDocument" in launch
+    rejected = launch.index("consent != aris::legal::ConsentResult::Accepted", gate)
+    stop = launch.index("[NSApp terminate:nil];", rejected)
+    end = launch.index("return;", stop)
+    for startup in ("[HarkenAppWindow alloc]", "ImGui::CreateContext()", "audioEngine.initialize(",
+                    "LoadAppSettings(", "[self showStartupPages]"):
+        assert end < launch.index(startup)
+    shutdown = host.split("- (void)applicationWillTerminate:", 1)[1].split("\n}", 1)[0]
+    assert shutdown.index("if (!_appState) return;") < shutdown.index("ImGui_ImplOSX_Shutdown()")
+
+
 def test_windows_main_keeps_version_header_without_runtime_consent_dependency():
     source = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
     assert _real_include_depths(source, "Version.h") == [0]

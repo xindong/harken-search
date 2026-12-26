@@ -24,6 +24,7 @@
 
 #include "AppState.h"
 #include "BackfillWorkerPool.h"
+#include "ConsentManager.h"
 #include "CoverCachedKeyItemBuilder.h"
 #include "CoverKeyCachePersistenceWorkflow.h"
 #include "CoverModule.h"
@@ -39,11 +40,13 @@
 #include "ThemeSchedule.h"
 #include "UIRenderer.h"
 #include "Utils.h"
+#include "Version.h"
 #include "WindowsMain.h"
 #include "clippackage/ReaperDropPlan.h"
 #include "clippackage/ClipPackageFormat.h"
 #include "platform/harken_user_data_layout.h"
 #include "macos_startup_progress.h"
+#include "macos_consent.h"
 #include "platform/shim_window.h"
 #include "platform/system.h"
 #include "platform/text_encoding.h"
@@ -727,6 +730,40 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
+    // Gate startup before creating a product window, opening a library or
+    // starting audio. Finder's working directory is not the app bundle.
+    const auto layout = Platform::HarkenUserData::EnsureLayout();
+    const auto settingsDir = Platform::HarkenUserData::WideToUtf8Path(layout.activeSettingsDir);
+    g_appSettingsPathUtf8 = Platform::HarkenUserData::JoinExeFileUtf8(settingsDir, "settings.ini");
+    // Use the saved interface language before AppState exists. As in the
+    // installer, non-Chinese readers use the packaged English legal text.
+    if (!settingsDir.empty()) {
+        const auto settings = LoadKeyValueFile(g_appSettingsPathUtf8);
+        const auto it = settings.find("language");
+        if (it != settings.end()) {
+            const int language = ParseInt(it->second, 0);
+            if (language >= 0 && language <= static_cast<int>(AppLanguage::Japanese)) {
+                g_currentLanguage = static_cast<AppLanguage>(language);
+            }
+        }
+    }
+    const auto documentLanguage = g_currentLanguage == AppLanguage::Chinese
+        ? aris::legal::LegalDocumentLanguage::Chinese : aris::legal::LegalDocumentLanguage::English;
+    const auto consent = settingsDir.empty() ? aris::legal::ConsentResult::TechnicalFailure
+        : aris::legal::EnsureRequiredConsent(nullptr, g_appSettingsPathUtf8,
+              SOUNDMANAGER_VERSION_STRING, Platform::GetExeDir() + "/docs/legal",
+              nullptr, Platform::MacOS::ReadConsentDocument, documentLanguage);
+    if (consent != aris::legal::ConsentResult::Accepted) {
+        if (consent == aris::legal::ConsentResult::TechnicalFailure) {
+            NSAlert* alert = [[[NSAlert alloc] init] autorelease];
+            alert.messageText = [NSString stringWithUTF8String:L(Consent_Title)];
+            alert.informativeText = [NSString stringWithUTF8String:L(Consent_Unavailable)];
+            [alert runModal];
+        }
+        [NSApp terminate:nil];
+        return;
+    }
+
     const NSRect frame = NSMakeRect(0, 0, 1180, 760);
     const NSUInteger styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                  NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
@@ -775,13 +812,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     [self.window setContentView:self.glView];
     [[self.glView openGLContext] makeCurrentContext];
 
-    // Settings and ImGui layout paths, resolved the same way the Windows host
-    // resolves them (user data layout), before anything reads them.
-    const auto layout = Platform::HarkenUserData::EnsureLayout();
-    std::string settingsDir = Platform::HarkenUserData::WideToUtf8Path(layout.activeSettingsDir);
-    if (settingsDir.empty()) settingsDir = GetExeDirUtf8();
     g_imguiIniPathUtf8 = Platform::HarkenUserData::JoinExeFileUtf8(settingsDir, "imgui.ini");
-    g_appSettingsPathUtf8 = Platform::HarkenUserData::JoinExeFileUtf8(settingsDir, "settings.ini");
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -1193,6 +1224,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 }
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
+    if (!_appState) return;  // Consent ended before ImGui and the backends started.
     Platform::Shim::RegisterMainWindow(nullptr);
     [self.renderTimer invalidate];
     self.renderTimer = nil;
@@ -1241,7 +1273,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender {
-    return YES;
+    return self.window != nil;  // The first reader closes before the second opens.
 }
 
 @end
