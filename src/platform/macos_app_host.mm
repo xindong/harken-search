@@ -29,6 +29,7 @@
 #include "CoverModule.h"
 #include "DatabaseWindowTitle.h"
 #include "FileBrowser.h"
+#include "FramePacing.h"
 #include "Localization.h"
 #include "ModuleUI.h"
 #include "PlaybackHistoryStateAdapter.h"
@@ -67,6 +68,7 @@ extern "C" void HarkenOsxFlushPendingText();
 // product reads and writes. The Windows host sets them in WinMain.
 extern std::string g_appSettingsPathUtf8;
 extern std::string g_imguiIniPathUtf8;
+void ReleaseSpectrogramUploadBuffers();
 
 // Input probe: with HARKEN_UI_INPUT_PROBE=1 in the environment the host prints
 // what ImGui actually received each frame, which is how a missing input path is
@@ -155,7 +157,7 @@ static void ProbeTheme(const AppState& state) {
     std::fflush(stderr);
 }
 
-// NSOpenGLView with vsync, so the frame timer never runs ahead of the display.
+// Start with vsync until the saved frame limit has been loaded.
 @interface HarkenAppOpenGLView : NSOpenGLView <NSDraggingSource> {
     std::shared_ptr<const void> _dragTransfer;
     BOOL _draggingFile;
@@ -395,6 +397,19 @@ static void PumpFinderDropImport(AppState& state) {
 
 @implementation HarkenAppWindow
 
+- (void)sendEvent:(NSEvent*)event {
+    const auto mask = NSEventMaskFromType(event.type);
+    constexpr auto interaction = NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged |
+        NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown |
+        NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged |
+        NSEventMaskScrollWheel | NSEventMaskMagnify;
+    if (g_appState && (mask & (interaction | NSEventMaskMouseMoved))) {
+        g_appState->lastInputTime = std::chrono::steady_clock::now();
+        if (mask & interaction) g_appState->lastInteractTime = g_appState->lastInputTime;
+    }
+    [super sendEvent:event];
+}
+
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
     return [self draggingUpdated:sender];
 }
@@ -574,6 +589,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     BOOL _finalProgressApplied;
     StartupProgress::Clock::time_point _finalProgressAt;
     BOOL _reopenLibrary;
+    GLint _swapInterval;
 }
 @property (nonatomic, strong) HarkenAppWindow* window;
 @property (nonatomic, strong) HarkenAppOpenGLView* glView;
@@ -809,12 +825,33 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     [NSApp activateIgnoringOtherApps:YES];
     self.shouldClose = NO;
 
-    self.renderTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60.0
+    _swapInterval = 1;
+    [self scheduleFrames:1.0 / 60.0];
+}
+
+- (void)scheduleFrames:(NSTimeInterval)interval {
+    if (self.renderTimer && self.renderTimer.timeInterval == interval) return;
+    [self.renderTimer invalidate];
+    self.renderTimer = [NSTimer scheduledTimerWithTimeInterval:interval
                                                        target:self
                                                      selector:@selector(renderFrame)
                                                      userInfo:nil
                                                       repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.renderTimer forMode:NSEventTrackingRunLoopMode];
+}
+
+- (void)wakeFrames {
+    if (!_appState || !self.renderTimer || self.shouldClose) return;
+    _appState->lastInputTime = std::chrono::steady_clock::now();
+    [self.renderTimer setFireDate:[NSDate date]];
+}
+
+- (void)windowDidDeminiaturize:(NSNotification*)notification {
+    [self wakeFrames];
+}
+
+- (void)windowDidChangeOcclusionState:(NSNotification*)notification {
+    if (self.window.occlusionState & NSWindowOcclusionStateVisible) [self wakeFrames];
 }
 
 - (void)advanceStartupAfterPresent {
@@ -911,7 +948,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 }
 
 - (void)renderFrame {
-    if (self.shouldClose) return;
+    if (self.shouldClose || !_appState) return;
     if (_welcomeWebView) {
         if (_startupBackdrop || !_welcomeContinued || !_loadingPageReady) return;
         [self dismissWelcomePage];
@@ -921,6 +958,37 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     }
     const auto now = StartupProgress::Clock::now();
     if (!_startup.canRender(now)) return;
+    const bool visible = self.window.visible && !self.window.miniaturized && !NSApp.hidden &&
+        (self.window.occlusionState & NSWindowOcclusionStateVisible);
+    const bool focused = visible && NSApp.active;
+    const bool starting = _startup.active() || _loadingWebView;
+    AppState& app = *_appState;
+    const bool playing = app.audioEngine.isPlaying();
+    const auto pacing = harken::frame::Decide(focused, visible, playing,
+        app.scanCompletionPending.load(std::memory_order_acquire),
+        harken::frame::HasPendingWork(app) || app.dbSwitchInProgress || self.window.finderDropHover,
+        std::chrono::duration<double>(now - app.lastInputTime).count(),
+        std::chrono::duration<double>(now - app.lastInteractTime).count());
+    const int limit = app.settings.fpsLimit;
+    int displayHz = 60;
+    if (@available(macOS 12.0, *)) {
+        if (!limit) displayHz = self.window.screen.maximumFramesPerSecond;
+    }
+    const double interval = harken::frame::TimerInterval(limit, displayHz,
+        starting && visible ? 0 : pacing.delayMs);
+    [self scheduleFrames:interval];
+    static const bool probe = std::getenv("HARKEN_FRAME_PACING_PROBE") != nullptr;
+    if (probe) {
+        std::fprintf(stderr, "[pace] %.6f visible=%d active=%d mini=%d playing=%d limit=%d interval=%.6f\n",
+            std::chrono::duration<double>(now.time_since_epoch()).count(), visible, focused,
+            (int)self.window.miniaturized, playing, limit, interval);
+    }
+    if (starting && !visible) return;
+    const GLint swap = harken::frame::SwapInterval(limit);
+    if (swap != _swapInterval) {
+        [[self.glView openGLContext] setValues:&swap forParameter:NSOpenGLContextParameterSwapInterval];
+        _swapInterval = swap;
+    }
     [[self.glView openGLContext] makeCurrentContext];
 
     if (g_appState) UpdateThemeForFrame(*g_appState);
@@ -1013,45 +1081,59 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             }
         }
 
-        RenderUI(state);
+        // Keep completion pumps, playback transitions and dirty settings alive
+        // even while the drawable is hidden.
+        if (visible) RenderUI(state);
+        else PumpHiddenFrame(state);
         FlushSettingsDirty(state);
         UpdateContinuousPlayback(state);
     }
 
-    if (self.window.finderDropHover) {
-        const ImGuiViewport* viewport = ImGui::GetMainViewport();
-        const float inset = 3.0f;
-        ImGui::GetForegroundDrawList()->AddRect(
-            ImVec2(viewport->Pos.x + inset, viewport->Pos.y + inset),
-            ImVec2(viewport->Pos.x + viewport->Size.x - inset,
-                   viewport->Pos.y + viewport->Size.y - inset),
-            ImGui::GetColorU32(ImGuiCol_DragDropTarget), 0.0f, 0, 3.0f);
+    if (!visible) {
+        ImGui::EndFrame();
+    } else {
+        if (self.window.finderDropHover) {
+            const ImGuiViewport* viewport = ImGui::GetMainViewport();
+            const float inset = 3.0f;
+            ImGui::GetForegroundDrawList()->AddRect(
+                ImVec2(viewport->Pos.x + inset, viewport->Pos.y + inset),
+                ImVec2(viewport->Pos.x + viewport->Size.x - inset,
+                       viewport->Pos.y + viewport->Size.y - inset),
+                ImGui::GetColorU32(ImGuiCol_DragDropTarget), 0.0f, 0, 3.0f);
+        }
+
+        ImGui::Render();
+
+        const NSRect bounds = [self.glView bounds];
+        const int width = static_cast<int>(bounds.size.width);
+        const int height = static_cast<int>(bounds.size.height);
+        glViewport(0, 0, width, height);
+        const ImVec4 clear = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+        glClearColor(clear.x, clear.y, clear.z, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
-
-    ImGui::Render();
-
-    const NSRect bounds = [self.glView bounds];
-    const int width = static_cast<int>(bounds.size.width);
-    const int height = static_cast<int>(bounds.size.height);
-    glViewport(0, 0, width, height);
-    const ImVec4 clear = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
-    glClearColor(clear.x, clear.y, clear.z, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-    // Mini waveform textures replaced this frame are no longer referenced by
-    // the submitted draw data; release them while the context is current.
+    // Both paths have finished using the old textures, and GL is still current.
     FlushDeferredMiniWaveTextureDeletes();
-    [[self.glView openGLContext] flushBuffer];
-    if (_startup.active()) {
-        // The shared progress bar animates for 280 ms. The native Ready
-        // phase also holds the loading page for 200 ms after presentation.
-        if (_startup.phase() == StartupPhase::Ready && _loadingWebView &&
-            (!_finalProgressApplied || now - _finalProgressAt < std::chrono::milliseconds(120))) return;
-        [self advanceStartupAfterPresent];
-    } else if (_loadingWebView) {
-        // The first ImGui frame is already in the drawable when WebKit leaves.
-        [self dismissStartupPages];
-        [self makeImGuiTextResponderFirstResponder];
+    if (visible) {
+        [[self.glView openGLContext] flushBuffer];
+        if (_startup.active()) {
+            // The shared progress bar animates for 280 ms. The native Ready
+            // phase also holds the loading page for 200 ms after presentation.
+            if (_startup.phase() == StartupPhase::Ready && _loadingWebView &&
+                (!_finalProgressApplied || now - _finalProgressAt < std::chrono::milliseconds(120))) return;
+            [self advanceStartupAfterPresent];
+        } else if (_loadingWebView) {
+            // The first ImGui frame is already in the drawable when WebKit leaves.
+            [self dismissStartupPages];
+            [self makeImGuiTextResponderFirstResponder];
+        }
+        if (probe) {
+            const auto presented = std::chrono::steady_clock::now();
+            std::fprintf(stderr, "[present] %d %.6f zoom=%.3f center=%.6f spectrum=%d\n",
+                ImGui::GetFrameCount(), std::chrono::duration<double>(presented.time_since_epoch()).count(),
+                app.waveformDisplayZoom, app.waveformDisplayViewCenter, app.spectrogramTexture != 0);
+        }
     }
     if (_appState && !_startup.active() && _deferredUcsStartupGeneration != 0 &&
         !_appState->dbSwitchInProgress) {
@@ -1095,6 +1177,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 }
 
 - (void)windowDidBecomeKey:(NSNotification*)notification {
+    [self wakeFrames];
     if (_welcomeWebView) {
         [self.window makeFirstResponder:_welcomeWebView];
     } else if (!_loadingWebView) {
@@ -1147,6 +1230,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         aura::cover_cache::FlushPersistence();
         _appState->audioEngine.shutdown();
     }
+    ReleaseSpectrogramUploadBuffers();
     CoverModule::ClearAllCoverCaches();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();

@@ -25653,62 +25653,57 @@ static bool GenerateSpectrogramPixels(const std::string& filePath, std::vector<u
     return true;
 }
 
-// OpenGL PBO (Pixel Buffer Object) 扩展与底层加速
+// Spectrogram results are independent requests. A buffer can be reused,
+// but its previous pixels must never be submitted for the next request.
+#ifdef __APPLE__
+static GLuint s_spectrogramBuffers[2]{};
+static unsigned s_nextSpectrogramBuffer = 0;
 
-#ifndef GL_PIXEL_UNPACK_BUFFER
-#define GL_PIXEL_UNPACK_BUFFER 0x88EC
-#define GL_STREAM_DRAW 0x88E0
-#define GL_WRITE_ONLY 0x88B9
-#endif
-
-#ifndef GLsizeiptr
-typedef ptrdiff_t GLsizeiptr;
-#endif
-
-#ifdef _WIN32
-typedef void (WINAPI * PFNGLGENBUFFERSPROC) (GLsizei n, GLuint *buffers);
-typedef void (WINAPI * PFNGLBINDBUFFERPROC) (GLenum target, GLuint buffer);
-typedef void (WINAPI * PFNGLBUFFERDATAPROC) (GLenum target, GLsizeiptr size, const void *data, GLenum usage);
-typedef void* (WINAPI * PFNGLMAPBUFFERPROC) (GLenum target, GLenum access);
-typedef GLboolean (WINAPI * PFNGLUNMAPBUFFERPROC) (GLenum target);
-
-static PFNGLGENBUFFERSPROC glGenBuffers = nullptr;
-static PFNGLBINDBUFFERPROC glBindBuffer = nullptr;
-static PFNGLBUFFERDATAPROC glBufferData = nullptr;
-static PFNGLMAPBUFFERPROC glMapBuffer = nullptr;
-static PFNGLUNMAPBUFFERPROC glUnmapBuffer = nullptr;
-#endif
-
-static bool s_pboInitialized = false;
-static GLuint s_pboIds[2] = {0, 0};
-static int s_pboIndex = 0;
-
-static void InitOpenGLPBO() {
-    if (s_pboInitialized) return;
-#ifdef _WIN32
-    glGenBuffers = (PFNGLGENBUFFERSPROC)wglGetProcAddress("glGenBuffers");
-    glBindBuffer = (PFNGLBINDBUFFERPROC)wglGetProcAddress("glBindBuffer");
-    glBufferData = (PFNGLBUFFERDATAPROC)wglGetProcAddress("glBufferData");
-    glMapBuffer = (PFNGLMAPBUFFERPROC)wglGetProcAddress("glMapBuffer");
-    glUnmapBuffer = (PFNGLUNMAPBUFFERPROC)wglGetProcAddress("glUnmapBuffer");
-
-    if (glGenBuffers && glBindBuffer && glBufferData && glMapBuffer && glUnmapBuffer) {
-        glGenBuffers(2, s_pboIds);
-        s_pboInitialized = true;
-    }
-#endif
+void ReleaseSpectrogramUploadBuffers() {
+    glDeleteBuffers(2, s_spectrogramBuffers);
+    s_spectrogramBuffers[0] = s_spectrogramBuffers[1] = 0;
+    s_nextSpectrogramBuffer = 0;
 }
 
-// Non-blocking ping-pong texture uploader.
+static bool StageSpectrogramPixels(const uint8_t* pixels, size_t bytes) {
+    if (!s_spectrogramBuffers[0]) glGenBuffers(2, s_spectrogramBuffers);
+    const GLuint buffer = s_spectrogramBuffers[s_nextSpectrogramBuffer];
+    if (!buffer) return false;
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+    // Orphan storage first so pending transfers can finish without a CPU wait.
+    glBufferData(GL_PIXEL_UNPACK_BUFFER, bytes, nullptr, GL_STREAM_DRAW);
+    GLint capacity = 0;
+    glGetBufferParameteriv(GL_PIXEL_UNPACK_BUFFER, GL_BUFFER_SIZE, &capacity);
+    if (capacity <= 0 || static_cast<size_t>(capacity) != bytes) return false;
+    void* mapped = glMapBuffer(GL_PIXEL_UNPACK_BUFFER, GL_WRITE_ONLY);
+    if (!mapped) return false;
+    std::memcpy(mapped, pixels, bytes);
+    if (!glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER)) return false;
+    s_nextSpectrogramBuffer ^= 1;
+    return true;
+}
+#else
+#ifndef GL_PIXEL_UNPACK_BUFFER
+#define GL_PIXEL_UNPACK_BUFFER 0x88EC
+#endif
+#endif
+
 static void UploadSpectrogramTexture(GLuint& texId, int& outWidth, int& outHeight,
                                      const std::vector<uint8_t>& pixels, int texWidth, int texHeight) {
     DIAG_SCOPED_DETAIL("Spectrogram", "uploadTexture");
     if (pixels.empty() || texWidth <= 0 || texHeight <= 0) return;
-    InitOpenGLPBO();
-
-    size_t dataSize = (size_t)texWidth * texHeight * 4;
-
-    bool needsDirectUpload = false;
+    const size_t bytes = static_cast<size_t>(texWidth) * texHeight * 4;
+    if (pixels.size() < bytes) return;
+#ifdef __APPLE__
+    GLint previousBuffer = 0;
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previousBuffer);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+#else
+    using BindBuffer = void (WINAPI*)(GLenum, GLuint);
+    static const auto bindBuffer = reinterpret_cast<BindBuffer>(wglGetProcAddress("glBindBuffer"));
+    if (bindBuffer) bindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+#endif
+    const bool resized = !texId || outWidth != texWidth || outHeight != texHeight;
     if (texId == 0) {
         glGenTextures(1, &texId);
         if (texId != 0) {
@@ -25722,52 +25717,30 @@ static void UploadSpectrogramTexture(GLuint& texId, int& outWidth, int& outHeigh
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texWidth, texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        needsDirectUpload = true; // PBO 尚未填充，首次必须直传
-    } else if (outWidth != texWidth || outHeight != texHeight) {
-        glBindTexture(GL_TEXTURE_2D, texId);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texWidth, texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        needsDirectUpload = true; // 尺寸变化，PBO 旧数据无效
     } else {
         glBindTexture(GL_TEXTURE_2D, texId);
     }
-
-    // Spectrogram uploads are request-scoped, not per-frame streaming. Upload
-    // the current CPU pixels directly so same-size refreshes cannot submit a
-    // stale ping-pong PBO and visually double/ghost the waveform layer.
-    if (glBindBuffer) {
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    if (resized) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texWidth, texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     }
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    if (!needsDirectUpload) {
+    const void* source = pixels.data();
+#ifdef __APPLE__
+    const bool buffered = StageSpectrogramPixels(pixels.data(), bytes);
+    if (buffered) source = nullptr; // offset zero in the buffer just filled
+    else glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+#endif
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, source);
+#ifdef __APPLE__
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, static_cast<GLuint>(previousBuffer));
+    if (std::getenv("HARKEN_FRAME_PACING_PROBE")) {
+        std::fprintf(stderr, "[spectrum] pbo=%d size=%dx%d bytes=%zu buffer=%u\n",
+            buffered, texWidth, texHeight, bytes, buffered ? s_spectrogramBuffers[s_nextSpectrogramBuffer ^ 1] : 0);
+    }
+#else
+    if (!resized) {
         DIAG_ACTION_FMT("Spectrogram", "DirectUploadCurrentPixels: tex=%dx%d", texWidth, texHeight);
     }
-    outWidth = texWidth;
-    outHeight = texHeight;
-    return;
-
-    if (needsDirectUpload || !s_pboInitialized) {
-        // 首次或尺寸变化：直接上传，避免 PBO 未填充导致纹理显示垃圾/旧数据
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    } else {
-        // 乒乓缓冲：当前帧用 PBO_A 上传，同时向 PBO_B 写数据
-        s_pboIndex = (s_pboIndex + 1) % 2;
-        int nextIndex = (s_pboIndex + 1) % 2;
-
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, s_pboIds[s_pboIndex]);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, 0);
-
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, s_pboIds[nextIndex]);
-        glBufferData(GL_PIXEL_UNPACK_BUFFER, dataSize, 0, GL_STREAM_DRAW);
-        void* ptr = glMapBuffer(GL_PIXEL_UNPACK_BUFFER, GL_WRITE_ONLY);
-        if (ptr) {
-            memcpy(ptr, pixels.data(), dataSize);
-            glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
-        }
-
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-    }
-
+#endif
     outWidth = texWidth;
     outHeight = texHeight;
 }
@@ -33854,6 +33827,9 @@ static std::string RenderUndoMenuLabel(LStr emptyLabel, LStr actionFormat, std::
     label.setKeyStr(actionFormat, std::move(action));
     return label.Render();
 }
+
+static void PumpFrameResults(AppState& state);
+static void PumpFrameScanCompletion(AppState& state);
 
 void RenderUI(AppState& state) {
 #ifdef __APPLE__
@@ -49199,285 +49175,7 @@ void RenderUI(AppState& state) {
         RefreshSearchResults(state, true);
     }
 
-    // Async search results handoff (refresh/load more/load all)
-    aura::search::Pump(
-        state,
-        [](AppState& appState, AsyncSearchResult& result) {
-            ApplyAsyncSearchDelivery(appState, result);
-        },
-        [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
-#ifdef _WIN32
-    PumpReaperFileListImportResult(state);
-#endif
-
-    // Consume completed waveform worker results.
-    // 补齐断链：如果不 poll 结果，失败的波形永远进不了 state.waveformFailed，导致每帧无限提交！
-    // Normal browsing must not drain priority-0 waveform backfill in the
-    // background. Visible/current requests use priority > 0 and still pass
-    // through throttled mode; explicit rebuild and foreground scan completion
-    // own priority-0 bulk work.
-    const bool scanForegroundWaveformDrainActive =
-        state.scanCompletionPending.load(std::memory_order_acquire) &&
-        state.scanCompletionWaveformsPending.load(std::memory_order_acquire);
-    const bool shouldThrottleWaveformWorker =
-        !scanForegroundWaveformDrainActive &&
-        (!state.waveformRebuildActive || state.audioEngine.isWaveformDetailPending());
-    state.waveformWorker.setThrottleMode(shouldThrottleWaveformWorker);
-    PumpScanWaveformBackfillQueue(state);
-#ifdef __APPLE__
-    {
-        // Visible rows first read what the library already stores, on the
-        // worker's own lookup lane, as on Windows: a rebuild, the busy-time
-        // limit or a stuck file cannot hide them. A miss is decoded only
-        // outside a rebuild (see the mini_cache_miss_no_decode handling below).
-        int submitted = 0;
-        constexpr int kVisibleMiniSubmissionsPerFrame = 4;
-        std::string filePath;
-        while (submitted < kVisibleMiniSubmissionsPerFrame &&
-               state.popNextPendingWaveform(filePath)) {
-            if (state.waveformCache.count(filePath) > 0 ||
-                state.waveformFailed.count(filePath) > 0 ||
-                state.visibleFilePaths.count(filePath) == 0) {
-                continue;
-            }
-            if (state.waveformWorker.submitVisibleCacheRequest(filePath)) {
-                ++submitted;
-            }
-        }
-    }
-#endif
-    {
-        std::vector<WaveformResult> wfResults;
-        state.waveformWorker.pollResults(wfResults, 50);  // 每帧限流 50，防止掉帧
-        for (auto& res : wfResults) {
-            if (!res.metersOnlyMerge &&
-                res.errorCode != "mini_cache_miss_no_decode" &&
-                res.errorCode != "deferred_scan_db_write" &&
-                g_selectedWaveformRebuildWorkflow.observeWorkerResult(
-                    res.filePath, res.success, res.errorCode)) {
-                ShowCurrentFileWaveformRebuildToast(state);
-            }
-            if (res.hasBackfillJob) {
-                const bool deferredDbWrite = res.errorCode == "deferred_scan_db_write";
-                const aura::BackfillCompletionOutcome outcome = res.success
-                    ? aura::BackfillCompletionOutcome::Success
-                    : (deferredDbWrite
-                        ? aura::BackfillCompletionOutcome::TransientFailure
-                        : aura::BackfillCompletionOutcome::PermanentFailure);
-                state.backfillQueue.reportOutcome(res.backfillJob, outcome);
-                if (res.success ||
-                    state.backfillQueue.itemState(res.backfillJob.fileId, res.backfillJob.kind) ==
-                        aura::BackfillItemState::FailedPermanent) {
-                    const std::string foregroundReason = res.success
-                        ? "mini_cached"
-                        : (res.errorCode.empty() ? "waveform_backfill_failed" : res.errorCode);
-                    if (CanClearBackfillPendingForJob(
-                            state,
-                            res.backfillJob,
-                            res.success,
-                            foregroundReason)) {
-                        state.database.clearBackfillPending(
-                            res.backfillJob.fileId,
-                            static_cast<int>(res.backfillJob.kind));
-                    }
-                }
-            }
-            if (res.cacheOnly) {
-                if (res.success) {
-                    state.waveformFailed.erase(res.filePath);
-                } else if (res.errorCode == "deferred_scan_db_write") {
-                    continue;
-                } else if (res.errorCode == "mini_cache_miss_no_decode") {
-                    state.waveformMiniCacheMiss.erase(res.filePath);
-                    state.removePendingWaveform(res.filePath);
-                    if (state.waveformWorker.submitVisibleRequest(res.filePath)) {
-                        DIAG_ACTION_FMT("MiniWave",
-                                        "VisibleCacheMissPromotedToDecode: path=%s",
-                                        res.filePath.c_str());
-                    } else {
-                        state.addPendingWaveform(res.filePath, true);
-                    }
-                    continue;
-                } else {
-                    state.waveformFailed.insert(res.filePath);
-                    state.waveformWorker.enqueueFailurePersistence(res);
-                }
-                state.removePendingWaveform(res.filePath);
-                continue;
-            }
-            if (res.metersOnlyMerge) {
-                if (res.success) {
-                    auto cacheIt = state.waveformCache.find(res.filePath);
-                    if (cacheIt != state.waveformCache.end()) {
-                        if (res.waveform.hasTrueRms) {
-                            cacheIt->second.trueRmsDbfs = res.waveform.trueRmsDbfs;
-                            cacheIt->second.hasTrueRms = true;
-                        }
-                        if (res.waveform.hasLoudnessData) {
-                            cacheIt->second.integratedLUFS = res.waveform.integratedLUFS;
-                            cacheIt->second.momentaryLUFS = res.waveform.momentaryLUFS;
-                            cacheIt->second.shortTermLUFS = res.waveform.shortTermLUFS;
-                            cacheIt->second.truePeakDBTP = res.waveform.truePeakDBTP;
-                            cacheIt->second.hasLoudnessData = true;
-                        }
-                        state.waveformFailed.erase(res.filePath);
-                    } else if (!res.waveform.peaks.empty()) {
-                        state.waveformCache[res.filePath] = std::move(res.waveform);
-                        state.waveformFailed.erase(res.filePath);
-                    }
-                }
-                state.meterFollowupPending.erase(res.filePath);
-                continue;
-            }
-            if (res.success) {
-                // Full rebuilds already persisted these peaks. Streaming every
-                // off-screen result into the drawing cache evicts visible minis.
-                if (res.fullRebuild &&
-                    state.visibleFilePaths.count(res.filePath) == 0 &&
-                    state.waveformCache.count(res.filePath) == 0) {
-                    InvalidateMiniWaveTextureAfterFrame(res.filePath);
-                    state.waveformFailed.erase(res.filePath);
-                    state.waveformMiniCacheMiss.erase(res.filePath);
-                    state.meterFollowupPending.erase(res.filePath);
-                    state.removePendingWaveform(res.filePath);
-                    continue;
-                }
-                if (!state.memoryBudget &&
-                    state.waveformCache.find(res.filePath) == state.waveformCache.end() &&
-                    state.waveformCache.size() >= (size_t)AppState::MAX_WAVEFORM_CACHE_SIZE) {
-                    DIAG_ACTION_FMT("MiniWave", "dataCacheTrim size=%zu limit=%d",
-                                    state.waveformCache.size(),
-                                    AppState::MAX_WAVEFORM_CACHE_SIZE);
-                    state.waveformCache.erase(state.waveformCache.begin());
-                }
-                // Invalidate stale GPU texture so it regenerates from new data
-                InvalidateMiniWaveTextureAfterFrame(res.filePath);
-                state.waveformCache[res.filePath] = std::move(res.waveform);
-                state.waveformFailed.erase(res.filePath);
-                state.waveformMiniCacheMiss.erase(res.filePath);
-                // Loudness arrived — stop tracking follow-up for this path.
-                if (state.waveformCache[res.filePath].hasLoudnessData) {
-                    state.meterFollowupPending.erase(res.filePath);
-                }
-                // Mini is displayed but meters were deferred: enqueue one
-                // low-priority follow-up while meter columns are on screen.
-                if (res.needsMeterFollowup &&
-                    state.needsMeterDataComputation &&
-                    !state.waveformCache[res.filePath].hasLoudnessData &&
-                    state.meterFollowupPending.find(res.filePath) ==
-                        state.meterFollowupPending.end()) {
-                    if (state.waveformWorker.submitMeterRequest(res.filePath, res.fileId)) {
-                        state.meterFollowupPending.insert(res.filePath);
-                    }
-                }
-            } else {
-                if (res.errorCode == "mini_cache_miss_no_decode") {
-                    if (state.holdVisibleMiniMissForRebuild(res.filePath)) continue;
-                    state.waveformMiniCacheMiss.erase(res.filePath);
-                    state.removePendingWaveform(res.filePath);
-                    if (state.waveformWorker.submitVisibleRequest(res.filePath)) {
-                        DIAG_ACTION_FMT("MiniWave",
-                                        "VisibleCacheMissPromotedToDecode: path=%s",
-                                        res.filePath.c_str());
-                    } else {
-                        state.addPendingWaveform(res.filePath, true);
-                    }
-                    continue;
-                }
-                g_waveformRebuildRuntimeState.RecordFailure(state, res);
-                state.waveformFailed.insert(res.filePath);
-                state.meterFollowupPending.erase(res.filePath);
-                state.waveformWorker.enqueueFailurePersistence(res);
-            }
-            state.removePendingWaveform(res.filePath);
-        }
-    }
-
-    // Poll BPM analysis results (music mode)
-    {
-        const bool isMusicModePoll = (state.settings.productMode == ProductMode::Music);
-        if (isMusicModePoll) {
-            // F-033: wire GaplessEngine onTrackChanged → update currentFileId + waveform
-            if (!state.gaplessEngine.onTrackChanged) {
-                state.gaplessEngine.onTrackChanged = [&state](const std::string& newPath) {
-                    // Find file record by path in expandedTracks or searchResults
-                    for (const auto& t : state.albumGrid.expandedTracks) {
-                        if (t.filePath == newPath) {
-                            state.currentFileId = t.id;
-                            state.addPendingWaveform(newPath, false);
-                            return;
-                        }
-                    }
-                    for (const auto& r : state.searchResults) {
-                        if (r.filePath == newPath) {
-                            state.currentFileId = r.id;
-                            state.addPendingWaveform(newPath, false);
-                            return;
-                        }
-                    }
-                };
-            }
-            // Poll for auto track-transition
-            state.gaplessEngine.poll();
-
-            std::vector<MusicAnalysisResult> bpmResults;
-            state.musicAnalyzer.pollResults(bpmResults, 64); // 64/frame: handles fast-fail batch bursts
-            AppBpmBatchResultPort bpmBatchResultPort(state);
-            AppSingleMusicAnalysisResultPort singleMusicResultPort(state);
-            for (const auto& res : bpmResults) {
-                // T3 batch result: write directly to DB, no bubble.
-                // Don't gate on batchRunning() — results may still be in the
-                // poll queue after the pending count reaches zero and the flag
-                // is cleared.  P2 results always come from a batch scan.
-                if (aura::music_analysis::ProcessBpmBatchResult(
-                        ToBpmBatchResult(res), bpmBatchResultPort,
-                        bpmBatchResultPort, bpmBatchResultPort)) continue;
-
-                (void)aura::music_analysis::ProcessSingleMusicAnalysisResult(
-                    ToSingleMusicAnalysisResult(res), state.bpmGeneration,
-                    singleMusicResultPort, singleMusicResultPort,
-                    singleMusicResultPort);
-            }
-            // Auto-dismiss bubble after 10s
-            if (state.pendingBpm.isReady) {
-                state.pendingBpm.bubbleTimer += ImGui::GetIO().DeltaTime;
-                if (state.pendingBpm.bubbleTimer >= 10.0)
-                    state.pendingBpm.isReady = false;
-            }
-            // Clear tap if expired and no result showing
-            if (state.tapTempo.isExpired() && state.tapTempo.tapCount() > 0 &&
-                !state.pendingBpm.isReady)
-                state.tapTempo.reset();
-
-            // Mark T3 batch complete when queue drains
-            AppBpmBatchCompletionPort bpmBatchCompletionPort(state);
-            aura::music_analysis::CompleteBpmBatchIfDrained(
-                bpmBatchCompletionPort.snapshot(),
-                bpmBatchCompletionPort);
-        }
-
-    }
-
-    // Deferred batch cover import (after load-all finished)
-    PumpDeferredCoverImport(state);
-    // 批量封面操作（粘贴/删除，每帧处理几个）
-    PumpCoverBatchOperation(state);
-    PumpEmbedMetadataBatch(state);  // 驱动物理写入
-    // 重建所有封面（每帧处理几个）
-    PumpCoverRebuild(state);
-    // 重建全库波形缓存（流式分批，每帧提交少量）
-    PumpSelectedWaveformRebuild(state);
-    MaybeStartAdaptiveMiniWaveformFormatUpgrade(state);
-    PollBackgroundReconcileScanToast(state);
-    PumpIdleAssetBackfill(state, DetectHarkenSearchUserInteractionForIdleAssetBackfill());
-    PumpWaveformRebuild(state);
-    if (!state.dbSwitchInProgress && state.viewMode != ViewMode::Browser &&
-        aura::cover_cache::PumpPersistence()) {
-        state.database.clearSearchCountMemoryCache();
-    }
-    // Deferred cover key priming (frame-budgeted, avoids blocking on filter click)
-    // Limit background waveform submissions to 15 per frame.
-    aura::search::PumpDeferredCoverPriming(state, 15);
+    PumpFrameResults(state);
 
     // 批量封面操作进度条（Overlay 弹窗）
     if (state.coverBatchActive && state.coverBatchTotal > 1) {
@@ -49645,30 +49343,7 @@ void RenderUI(AppState& state) {
 
     const bool mergeBottomStatusIntoWaveTransportBar = showDockedWaveform;
     const bool mergeBottomStatusIntoWaveFooter = false;
-    const bool postProcessCoverRefresh =
-        state.database.consumePostProcessCoverRefresh();
-    const bool backfillCoverRefresh =
-        aura::ConsumeCoverBackfillUiRefresh(state.backfillDbGeneration);
-    if (postProcessCoverRefresh) {
-        state.invalidateCoverWallAfterDatabaseContentChange();
-#if AURA_BUILD_DIAGNOSTICS
-        DIAG_ACTION("CoverWall", "PostProcessHeavyInvalidationConsumed");
-#endif
-        MarkScanReadyToWorkCoversSatisfied(state);
-    }
-    if (backfillCoverRefresh && !state.dbSwitchInProgress) {
-        if (state.scanCoverResultsRefresh.scanGeneration == 0) {
-            state.requestCoverWallBackfillDisplayRefresh();
-#if AURA_BUILD_DIAGNOSTICS
-            DIAG_ACTION("CoverWall", "BackfillLightRefreshConsumed");
-#endif
-        }
-        MarkScanReadyToWorkCoversSatisfied(state);
-    }
-    PumpScanReadyToWorkFirstScreenCovers(state);
-    RefreshScanReadyToWorkState(state);
-    RefreshScanCompletionState(state);
-    PumpScanCoverResultsRefresh(state, backfillCoverRefresh);
+    PumpFrameScanCompletion(state);
 
     static bool s_bottomStatusWasScanning = false;
     const bool bottomStatusScanningNow = state.isScanning.load();
@@ -56508,3 +56183,321 @@ void RenderUI(AppState& state) {
     }
     LayerWorkspaceSplitterOverlays(workspaceWindow);
 } // <--- 这是 RenderUI 的最后一个大括号，必须有！
+
+// Keep the visible frame's handoff points in their original order. A host
+// without a drawable still drains the same queues, without building panels.
+static void PumpFrameResults(AppState& state) {
+    // Async search results handoff (refresh/load more/load all)
+    aura::search::Pump(
+        state,
+        [](AppState& appState, AsyncSearchResult& result) {
+            ApplyAsyncSearchDelivery(appState, result);
+        },
+        [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
+#ifdef _WIN32
+    PumpReaperFileListImportResult(state);
+#endif
+
+    // Consume completed waveform worker results.
+    // 补齐断链：如果不 poll 结果，失败的波形永远进不了 state.waveformFailed，导致每帧无限提交！
+    // Normal browsing must not drain priority-0 waveform backfill in the
+    // background. Visible/current requests use priority > 0 and still pass
+    // through throttled mode; explicit rebuild and foreground scan completion
+    // own priority-0 bulk work.
+    const bool scanForegroundWaveformDrainActive =
+        state.scanCompletionPending.load(std::memory_order_acquire) &&
+        state.scanCompletionWaveformsPending.load(std::memory_order_acquire);
+    const bool shouldThrottleWaveformWorker =
+        !scanForegroundWaveformDrainActive &&
+        (!state.waveformRebuildActive || state.audioEngine.isWaveformDetailPending());
+    state.waveformWorker.setThrottleMode(shouldThrottleWaveformWorker);
+    PumpScanWaveformBackfillQueue(state);
+#ifdef __APPLE__
+    {
+        // Visible rows first read what the library already stores, on the
+        // worker's own lookup lane, as on Windows: a rebuild, the busy-time
+        // limit or a stuck file cannot hide them. A miss is decoded only
+        // outside a rebuild (see the mini_cache_miss_no_decode handling below).
+        int submitted = 0;
+        constexpr int kVisibleMiniSubmissionsPerFrame = 4;
+        std::string filePath;
+        while (submitted < kVisibleMiniSubmissionsPerFrame &&
+               state.popNextPendingWaveform(filePath)) {
+            if (state.waveformCache.count(filePath) > 0 ||
+                state.waveformFailed.count(filePath) > 0 ||
+                state.visibleFilePaths.count(filePath) == 0) {
+                continue;
+            }
+            if (state.waveformWorker.submitVisibleCacheRequest(filePath)) {
+                ++submitted;
+            }
+        }
+    }
+#endif
+    {
+        std::vector<WaveformResult> wfResults;
+        state.waveformWorker.pollResults(wfResults, 50);  // 每帧限流 50，防止掉帧
+        for (auto& res : wfResults) {
+            if (!res.metersOnlyMerge &&
+                res.errorCode != "mini_cache_miss_no_decode" &&
+                res.errorCode != "deferred_scan_db_write" &&
+                g_selectedWaveformRebuildWorkflow.observeWorkerResult(
+                    res.filePath, res.success, res.errorCode)) {
+                ShowCurrentFileWaveformRebuildToast(state);
+            }
+            if (res.hasBackfillJob) {
+                const bool deferredDbWrite = res.errorCode == "deferred_scan_db_write";
+                const aura::BackfillCompletionOutcome outcome = res.success
+                    ? aura::BackfillCompletionOutcome::Success
+                    : (deferredDbWrite
+                        ? aura::BackfillCompletionOutcome::TransientFailure
+                        : aura::BackfillCompletionOutcome::PermanentFailure);
+                state.backfillQueue.reportOutcome(res.backfillJob, outcome);
+                if (res.success ||
+                    state.backfillQueue.itemState(res.backfillJob.fileId, res.backfillJob.kind) ==
+                        aura::BackfillItemState::FailedPermanent) {
+                    const std::string foregroundReason = res.success
+                        ? "mini_cached"
+                        : (res.errorCode.empty() ? "waveform_backfill_failed" : res.errorCode);
+                    if (CanClearBackfillPendingForJob(
+                            state,
+                            res.backfillJob,
+                            res.success,
+                            foregroundReason)) {
+                        state.database.clearBackfillPending(
+                            res.backfillJob.fileId,
+                            static_cast<int>(res.backfillJob.kind));
+                    }
+                }
+            }
+            if (res.cacheOnly) {
+                if (res.success) {
+                    state.waveformFailed.erase(res.filePath);
+                } else if (res.errorCode == "deferred_scan_db_write") {
+                    continue;
+                } else if (res.errorCode == "mini_cache_miss_no_decode") {
+                    state.waveformMiniCacheMiss.erase(res.filePath);
+                    state.removePendingWaveform(res.filePath);
+                    if (state.waveformWorker.submitVisibleRequest(res.filePath)) {
+                        DIAG_ACTION_FMT("MiniWave",
+                                        "VisibleCacheMissPromotedToDecode: path=%s",
+                                        res.filePath.c_str());
+                    } else {
+                        state.addPendingWaveform(res.filePath, true);
+                    }
+                    continue;
+                } else {
+                    state.waveformFailed.insert(res.filePath);
+                    state.waveformWorker.enqueueFailurePersistence(res);
+                }
+                state.removePendingWaveform(res.filePath);
+                continue;
+            }
+            if (res.metersOnlyMerge) {
+                if (res.success) {
+                    auto cacheIt = state.waveformCache.find(res.filePath);
+                    if (cacheIt != state.waveformCache.end()) {
+                        if (res.waveform.hasTrueRms) {
+                            cacheIt->second.trueRmsDbfs = res.waveform.trueRmsDbfs;
+                            cacheIt->second.hasTrueRms = true;
+                        }
+                        if (res.waveform.hasLoudnessData) {
+                            cacheIt->second.integratedLUFS = res.waveform.integratedLUFS;
+                            cacheIt->second.momentaryLUFS = res.waveform.momentaryLUFS;
+                            cacheIt->second.shortTermLUFS = res.waveform.shortTermLUFS;
+                            cacheIt->second.truePeakDBTP = res.waveform.truePeakDBTP;
+                            cacheIt->second.hasLoudnessData = true;
+                        }
+                        state.waveformFailed.erase(res.filePath);
+                    } else if (!res.waveform.peaks.empty()) {
+                        state.waveformCache[res.filePath] = std::move(res.waveform);
+                        state.waveformFailed.erase(res.filePath);
+                    }
+                }
+                state.meterFollowupPending.erase(res.filePath);
+                continue;
+            }
+            if (res.success) {
+                // Full rebuilds already persisted these peaks. Streaming every
+                // off-screen result into the drawing cache evicts visible minis.
+                if (res.fullRebuild &&
+                    state.visibleFilePaths.count(res.filePath) == 0 &&
+                    state.waveformCache.count(res.filePath) == 0) {
+                    InvalidateMiniWaveTextureAfterFrame(res.filePath);
+                    state.waveformFailed.erase(res.filePath);
+                    state.waveformMiniCacheMiss.erase(res.filePath);
+                    state.meterFollowupPending.erase(res.filePath);
+                    state.removePendingWaveform(res.filePath);
+                    continue;
+                }
+                if (!state.memoryBudget &&
+                    state.waveformCache.find(res.filePath) == state.waveformCache.end() &&
+                    state.waveformCache.size() >= (size_t)AppState::MAX_WAVEFORM_CACHE_SIZE) {
+                    DIAG_ACTION_FMT("MiniWave", "dataCacheTrim size=%zu limit=%d",
+                                    state.waveformCache.size(),
+                                    AppState::MAX_WAVEFORM_CACHE_SIZE);
+                    state.waveformCache.erase(state.waveformCache.begin());
+                }
+                // Invalidate stale GPU texture so it regenerates from new data
+                InvalidateMiniWaveTextureAfterFrame(res.filePath);
+                state.waveformCache[res.filePath] = std::move(res.waveform);
+                state.waveformFailed.erase(res.filePath);
+                state.waveformMiniCacheMiss.erase(res.filePath);
+                // Loudness arrived — stop tracking follow-up for this path.
+                if (state.waveformCache[res.filePath].hasLoudnessData) {
+                    state.meterFollowupPending.erase(res.filePath);
+                }
+                // Mini is displayed but meters were deferred: enqueue one
+                // low-priority follow-up while meter columns are on screen.
+                if (res.needsMeterFollowup &&
+                    state.needsMeterDataComputation &&
+                    !state.waveformCache[res.filePath].hasLoudnessData &&
+                    state.meterFollowupPending.find(res.filePath) ==
+                        state.meterFollowupPending.end()) {
+                    if (state.waveformWorker.submitMeterRequest(res.filePath, res.fileId)) {
+                        state.meterFollowupPending.insert(res.filePath);
+                    }
+                }
+            } else {
+                if (res.errorCode == "mini_cache_miss_no_decode") {
+                    if (state.holdVisibleMiniMissForRebuild(res.filePath)) continue;
+                    state.waveformMiniCacheMiss.erase(res.filePath);
+                    state.removePendingWaveform(res.filePath);
+                    if (state.waveformWorker.submitVisibleRequest(res.filePath)) {
+                        DIAG_ACTION_FMT("MiniWave",
+                                        "VisibleCacheMissPromotedToDecode: path=%s",
+                                        res.filePath.c_str());
+                    } else {
+                        state.addPendingWaveform(res.filePath, true);
+                    }
+                    continue;
+                }
+                g_waveformRebuildRuntimeState.RecordFailure(state, res);
+                state.waveformFailed.insert(res.filePath);
+                state.meterFollowupPending.erase(res.filePath);
+                state.waveformWorker.enqueueFailurePersistence(res);
+            }
+            state.removePendingWaveform(res.filePath);
+        }
+    }
+
+    // Poll BPM analysis results (music mode)
+    {
+        const bool isMusicModePoll = (state.settings.productMode == ProductMode::Music);
+        if (isMusicModePoll) {
+            // F-033: wire GaplessEngine onTrackChanged → update currentFileId + waveform
+            if (!state.gaplessEngine.onTrackChanged) {
+                state.gaplessEngine.onTrackChanged = [&state](const std::string& newPath) {
+                    // Find file record by path in expandedTracks or searchResults
+                    for (const auto& t : state.albumGrid.expandedTracks) {
+                        if (t.filePath == newPath) {
+                            state.currentFileId = t.id;
+                            state.addPendingWaveform(newPath, false);
+                            return;
+                        }
+                    }
+                    for (const auto& r : state.searchResults) {
+                        if (r.filePath == newPath) {
+                            state.currentFileId = r.id;
+                            state.addPendingWaveform(newPath, false);
+                            return;
+                        }
+                    }
+                };
+            }
+            // Poll for auto track-transition
+            state.gaplessEngine.poll();
+
+            std::vector<MusicAnalysisResult> bpmResults;
+            state.musicAnalyzer.pollResults(bpmResults, 64); // 64/frame: handles fast-fail batch bursts
+            AppBpmBatchResultPort bpmBatchResultPort(state);
+            AppSingleMusicAnalysisResultPort singleMusicResultPort(state);
+            for (const auto& res : bpmResults) {
+                // T3 batch result: write directly to DB, no bubble.
+                // Don't gate on batchRunning() — results may still be in the
+                // poll queue after the pending count reaches zero and the flag
+                // is cleared.  P2 results always come from a batch scan.
+                if (aura::music_analysis::ProcessBpmBatchResult(
+                        ToBpmBatchResult(res), bpmBatchResultPort,
+                        bpmBatchResultPort, bpmBatchResultPort)) continue;
+
+                (void)aura::music_analysis::ProcessSingleMusicAnalysisResult(
+                    ToSingleMusicAnalysisResult(res), state.bpmGeneration,
+                    singleMusicResultPort, singleMusicResultPort,
+                    singleMusicResultPort);
+            }
+            // Auto-dismiss bubble after 10s
+            if (state.pendingBpm.isReady) {
+                state.pendingBpm.bubbleTimer += ImGui::GetIO().DeltaTime;
+                if (state.pendingBpm.bubbleTimer >= 10.0)
+                    state.pendingBpm.isReady = false;
+            }
+            // Clear tap if expired and no result showing
+            if (state.tapTempo.isExpired() && state.tapTempo.tapCount() > 0 &&
+                !state.pendingBpm.isReady)
+                state.tapTempo.reset();
+
+            // Mark T3 batch complete when queue drains
+            AppBpmBatchCompletionPort bpmBatchCompletionPort(state);
+            aura::music_analysis::CompleteBpmBatchIfDrained(
+                bpmBatchCompletionPort.snapshot(),
+                bpmBatchCompletionPort);
+        }
+
+    }
+
+    // Deferred batch cover import (after load-all finished)
+    PumpDeferredCoverImport(state);
+    // 批量封面操作（粘贴/删除，每帧处理几个）
+    PumpCoverBatchOperation(state);
+    PumpEmbedMetadataBatch(state);  // 驱动物理写入
+    // 重建所有封面（每帧处理几个）
+    PumpCoverRebuild(state);
+    // 重建全库波形缓存（流式分批，每帧提交少量）
+    PumpSelectedWaveformRebuild(state);
+    MaybeStartAdaptiveMiniWaveformFormatUpgrade(state);
+    PollBackgroundReconcileScanToast(state);
+    PumpIdleAssetBackfill(state, DetectHarkenSearchUserInteractionForIdleAssetBackfill());
+    PumpWaveformRebuild(state);
+    if (!state.dbSwitchInProgress && state.viewMode != ViewMode::Browser &&
+        aura::cover_cache::PumpPersistence()) {
+        state.database.clearSearchCountMemoryCache();
+    }
+    // Deferred cover key priming (frame-budgeted, avoids blocking on filter click)
+    // Limit background waveform submissions to 15 per frame.
+    aura::search::PumpDeferredCoverPriming(state, 15);
+}
+
+static void PumpFrameScanCompletion(AppState& state) {
+    const bool postProcessCoverRefresh =
+        state.database.consumePostProcessCoverRefresh();
+    const bool backfillCoverRefresh =
+        aura::ConsumeCoverBackfillUiRefresh(state.backfillDbGeneration);
+    if (postProcessCoverRefresh) {
+        state.invalidateCoverWallAfterDatabaseContentChange();
+#if AURA_BUILD_DIAGNOSTICS
+        DIAG_ACTION("CoverWall", "PostProcessHeavyInvalidationConsumed");
+#endif
+        MarkScanReadyToWorkCoversSatisfied(state);
+    }
+    if (backfillCoverRefresh && !state.dbSwitchInProgress) {
+        if (state.scanCoverResultsRefresh.scanGeneration == 0) {
+            state.requestCoverWallBackfillDisplayRefresh();
+#if AURA_BUILD_DIAGNOSTICS
+            DIAG_ACTION("CoverWall", "BackfillLightRefreshConsumed");
+#endif
+        }
+        MarkScanReadyToWorkCoversSatisfied(state);
+    }
+    PumpScanReadyToWorkFirstScreenCovers(state);
+    RefreshScanReadyToWorkState(state);
+    RefreshScanCompletionState(state);
+    PumpScanCoverResultsRefresh(state, backfillCoverRefresh);
+}
+
+void PumpHiddenFrame(AppState& state) {
+    state.audioEngine.pumpRegionPlayback();
+    PumpExternalAiWriteBridge(state);
+    PumpFrameResults(state);
+    PumpFrameScanCompletion(state);
+}
