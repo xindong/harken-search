@@ -89,6 +89,17 @@ class MacosHostAsyncCompletionContract(unittest.TestCase):
         self.assertNotIn("FinishInfoMetadataLeave(", cancel)
         self.assertNotIn("SaveInfoMetadataDraft(", cancel)
 
+    def test_mac_defers_result_tab_switch_until_metadata_choice(self):
+        source = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        switch = source.split("if (!pendingSelectionForAnotherTab && state.activeTabIndex != ti)", 1)[1].split(
+            "state.listTabs[ti].lastActivatedAt", 1)[0]
+        steps = ["#ifdef __APPLE__", "RequestInfoMetadataLeave(state,", "targetId = tab.id",
+                 "state.listTabs[i].id == targetId", "state.pendingTabSelectionIndex = i;",
+                 "state.pendingTabSelectionIndex = state.activeTabIndex;", "else", "#endif",
+                 "state.activateTab(ti, ImGui::GetTime())"]
+        positions = [switch.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions))
+
     def test_folder_removal_and_random_pool_complete_before_shared_ui(self):
         # Windows is the reference order: folder removal result, database
         # switch result, then the random pool built for the current results.

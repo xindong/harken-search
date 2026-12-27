@@ -43565,9 +43565,24 @@ void RenderUI(AppState& state) {
                     }
                     // 当 ImGui 判定当前 Tab 被激活时，执行我们自己的状态同步
                     if (!pendingSelectionForAnotherTab && state.activeTabIndex != ti) {
-                        state.activateTab(ti, ImGui::GetTime());
-
-                        state.listTabs[ti].restoreScrollY = true;
+#ifdef __APPLE__
+                        // Keep the source results live until the draft is resolved.
+                        // The destination may move while a save is outstanding.
+                        if (RequestInfoMetadataLeave(state, [&state, targetId = tab.id] {
+                            for (int i = 0; i < static_cast<int>(state.listTabs.size()); ++i) {
+                                if (state.listTabs[i].id == targetId) {
+                                    state.pendingTabSelectionIndex = i;
+                                    break;
+                                }
+                            }
+                        })) {
+                            state.pendingTabSelectionIndex = state.activeTabIndex;
+                        } else
+#endif
+                        {
+                            state.activateTab(ti, ImGui::GetTime());
+                            state.listTabs[ti].restoreScrollY = true;
+                        }
                     }
                     state.listTabs[ti].lastActivatedAt = ImGui::GetTime();
                     ImGui::EndTabItem();
