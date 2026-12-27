@@ -6,7 +6,7 @@ the Windows frame loop and exit sequence live in WinMain (src/WindowsMain.cpp)
 and the macOS ones in src/platform/macos_app_host.mm. Compiling both platforms
 does not notice a step the Windows host gained and the Mac host never calls.
 
-This check finds three kinds of Windows/macOS differences and requires every
+This check finds Windows/macOS differences and tracked shared blocks and requires every
 one of them to be judged in docs/platform/platform-parity-ledger.json:
 
   frame-loop-call      A call in WinMain's frame loop or exit sequence that no
@@ -14,6 +14,8 @@ one of them to be judged in docs/platform/platform-parity-ledger.json:
                        not count; see "What counts as a Mac call" below).
   windows-only-block   An `#ifdef _WIN32` / `#ifndef __APPLE__` block under
                        src/ that has no `#else` branch for the other platform.
+  shared-block         Former platform gaps marked with // parity: shared on a
+                       Windows and Apple guard. Keep their history visible.
   mac-stub             A source file the macOS product build swaps in as an
                        empty implementation (`*Stub.cpp`, `*_unsupported.cpp`).
 
@@ -65,7 +67,7 @@ CMAKE_FILE = Path("CMakeLists.txt")
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp", ".mm", ".inl"}
 STUB_FILE = re.compile(r"(?:Stub|_unsupported)\.(?:c|cc|cpp|mm)$")
 CARD_ID = re.compile(r"^(?:BUG|REQ|MAC|WIN|TASK)-\d{8}-[A-Z0-9]+(?:-[A-Z0-9]+)*$")
-KINDS = ("frame-loop-call", "windows-only-block", "mac-stub")
+KINDS = ("frame-loop-call", "windows-only-block", "mac-stub", "shared-block")
 STATUSES = ("aligned", "mac-not-needed", "pending")
 
 # Same shapes the 2026-12-21 survey counted: member calls on the app state,
@@ -394,7 +396,17 @@ def scan_windows_only_blocks(root: Path) -> list[Finding]:
             continue
         lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
         seen: Counter[str] = Counter()
+        # Former gaps kept under a dual-platform guard remain auditable.
+        # Count these separately, without removing any Windows-only finding.
+        shared: Counter[str] = Counter()
+        mask = windows_only_line_mask(lines) if any("// parity: shared" in line for line in lines) else None
         for block in sorted(preprocessor_blocks(lines), key=lambda b: b.start):
+            if (mask is not None and not mask[block.start] and block.else_line is None
+                    and lines[block.start - 1].strip() == "#if defined(_WIN32) || defined(__APPLE__) // parity: shared"):
+                anchor = block_anchor(lines, block.start + 1, block.end - 1)
+                shared[anchor] += 1
+                findings.append(Finding("shared-block", f"{relative}|{anchor}|{shared[anchor]}",
+                                        f"{relative}:{block.start}", "两端共用的原平台差异项"))
             if block.condition != "win" or block.else_line is not None:
                 continue
             anchor = block_anchor(lines, max(block.start, block.header_end) + 1, block.end - 1)

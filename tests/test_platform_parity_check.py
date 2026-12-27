@@ -383,3 +383,22 @@ def test_crlf_checkout_gives_the_same_keys(mini: Path):
     path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
     crlf = [f.key for f in parity.scan_windows_only_blocks(mini)]
     assert lf == crlf
+
+
+def test_shared_anchor_must_remain_available_on_both_platforms(mini: Path):
+    _write(mini, "src/shared.cpp", """
+        #if defined(_WIN32) || defined(__APPLE__) // parity: shared
+        DrawShared();
+        #endif
+        #ifdef _WIN32
+        #if defined(_WIN32) || defined(__APPLE__) // parity: shared
+        Hidden();
+        #endif
+        #endif
+        #ifdef _WIN32 // parity: shared
+        WindowsOnly();
+        #endif
+    """)
+    hits = parity.scan_windows_only_blocks(mini)
+    assert [f.key for f in hits if f.kind == "shared-block"] == ["src/shared.cpp|DrawShared();|1"]
+    assert any(f.kind == "windows-only-block" and "WindowsOnly();" in f.key for f in hits)

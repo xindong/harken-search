@@ -27,6 +27,21 @@
 #include "AIEngine.h"
 #include "platform/filesystem.h"
 #include "AudioDragCard.h"
+#include "plugins/PluginPackageName.h"
+
+bool HoldExitForPlugins();
+void ShutdownMacPlugins();
+bool ConsumePluginLibraryChange();
+void FinishMacPluginExit() {
+    // Host::Frame still owns the plugin list and the GL context.
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+}
+void* MacPluginWindowAt(int x,int y) {
+    NSPoint point = NSMakePoint(x, NSMaxY(NSScreen.screens.firstObject.frame)-y);
+    NSInteger number = [NSWindow windowNumberAtPoint:point belowWindowWithWindowNumber:0];
+    return (__bridge void*)[NSApp windowWithWindowNumber:number];
+}
+
 #include "BackfillWorkerPool.h"
 #include "ConsentManager.h"
 #include "CoverCachedKeyItemBuilder.h"
@@ -154,6 +169,18 @@ static void ProbeTheme(const AppState& state) {
 }
 
 namespace {
+// Only the SDK's synchronous files() callback uses this modal drag state.
+// Normal Finder/DAW source and destination sessions stay asynchronous.
+struct PluginFileDrag {
+    std::function<bool(int,int)> hit;
+    bool finished=false, internal=false, external=false;
+    bool Over(id<NSDraggingInfo> sender) const {
+        NSPoint pos = [sender.draggingDestinationWindow convertPointToScreen:sender.draggingLocation];
+        ImVec2 at = ImGui_ImplOSX_DesktopPoint(pos.x,pos.y);
+        return hit((int)at.x,(int)at.y);
+    }
+};
+PluginFileDrag* pluginDrag = nullptr;
 using AudioCard = HarkenSearch::AudioDragCard::CardSpec;
 
 NSColor* DragColor(std::uint32_t rgb) {
@@ -289,7 +316,7 @@ NSImage* MacAudioDragImage(const AudioCard& card, NSURL* url) {
     _draggingFile = YES;
     _dragTransfer = std::move(transfer);
     _hiddenByDrag = NO;
-    _hideDuringDrag = card && card->hideMainDelayMs > 0;
+    _hideDuringDrag = !pluginDrag && card && card->hideMainDelayMs > 0;
     NSDraggingSession* session = [self beginDraggingSessionWithItems:items event:event source:self];
     if (session) {
         if (preview) session.draggingFormation = NSDraggingFormationNone;
@@ -317,11 +344,16 @@ NSImage* MacAudioDragImage(const AudioCard& card, NSURL* url) {
 
 - (NSDragOperation)draggingSession:(NSDraggingSession*)session
     sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    if (pluginDrag) return NSDragOperationCopy;
     return context == NSDraggingContextOutsideApplication ? NSDragOperationCopy : NSDragOperationNone;
 }
 
 - (void)draggingSession:(NSDraggingSession*)session endedAtPoint:(NSPoint)point
               operation:(NSDragOperation)operation {
+    if (pluginDrag) {
+        pluginDrag->external = !pluginDrag->internal && operation != NSDragOperationNone;
+        pluginDrag->finished = true;
+    }
     _dragTransfer.reset();
     _draggingFile = NO;
     [_dragHideTimer invalidate];
@@ -389,6 +421,26 @@ static bool StartMacFileDrag(const std::vector<std::string>& paths, bool reaperT
 // Every file the shared row, browser and Similar Sounds drags hand over, in one session.
 bool StartMacAudioFileDrags(const std::vector<std::string>& paths, const AudioCard& card) {
     return StartMacFileDrag(paths, false, {}, &card);
+}
+
+bool StartMacPluginFileDrag(const std::vector<std::string>& paths, const AudioCard& card,
+                            std::function<bool(int,int)> hit, bool& dropped) {
+    if (pluginDrag) return false;
+    PluginFileDrag drag{std::move(hit)};
+    pluginDrag = &drag;
+    if (StartMacFileDrag(paths,false,{},&card)) {
+        while (!drag.finished) {
+            @autoreleasepool {
+                NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                    untilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]
+                    inMode:NSDefaultRunLoopMode dequeue:YES];
+                if (event) [NSApp sendEvent:event];
+            }
+        }
+    }
+    pluginDrag = nullptr;
+    dropped = drag.internal;
+    return drag.external;
 }
 
 bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
@@ -516,6 +568,7 @@ static void PumpFinderDropImport(AppState& state) {
 }
 
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    if (pluginDrag) return pluginDrag->Over(sender) ? NSDragOperationCopy : NSDragOperationNone;
     self.finderDropHover = ([sender draggingSourceOperationMask] & NSDragOperationCopy) != 0 &&
         [[sender draggingPasteboard] availableTypeFromArray:@[NSPasteboardTypeFileURL]] != nil;
     return self.finderDropHover ? NSDragOperationCopy : NSDragOperationNone;
@@ -543,11 +596,19 @@ static void PumpFinderDropImport(AppState& state) {
 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
     self.finderDropHover = NO;
+    if (pluginDrag) {
+        pluginDrag->internal = pluginDrag->Over(sender);
+        return pluginDrag->internal;
+    }
     if (!g_appState || ([sender draggingSourceOperationMask] & NSDragOperationCopy) == 0) return NO;
     NSArray<NSURL*>* urls = [[sender draggingPasteboard] readObjectsForClasses:@[[NSURL class]]
         options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
     if (urls.count == 0) return NO;
     AppState& state = *g_appState;
+    if (urls.count == 1 && harken::plugins::IsPackageName(urls.firstObject.path.UTF8String ?: "")) {
+        state.pluginPackages.emplace_back(urls.firstObject.path.UTF8String);
+        return YES;
+    }
     if (state.isScanning.load() || g_finderDropImport.result.valid()) {
         [self showFinderDropNotice:L(ScanUi_FinderDropBusy)];
         return NO;
@@ -1088,6 +1149,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 }
 
 - (void)renderFrame {
+    if (pluginDrag) return;
     if (self.shouldClose || !_appState) return;
     if (_welcomeWebView) {
         if (_startupBackdrop || !_welcomeContinued || !_loadingPageReady) return;
@@ -1247,8 +1309,11 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         FlushSettingsDirty(state);
         ProcessPendingProductModeToggle(state);
         UpdateContinuousPlayback(state);
+        const bool pluginImport = ConsumePluginLibraryChange();
         if (state.reaperImportTitlePending) {
             state.reaperImportTitlePending = false;
+            UpdateDatabaseWindowTitle(self.window, state);
+        } else if (pluginImport) {
             UpdateDatabaseWindowTitle(self.window, state);
         }
     }
@@ -1355,14 +1420,27 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 }
 
 - (BOOL)windowShouldClose:(NSWindow*)sender {
-    self.shouldClose = YES;
-    Platform::Shim::RegisterMainWindow(nullptr);
     [NSApp terminate:nil];
-    return YES;
+    return NO; // Keep the window alive if a plugin asks the user to decide.
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
+    if (pluginDrag) return NSTerminateCancel;
+    if (_appState && HoldExitForPlugins()) {
+        [NSApp unhide:nil];
+        if (self.window.miniaturized) [self.window deminiaturize:nil];
+        [self.window makeKeyAndOrderFront:nil];
+        [self wakeFrames];
+        return NSTerminateCancel;
+    }
+    self.shouldClose = YES;
+    return NSTerminateNow;
 }
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
     if (!_appState) return;  // Consent ended before ImGui and the backends started.
+    [[self.glView openGLContext] makeCurrentContext];
+    ShutdownMacPlugins();
     Platform::MacHotkey::Reset();
     Platform::Shim::RegisterMainWindow(nullptr);
     [self.renderTimer invalidate];
