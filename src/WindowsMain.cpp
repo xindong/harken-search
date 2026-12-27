@@ -58,7 +58,7 @@
 #if defined(HARKEN_YAMNET_QA_SCAN)
 #include "YamnetQaScan.h"
 #endif
-#include "SettingsDialogState.h"
+#include "AppearanceFrame.h"
 #include "FileInfoPanel.h"
 #include "Version.h"
 #include "RelinkWorkflow.h"
@@ -10141,45 +10141,8 @@ static ImFont* AddFontFromCandidates(ImGuiIO& io,
     return nullptr;
 }
 
-struct BundledUiFont {
-    const char* filename;
-    const ImWchar* exclusions;
-    std::vector<char> bytes;
-    bool loaded = false;
-
-    ImFont* Add(ImFontAtlas* atlas, float pixels, const ImFontConfig& base, bool merge) {
-        if (!loaded) {
-            loaded = true;
-            const auto path = std::filesystem::u8path(GetExeDirUtf8()) / "assets" / "fonts" / filename;
-            const auto loaded = Platform::FileSystem::ReadFileBytes(path.u8string());
-            bytes.assign(loaded.begin(), loaded.end());
-        }
-        if (bytes.empty()) return nullptr;
-        ImFontConfig config = base;
-        config.MergeMode = merge;
-        config.GlyphExcludeRanges = exclusions;
-        config.FontDataOwnedByAtlas = false;
-        std::snprintf(config.Name, sizeof(config.Name), "%s", filename);
-        return atlas->AddFontFromMemoryTTF(bytes.data(), static_cast<int>(bytes.size()), pixels, &config);
-    }
-};
-
-static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSize, float listPixelSize,
+void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSize, float listPixelSize,
                         const UiFontFamilies& families) {
-    static const ImWchar chineseExclusions[] = {
-        0x0001, 0x2E7F, 0x3040, 0x30FF, 0x3130, 0x319F, 0x31C0, 0x33FF,
-        0xA000, 0xF8FF, 0xFB00, 0xFE0F, 0xFE20, 0xFE2F, 0xFE50, 0xFF00,
-        0xFF61, IM_UNICODE_CODEPOINT_MAX, 0,
-    };
-    static const ImWchar englishExclusions[] = {
-        0x0001, 0x0040, 0x005B, 0x0060, 0x007B, 0x00BF, 0x00D7, 0x00D7,
-        0x00F7, 0x00F7, 0x0250, 0x02FF, 0x0370, 0x1DFF, 0x1F00, IM_UNICODE_CODEPOINT_MAX, 0,
-    };
-    static const ImWchar numeralExclusions[] = {0x0001, 0x002F, 0x003A, IM_UNICODE_CODEPOINT_MAX, 0};
-    static BundledUiFont chinese{"SourceHanSansSC-Regular.otf", chineseExclusions};
-    static BundledUiFont english{"Inter.ttf", englishExclusions};
-    static BundledUiFont numerals{"JetBrainsMono-Regular.ttf", numeralExclusions};
-
     const char* uiRegularLatinBase[] = {
         "C:\\Windows\\Fonts\\SegoeUIVF.ttf", // Segoe UI Variable (Win11, closer to WebUI style)
         "C:\\Windows\\Fonts\\segoeui.ttf",   // Segoe UI fallback
@@ -10248,18 +10211,7 @@ static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSi
         0,
     };
     auto preferred = [&](float pixels, const ImFontConfig& config) {
-        ImFont* font = nullptr;
-        if (families.numerals)
-            font = numerals.Add(io.Fonts, pixels, config, false);
-        if (families.english) {
-            if (auto* added = english.Add(io.Fonts, pixels, config, font != nullptr))
-                font = added;
-        }
-        if (families.chinese) {
-            if (auto* added = chinese.Add(io.Fonts, pixels, config, font != nullptr))
-                font = added;
-        }
-        return font;
+        return aura::ui::AddPreferredFonts(*io.Fonts, pixels, config, families);
     };
 
     auto buildText = [&](float pixels, const auto& latinPaths, const auto& cjkPaths) {
@@ -10452,45 +10404,11 @@ MenuTextScope::~MenuTextScope() {
     g_inReadingScope = prev;
 }
 
-// UI Scaling (Scheme B): rebuild fonts + scale style sizes (debounced)
-
-static void RebuildImGuiFontsForSizePx(float chromePx, float readingPx, float listPx,
-                                      const UiFontFamilies& families) {
-    ImGuiIO& io = ImGui::GetIO();
-    io.Fonts->Clear();
-    LoadUiFonts(io, chromePx, readingPx, listPx, families);
-    io.Fonts->Build();
-    // Recreate GPU resources (OpenGL backend). Fonts texture is part of device objects.
-    ImGui_ImplOpenGL3_DestroyDeviceObjects();
-    ImGui_ImplOpenGL3_CreateDeviceObjects();
-}
-
-static int SnapUiFontSizePx(int px) {
-    int best = kFontSteps[0];
-    int bestDist = abs(px - best);
-    for (int i = 1; i < kFontStepCount; ++i) {
-        int d = abs(px - kFontSteps[i]);
-        if (d < bestDist) {
-            best = kFontSteps[i];
-            bestDist = d;
-        }
-    }
-    return best;
-}
-
 // The sequence itself lives in main.cpp (ApplyThemeForSettings) so the macOS
 // host and this host share exactly one theme path; this keeps the historical
 // name used by the frame loop and startup below.
 static void ApplyThemeAndScaleForSettings(const AppState& state, float scale) {
     ApplyThemeForSettings(state, scale);
-}
-
-static ImVec4 GetThemeClearColor() {
-    const ImVec4 bg = ThemeColors::current().mainWindowBG;
-    if (bg.w > 0.0f) {
-        return bg;
-    }
-    return ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
 }
 
 static ImVec4 GetHybridSeamClearColor() {
@@ -10532,72 +10450,6 @@ static float MainWindowUiDpiScale() {
 #endif
     const float nativeScale = g_hwnd ? static_cast<float>(GetDpiForWindow(g_hwnd)) / 96.0f : 1.0f;
     return aura::ui::dpi::SanitizeScale(nativeScale);
-}
-
-static void UpdateImGuiUiScaleSchemeB(const AppState& state) {
-    static float s_lastRebuiltReadingPx = -1.0f;
-    static float s_lastRebuiltListPx    = -1.0f;
-    static UiFontFamilies s_lastFontFamilies;
-    static int s_lastTheme = -9999;
-    static bool s_lastUseCustom = false;
-    static float s_lastDpiScale = 0.0f;
-
-    const int requestedReading = SnapUiFontSizePx(std::clamp(state.settings.readingFontSize, 10, kMaxReadingFontPx));
-    const int requestedList    = SnapUiFontSizePx(std::clamp(state.settings.listFontSize, 10, kMaxListFontPx));
-    const int themeNow = (int)state.settings.theme;
-    const bool useCustomNow = state.settings.useCustomColors;
-
-    ImGuiIO& io = ImGui::GetIO();
-    io.FontGlobalScale = 1.0f;
-
-    const float dpiScale = MainWindowUiDpiScale();
-
-    // Application-level interface scale. Published before NewFrame so the whole
-    // UI reads one composed multiplier; FontScaleMain is ImGui's own "the app was
-    // scaled" knob, which keeps text crisp at any ratio.
-    static int s_lastInterfacePercent = -1;
-    const int interfacePercent =
-        aura::ui::dpi::ResolveInterfaceScalePercent(state.settings.uiScalePercent);
-    const float interfaceScale = aura::ui::dpi::InterfaceScaleFactor(interfacePercent);
-    aura::ui::dpi::SetInterfaceScalePercent(interfacePercent);
-    ImGui::GetStyle().FontScaleMain = interfaceScale;
-    const bool interfaceChanged = s_lastInterfacePercent != interfacePercent;
-    s_lastInterfacePercent = interfacePercent;
-
-    const float chromeScale =
-        ((float)kChromeFontPx / kTypographyBasePx) * dpiScale * interfaceScale;
-    const bool dpiChanged = dpiScale != s_lastDpiScale;
-
-    const bool needFontRebuild = (s_lastRebuiltReadingPx != (float)requestedReading) ||
-                                 (s_lastRebuiltListPx    != (float)requestedList) ||
-                                 !(s_lastFontFamilies == state.settings.uiFontFamilies);
-    if (needFontRebuild) {
-        RebuildImGuiFontsForSizePx((float)kChromeFontPx, (float)requestedReading, (float)requestedList,
-                                   state.settings.uiFontFamilies);
-        s_lastRebuiltReadingPx = (float)requestedReading;
-        s_lastRebuiltListPx    = (float)requestedList;
-        s_lastFontFamilies = state.settings.uiFontFamilies;
-    }
-
-    const bool themeChanged = (themeNow != s_lastTheme) || (useCustomNow != s_lastUseCustom);
-    const bool chromePending = ThemeColors::hasPendingUiChromeResync();
-
-    if (themeChanged || needFontRebuild || chromePending || dpiChanged || interfaceChanged) {
-        const bool editorPreviewChromeOnly =
-            !themeChanged && !needFontRebuild && state.showThemeEditor &&
-            ThemeColors::customized();
-        if (editorPreviewChromeOnly) {
-            ThemeColors::applyToImGui();
-            ImGui::GetStyle().ScaleAllSizes(chromeScale);
-            ThemeColors::discardPendingUiChromeResync();
-        } else {
-            ApplyThemeAndScaleForSettings(state, chromeScale);
-        }
-        s_lastTheme = themeNow;
-        s_lastUseCustom = useCustomNow;
-        s_lastDpiScale = dpiScale;
-    }
-    ImGui::GetStyle().FontScaleDpi = dpiScale;
 }
 
 // OpenGL Context Creation
@@ -14210,7 +14062,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // Scheme B: dynamic UI scale (font rebuild + style scaling, debounced)
         harken::theme_schedule::Tick(state);
         harken::settings::BeginAppearancePreview(state);
-        UpdateImGuiUiScaleSchemeB(state);
+        UpdateImGuiUiScaleSchemeB(state, MainWindowUiDpiScale());
 
         // Start ImGui frame
         ImGui_ImplOpenGL3_NewFrame();

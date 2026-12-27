@@ -1,4 +1,6 @@
 #include "AppState.h"
+#include "BundledUiFonts.h"
+#include <cstring>
 #include "WindowsMain.h"
 #include "imgui_internal.h"
 #include "ui/TextInk.h"
@@ -181,6 +183,32 @@ int main() {
                     "atlas rebuild preserves emoji and supplementary symbols");
     ImGui::EndFrame();
     passed &= CheckLocalizedFixedHeightButtons();
+
+    // Use the real bundled files. Check the selected glyph source, not just
+    // whether a fallback happened to contain the same codepoint.
+    io.Fonts->Clear();
+    LoadUiFonts(io, kChromeFontPx, 20, 24, {true, true, true});
+    ImGui::NewFrame();
+    auto from = [](ImFont* face, ImWchar cp, const char* name) {
+        const auto* glyph = face->GetFontBaked(face->LegacySize)->FindGlyphNoFallback(cp);
+        return glyph && glyph->SourceIdx < face->Sources.Size &&
+               std::strcmp(face->Sources[glyph->SourceIdx]->Name, name) == 0;
+    };
+    for (auto* face : {GetUIFontRegular(), GetMenuUIFont(), GetUIListFont(), GetUIListEmphasis(), GetUIListMono()}) {
+        passed &= Check(from(face, 'A', "Inter.ttf") && from(face, '5', "JetBrainsMono-Regular.ttf") &&
+                        from(face, 0x98CE, "SourceHanSansSC-Regular.otf"), "preferred font owns its script");
+    }
+    passed &= Check(GetMenuUIFont()->LegacySize == 20 && GetUIListFont()->LegacySize == 24 &&
+                    HasCaptionGlyphs(GetUIFontRegular()) && HasColoredEmoji(GetUIListFont(), 0x1F4A5) &&
+                    HasGlyph(GetUIListFont(), filenameGlyph), "bundled choices preserve roles and fallbacks");
+    ImGui::EndFrame();
+    io.Fonts->Clear();
+    LoadUiFonts(io, kChromeFontPx, 18, 18, {});
+    ImGui::NewFrame();
+    passed &= Check(GetUIListFont()->LegacySize == 18 && GetMenuUIFont()->LegacySize == 18 &&
+                    !from(GetUIListFont(), 'A', "Inter.ttf") && HasGlyph(GetUIListFont(), 'A'),
+                    "reverting the draft restores native faces and both sizes");
+    ImGui::EndFrame();
     ImGui::DestroyContext();
     return passed ? 0 : 1;
 }

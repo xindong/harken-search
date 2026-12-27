@@ -42,7 +42,7 @@
 #include "RelinkWorkflow.h"
 #include "StartupWebUi.h"
 #include "Theme.h"
-#include "ThemeSchedule.h"
+#include "AppearanceFrame.h"
 #include "UIRenderer.h"
 #include "Utils.h"
 #include "Version.h"
@@ -102,34 +102,8 @@ static void ProbeInput(const ImGuiIO& io) {
     lastDown[2] = io.MouseDown[2];
 }
 
-// Appearance upkeep, mirroring the Windows frame loop: the scheduled/imported
-// appearance ticks every frame, and the theme is re-applied only when the
-// choice changes or a surface (theme editor, scheduled appearance) asked for a
-// resync. Colors always come from ThemeColors, never from this host.
-static void UpdateThemeForFrame(AppState& state) {
-    harken::theme_schedule::Tick(state);
-    static int lastTheme = -9999;
-    static int lastInterfacePercent = -1;
-    static bool lastUseCustomColors = false;
-    static bool lastShowThemeEditor = false;
-    const int themeNow = static_cast<int>(state.settings.theme);
-    const bool useCustomNow = state.settings.useCustomColors;
-    const bool editorNow = state.showThemeEditor;
-    const int interfacePercent = aura::ui::dpi::ResolveInterfaceScalePercent(state.settings.uiScalePercent);
-    if (themeNow == lastTheme && useCustomNow == lastUseCustomColors &&
-        editorNow == lastShowThemeEditor && interfacePercent == lastInterfacePercent &&
-        !ThemeColors::hasPendingUiChromeResync()) {
-        return;
-    }
-    const float interfaceScale = aura::ui::dpi::InterfaceScaleFactor(interfacePercent);
-    aura::ui::dpi::SetInterfaceScalePercent(interfacePercent);
-    ApplyThemeForSettings(state, interfaceScale);
-    ImGui::GetStyle().FontScaleMain = interfaceScale;
-    lastTheme = themeNow;
-    lastInterfacePercent = interfacePercent;
-    lastUseCustomColors = useCustomNow;
-    lastShowThemeEditor = editorNow;
-}
+// Cocoa reports layout in points. Backing density is handled by the renderer.
+static float MainWindowUiDpiScale() { return 1.0f; }
 
 // Theme probe: HARKEN_THEME_PROBE=1 prints the palette the frame actually
 // paints with, so an evidence run can be checked token by token against the
@@ -143,6 +117,18 @@ static void ProbeTheme(const AppState& state) {
                (unsigned)((int)(c.y * 255.0f + 0.5f) << 8) |
                (unsigned)(int)(c.z * 255.0f + 0.5f);
     };
+    // Include draft, restore and commit transitions without logging every frame.
+    static std::string previous;
+    const auto& families = state.settings.uiFontFamilies;
+    char sample[256];
+    std::snprintf(sample, sizeof(sample),
+        "theme=%d preview=%d reading=%.0f list=%.0f families=%d%d%d scale=%d clear=#%06x",
+        static_cast<int>(state.settings.theme), int(harken::settings::AppearancePreview().Active()),
+        GetMenuUIFont()->LegacySize, GetUIListFont()->LegacySize, int(families.chinese),
+        int(families.english), int(families.numerals), state.settings.uiScalePercent, hex(GetThemeClearColor()));
+    if (previous == sample) return;
+    previous = sample;
+    std::fprintf(stderr, "[appearance] frame=%d %s\n", ImGui::GetFrameCount(), sample);
     std::fprintf(stderr,
                  "[theme] theme=%d useCustomColors=%d customized=%d light=%d\n",
                  static_cast<int>(state.settings.theme),
@@ -967,7 +953,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     // from ThemeColors through the shared ApplyThemeForSettings entry.
     harken::theme_schedule::Initialize(g_appSettingsPathUtf8);
     harken::theme_schedule::Tick(*_appState, true);
-    UpdateThemeForFrame(*_appState);
+    UpdateImGuiUiScaleSchemeB(*_appState, MainWindowUiDpiScale());
     _reopenLibrary = !_appState->currentDbPathUtf8.empty() &&
         PathExistsUtf8(_appState->currentDbPathUtf8);
     [self showStartupPages];
@@ -1145,8 +1131,13 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     }
     [[self.glView openGLContext] makeCurrentContext];
 
-    if (g_appState) UpdateThemeForFrame(*g_appState);
-    if (g_appState && ImGui::GetFrameCount() == 1) ProbeTheme(*g_appState);
+    const bool submitUI = visible || ImGui::GetPlatformIO().Viewports.Size > 1;
+    if (_appState) {
+        harken::theme_schedule::Tick(*_appState);
+        if (submitUI && !_startup.active()) harken::settings::BeginAppearancePreview(*_appState);
+        UpdateImGuiUiScaleSchemeB(*_appState, MainWindowUiDpiScale());
+    }
+    if (_appState) ProbeTheme(*_appState);
 
     ImGui_ImplOpenGL3_NewFrame();
     Platform::MacViewports::UpdateScreens();
@@ -1243,9 +1234,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         // UpdatePlatformWindows retires windows omitted from a frame. Keep
         // existing panels submitted at the hidden cadence so uncovering only
         // a panel can wake rendering. EndFrame below skips all presentation.
-        const bool submitUI = visible || ImGui::GetPlatformIO().Viewports.Size > 1;
         if (submitUI) {
             RenderUI(state);
+            harken::settings::EndAppearancePreview(state);
             GuardInfoMetadataContext(state);
             RenderInfoMetadataLeavePrompt(state);
         } else {
@@ -1278,7 +1269,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         const int width = static_cast<int>(bounds.size.width);
         const int height = static_cast<int>(bounds.size.height);
         glViewport(0, 0, width, height);
-        const ImVec4 clear = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+        const ImVec4 clear = GetThemeClearColor();
         glClearColor(clear.x, clear.y, clear.z, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
