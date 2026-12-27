@@ -1005,6 +1005,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         AppendDiagLogLine(L"STARTUP: audioEngine.initialize failed; continuing without playback");
     }
     LoadAppSettings(*_appState);
+    StartDesktopMusicAnalysis(_appState->musicAnalyzer);
     AIEngineConfig aiConfig;
     aiConfig.modelPath = GetDefaultModelDir();
     aiConfig.modelName = _appState->aiModelName;
@@ -1459,6 +1460,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     [[self.glView openGLContext] makeCurrentContext];
     if (_appState) {
         WaitForDatabaseSwitchThread();
+        _appState->musicAnalyzer.stop();
         _appState->waveformWorker.stop();
         _appState->searchWorker.stop();
         _appState->requestCancelScanTask();

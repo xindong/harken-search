@@ -1438,11 +1438,12 @@
    "mac": "Windows 默认/公开版同样不链接 GPL 的 aubio（AURO_ENABLE_AUBIO_BPM 默认 OFF），也用 BpmDetectorStub，两端一致"
   },
   {
-   "kind": "mac-stub",
-   "key": "src/KeyDetectorStub.cpp",
-   "status": "pending",
+   "kind": "shared-block",
+   "key": "src/MusicAnalyzer.h|inline void StartDesktopMusicAnalysis(MusicAnalyzer& analyzer) {|1",
+   "status": "aligned",
    "feature": "调性（Key）检测",
-   "card": "REQ-20261221-MAC-KEY-DETECT"
+   "card": "REQ-20261221-MAC-KEY-DETECT",
+   "mac": "macos_app_host.mm 和 WindowsMain.cpp 共用 StartDesktopMusicAnalysis，Music 预设下经 MusicAnalyzer 调用 KeyDetector.cpp，调性与 Camelot 码回写资料库"
   },
   {
    "kind": "mac-stub",

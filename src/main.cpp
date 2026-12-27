@@ -11055,6 +11055,12 @@ public:
     void markAnalysisComplete() override { state_.pendingBpm.isAnalyzing = false; }
     void applyPendingUpdate(
         const aura::music_analysis::SingleMusicPendingUpdate& update) override {
+#ifdef __APPLE__
+        // An explicit Key action has no tempo result to present. The common
+        // workflow already persisted the key and refreshed the matching row.
+        if (state_.keyOnlyGeneration != 0 &&
+            state_.keyOnlyGeneration == state_.bpmGeneration) return;
+#endif
         if (update.applyBpm) {
             state_.pendingBpm.bpm = update.bpm;
             state_.pendingBpm.confidence = update.bpmConfidence;
@@ -11079,6 +11085,9 @@ public:
     void applyKeyToFirstMatchingRecord(
         std::int64_t fileId, const std::string& key,
         const std::string& camelot, float confidence) override {
+#ifdef __APPLE__
+        if (fileId == state_.currentFileId) ++state_.musicKeyRevision;
+#endif
         for (auto& record : state_.searchResults) {
             if (record.id != fileId) continue;
             record.musicalKey = key;
@@ -12605,6 +12614,13 @@ static bool SwitchDatabase(AppState& state,
     state.folderRemovalPhase = HarkenSearch::LibraryTaskPhase::Idle;
     state.folderRemovalDetails = false;
     state.backfillQueue.onDbClosing(state.backfillDbGeneration);
+#ifdef __APPLE__
+    // IDs may be reused in the next library. Discard late analysis results.
+    ++state.bpmGeneration;
+    ++state.musicKeyRevision;
+    state.musicAnalyzer.cancelAll();
+    state.pendingBpm = {};
+#endif
 
 // 主线程必须做的事：GPU 资源释放 + UI 数据结构清理（一帧内完成）
     state.sameFolderScanActive = false;
@@ -48319,6 +48335,9 @@ void RenderUI(AppState& state) {
                                 : std::string(L(Meta_ReanalyzeKey));
                             if (ImGui::MenuItem(keyLabel.c_str())) {
                                 uint64_t gen = ++state.bpmGeneration;
+#ifdef __APPLE__
+                                state.keyOnlyGeneration = gen;
+#endif
                                 for (const auto& r : selectedRecords) {
                                     if (r.filePath.empty()) continue;
                                     MusicAnalysisRequest req;
@@ -50253,6 +50272,14 @@ void RenderUI(AppState& state) {
             static float s_keyBpmKeyConf = 0.0f;
             static float s_keyBpmBpmConf = 0.0f;
 
+#ifdef __APPLE__
+            // A completed analysis can change the key without changing selection.
+            static uint64_t cachedKeyRevision = 0;
+            if (cachedKeyRevision != state.musicKeyRevision) {
+                cachedKeyRevision = state.musicKeyRevision;
+                s_keyBpmCachedId = -1;
+            }
+#endif
             if (state.currentFileId != s_keyBpmCachedId) {
                 s_keyBpmCachedId = state.currentFileId;
                 s_keyBpmKey.clear();

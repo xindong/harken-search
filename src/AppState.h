@@ -3496,6 +3496,10 @@ struct AppState {
     // BPM / Music Analysis State (F-033, music mode only)
     // -----------------------------------------------------------------
     MusicAnalyzer musicAnalyzer;
+#ifdef __APPLE__
+    uint64_t keyOnlyGeneration = 0;
+    uint64_t musicKeyRevision = 0;
+#endif
     MusicQueue    musicQueue;
     GaplessEngine gaplessEngine;
     TapTempoAccumulator tapTempo;

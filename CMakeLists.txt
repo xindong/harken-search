@@ -957,9 +957,22 @@ elseif(APPLE)
         src/platform/macos_consent.mm
     )
     set_source_files_properties(src/platform/whisper_macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    # Only the aubio-based detectors need substitutes on macOS.
-    list(REMOVE_ITEM APP_SOURCES src/BpmDetector.cpp src/KeyDetector.cpp)
-    list(APPEND APP_SOURCES src/BpmDetectorStub.cpp src/KeyDetectorStub.cpp)
+    # KeyDetector uses the shared audio reader. Only BPM needs GPL aubio.
+    list(REMOVE_ITEM APP_SOURCES src/BpmDetector.cpp)
+    list(APPEND APP_SOURCES src/BpmDetectorStub.cpp)
+
+    add_executable(TestMacKeyDetector EXCLUDE_FROM_ALL
+        tests/test_key_detector_macos.cpp
+        src/MusicAnalyzer.cpp
+        src/MoodAnalyzer.cpp
+        src/BpmDetectorStub.cpp
+        tests/miniaudio_impl.cpp
+        src/KeyDetector.cpp
+        src/platform/audio_file_miniaudio.cpp
+    )
+    target_include_directories(TestMacKeyDetector PRIVATE src thirdparty)
+    target_compile_features(TestMacKeyDetector PRIVATE cxx_std_17)
+    add_test(NAME MacKeyDetector COMMAND TestMacKeyDetector "${CMAKE_CURRENT_BINARY_DIR}/key-detector-test.wav")
 endif()
 
 if(NOT APPLE AND NOT WIN32)

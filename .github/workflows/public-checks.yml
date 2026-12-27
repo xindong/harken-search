@@ -212,6 +212,7 @@ jobs:
           TestWavPackDecode
           TestWmaDecodeSupport
           TestDatabaseAudioProbeIntegration
+          TestMacKeyDetector
           TestWaveformRebuildRecordWorkflow
           TestMiniWaveformWhileBusy
           HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary TestExternalAiBridgeServer
@@ -265,6 +266,14 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit aac-tests.xml
           -R "^(TestWmaDecodeSupport|TestDatabaseAudioProbeIntegration)$"
+      - name: Run macOS key detection regression
+        run: |
+          ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^MacKeyDetector$"
+          python -m pytest -q tests/test_macos_key_detection.py
+          # A standalone test can pass even if the app never starts its analysis workers.
+          nm -arch arm64 -C build/macos/HarkenSearch.app/Contents/MacOS/HarkenSearch > build/macos/app-symbols.txt
+          grep -F 'MusicAnalyzer::workerLoop(' build/macos/app-symbols.txt
+          grep -F 'KeyDetector::detectFile(' build/macos/app-symbols.txt
       - name: Run database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit database-tests.xml

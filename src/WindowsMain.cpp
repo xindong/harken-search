@@ -13571,7 +13571,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     // 2.1 启动异步 worker（波形 + 搜索 + BPM），越早启动越早可用
                     state.waveformWorker.start(&state.database, aura::RecommendedWaveformWorkerThreads());
                     state.searchWorker.start(&state.database);
-                    state.musicAnalyzer.start(2); // BPM worker threads
+                    StartDesktopMusicAnalysis(state.musicAnalyzer);
 
                     report(3, kStartupPhaseTotal, L(Splash_StageCoverWarm));
 
