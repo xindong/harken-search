@@ -34,6 +34,7 @@
 #include "CoverModule.h"
 #include "DatabaseWindowTitle.h"
 #include "FileBrowser.h"
+#include "FileInfoPanel.h"
 #include "FramePacing.h"
 #include "Localization.h"
 #include "ModuleUI.h"
@@ -1243,8 +1244,13 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         // existing panels submitted at the hidden cadence so uncovering only
         // a panel can wake rendering. EndFrame below skips all presentation.
         const bool submitUI = visible || ImGui::GetPlatformIO().Viewports.Size > 1;
-        if (submitUI) RenderUI(state);
-        else PumpHiddenFrame(state);
+        if (submitUI) {
+            RenderUI(state);
+            GuardInfoMetadataContext(state);
+            RenderInfoMetadataLeavePrompt(state);
+        } else {
+            PumpHiddenFrame(state);
+        }
         FlushSettingsDirty(state);
         UpdateContinuousPlayback(state);
         if (state.reaperImportTitlePending) {

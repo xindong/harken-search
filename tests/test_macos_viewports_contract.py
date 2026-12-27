@@ -31,7 +31,7 @@ def test_finish_hidden_and_visible_frames_and_restore_main_context():
 
 def test_occluded_panels_stay_submitted_without_presenting_buffers():
     in_order(HOST, "const bool submitUI = visible || ImGui::GetPlatformIO().Viewports.Size > 1;",
-             "if (submitUI) RenderUI(state);", "else PumpHiddenFrame(state);",
+             "if (submitUI) {", "RenderUI(state);", "} else {", "PumpHiddenFrame(state);",
              "if (!visible) {", "ImGui::EndFrame();", "ImGui::UpdatePlatformWindows();",
              "if (visible) ImGui::RenderPlatformWindowsDefault();", "if (mainVisible)")
 
