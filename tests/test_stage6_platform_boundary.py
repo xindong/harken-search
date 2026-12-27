@@ -920,20 +920,16 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
 
     def test_main_temp_drag_alias_lifecycle_uses_filesystem_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        cleanup = source.split("static void TrackTempDragFile", 1)[1].split(
-            "static std::string CreateTempAliasForFile", 1
-        )[0]
-        alias = source.split("static std::string CreateTempAliasForFile", 1)[1].split(
-            "static void SplitFileNameUtf8", 1
-        )[0]
-
-        self.assertIn("Platform::FileSystem::RemoveFile(g_tempDragFiles.front());", cleanup)
+        cleanup = source.split("static void TrackTempDragFile", 1)[1].split("namespace drag_export", 1)[0]
+        self.assertIn("Platform::FileSystem::RemoveFile(g_tempDragFiles.front().path);", cleanup)
+        self.assertIn("if (!g_tempDragFiles.front().owner)", cleanup)
         self.assertNotIn("DeleteFileW", cleanup)
-        self.assertIn("#ifdef CopyFile\n#undef CopyFile\n#endif", source)
-        self.assertIn(
-            "Platform::FileSystem::CopyFile(originalPathUtf8, dstUtf8, false);", alias
-        )
+        alias = (ROOT / "src/DragRenderFile.h").read_text(encoding="utf-8")
+        self.assertIn("fs::create_hard_link(src, dst, ec)", alias)
+        self.assertIn("fs::copy_file(src, dst, fs::copy_options::none, ec)", alias)
         self.assertNotIn("CopyFileW", alias)
+        self.assertEqual(source.count("if (!output.publish())"), 2)
+        self.assertEqual(source.count("TrackTempDragFile(tempFile);"), 2)
 
     def test_windows_main_foreground_pid_uses_system_pal(self) -> None:
         header = (ROOT / "src" / "platform" / "system.h").read_text(encoding="utf-8")

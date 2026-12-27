@@ -615,10 +615,10 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/AudioDragCard.h|#include <functional>|1",
-   "status": "pending",
+   "key": "src/AudioDragCard.h|bool RenderToPixels(const CardSpec& spec, float scaleX, float scaleY,|1",
+   "status": "aligned",
    "feature": "拖出文件时的波形小卡",
-   "card": "REQ-20261221-MAC-DRAG-CARD"
+   "mac": "Mac 在 macos_app_host.mm 用 NSDraggingItem 展示共用 CardSpec 的波形、文件名与多选计数。"
   },
   {
    "kind": "windows-only-block",
@@ -1163,16 +1163,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/main.cpp|static bool g_mainWindowHiddenForDrag = false;|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "拖出时隐藏主窗口（设置项）",
-   "card": "REQ-20261221-MAC-DRAG-CARD"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks, int channels, int bars) {|1",
-   "status": "pending",
-   "feature": "拖出文件时的波形小卡",
-   "card": "REQ-20261221-MAC-DRAG-CARD"
+   "mac": "Mac 在 NSDraggingSession 跟踪期间按设置延迟最小化，取消还原，成功后保持收起。"
   },
   {
    "kind": "windows-only-block",
@@ -1180,13 +1173,6 @@
    "status": "aligned",
    "feature": "把文件拖到其他软件",
    "mac": "Mac 用 NSPasteboard 文件拖放（macos_app_host.mm StartMacFileDrag）"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, const std::string& desiredFileNameUtf8) {|1",
-   "status": "pending",
-   "feature": "拖到 DAW 时用改名副本（带处理后缀）",
-   "card": "REQ-20261221-MAC-DRAG-CARD"
   },
   {
    "kind": "windows-only-block",
@@ -1268,9 +1254,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/platform/audio_drag_card.cpp|#ifndef NOMINMAX|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "拖出文件时的波形小卡",
-   "card": "REQ-20261221-MAC-DRAG-CARD"
+   "mac": "Mac 在 macos_app_host.mm 用 NSDraggingItem 展示共用 CardSpec 的波形、文件名与多选计数。"
   },
   {
    "kind": "windows-only-block",

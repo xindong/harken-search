@@ -236,7 +236,8 @@ public:
         const auto origin = CardOrigin(card);
         HarkenSearch::AudioDragCard::CardSpec shown;
         shown.fileName = origin.displayName;
-        shown.envelope = BuildDragCardEnvelope(origin.peaks, origin.peakChannels, 76);
+        shown.envelope = HarkenSearch::AudioDragCard::BuildDragCardEnvelope(
+            origin.peaks, origin.peakChannels, HarkenSearch::AudioDragCard::kWaveBars);
         shown.hasSourceRect = origin.hasSourceRect;
         shown.sourceLeft = origin.sourceRect.left;
         shown.sourceTop = origin.sourceRect.top;

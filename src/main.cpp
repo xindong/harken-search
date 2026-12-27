@@ -138,6 +138,7 @@
 #include "HarkenSearchThemeManager.h"   // 次世代视觉管理器
 // Audio drag card (waveform mini card that follows the cursor)
 #include "AudioDragCard.h"
+#include "DragRenderFile.h"
 #include "platform/animation_preferences.h"
 #include "HarkenSearchWidgets.h"        // Aris shared controls for core product flows
 #include "HarkenSearchMetrics.h"
@@ -3418,30 +3419,6 @@ struct DragCardOrigin {
     std::wstring displayName;
 };
 
-#ifdef _WIN32
-static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks, int channels, int bars) {
-    if (peaks.empty() || bars <= 0) return {};
-    const int safeChannels = (std::max)(1, channels);
-    const int frames = (int)(peaks.size() / (size_t)safeChannels);
-    if (frames <= 0) return {};
-
-    std::vector<float> envelope((size_t)bars, 0.0f);
-    for (int frame = 0; frame < frames; ++frame) {
-        float framePeak = 0.0f;
-        for (int ch = 0; ch < safeChannels; ++ch) {
-            const size_t index = (size_t)(frame * safeChannels + ch);
-            if (index < peaks.size()) framePeak = (std::max)(framePeak, std::fabs(peaks[index]));
-        }
-        const int bar = (int)(((int64_t)frame * bars) / frames);
-        if (bar >= 0 && bar < bars) {
-            envelope[(size_t)bar] = (std::max)(envelope[(size_t)bar], framePeak);
-        }
-    }
-    for (float& value : envelope) value = std::clamp(value, 0.0f, 1.0f);
-    return envelope;
-}
-#endif
-
 static std::wstring DisplayNameForDragPath(const std::string& pathUtf8) {
     std::wstring wide = Utf8ToWide(pathUtf8);
     try {
@@ -3471,13 +3448,40 @@ static bool TryGetCachedDragPeaks(const std::string& pathUtf8, std::vector<float
     return false;
 }
 
+static HarkenSearch::AudioDragCard::CardSpec MakeAudioDragCard(
+        const std::vector<std::string>& files, const DragCardOrigin* origin) {
+    using namespace HarkenSearch::AudioDragCard;
+    HarkenSearch::AudioDragCard::CardSpec card;
+    if (origin && !origin->peaks.empty()) {
+        card.envelope = BuildDragCardEnvelope(origin->peaks, origin->peakChannels, kWaveBars);
+    } else {
+        std::vector<float> peaks;
+        int peakChannels = 1;
+        TryGetCachedDragPeaks(files[0], peaks, peakChannels);
+        card.envelope = BuildDragCardEnvelope(peaks, peakChannels, kWaveBars);
+    }
+    card.fileName = (origin && !origin->displayName.empty())
+                        ? origin->displayName
+                        : DisplayNameForDragPath(files[0]);
+    card.itemCount = (int)files.size();
+    card.hasSourceRect = origin && origin->hasSourceRect;
+    if (card.hasSourceRect) {
+        card.sourceLeft = origin->sourceRect.left;
+        card.sourceTop = origin->sourceRect.top;
+        card.sourceWidth = origin->sourceRect.right - origin->sourceRect.left;
+        card.sourceHeight = origin->sourceRect.bottom - origin->sourceRect.top;
+    }
+    card.animationsEnabled = Platform::Animation::ClientAreaAnimationEnabled();
+    return card;
+}
+
 #ifdef _WIN32
 void SuppressDefaultDragImage(IDataObject* dataObject);
 
 // Start drag operation for files
 #endif
 #ifdef __APPLE__
-bool StartMacAudioFileDrags(const std::vector<std::string>& paths);
+bool StartMacAudioFileDrags(const std::vector<std::string>& paths, const HarkenSearch::AudioDragCard::CardSpec& card);
 #endif
 
 bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,
@@ -3525,27 +3529,7 @@ bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         g_mainWindowHiddenForDrag = false;
 
         // 拖出波形小卡：文件名取源文件，波形优先用起拖处提供的峰值，其次读可见行缓存。
-        HarkenSearch::AudioDragCard::CardSpec card;
-        if (origin && !origin->peaks.empty()) {
-            card.envelope = BuildDragCardEnvelope(origin->peaks, origin->peakChannels, 76);
-        } else {
-            std::vector<float> peaks;
-            int peakChannels = 1;
-            TryGetCachedDragPeaks(files[0], peaks, peakChannels);
-            card.envelope = BuildDragCardEnvelope(peaks, peakChannels, 76);
-        }
-        card.fileName = (origin && !origin->displayName.empty())
-                            ? origin->displayName
-                            : DisplayNameForDragPath(files[0]);
-        card.itemCount = (int)files.size();
-        card.hasSourceRect = origin && origin->hasSourceRect;
-        if (card.hasSourceRect) {
-            card.sourceLeft = origin->sourceRect.left;
-            card.sourceTop = origin->sourceRect.top;
-            card.sourceWidth = origin->sourceRect.right - origin->sourceRect.left;
-            card.sourceHeight = origin->sourceRect.bottom - origin->sourceRect.top;
-        }
-        card.animationsEnabled = Platform::Animation::ClientAreaAnimationEnabled();
+        auto card = MakeAudioDragCard(files, origin);
         card.hideMainDelayMs = (shouldHideWindow && g_hwnd) ? g_hideWindowOnDragDelayMs : 0;
         card.onHideMainDelayElapsed = []() {
             // One-shot: minimize main window after a short delay (confirm drag)
@@ -3644,13 +3628,14 @@ bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
 #elif defined(__APPLE__)
     // AppKit runs the drag session on its own and returns at once, so the row
     // that called us stays active until it ends. One attempt per mouse press,
-    // like the modal Windows drag; no drag card or window hiding on macOS.
-    (void)origin;
+    // like the modal Windows drag.
     (void)fileFormat;
     (void)inside; // plugin pages, which drop back into Harken, are Windows only
     if (files.empty() || g_isDragging || g_dragInitiated) return false;
     g_dragInitiated = true;
-    if (!StartMacAudioFileDrags(files)) {
+    auto card = MakeAudioDragCard(files, origin);
+    card.hideMainDelayMs = g_hideWindowOnDrag ? g_hideWindowOnDragDelayMs : 0;
+    if (!StartMacAudioFileDrags(files, card)) {
         if (g_appState) {
             g_appState->loadErrorToast = L(Misc_DragFailed);
             g_appState->loadErrorToastUntil = ImGui::GetTime() + 6.0;
@@ -3731,26 +3716,6 @@ static void TrackTempDragFile(const std::string& pathUtf8, std::shared_ptr<const
     }
 }
 
-#ifdef _WIN32
-// Create a temp "alias" for a file so the DAW sees a different filename (suffix), without altering the original.
-static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, const std::string& desiredFileNameUtf8) {
-    std::string dirUtf8 = GetTempDragDirUtf8();
-    std::string dstUtf8 = dirUtf8 + desiredFileNameUtf8;
-
-    std::wstring wSrc = Utf8ToWide(originalPathUtf8);
-    std::wstring wDst = Utf8ToWide(dstUtf8);
-
-    // Try hardlink first (fast, no extra disk) - only works on same volume.
-    if (CreateHardLinkW(wDst.c_str(), wSrc.c_str(), nullptr) == 0) {
-        // Fallback to copy
-        Platform::FileSystem::CopyFile(originalPathUtf8, dstUtf8, false);
-    }
-
-    TrackTempDragFile(dstUtf8);
-    return dstUtf8;
-}
-#endif
-
 namespace drag_export {
 static void SplitFileNameUtf8(const std::string& pathUtf8, std::string& outStem, std::string& outExtWithDot) {
     try {
@@ -3803,10 +3768,6 @@ static DragCardOrigin MakeRegionDragOrigin(AudioEngine& engine, bool withSourceR
     return origin;
 }
 
-#ifdef __APPLE__
-bool StartMacAudioFileDrag(const std::string& path);
-#endif
-
 // Export region to temp file and start drag
 // Uses unified PrepareCurrentAudioForTransfer — same rules as Send-to-DAW
 void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFadeOutNorm,
@@ -3818,6 +3779,9 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
 #endif
     if (!engine.isLoaded()) return;
     if (g_isDragging) return;
+#ifdef __APPLE__
+    if (g_dragInitiated) return;
+#endif
 
     ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
 
@@ -3826,20 +3790,6 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
     if (PrepareCurrentAudioForTransfer(engine, files, error, regionFadeInNorm, regionFadeOutNorm,
                                        keepHarkenSearchProcessingSuffix, harkenMetaJson)) {
         ImGui::ClearActiveID();
-#ifdef __APPLE__
-        // One attempt per mouse press: list and browser rows call this every
-        // frame while the press is active, and AppKit returns at once.
-        g_dragInitiated = true;
-        if (StartMacAudioFileDrag(files.front())) {
-            MaybePausePlaybackOnInScopeDragStart();
-        } else {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
-            if (g_appState) {
-                g_appState->loadErrorToast = L(Misc_DragFailed);
-                g_appState->loadErrorToastUntil = ImGui::GetTime() + 6.0;
-            }
-        }
-#else
         DragCardOrigin regionOrigin = origin ? *origin : MakeRegionDragOrigin(engine, false, RECT{ 0, 0, 0, 0 });
         if (regionOrigin.displayName.empty()) {
             regionOrigin.displayName = DisplayNameForDragPath(engine.getFileInfo().filePath);
@@ -3849,7 +3799,6 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
             WaveformExtractor::ExtractExactMonoEnvelope(files.front(), 100, regionOrigin.peaks);
         }
         StartFileDrag(files, &regionOrigin);
-#endif
     } else {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
         extern HWND g_hwnd;
@@ -4056,18 +4005,21 @@ static bool PrepareCurrentAudioForTransfer(AudioEngine& engine,
         std::string tempDir = GetTempDragDirUtf8();
         if (tempDir.empty()) { outError = "Drag temporary directory unavailable"; return false; }
         std::string finalName = MakeUniqueDragName(tempDir, stem + suffix, ".wav");
-        std::string tempFile = tempDir + finalName;
+        const std::string tempFile = tempDir + finalName;
+        DragRenderFile output(tempFile, kStageNamedDragRender && !suffix.empty());
+        if (output.path().empty()) { outError = "Drag staging failed"; return false; }
 
         ExportRegionInfo info;
-        if (!engine.exportRegion(tempFile, regionFadeInNorm, regionFadeOutNorm, &info,
+        if (!engine.exportRegion(output.path(), regionFadeInNorm, regionFadeOutNorm, &info,
                                  &processingSnapshot)) {
             outError = engine.getLastExportError().empty() ? "Export failed" : engine.getLastExportError();
             return false;
         }
         uint64_t spotInTime = info.regionStartFrame;
         EmbedExtraParams embedStem;
-        EmbedTransferMetadata(tempFile, engine.getFileInfo().filePath, info.regionStartFrame, embedStem,
+        EmbedTransferMetadata(output.path(), engine.getFileInfo().filePath, info.regionStartFrame, embedStem,
                               &spotInTime, harkenMetaJson);
+        if (!output.publish()) { outError = "Drag file publication failed"; return false; }
         SpotRequest spot;
         spot.daw = "drag";
         spot.spotAsRegion = true;
@@ -4141,9 +4093,12 @@ static bool ExportFileWithCurrentTransferProcessing(AudioEngine& currentEngine,
     std::string stem, ext;
     drag_export::SplitFileNameUtf8(sourcePath, stem, ext);
     std::string tempDir = GetTempDragDirUtf8();
-    std::string finalName = MakeUniqueDragName(
-        tempDir, stem + BuildTransferSuffix(processingSnapshot, includeRegion, keepHarkenSearchProcessingSuffix), ".wav");
-    std::string tempFile = tempDir + finalName;
+    if (tempDir.empty()) { outError = "Drag temporary directory unavailable"; return false; }
+    const auto suffix = BuildTransferSuffix(processingSnapshot, includeRegion, keepHarkenSearchProcessingSuffix);
+    std::string finalName = MakeUniqueDragName(tempDir, stem + suffix, ".wav");
+    const std::string tempFile = tempDir + finalName;
+    DragRenderFile output(tempFile, kStageNamedDragRender && !suffix.empty());
+    if (output.path().empty()) { outError = "Drag staging failed"; return false; }
 
     const bool useCurrentEngineRegion =
         includeRegion &&
@@ -4160,7 +4115,7 @@ static bool ExportFileWithCurrentTransferProcessing(AudioEngine& currentEngine,
     uint32_t channels = currentEngineMatchesSource ? currentEngine.getFileInfo().channels : 0;
     if (useCurrentEngineRegion) {
         ExportRegionInfo info;
-        if (!currentEngine.exportRegion(tempFile, regionFadeInNorm, regionFadeOutNorm, &info,
+        if (!currentEngine.exportRegion(output.path(), regionFadeInNorm, regionFadeOutNorm, &info,
                                         &processingSnapshot)) {
             outError = currentEngine.getLastExportError().empty() ? "Export failed" : currentEngine.getLastExportError();
             return false;
@@ -4171,14 +4126,15 @@ static bool ExportFileWithCurrentTransferProcessing(AudioEngine& currentEngine,
         sampleRate = info.sampleRate;
         channels = info.channels;
     } else {
-        if (!currentEngine.exportFileProcessed(sourcePath, tempFile, &processingSnapshot)) {
+        if (!currentEngine.exportFileProcessed(sourcePath, output.path(), &processingSnapshot)) {
             outError = currentEngine.getLastExportError().empty() ? "Export failed" : currentEngine.getLastExportError();
             return false;
         }
     }
     uint64_t spotInTime = regionStartFrame;
     EmbedExtraParams embedStem;
-    EmbedTransferMetadata(tempFile, sourcePath, regionStartFrame, embedStem, &spotInTime, harkenMetaJson);
+    EmbedTransferMetadata(output.path(), sourcePath, regionStartFrame, embedStem, &spotInTime, harkenMetaJson);
+    if (!output.publish()) { outError = "Drag file publication failed"; return false; }
     SpotRequest spot;
     spot.daw = "drag";
     spot.spotAsRegion = includeRegion;

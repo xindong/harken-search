@@ -227,6 +227,10 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit platform-tests.xml
           -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard|TestMacosHostAsyncCompletionContract|TestMacosHostDatabaseSwitchContract)$"
+      - name: Test drag waveform and renamed file publication
+        run: |
+          clang++ -std=c++17 -Isrc tests/test_drag_card_shared.cpp -o build/macos/test_drag_card_shared
+          build/macos/test_drag_card_shared "$(mktemp -d)"
       - name: Run macOS REAPER list and playlist import regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
