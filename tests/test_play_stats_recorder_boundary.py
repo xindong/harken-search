@@ -10,6 +10,7 @@ ADAPTER_CPP = (ROOT / "src" / "PlaybackHistoryStateAdapter.cpp").read_text(
 )
 WINDOWS_MAIN = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
 MAC_HOST = (ROOT / "src" / "platform" / "macos_app_host.mm").read_text(encoding="utf-8")
+RELINK = (ROOT / "src" / "RelinkWorkflow.cpp").read_text(encoding="utf-8")
 CMAKE = (ROOT / "cmake" / "harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 
 
@@ -47,12 +48,56 @@ def test_successful_pump_play_path_records_play_stats_after_play_if_load_ready()
     assert play_pos != -1
     assert record_pos != -1
     assert play_pos < record_pos
-    else_block = _extract_if_block(
-        WINDOWS_MAIN, "std::string loadErr = state.audioEngine.getLastLoadError();"
-    )
+
+
+def test_failed_load_never_records_play_stats_on_either_host():
+    for host in (WINDOWS_MAIN, MAC_HOST):
+        pump = _extract_if_block(host, "state.audioEngine.pumpLoadFileIfPending()")
+        assert "state.loadErrorToast.clear();" in pump
+        assert "state.loadErrorToastUntil = 0.0;" in pump
+        after_success = host.split(pump, 1)[1].lstrip()
+        assert after_success.startswith("else {")
+        failure = _extract_if_block(after_success, "else")
+        assert "aura::ui::PumpAudioLoadFailure(state);" in failure
+        assert "RecordSuccessfulPlayStats(" not in failure
+        assert "getLastLoadError()" not in host
+    else_block = _extract_if_block(RELINK, "void PumpAudioLoadFailure(AppState& state)")
     assert "RecordSuccessfulPlayStats(" not in else_block
     assert "incrementPlayCount" not in else_block
     assert "updateLastPlayed" not in else_block
+
+
+def test_failed_audition_preserves_inflight_targets_and_only_relinks_missing_paths():
+    body = _extract_if_block(RELINK, "void PumpAudioLoadFailure(AppState& state)")
+    assert body.count("getLastLoadError()") == 1
+    read = body.index("state.audioEngine.getLastLoadError()")
+    idle = body.index("if (loadErr.empty()) return;")
+    path = body.index("failedPath = state.pendingAudioTargetPath")
+    clear = body.index("state.clearPendingAudioTarget()")
+    probe = body.index("!failedPath.empty()")
+    assert read < idle < path < clear < probe
+    assert "ProbePath(failedPath) == Platform::FileSystem::PathStatus::Missing" in " ".join(body.split())
+    missing = _extract_if_block(body, "if (missingOnDisk)")
+    assert "missingRecord.filePath = failedPath;" in missing
+    assert "candidate.filePath == failedPath" in missing
+    assert "missingRecord = candidate;" in missing
+    assert "EvaluateRelinkForRecord(state, missingRecord);" in missing
+    assert "loadErrorToast" not in missing
+    other = _extract_if_block(body.split(missing, 1)[1], "else")
+    assert "state.loadErrorToast = std::move(loadErr);" in other
+    assert "state.loadErrorToastUntil = ImGui::GetTime() + 5.0;" in other
+
+
+def test_docked_mac_waveform_keeps_load_feedback_visible_without_focus():
+    main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+    toast = _extract_if_block(main, "if (showDockedWaveform && !state.loadErrorToast.empty()")
+    assert "state.loadErrorToastUntil > ImGui::GetTime()" in main.split(
+        "if (showDockedWaveform && !state.loadErrorToast.empty()", 1
+    )[1].split("{", 1)[0]
+    assert "ImGui::GetForegroundDrawList(viewport)" in toast
+    assert "state.loadErrorToast.c_str()" in toast
+    assert "draw->AddText(" in toast
+    assert "ImGui::Begin(" not in toast
 
 
 def test_play_stats_recorder_is_owned_by_playback_history_adapter():

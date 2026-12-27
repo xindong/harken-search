@@ -512,13 +512,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "state.audioEngine.getLastLoadError",
-   "status": "pending",
-   "feature": "试听文件打不开时提示，丢失文件提示重新定位",
-   "card": "BUG-20261221-MAC-LOAD-FAIL-FEEDBACK"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "state.database.rebuildFolderIndex",
    "status": "pending",
    "feature": "扫描结束后重建左侧文件夹树",

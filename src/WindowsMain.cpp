@@ -14321,29 +14321,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 }
             }
         } else {
-            std::string loadErr = state.audioEngine.getLastLoadError();
-            if (!loadErr.empty()) {
-                const std::string failedPath = state.pendingAudioTargetPath;
-                state.clearPendingAudioTarget();
-                const bool missingOnDisk = !failedPath.empty() &&
-                    Platform::FileSystem::ProbePath(failedPath) ==
-                        Platform::FileSystem::PathStatus::Missing;
-                if (missingOnDisk) {
-                    AudioRecord missingRecord;
-                    missingRecord.filePath = failedPath;
-                    missingRecord.fileName = PathToUtf8(Utf8ToPath(failedPath).filename());
-                    for (const auto& candidate : state.searchResults) {
-                        if (candidate.filePath == failedPath) {
-                            missingRecord = candidate;
-                            break;
-                        }
-                    }
-                    aura::ui::EvaluateRelinkForRecord(state, missingRecord);
-                } else {
-                    state.loadErrorToast = std::move(loadErr);
-                    state.loadErrorToastUntil = ImGui::GetTime() + 5.0;
-                }
-            }
+            aura::ui::PumpAudioLoadFailure(state);
         }
         // Pump detail requests outside RenderUI so WebUI mode follows the same path.
         PumpDeferredWaveformDetail(state);

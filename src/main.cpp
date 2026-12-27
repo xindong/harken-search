@@ -56094,6 +56094,28 @@ void RenderUI(AppState& state) {
     // Maintenance feedback is drawn in the final foreground pass so it stays
     // visible without introducing another focusable ImGui window.
     RenderForegroundMaintenanceToasts(state);
+#ifdef __APPLE__
+    // The docked waveform replaces the status bar, and its footer has no
+    // status lane. Keep transient load feedback visible without taking focus.
+    if (showDockedWaveform && !state.loadErrorToast.empty() &&
+        state.loadErrorToastUntil > ImGui::GetTime()) {
+        ImGui::PushFont(GetUIFontRegular());
+        const float pad = ImGui::GetFontSize() * 0.75f;
+        const float wrap = std::max(1.0f, viewport->WorkSize.x - 4.0f * pad);
+        const char* message = state.loadErrorToast.c_str();
+        const ImVec2 size = ImGui::CalcTextSize(message, nullptr, false, wrap);
+        const ImVec2 origin(viewport->WorkPos.x + (viewport->WorkSize.x - size.x) * 0.5f,
+                            viewport->WorkPos.y + viewport->WorkSize.y - size.y - 4.0f * pad);
+        const ImVec2 min(origin.x - pad, origin.y - pad);
+        const ImVec2 max(origin.x + size.x + pad, origin.y + size.y + pad);
+        ImDrawList* draw = ImGui::GetForegroundDrawList(viewport);
+        draw->AddRectFilled(min, max, ImGui::GetColorU32(kCurrentModules.surface.toolbar), pad * 0.5f);
+        draw->AddRect(min, max, ImGui::GetColorU32(kCurrentModules.surface.border), pad * 0.5f);
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), origin,
+                      ImGui::GetColorU32(kCurrentModules.results.text), message, nullptr, wrap);
+        ImGui::PopFont();
+    }
+#endif
     DrawReaperSetupNotice(state);
 
     if (state.settings.showClickRipple && state.listRipple.time > 0.0f) {

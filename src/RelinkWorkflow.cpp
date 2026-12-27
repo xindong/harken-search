@@ -269,6 +269,32 @@ static void StartRelinkBannerSearch(AppState& state, const std::string& mp, uint
 #endif
 }
 
+void PumpAudioLoadFailure(AppState& state) {
+    std::string loadErr = state.audioEngine.getLastLoadError();
+    if (loadErr.empty()) return;
+
+    const std::string failedPath = state.pendingAudioTargetPath;
+    state.clearPendingAudioTarget();
+    const bool missingOnDisk = !failedPath.empty() &&
+        Platform::FileSystem::ProbePath(failedPath) ==
+            Platform::FileSystem::PathStatus::Missing;
+    if (missingOnDisk) {
+        AudioRecord missingRecord;
+        missingRecord.filePath = failedPath;
+        missingRecord.fileName = PathToUtf8(Utf8ToPath(failedPath).filename());
+        for (const auto& candidate : state.searchResults) {
+            if (candidate.filePath == failedPath) {
+                missingRecord = candidate;
+                break;
+            }
+        }
+        EvaluateRelinkForRecord(state, missingRecord);
+    } else {
+        state.loadErrorToast = std::move(loadErr);
+        state.loadErrorToastUntil = ImGui::GetTime() + 5.0;
+    }
+}
+
 void EvaluateRelinkForRecord(AppState& state, const AudioRecord& record) {
 #ifdef __APPLE__
     state.relinkBannerSearchQueued = false;
