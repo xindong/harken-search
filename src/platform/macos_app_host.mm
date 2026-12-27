@@ -24,6 +24,8 @@
 #include "macos_viewports.h"
 
 #include "AppState.h"
+#include "AIEngine.h"
+#include "platform/filesystem.h"
 #include "AudioDragCard.h"
 #include "BackfillWorkerPool.h"
 #include "ConsentManager.h"
@@ -950,6 +952,15 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         AppendDiagLogLine(L"STARTUP: audioEngine.initialize failed; continuing without playback");
     }
     LoadAppSettings(*_appState);
+    AIEngineConfig aiConfig;
+    aiConfig.modelPath = GetDefaultModelDir();
+    aiConfig.modelName = _appState->aiModelName;
+    aiConfig.useGpu = false; // Accelerate CPU build, no Metal dependency.
+    aiConfig.defaultLanguage = "zh";
+    const auto tempRoot = Platform::FileSystem::TemporaryDirectory();
+    aiConfig.tempDir = (tempRoot.empty() ? aiConfig.modelPath : tempRoot) + "/HarkenSearch-AI";
+    _appState->aiEngineInitialized.store(GetAIEngine().Initialize(aiConfig));
+    _appState->aiModelLoaded.store(GetAIEngine().IsModelLoaded());
     // Theme: the same startup sequence the Windows host runs. Settings are the
     // only input; the palette, ImGui style colors and waveform colors all come
     // from ThemeColors through the shared ApplyThemeForSettings entry.
@@ -1354,6 +1365,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     Platform::Shim::RegisterMainWindow(nullptr);
     [self.renderTimer invalidate];
     self.renderTimer = nil;
+    ShutdownAIEngine();
     g_finderDropImport.stopRequested.store(true);
     if (g_finderDropImport.result.valid()) g_finderDropImport.result.wait();
     [self dismissStartupPages];

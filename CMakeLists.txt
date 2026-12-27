@@ -952,12 +952,14 @@ elseif(APPLE)
         src/platform/windowsmain_macos.mm
         src/platform/macos_global_hotkey.mm
         src/platform/macos_app_host.mm
+        src/platform/whisper_macos.mm
         src/platform/macos_viewports.mm
         src/platform/macos_consent.mm
     )
-    # whisper.cpp and aubio are not available on macOS; use no-op stubs.
-    list(REMOVE_ITEM APP_SOURCES src/AIEngine.cpp src/BpmDetector.cpp src/KeyDetector.cpp)
-    list(APPEND APP_SOURCES src/AIEngineStub.cpp src/BpmDetectorStub.cpp src/KeyDetectorStub.cpp)
+    set_source_files_properties(src/platform/whisper_macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    # Only the aubio-based detectors need substitutes on macOS.
+    list(REMOVE_ITEM APP_SOURCES src/BpmDetector.cpp src/KeyDetector.cpp)
+    list(APPEND APP_SOURCES src/BpmDetectorStub.cpp src/KeyDetectorStub.cpp)
 endif()
 
 if(NOT APPLE AND NOT WIN32)
@@ -1944,6 +1946,8 @@ if(WIN32)
         ixwebsocket
     )
 elseif(APPLE)
+    include(cmake/harken_macos_whisper.cmake)
+    target_link_libraries(HarkenSearch PRIVATE whisper)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
     add_executable(TestPlatformMacSettingsShim EXCLUDE_FROM_ALL tests/test_platform_mac_settings_shim.cpp)
     target_include_directories(TestPlatformMacSettingsShim PRIVATE src)

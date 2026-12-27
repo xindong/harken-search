@@ -17,3 +17,13 @@ libraries and are not copied into the installer unless another row says so.
 | `ggml.lib` | <https://github.com/ggerganov/ggml> | Bundled as part of `whisper.cpp`; built from `thirdparty/whisper.cpp/ggml/` | Yes | `cmake --build thirdparty/whisper.cpp/build --config Release` | MIT | `221df9e9040450150858120238499027321ea8433b179aed180bb6a15c954372` |
 | `ggml-base.lib` | <https://github.com/ggerganov/ggml> | Bundled as part of `whisper.cpp`; built from `thirdparty/whisper.cpp/ggml/` | Yes | `cmake --build thirdparty/whisper.cpp/build --config Release` | MIT | `3e3cf7d283d0459ed177a9fcf6396aade27a6ca29852e189a35b528c717106eb` |
 | `ggml-cpu.lib` | <https://github.com/ggerganov/ggml> | Bundled as part of `whisper.cpp`; built from `thirdparty/whisper.cpp/ggml/` | Yes | `cmake --build thirdparty/whisper.cpp/build --config Release` | MIT | `0091d9b6887a2e64028202ecf24ca242b3feb51309d5e43db2da41250d33511b` |
+
+## macOS whisper.cpp and ggml
+
+The macOS product statically builds the CPU backend with Accelerate from
+[whisper.cpp v1.8.2](https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.8.2)
+(MIT, LICENSES/whisper.cpp-MIT.txt). cmake/harken_macos_whisper.cmake verifies
+SHA-256 bcee25589bb8052d9e155369f6759a05729a2022d2a8085c1aa4345108523077.
+For offline builds, set FETCHCONTENT_SOURCE_DIR_HARKEN_WHISPER to the verified extracted tree.
+Model weights are not bundled. The macOS downloader verifies the official LFS SHA-256 values
+from [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1).
