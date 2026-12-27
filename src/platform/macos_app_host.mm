@@ -23,6 +23,7 @@
 #include "imgui_impl_osx.h"
 
 #include "AppState.h"
+#include "AudioDragCard.h"
 #include "BackfillWorkerPool.h"
 #include "ConsentManager.h"
 #include "CoverCachedKeyItemBuilder.h"
@@ -161,13 +162,84 @@ static void ProbeTheme(const AppState& state) {
     std::fflush(stderr);
 }
 
+namespace {
+using AudioCard = HarkenSearch::AudioDragCard::CardSpec;
+
+NSColor* DragColor(std::uint32_t rgb) {
+    return [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0
+                             green:((rgb >> 8) & 255) / 255.0
+                              blue:(rgb & 255) / 255.0 alpha:1];
+}
+
+// AppKit owns the drag pixels after start, so only the immutable preview is
+// captured. The optional REAPER clip-package writer never uses this renderer.
+NSImage* MacAudioDragImage(const AudioCard& card, NSURL* url) {
+    using namespace HarkenSearch::AudioDragCard;
+    const bool stack = card.itemCount > 1;
+    const NSSize size = NSMakeSize(kCardWidth + (stack ? kStackSecondX : 0),
+                                   kCardHeight + (stack ? kStackSecondY : 0));
+    NSString* title = [NSString stringWithUTF8String:Platform::TextEncoding::WideToUtf8Strict(card.fileName).c_str()];
+    if (!title.length) title = url.lastPathComponent;
+    NSString* count = stack ? [NSString stringWithFormat:@"×%d", card.itemCount] : @"";
+    const auto envelope = card.envelope;
+    return [NSImage imageWithSize:size flipped:YES drawingHandler:^BOOL(NSRect) {
+        auto layer = [](CGFloat x, CGFloat y, std::uint32_t fill, std::uint32_t border) {
+            NSRect rect = NSMakeRect(x + .5, y + .5, kCardWidth - 1, kCardHeight - 1);
+            NSBezierPath* shape = [NSBezierPath bezierPathWithRoundedRect:rect
+                                                                xRadius:kCardRadius yRadius:kCardRadius];
+            [DragColor(fill) setFill];
+            [shape fill];
+            [DragColor(border) setStroke];
+            [shape stroke];
+        };
+        if (stack) {
+            layer(kStackSecondX, kStackSecondY, kStackSecondFill, kStackSecondBorder);
+            layer(kStackFirstX, kStackFirstY, kStackFirstFill, kStackFirstBorder);
+        }
+        layer(0, 0, kSurfaceFill, kSurfaceBorder);
+        const CGFloat center = kPaddingTop + kWaveHeight * .5;
+        const CGFloat width = kCardWidth - 2 * kPaddingX;
+        [DragColor(kWaveCenter) setStroke];
+        [NSBezierPath strokeLineFromPoint:NSMakePoint(kPaddingX, center)
+                                  toPoint:NSMakePoint(kPaddingX + width, center)];
+        NSBezierPath* bars = [NSBezierPath bezierPath];
+        bars.lineWidth = 1.5;
+        bars.lineCapStyle = NSLineCapStyleRound;
+        for (size_t i = 0; i < envelope.size(); ++i) {
+            CGFloat x = kPaddingX + (i + .5) * width / envelope.size();
+            CGFloat half = std::max(.35, envelope[i] * (kWaveHeight * .5 - .5));
+            [bars moveToPoint:NSMakePoint(x, center - half)];
+            [bars lineToPoint:NSMakePoint(x, center + half)];
+        }
+        [DragColor(kWaveBar) setStroke];
+        [bars stroke];
+        NSMutableParagraphStyle* style = [[[NSMutableParagraphStyle alloc] init] autorelease];
+        style.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        NSDictionary* caption = @{NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightMedium],
+                                  NSForegroundColorAttributeName:DragColor(kNameText),
+                                  NSParagraphStyleAttributeName:style};
+        NSDictionary* badge = @{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightSemibold],
+                                NSForegroundColorAttributeName:DragColor(kCountText)};
+        CGFloat badgeWidth = stack ? std::ceil([count sizeWithAttributes:badge].width) : 0;
+        CGFloat top = kPaddingTop + kWaveHeight + kCaptionGap;
+        [title drawInRect:NSMakeRect(kPaddingX, top, width - badgeWidth - (stack ? 5 : 0), 16)
+           withAttributes:caption];
+        if (stack) [count drawAtPoint:NSMakePoint(kPaddingX + width - badgeWidth, top) withAttributes:badge];
+        return YES;
+    }];
+}
+} // namespace
+
 // Start with vsync until the saved frame limit has been loaded.
 @interface HarkenAppOpenGLView : NSOpenGLView <NSDraggingSource> {
     std::shared_ptr<const void> _dragTransfer;
     BOOL _draggingFile;
+    NSTimer* _dragHideTimer; // run loop owns it until invalidation
+    BOOL _hideDuringDrag;
+    BOOL _hiddenByDrag;
 }
 - (BOOL)startFileDrag:(NSArray<NSURL*>*)urls forReaper:(BOOL)forReaper
-                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer;
+                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer card:(const AudioCard*)card;
 @end
 
 @implementation HarkenAppOpenGLView
@@ -192,11 +264,12 @@ static void ProbeTheme(const AppState& state) {
 }
 
 - (BOOL)startFileDrag:(NSArray<NSURL*>*)urls forReaper:(BOOL)forReaper
-                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer {
+                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer card:(const AudioCard*)card {
     if (_draggingFile || urls.count == 0) return NO;
     // REAPER's clip drop reads one item; every other drag carries one file URL per item.
     if (forReaper && urls.count != 1) return NO;
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    NSImage* preview = card ? MacAudioDragImage(*card, urls.firstObject) : nil;
     NSMutableArray<NSDraggingItem*>* items = [NSMutableArray arrayWithCapacity:urls.count];
     for (NSUInteger i = 0; i < urls.count; ++i) {
         NSURL* url = urls[i];
@@ -208,18 +281,47 @@ static void ProbeTheme(const AppState& state) {
             writer = item;
         }
         NSDraggingItem* item = [[[NSDraggingItem alloc] initWithPasteboardWriter:writer] autorelease];
-        NSImage* icon = [[NSWorkspace sharedWorkspace] iconForFile:url.path];
-        const CGFloat offset = (CGFloat)std::min<NSUInteger>(i, 4) * 4.0;
-        [item setDraggingFrame:NSMakeRect(point.x - 16 + offset, point.y - 16 - offset, 32, 32) contents:icon];
+        if (preview) {
+            // One visible stack, but one distinct pasteboard writer per file.
+            NSImage* image = i == 0 ? preview : [NSImage imageWithSize:NSMakeSize(1, 1)
+                flipped:NO drawingHandler:^BOOL(NSRect) { return YES; }];
+            NSSize size = image.size;
+            [item setDraggingFrame:NSMakeRect(point.x + HarkenSearch::AudioDragCard::kCursorGap,
+                                              point.y - size.height, size.width, size.height) contents:image];
+        } else {
+            NSImage* icon = [[NSWorkspace sharedWorkspace] iconForFile:url.path];
+            [item setDraggingFrame:NSMakeRect(point.x - 16, point.y - 16, 32, 32) contents:icon];
+        }
         [items addObject:item];
     }
 
     _draggingFile = YES;
     _dragTransfer = std::move(transfer);
-    if ([self beginDraggingSessionWithItems:items event:event source:self]) return YES;
+    _hiddenByDrag = NO;
+    _hideDuringDrag = card && card->hideMainDelayMs > 0;
+    NSDraggingSession* session = [self beginDraggingSessionWithItems:items event:event source:self];
+    if (session) {
+        if (preview) session.draggingFormation = NSDraggingFormationNone;
+        if (_draggingFile && _hideDuringDrag) {
+            _dragHideTimer = [NSTimer timerWithTimeInterval:card->hideMainDelayMs / 1000.0
+                target:self selector:@selector(hideForFileDrag:) userInfo:nil repeats:NO];
+            [[NSRunLoop mainRunLoop] addTimer:_dragHideTimer forMode:NSRunLoopCommonModes];
+        }
+        return YES;
+    }
+    _hideDuringDrag = NO;
     _dragTransfer.reset();
     _draggingFile = NO;
     return NO;
+}
+
+- (void)hideForFileDrag:(NSTimer*)timer {
+    if (timer != _dragHideTimer) return;
+    _dragHideTimer = nil;
+    if (_draggingFile && _hideDuringDrag && self.window.visible && !self.window.miniaturized) {
+        _hiddenByDrag = YES;
+        [self.window miniaturize:nil];
+    }
 }
 
 - (NSDragOperation)draggingSession:(NSDraggingSession*)session
@@ -231,6 +333,15 @@ static void ProbeTheme(const AppState& state) {
               operation:(NSDragOperation)operation {
     _dragTransfer.reset();
     _draggingFile = NO;
+    [_dragHideTimer invalidate];
+    _dragHideTimer = nil;
+    if (operation == NSDragOperationNone && _hiddenByDrag) {
+        [self.window deminiaturize:nil];
+    } else if (operation != NSDragOperationNone && _hideDuringDrag && !_hiddenByDrag) {
+        [self.window miniaturize:nil];
+    }
+    _hiddenByDrag = NO;
+    _hideDuringDrag = NO;
     if (!ImGui::GetCurrentContext()) return;
     // AppKit keeps mouse moves away from the view during the session, so report
     // where the drag really ended before releasing the button; otherwise the
@@ -270,7 +381,7 @@ static NSEvent* MacFileDragEvent(NSView** outView) {
 }
 
 static bool StartMacFileDrag(const std::vector<std::string>& paths, bool reaperTransfer,
-                             std::shared_ptr<const void> transfer) {
+                             std::shared_ptr<const void> transfer, const AudioCard* card = nullptr) {
     NSView* view = nil;
     NSEvent* event = paths.empty() ? nil : MacFileDragEvent(&view);
     if (!event) return false;
@@ -282,16 +393,12 @@ static bool StartMacFileDrag(const std::vector<std::string>& paths, bool reaperT
     }
     return [(HarkenAppOpenGLView*)view startFileDrag:urls
                                           forReaper:reaperTransfer event:event
-                                           transfer:std::move(transfer)];
+                                           transfer:std::move(transfer) card:card];
 }
 
 // Every file the shared row, browser and Similar Sounds drags hand over, in one session.
-bool StartMacAudioFileDrags(const std::vector<std::string>& paths) {
-    return StartMacFileDrag(paths, false, {});
-}
-
-bool StartMacAudioFileDrag(const std::string& path) {
-    return StartMacAudioFileDrags({path});
+bool StartMacAudioFileDrags(const std::vector<std::string>& paths, const AudioCard& card) {
+    return StartMacFileDrag(paths, false, {}, &card);
 }
 
 bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,

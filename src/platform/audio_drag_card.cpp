@@ -27,37 +27,11 @@ constexpr UINT_PTR kHideMainTimerId = 2;
 constexpr UINT kTickIntervalMs = 10;
 constexpr ULONGLONG kMinFrameGapMs = 8;
 
-constexpr float kCardWidth = 168.0f;
-constexpr float kCardHeight = 59.0f;
-constexpr float kPaddingX = 8.0f;
-constexpr float kPaddingTop = 7.0f;
-constexpr float kPaddingBottom = 6.0f;
-constexpr float kWaveHeight = 31.0f;
-constexpr float kCaptionGap = 3.0f;
-constexpr float kCardRadius = 6.0f;
-constexpr float kStackFirstX = 4.0f;
-constexpr float kStackFirstY = 3.0f;
-constexpr float kStackSecondX = 8.0f;
-constexpr float kStackSecondY = 6.0f;
-constexpr float kCursorGap = 14.0f;
-constexpr int kWaveBars = 56;
-
 constexpr int kMorphMs = 155;
 constexpr int kSettleMs = 78;
 constexpr int kFadeStartMs = 12;
 constexpr int kLandingEndMs = 120;
 constexpr float kLandingDip = 6.0f;
-
-constexpr ARGB kSurfaceFill = 0xFF192737;
-constexpr ARGB kSurfaceBorder = 0xFF3C546E;
-constexpr ARGB kStackFirstFill = 0xFF1B2938;
-constexpr ARGB kStackFirstBorder = 0xFF3A4E62;
-constexpr ARGB kStackSecondFill = 0xFF172332;
-constexpr ARGB kStackSecondBorder = 0xFF31414F;
-constexpr ARGB kWaveBar = 0xFFB7D4F0;
-constexpr ARGB kWaveCenter = 0xFF59718A;
-constexpr ARGB kNameText = 0xFFE2EDF8;
-constexpr ARGB kCountText = 0xFFB7D4F0;
 
 enum class Phase { Morph, Follow, Landing };
 
