@@ -27,7 +27,10 @@ def test_project_send_and_shutdown():
     assert "std::all_of" in send and "IsProjectPath(file)" in send
     assert "Platform::ReaperMac::SendProjects(files" in send
     shutdown = read("src/platform/macos_app_host.mm").split("[self.renderTimer invalidate]", 1)[1]
-    assert shutdown.index("dawSendThread.join()") < shutdown.index("database.stopFileSystemWatcher()")
+    assert shutdown.index("harken::frame::ShutdownBackgroundWork(*_appState,") < shutdown.index(
+        "harken::frame::ShutdownLibraryAndAudio(*_appState,")
+    shared = read("src/AppFrameLoop.cpp").split("void ShutdownBackgroundWork(", 1)[1].split("\n}", 1)[0]
+    assert shared.index("dawSendThread.join()") < shared.index("database.stopFileSystemWatcher()")
 
 
 def test_private_render_instance_and_same_profile_for_send():
