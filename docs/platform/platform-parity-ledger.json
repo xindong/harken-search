@@ -463,13 +463,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "aura::ui::focus::UpdateFocusTracker",
-   "status": "pending",
-   "feature": "键盘焦点框",
-   "card": "BUG-20261221-MAC-FOCUS-RING"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "state.database.rebuildFolderIndex",
    "status": "pending",
    "feature": "扫描结束后重建左侧文件夹树",
