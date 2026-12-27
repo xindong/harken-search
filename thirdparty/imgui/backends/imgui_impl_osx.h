@@ -31,6 +31,9 @@
 // Follow "Getting Started" link and check examples/ folder to learn about using backends!
 IMGUI_IMPL_API bool     ImGui_ImplOSX_Init(NSView* _Nonnull view);
 IMGUI_IMPL_API void     ImGui_ImplOSX_Shutdown();
+// Harken: additional platform windows use the same text and pointer input path.
+IMGUI_IMPL_API void     ImGui_ImplOSX_AttachViewportInput(NSView* _Nonnull view);
+IMGUI_IMPL_API ImVec2   ImGui_ImplOSX_DesktopPoint(double x, double y);
 IMGUI_IMPL_API void     ImGui_ImplOSX_NewFrame(NSView* _Nullable view);
 
 #endif

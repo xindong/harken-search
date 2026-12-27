@@ -26,7 +26,8 @@ class MacFramePacingContract(unittest.TestCase):
         for term in ("self.window.visible", "!self.window.miniaturized", "!NSApp.hidden",
                      "NSWindowOcclusionStateVisible", "visible && NSApp.active"):
             self.assertIn(term, frame)
-        pump, draw = frame.split("if (visible) RenderUI(state);")
+        self.assertIn("const bool submitUI = visible || ImGui::GetPlatformIO().Viewports.Size > 1;", frame)
+        pump, draw = frame.split("if (submitUI) RenderUI(state);")
         self.assertIn("PumpDatabaseSwitchIfPending(state);", pump)
         self.assertIn("pumpLoadFileIfPending()", pump)
         maintenance, present = draw.split("ImGui::EndFrame();")

@@ -952,6 +952,7 @@ elseif(APPLE)
         src/platform/windowsmain_macos.mm
         src/platform/macos_global_hotkey.mm
         src/platform/macos_app_host.mm
+        src/platform/macos_viewports.mm
         src/platform/macos_consent.mm
     )
     # whisper.cpp and aubio are not available on macOS; use no-op stubs.
@@ -2014,6 +2015,20 @@ elseif(APPLE)
     target_link_libraries(TestMacGlobalHotkey PRIVATE "-framework Cocoa" "-framework GameController" "-framework Carbon")
     add_test(NAME TestMacGlobalHotkey COMMAND TestMacGlobalHotkey)
     aura_set_test_labels(TestMacGlobalHotkey ui)
+    # Requires an AppKit window server and a working OpenGL pixel format.
+    add_executable(TestPlatformMacViewports EXCLUDE_FROM_ALL
+        tests/test_platform_mac_viewports.mm src/platform/macos_viewports.mm
+        ${IMGUI_DIR}/backends/imgui_impl_osx.mm
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacViewports PRIVATE src ${IMGUI_DIR} ${IMGUI_DIR}/backends)
+    target_compile_features(TestPlatformMacViewports PRIVATE cxx_std_17)
+    target_link_libraries(TestPlatformMacViewports PRIVATE
+        "-framework Cocoa" "-framework GameController" "-framework OpenGL" "-framework QuartzCore")
+    add_test(NAME TestPlatformMacViewports COMMAND TestPlatformMacViewports)
+    aura_set_test_labels(TestPlatformMacViewports ui)
+
     add_executable(TestPlatformMacOpenShortcutInput EXCLUDE_FROM_ALL
         tests/test_platform_mac_open_shortcut_input.mm
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
