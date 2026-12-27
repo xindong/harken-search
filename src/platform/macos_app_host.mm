@@ -1226,7 +1226,11 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
         // Keep completion pumps, playback transitions and dirty settings alive
         // even while the drawable is hidden.
-        if (visible) RenderUI(state);
+        // UpdatePlatformWindows retires windows omitted from a frame. Keep
+        // existing panels submitted at the hidden cadence so uncovering only
+        // a panel can wake rendering. EndFrame below skips all presentation.
+        const bool submitUI = visible || ImGui::GetPlatformIO().Viewports.Size > 1;
+        if (submitUI) RenderUI(state);
         else PumpHiddenFrame(state);
         FlushSettingsDirty(state);
         UpdateContinuousPlayback(state);

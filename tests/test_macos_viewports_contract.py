@@ -29,6 +29,13 @@ def test_finish_hidden_and_visible_frames_and_restore_main_context():
              "if (mainVisible)", "flushBuffer]")
 
 
+def test_occluded_panels_stay_submitted_without_presenting_buffers():
+    in_order(HOST, "const bool submitUI = visible || ImGui::GetPlatformIO().Viewports.Size > 1;",
+             "if (submitUI) RenderUI(state);", "else PumpHiddenFrame(state);",
+             "if (!visible) {", "ImGui::EndFrame();", "ImGui::UpdatePlatformWindows();",
+             "if (visible) ImGui::RenderPlatformWindowsDefault();", "if (mainVisible)")
+
+
 def test_release_secondary_windows_before_tearing_down_shared_resources():
     in_order(HOST, "applicationWillTerminate:", "ImGui::DestroyPlatformWindows()",
              "makeCurrentContext]", "ImGui_ImplOpenGL3_Shutdown()", "ImGui_ImplOSX_Shutdown()",
