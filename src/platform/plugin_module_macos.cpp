@@ -1,6 +1,6 @@
 #include "platform/plugin_module.h"
 #include "platform/plugin_wire_macos.h"
-#include "platform/system.h"
+#include "platform/harken_user_data_layout.h"
 #include "plugins/PluginHost.h"
 
 #include <fcntl.h>
@@ -228,7 +228,8 @@ static const HkPluginApi remote = {
 
 namespace Platform::PluginModule {
 std::string SharedFolder(const std::string& name) {
-    const auto base=GetAppDataDir();
+    // Match settings and databases, including redirected test and preview profiles.
+    const auto base = HarkenUserData::WideToUtf8Path(HarkenUserData::EnsureLayout().activeSettingsDir);
     return base.empty() ? std::string{} : base+"/"+name;
 }
 std::string MusicFolder() {

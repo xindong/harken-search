@@ -277,14 +277,21 @@ public:
     }
     float SpectrogramShare() override { return GetReadableSpectrogramPreset().blend; }
 
-    std::string DataFolder(const std::string& plugin) override { return Platform::GetAppDataDir() + "/plugins/" + plugin; }
+    static std::string ProfileFolder(const std::string& name) {
+#if defined(__APPLE__)
+        return Platform::PluginModule::SharedFolder(name);
+#else
+        return Platform::GetAppDataDir() + "/" + name;
+#endif
+    }
+    std::string DataFolder(const std::string& plugin) override { return ProfileFolder("plugins/" + plugin); }
     std::string DefaultExportFolder(const std::string& name) override {
         if (!state_.settings.defaultExportPath.empty()) return state_.settings.defaultExportPath;
 #if !ARIS_PREVIEW_ISOLATION
         static const auto music = Platform::PluginModule::MusicFolder();
         if (!music.empty()) return (std::filesystem::u8path(music) / std::filesystem::u8path(name)).u8string();
 #endif
-        return Platform::GetAppDataDir() + "/Exports/" + name;
+        return ProfileFolder("Exports/" + name);
     }
     std::string AskSave(const std::string& suggestedName) override {
         const auto dot = suggestedName.rfind('.');

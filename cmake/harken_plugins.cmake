@@ -25,7 +25,7 @@ if(APPLE)
         VERBATIM)
     add_library(MacPluginProbe MODULE EXCLUDE_FROM_ALL tests/plugins/mac_plugin_probe.cpp)
     add_executable(TestMacPluginHost EXCLUDE_FROM_ALL tests/plugins/test_mac_plugin_host.cpp
-        src/platform/plugin_module_macos.cpp)
+        src/platform/plugin_module_macos.cpp src/platform/harken_user_data_layout_macos.cpp)
     target_include_directories(TestMacPluginHost PRIVATE src)
     target_compile_features(TestMacPluginHost PRIVATE cxx_std_17)
     target_compile_features(MacPluginProbe PRIVATE cxx_std_17)

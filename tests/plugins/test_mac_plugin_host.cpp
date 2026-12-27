@@ -3,8 +3,9 @@
 #include <cstdio>
 #include <string>
 
-// This test pins a supplied fixture directly. Never resolve a user profile.
-namespace Platform { std::string GetAppDataDir() { return {}; } }
+#include <filesystem>
+#include <cstdlib>
+#include <unistd.h>
 
 namespace {
 std::string last;
@@ -20,6 +21,14 @@ bool Launch(harken::plugins::Plugin& p, const char* path) {
 }
 
 int main(int argc, char** argv) {
+    // An isolated run must not read plugins from the logged-in account.
+    char temp[] = "/tmp/harken-plugins-XXXXXX";
+    if (!mkdtemp(temp) || setenv("HOME", temp, 1)) return 5;
+    auto folder = Platform::PluginModule::SharedFolder("HarkenSearchPlugins-dev");
+    if (std::filesystem::weakly_canonical(folder) !=
+        std::filesystem::weakly_canonical(std::filesystem::path(temp) /
+            "Library/Application Support/ArisAudio/HarkenSearchPlugins-dev")) return 6;
+    std::filesystem::remove_all(temp);
     harken::plugins::Plugin a, b;
     if (argc != 2 || !Launch(a, argv[1]) || !Launch(b, argv[1])) return 1;
     uint32_t code = 0;
