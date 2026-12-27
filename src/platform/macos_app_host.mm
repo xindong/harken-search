@@ -36,6 +36,7 @@
 #include "FileBrowser.h"
 #include "FileInfoPanel.h"
 #include "FramePacing.h"
+#include "HarkenSearchWidgets.h"
 #include "Localization.h"
 #include "ModuleUI.h"
 #include "PlaybackHistoryStateAdapter.h"
@@ -1143,6 +1144,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     Platform::MacViewports::UpdateScreens();
     ImGui_ImplOSX_NewFrame(self.glView);
     ImGui::NewFrame();
+    aura::ui::focus::UpdateFocusTracker();
     HarkenOsxFlushPendingText();
 
     if (std::getenv("HARKEN_UI_INPUT_PROBE")) ProbeInput(ImGui::GetIO());
