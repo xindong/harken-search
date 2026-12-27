@@ -9582,6 +9582,7 @@ if(WIN32 OR APPLE)
         target_sources(TestReaperEditRunner PRIVATE src/platform/reaper_project_macos.mm)
         target_link_libraries(TestReaperEditRunner PRIVATE "-framework Cocoa")
         add_test(NAME MacReaperProjectProfile COMMAND TestReaperEditRunner --profile)
+        set_tests_properties(MacReaperProjectProfile PROPERTIES TIMEOUT 20)
     else()
         target_sources(TestReaperEditRunner PRIVATE src/platform/process_launch_win32.cpp
             src/platform/filesystem_win32.cpp src/platform/text_encoding_win32.cpp)

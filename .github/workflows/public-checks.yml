@@ -191,6 +191,8 @@ jobs:
           TestMacConsentReader
           TestMacGlobalHotkey
           TestMacPluginHost
+          TestReaperProjectLibrary
+          TestReaperEditRunner
           TestSubPlaylists
           TestStartupReconciliation
           TestSwitchDatabaseBoundary
@@ -235,6 +237,10 @@ jobs:
           -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|Viewports|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard|TestMacosHostAsyncCompletionContract|TestMacosHostDatabaseSwitchContract)$"
       - name: Test Mac plugin process isolation and callbacks
         run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^MacPluginHost$"
+      - name: Test Mac REAPER project library and profile-scoped acknowledgements
+        run: |
+          ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^(ReaperProjectLibrary|MacReaperProjectProfile)$"
+          python -m pytest -q tests/test_macos_reaper_project_library.py
       - name: Test drag waveform and renamed file publication
         run: |
           clang++ -std=c++17 -Isrc tests/test_drag_card_shared.cpp -o build/macos/test_drag_card_shared
