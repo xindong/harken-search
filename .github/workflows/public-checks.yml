@@ -63,6 +63,8 @@ jobs:
         run: python -m pytest -q tests/test_macos_list_drag_out_contract.py tests/test_similar_sounds_drag_contract.py
       - name: Verify macOS floating panel frame and shutdown order
         run: python -m pytest -q tests/test_macos_viewports_contract.py
+      - name: Verify macOS speech recognition wiring
+        run: python -m pytest -q tests/test_macos_ai_engine_contract.py
       - name: Generate third-party SBOM
         run: python tools/generate_third_party_sbom.py --output artifacts/third-party-sbom.cdx.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -234,6 +236,10 @@ jobs:
         run: |
           clang++ -std=c++17 -Isrc tests/test_drag_card_shared.cpp -o build/macos/test_drag_card_shared
           build/macos/test_drag_card_shared "$(mktemp -d)"
+      - name: Check macOS Whisper language conversion and download guards
+        run: |
+          clang++ -fobjc-arc -std=c++17 -Isrc tests/test_macos_whisper.mm src/platform/whisper_macos.mm -framework Foundation -o build/macos/test_macos_whisper
+          build/macos/test_macos_whisper
       - name: Run macOS REAPER list and playlist import regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure

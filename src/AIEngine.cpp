@@ -13,6 +13,10 @@
 #include "platform/executable_path.h"
 #include "platform/filesystem.h"
 #include "platform/system.h"
+#ifdef __APPLE__
+#include "platform/harken_user_data_layout.h"
+#include "platform/whisper_macos.h"
+#endif
 #include "platform/text_encoding.h"
 
 // Whisper.cpp
@@ -61,11 +65,20 @@ std::string GetDefaultModelDir() {
         return (fs::u8path(executable.pathUtf8).parent_path() / "models").u8string();
     }
 #endif
+#ifdef __APPLE__
+    using namespace Platform::HarkenUserData;
+    const auto directory = WideToUtf8Path(CanonicalSettingsDir(ResolveRoots()));
+    if (!directory.empty()) return (fs::u8path(directory) / "models").u8string();
+#endif
     return "./models";
 }
 
 static std::string ConvertTraditionalChineseToSimplified(const std::string& text) {
+#ifdef __APPLE__
+    return Platform::SimplifyWhisperTranscript(text);
+#else
     return Platform::TextEncoding::ConvertTraditionalChineseToSimplified(text);
+#endif
 }
 
 // Extract "message" from API error JSON like {"error":{"message":"..."}}
@@ -281,6 +294,7 @@ bool AIEngine::Initialize(const AIEngineConfig& config) {
     } catch (...) {}
     
     // 启动工作线程
+    m_stopping = false;
     m_taskQueue.Reset();
     m_workerThread = std::thread([this]() {
         ProcessTaskQueue();
@@ -295,18 +309,25 @@ bool AIEngine::Initialize(const AIEngineConfig& config) {
    
    if (Platform::FileSystem::Exists(defaultModelPath)) {
        // Run model loading outside the task-processing worker.
-       std::thread([this, defaultModelPath]() {
+       RunModelJob([this, defaultModelPath]() {
            this->LoadModel(defaultModelPath);
            // LoadModel publishes readiness through m_modelLoaded.
-       }).detach();
+       });
    }
    
    return true;
 }
+void AIEngine::RunModelJob(std::function<void()> job) {
+    if (m_modelWorker.joinable()) m_modelWorker.join();
+    m_modelWorker = std::thread(std::move(job));
+}
+
 void AIEngine::Shutdown() {
     if (!m_initialized) return;
     
+    m_stopping = true;
     m_taskQueue.RequestStop();
+    if (m_modelWorker.joinable()) m_modelWorker.join();
     
     if (m_workerThread.joinable()) {
         m_workerThread.join();
@@ -325,8 +346,11 @@ bool AIEngine::LoadModel(const std::string& modelPath) {
         whisper_free(m_whisperCtx);
         m_whisperCtx = nullptr;
     }
-    m_modelPath.clear();
     m_modelLoaded = false;
+    {
+        std::lock_guard<std::mutex> pathLock(m_pathMutex);
+        m_modelPath.clear();
+    }
     
     // 检查文件是否存在
     if (!Platform::FileSystem::Exists(modelPath)) {
@@ -340,6 +364,7 @@ bool AIEngine::LoadModel(const std::string& modelPath) {
     m_whisperCtx = whisper_init_from_file_with_params(modelPath.c_str(), cparams);
     
     if (m_whisperCtx) {
+        std::lock_guard<std::mutex> pathLock(m_pathMutex);
         m_modelPath = modelPath;
         m_modelLoaded = true;
         return true;
@@ -349,7 +374,8 @@ bool AIEngine::LoadModel(const std::string& modelPath) {
 }
 
 std::string AIEngine::GetModelPath() const {
-    std::lock_guard<std::mutex> lock(m_whisperMutex);
+    // The render loop queries this every frame, including during inference.
+    std::lock_guard<std::mutex> lock(m_pathMutex);
     return m_modelPath;
 }
 
@@ -361,8 +387,11 @@ void AIEngine::UnloadModel() {
         m_whisperCtx = nullptr;
     }
     
-    m_modelPath.clear();
     m_modelLoaded = false;
+    {
+        std::lock_guard<std::mutex> pathLock(m_pathMutex);
+        m_modelPath.clear();
+    }
 }
 
 bool AIEngine::DownloadModel(const std::string& modelName, const std::string& savePath,
@@ -432,14 +461,11 @@ bool AIEngine::DownloadModel(const std::string& modelName, const std::string& sa
         progressCallback(1.0f);
     }
     return totalRead > 0;
+#elif defined(__APPLE__)
+    const auto target = savePath.empty() ? m_config.modelPath + "/ggml-" + modelName + ".bin" : savePath;
+    return Platform::DownloadWhisperModel(modelName, target, m_stopping, progressCallback);
 #else
-    // Linux/macOS: 使用 curl
-    std::string url = GetModelUrl(modelName);
-    std::string targetPath = savePath.empty() ? 
-        (m_config.modelPath + "/ggml-" + modelName + ".bin") : savePath;
-    
-    std::string cmd = "curl -L -o \"" + targetPath + "\" \"" + url + "\"";
-    return system(cmd.c_str()) == 0;
+    return false;
 #endif
 }
 
@@ -547,9 +573,14 @@ TranscriptionResult AIEngine::TranscribeFromPCM(const std::vector<float>& pcmDat
     
     // 设置语言
     std::string lang = language.empty() ? m_config.defaultLanguage : language;
+#ifdef __APPLE__
+    // whisper defaults to English. Pass the explicit auto-detection request through.
+    wparams.language = lang.empty() ? nullptr : lang.c_str();
+#else
     if (!lang.empty() && lang != "auto") {
         wparams.language = lang.c_str();
     }
+#endif
     
     // 执行转录
     if (whisper_full(m_whisperCtx, wparams, pcmData.data(), (int)pcmData.size()) != 0) {
@@ -602,6 +633,7 @@ int AIEngine::TranscribeAsync(const std::string& audioPath,
             it->second.language = language;
             it->second.initialPrompt = initialPrompt;
             it->second.forceSimplifiedChinese = forceSimplifiedChinese;
+            m_taskQueue.Push(taskId);
         }
     }
     
@@ -698,6 +730,7 @@ int AIEngine::EnhanceAudio(const std::string& inputPath,
         if (it != m_tasks.end()) {
             it->second.outputPath = outputPath.empty() ? 
                 GenerateOutputPath(inputPath, "_enhanced") : outputPath;
+            m_taskQueue.Push(taskId);
         }
     }
     
@@ -730,6 +763,7 @@ int AIEngine::ConvertToStereo(const std::string& inputPath,
         if (it != m_tasks.end()) {
             it->second.outputPath = outputPath.empty() ? 
                 GenerateOutputPath(inputPath, "_stereo") : outputPath;
+            m_taskQueue.Push(taskId);
         }
     }
     
@@ -763,6 +797,7 @@ int AIEngine::NormalizeAudio(const std::string& inputPath,
         if (it != m_tasks.end()) {
             it->second.outputPath = outputPath.empty() ? 
                 GenerateOutputPath(inputPath, "_normalized") : outputPath;
+            m_taskQueue.Push(taskId);
         }
     }
     
@@ -798,7 +833,8 @@ int AIEngine::CreateTask(AITaskType type, const std::string& inputPath) {
         m_tasks[task.id] = task;
     }
 
-    m_taskQueue.Push(task.id);
+    // Audio callers publish only after setting all per-request options.
+    if (type == AITaskType::CoverGeneration) m_taskQueue.Push(task.id);
     return task.id;
 }
 
@@ -1050,8 +1086,13 @@ void AIEngine::ExecuteTask(AITask& task) {
 std::string AIEngine::GenerateOutputPath(const std::string& inputPath, const std::string& suffix) {
     fs::path input(inputPath);
     std::string stem = input.stem().string();
+#ifdef __APPLE__
+    // The shared writer produces WAV even when the input is compressed.
+    return (fs::u8path(m_config.tempDir) / (stem + suffix + ".wav")).u8string();
+#else
     std::string ext = input.extension().string();
     return m_config.tempDir + stem + suffix + ext;
+#endif
 }
 
 // 批量处理
@@ -1145,6 +1186,11 @@ std::vector<int> AIEngine::BatchTranscribe(const std::vector<std::string>& audio
 }
 
 // 全局单例
+
+void ShutdownAIEngine() {
+    GetAIEngine().CancelAllTasks();
+    GetAIEngine().Shutdown();
+}
 
 AIEngine& GetAIEngine() {
     static AIEngine instance;

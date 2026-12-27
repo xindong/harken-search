@@ -4468,8 +4468,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_main_failed_ai_model_load_removes_cache_through_filesystem_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
         body = source.split(
-            "std::thread([&state, selectedModelExists, modelPath, selectedModelName]()", 1
-        )[1].split("}).detach();", 1)[0]
+            "GetAIEngine().RunModelJob([&state, selectedModelExists, modelPath, selectedModelName]()", 1
+        )[1].split("state.aiModelLoaded.store(loaded)", 1)[0]
 
         remove_call = "Platform::FileSystem::RemoveFile(modelPath);"
         self.assertIn(remove_call, body)

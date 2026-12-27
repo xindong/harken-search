@@ -35209,6 +35209,7 @@ void RenderUI(AppState& state) {
             ImGui::SetNextItemWidth(modelComboWidth);
             if (ImGui::Combo("##AIModelSelect", &modelIdx, modelItems, IM_ARRAYSIZE(modelItems))) {
                 state.aiModelName = modelNames[modelIdx];
+                state.aiModelDownloadProgress.store(0.0f);
                 state.aiModelLoaded.store(GetAIEngine().IsModelLoaded() &&
                     GetAIEngine().GetModelPath() == GetAIModelPath(state.aiModelName));
             }
@@ -35225,6 +35226,12 @@ void RenderUI(AppState& state) {
                 const float trackWidth = ImGui::GetContentRegionAvail().x - 96.0f;
                 DrawUnifiedProgressBar(downloadProgress, ImVec2(trackWidth > 48.0f ? trackWidth : 48.0f, 0), pctBuf);
             } else if (!selectedModelLoaded) {
+#ifdef __APPLE__
+                if (state.aiModelDownloadProgress.load() < 0.0f) {
+                    ImGui::TextColored(aiErrColor, "%s", L(Task_Failed));
+                    ImGui::TextWrapped("%s", selectedModelPath.c_str());
+                }
+#endif
                 const std::string modelPath = selectedModelPath;
                 const std::string selectedModelName = state.aiModelName;
                 char modelButtonLabel[128];
@@ -35234,15 +35241,21 @@ void RenderUI(AppState& state) {
                 if (aura::ui::ActionButton(modelButtonLabel)) {
                     state.aiModelDownloading.store(true);
                     state.aiModelDownloadProgress.store(0.0f);
-                    std::thread([&state, selectedModelExists, modelPath, selectedModelName]() {
+                    GetAIEngine().RunModelJob([&state, selectedModelExists, modelPath, selectedModelName]() {
                         bool loaded = false;
                         if (selectedModelExists) {
                             loaded = GetAIEngine().LoadModel(modelPath);
-                            if (!loaded) {
-                                Platform::FileSystem::RemoveFile(modelPath);
-                            }
                         }
-                        if (!loaded) {
+#ifdef __APPLE__
+                        // A local model may be user-provided. Preserve it if parsing fails.
+                        const bool needsDownload = !selectedModelExists;
+#else
+                        if (selectedModelExists && !loaded) {
+                            Platform::FileSystem::RemoveFile(modelPath);
+                        }
+                        const bool needsDownload = !loaded;
+#endif
+                        if (needsDownload) {
                             bool downloaded = GetAIEngine().DownloadModel(selectedModelName, "",
                                 [&state](float progress) {
                                     state.aiModelDownloadProgress.store(progress);
@@ -35252,9 +35265,9 @@ void RenderUI(AppState& state) {
                             }
                         }
                         state.aiModelLoaded.store(loaded);
-                        if (loaded) state.aiModelDownloadProgress.store(1.0f);
+                        state.aiModelDownloadProgress.store(loaded ? 1.0f : -1.0f);
                         state.aiModelDownloading.store(false);
-                    }).detach();
+                    });
                 }
             }
 
@@ -39935,7 +39948,7 @@ void RenderUI(AppState& state) {
                             if (!state.aiModelDownloading.exchange(true)) {
                                 state.showAIPanel = true;
                                 state.aiModelDownloadProgress.store(0.0f);
-                                std::thread([&state, selectedModelName, selectedModelPath, selectedModelExists]() {
+                                GetAIEngine().RunModelJob([&state, selectedModelName, selectedModelPath, selectedModelExists]() {
                                     bool downloaded = selectedModelExists;
                                     if (!downloaded) {
                                         downloaded = GetAIEngine().DownloadModel(selectedModelName, "",
@@ -39945,11 +39958,9 @@ void RenderUI(AppState& state) {
                                     }
                                     const bool loaded = downloaded && GetAIEngine().LoadModel(selectedModelPath);
                                     state.aiModelLoaded.store(loaded);
-                                    if (loaded) {
-                                        state.aiModelDownloadProgress.store(1.0f);
-                                    }
+                                    state.aiModelDownloadProgress.store(loaded ? 1.0f : -1.0f);
                                     state.aiModelDownloading.store(false);
-                                }).detach();
+                                });
                             }
                         }
                     }

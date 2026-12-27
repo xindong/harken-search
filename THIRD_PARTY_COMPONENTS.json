@@ -296,7 +296,7 @@
     },
     {
       "name": "whisper.cpp",
-      "version": "pinned repository checkout",
+      "version": "Windows: pinned repository checkout, macOS: v1.8.2 (including ggml)",
       "source": "https://github.com/ggerganov/whisper.cpp",
       "license_expression": "MIT",
       "purpose": "本地语音转写",
@@ -308,8 +308,8 @@
       "policy_category": "permissive",
       "manual_approval_required": false,
       "approval_reference": "RQ-20260817-OSS-COMPLIANCE",
-      "cmake_markers": ["thirdparty/whisper.cpp"],
-      "distribution_paths": ["Aris.exe"],
+      "cmake_markers": ["thirdparty/whisper.cpp", "cmake/harken_macos_whisper.cmake"],
+      "distribution_paths": ["Aris.exe", "HarkenSearch.app/Contents/MacOS/HarkenSearch"],
       "distribution_obligation": {
         "copyleft": false,
         "link_mode": "static",

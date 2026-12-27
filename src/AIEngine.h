@@ -114,6 +114,8 @@ public:
     // 模型管理
     bool LoadModel(const std::string& modelPath);
     void UnloadModel();
+    // Called from the host/UI thread. Jobs may reference AppState until Shutdown.
+    void RunModelJob(std::function<void()> job);
     bool IsModelLoaded() const { return m_modelLoaded; }
     std::string GetModelPath() const;
     
@@ -196,7 +198,10 @@ private:
     // Whisper context
     struct whisper_context* m_whisperCtx = nullptr;
     mutable std::mutex m_whisperMutex;
+    mutable std::mutex m_pathMutex;
     std::string m_modelPath;
+    std::thread m_modelWorker;
+    std::atomic<bool> m_stopping{false};
     std::atomic<bool> m_modelLoaded{false};
     
     // Task queue
@@ -213,6 +218,7 @@ private:
 
 // 全局辅助函数
 AIEngine& GetAIEngine();
+void ShutdownAIEngine();
 const char* GetAITaskTypeName(AITaskType type);
 const char* GetAITaskStatusName(AITaskStatus status);
 bool IsAudioFileSupported(const std::string& path);

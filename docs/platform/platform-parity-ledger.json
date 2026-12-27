@@ -583,9 +583,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/AIEngine.cpp|const auto executable = Platform::GetExecutablePath();|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "AI 模型默认目录",
-   "card": "REQ-20261221-MAC-AI-ENGINE"
+   "mac": "AIEngine.cpp GetDefaultModelDir 使用 CanonicalSettingsDir 下的 models。macos_app_host.mm 初始化共用 AIEngine，CMake 链接 whisper.cpp 和 ggml CPU。"
   },
   {
    "kind": "windows-only-block",
@@ -1490,13 +1490,6 @@
    "status": "mac-not-needed",
    "feature": "诊断日志导出后不自动打开文件夹（QA 通道）",
    "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "mac-stub",
-   "key": "src/AIEngineStub.cpp",
-   "status": "pending",
-   "feature": "AI 转写、语音增强等 AI 功能",
-   "card": "REQ-20261221-MAC-AI-ENGINE"
   },
   {
    "kind": "mac-stub",
