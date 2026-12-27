@@ -14,7 +14,7 @@ Harken Search public-release builds bundle, link, or intentionally reference the
 | stb image headers | `thirdparty/stb_image*.h` | Public Domain / MIT dual | Image decode / resize / write |
 | xxHash | `thirdparty/xxhash.h` | BSD-2-Clause | Cover-cache and content hashing |
 | nlohmann/json | `thirdparty/nlohmann_json.hpp` | MIT | JSON parsing |
-| whisper.cpp | `thirdparty/whisper.cpp/` | MIT | Local speech-to-text support |
+| whisper.cpp | Windows thirdparty/whisper.cpp, macOS [v1.8.2 with ggml](https://github.com/ggml-org/whisper.cpp/tree/v1.8.2) | MIT | Local speech-to-text support (models downloaded separately) |
 | IXWebSocket | `thirdparty/ixwebsocket/` | BSD-3-Clause | WAAPI and localhost bridge transport |
 | rlottie | `thirdparty/rlottie/` | MIT + permissive bundled sub-licenses | Lottie animation renderer |
 | Microsoft WebView2 Loader | `thirdparty/webview2/` + `build_public/Release/WebView2Loader.dll` + `HarkenSearchBootstrap.exe` | Microsoft WebView2 SDK license | Bundled loader DLL for startup/login and static loader for the independent updater; the full Microsoft Edge WebView2 Runtime must still be installed on target machines |

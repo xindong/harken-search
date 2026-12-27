@@ -920,20 +920,16 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
 
     def test_main_temp_drag_alias_lifecycle_uses_filesystem_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        cleanup = source.split("static void TrackTempDragFile", 1)[1].split(
-            "static std::string CreateTempAliasForFile", 1
-        )[0]
-        alias = source.split("static std::string CreateTempAliasForFile", 1)[1].split(
-            "static void SplitFileNameUtf8", 1
-        )[0]
-
-        self.assertIn("Platform::FileSystem::RemoveFile(g_tempDragFiles.front());", cleanup)
+        cleanup = source.split("static void TrackTempDragFile", 1)[1].split("namespace drag_export", 1)[0]
+        self.assertIn("Platform::FileSystem::RemoveFile(g_tempDragFiles.front().path);", cleanup)
+        self.assertIn("if (!g_tempDragFiles.front().owner)", cleanup)
         self.assertNotIn("DeleteFileW", cleanup)
-        self.assertIn("#ifdef CopyFile\n#undef CopyFile\n#endif", source)
-        self.assertIn(
-            "Platform::FileSystem::CopyFile(originalPathUtf8, dstUtf8, false);", alias
-        )
+        alias = (ROOT / "src/DragRenderFile.h").read_text(encoding="utf-8")
+        self.assertIn("fs::create_hard_link(src, dst, ec)", alias)
+        self.assertIn("fs::copy_file(src, dst, fs::copy_options::none, ec)", alias)
         self.assertNotIn("CopyFileW", alias)
+        self.assertEqual(source.count("if (!output.publish())"), 2)
+        self.assertEqual(source.count("TrackTempDragFile(tempFile);"), 2)
 
     def test_windows_main_foreground_pid_uses_system_pal(self) -> None:
         header = (ROOT / "src" / "platform" / "system.h").read_text(encoding="utf-8")
@@ -2500,9 +2496,12 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             "static std::string OpenReaperFileListDialogUtf8(HWND owner)", main
         )
         menu = main.index(
-            'ImGui::MenuItem(L(Main_ImportReaperList))'
+            'ImGui::MenuItem(reaperImportLabel)'
         )
-        guard = main.rfind("#ifdef _WIN32", 0, menu)
+        guard = main.rindex("#if defined(_WIN32) || defined(__APPLE__)", 0, menu)
+        self.assertIn("L(Main_ImportReaperList)", main[guard:menu])
+        self.assertIn("L(PL_ReaperImportMenu)", main[guard:menu])
+        self.assertIn("src/platform/reaper_file_list_dialog_macos.mm)", cmake)
         call = main.index(qualified_call, menu)
         guard_end = main.index("#endif", call)
         self.assertLess(guard, menu)
@@ -4469,8 +4468,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_main_failed_ai_model_load_removes_cache_through_filesystem_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
         body = source.split(
-            "std::thread([&state, selectedModelExists, modelPath, selectedModelName]()", 1
-        )[1].split("}).detach();", 1)[0]
+            "GetAIEngine().RunModelJob([&state, selectedModelExists, modelPath, selectedModelName]()", 1
+        )[1].split("state.aiModelLoaded.store(loaded)", 1)[0]
 
         remove_call = "Platform::FileSystem::RemoveFile(modelPath);"
         self.assertIn(remove_call, body)

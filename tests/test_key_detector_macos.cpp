@@ -1,4 +1,7 @@
 #include "KeyDetector.h"
+#include "MusicAnalyzer.h"
+#include <chrono>
+#include <thread>
 
 #include "miniaudio.h"
 
@@ -48,11 +51,12 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Two seconds each of C major, A minor and silence in a single stereo file.
-    constexpr int kFileFrames = 3 * kSegmentFrames;
+    // The silent interval must stop before the last chord, even when maxSec is long.
+    constexpr int kFileFrames = 4 * kSegmentFrames;
     std::vector<float> stereo(kFileFrames * kChannels, 0.0f);
     WriteTriad(stereo.data(), 72, 4);
     WriteTriad(stereo.data() + kSegmentFrames * kChannels, 69, 3);
+    WriteTriad(stereo.data() + 3 * kSegmentFrames * kChannels, 72, 4);
 
     const auto config = ma_encoder_config_init(
         ma_encoding_format_wav, ma_format_s16, kChannels, kSampleRate);
@@ -81,7 +85,28 @@ int main(int argc, char** argv) {
     const bool fileMinor = CheckKey(KeyDetector::detectFile(argv[1], 2.0, 4.0),
                                     "WAV second segment", "Am", "8A", true);
     const bool fileSilent = !KeyDetector::detectFile(argv[1], 4.0, 6.0).ok;
+    const bool unbounded = CheckKey(KeyDetector::detectFile(argv[1], 4.0, -1.0),
+                                    "WAV past silent interval", "C", "8B", false);
     std::cout << (fileSilent ? "PASS: " : "FAIL: ") << "WAV silent segment returns no key\n";
+    // Exercise the product queue with the public build's no-aubio BPM stub.
+    MusicAnalyzer analyzer;
+    StartDesktopMusicAnalysis(analyzer);
+    MusicAnalysisRequest request;
+    request.fileId = 42;
+    request.filePath = argv[1];
+    request.priority = AnalysisPriority::P0;
+    request.generation = 7;
+    request.startSec = 2.0;
+    request.endSec = 4.0;
+    analyzer.submit(request);
+    std::vector<MusicAnalysisResult> results;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!analyzer.pollResults(results) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    analyzer.stop();
+    const bool worker = results.size() == 1 && results.front().ok && !results.front().bpm.ok &&
+        results.front().fileId == request.fileId && results.front().generation == request.generation &&
+        CheckKey(results.front().key, "MusicAnalyzer without BPM", "Am", "8A", true);
     std::filesystem::remove(argv[1]);
-    return pcmMajor && fileMajor && fileMinor && fileSilent ? 0 : 1;
+    return pcmMajor && fileMajor && fileMinor && fileSilent && unbounded && worker ? 0 : 1;
 }

@@ -151,6 +151,80 @@ bool Run(const std::string& scenario, const std::string& library) {
 }
 
 }
+#elif defined(__APPLE__)
+#include "platform/external_ai_socket_macos.h"
+#include "platform/named_pipe_exchange.h"
+
+#include <atomic>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+
+bool RoundTrip(const std::string& endpoint)
+{
+    std::atomic<bool> finished{false};
+    bool correct = false;
+    std::thread client([&] {
+        std::string response;
+        correct = Platform::ExchangeNamedPipeLine(endpoint, R"({"ping":1})", response, 2000) &&
+                  response == R"({"pong":1})";
+        finished = true;
+    });
+    const auto deadline = Clock::now() + 3s;
+    while (!finished && Clock::now() < deadline) {
+        HarkenSearch::DrainExternalAiBridgeServer([](const std::string& request) {
+            return request == R"({"ping":1})" ? R"({"pong":1})" : "{}";
+        });
+        std::this_thread::sleep_for(1ms);
+    }
+    if (!finished) HarkenSearch::StopExternalAiBridgeServer();
+    client.join();
+    return correct;
+}
+
+bool WaitUntilListening(const std::string& endpoint)
+{
+    using namespace Platform::ExternalAiSocket;
+    sockaddr_un address{};
+    if (!Address(endpoint, address)) return false;
+    const auto deadline = Clock::now() + 2s;
+    while (Clock::now() < deadline) {
+        const Descriptor probe(socket(AF_UNIX, SOCK_STREAM, 0));
+        if (!probe) return false;
+        if (connect(probe.get(), reinterpret_cast<const sockaddr*>(&address), address.sun_len) == 0) {
+            // Wait until the server consumes our EOF and closes this probe,
+            // so the real request does not compete with it for the accept slot.
+            if (shutdown(probe.get(), SHUT_WR) != 0 ||
+                !Wait(probe.get(), POLLIN, deadline, [] { return false; })) return false;
+            char unexpected{};
+            return read(probe.get(), &unexpected, 1) == 0;
+        }
+        if (errno != ENOENT && errno != ECONNREFUSED && errno != EINTR) return false;
+        std::this_thread::sleep_for(1ms);
+    }
+    return false;
+}
+
+bool Run()
+{
+    const auto suffix = std::to_string(Clock::now().time_since_epoch().count());
+    const auto library = "mac-bridge-fixture-" + std::to_string(getpid()) + "-" + suffix;
+    const auto endpoint = HarkenSearch::ExternalAiBridgePipeName(library);
+    HarkenSearch::StartExternalAiBridgeServer(library);
+    const bool passed = WaitUntilListening(endpoint) && RoundTrip(endpoint) && RoundTrip(endpoint);
+    HarkenSearch::StopExternalAiBridgeServer();
+    unlink((endpoint + ".lock").c_str());
+    struct stat status{};
+    return passed && !HarkenSearch::ExternalAiBridgeServerRunning() &&
+           lstat(endpoint.c_str(), &status) != 0;
+}
+
+}
+
 #endif
 
 int main(int argc, char** argv) {
@@ -163,6 +237,12 @@ int main(int argc, char** argv) {
     const bool passed = Run(scenario, library);
     StopExternalAiBridgeServer();
     std::cout << (passed ? "PASS " : "FAIL ") << scenario << '\n';
+    return passed ? 0 : 1;
+#elif defined(__APPLE__)
+    (void)argc;
+    (void)argv;
+    const bool passed = Run();
+    std::cout << (passed ? "PASS" : "FAIL") << " macOS Unix socket bridge round trip\n";
     return passed ? 0 : 1;
 #else
     (void)argc;

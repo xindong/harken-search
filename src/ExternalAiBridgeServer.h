@@ -5,9 +5,9 @@
 
 namespace HarkenSearch {
 
-// Local pipe the external AI connector uses to ask Harken to write Playlists.
+// Local transport the external AI connector uses to ask Harken to write Playlists.
 //
-// The pipe only transports: it never touches the database. Requests are queued and
+// The transport never touches the database. Requests are queued and
 // executed on the UI thread by DrainExternalAiBridgeServer, so all database access
 // stays where the rest of the app writes. One instance per library; starting a
 // different library replaces the previous server.

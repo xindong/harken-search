@@ -1,0 +1,40 @@
+"""The Mac project bridge shares REAPER batch insertion and owns its worker until exit."""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(name):
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def test_registered_actions_and_project_only_receiver():
+    bridge = read("reaper_extension/ReaperProjectBridge_macos.inl")
+    for action in ("Harken_ExportProject.lua", "Harken_ExportProjectToFolder.lua"):
+        assert action in bridge
+        assert (ROOT / "resources/reaper" / action).is_file()
+    assert "InsertBatchAtEditCursor(paths" in bridge
+    assert "CFRunLoopGetMain()" in bridge
+    assert "CFMessagePortInvalidate" in bridge
+    shared = read("reaper_extension/reaper_harken.cpp")
+    assert "harken::reaper_project::IsProjectPath(path) && std::filesystem::is_regular_file" in shared
+    assert 'std::string_view(sourceType) != "RPP_PROJECT"' in shared
+
+
+def test_project_send_and_shutdown():
+    main = read("src/main.cpp")
+    send = main.split("if (isReaperPipe) {", 1)[1].split("PrepareReaperBridgeForSend", 1)[0]
+    assert "std::all_of" in send and "IsProjectPath(file)" in send
+    assert "Platform::ReaperMac::SendProjects(files" in send
+    shutdown = read("src/platform/macos_app_host.mm").split("[self.renderTimer invalidate]", 1)[1]
+    assert shutdown.index("dawSendThread.join()") < shutdown.index("database.stopFileSystemWatcher()")
+
+
+def test_private_render_instance_and_same_profile_for_send():
+    mac = read("src/platform/reaper_project_macos.mm")
+    assert "CreatePortName(ResourceDirectory().c_str())" in mac
+    assert "ParseInsertBatchSuccessResponse" in mac
+    assert '"-newinst"' in mac and '"-cfgfile", ini.c_str()' in mac
+    assert "posix_spawn(" in mac and "waitpid(pid," in mac
+    assert 'job / "render.lua"' in mac
+    assert 'path /= "Contents/MacOS/REAPER"' in mac

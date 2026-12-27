@@ -14,8 +14,8 @@
 #include <unordered_map>
 #include <vector>
 
-// Runs the installed plugins inside Harken. Everything happens on the UI thread, except
-// looking at a package somebody wants to install.
+// The UI thread drives plugin callbacks, directly on Windows or via a Mac worker.
+// Package inspection runs in the background.
 namespace harken::plugins {
 
 class Host;
@@ -95,6 +95,10 @@ struct Plugin {
     double stopUntil = 0;
     bool asking = false, answered = false, agreed = false; // the user, while stopping
 
+#ifdef __APPLE__
+    // Owns the helper even if a callback fails before create() returns.
+    std::shared_ptr<struct MacWorker> worker;
+#endif
     HkHost self;
     HkHostApi api{};
     HkPluginApi calls{};

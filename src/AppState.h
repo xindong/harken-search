@@ -2362,6 +2362,10 @@ struct AppState {
     Database::PlaylistImportResult reaperImportResult_;
     std::string reaperImportPlaylistName_;
     std::atomic<bool> reaperImportResultReady{false};
+    // UI thread only. A hidden frame may finish the import before a popup can be drawn.
+    std::string reaperImportFeedback;
+    bool reaperImportPopupPending = false;
+    bool reaperImportTitlePending = false;
 
     void invalidateCoverWallAfterDatabaseContentChange() {
         coverWallDatabaseInvalidationRequested = true;
@@ -3132,6 +3136,7 @@ struct AppState {
     std::string infoEditError;
     std::function<void()> infoEditAfterLeave;
     int infoEditVisibleMask = 15;
+    ViewMode infoEditViewMode = ViewMode::Database;
     int64_t infoEditSelectionId = -1;
     int64_t metadataEditFileId = -1;
     bool metadataBatchMode = false;
@@ -3491,6 +3496,10 @@ struct AppState {
     // BPM / Music Analysis State (F-033, music mode only)
     // -----------------------------------------------------------------
     MusicAnalyzer musicAnalyzer;
+#ifdef __APPLE__
+    uint64_t keyOnlyGeneration = 0;
+    uint64_t musicKeyRevision = 0;
+#endif
     MusicQueue    musicQueue;
     GaplessEngine gaplessEngine;
     TapTempoAccumulator tapTempo;

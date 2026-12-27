@@ -7,9 +7,9 @@
 // things, and says which in a comment:
 //
 //   - the real macOS behaviour (diagnostic log, sysinfo, click burst, cover
-//     wall priority, minimise, quit), or
-//   - nothing, because the platform has no such concept (tray icon, global
-//     hotkey registration, "set as default player"). The UI still gets an
+//     wall priority, minimise, global hotkey, quit), or
+//   - no operation for features not provided here (tray icon, "set as
+//     default player"). The UI still gets an
 //     honest answer through the same return values Windows uses for "did not
 //     work", so nothing claims success it did not get.
 
@@ -20,6 +20,7 @@
 #include "AppState.h"
 #include "DiagnosticFileLifecycle.h"
 #include "platform/shim_window.h"
+#include "platform/macos_global_hotkey.h"
 #include "platform/system.h"
 
 // AppKit's CarbonCore/Finder.h also declares a FolderInfo; AppState.h reaches
@@ -212,12 +213,24 @@ void RequestHarkenSearchExit(HWND hwnd, const wchar_t* reason) {
     [NSApp terminate:nil];
 }
 
+static void HandleShowManagerHotkeyToggle() {
+    NSWindow* window = (__bridge NSWindow*)Platform::Shim::MainWindowNativeHandle();
+    if (!window || NSApp.modalWindow || window.attachedSheet) return;
+    if (NSApp.active && window.keyWindow && window.visible && !window.miniaturized) {
+        [NSApp hide:nil];
+        return;
+    }
+    if (NSApp.hidden) [NSApp unhide:nil];
+    if (window.miniaturized) [window deminiaturize:nil];
+    [window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+}
+
 void ApplyShowManagerGlobalHotkey(const AppSettings& settings) {
-    // A global (system-wide) hotkey needs a platform-wide registration API that
-    // this build does not have yet. Keep the UI honest: report "not registered"
-    // instead of claiming the key works.
-    (void)settings;
-    g_showManagerHotkeyRegisterOk = false;
+    const auto& kb = settings.showManagerHotkey;
+    g_showManagerHotkeyRegisterOk = Platform::MacHotkey::Register(
+        settings.enableShowManagerHotkey ? kb.key : ImGuiKey_None,
+        kb.ctrl, kb.shift, kb.alt, [] { HandleShowManagerHotkeyToggle(); });
 }
 
 void EnsureTrayIconAdded(HWND hwnd) {

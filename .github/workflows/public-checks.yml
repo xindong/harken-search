@@ -61,6 +61,10 @@ jobs:
         run: python -m pytest -q tests/test_macos_host_async_completion_contract.py tests/test_macos_host_database_switch_contract.py
       - name: Verify the list, browser and Similar Sounds drag files out on macOS like Windows
         run: python -m pytest -q tests/test_macos_list_drag_out_contract.py tests/test_similar_sounds_drag_contract.py
+      - name: Verify macOS floating panel frame and shutdown order
+        run: python -m pytest -q tests/test_macos_viewports_contract.py
+      - name: Verify macOS speech recognition wiring
+        run: python -m pytest -q tests/test_macos_ai_engine_contract.py
       - name: Generate third-party SBOM
         run: python tools/generate_third_party_sbom.py --output artifacts/third-party-sbom.cdx.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -181,7 +185,15 @@ jobs:
           TestPlatformMacPinnedTaskbarIconRefresh
           TestPlatformMacWindowCoordinates
           TestPlatformMacFloatingWindowSize
+          TestPlatformMacViewports
           TestPlatformMacUiFonts
+          TestConsentManager
+          TestMacConsentReader
+          TestMacGlobalHotkey
+          TestMacPluginHost
+          TestReaperProjectLibrary
+          TestReaperEditRunner
+          TestSubPlaylists
           TestStartupReconciliation
           TestSwitchDatabaseBoundary
           TestDatabaseFeatures
@@ -203,7 +215,7 @@ jobs:
           TestMacKeyDetector
           TestWaveformRebuildRecordWorkflow
           TestMiniWaveformWhileBusy
-          HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary
+          HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary TestExternalAiBridgeServer
           TestUpdateNoticePresentation
           TestUpdateNoticeContent
           TestUpdateNoticeBundledHistory
@@ -223,13 +235,45 @@ jobs:
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit platform-tests.xml
-          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard|TestMacosHostAsyncCompletionContract|TestMacosHostDatabaseSwitchContract)$"
+          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|Viewports|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard|TestMacosHostAsyncCompletionContract|TestMacosHostDatabaseSwitchContract)$"
+      - name: Test Mac plugin process isolation and callbacks
+        run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^MacPluginHost$"
+      - name: Test Mac REAPER project library and profile-scoped acknowledgements
+        run: |
+          ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^(ReaperProjectLibrary|MacReaperProjectProfile)$"
+          python -m pytest -q tests/test_macos_reaper_project_library.py
+      - name: Test drag waveform and renamed file publication
+        run: |
+          clang++ -std=c++17 -Isrc tests/test_drag_card_shared.cpp -o build/macos/test_drag_card_shared
+          build/macos/test_drag_card_shared "$(mktemp -d)"
+      - name: Check macOS Whisper language conversion and download guards
+        run: |
+          clang++ -fobjc-arc -std=c++17 -Isrc tests/test_macos_whisper.mm src/platform/whisper_macos.mm -framework Foundation -o build/macos/test_macos_whisper
+          build/macos/test_macos_whisper
+      - name: Run macOS REAPER list and playlist import regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(TestSubPlaylists|TestReaperFileListDialogBoundary|TestReaperFileListImportWorkflowBoundary)$"
+      - name: Run macOS global hotkey regression
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^TestMacGlobalHotkey$"
+      - name: Run macOS first-launch consent and native reader regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit consent-tests.xml
+          -R "^(TestConsentManager|TestMacConsentReader)$"
       - name: Run macOS AAC decode and import regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit aac-tests.xml
           -R "^(TestWmaDecodeSupport|TestDatabaseAudioProbeIntegration)$"
       - name: Run macOS key detection regression
-        run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^MacKeyDetector$"
+        run: |
+          ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^MacKeyDetector$"
+          python -m pytest -q tests/test_macos_key_detection.py
+          # A standalone test can pass even if the app never starts its analysis workers.
+          nm -arch arm64 -C build/macos/HarkenSearch.app/Contents/MacOS/HarkenSearch > build/macos/app-symbols.txt
+          grep -F 'MusicAnalyzer::workerLoop(' build/macos/app-symbols.txt
+          grep -F 'KeyDetector::detectFile(' build/macos/app-symbols.txt
       - name: Run database and FLAC/OGG import tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit database-tests.xml
@@ -265,7 +309,7 @@ jobs:
       - name: Run shared external AI regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit external-ai-tests.xml
-          -R "^TestExternalAi(Authorization|ClientLink|Library|Mcp)$"
+          -R "^TestExternalAi(Authorization|ClientLink|Library|Mcp|BridgeServer_Mac)$"
       - name: Retain macOS test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

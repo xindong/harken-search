@@ -1,3 +1,4 @@
+#include "platform/external_ai_bridge_endpoint.h"
 #include "platform/filesystem.h"
 #include "platform/named_pipe_exchange.h"
 #include "ExternalAiAuthorization.h"
@@ -1000,31 +1001,13 @@ private:
         return nonce;
     }
 
-    // Pipe name must match ExternalAiBridgeServer: same FNV-1a fold, 16 hex digits.
-    static std::string BridgeHashLibraryId(const std::string& libraryId)
-    {
-        std::uint64_t value = 1469598103934665603ull;
-        for (const char unit : libraryId) {
-            value ^= static_cast<unsigned char>(unit);
-            value *= 1099511628211ull;
-        }
-        static const char* hex = "0123456789abcdef";
-        std::string out(16, '0');
-        for (int index = 15; index >= 0; --index) {
-            out[static_cast<std::size_t>(index)] = hex[value & 0x0F];
-            value >>= 4;
-        }
-        return out;
-    }
-
-    // One request, one response over the Harken-side pipe. False when Harken is
-    // closed or does not answer in time, so the caller stays fail-closed.
+    // Refuse the write if the running app does not answer in time.
     static bool CallPlaylistBridge(const std::string& libraryId, const std::string& requestBody,
                                    std::string& responseBody)
     {
-        const std::string pipePath = "\\\\.\\pipe\\harken-external-ai-" + BridgeHashLibraryId(libraryId);
-        return Platform::ExchangeNamedPipeLine(pipePath, requestBody, responseBody, 2000);
-}
+        return Platform::ExchangeNamedPipeLine(HarkenSearch::ExternalAiBridgeEndpoint(libraryId),
+                                               requestBody, responseBody, 2000);
+    }
 
     Json ApplyPlaylistPack(const Json& id, const Json& arguments)
     {

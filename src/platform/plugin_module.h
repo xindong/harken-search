@@ -4,6 +4,10 @@
 #include <string>
 #include <type_traits>
 
+#ifdef __APPLE__
+namespace harken::plugins { struct Plugin; }
+#endif
+
 namespace Platform::PluginModule {
 
 // @stage7-contract
@@ -11,8 +15,12 @@ namespace Platform::PluginModule {
 // handle; a loaded library stays mapped until the process ends. Everything here belongs to the
 // UI thread except NoteCrash, which the crash handler calls on the failing thread.
 
-// Where plugins live on this machine; the same for every user, and only administrators can
-// change it once SecureFolder has run elevated.
+// Windows stores plugins machine-wide. Mac uses the current application profile.
+#ifdef __APPLE__
+inline constexpr bool inProcess = false;
+#else
+inline constexpr bool inProcess = true;
+#endif
 std::string SharedFolder(const std::string& name);
 std::string MusicFolder();
 
@@ -29,8 +37,12 @@ public:
 
     // Holds the file so that what gets checked is what gets loaded.
     bool Pin(const std::string& path);
+#ifdef __APPLE__
+    void StartWorker(harken::plugins::Plugin& plugin);
+#else
     // Loads the pinned library and returns its exported function, or nullptr.
     void* Load(const char* function);
+#endif
 
 private:
     std::string path_;

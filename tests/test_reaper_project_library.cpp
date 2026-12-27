@@ -91,6 +91,9 @@ int main(int argc, char** argv) {
             ]})";
         Write(manifest, clear);
         Require(project::IsPublished(rpp), "published snapshot must be recognized");
+#if defined(__APPLE__) || defined(_WIN32)
+        Require(project::IsIndexable(rpp), "published projects must reach the library scanner");
+#endif
         const auto preview = project::ReadPreview(rpp);
         Require(preview.frames == 240000 && preview.sampleRate == 48000 && preview.tracks.size() == 3,
                 "layers must share one five-second clock");
