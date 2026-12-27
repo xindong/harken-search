@@ -13,7 +13,7 @@ def read(path):
 def test_native_settings_sidebar_and_search_share_the_existing_dialog():
     dialog = read("src/SettingsDialog.inl")
     catalog = read("src/SettingsCatalog.h")
-    assert ("su::Page::Audio, su::Page::DawIntegration,\n#ifdef _WIN32\n            su::Page::Plugins,\n#endif\n"
+    assert ("su::Page::Audio, su::Page::DawIntegration,\n#if defined(_WIN32) || defined(__APPLE__) // parity: shared\n            su::Page::Plugins,\n#endif\n"
             "            su::Page::Search, su::Page::Library") in dialog.replace("\r", "")
     assert dialog.count('ImGui::OpenPopup("###HarkenSettings")') == 1
     for control in (
@@ -125,7 +125,8 @@ def test_other_daws_share_the_card_and_cannot_open_configuration():
     assert header.count("drawDawDisclosure(L(DawPrefs_Configure)") == 1
     assert 'sendReady ? "daw-reaper-config" : entry.id+"-config-disabled"' in header
     assert "editor.reaperConfigOpen,sendReady,false,configObservation.c_str()" in header
-    disclosure = fields.split("auto drawDawDisclosure", 1)[1].split("auto drawDawCard", 1)[0]
+    assert '#include "SettingsCardDisclosure.inl"' in fields
+    disclosure = read("src/SettingsCardDisclosure.inl").split("auto drawDawDisclosure", 1)[1]
     interaction = disclosure.split("ImGui::BeginDisabled(!enabled);", 1)[1].split("ImGui::EndDisabled();", 1)[0]
     button = "ImGui::InvisibleButton(label,size,ImGuiButtonFlags_EnableNav)"
     assert button in interaction
@@ -141,7 +142,8 @@ def test_unsupported_daw_cards_show_only_name_and_disabled_configuration():
     assert re.findall(r"ImGui::Text\w*\([^;]+;", header) == ["ImGui::TextUnformatted(name);"]
     assert "DawPrefs_SendUnavailable" not in fields
     assert '"-send-unavailable"' not in header
-    disclosure = fields.split("auto drawDawDisclosure", 1)[1].split("auto drawDawCard", 1)[0]
+    assert '#include "SettingsCardDisclosure.inl"' in fields
+    disclosure = read("src/SettingsCardDisclosure.inl").split("auto drawDawDisclosure", 1)[1]
     assert "Tooltip" not in disclosure
     assert re.findall(r"ImGui::\w*Tooltip\([^\n]+", header) == [
         'ImGui::SetTooltip("%s",L(DawPrefs_Consent));',

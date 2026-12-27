@@ -63,7 +63,8 @@ std::string Store::ReadText(const std::string& installed, const std::string& fil
 }
 
 void Store::CleanUp() const {
-    Platform::PluginModule::WatchCrashes(root_, root_ + "/crashed.txt");
+    if constexpr (Platform::PluginModule::inProcess)
+        Platform::PluginModule::WatchCrashes(root_, root_ + "/crashed.txt");
     if (!files::IsDirectoryNoFollow(root_) || !Platform::PluginModule::SecureFolder(root_)) return;
     files::RemoveAll(root_ + "/.staging");
     std::vector<std::string> left;

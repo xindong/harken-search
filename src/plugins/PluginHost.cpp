@@ -62,6 +62,9 @@ void Host::Failed(Plugin& plugin, std::uint32_t code) {
     std::snprintf(text, sizeof(text), "crashed (0x%08X), switched off", static_cast<unsigned>(code));
     services_.Log(HK_LOG_ERROR, plugin.id + " " + plugin.manifest.version.Text() + " " + text);
     plugin.instance = nullptr; // its state can no longer be trusted, not even to clean up
+#ifdef __APPLE__
+    plugin.worker.reset();
+#endif
     plugin.problem = Problem::Crashed;
     List(kCrashed, plugin.folder, true);
 }
@@ -109,6 +112,9 @@ void Host::Launch(Plugin& plugin) {
     for (const auto& field : plugin.manifest.settings) plugin.seen[field.key] = Value(plugin, field.key);
     ReadTexts(plugin);
     Run(plugin, true, [&] {
+#ifdef __APPLE__
+        module.StartWorker(plugin);
+#else
         const auto entry = reinterpret_cast<HkPluginEntry>(module.Load(HARKEN_PLUGIN_ENTRY_NAME));
         const auto* calls = entry ? entry(HARKEN_PLUGIN_API_MAJOR, HARKEN_PLUGIN_API_MINOR) : nullptr;
         if (!calls) return;
@@ -116,12 +122,16 @@ void Host::Launch(Plugin& plugin) {
         std::memcpy(&plugin.calls, calls, std::min<std::size_t>(calls->size, sizeof(plugin.calls)));
         if (plugin.calls.create && plugin.calls.destroy && (plugin.calls.draw_panel || !plugin.manifest.panel))
             plugin.instance = plugin.calls.create(&plugin.api);
+#endif
     });
     if (plugin.problem == Problem::None && !plugin.instance) plugin.problem = Problem::WouldNotStart;
 }
 
 void Host::Stop(Plugin& plugin) {
     if (plugin.Running() && Run(plugin, false, [&] { plugin.calls.destroy(plugin.instance); })) plugin.instance = nullptr;
+#ifdef __APPLE__
+    plugin.worker.reset();
+#endif
 }
 
 // Whether the plugin is ready to go away. Saying no counts only when the user said so, and

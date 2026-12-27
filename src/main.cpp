@@ -3481,6 +3481,10 @@ void SuppressDefaultDragImage(IDataObject* dataObject);
 // Start drag operation for files
 #endif
 #ifdef __APPLE__
+bool StartMacPluginFileDrag(const std::vector<std::string>& paths, const HarkenSearch::AudioDragCard::CardSpec& card,
+                            std::function<bool(int,int)> hit, bool& dropped);
+void* MacPluginWindowAt(int x,int y);
+void FinishMacPluginExit();
 bool StartMacAudioFileDrags(const std::vector<std::string>& paths, const HarkenSearch::AudioDragCard::CardSpec& card);
 #endif
 
@@ -3630,10 +3634,13 @@ bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
     // that called us stays active until it ends. One attempt per mouse press,
     // like the modal Windows drag.
     (void)fileFormat;
-    (void)inside; // plugin pages, which drop back into Harken, are Windows only
     if (files.empty() || g_isDragging || g_dragInitiated) return false;
     g_dragInitiated = true;
     auto card = MakeAudioDragCard(files, origin);
+    if (inside) {
+        ImGui::ClearActiveID();
+        return StartMacPluginFileDrag(files, card, [&](int x,int y) { return inside->over({x,y}); }, inside->dropped);
+    }
     card.hideMainDelayMs = g_hideWindowOnDrag ? g_hideWindowOnDragDelayMs : 0;
     if (!StartMacAudioFileDrags(files, card)) {
         if (g_appState) {
@@ -20549,7 +20556,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     ImGui::EndPopup();
                 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
                 NotePluginPlaylist(pl.id);
 #endif
                 if (ImGui::BeginDragDropTarget()) {
@@ -31161,7 +31168,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
 
         auto wfPtr = state.audioEngine.getWaveformData();
         const auto& fileInfo = state.audioEngine.getFileInfo();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
         NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
 #endif
 
@@ -33807,7 +33814,7 @@ void RenderUI(AppState& state) {
 #endif
     PumpExternalAiWriteBridge(state);
     PumpExternalAiMetadataRefresh(state);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
     StartPlugins(state);
     // After everything else, whichever way this function is left.
     const struct PluginTurn {
@@ -49176,7 +49183,7 @@ void RenderUI(AppState& state) {
             ImRect librarySwitchBounds = ImGui::GetCurrentTable()->InnerClipRect;
             librarySwitchBounds.Min.y = std::max(librarySwitchBounds.Min.y, librarySwitchBodyTop);
             resultsFeedbackBounds = ImGui::GetCurrentTable()->InnerClipRect;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
             NotePluginList(state, librarySwitchBounds);
 #endif
             DrawResultsFeedbackOverlay(resultsFeedbackBounds);
@@ -52105,7 +52112,7 @@ void RenderUI(AppState& state) {
         // Generate spectrogram if needed（与 RenderHybridWaveformDock 解耦一致）
         auto wfPtr = state.audioEngine.getWaveformData();
         const auto& fileInfo = state.audioEngine.getFileInfo();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
         NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
 #endif
         // Require a current database record before showing loaded waveform state.

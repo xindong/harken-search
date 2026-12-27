@@ -89,7 +89,7 @@ struct ListedFile {
 constexpr std::size_t kMaxPluginFiles = 64;
 constexpr std::uint64_t kMaxPluginBytes = 64ull * 1024 * 1024;
 
-// "win-x64" here; "mac-arm64" once the Mac side exists.
+// "win-x64" on Windows, "mac-arm64" on Apple Silicon.
 std::string_view CurrentPlatform();
 
 bool IsPluginId(std::string_view text);
