@@ -185,6 +185,7 @@ jobs:
           TestConsentManager
           TestMacConsentReader
           TestMacGlobalHotkey
+          TestSubPlaylists
           TestStartupReconciliation
           TestSwitchDatabaseBoundary
           TestDatabaseFeatures
@@ -226,6 +227,10 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit platform-tests.xml
           -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard|TestMacosHostAsyncCompletionContract|TestMacosHostDatabaseSwitchContract)$"
+      - name: Run macOS REAPER list and playlist import regressions
+        run: >-
+          ctest --test-dir build/macos --no-tests=error --output-on-failure
+          -R "^(TestSubPlaylists|TestReaperFileListDialogBoundary|TestReaperFileListImportWorkflowBoundary)$"
       - name: Run macOS global hotkey regression
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure

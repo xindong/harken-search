@@ -208,8 +208,10 @@ static void test_import_reaper_file_list_to_playlist() {
     Database db;
     db.open(path);
 
-    AudioRecord r1; r1.filePath = "C:\\Sfx\\whoosh one.wav"; r1.fileName = "whoosh one.wav";
-    AudioRecord r2; r2.filePath = "C:\\Sfx\\hits\\impact.wav"; r2.fileName = "impact.wav";
+    const fs::path mediaRoot = fs::temp_directory_path() / "auro_sub_playlist_test" / "Sfx";
+    const fs::path relative = fs::path("hits") / "impact.wav";
+    AudioRecord r1; r1.filePath = (mediaRoot / "whoosh one.wav").u8string(); r1.fileName = "whoosh one.wav";
+    AudioRecord r2; r2.filePath = (mediaRoot / relative).u8string(); r2.fileName = "impact.wav";
     db.addFile(r1);
     db.addFile(r2);
 
@@ -222,13 +224,13 @@ static void test_import_reaper_file_list_to_playlist() {
     }
     {
         std::ofstream out(listPath, std::ios::binary | std::ios::trunc);
-        out << "PATH \"C:\\Sfx\"\n";
-        out << "FILE \"C:\\Sfx\\whoosh one.wav\" 100 0 1 0\n";
+        out << "PATH \"" << mediaRoot.u8string() << "\"\n";
+        out << "FILE \"" << r1.filePath << "\" 100 0 1 0\n";
         out << "DATA \"t:whoosh one.wav\" g:Whoosh\n";
-        out << "FILE \"C:\\Sfx\\whoosh one.wav\" 100 0 1 0\n";
-        out << "FILE \"hits\\impact.wav\" 100 0 1 0\n";
-        out << "FILE \"" << diskOnlyPath.string() << "\" 256 0 1 0\n";
-        out << "FILE \"C:\\Sfx\\missing.wav\" 100 0 1 0\n";
+        out << "FILE \"" << r1.filePath << "\" 100 0 1 0\n";
+        out << "FILE \"" << relative.u8string() << "\" 100 0 1 0\n";
+        out << "FILE \"" << diskOnlyPath.u8string() << "\" 256 0 1 0\n";
+        out << "FILE \"" << (mediaRoot / "missing.wav").u8string() << "\" 100 0 1 0\n";
     }
 
     int progressCalls = 0;
@@ -236,7 +238,7 @@ static void test_import_reaper_file_list_to_playlist() {
     int finalTotal = 0;
     bool committedProgress = false;
     auto result = db.importReaperFileListToPlaylist(
-        listPath.string(),
+        listPath.u8string(),
         "Reaper Import",
         [&](int current, int total, const std::string&, bool dataCommitted) {
             ++progressCalls;
@@ -259,16 +261,22 @@ static void test_import_reaper_file_list_to_playlist() {
     EXPECT(finalProgress == result.uniqueFiles && finalTotal == result.uniqueFiles,
            "Reaper import final progress reaches deduped path total");
     EXPECT(db.getPlaylistFileCount(result.playlistId) == 3, "imported playlist has three files");
-    EXPECT(db.getFileByPath(diskOnlyPath.string()).id > 0, "disk-only Reaper file is inserted into audio_files");
+    EXPECT(db.getFileByPath(diskOnlyPath.u8string()).id > 0, "disk-only Reaper file is inserted into audio_files");
 
     auto files = db.getPlaylistFiles(result.playlistId);
     EXPECT(files.size() == 3, "imported playlist files can be read");
-    EXPECT(files.size() == 3 && files[0].filePath == "C:\\Sfx\\whoosh one.wav",
+    EXPECT(files.size() == 3 && files[0].filePath == r1.filePath,
            "Reaper import preserves source order for first match");
-    EXPECT(files.size() == 3 && files[1].filePath == "C:\\Sfx\\hits\\impact.wav",
+    EXPECT(files.size() == 3 && files[1].filePath == r2.filePath,
            "Reaper import resolves relative FILE path against PATH row");
-    EXPECT(files.size() == 3 && files[2].filePath == diskOnlyPath.string(),
+    EXPECT(files.size() == 3 && files[2].filePath == diskOnlyPath.u8string(),
            "Reaper import keeps newly indexed disk file in playlist order");
+
+    const auto playlistsBeforeFailure = db.getAllPlaylists().size();
+    std::ofstream(listPath, std::ios::trunc) << "DATA ignored\n";
+    auto empty = db.importReaperFileListToPlaylist(listPath.u8string(), "Empty");
+    EXPECT(!empty.error.empty() && empty.playlistId <= 0, "a list without FILE rows fails");
+    EXPECT(db.getAllPlaylists().size() == playlistsBeforeFailure, "failure creates no playlist");
 
     db.close();
 }

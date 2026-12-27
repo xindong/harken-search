@@ -1232,13 +1232,6 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|static std::string FormatReaperImportResultMessage(const Database::PlaylistImportResult& result,|1",
-   "status": "pending",
-   "feature": "从 REAPER 文件列表导入歌单",
-   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/main.cpp|if (ProcessIsElevated() && ImGui::TreeNode(L(ScanUi_MappedDriveHelp))) {|1",
    "status": "mac-not-needed",
    "feature": "管理员权限下映射盘不可见提示",
@@ -1246,31 +1239,10 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|ImGui::BeginDisabled(state.isScanning.load());|1",
-   "status": "pending",
-   "feature": "从 REAPER 文件列表导入歌单",
-   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|PumpReaperFileListImportResult(state);|1",
-   "status": "pending",
-   "feature": "从 REAPER 文件列表导入歌单",
-   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/main.cpp|ImGuiViewport* nativeViewport = ImGui::GetWindowViewport();|1",
    "status": "pending",
    "feature": "面板拖出成为独立浮窗（圆角）",
    "card": "REQ-20261221-MAC-FLOATING-PANELS"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|PumpReaperFileListImportResult(state);|2",
-   "status": "pending",
-   "feature": "从 REAPER 文件列表导入歌单",
-   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
   },
   {
    "kind": "windows-only-block",

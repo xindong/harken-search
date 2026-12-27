@@ -2500,9 +2500,12 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             "static std::string OpenReaperFileListDialogUtf8(HWND owner)", main
         )
         menu = main.index(
-            'ImGui::MenuItem(L(Main_ImportReaperList))'
+            'ImGui::MenuItem(reaperImportLabel)'
         )
-        guard = main.rfind("#ifdef _WIN32", 0, menu)
+        guard = main.rindex("#if defined(_WIN32) || defined(__APPLE__)", 0, menu)
+        self.assertIn("L(Main_ImportReaperList)", main[guard:menu])
+        self.assertIn("L(PL_ReaperImportMenu)", main[guard:menu])
+        self.assertIn("src/platform/reaper_file_list_dialog_macos.mm)", cmake)
         call = main.index(qualified_call, menu)
         guard_end = main.index("#endif", call)
         self.assertLess(guard, menu)

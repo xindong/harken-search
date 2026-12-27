@@ -18370,66 +18370,6 @@ void PersistPlaylistQuickBarOrderFromCurrent(AppState& state) {
     }
 }
 
-#ifdef _WIN32
-static std::string FormatReaperImportResultMessage(const Database::PlaylistImportResult& result,
-                                                   const std::string& playlistName,
-                                                   bool success) {
-    std::ostringstream msg;
-    if (success) {
-        msg << "Imported REAPER MediaDB/FileList into Harken Search.\n\n"
-            << "Playlist: " << playlistName << "\n";
-    } else {
-        msg << "REAPER MediaDB/FileList import failed.";
-        if (!result.error.empty()) msg << "\n\n" << result.error;
-        msg << "\n\n";
-    }
-    msg << "Parsed FILE rows: " << result.parsedFiles << "\n"
-        << "Unique paths: " << result.uniqueFiles << "\n"
-        << "Duplicate FILE rows: " << result.duplicateInputFiles << "\n"
-        << "Imported into current Harken Search DB: " << result.indexedFiles << "\n"
-        << "Usable in current Harken Search DB: " << result.matchedFiles << "\n"
-        << "Added to playlist: " << result.addedFiles << "\n"
-        << "Missing/unusable paths: " << result.missingFiles << "\n"
-        << "Missing on disk: " << result.missingOnDiskFiles << "\n"
-        << "Unsupported files: " << result.unsupportedFiles << "\n"
-        << "Failed DB imports: " << result.failedIndexFiles;
-    return msg.str();
-}
-
-static void PumpReaperFileListImportResult(AppState& state) {
-    if (!state.reaperImportResultReady.exchange(false, std::memory_order_acq_rel)) return;
-
-    Database::PlaylistImportResult result;
-    std::string playlistName;
-    {
-        std::lock_guard<std::mutex> lk(state.reaperImportResultMutex);
-        result = state.reaperImportResult_;
-        playlistName = state.reaperImportPlaylistName_;
-    }
-
-    const bool success = result.playlistId > 0 && result.error.empty();
-    if (success) {
-        state.playlists = state.database.getAllPlaylists();
-        if (std::find(state.settings.playlistQuickBarOrder.begin(),
-                      state.settings.playlistQuickBarOrder.end(),
-                      result.playlistId) == state.settings.playlistQuickBarOrder.end()) {
-            state.settings.playlistQuickBarOrder.push_back(result.playlistId);
-            SaveAppSettings(state);
-        }
-        ApplyPlaylistQuickBarOrder(state);
-        state.database.rebuildFolderIndex();
-        StartDeferredSidebarBootstrap(state, true, false);
-        state.invalidateCoverWallAfterDatabaseContentChange();
-        ActivatePlaylistView(state, result.playlistId, false, true);
-    }
-
-    state.scanSummaryToastUntil = ImGui::GetTime() + 10.0;
-    Platform::ShowMessageBox(g_hwnd,
-                Utf8ToWide(FormatReaperImportResultMessage(result, playlistName, success)).c_str(),
-                Lw(MB_ReaperImportTitle).c_str(),                MB_OK | (success ? MB_ICONINFORMATION : MB_ICONWARNING));
-}
-#endif
-
 static bool MovePlaylistQuickBarItem(AppState& state, int64_t movedId, int64_t targetId) {
     if (movedId <= 0 || targetId <= 0 || movedId == targetId) return false;
 
@@ -33018,6 +32958,8 @@ static void ResetScanDialogResult(AppState& state) {
 
 }
 
+#include "ReaperFileListImportUI.inl"
+
 static void ScanDialogNextAction(float width) {
     const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
     if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right)
@@ -39937,9 +39879,14 @@ void RenderUI(AppState& state) {
                 state.showPlaylistDialog = true;
                 memset(state.playlistNameBuffer, 0, sizeof(state.playlistNameBuffer));
             }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
             ImGui::BeginDisabled(state.isScanning.load());
-            if (ImGui::MenuItem(L(Main_ImportReaperList))) {
+#ifdef _WIN32
+            const char* reaperImportLabel = L(Main_ImportReaperList);
+#else
+            const char* reaperImportLabel = L(PL_ReaperImportMenu);
+#endif
+            if (ImGui::MenuItem(reaperImportLabel)) {
                 std::string importPath =
                     Platform::ReaperDialogs::OpenReaperFileListDialogUtf8(g_hwnd);
                 if (!importPath.empty()) {
@@ -40229,6 +40176,7 @@ void RenderUI(AppState& state) {
     ImGui::PopFont();
     DrawUcsCsvImportConfirmPopup(state);
     DrawUcsCsvWriteResultPopup(state);
+    DrawReaperImportResultPopup(state);
 
 
     // MAIN LAYOUT - classic library layout
@@ -40340,7 +40288,7 @@ void RenderUI(AppState& state) {
             ApplyAsyncSearchDelivery(appState, result);
         },
         [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     PumpReaperFileListImportResult(state);
 #endif
 
@@ -56194,7 +56142,7 @@ static void PumpFrameResults(AppState& state) {
             ApplyAsyncSearchDelivery(appState, result);
         },
         [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     PumpReaperFileListImportResult(state);
 #endif
 
