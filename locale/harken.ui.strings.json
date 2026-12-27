@@ -9060,7 +9060,7 @@
     {"id": "PL_ReaperImportTitle", "type": "ui", "zh": "导入 REAPER 列表", "en": "Import REAPER list", "ja": "REAPER リストの読み込み"},
     {"id": "PL_ReaperImported", "type": "ui", "zh": "已导入播放列表", "en": "Imported playlist", "ja": "読み込んだプレイリスト"},
     {"id": "PL_ReaperFailed", "type": "ui", "zh": "未能导入 REAPER 列表", "en": "REAPER list import failed", "ja": "REAPER リストを読み込めませんでした"},
-    {"id": "PL_ReaperEmpty", "type": "ui", "zh": "列表中没有 FILE 文件记录。", "en": "The list contains no FILE records.", "ja": "リストに FILE レコードがありません。"},
+    {"id": "PL_ReaperEmpty", "type": "ui", "zh": "列表中没有可导入的文件记录。", "en": "The list contains no FILE records.", "ja": "リストに FILE レコードがありません。"},
     {"id": "PL_ReaperSummaryFmt", "type": "ui", "zh": "读取 %d 条记录，跳过 %d 条重复记录。\n新增到资料库 %d 个文件，加入播放列表 %d 个。\n找不到 %d 个，不支持 %d 个，入库失败 %d 个。", "en": "Read %d entries, skipped %d duplicates.\nIndexed %d files, added %d to the playlist.\nMissing: %d, unsupported: %d, indexing failed: %d.", "ja": "%d 件を読み取り、重複 %d 件をスキップしました。\nライブラリに %d 件、プレイリストに %d 件を追加しました。\n不明 %d 件、未対応 %d 件、登録失敗 %d 件。"},
     {
       "id": "Main_ImportReaperList",
