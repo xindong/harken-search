@@ -61,6 +61,8 @@ jobs:
         run: python -m pytest -q tests/test_macos_host_async_completion_contract.py tests/test_macos_host_database_switch_contract.py
       - name: Verify the list, browser and Similar Sounds drag files out on macOS like Windows
         run: python -m pytest -q tests/test_macos_list_drag_out_contract.py tests/test_similar_sounds_drag_contract.py
+      - name: Verify macOS floating panel frame and shutdown order
+        run: python -m pytest -q tests/test_macos_viewports_contract.py
       - name: Generate third-party SBOM
         run: python tools/generate_third_party_sbom.py --output artifacts/third-party-sbom.cdx.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -181,6 +183,7 @@ jobs:
           TestPlatformMacPinnedTaskbarIconRefresh
           TestPlatformMacWindowCoordinates
           TestPlatformMacFloatingWindowSize
+          TestPlatformMacViewports
           TestPlatformMacUiFonts
           TestConsentManager
           TestMacConsentReader
@@ -226,7 +229,7 @@ jobs:
       - name: Run macOS platform and startup regression tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit platform-tests.xml
-          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard|TestMacosHostAsyncCompletionContract|TestMacosHostDatabaseSwitchContract)$"
+          -R "^(HarkenUserDataLayoutMac|HarkenUserDataStartupLayoutMac|TestPlatformMac(SettingsShim|PinnedTaskbarIconRefresh|WindowCoordinates|FloatingWindowSize|Viewports|UiFonts)|TestStartupReconciliation|TestSwitchDatabaseBoundary|TestPlayStatsRecorder|TestPlayStatsRecorderBoundary|TestDestructiveMaintenanceGuard|TestMacosHostAsyncCompletionContract|TestMacosHostDatabaseSwitchContract)$"
       - name: Test drag waveform and renamed file publication
         run: |
           clang++ -std=c++17 -Isrc tests/test_drag_card_shared.cpp -o build/macos/test_drag_card_shared

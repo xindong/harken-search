@@ -68,13 +68,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "DestroyPlatformWindows",
-   "status": "pending",
-   "feature": "面板拖出成为独立浮窗",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "DestroyWindow",
    "status": "mac-not-needed",
    "feature": "退出时销毁主窗口",
@@ -134,9 +127,10 @@
   {
    "kind": "frame-loop-call",
    "key": "HarkenSearchHasHostedPlatformViewports",
-   "status": "pending",
+   "status": "aligned",
    "feature": "面板拖出成为独立浮窗",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+   "mac": "主窗被遮挡时，仍为可见的独立 Cocoa 面板绘制。",
+   "macSymbol": "HasVisibleWindow"
   },
   {
    "kind": "frame-loop-call",
@@ -304,13 +298,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "RenderPlatformWindowsDefault",
-   "status": "pending",
-   "feature": "面板拖出成为独立浮窗",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "ResolveMiniWaveformWorkerDecision",
    "status": "pending",
    "feature": "列表 Mini 波形按忙闲限流",
@@ -369,9 +356,10 @@
   {
    "kind": "frame-loop-call",
    "key": "SyncExtraViewportCaptionSubclasses",
-   "status": "pending",
+   "status": "aligned",
    "feature": "面板拖出成为独立浮窗",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+   "mac": "macOS 浮窗使用无边框 NSWindow，标题拖动沿用共用面板手势，通过视口回调同步位置及输入。",
+   "macSymbol": "InstallViewportCallbacks"
   },
   {
    "kind": "frame-loop-call",
@@ -400,13 +388,6 @@
    "status": "pending",
    "feature": "改阅读/列表字号或字体后立即重建字体",
    "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "UpdatePlatformWindows",
-   "status": "pending",
-   "feature": "面板拖出成为独立浮窗",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
   },
   {
    "kind": "frame-loop-call",
@@ -1222,13 +1203,6 @@
    "status": "mac-not-needed",
    "feature": "管理员权限下映射盘不可见提示",
    "reason": "Windows UAC 与映射盘提示，Mac 没有"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|ImGuiViewport* nativeViewport = ImGui::GetWindowViewport();|1",
-   "status": "pending",
-   "feature": "面板拖出成为独立浮窗（圆角）",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
   },
   {
    "kind": "windows-only-block",

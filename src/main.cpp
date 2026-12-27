@@ -42520,6 +42520,13 @@ void RenderUI(AppState& state) {
             !existing->TitleBarRect().Contains(ImGui::GetMousePos())) {
             floatFlags |= ImGuiWindowFlags_NoMove;
         }
+#ifdef __APPLE__
+        // Only the shared docking gesture may reattach a panel. Do not lose
+        // AppKit's mouse-up by auto-merging its window mid-drag.
+        ImGuiWindowClass panelClass;
+        panelClass.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
+        ImGui::SetNextWindowClass(&panelClass);
+#endif
         const bool visible = beginSharedDockWindowHost(title, open, floatFlags);
         ImGui::PopStyleColor(6);
         ImGui::PopStyleVar(4);
@@ -42528,7 +42535,7 @@ void RenderUI(AppState& state) {
             ImGui::PushStyleColor(ImGuiCol_Text, floatingBodyInk);
             const ImVec2 pos = ImGui::GetWindowPos();
             const ImVec2 size = ImGui::GetWindowSize();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
             ImGuiViewport* nativeViewport = ImGui::GetWindowViewport();
             if (ImGui::GetCurrentWindowRead()->ViewportOwned && nativeViewport &&
                 nativeViewport->ID != ImGui::GetMainViewport()->ID &&

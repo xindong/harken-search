@@ -21,6 +21,7 @@
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_osx.h"
+#include "macos_viewports.h"
 
 #include "AppState.h"
 #include "AudioDragCard.h"
@@ -347,9 +348,8 @@ NSImage* MacAudioDragImage(const AudioCard& card, NSURL* url) {
     // where the drag really ended before releasing the button; otherwise the
     // release lands on the row the drag started from.
     if (self.window) {
-        NSPoint inView = [self convertPoint:[self.window convertPointFromScreen:point] fromView:nil];
-        if (![self isFlipped]) inView.y = self.bounds.size.height - inView.y;
-        ImGui::GetIO().AddMousePosEvent((float)inView.x, (float)inView.y);
+        const ImVec2 desktop = ImGui_ImplOSX_DesktopPoint(point.x, point.y);
+        ImGui::GetIO().AddMousePosEvent(desktop.x, desktop.y);
     }
     ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 }
@@ -925,7 +925,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_ViewportsEnable;
     io.IniFilename = g_imguiIniPathUtf8.c_str();
     // Startup baseline exactly as the Windows host sets it up at ImGui init:
     // ImGui's own dark defaults first, then the product's Dark scheme. The
@@ -939,6 +939,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
                     static_cast<float>(kDefaultListFontPx));
 
     ImGui_ImplOSX_Init(self.glView);
+    Platform::MacViewports::InstallViewportCallbacks();
     ImGui_ImplOpenGL3_Init("#version 150");
 
     _appState = std::make_unique<AppState>();
@@ -1098,8 +1099,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     }
     const auto now = StartupProgress::Clock::now();
     if (!_startup.canRender(now)) return;
-    const bool visible = self.window.visible && !self.window.miniaturized && !NSApp.hidden &&
+    const bool mainVisible = self.window.visible && !self.window.miniaturized && !NSApp.hidden &&
         (self.window.occlusionState & NSWindowOcclusionStateVisible);
+    const bool visible = mainVisible || (!NSApp.hidden && Platform::MacViewports::HasVisibleWindow());
     const bool focused = visible && NSApp.active;
     const bool starting = _startup.active() || _loadingWebView;
     AppState& app = *_appState;
@@ -1135,6 +1137,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     if (g_appState && ImGui::GetFrameCount() == 1) ProbeTheme(*g_appState);
 
     ImGui_ImplOpenGL3_NewFrame();
+    Platform::MacViewports::UpdateScreens();
     ImGui_ImplOSX_NewFrame(self.glView);
     ImGui::NewFrame();
     HarkenOsxFlushPendingText();
@@ -1257,9 +1260,14 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
+    // Update even after EndFrame: the platform backend must retire old windows
+    // before the next NewFrame, including frames with an occluded main window.
+    ImGui::UpdatePlatformWindows();
+    if (visible) ImGui::RenderPlatformWindowsDefault();
+    [[self.glView openGLContext] makeCurrentContext];
     // Both paths have finished using the old textures, and GL is still current.
     FlushDeferredMiniWaveTextureDeletes();
-    if (visible) {
+    if (mainVisible) {
         [[self.glView openGLContext] flushBuffer];
         if (_startup.active()) {
             // The shared progress bar animates for 280 ms. The native Ready
@@ -1376,6 +1384,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         aura::cover_cache::FlushPersistence();
         _appState->audioEngine.shutdown();
     }
+    @autoreleasepool { ImGui::DestroyPlatformWindows(); }
+    Platform::MacViewports::TraceShutdown();
+    [[self.glView openGLContext] makeCurrentContext];
     ReleaseSpectrogramUploadBuffers();
     CoverModule::ClearAllCoverCaches();
     ImGui_ImplOpenGL3_Shutdown();

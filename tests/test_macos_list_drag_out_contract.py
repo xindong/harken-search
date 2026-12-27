@@ -13,7 +13,6 @@ drag to Finder is listed in docs/behavior/manual-acceptance-checklist.md.
 """
 
 import pathlib
-import re
 import unittest
 
 
@@ -242,7 +241,8 @@ class MacHostDragsSeveralFiles(unittest.TestCase):
         ended = between(mac_host(), "- (void)draggingSession:(NSDraggingSession*)session endedAtPoint:", "\n}\n")
         self.assertIn("AddMousePosEvent(", ended)
         self.assertLess(ended.index("AddMousePosEvent("), ended.index("AddMouseButtonEvent(ImGuiMouseButton_Left, false)"))
-        self.assertTrue(re.search(r"convertPointFromScreen:point", ended))
+        self.assertIn("ImGui_ImplOSX_DesktopPoint(point.x, point.y)", ended)
+        self.assertIn("AddMousePosEvent(desktop.x, desktop.y)", ended)
 
 
 if __name__ == "__main__":
