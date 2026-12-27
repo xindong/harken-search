@@ -114,7 +114,7 @@ public:
     // 模型管理
     bool LoadModel(const std::string& modelPath);
     void UnloadModel();
-    // Called from the host/UI thread. Jobs may reference AppState until Shutdown.
+    // Called on the UI thread. The macOS host joins its jobs before releasing AppState.
     void RunModelJob(std::function<void()> job);
     bool IsModelLoaded() const { return m_modelLoaded; }
     std::string GetModelPath() const;

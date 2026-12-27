@@ -318,8 +318,18 @@ bool AIEngine::Initialize(const AIEngineConfig& config) {
    return true;
 }
 void AIEngine::RunModelJob(std::function<void()> job) {
-    if (m_modelWorker.joinable()) m_modelWorker.join();
-    m_modelWorker = std::thread(std::move(job));
+#ifdef __APPLE__
+    // A user request can arrive before startup model loading finishes. Serialize
+    // them on the worker so the main run loop never waits for inference or I/O.
+    m_modelWorker = std::thread([this, previous = std::move(m_modelWorker),
+                                 next = std::move(job)]() mutable {
+        if (previous.joinable()) previous.join();
+        if (!m_stopping) next();
+    });
+#else
+    // Keep the existing Windows host lifetime and WinINet behavior unchanged.
+    std::thread(std::move(job)).detach();
+#endif
 }
 
 void AIEngine::Shutdown() {
@@ -1088,7 +1098,9 @@ std::string AIEngine::GenerateOutputPath(const std::string& inputPath, const std
     std::string stem = input.stem().string();
 #ifdef __APPLE__
     // The shared writer produces WAV even when the input is compressed.
-    return (fs::u8path(m_config.tempDir) / (stem + suffix + ".wav")).u8string();
+    const auto directory = Platform::CreateWhisperOutputDirectory(m_config.tempDir);
+    if (directory.empty()) return {};
+    return (fs::u8path(directory) / (stem + suffix + ".wav")).u8string();
 #else
     std::string ext = input.extension().string();
     return m_config.tempDir + stem + suffix + ext;

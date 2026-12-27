@@ -5,6 +5,7 @@
 #include <string>
 
 namespace Platform {
+std::string CreateWhisperOutputDirectory(const std::string& root);
 std::string SimplifyWhisperTranscript(const std::string& text);
 
 // Blocking. Called only on the model worker, never the UI thread.

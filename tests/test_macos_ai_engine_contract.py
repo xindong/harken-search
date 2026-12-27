@@ -28,3 +28,22 @@ def test_mac_model_path_uses_user_data_and_native_download():
     download = ENGINE.split("bool AIEngine::DownloadModel(", 1)[1].split("\n}", 1)[0]
     assert "DownloadWhisperModel" in download
     assert "system(" not in download
+
+
+def test_save_to_asset_uses_metadata_edit_instead_of_rescan_on_mac():
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    save = main.split("ActionButton(L(AI_SaveToAsset))", 1)[1].split("L(AI_CopyMenu)", 1)[0]
+    assert "patch.setDescription(rec.description)" in save
+    assert "patch.setKeywords(rec.keywords)" in save
+    assert "state.database.applyMetadataPatch(rec.id, patch)" in save
+    assert "state.database.updateFile(rec)" in save.split("#else", 1)[1]
+
+
+def test_mac_model_jobs_wait_off_the_ui_thread_and_leave_windows_unchanged():
+    job = ENGINE.split("void AIEngine::RunModelJob", 1)[1].split("void AIEngine::Shutdown", 1)[0]
+    mac, windows = job.split("#else", 1)
+    assert "m_modelWorker.join()" not in mac
+    assert mac.index("std::thread(") < mac.index("previous.join()") < mac.index("next()")
+    assert "if (!m_stopping)" in mac and ".detach()" in windows
+    shutdown = ENGINE.split("void AIEngine::Shutdown()", 1)[1].split("bool AIEngine::LoadModel", 1)[0]
+    assert shutdown.index("m_stopping = true") < shutdown.index("m_modelWorker.join()") < shutdown.index("UnloadModel()")

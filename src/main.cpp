@@ -35397,9 +35397,12 @@ void RenderUI(AppState& state) {
 
                                     ImGui::Spacing();
                                     if (aura::ui::ActionButton(L(AI_SaveToAsset))) {
-                                        // 更新数据库描述 - 通过 updateFile
+                                        // Save only the explicit transcript edit on macOS.
                                         AudioRecord rec = state.database.getFileById(state.currentFileId);
                                         if (rec.id > 0) {
+#ifdef __APPLE__
+                                            const auto previousKeywords = rec.keywords;
+#endif
                                             if (organization) {
                                                 rec.description = organization->searchableDescription;
                                                 if (!organization->keywordCsv.empty()) {
@@ -35410,7 +35413,24 @@ void RenderUI(AppState& state) {
                                             } else {
                                                 rec.description = it->second;
                                             }
+#ifdef __APPLE__
+                                            // Scan upserts intentionally preserve the old description and keywords.
+                                            MetadataEditPatch patch;
+                                            patch.setDescription(rec.description);
+                                            if (organization && !organization->keywordCsv.empty()) {
+                                                if (previousKeywords.find(organization->keywordCsv) == std::string::npos)
+                                                    patch.setKeywords(rec.keywords);
+                                            }
+                                            if (state.database.applyMetadataPatch(rec.id, patch)) {
+                                                RefreshSearchResults(state, false);
+                                                state.syncToTab();
+                                            } else {
+                                                state.loadErrorToast = L(Similar_FailureSave);
+                                                state.loadErrorToastUntil = ImGui::GetTime() + 4.0;
+                                            }
+#else
                                             state.database.updateFile(rec);
+#endif
                                         }
                                     }
                                     ImGui::SameLine();

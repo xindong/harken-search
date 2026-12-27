@@ -34,6 +34,19 @@ bool VerifyModel(NSURL* file, const char* expected, const std::atomic<bool>& sto
 }
 }
 
+std::string Platform::CreateWhisperOutputDirectory(const std::string& root) {
+    @autoreleasepool {
+        NSString* parent = [NSString stringWithUTF8String:root.c_str()];
+        if (!parent.length) return {};
+        // Reserve a new directory atomically. Never reuse a previous task's output,
+        // even across launches or when two sources differ only by extension.
+        NSString* folder = [parent stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        if (![NSFileManager.defaultManager createDirectoryAtPath:folder
+                withIntermediateDirectories:NO attributes:nil error:nullptr]) return {};
+        return folder.fileSystemRepresentation;
+    }
+}
+
 std::string Platform::SimplifyWhisperTranscript(const std::string& text) {
     @autoreleasepool {
         NSString* source = [NSString stringWithUTF8String:text.c_str()];
