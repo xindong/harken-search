@@ -11,6 +11,8 @@ constexpr unsigned kRelinkShutdownJoinTimeoutMs = 10000;
 // API contract: all operations borrow AppState on the UI thread. Candidate
 // workers preserve the existing publication order; the pump returns true
 // when a committed change needs to refresh search results.
+// Call after a non-successful audio pump. Idle frames leave pending loads intact.
+void PumpAudioLoadFailure(AppState& state);
 void EvaluateRelinkForRecord(AppState& state, const AudioRecord& record);
 // Starts the batch scan. The window button and the isolated QA driver share
 // this entry so both exercise the same code path.

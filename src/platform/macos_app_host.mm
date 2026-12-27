@@ -1233,6 +1233,8 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
                     if (tab.searchResultsSnapshotValid) updateCachedCount(tab.searchResults);
                 }
             }
+        } else {
+            aura::ui::PumpAudioLoadFailure(state);
         }
 
         // Keep completion pumps, playback transitions and dirty settings alive
