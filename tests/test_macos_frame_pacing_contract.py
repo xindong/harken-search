@@ -27,7 +27,8 @@ class MacFramePacingContract(unittest.TestCase):
                      "NSWindowOcclusionStateVisible", "visible && NSApp.active"):
             self.assertIn(term, frame)
         self.assertIn("const bool submitUI = visible || ImGui::GetPlatformIO().Viewports.Size > 1;", frame)
-        pump, draw = frame.split("if (submitUI) RenderUI(state);")
+        pump, draw = frame.split("if (submitUI) {")
+        self.assertIn("RenderUI(state);", draw.split("} else {", 1)[0])
         self.assertIn("PumpDatabaseSwitchIfPending(state);", pump)
         self.assertIn("pumpLoadFileIfPending()", pump)
         maintenance, present = draw.split("ImGui::EndFrame();")
@@ -38,7 +39,7 @@ class MacFramePacingContract(unittest.TestCase):
         self.assertIn("[self.renderTimer setFireDate:", MAC)
 
     def test_hidden_frames_maintain_playback_and_scan_results_without_drawing(self):
-        self.assertIn("else PumpHiddenFrame(state);", MAC)
+        self.assertRegex(MAC, r"} else \{\s+PumpHiddenFrame\(state\);\s+\}")
         hidden = MAIN.split("void PumpHiddenFrame(AppState& state) {", 1)[1].split("\n}", 1)[0]
         self.assertIn("state.audioEngine.pumpRegionPlayback();", hidden)
         self.assertNotIn("RenderUI(", hidden)

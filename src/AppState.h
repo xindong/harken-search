@@ -3136,6 +3136,7 @@ struct AppState {
     std::string infoEditError;
     std::function<void()> infoEditAfterLeave;
     int infoEditVisibleMask = 15;
+    ViewMode infoEditViewMode = ViewMode::Database;
     int64_t infoEditSelectionId = -1;
     int64_t metadataEditFileId = -1;
     bool metadataBatchMode = false;

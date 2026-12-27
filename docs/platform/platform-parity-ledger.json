@@ -119,13 +119,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "GuardInfoMetadataContext",
-   "status": "pending",
-   "feature": "编辑元数据时切走先问是否保存",
-   "card": "BUG-20261221-MAC-METADATA-LEAVE-PROMPT"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "HarkenSearchHasHostedPlatformViewports",
    "status": "aligned",
    "feature": "面板拖出成为独立浮窗",
@@ -281,13 +274,6 @@
    "status": "mac-not-needed",
    "feature": "退出时释放单实例互斥量",
    "reason": "Win32 窗口与消息接口；Mac 由 NSApplication 事件循环和 Cocoa 窗口负责（macos_app_host.mm）"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "RenderInfoMetadataLeavePrompt",
-   "status": "pending",
-   "feature": "编辑元数据时切走先问是否保存",
-   "card": "BUG-20261221-MAC-METADATA-LEAVE-PROMPT"
   },
   {
    "kind": "frame-loop-call",

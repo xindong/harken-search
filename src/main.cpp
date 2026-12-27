@@ -20726,6 +20726,7 @@ static void BeginInfoMetadataEdit(AppState& state, const AudioRecord& record) {
     state.metadataBatchIds.clear();
     for (const auto& item:state.infoEditRecords) state.metadataBatchIds.push_back(item.id);
     state.metadataEditFileId=record.id;
+    state.infoEditViewMode=state.viewMode;
     state.infoEditSelectionId=record.id;
     state.infoEditDatabasePath=state.database.getMainDbPath();
     state.infoEditVisibleMask=state.settings.infoPages.visibleMask;
@@ -20842,6 +20843,50 @@ static bool SaveInfoMetadataDraft(AppState& state) {
     return true;
 }
 
+#ifdef __APPLE__
+static void CancelInfoMetadataLeave(AppState& state) {
+    if (!state.infoEditSession.CancelLeave()) return;
+    state.infoEditAfterLeave = {};
+    state.infoEditError.clear();
+
+    if (state.viewMode == ViewMode::Browser) state.viewMode = state.infoEditViewMode;
+
+    // A click may already have changed selection and started another preview.
+    // Restore by identity, never by the row number before a sort or refresh.
+    const auto& rows = state.searchResults;
+    const auto edited = std::find_if(rows.begin(), rows.end(), [&](const AudioRecord& row) {
+        return row.id == state.metadataEditFileId;
+    });
+    if (edited == rows.end()) {
+        // A new filter may hide the row. Keep the captured draft and its write
+        // target intact, but don't ask again until the next selection change.
+        const int selected = state.selectedResultIndex;
+        state.infoEditSelectionId = selected >= 0 && selected < static_cast<int>(rows.size())
+            ? rows[selected].id : state.currentFileId;
+        return;
+    }
+    state.infoEditSelectionId = edited->id;
+    const int index = static_cast<int>(edited - rows.begin());
+    if (state.selectedResultIndex == index) return;
+    state.clearSelection();
+    state.selectedIndicesSet.insert(index);
+    if (state.metadataBatchMode) {
+        const std::set<int64_t> ids(state.metadataBatchIds.begin(), state.metadataBatchIds.end());
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+            if (ids.count(rows[i].id)) state.selectedIndicesSet.insert(i);
+        }
+    }
+    state.lastClickedIndex = index;
+    state.scrollToSelected = true;
+    state.audioEngine.stop();
+    state.beginAudioTargetFromSearchResult(index);
+    state.audioEngine.loadFileAsync(edited->filePath, false);
+    ResetWaveformZoom(state);
+    ScheduleDeferredWaveformDetail(state, edited->filePath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
+    state.syncToTab();
+}
+#endif
+
 void RenderInfoMetadataLeavePrompt(AppState& state) {
     const char* title=L(Info_SaveBeforeLeaving);
     // 后台保存完成时状态已经解了，这一帧只负责把弹窗收掉。
@@ -20850,6 +20895,9 @@ void RenderInfoMetadataLeavePrompt(AppState& state) {
     bool resolved=false;
     if (aura::ui::BeginAlertDialog(title,title,ImGuiWindowFlags_AlwaysAutoResize,false)) {
         if (!state.infoEditSession.awaitingChoice) {
+            // BeginAlertDialog positions the cursor below its caption. Even the
+            // final frame after an async save must submit a content item.
+            ImGui::Dummy(ImVec2(0, 0));
             ImGui::CloseCurrentPopup();
         } else {
         ImGui::TextUnformatted(L(Info_SaveBeforeLeavingBody));
@@ -20865,6 +20913,14 @@ void RenderInfoMetadataLeavePrompt(AppState& state) {
         ImGui::SameLine();
         const bool no=aura::ui::ActionButton(L(Info_SaveNo),ImVec2(140,0), aura::ui::ButtonVariant::Quiet);
         ThemeInspector::RegisterLastItem("info.saveNo",L(Info_SaveNo),"src/main.cpp");
+#ifdef __APPLE__
+        ImGui::SameLine();
+        const bool cancel = aura::ui::ActionButton(L(Cancel), ImVec2(140,0), aura::ui::ButtonVariant::Secondary);
+        if (!saving && !yes && !no && (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+            CancelInfoMetadataLeave(state);
+            ImGui::CloseCurrentPopup();
+        }
+#endif
         if (saving) ImGui::EndDisabled();
         if (!saving && (yes || no)) {
             if (!yes) {
@@ -43509,9 +43565,24 @@ void RenderUI(AppState& state) {
                     }
                     // 当 ImGui 判定当前 Tab 被激活时，执行我们自己的状态同步
                     if (!pendingSelectionForAnotherTab && state.activeTabIndex != ti) {
-                        state.activateTab(ti, ImGui::GetTime());
-
-                        state.listTabs[ti].restoreScrollY = true;
+#ifdef __APPLE__
+                        // Keep the source results live until the draft is resolved.
+                        // The destination may move while a save is outstanding.
+                        if (RequestInfoMetadataLeave(state, [&state, targetId = tab.id] {
+                            for (int i = 0; i < static_cast<int>(state.listTabs.size()); ++i) {
+                                if (state.listTabs[i].id == targetId) {
+                                    state.pendingTabSelectionIndex = i;
+                                    break;
+                                }
+                            }
+                        })) {
+                            state.pendingTabSelectionIndex = state.activeTabIndex;
+                        } else
+#endif
+                        {
+                            state.activateTab(ti, ImGui::GetTime());
+                            state.listTabs[ti].restoreScrollY = true;
+                        }
                     }
                     state.listTabs[ti].lastActivatedAt = ImGui::GetTime();
                     ImGui::EndTabItem();
