@@ -39,3 +39,14 @@ def test_album_grid_does_not_restore_a_cursor_beyond_the_last_item():
     main = code("main.cpp")
     overlay = main.split('ImGui::InvisibleButton("##TabPresetBtn"', 1)[1].split("if (tpClk)", 1)[0]
     assert "if (!albumTabActive) ImGui::SetCursorScreenPos(tpSavedCursor);" in overlay
+
+
+def test_mode_change_keeps_drawn_waveforms_alive_until_all_windows_render():
+    change = code("main.cpp").split("static void ApplyDeferredProductModeChange(", 1)[1].split("\n}", 1)[0]
+    assert "DeleteMiniWaveTexture(" not in change
+    assert change.index("g_deferredMiniWaveTextureDeletes.Queue(") < change.index("g_miniWaveTextureCache.clear()")
+    for path in ("platform/macos_app_host.mm", "WindowsMain.cpp"):
+        frame = code(path).split("ProcessPendingProductModeToggle(state);", 1)[1]
+        flush = frame.index("FlushDeferredMiniWaveTextureDeletes();")
+        assert frame.index("ImGui_ImplOpenGL3_RenderDrawData(") < flush
+        assert frame.index("ImGui::RenderPlatformWindowsDefault();") < flush

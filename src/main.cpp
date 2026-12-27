@@ -7497,10 +7497,10 @@ static void ApplyDeferredProductModeChange(AppState& state, ProductMode newMode)
     state.waveformCache.clear();
     state.clearPendingWaveforms();
     state.waveformFailed.clear();
-    for (auto& [path, tex] : g_miniWaveTextureCache) {
-        if (tex.textureId != 0) {
-            DeleteMiniWaveTexture(tex.textureId);
-        }
+    // Draw commands for this frame can still reference the old waveforms.
+    // Both hosts flush these IDs after rendering all viewports.
+    for (auto& entry : g_miniWaveTextureCache) {
+        g_deferredMiniWaveTextureDeletes.Queue(entry.second.textureId);
     }
     g_miniWaveTextureCache.clear();
     g_pendingMiniWaveTextureScheduler.clear();
