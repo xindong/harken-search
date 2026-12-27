@@ -376,6 +376,9 @@ static std::string FeedbackErrorText(const CueviFeedback::Result& result) {
 #include "WwiseTransferPanel.h"    // F-034 S7: Transfer Panel UI
 #include "DawBridgeInstaller.h"    // AUR-P1-047: DAW bridge auto-installer
 #include "ReaperBridgeClient.h"
+#ifdef __APPLE__
+#include "platform/reaper_project_macos.h"
+#endif
 #include "nlohmann_json.hpp"
 #include "ImGuiAcrylicFader.h" // F-016b: Acrylic Art Fader v5.1
 
@@ -5674,6 +5677,19 @@ static void DispatchPreparedSendToDAW(AppState& state,
         bool bridgeKeyed = false;
 
         if (isReaperPipe) {
+#ifdef __APPLE__
+            if (!files.empty() && std::all_of(files.begin(), files.end(), [](const auto& file) {
+                    return harken::reaper_project::IsProjectPath(file);
+                })) {
+                using Platform::ReaperMac::SendStatus;
+                const auto result = Platform::ReaperMac::SendProjects(files, status);
+                if (result == SendStatus::Offline) status = L(ReaperProject_NoReceiver);
+                if (result == SendStatus::Unconfirmed) status = L(ReaperProject_NoReply);
+                const bool ok = result == SendStatus::Sent;
+                feedback.sent = ok ? feedback.total : 0;
+                feedback.outcome = ClassifyDawSendResult(ok, feedback.sent, feedback.total);
+            } else
+#endif
             if (PrepareReaperBridgeForSend(targetCopy, status, &bridgeSnap, &bridgeKeyed)) {
                 auto result = HarkenSearch::ReaperBridge::SendFiles(
                     files,

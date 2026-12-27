@@ -9574,11 +9574,19 @@ set_tests_properties(TestAlertDialogContract PROPERTIES
 aura_set_test_labels(TestAlertDialogContract core)
 
 # Needs the embedded export script configured by the root CMakeLists.
-if(WIN32)
+if(WIN32 OR APPLE)
     add_executable(TestReaperEditRunner EXCLUDE_FROM_ALL tests/reaper_edit_runner_smoke.cpp
-        src/clippackage/ReaperEditRunner.cpp src/clippackage/ReaperProject.cpp src/platform/process_launch_win32.cpp
-        src/platform/reaper_project_files.cpp
-        src/platform/filesystem_std.cpp src/platform/filesystem_win32.cpp src/platform/text_encoding_win32.cpp)
+        src/clippackage/ReaperEditRunner.cpp src/clippackage/ReaperProject.cpp
+        src/platform/reaper_project_files.cpp src/platform/filesystem_std.cpp)
+    if(APPLE)
+        target_sources(TestReaperEditRunner PRIVATE src/platform/reaper_project_macos.mm)
+        target_link_libraries(TestReaperEditRunner PRIVATE "-framework Cocoa")
+        add_test(NAME MacReaperProjectProfile COMMAND TestReaperEditRunner --profile)
+        set_tests_properties(MacReaperProjectProfile PROPERTIES TIMEOUT 20)
+    else()
+        target_sources(TestReaperEditRunner PRIVATE src/platform/process_launch_win32.cpp
+            src/platform/filesystem_win32.cpp src/platform/text_encoding_win32.cpp)
+    endif()
     target_include_directories(TestReaperEditRunner PRIVATE src thirdparty "${CMAKE_CURRENT_BINARY_DIR}/reaper-edit")
     target_compile_features(TestReaperEditRunner PRIVATE cxx_std_17)
     if(MSVC)

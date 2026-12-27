@@ -3576,13 +3576,21 @@ set(HARKEN_CLIP_TIMELINE_SOURCES
 target_sources(HarkenSearch PRIVATE ${HARKEN_CLIP_TIMELINE_SOURCES} src/clippackage/TrackView.cpp
     src/clippackage/PackCommand.cpp src/clippackage/Draft.cpp src/clippackage/ReaperEditRunner.cpp)
 
-if(WIN32)
+if(WIN32 OR APPLE)
     set(HARKEN_REAPER_EXPORT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/reaper/Harken_ExportProject.lua")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${HARKEN_REAPER_EXPORT_PATH}")
     file(READ "${HARKEN_REAPER_EXPORT_PATH}" HARKEN_REAPER_EXPORT_SOURCE HEX)
     string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1,\n" HARKEN_REAPER_EXPORT_SOURCE "${HARKEN_REAPER_EXPORT_SOURCE}")
     configure_file(src/clippackage/ReaperExportScript.h.in reaper-edit/ReaperExportScript.h @ONLY)
     target_include_directories(HarkenSearch PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/reaper-edit")
+    if(APPLE)
+        target_sources(HarkenSearch PRIVATE src/platform/reaper_project_macos.mm)
+        target_include_directories(reaper_harken PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/reaper-edit")
+        set(folder_script "${CMAKE_CURRENT_SOURCE_DIR}/resources/reaper/Harken_ExportProjectToFolder.lua")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${folder_script}")
+        file(READ "${folder_script}" REAPER_FOLDER_ACTION)
+        configure_file(src/clippackage/ReaperFolderScript.h.in reaper-edit/ReaperFolderScript.h @ONLY)
+    endif()
 endif()
 
 add_executable(TestClipPackageDraft EXCLUDE_FROM_ALL tests/test_clip_package_draft.cpp

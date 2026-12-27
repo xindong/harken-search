@@ -4006,6 +4006,9 @@ struct NativeWorkbench {
             requested = action;
             job = std::async(std::launch::async, [configured, revisions, request = std::move(request)] {
                 auto executable = Utf8ToPath(configured);
+#ifdef __APPLE__
+                return reaper_project::RenderEditedProject(executable, revisions, request);
+#else
                 if (executable.empty()) {
                     const auto root = HarkenSearch::DawBridge::AutoDetectReaperRootPath();
                     if (!root.empty()) executable = Utf8ToPath(root) / "reaper.exe";
@@ -4019,6 +4022,7 @@ struct NativeWorkbench {
                     resources = Utf8ToPath(HarkenSearch::DawBridge::ProbeReaperBridge(options).resourcePath);
                 }
                 return reaper_project::RenderEditedProject(executable, revisions, request, resources);
+#endif
             });
         } catch (const std::exception& error) {
             requested.reset();
@@ -4147,6 +4151,18 @@ static void DrawProjectWorkbench(AppState& state) {
         ImGui::TextDisabled("%s", L(ReaperProject_Rendering));
     }
     const auto padding = ImGui::GetStyle().FramePadding.x;
+#ifdef __APPLE__
+    const auto installWidth = ImGui::CalcTextSize(L(Main_InstallReaperBridge), nullptr, true).x + 2 * padding;
+    if (ImGui::GetItemRectMax().x + installWidth + ImGui::GetStyle().ItemSpacing.x <=
+        ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x)
+        ImGui::SameLine();
+    if (ImGui::Button(L(Main_InstallReaperBridge))) {
+        const auto result = InstallMacReaperClipDrop();
+        ReportDraft(state, native.view, result == MacReaperClipDropInstall::Installed ? L(ReaperProject_Installed)
+            : result == MacReaperClipDropInstall::ReaperRunning ? L(DawPrefs_CloseReaperToInstall)
+            : L(DawPrefs_InstallError));
+    }
+#endif
     const auto actionsWidth = ImGui::CalcTextSize(L(ReaperProject_Library)).x + 2 * padding;
     const float usedWidth = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
     if (usedWidth + ImGui::GetStyle().ItemSpacing.x + actionsWidth <= ImGui::GetWindowContentRegionMax().x)

@@ -15,6 +15,7 @@ local function slash(path)
 end
 
 local function absolute(path)
+    if package.config:sub(1, 1) == "/" then return path:sub(1, 1) == "/" end
     return path:match("^%a:/") or path:match("^//[^/]+/[^/]+")
 end
 
@@ -196,6 +197,7 @@ local function manifest(file, bytes, start_at, end_at, frames, tracks)
 end
 
 local function same_path(first, second)
+    if package.config:sub(1, 1) == "/" then return first == second end
     return slash(first or ""):lower() == slash(second or ""):lower()
 end
 

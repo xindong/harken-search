@@ -1016,18 +1016,20 @@
    "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/clippackage/ReaperEditRunner.cpp|#include \"ReaperExportScript.h\"|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "DAW 工作台：裁边/音量后用 REAPER 重新渲染",
-   "card": "REQ-20261215-REAPER-PROJECT-LIBRARY"
+   "card": "REQ-20261224-MAC-REAPER-PROJECT-LIBRARY",
+   "mac": "src/clippackage/ReaperEditRunner.cpp Mac 与 Windows 共用内嵌导出脚本、文件校验与编辑请求"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/clippackage/ReaperEditRunner.cpp|namespace {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "DAW 工作台：裁边/音量后用 REAPER 重新渲染",
-   "card": "REQ-20261215-REAPER-PROJECT-LIBRARY"
+   "card": "REQ-20261224-MAC-REAPER-PROJECT-LIBRARY",
+   "mac": "src/clippackage/ReaperEditRunner.cpp Mac 通过应用包中的 REAPER 独立渲染，共用副本及试听回执校验"
   },
   {
    "kind": "windows-only-block",

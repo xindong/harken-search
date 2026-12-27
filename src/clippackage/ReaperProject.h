@@ -8,7 +8,7 @@
 
 namespace harken::reaper_project {
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 inline constexpr bool AppEnabled = true;
 #else
 inline constexpr bool AppEnabled = false;
