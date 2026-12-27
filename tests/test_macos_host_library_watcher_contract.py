@@ -28,7 +28,8 @@ class MacosHostLibraryWatcherContract(unittest.TestCase):
     def test_pending_audio_load_is_processed_before_playback(self):
         frame = HOST.read_text(encoding="utf-8").split("- (void)renderFrame {", 1)[1]
         self.assertRegex(
-            frame, r"(?s)harken::frame::PumpAudioLoad\(state\);.*?RenderUI\(state\);"
+            frame, r"(?s)if \(!harken::frame::PumpAudioLoad\(state\)\) \{\s*"
+            r"aura::ui::PumpAudioLoadFailure\(state\);\s*\}.*?RenderUI\(state\);"
         )
         self.assertRegex(
             FRAME_LOOP.read_text(encoding="utf-8"),

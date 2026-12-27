@@ -1396,6 +1396,7 @@ void ShutdownBackgroundWork(AppState& state, ShutdownTrace trace) {
     trace("DawSendThreadJoinEnd");
 
     // Stop worker threads before releasing shared state.
+    state.musicAnalyzer.stop();
     WaitForFramePrewarm();
     ShutdownSelectedWaveformRebuild();
     trace("WaveformWorkerStopBegin");

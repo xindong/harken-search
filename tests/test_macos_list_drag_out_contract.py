@@ -13,7 +13,6 @@ drag to Finder is listed in docs/behavior/manual-acceptance-checklist.md.
 """
 
 import pathlib
-import re
 import unittest
 
 
@@ -140,18 +139,18 @@ class MacBranchOfTheSharedDrag(unittest.TestCase):
 
     def test_macos_branch_hands_over_every_file(self):
         branch = apple_branch_of_start_file_drag()
-        self.assertIn("StartMacAudioFileDrags(files)", branch,
+        self.assertIn("StartMacAudioFileDrags(files, card)", branch,
                       "all prepared files must go into one macOS drag (multi-select)")
         self.assertNotIn("files.front()", branch)
         self.assertNotIn("files[0]", branch)
-        self.assertIn("bool StartMacAudioFileDrags(const std::vector<std::string>& paths);", main_source())
+        self.assertIn("bool StartMacAudioFileDrags(const std::vector<std::string>& paths, const HarkenSearch::AudioDragCard::CardSpec& card);", main_source())
 
     def test_macos_branch_keeps_selection_and_does_not_audition_on_release(self):
         branch = apple_branch_of_start_file_drag()
         # One attempt per press: rows call this every frame while AppKit drags.
         self.assertIn("if (files.empty() || g_isDragging || g_dragInitiated) return false;", branch)
-        self.assertLess(branch.index("g_dragInitiated = true;"), branch.index("StartMacAudioFileDrags(files)"))
-        ok = branch[branch.index("StartMacAudioFileDrags(files)"):]
+        self.assertLess(branch.index("g_dragInitiated = true;"), branch.index("StartMacAudioFileDrags(files, card)"))
+        ok = branch[branch.index("StartMacAudioFileDrags(files, card)"):]
         # Releasing the row keeps the release from clicking it (selection/audition).
         self.assertIn("ImGui::ClearActiveID();", ok)
         # g_dragInitiated (set before the attempt, cleared on release) cancels the
@@ -168,9 +167,9 @@ class MacBranchOfTheSharedDrag(unittest.TestCase):
         region = between(main_source(),
                          "void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm",
                          "\n// Single-arg entry")
-        mac = between(region, "#ifdef __APPLE__", "#else")
-        self.assertLess(mac.index("g_dragInitiated = true;"), mac.index("StartMacAudioFileDrag(files.front())"))
-        self.assertNotIn("g_dragCompleted = true;", mac)
+        self.assertLess(region.index("if (g_dragInitiated) return;"), region.index("PrepareCurrentAudioForTransfer("))
+        self.assertLess(region.index("ExtractExactMonoEnvelope(files.front()"), region.index("StartFileDrag(files, &regionOrigin)"))
+        self.assertNotIn("g_dragCompleted = true;", region)
 
 
 class SharedTransferPaths(unittest.TestCase):
@@ -187,10 +186,26 @@ class SharedTransferPaths(unittest.TestCase):
 class MacHostDragsSeveralFiles(unittest.TestCase):
     def test_host_exposes_a_multi_file_drag(self):
         host = mac_host()
-        fn = between(host, "bool StartMacAudioFileDrags(const std::vector<std::string>& paths) {", "\n}\n")
-        self.assertIn("StartMacFileDrag(paths, false, {})", fn)
-        single = between(host, "bool StartMacAudioFileDrag(const std::string& path) {", "\n}\n")
-        self.assertIn("StartMacAudioFileDrags({path})", single)
+        fn = between(host, "bool StartMacAudioFileDrags(", "\n}\n")
+        self.assertIn("StartMacFileDrag(paths, false, {}, &card)", fn)
+        self.assertIn("StartMacFileDrag({path}, reaperTransfer, std::move(transfer))", host)
+
+    def test_shared_card_uses_real_peaks_and_existing_delay(self):
+        source = main_source()
+        self.assertEqual(source.count("MakeAudioDragCard(files, origin)"), 2)
+        card = between(source, "CardSpec MakeAudioDragCard(", "\n}\n")
+        self.assertIn("TryGetCachedDragPeaks(files[0]", card)
+        self.assertIn("origin->peaks", card)
+        self.assertIn("g_hideWindowOnDrag ? g_hideWindowOnDragDelayMs : 0", apple_branch_of_start_file_drag())
+        host = mac_host()
+        self.assertIn("MacAudioDragImage(*card, urls.firstObject)", host)
+        self.assertIn("NSDraggingFormationNone", host)
+        self.assertIn("NSRunLoopCommonModes", host)
+        end = between(host, "endedAtPoint:(NSPoint)point", "\n}\n")
+        self.assertIn("[_dragHideTimer invalidate]", end)
+        self.assertIn("operation == NSDragOperationNone && _hiddenByDrag", end)
+        self.assertIn("[self.window deminiaturize:nil]", end)
+        self.assertIn("operation != NSDragOperationNone && _hideDuringDrag", end)
 
     def test_every_path_becomes_one_dragging_item(self):
         host = mac_host()
@@ -198,7 +213,7 @@ class MacHostDragsSeveralFiles(unittest.TestCase):
         self.assertRegex(start, r"for \(const auto& path : paths\)")
         self.assertIn("[urls addObject:[NSURL fileURLWithPath:filename]]", start)
         view = between(host, "- (BOOL)startFileDrag:(NSArray<NSURL*>*)urls forReaper:(BOOL)forReaper\n"
-                             "                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer {",
+                             "                     event:(NSEvent*)event transfer:(std::shared_ptr<const void>)transfer card:(const AudioCard*)card {",
                        "\n}\n")
         self.assertRegex(view, r"for \(NSUInteger i = 0; i < urls\.count; \+\+i\)")
         self.assertIn("[items addObject:item];", view)
@@ -226,7 +241,8 @@ class MacHostDragsSeveralFiles(unittest.TestCase):
         ended = between(mac_host(), "- (void)draggingSession:(NSDraggingSession*)session endedAtPoint:", "\n}\n")
         self.assertIn("AddMousePosEvent(", ended)
         self.assertLess(ended.index("AddMousePosEvent("), ended.index("AddMouseButtonEvent(ImGuiMouseButton_Left, false)"))
-        self.assertTrue(re.search(r"convertPointFromScreen:point", ended))
+        self.assertIn("ImGui_ImplOSX_DesktopPoint(point.x, point.y)", ended)
+        self.assertIn("AddMousePosEvent(desktop.x, desktop.y)", ended)
 
 
 if __name__ == "__main__":

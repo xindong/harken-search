@@ -530,7 +530,11 @@ if(WIN32)
     set(AURO_AUDIO_FILE_DIALOG_SOURCE src/platform/audio_file_dialog_win32.cpp)
     set(AURO_PROTOOLS_PATH_ENCODING_SOURCE src/platform/pro_tools_path_encoding_win32.cpp)
 else()
-    set(AURO_MEDIA_FOUNDATION_AUDIO_SOURCE src/platform/media_foundation_audio_unsupported.cpp)
+    if(APPLE)
+        set(AURO_MEDIA_FOUNDATION_AUDIO_SOURCE src/platform/media_foundation_audio_macos.cpp)
+    else()
+        set(AURO_MEDIA_FOUNDATION_AUDIO_SOURCE src/platform/media_foundation_audio_unsupported.cpp)
+    endif()
     set(AURO_METADATA_LEGACY_TAG_CONTENT_SOURCE src/platform/metadata_legacy_tag_content_std.cpp)
     set(AURO_SEARCH_TEXT_GB2312_SOURCE src/platform/search_text_gb2312_std.cpp)
     set(AURO_THEME_JSON_DIALOGS_SOURCE src/platform/theme_json_dialogs_std.cpp)
@@ -552,6 +556,7 @@ else()
     set(AURO_SETTINGS_IMPORT_DIALOG_SOURCE src/platform/settings_import_dialog_std.cpp)
     set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_std.cpp)
     if(APPLE)
+        set(AURO_REAPER_FILE_LIST_DIALOG_SOURCE src/platform/reaper_file_list_dialog_macos.mm)
         set(AURO_THESAURUS_JSON_DIALOG_SOURCE src/platform/thesaurus_json_dialog_macos.mm)
         set(AURO_COVER_IMAGE_IMPORT_DIALOG_SOURCE src/platform/cover_image_import_dialog_macos.mm)
     endif()
@@ -820,7 +825,6 @@ set(APP_SOURCES
     src/update/HarkenSearchUpdateFailureExplanation.cpp
     src/update/HarkenSearchUpdateNoticeUi.cpp
     src/platform/animation_preferences_win32.cpp
-    src/platform/animation_preferences_unsupported.cpp
     src/update/HarkenSearchUpdateNoticeModel.cpp
     src/release_notes/ReleaseNotes.cpp
     src/bootstrap/HarkenSearchBootstrapPlan.cpp
@@ -927,6 +931,7 @@ elseif(APPLE)
     list(APPEND APP_SOURCES
         src/main.cpp
         src/platform/image_codec_macos.mm
+        src/platform/animation_preferences_macos.mm
         src/platform/platform_macos.mm
         src/platform/system_macos.mm
         ${AURO_EMERGENCY_FILE_WRITER_SOURCE}
@@ -947,11 +952,33 @@ elseif(APPLE)
         # The macOS host (WindowsMain.cpp's counterpart) plus the shell
         # services RenderUI calls by their WindowsMain.h names.
         src/platform/windowsmain_macos.mm
+        src/platform/macos_global_hotkey.mm
         src/platform/macos_app_host.mm
+        src/platform/whisper_macos.mm
+        src/platform/macos_viewports.mm
+        src/platform/macos_consent.mm
     )
-    # whisper.cpp and aubio are not available on macOS; use no-op stubs.
-    list(REMOVE_ITEM APP_SOURCES src/AIEngine.cpp src/BpmDetector.cpp src/KeyDetector.cpp)
-    list(APPEND APP_SOURCES src/AIEngineStub.cpp src/BpmDetectorStub.cpp src/KeyDetectorStub.cpp)
+    set_source_files_properties(src/platform/whisper_macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    # KeyDetector uses the shared audio reader. Only BPM needs GPL aubio.
+    list(REMOVE_ITEM APP_SOURCES src/BpmDetector.cpp)
+    list(APPEND APP_SOURCES src/BpmDetectorStub.cpp)
+
+    add_executable(TestMacKeyDetector EXCLUDE_FROM_ALL
+        tests/test_key_detector_macos.cpp
+        src/MusicAnalyzer.cpp
+        src/MoodAnalyzer.cpp
+        src/BpmDetectorStub.cpp
+        tests/miniaudio_impl.cpp
+        src/KeyDetector.cpp
+        src/platform/audio_file_miniaudio.cpp
+    )
+    target_include_directories(TestMacKeyDetector PRIVATE src thirdparty)
+    target_compile_features(TestMacKeyDetector PRIVATE cxx_std_17)
+    add_test(NAME MacKeyDetector COMMAND TestMacKeyDetector "${CMAKE_CURRENT_BINARY_DIR}/key-detector-test.wav")
+endif()
+
+if(NOT APPLE AND NOT WIN32)
+    list(APPEND APP_SOURCES src/platform/animation_preferences_unsupported.cpp)
 endif()
 
 
@@ -1934,6 +1961,8 @@ if(WIN32)
         ixwebsocket
     )
 elseif(APPLE)
+    include(cmake/harken_macos_whisper.cmake)
+    target_link_libraries(HarkenSearch PRIVATE whisper)
     target_link_options(HarkenSearch PRIVATE "LINKER:-dead_strip")
     add_executable(TestPlatformMacSettingsShim EXCLUDE_FROM_ALL tests/test_platform_mac_settings_shim.cpp)
     target_include_directories(TestPlatformMacSettingsShim PRIVATE src)
@@ -1966,6 +1995,18 @@ elseif(APPLE)
     target_compile_features(TestPlatformMacWindowCoordinates PRIVATE cxx_std_17)
     target_link_libraries(TestPlatformMacWindowCoordinates PRIVATE "-framework Cocoa")
     add_test(NAME TestPlatformMacWindowCoordinates COMMAND TestPlatformMacWindowCoordinates)
+    add_executable(TestMacConsentReader EXCLUDE_FROM_ALL
+        tests/test_macos_consent.mm
+        src/platform/macos_consent.mm
+        src/ConsentManager.cpp
+        src/platform/filesystem_std.cpp
+        src/Localization.cpp
+    )
+    target_include_directories(TestMacConsentReader PRIVATE src)
+    target_link_libraries(TestMacConsentReader PRIVATE "-framework Cocoa")
+    add_test(NAME TestMacConsentReader COMMAND TestMacConsentReader)
+    set_tests_properties(TestMacConsentReader PROPERTIES TIMEOUT 30)
+    aura_set_test_labels(TestMacConsentReader ui legal)
     add_executable(TestPlatformMacFloatingWindowSize EXCLUDE_FROM_ALL
         tests/test_platform_mac_floating_window_size.cpp
         src/HarkenSearchWidgets.cpp
@@ -1981,6 +2022,32 @@ elseif(APPLE)
     target_link_options(TestPlatformMacFloatingWindowSize PRIVATE LINKER:-dead_strip)
     add_test(NAME TestPlatformMacFloatingWindowSize COMMAND TestPlatformMacFloatingWindowSize)
     aura_set_test_labels(TestPlatformMacFloatingWindowSize core)
+    add_executable(TestMacGlobalHotkey EXCLUDE_FROM_ALL
+        tests/test_macos_global_hotkey.mm
+        src/platform/macos_global_hotkey.mm
+        ${IMGUI_DIR}/backends/imgui_impl_osx.mm
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestMacGlobalHotkey PRIVATE src ${IMGUI_DIR})
+    target_compile_features(TestMacGlobalHotkey PRIVATE cxx_std_17)
+    target_link_libraries(TestMacGlobalHotkey PRIVATE "-framework Cocoa" "-framework GameController" "-framework Carbon")
+    add_test(NAME TestMacGlobalHotkey COMMAND TestMacGlobalHotkey)
+    aura_set_test_labels(TestMacGlobalHotkey ui)
+    # Requires an AppKit window server and a working OpenGL pixel format.
+    add_executable(TestPlatformMacViewports EXCLUDE_FROM_ALL
+        tests/test_platform_mac_viewports.mm src/platform/macos_viewports.mm
+        ${IMGUI_DIR}/backends/imgui_impl_osx.mm
+        ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(TestPlatformMacViewports PRIVATE src ${IMGUI_DIR} ${IMGUI_DIR}/backends)
+    target_compile_features(TestPlatformMacViewports PRIVATE cxx_std_17)
+    target_link_libraries(TestPlatformMacViewports PRIVATE
+        "-framework Cocoa" "-framework GameController" "-framework OpenGL" "-framework QuartzCore")
+    add_test(NAME TestPlatformMacViewports COMMAND TestPlatformMacViewports)
+    aura_set_test_labels(TestPlatformMacViewports ui)
+
     add_executable(TestPlatformMacOpenShortcutInput EXCLUDE_FROM_ALL
         tests/test_platform_mac_open_shortcut_input.mm
         ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
@@ -1993,6 +2060,7 @@ elseif(APPLE)
     aura_set_test_labels(TestPlatformMacOpenShortcutInput core)
     add_executable(TestPlatformMacUiFonts EXCLUDE_FROM_ALL
         tests/test_platform_mac_ui_fonts.cpp
+        src/platform/filesystem_std.cpp
         src/platform/ui_fonts_macos.cpp
         src/platform/executable_path_macos.mm
         src/LucideFont.cpp
@@ -2010,6 +2078,7 @@ elseif(APPLE)
         Threads::Threads
         "-framework Cocoa"
         "-framework WebKit"
+        "-framework Carbon"          # RegisterEventHotKey
         "-framework CoreServices"      # FSEvents
         "-framework OpenGL"
         "-framework ImageIO"           # Image encode/decode
@@ -2169,13 +2238,19 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lucide/lucide.ttf")
         COMMENT "Copying lucide.ttf...")
 endif()
 
-if(WIN32)
+if(WIN32 OR APPLE)
     set(HARKEN_UI_FONTS SourceHanSansSC-Regular.otf Inter.ttf JetBrainsMono-Regular.ttf)
     list(TRANSFORM HARKEN_UI_FONTS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/")
-    add_custom_command(TARGET HarkenSearch POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HarkenSearch>/assets/fonts"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HARKEN_UI_FONTS} "$<TARGET_FILE_DIR:HarkenSearch>/assets/fonts"
-        VERBATIM)
+    set(font_targets HarkenSearch)
+    if(TARGET TestPlatformMacUiFonts)
+        list(APPEND font_targets TestPlatformMacUiFonts)
+    endif()
+    foreach(target IN LISTS font_targets)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>/assets/fonts"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HARKEN_UI_FONTS} "$<TARGET_FILE_DIR:${target}>/assets/fonts"
+            VERBATIM)
+    endforeach()
 endif()
 
 # F-035 T5: copy brand icon PNGs next to HarkenSearch.exe. Search icons are derived
@@ -3504,13 +3579,34 @@ aura_set_test_labels(VorbisMetadataReader core)
 # /MD in Debug).
 add_library(harken_clip_package INTERFACE)
 target_sources(harken_clip_package INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/clippackage/ReaperProject.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/reaper_project_files.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/clip_package_archive.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/clip_package_preview_decoder.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/audio_decoding_backends.cpp")
+# ReaperProject.cpp reads JSON; every decoder target that pulls it in needs the header.
+target_include_directories(harken_clip_package INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty")
 set(HARKEN_CLIP_TIMELINE_SOURCES
     src/clippackage/Timeline.cpp src/clippackage/PackageWriter.cpp src/platform/clip_package_pcm.cpp thirdparty/tinyxml2/tinyxml2.cpp)
 target_sources(HarkenSearch PRIVATE ${HARKEN_CLIP_TIMELINE_SOURCES} src/clippackage/TrackView.cpp
-    src/clippackage/PackCommand.cpp src/clippackage/Draft.cpp)
+    src/clippackage/PackCommand.cpp src/clippackage/Draft.cpp src/clippackage/ReaperEditRunner.cpp)
+
+if(WIN32 OR APPLE)
+    set(HARKEN_REAPER_EXPORT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/reaper/Harken_ExportProject.lua")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${HARKEN_REAPER_EXPORT_PATH}")
+    file(READ "${HARKEN_REAPER_EXPORT_PATH}" HARKEN_REAPER_EXPORT_SOURCE HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1,\n" HARKEN_REAPER_EXPORT_SOURCE "${HARKEN_REAPER_EXPORT_SOURCE}")
+    configure_file(src/clippackage/ReaperExportScript.h.in reaper-edit/ReaperExportScript.h @ONLY)
+    target_include_directories(HarkenSearch PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/reaper-edit")
+    if(APPLE)
+        target_sources(HarkenSearch PRIVATE src/platform/reaper_project_macos.mm)
+        target_include_directories(reaper_harken PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/reaper-edit")
+        set(folder_script "${CMAKE_CURRENT_SOURCE_DIR}/resources/reaper/Harken_ExportProjectToFolder.lua")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${folder_script}")
+        file(READ "${folder_script}" REAPER_FOLDER_ACTION)
+        configure_file(src/clippackage/ReaperFolderScript.h.in reaper-edit/ReaperFolderScript.h @ONLY)
+    endif()
+endif()
 
 add_executable(TestClipPackageDraft EXCLUDE_FROM_ALL tests/test_clip_package_draft.cpp
     src/clippackage/Draft.cpp thirdparty/tinyxml2/tinyxml2.cpp src/platform/filesystem_std.cpp)
@@ -3524,6 +3620,16 @@ if(MSVC)
 endif()
 add_test(NAME ClipPackageDraft COMMAND TestClipPackageDraft "${CMAKE_CURRENT_BINARY_DIR}/Testing/clip-package-draft")
 
+add_executable(TestReaperProjectLibrary EXCLUDE_FROM_ALL tests/test_reaper_project_library.cpp
+    src/clippackage/ReaperProject.cpp src/platform/reaper_project_files.cpp)
+target_include_directories(TestReaperProjectLibrary PRIVATE src thirdparty)
+target_compile_features(TestReaperProjectLibrary PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(TestReaperProjectLibrary PRIVATE /utf-8)
+endif()
+add_test(NAME ReaperProjectLibrary COMMAND TestReaperProjectLibrary
+    "${CMAKE_CURRENT_BINARY_DIR}/Testing/reaper-project-library")
+
 add_executable(TestClipPackage EXCLUDE_FROM_ALL tests/test_clip_package.cpp
     tests/miniaudio_impl.cpp src/platform/wavpack_decoding_backend.cpp ${HARKEN_CLIP_TIMELINE_SOURCES}
     src/clippackage/Draft.cpp src/platform/filesystem_std.cpp)
@@ -3536,6 +3642,8 @@ if(MSVC)
     target_compile_options(TestClipPackage PRIVATE /utf-8)
 endif()
 if(Python3_Interpreter_FOUND)
+    add_test(NAME DawWorkbenchContract COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_daw_workbench_contract.py")
     add_test(NAME ClipPackageReadOnly COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_clip_package_fixtures.py" "$<TARGET_FILE:TestClipPackage>")
 endif()
@@ -3566,12 +3674,21 @@ function(_harken_attach_decoding_backends target)
     set(_harken_needs_decoder FALSE)
     set(_harken_reads_metadata FALSE)
     set(_harken_has_decoder_source FALSE)
+    set(_harken_has_audio_toolbox FALSE)
+    set(_harken_has_audio_data_source FALSE)
     set(_harken_defines_miniz FALSE)
     foreach(_harken_source IN LISTS _harken_sources)
         get_filename_component(_harken_source_name "${_harken_source}" NAME)
         if(_harken_source_name IN_LIST HARKEN_MINIZ_DEFINING_SOURCES
            OR _harken_source_name MATCHES "[Mm]iniz")
             set(_harken_defines_miniz TRUE)
+        endif()
+        if(APPLE AND _harken_source_name STREQUAL "media_foundation_audio_macos.cpp")
+            target_link_libraries(${target} PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
+            set(_harken_has_audio_toolbox TRUE)
+        endif()
+        if(_harken_source_name STREQUAL "audio_data_source_miniaudio.cpp")
+            set(_harken_has_audio_data_source TRUE)
         endif()
         if(_harken_source_name STREQUAL "audio_file_miniaudio.cpp"
            OR _harken_source_name STREQUAL "audio_data_source_miniaudio.cpp"
@@ -3583,6 +3700,9 @@ function(_harken_attach_decoding_backends target)
             set(_harken_has_decoder_source TRUE)
         endif()
     endforeach()
+    if(_harken_has_audio_toolbox AND _harken_has_audio_data_source)
+        target_compile_definitions(${target} PRIVATE HARKEN_MAC_AUDIO_STREAM=1)
+    endif()
     if(NOT (_harken_needs_decoder OR _harken_reads_metadata OR _harken_has_decoder_source))
         return()
     endif()

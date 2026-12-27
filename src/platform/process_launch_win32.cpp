@@ -64,6 +64,10 @@ ProcessLaunchResult LaunchProcess(
     mutableCommand.push_back(L'\0');
     STARTUPINFOW startup = {};
     startup.cb = sizeof(startup);
+    if (options.hideWindow) {
+        startup.dwFlags = STARTF_USESHOWWINDOW;
+        startup.wShowWindow = SW_HIDE;
+    }
     PROCESS_INFORMATION process = {};
     const BOOL ok = CreateProcessW(
         application.c_str(), mutableCommand.data(), nullptr, nullptr,
@@ -102,6 +106,10 @@ ProcessRunResult RunProcessAndWait(
     mutableCommand.push_back(L'\0');
     STARTUPINFOW startup = {};
     startup.cb = sizeof(startup);
+    if (options.hideWindow) {
+        startup.dwFlags = STARTF_USESHOWWINDOW;
+        startup.wShowWindow = SW_HIDE;
+    }
     PROCESS_INFORMATION process = {};
     const BOOL ok = CreateProcessW(
         application.c_str(), mutableCommand.data(), nullptr, nullptr,

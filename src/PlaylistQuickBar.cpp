@@ -56,7 +56,7 @@ int64_t CopyPlaylistFromUi(AppState& state, const Playlist& playlist);
 bool OpenPlaylistRenameDialog(AppState& state, const Playlist& playlist);
 void MaybePausePlaybackOnInScopeDragStart();
 void AddPlaylistQuickDragToPlaylist(AppState& state, int64_t playlistId);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
 void NotePluginPlaylist(int64_t playlistId);
 #endif
 bool AddFileIdsToPlaylist(
@@ -575,7 +575,7 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
 
             // Drop target for playlist content drags.
             // Must be called while the InvisibleButton is still the last active item.
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
             NotePluginPlaylist(chip.id);
 #endif
             bool playlistDropDelivered = false;
@@ -715,7 +715,7 @@ void RenderPlaylistQuickBar(AppState& state, float height) {
                         // Sub-chip drop target: accept the same payloads as a visible
                         // playlist row so folder-tree and file-list drags can land in
                         // hover-expanded children.
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
                         NotePluginPlaylist(kids[k]->id);
 #endif
                         bool subChipDropDelivered = false;

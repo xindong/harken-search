@@ -158,11 +158,15 @@ std::string ExternalAiReceiptsPath(const std::string& settingsDirectory)
     if (settingsDirectory.empty()) {
         return {};
     }
+#ifdef __APPLE__
+    return (std::filesystem::u8path(settingsDirectory) / "external-ai" / "receipts.json").u8string();
+#else
     std::string base = settingsDirectory;
     for (char& unit : base) {
         if (unit == '/') unit = '\\';
     }
     return base + "\\external-ai\\receipts.json";
+#endif
 }
 
 std::string HandleExternalAiPlaylistWriteRequest(Database& database, const std::string& libraryId,

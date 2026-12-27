@@ -32,7 +32,7 @@ PR 不必在送验时就开；但合入那一刻必须已存在且检查通过�
 候选合入与结卡按固定顺序，每一步都回读：
 
 1. 把证据附件传到本卡，回读附件 id。
-2. `POST /pre-merge-acceptance`，`method=ai`（可自动判定）或 `method=human`（人工验收）。
+2. `POST /pre-merge-acceptance`，`method=ai`（独立 AI 验收会话出具）。
 3. 合并 PR 到 `qa/current`，用保留祖先的普通 merge。
 4. **合并后复测**：在合并后的 `qa/current` 上重新构建并跑本卡相关的定向测试。候选单独通过不代表与最新基线合并后仍通过；用实际结果填 `qaMerge.verificationUri` 与 `verifiedAt`。
 5. `POST /complete-verified`：`evidenceUri=cuevi:attachment:<id>`，`candidateSha` 必须等于 `qaMerge.acceptedCandidateSha`，`verifiedAt >= confirmedAt`。
@@ -41,13 +41,13 @@ PR 不必在送验时就开；但合入那一刻必须已存在且检查通过�
 
 缺 PR、缺 SHA、旧回执失效都要查清并补齐，不能用 CI 绿或移动卡列冒充正式验收。
 
-## 4. Windows 的唯一例外：界面/前端可见变化走人工 QA
+## 4. 界面/前端可见变化：独立 AI 验收，发版前用户复核
 
-纯后台、数据、性能、构建类改动由 AI 验收即可，不需要人验。凡用户能看见的界面或前端变化，必须走人工 QA：
+界面、交互和听感改动也由独立 AI 会话实机验收，开发会话不验自己的卡；发版前钟子裕再过一遍。
 
 - 交付同一候选：可打开包 + SHA-256、自包含单文件 HTML 验收报告、真机截图或 GIF；多步流程、连续拖动滚动、需要判断时长或听感的用 ≥15 fps 录屏。
-- 报告里写明「只看哪几项」，让用户在几分钟内能确认。
-- 用户确认后，用 `method=human` 记 pre-merge-acceptance，必带 `confirmationRef`（用户消息引用）与 `confirmationQuote`（用户原话）。不用 Goal 授权冒充人验通过。
+- 观感、听感判不准的项写进报告，并写明「只看哪几项」，留给发版前复核。
+- 验收会话用 `method=ai` 记 pre-merge-acceptance。AI 验收不得冒充人验通过；没有用户原话就不写 `method=human`。
 
 ## 5. 保留的红线
 

@@ -90,3 +90,9 @@ private:
     std::atomic<int>  m_activeWorkers{0};
     std::atomic<int>  m_activeJobs{0};    // jobs in-flight (not thread count)
 };
+
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
+inline void StartDesktopMusicAnalysis(MusicAnalyzer& analyzer) {
+    analyzer.start(2);
+}
+#endif

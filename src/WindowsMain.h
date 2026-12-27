@@ -244,6 +244,7 @@ void PlayRandomFile(AppState& state);
 
 // Search/filter (defined in main.cpp; primary declaration in SearchQuery.h)
 void RefreshSearchResults(AppState& state, bool resetPagination);
+void MarkScanReadyToWorkCoversSatisfied(AppState& state);
 void PumpScanCoverResultsRefresh(AppState& state, bool coverBackfillUpdated);
 void ForceCoverWallReload(AppState& state);
 void StartCoverRebuild(AppState& state);

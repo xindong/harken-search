@@ -3343,8 +3343,17 @@ static int testRemoveFolderSubtreeLeavesPackageCompactable() {
     }
 
     AudioRecord target;
+#ifdef _WIN32
     target.filePath = "H:\\Sound effect\\综合\\SoundMorph音效合辑\\hit.wav";
     target.folderPath = "H:\\Sound effect\\综合\\SoundMorph音效合辑";
+    const std::string removalScope = "h:\\sound effect\\综合";
+#else
+    const auto scope = root / "Sound effect" / fs::u8path(u8"综合");
+    const std::string removalScope = scope.u8string();
+    const auto targetFolder = scope / fs::u8path(u8"SoundMorph音效合辑");
+    target.folderPath = targetFolder.u8string();
+    target.filePath = (targetFolder / "hit.wav").u8string();
+#endif
     target.fileName = "hit.wav";
     target.extension = ".wav";
     target.format = "WAV";
@@ -3356,8 +3365,14 @@ static int testRemoveFolderSubtreeLeavesPackageCompactable() {
     check(db.addFile(target), "compact-remove fixture inserts target row", failures);
 
     AudioRecord sibling = target;
+#ifdef _WIN32
     sibling.filePath = "I:\\Sound effect\\KeepCase\\keep.wav";
     sibling.folderPath = "I:\\Sound effect\\KeepCase";
+#else
+    const auto siblingFolder = root / "KeepCase";
+    sibling.folderPath = siblingFolder.u8string();
+    sibling.filePath = (siblingFolder / "keep.wav").u8string();
+#endif
     sibling.fileName = "keep.wav";
     sibling.fileSize = 20;
     sibling.totalFrames = 96000;
@@ -3382,7 +3397,7 @@ static int testRemoveFolderSubtreeLeavesPackageCompactable() {
           "compact-remove fixture package has physical size before subtree removal", failures);
     const int freeBefore = querySingleInt(db.db(), "PRAGMA waveforms_db.freelist_count;");
 
-    const int removed = db.removeFolderSubtreeFromDb("h:\\sound effect\\综合", false);
+    const int removed = db.removeFolderSubtreeFromDb(removalScope, false);
     check(removed == 1, "compact-remove subtree removal reports target row", failures);
     check(!db.fileExists(target.filePath), "compact-remove removal deletes subtree row", failures);
     check(db.fileExists(sibling.filePath), "compact-remove removal preserves sibling row", failures);
@@ -3426,8 +3441,17 @@ static int testRemoveFolderSubtreeRecoversMalformedFtsIndexes() {
     }
 
     AudioRecord target;
+#ifdef _WIN32
     target.filePath = "H:\\Sound effect\\综合\\SoundMorph音效合辑\\hit.wav";
     target.folderPath = "H:\\Sound effect\\综合\\SoundMorph音效合辑";
+    const std::string removalScope = "h:\\sound effect\\综合";
+#else
+    const auto scope = root / "Sound effect" / fs::u8path(u8"综合");
+    const std::string removalScope = scope.u8string();
+    const auto targetFolder = scope / fs::u8path(u8"SoundMorph音效合辑");
+    target.folderPath = targetFolder.u8string();
+    target.filePath = (targetFolder / "hit.wav").u8string();
+#endif
     target.fileName = "hit.wav";
     target.extension = ".wav";
     target.format = "WAV";
@@ -3439,8 +3463,14 @@ static int testRemoveFolderSubtreeRecoversMalformedFtsIndexes() {
     check(db.addFile(target), "malformed-fts fixture inserts target row", failures);
 
     AudioRecord sibling = target;
+#ifdef _WIN32
     sibling.filePath = "I:\\Sound effect\\KeepCase\\keep.wav";
     sibling.folderPath = "I:\\Sound effect\\KeepCase";
+#else
+    const auto siblingFolder = root / "KeepCase";
+    sibling.folderPath = siblingFolder.u8string();
+    sibling.filePath = (siblingFolder / "keep.wav").u8string();
+#endif
     sibling.fileName = "keep.wav";
     sibling.fileSize = 20;
     sibling.totalFrames = 96000;
@@ -3450,15 +3480,12 @@ static int testRemoveFolderSubtreeRecoversMalformedFtsIndexes() {
     check(execSqlite(db.db(), "DELETE FROM audio_files_fts_data;"),
           "malformed-fts fixture corrupts FTS shadow data", failures);
 
-    const int removed = db.removeFolderSubtreeFromDb("h:\\sound effect\\综合", false);
+    const int removed = db.removeFolderSubtreeFromDb(removalScope, false);
     check(removed == 1, "malformed-fts subtree removal retries after repairing FTS indexes", failures);
     check(!db.fileExists(target.filePath), "malformed-fts removal deletes subtree row", failures);
     check(db.fileExists(sibling.filePath), "malformed-fts removal preserves sibling row", failures);
-    check(querySingleInt(db.db(),
-                         "SELECT COUNT(*) FROM audio_files "
-                         "WHERE folder_path LIKE 'H:\\Sound effect\\综合%'",
-                         -1) == 0,
-          "malformed-fts removal leaves no target subtree rows behind", failures);
+    check(querySingleInt(db.db(), "SELECT COUNT(*) FROM audio_files", -1) == 1,
+          "malformed-fts removal leaves only the sibling row", failures);
 
     db.close();
     removeDbArtifacts(dbPath);
@@ -3560,8 +3587,17 @@ static int testRemoveFolderSubtreeReportsUnrecoverableIndexDamage() {
     const fs::path dbPath = root / "remove_folder_unrecoverable_index.db";
 
     AudioRecord target;
+#ifdef _WIN32
     target.filePath = "H:\\Sound effect\\CorruptCase\\hit.wav";
     target.folderPath = "H:\\Sound effect\\CorruptCase";
+    const std::string removalScope = "h:\\sound effect\\corruptcase";
+#else
+    const auto scope = root / "Sound effect" / fs::u8path(u8"CorruptCase");
+    const std::string removalScope = scope.u8string();
+    const auto targetFolder = scope;
+    target.folderPath = targetFolder.u8string();
+    target.filePath = (targetFolder / "hit.wav").u8string();
+#endif
     target.fileName = "hit.wav";
     target.extension = ".wav";
     target.format = "WAV";
@@ -3572,8 +3608,14 @@ static int testRemoveFolderSubtreeReportsUnrecoverableIndexDamage() {
     target.durationSeconds = 1.0f;
 
     AudioRecord sibling = target;
+#ifdef _WIN32
     sibling.filePath = "I:\\Sound effect\\KeepCase\\keep.wav";
     sibling.folderPath = "I:\\Sound effect\\KeepCase";
+#else
+    const auto siblingFolder = root / "KeepCase";
+    sibling.folderPath = siblingFolder.u8string();
+    sibling.filePath = (siblingFolder / "keep.wav").u8string();
+#endif
     sibling.fileName = "keep.wav";
     sibling.fileSize = 20;
     sibling.totalFrames = 96000;
@@ -3615,7 +3657,7 @@ static int testRemoveFolderSubtreeReportsUnrecoverableIndexDamage() {
         return failures + 1;
     }
 
-    const int removed = db.removeFolderSubtreeFromDb("h:\\sound effect\\corruptcase", false);
+    const int removed = db.removeFolderSubtreeFromDb(removalScope, false);
     const std::string error = db.getLastError();
     std::cout << "   removal error: " << error << "\n";
     check(removed == 0, "index-damage removal reports zero rows removed", failures);
@@ -3648,8 +3690,17 @@ static int testRemoveFolderSubtreeDeleteFailureReportsReadableError() {
     }
 
     AudioRecord target;
+#ifdef _WIN32
     target.filePath = "H:\\Sound effect\\综合\\BoomLibrary\\hit.wav";
     target.folderPath = "H:\\Sound effect\\综合\\BoomLibrary";
+    const std::string removalScope = "h:\\sound effect\\综合";
+#else
+    const auto scope = root / "Sound effect" / fs::u8path(u8"综合");
+    const std::string removalScope = scope.u8string();
+    const auto targetFolder = scope / fs::u8path(u8"BoomLibrary");
+    target.folderPath = targetFolder.u8string();
+    target.filePath = (targetFolder / "hit.wav").u8string();
+#endif
     target.fileName = "hit.wav";
     target.extension = ".wav";
     target.format = "WAV";
@@ -3661,8 +3712,14 @@ static int testRemoveFolderSubtreeDeleteFailureReportsReadableError() {
     check(db.addFile(target), "delete-failure fixture inserts target row", failures);
 
     AudioRecord sibling = target;
+#ifdef _WIN32
     sibling.filePath = "I:\\Sound effect\\KeepCase\\keep.wav";
     sibling.folderPath = "I:\\Sound effect\\KeepCase";
+#else
+    const auto siblingFolder = root / "KeepCase";
+    sibling.folderPath = siblingFolder.u8string();
+    sibling.filePath = (siblingFolder / "keep.wav").u8string();
+#endif
     sibling.fileName = "keep.wav";
     sibling.fileSize = 20;
     sibling.totalFrames = 96000;
@@ -3674,7 +3731,7 @@ static int testRemoveFolderSubtreeDeleteFailureReportsReadableError() {
                      "BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END;"),
           "delete-failure fixture installs blocking delete trigger", failures);
 
-    const int removed = db.removeFolderSubtreeFromDb("h:\\sound effect\\综合", false);
+    const int removed = db.removeFolderSubtreeFromDb(removalScope, false);
     check(removed == 0, "delete-failure removal reports zero rows removed", failures);
     const std::string error = db.getLastError();
     check(error.find("removeFolderSubtreeFromDb") != std::string::npos,
@@ -3688,7 +3745,7 @@ static int testRemoveFolderSubtreeDeleteFailureReportsReadableError() {
 
     check(execSqlite(db.db(), "DROP TRIGGER fail_audio_delete;"),
           "delete-failure fixture drops the blocking trigger", failures);
-    const int retried = db.removeFolderSubtreeFromDb("h:\\sound effect\\综合", false);
+    const int retried = db.removeFolderSubtreeFromDb(removalScope, false);
     check(retried == 1, "delete-failure removal succeeds after the trigger is gone", failures);
     check(!db.fileExists(target.filePath), "delete-failure retry deletes the target row", failures);
 

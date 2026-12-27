@@ -64,6 +64,9 @@ inline const char* FormatNameFromPath(const std::string& path) {
 }
 
 inline std::string ClassifyFailure(const std::string& detail) {
+#ifdef __APPLE__
+    if (detail == "cancelled" || detail.rfind("audio_toolbox_", 0) == 0) return detail;
+#endif
     if (detail.empty()) return "wma_media_foundation_unsupported";
     if (detail.rfind("wma_media_foundation_", 0) == 0) return detail;
     std::string lower = detail;

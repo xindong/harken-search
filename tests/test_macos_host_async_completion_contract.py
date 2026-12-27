@@ -64,6 +64,45 @@ FRAME_PUMPS = (
 
 
 class MacosHostAsyncCompletionContract(unittest.TestCase):
+    def test_metadata_prompt_runs_after_the_shared_ui_on_both_hosts(self):
+        steps = ("RenderUI(state);", "GuardInfoMetadataContext(state);",
+                 "RenderInfoMetadataLeavePrompt(state);")
+        mac = mac_frame()
+        windows = WINDOWS_MAIN.read_text(encoding="utf-8")
+        self.assertIn('#include "FileInfoPanel.h"', MAC_HOST.read_text(encoding="utf-8"))
+        for host in (mac, windows):
+            positions = ordered_positions(host, steps)
+            self.assertEqual(positions, sorted(positions))
+        submitted = mac.split("if (submitUI) {", 1)[1].split("} else {", 1)[0]
+        for step in steps:
+            self.assertEqual(submitted.count(step), 1)
+            self.assertEqual(mac.count(step), 1)
+        self.assertLess(mac.index(steps[-1]), mac.index("FlushSettingsDirty(state);"))
+        self.assertLess(mac.index(steps[-1]), mac.index("ImGui::Render();"))
+
+    def test_metadata_leave_finishes_the_dialog_after_async_save(self):
+        source = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        prompt = source.split("void RenderInfoMetadataLeavePrompt(", 1)[1].split(
+            "void RenderFileInfoPanelTabContents(", 1)[0]
+        closing = prompt.split("if (!state.infoEditSession.awaitingChoice) {", 1)[1].split("}", 1)[0]
+        self.assertLess(closing.index("ImGui::Dummy("), closing.index("ImGui::CloseCurrentPopup();"))
+        cancel = source.split("static void CancelInfoMetadataLeave(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("state.infoEditAfterLeave = {};", cancel)
+        self.assertIn("row.id == state.metadataEditFileId", cancel)
+        self.assertNotIn("FinishInfoMetadataLeave(", cancel)
+        self.assertNotIn("SaveInfoMetadataDraft(", cancel)
+
+    def test_mac_defers_result_tab_switch_until_metadata_choice(self):
+        source = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        switch = source.split("if (!pendingSelectionForAnotherTab && state.activeTabIndex != ti)", 1)[1].split(
+            "state.listTabs[ti].lastActivatedAt", 1)[0]
+        steps = ["#ifdef __APPLE__", "RequestInfoMetadataLeave(state,", "targetId = tab.id",
+                 "state.listTabs[i].id == targetId", "state.pendingTabSelectionIndex = i;",
+                 "state.pendingTabSelectionIndex = state.activeTabIndex;", "else", "#endif",
+                 "state.activateTab(ti, ImGui::GetTime())"]
+        positions = [switch.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions))
+
     def test_folder_removal_and_random_pool_complete_before_shared_ui(self):
         # Windows is the reference order: folder removal result, database
         # switch result, then the random pool built for the current results.

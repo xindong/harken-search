@@ -36,7 +36,11 @@ FileTypeVisibilityPolicy BuildPolicy(const FileTypeVisibility& visibility) {
     AddExcluded(policy.excludedExtensions, visibility.showFlac, {".flac"});
     AddExcluded(policy.excludedExtensions, visibility.showOgg, {".ogg"});
     AddExcluded(policy.excludedExtensions, visibility.showAiff, {".aiff", ".aif"});
+#if defined(__APPLE__)
+    AddExcluded(policy.excludedExtensions, visibility.showM4a, {".m4a", ".aac", ".mp4"});
+#else
     AddExcluded(policy.excludedExtensions, visibility.showM4a, {".m4a"});
+#endif
     AddExcluded(policy.excludedExtensions, visibility.showWma, {".wma"});
     AddExcluded(policy.excludedExtensions, visibility.showWv, {".wv"});
     AddExcluded(policy.excludedExtensions, clipPackagesVisible, {harken::clippackage::Extension});
@@ -55,6 +59,9 @@ bool isVisible(const FileTypeVisibility& visibility, const std::string& extensio
     if (normalized == "ogg") return visibility.showOgg;
     if (normalized == "aiff" || normalized == "aif") return visibility.showAiff;
     if (normalized == "m4a") return visibility.showM4a;
+#if defined(__APPLE__)
+    if (normalized == "aac" || normalized == "mp4") return visibility.showM4a;
+#endif
     if (normalized == "wma") return visibility.showWma;
     if (normalized == "wv") return visibility.showWv &&
         (!visibility.showLosslessWavPack || wavPackLossless);

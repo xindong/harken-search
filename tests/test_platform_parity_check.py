@@ -146,14 +146,19 @@ def test_new_windows_loop_call_goes_green_when_mac_calls_it(repo_copy: Path):
 
 
 def test_mac_catching_up_flags_the_stale_pending_entry(repo_copy: Path):
+    _inject_windows_loop_call(repo_copy, "PumpParityProbeStep(state)")
+    ledger = _add_ledger_entry(repo_copy, {"kind": "frame-loop-call", "key": "PumpParityProbeStep",
+                                           "feature": "测试用步骤", "status": "pending", "card": CARD})
+    assert parity.check(repo_copy, ledger)[0] == []
     host = repo_copy / "src/platform/macos_app_host.mm"
     text = host.read_text(encoding="utf-8")
     marker = "        PumpFinderDropImport(state);\n"
-    host.write_text(text.replace(marker, marker + "        RenderInfoMetadataLeavePrompt(state);\n", 1),
+    assert marker in text
+    host.write_text(text.replace(marker, marker + "        PumpParityProbeStep(state);\n", 1),
                     encoding="utf-8")
     errors, _, _ = parity.check(repo_copy, repo_copy / "docs/platform/platform-parity-ledger.json")
     assert len(errors) == 1
-    assert "RenderInfoMetadataLeavePrompt" in errors[0] and "删掉" in errors[0]
+    assert "PumpParityProbeStep" in errors[0] and "删掉" in errors[0]
 
 
 def test_new_windows_only_block_goes_red(repo_copy: Path):
@@ -327,10 +332,13 @@ def test_mac_stubs_added_through_source_variables_are_found(mini: Path):
     assert keys == ["src/platform/decoder_unsupported.cpp"]
 
 
-def test_real_cmake_media_foundation_stub_is_in_the_inventory():
+def test_mac_audio_toolbox_replaces_the_media_foundation_stub():
     keys = {f.key for f in parity.scan_mac_stubs(ROOT)}
-    assert "src/platform/media_foundation_audio_unsupported.cpp" in keys
-    assert "src/platform/media_foundation_audio_win32.cpp" not in keys
+    assert "src/platform/media_foundation_audio_unsupported.cpp" not in keys
+    coverage = {entry["key"]: entry for entry in json.loads(LEDGER.read_text(encoding="utf-8"))["items"]}
+    backend = coverage["src/MediaFoundationAudioDecoder.h|namespace detail {|1"]
+    assert backend["status"] == "aligned"
+    assert "src/platform/media_foundation_audio_macos.cpp" in backend["mac"]
 
 
 def test_incomplete_or_unknown_entries_fail(mini: Path):
@@ -380,3 +388,22 @@ def test_crlf_checkout_gives_the_same_keys(mini: Path):
     path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
     crlf = [f.key for f in parity.scan_windows_only_blocks(mini)]
     assert lf == crlf
+
+
+def test_shared_anchor_must_remain_available_on_both_platforms(mini: Path):
+    _write(mini, "src/shared.cpp", """
+        #if defined(_WIN32) || defined(__APPLE__) // parity: shared
+        DrawShared();
+        #endif
+        #ifdef _WIN32
+        #if defined(_WIN32) || defined(__APPLE__) // parity: shared
+        Hidden();
+        #endif
+        #endif
+        #ifdef _WIN32 // parity: shared
+        WindowsOnly();
+        #endif
+    """)
+    hits = parity.scan_windows_only_blocks(mini)
+    assert [f.key for f in hits if f.kind == "shared-block"] == ["src/shared.cpp|DrawShared();|1"]
+    assert any(f.kind == "windows-only-block" and "WindowsOnly();" in f.key for f in hits)

@@ -1,0 +1,3 @@
+#pragma once
+
+inline constexpr char ReaperFolderScript[] = R"lua(@REAPER_FOLDER_ACTION@)lua";

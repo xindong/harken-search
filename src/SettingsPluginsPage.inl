@@ -1,6 +1,10 @@
 // Settings > Plugins, included by SettingsDialog.inl: one card for every plugin. It unfolds to the
 // plugin's own settings, to who made it and to the way to get rid of it.
 {
+#if defined(__APPLE__)
+    ImVec4 dawCardFill=ImLerp(preview.dialogBG,preview.interfaceText,.06f);
+#include "SettingsCardDisclosure.inl"
+#endif
     auto& host=g_plugins->host;
     const char* language=PluginLanguage();
     const auto& style=ImGui::GetStyle();

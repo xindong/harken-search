@@ -115,6 +115,7 @@ def build_repo(tmp_path: Path) -> Path:
                 "stb_image",
                 "thirdparty/sqlite",
                 "thirdparty/whisper.cpp",
+                "cmake/harken_macos_whisper.cmake",
                 "thirdparty/ixwebsocket",
                 "thirdparty/rlottie",
                 "thirdparty/webview2",

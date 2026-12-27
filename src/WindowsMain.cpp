@@ -4,6 +4,7 @@
 
 #include "WindowsMain.h"
 #include "AppFrameLoop.h"
+#include "FramePacing.h"
 #include "clippackage/ClipPackageFormat.h"
 #include "DefaultAudioPlayerAssociation.h"
 #include "CoverBrowseSurfaceState.h"
@@ -58,7 +59,7 @@
 #if defined(HARKEN_YAMNET_QA_SCAN)
 #include "YamnetQaScan.h"
 #endif
-#include "SettingsDialogState.h"
+#include "AppearanceFrame.h"
 #include "FileInfoPanel.h"
 #include "Version.h"
 #include "RelinkWorkflow.h"
@@ -74,6 +75,7 @@
 #include "ui/dock/DockCaptionWndProc.h"
 #include "ViewportGlLifecycle.h"
 #include "Utils.h"
+#include "DatabaseWindowTitle.h"
 #include "platform/harken_user_data_layout.h"
 #include "UIRenderer.h"
 #include "SimilarSoundsWindow.h"
@@ -248,6 +250,7 @@ static void AcknowledgeBootstrapHealthAfterUiPresented() {
 #else
 #define SM_HAS_WEBVIEW2 0
 #endif
+#include "clippackage/ReaperProject.h"
 
 #ifndef WM_COPYGLOBALDATA
 #define WM_COPYGLOBALDATA 0x0049
@@ -9568,45 +9571,8 @@ static ImFont* AddFontFromCandidates(ImGuiIO& io,
     return nullptr;
 }
 
-struct BundledUiFont {
-    const char* filename;
-    const ImWchar* exclusions;
-    std::vector<char> bytes;
-    bool loaded = false;
-
-    ImFont* Add(ImFontAtlas* atlas, float pixels, const ImFontConfig& base, bool merge) {
-        if (!loaded) {
-            loaded = true;
-            const auto path = std::filesystem::u8path(GetExeDirUtf8()) / "assets" / "fonts" / filename;
-            const auto loaded = Platform::FileSystem::ReadFileBytes(path.u8string());
-            bytes.assign(loaded.begin(), loaded.end());
-        }
-        if (bytes.empty()) return nullptr;
-        ImFontConfig config = base;
-        config.MergeMode = merge;
-        config.GlyphExcludeRanges = exclusions;
-        config.FontDataOwnedByAtlas = false;
-        std::snprintf(config.Name, sizeof(config.Name), "%s", filename);
-        return atlas->AddFontFromMemoryTTF(bytes.data(), static_cast<int>(bytes.size()), pixels, &config);
-    }
-};
-
-static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSize, float listPixelSize,
+void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSize, float listPixelSize,
                         const UiFontFamilies& families) {
-    static const ImWchar chineseExclusions[] = {
-        0x0001, 0x2E7F, 0x3040, 0x30FF, 0x3130, 0x319F, 0x31C0, 0x33FF,
-        0xA000, 0xF8FF, 0xFB00, 0xFE0F, 0xFE20, 0xFE2F, 0xFE50, 0xFF00,
-        0xFF61, IM_UNICODE_CODEPOINT_MAX, 0,
-    };
-    static const ImWchar englishExclusions[] = {
-        0x0001, 0x0040, 0x005B, 0x0060, 0x007B, 0x00BF, 0x00D7, 0x00D7,
-        0x00F7, 0x00F7, 0x0250, 0x02FF, 0x0370, 0x1DFF, 0x1F00, IM_UNICODE_CODEPOINT_MAX, 0,
-    };
-    static const ImWchar numeralExclusions[] = {0x0001, 0x002F, 0x003A, IM_UNICODE_CODEPOINT_MAX, 0};
-    static BundledUiFont chinese{"SourceHanSansSC-Regular.otf", chineseExclusions};
-    static BundledUiFont english{"Inter.ttf", englishExclusions};
-    static BundledUiFont numerals{"JetBrainsMono-Regular.ttf", numeralExclusions};
-
     const char* uiRegularLatinBase[] = {
         "C:\\Windows\\Fonts\\SegoeUIVF.ttf", // Segoe UI Variable (Win11, closer to WebUI style)
         "C:\\Windows\\Fonts\\segoeui.ttf",   // Segoe UI fallback
@@ -9675,18 +9641,7 @@ static void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSi
         0,
     };
     auto preferred = [&](float pixels, const ImFontConfig& config) {
-        ImFont* font = nullptr;
-        if (families.numerals)
-            font = numerals.Add(io.Fonts, pixels, config, false);
-        if (families.english) {
-            if (auto* added = english.Add(io.Fonts, pixels, config, font != nullptr))
-                font = added;
-        }
-        if (families.chinese) {
-            if (auto* added = chinese.Add(io.Fonts, pixels, config, font != nullptr))
-                font = added;
-        }
-        return font;
+        return aura::ui::AddPreferredFonts(*io.Fonts, pixels, config, families);
     };
 
     auto buildText = [&](float pixels, const auto& latinPaths, const auto& cjkPaths) {
@@ -9879,45 +9834,11 @@ MenuTextScope::~MenuTextScope() {
     g_inReadingScope = prev;
 }
 
-// UI Scaling (Scheme B): rebuild fonts + scale style sizes (debounced)
-
-static void RebuildImGuiFontsForSizePx(float chromePx, float readingPx, float listPx,
-                                      const UiFontFamilies& families) {
-    ImGuiIO& io = ImGui::GetIO();
-    io.Fonts->Clear();
-    LoadUiFonts(io, chromePx, readingPx, listPx, families);
-    io.Fonts->Build();
-    // Recreate GPU resources (OpenGL backend). Fonts texture is part of device objects.
-    ImGui_ImplOpenGL3_DestroyDeviceObjects();
-    ImGui_ImplOpenGL3_CreateDeviceObjects();
-}
-
-static int SnapUiFontSizePx(int px) {
-    int best = kFontSteps[0];
-    int bestDist = abs(px - best);
-    for (int i = 1; i < kFontStepCount; ++i) {
-        int d = abs(px - kFontSteps[i]);
-        if (d < bestDist) {
-            best = kFontSteps[i];
-            bestDist = d;
-        }
-    }
-    return best;
-}
-
 // The sequence itself lives in main.cpp (ApplyThemeForSettings) so the macOS
 // host and this host share exactly one theme path; this keeps the historical
 // name used by the frame loop and startup below.
 static void ApplyThemeAndScaleForSettings(const AppState& state, float scale) {
     ApplyThemeForSettings(state, scale);
-}
-
-static ImVec4 GetThemeClearColor() {
-    const ImVec4 bg = ThemeColors::current().mainWindowBG;
-    if (bg.w > 0.0f) {
-        return bg;
-    }
-    return ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
 }
 
 static ImVec4 GetHybridSeamClearColor() {
@@ -9959,72 +9880,6 @@ static float MainWindowUiDpiScale() {
 #endif
     const float nativeScale = g_hwnd ? static_cast<float>(GetDpiForWindow(g_hwnd)) / 96.0f : 1.0f;
     return aura::ui::dpi::SanitizeScale(nativeScale);
-}
-
-static void UpdateImGuiUiScaleSchemeB(const AppState& state) {
-    static float s_lastRebuiltReadingPx = -1.0f;
-    static float s_lastRebuiltListPx    = -1.0f;
-    static UiFontFamilies s_lastFontFamilies;
-    static int s_lastTheme = -9999;
-    static bool s_lastUseCustom = false;
-    static float s_lastDpiScale = 0.0f;
-
-    const int requestedReading = SnapUiFontSizePx(std::clamp(state.settings.readingFontSize, 10, kMaxReadingFontPx));
-    const int requestedList    = SnapUiFontSizePx(std::clamp(state.settings.listFontSize, 10, kMaxListFontPx));
-    const int themeNow = (int)state.settings.theme;
-    const bool useCustomNow = state.settings.useCustomColors;
-
-    ImGuiIO& io = ImGui::GetIO();
-    io.FontGlobalScale = 1.0f;
-
-    const float dpiScale = MainWindowUiDpiScale();
-
-    // Application-level interface scale. Published before NewFrame so the whole
-    // UI reads one composed multiplier; FontScaleMain is ImGui's own "the app was
-    // scaled" knob, which keeps text crisp at any ratio.
-    static int s_lastInterfacePercent = -1;
-    const int interfacePercent =
-        aura::ui::dpi::ResolveInterfaceScalePercent(state.settings.uiScalePercent);
-    const float interfaceScale = aura::ui::dpi::InterfaceScaleFactor(interfacePercent);
-    aura::ui::dpi::SetInterfaceScalePercent(interfacePercent);
-    ImGui::GetStyle().FontScaleMain = interfaceScale;
-    const bool interfaceChanged = s_lastInterfacePercent != interfacePercent;
-    s_lastInterfacePercent = interfacePercent;
-
-    const float chromeScale =
-        ((float)kChromeFontPx / kTypographyBasePx) * dpiScale * interfaceScale;
-    const bool dpiChanged = dpiScale != s_lastDpiScale;
-
-    const bool needFontRebuild = (s_lastRebuiltReadingPx != (float)requestedReading) ||
-                                 (s_lastRebuiltListPx    != (float)requestedList) ||
-                                 !(s_lastFontFamilies == state.settings.uiFontFamilies);
-    if (needFontRebuild) {
-        RebuildImGuiFontsForSizePx((float)kChromeFontPx, (float)requestedReading, (float)requestedList,
-                                   state.settings.uiFontFamilies);
-        s_lastRebuiltReadingPx = (float)requestedReading;
-        s_lastRebuiltListPx    = (float)requestedList;
-        s_lastFontFamilies = state.settings.uiFontFamilies;
-    }
-
-    const bool themeChanged = (themeNow != s_lastTheme) || (useCustomNow != s_lastUseCustom);
-    const bool chromePending = ThemeColors::hasPendingUiChromeResync();
-
-    if (themeChanged || needFontRebuild || chromePending || dpiChanged || interfaceChanged) {
-        const bool editorPreviewChromeOnly =
-            !themeChanged && !needFontRebuild && state.showThemeEditor &&
-            ThemeColors::customized();
-        if (editorPreviewChromeOnly) {
-            ThemeColors::applyToImGui();
-            ImGui::GetStyle().ScaleAllSizes(chromeScale);
-            ThemeColors::discardPendingUiChromeResync();
-        } else {
-            ApplyThemeAndScaleForSettings(state, chromeScale);
-        }
-        s_lastTheme = themeNow;
-        s_lastUseCustom = useCustomNow;
-        s_lastDpiScale = dpiScale;
-    }
-    ImGui::GetStyle().FontScaleDpi = dpiScale;
 }
 
 // OpenGL Context Creation
@@ -10133,7 +9988,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                      (pathUtf8[0] >= 'a' && pathUtf8[0] <= 'z'))) {
                     pathUtf8 += '\\';
                 }
-                if (Platform::FileSystem::Exists(pathUtf8)) {
+                if (!harken::reaper_project::IsInternalPath(pathUtf8) && Platform::FileSystem::Exists(pathUtf8)) {
 
                     if (Platform::FileSystem::IsDirectory(pathUtf8)) {
                         folders.push_back(pathUtf8);
@@ -10150,7 +10005,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         }
                         else if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg" ||
                             ext == ".wv" || (harken::clippackage::AppEnabled && ext == harken::clippackage::Extension) ||
-                            ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".wma") {
+                            ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".wma" ||
+                            (ext == harken::reaper_project::Extension && harken::reaper_project::IsIndexable(p))) {
                             files.push_back(pathUtf8);
                         }
                     }
@@ -13145,7 +13001,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     // 2.1 启动异步 worker（波形 + 搜索 + BPM），越早启动越早可用
                     state.waveformWorker.start(&state.database, aura::RecommendedWaveformWorkerThreads());
                     state.searchWorker.start(&state.database);
-                    state.musicAnalyzer.start(2); // BPM worker threads
+                    StartDesktopMusicAnalysis(state.musicAnalyzer);
 
                     report(3, kStartupPhaseTotal, L(Splash_StageCoverWarm));
 
@@ -13349,14 +13205,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         if (state.startupNeedsDatabaseSetup && !state.database.isOpen()) {
             title = Lw(WinTitle_NoDatabase);
         } else {
-            int64_t fileCount = state.database.getFileCount();
-            {
-                const std::wstring fmt = Lw(WinTitle_DatabaseFmt);
-                const std::wstring dbNameW = Utf8ToWide(GetDatabaseDisplayNameUtf8(state.currentDbPathUtf8));
-                wchar_t titleBuf[1024];
-                swprintf_s(titleBuf, fmt.c_str(), dbNameW.c_str(), (long long)fileCount);
-                title = titleBuf;
-            }        }
+            title = Utf8ToWide(BuildDatabaseWindowTitleUtf8(state.currentDbPathUtf8, state.database.getFileCount()));
+        }
         SetWindowTextW(hwnd, title.c_str());
 
     // Setup file browser callback
@@ -13550,13 +13400,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         }
 
         // Frame pacing follows focus, recent input, and playback state.
-        // 目标：空闲时保持极低 CPU / GPU 占用。
-        //
-        // 三级策略：
-        //   1. 后台无播放  → ~4fps  (Sleep 250)   最省电
-        //   2. 后台有播放  → ~15fps (Sleep 66)    走带条仍流畅
-        //   3. 前台空闲    → ~15fps (Sleep 66)    无输入无播放时自动降速
-        //   4. 前台活跃    → fpsLimit (默认 60)   正常交互
         bool intentionalFrameThrottleSleep = false;
         float intentionalThrottleSleepMs = 0.0f;
         auto intentionalSleep = [&](int ms) {
@@ -13587,52 +13430,37 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             // "没输入" 不等于 "没工作"：封面墙预加载、异步查询等都算活跃
             const bool scanForegroundPending =
                 state.scanCompletionPending.load(std::memory_order_acquire);
-            const bool hasPendingWork = state.audioEngine.isWaveformDetailPending()
-                || state.pendingSearchRequestId != 0
-                || state.isScanning.load(std::memory_order_relaxed)
-                || scanForegroundPending
-                || state.waveformRebuildActive
-                || state.dbSwitchSettleFramesRemaining > 0
-                || state.coverWall.entriesInFlight
-                || state.coverWall.foldersInFlight
-                || state.coverWall.loading
-                || state.coverWall.preloadInFlight;
-            const bool foregroundIdle = windowFocused && !audioPlaying && !hasPendingWork && idleSec > 2.0;
-
-            if (!windowFocused) {
-                const bool visibleNotMinimized = Platform::WindowIsVisible(hwnd) && !IsIconic(hwnd);
-                // 用户刚点过/敲过键/滚过轮（< 0.5s），说明注意力在本窗口。此时无论
-                // GetForegroundWindow() 报什么，都必须快速响应，不能被 250ms 吞掉。
-                // Recent input overrides transient foreground-window races while
-                // settings or child windows move focus between process-owned HWNDs.
-                if (interactIdleSec < 0.5) {
-                    DIAG_ACTION_FMT("FrameThrottle", "BG_interact_wake sleep=16 interactIdle=%.2f", interactIdleSec);
-                    intentionalSleep(16);
-                } else if (visibleNotMinimized && idleSec < 2.0) {
-                    DIAG_ACTION_FMT("FrameThrottle", "BG_visible_recent_input sleep=16 idle=%.2f", idleSec);
-                    intentionalSleep(16);
-                } else if (scanForegroundPending) {
-                    DIAG_ACTION_FMT("FrameThrottle", "BG_scan_completion_pending sleep=16 scanForegroundPending=%d", (int)scanForegroundPending);
-                    intentionalSleep(16);
-                } else if (hasPendingWork) {
-                    // 后台有活（封面去重/预加载/扫描）时跑 ~30fps 让准备工作尽快完成
-                    DIAG_ACTION_FMT("FrameThrottle", "BG_pending sleep=33 playing=%d scanForegroundPending=%d", (int)audioPlaying, (int)scanForegroundPending);
-                    intentionalSleep(33);
-                } else if (visibleNotMinimized) {
-                    DIAG_ACTION_FMT("FrameThrottle", "BG_visible_idle sleep=66 idle=%.1f", idleSec);
-                    intentionalSleep(66);
-                } else {
-                    // 真正空闲：~4fps 省电
-                    int ms = audioPlaying ? 66 : 250;
-                    DIAG_ACTION_FMT("FrameThrottle", "BG sleep=%d playing=%d idle=%.1f", ms, (int)audioPlaying, idleSec);
-                    intentionalSleep(ms);
-                }
-            } else if (foregroundIdle) {
-                // 前台但完全空闲：降到 ~15fps，肉眼无感但 CPU/GPU 降 75%
+            const bool hasPendingWork = harken::frame::HasPendingWork(state) || scanForegroundPending;
+            const bool visibleNotMinimized = !windowFocused && Platform::WindowIsVisible(hwnd) && !IsIconic(hwnd);
+            const auto decision = harken::frame::Decide(windowFocused, visibleNotMinimized,
+                audioPlaying, scanForegroundPending, hasPendingWork, idleSec, interactIdleSec);
+            using harken::frame::Pace;
+            switch (decision.pace) {
+            case Pace::Interaction:
+                DIAG_ACTION_FMT("FrameThrottle", "BG_interact_wake sleep=16 interactIdle=%.2f", interactIdleSec);
+                break;
+            case Pace::RecentInput:
+                DIAG_ACTION_FMT("FrameThrottle", "BG_visible_recent_input sleep=16 idle=%.2f", idleSec);
+                break;
+            case Pace::ScanCompletion:
+                DIAG_ACTION_FMT("FrameThrottle", "BG_scan_completion_pending sleep=16 scanForegroundPending=%d", (int)scanForegroundPending);
+                break;
+            case Pace::Busy:
+                DIAG_ACTION_FMT("FrameThrottle", "BG_pending sleep=33 playing=%d scanForegroundPending=%d", (int)audioPlaying, (int)scanForegroundPending);
+                break;
+            case Pace::VisibleIdle:
+                DIAG_ACTION_FMT("FrameThrottle", "BG_visible_idle sleep=66 idle=%.1f", idleSec);
+                break;
+            case Pace::Background:
+                DIAG_ACTION_FMT("FrameThrottle", "BG sleep=%d playing=%d idle=%.1f", decision.delayMs, (int)audioPlaying, idleSec);
+                break;
+            case Pace::ForegroundIdle:
                 DIAG_ACTION_FMT("FrameThrottle", "FG_idle sleep=66 idle=%.1f pending=%d scanForegroundPending=%d", idleSec, (int)hasPendingWork, (int)scanForegroundPending);
-                intentionalSleep(66);
+                break;
+            case Pace::Active:
+                break;
             }
-            // else: 前台活跃，不额外 Sleep，由 fpsLimit 控制
+            if (decision.delayMs) intentionalSleep(decision.delayMs);
         }
 
         aura::diagnostics::FrameBudgetDiagnostics::beginCpuWork();
@@ -13664,7 +13492,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         // Scheme B: dynamic UI scale (font rebuild + style scaling, debounced)
         harken::theme_schedule::Tick(state);
         harken::settings::BeginAppearancePreview(state);
-        UpdateImGuiUiScaleSchemeB(state);
+        UpdateImGuiUiScaleSchemeB(state, MainWindowUiDpiScale());
 
         // Start ImGui frame
         ImGui_ImplOpenGL3_NewFrame();
@@ -13724,42 +13552,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         DevTools_BeginFramePhase("PreRender.AsyncPumps");
         harken::frame::PumpLibraryWork(state, s_isIngestMode);
         if (!harken::frame::PumpAudioLoad(state)) {
-            std::string loadErr = state.audioEngine.getLastLoadError();
-            if (!loadErr.empty()) {
-                const std::string failedPath = state.pendingAudioTargetPath;
-                state.clearPendingAudioTarget();
-                const bool missingOnDisk = !failedPath.empty() &&
-                    Platform::FileSystem::ProbePath(failedPath) ==
-                        Platform::FileSystem::PathStatus::Missing;
-                if (missingOnDisk) {
-                    AudioRecord missingRecord;
-                    missingRecord.filePath = failedPath;
-                    missingRecord.fileName = PathToUtf8(Utf8ToPath(failedPath).filename());
-                    for (const auto& candidate : state.searchResults) {
-                        if (candidate.filePath == failedPath) {
-                            missingRecord = candidate;
-                            break;
-                        }
-                    }
-                    aura::ui::EvaluateRelinkForRecord(state, missingRecord);
-                } else {
-                    state.loadErrorToast = std::move(loadErr);
-                    state.loadErrorToastUntil = ImGui::GetTime() + 5.0;
-                }
-            }
+            aura::ui::PumpAudioLoadFailure(state);
         }
         harken::frame::PumpAfterAudioLoad(state);
         if (state.dbSwitchJustCompleted) {
             state.dbSwitchJustCompleted = false;
-            std::string dbName = GetDatabaseDisplayNameUtf8(state.currentDbPathUtf8);
-            std::wstring title;
-            {
-                const std::wstring fmt = Lw(WinTitle_DatabaseFmt);
-                const std::wstring dbNameW = Utf8ToWide(dbName);
-                wchar_t titleBuf[1024];
-                swprintf_s(titleBuf, fmt.c_str(), dbNameW.c_str(), (long long)state.database.getFileCount());
-                title = titleBuf;
-            }            SetWindowTextW(hwnd, title.c_str());
+            const auto title = Utf8ToWide(BuildDatabaseWindowTitleUtf8(state.currentDbPathUtf8, state.database.getFileCount()));
+            SetWindowTextW(hwnd, title.c_str());
         }
         DevTools_EndFramePhase();
 
@@ -14008,7 +13807,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
         // 动态 VSync 控制
         static int s_currentVSync = 1;
-        int targetVSync = (state.settings.fpsLimit == 0 || state.settings.fpsLimit >= 120) ? 0 : 1;
+        int targetVSync = harken::frame::SwapInterval(state.settings.fpsLimit);
         if (s_currentVSync != targetVSync && wglSwapIntervalEXT) {
             wglSwapIntervalEXT(targetVSync);
             s_currentVSync = targetVSync;

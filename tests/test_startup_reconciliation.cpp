@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "src/Database.h"
+#include "src/DatabaseWindowTitle.h"
 
 namespace fs = std::filesystem;
 
@@ -70,6 +71,19 @@ static void setEnvFlag(const char* name, const char* value) {
 }
 
 int main() {
+    const auto originalLanguage = g_currentLanguage;
+    g_currentLanguage = AppLanguage::Chinese;
+    check(BuildDatabaseWindowTitleUtf8("空库.db", 0) == "Harken Search - 空库 (0 文件)",
+          "Empty library uses its file stem and a zero total");
+    g_currentLanguage = AppLanguage::English;
+    check(BuildDatabaseWindowTitleUtf8("雨声 100%/main.db", 4294967297LL) ==
+              "Harken Search - 雨声 100% (4294967297 files)",
+          "Package title preserves Unicode, percent signs and 64-bit counts");
+    g_currentLanguage = AppLanguage::Japanese;
+    check(BuildDatabaseWindowTitleUtf8("音/main.db", 3) == "Harken Search - 音 (3 件のファイル)",
+          "Window title follows the Japanese ledger");
+    g_currentLanguage = originalLanguage;
+
     const fs::path repoRoot = fs::path(__FILE__).parent_path().parent_path();
     const fs::path windowsMainPath = repoRoot / "src" / "WindowsMain.cpp";
     const fs::path mainPath = repoRoot / "src" / "main.cpp";

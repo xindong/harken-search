@@ -1,5 +1,5 @@
 # Plugins: the small tool windows that are installed on demand (sdk/include/harken_plugin.h).
-if(NOT WIN32)
+if(NOT WIN32 AND NOT APPLE)
     return()
 endif()
 
@@ -9,9 +9,31 @@ set(HARKEN_PLUGIN_SOURCES
     src/plugins/PluginManifest.cpp
     src/plugins/PluginPackage.cpp
     src/plugins/PluginStore.cpp
-    src/platform/plugin_module_win32.cpp)
+    $<$<PLATFORM_ID:Windows>:src/platform/plugin_module_win32.cpp>
+    $<$<PLATFORM_ID:Darwin>:src/platform/plugin_module_macos.cpp>)
 
 target_sources(HarkenSearch PRIVATE ${HARKEN_PLUGIN_SOURCES})
+
+if(APPLE)
+    add_executable(HarkenPluginWorker tools/plugin_worker/main.cpp)
+    target_include_directories(HarkenPluginWorker PRIVATE src)
+    target_compile_features(HarkenPluginWorker PRIVATE cxx_std_17)
+    add_dependencies(HarkenSearch HarkenPluginWorker)
+    set_property(TARGET HarkenSearch APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:HarkenPluginWorker>")
+    add_custom_command(TARGET HarkenSearch POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:HarkenPluginWorker>" "$<TARGET_FILE_DIR:HarkenSearch>/"
+        VERBATIM)
+    add_library(MacPluginProbe MODULE EXCLUDE_FROM_ALL tests/plugins/mac_plugin_probe.cpp)
+    add_executable(TestMacPluginHost EXCLUDE_FROM_ALL tests/plugins/test_mac_plugin_host.cpp
+        src/platform/plugin_module_macos.cpp src/platform/harken_user_data_layout_macos.cpp)
+    target_include_directories(TestMacPluginHost PRIVATE src)
+    target_compile_features(TestMacPluginHost PRIVATE cxx_std_17)
+    target_compile_features(MacPluginProbe PRIVATE cxx_std_17)
+    add_dependencies(TestMacPluginHost HarkenPluginWorker MacPluginProbe)
+    add_test(NAME MacPluginHost COMMAND TestMacPluginHost "$<TARGET_FILE:MacPluginProbe>")
+    set_tests_properties(MacPluginHost PROPERTIES TIMEOUT 20)
+    return()
+endif()
 
 add_library(PluginProbe MODULE EXCLUDE_FROM_ALL tests/plugins/probe_plugin.cpp)
 target_compile_features(PluginProbe PRIVATE cxx_std_17)

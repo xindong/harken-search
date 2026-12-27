@@ -35,6 +35,9 @@ TESTS = (
     "tests/test_release_history_website_contract.py",
     "tests/test_update_legacy_asset_layout.py",
     "tests/test_imgui_wide_codepoint_contract.py",
+    "tests/test_macos_focus_ring.py",
+    "tests/test_macos_preset_mode.py",
+    "tests/test_macos_plugin_host.py",
     "tests/test_behavior_regression_suite.py",
 )
 

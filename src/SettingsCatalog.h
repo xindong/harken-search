@@ -120,7 +120,7 @@ inline const std::vector<Entry>& Catalog() {
         {u8"overlay",Page::Diagnostics,0,LStr::Set_DiagShowOverlay,u8"诊断 浮层"},
         {u8"diagnosticTools",Page::Diagnostics,0,LStr::Set_DiagnosticsLogging,u8"诊断 日志 导出 清理 开发"},
         {u8"externalAi",Page::ExternalAi,0,LStr::SetUX_ExternalAiMcp,u8"外部 AI MCP 授权 访问 library external ai"},
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
         {"plugins",Page::Plugins,0,LStr::Plugins_Title,u8"插件 安装 卸载 更新 扩展 plugin install uninstall update extension プラグイン"},
 #endif
     };

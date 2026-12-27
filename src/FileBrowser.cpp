@@ -1,5 +1,6 @@
 #include "FileBrowser.h"
 #include "clippackage/ClipPackageFormat.h"
+#include "clippackage/ReaperProject.h"
 #include "platform/filesystem.h"
 #include "platform/text_encoding.h"
 #include <algorithm>
@@ -26,7 +27,10 @@ static fs::path Utf8ToPath(const std::string& str) {
 
 // Supported audio extensions
 static const std::set<std::string> AUDIO_EXTENSIONS = {
-    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension
+    ".wav", ".wave", ".mp3", ".flac", ".ogg", ".aiff", ".aif", ".m4a", ".wma", ".wv", harken::clippackage::Extension,
+#if defined(__APPLE__)
+    ".aac", ".mp4",
+#endif
 };
 
 FileBrowser::FileBrowser() {
@@ -148,6 +152,7 @@ void FileBrowser::startDirScan() {
                         break;
                     }
 
+                    if (harken::reaper_project::IsInternalPath(entry.pathUtf8)) continue;
                     const fs::path entryPath = Utf8ToPath(entry.pathUtf8);
                     FileEntry fe;
                     fe.fullPath = entry.pathUtf8;
@@ -167,7 +172,9 @@ void FileBrowser::startDirScan() {
                         }
 
                         if (harken::clippackage::IsOfflinePath(fe.extension) ||
-                            (audioFilter && !FileBrowser::isAudioFile(fe.extension)))
+                            (harken::reaper_project::IsProjectPath(fe.extension)
+                                ? !harken::reaper_project::IsIndexable(entryPath)
+                                : audioFilter && !FileBrowser::isAudioFile(fe.extension)))
                             continue;
 
                         fe.fileSize = entry.fileSize;

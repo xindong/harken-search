@@ -20,6 +20,8 @@ target_link_libraries(HarkenExternalAiLibrary PRIVATE Threads::Threads HarkenExt
 if(WIN32)
     target_sources(HarkenExternalAiLibrary PRIVATE src/platform/external_ai_library_win32.cpp)
     target_link_libraries(HarkenExternalAiLibrary PRIVATE bcrypt)
+elseif(APPLE)
+    target_sources(HarkenExternalAiLibrary PRIVATE src/platform/external_ai_library_macos.cpp)
 endif()
 if(MSVC)
     target_compile_options(HarkenExternalAiLibrary PRIVATE /W3 /utf-8)
@@ -115,4 +117,14 @@ if(WIN32)
         set_tests_properties(TestExternalAiBridgeServer_${scenario} PROPERTIES TIMEOUT 10)
         aura_set_test_labels(TestExternalAiBridgeServer_${scenario} core)
     endforeach()
+elseif(APPLE)
+    add_executable(TestExternalAiBridgeServer EXCLUDE_FROM_ALL
+        tests/test_external_ai_bridge_server.cpp
+        src/platform/external_ai_bridge_server.cpp
+        src/platform/named_pipe_exchange.cpp)
+    target_include_directories(TestExternalAiBridgeServer PRIVATE src)
+    target_link_libraries(TestExternalAiBridgeServer PRIVATE Threads::Threads)
+    add_test(NAME TestExternalAiBridgeServer_Mac COMMAND TestExternalAiBridgeServer)
+    set_tests_properties(TestExternalAiBridgeServer_Mac PROPERTIES TIMEOUT 10)
+    aura_set_test_labels(TestExternalAiBridgeServer_Mac core)
 endif()

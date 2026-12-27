@@ -187,7 +187,7 @@ static Pal GetPal() {
 
 // Main widget — adaptive capsule [icon][Name][dot][Send][v]
 
-bool DrawSendToDAWWidget(AppState& state) {
+bool DrawSendToDAWWidget(AppState& state, std::optional<int> fixedTarget, bool sendEnabled) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
 
@@ -216,7 +216,10 @@ bool DrawSendToDAWWidget(AppState& state) {
     const float menuActionH = 30.0f;
     const float menuGap  = 6.0f;
 
-    int& selIdx = state.selectedDAWIndex;
+    int selIdx = fixedTarget.value_or(state.selectedDAWIndex);
+    if (fixedTarget && (selIdx < 0 || selIdx >= static_cast<int>(targets.size()) ||
+                       !targets[selIdx].enabled || !IsSupportedDawDisplayTarget(targets[selIdx])))
+        return false;
     if (selIdx < 0 || selIdx >= (int)targets.size()) selIdx = 0;
     if (!targets[selIdx].enabled || !IsSupportedDawDisplayTarget(targets[selIdx])) {
         for (int i = 0; i < (int)targets.size(); ++i) {
@@ -226,6 +229,7 @@ bool DrawSendToDAWWidget(AppState& state) {
             }
         }
     }
+    if (!fixedTarget) state.selectedDAWIndex = selIdx;
     const auto& selTarget = targets[selIdx];
 
     std::string label = std::string("Send to ") + selTarget.name;
@@ -233,7 +237,9 @@ bool DrawSendToDAWWidget(AppState& state) {
 
     // Capsule layout: [plane 12px gap] [label] [gap] [dot 6px] [gap] [arrow]
     const float mainW  = 14 + labelSz.x + 8 + 6 + 8;
-    const float totalW = mainW + arrowW;
+    const float totalW = mainW + (fixedTarget ? 0 : arrowW);
+    if (fixedTarget)
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
     const ImVec2 pos   = ImGui::GetCursorScreenPos();
     bool sendClicked   = false;
 
@@ -248,10 +254,11 @@ bool DrawSendToDAWWidget(AppState& state) {
         ImGui::ItemAdd(rc, id);
         ImGui::PopStyleColor();
         bool hov, held;
-        if (ImGui::ButtonBehavior(rc, id, &hov, &held) && !isSending) sendClicked = true;
+        if (ImGui::ButtonBehavior(rc, id, &hov, &held) && !isSending && sendEnabled) sendClicked = true;
         mainFocused = ImGui::IsItemFocused() && ImGui::GetIO().NavVisible;
-        dl->AddRectFilled(rc.Min,rc.Max,held?pal.btnA:(hov?pal.btnH:pal.btnBg),rounding,ImDrawFlags_RoundCornersLeft);
-        dl->AddRect(rc.Min,rc.Max,pal.bdr,rounding,ImDrawFlags_RoundCornersLeft);
+        const auto corners = fixedTarget ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersLeft;
+        dl->AddRectFilled(rc.Min,rc.Max,held?pal.btnA:(hov?pal.btnH:pal.btnBg),rounding,corners);
+        dl->AddRect(rc.Min,rc.Max,pal.bdr,rounding,corners);
 
         float cx = rc.Min.x + 4;
         if (isSending) {
@@ -285,7 +292,7 @@ bool DrawSendToDAWWidget(AppState& state) {
     }
 
 // Arrow button (click = dropdown)
-    {
+    if (!fixedTarget) {
         ImVec2 p2(pos.x+mainW, pos.y);
         ImRect rc(p2, {p2.x+arrowW, p2.y+btnH});
         ImGuiID id = window->GetID("##SendArrowBtn");
@@ -307,6 +314,7 @@ bool DrawSendToDAWWidget(AppState& state) {
         dl->AddRect({pos.x-2,pos.y-2},{pos.x+totalW+2,pos.y+btnH+2},
             ImGui::GetColorU32(ImVec4(accent.x,accent.y,accent.z,.7f)),rounding+2,0,1.5f);
     }
+    if (fixedTarget) return sendClicked;
 
 // Dropdown popup — MacKit menu shell (padding, rounding, 1 px border, tight rows)
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImColor(pal.popBg).Value);
@@ -361,7 +369,8 @@ bool DrawSendToDAWWidget(AppState& state) {
 #endif
             bool ih, iheld;
             if (ImGui::ButtonBehavior(irc, iid, &ih, &iheld)) {
-                selIdx = i; ImGui::CloseCurrentPopup();
+                state.selectedDAWIndex = i;
+                ImGui::CloseCurrentPopup();
             }
             ImGui::PopID();
 

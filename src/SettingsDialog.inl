@@ -376,7 +376,7 @@
         };
         constexpr su::Page navigationPages[]{
             su::Page::Appearance, su::Page::Audio, su::Page::DawIntegration,
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
             su::Page::Plugins,
 #endif
             su::Page::Search, su::Page::Library, su::Page::Interaction, su::Page::Personal, su::Page::Backup,
@@ -621,7 +621,7 @@
             su::AppendReaperFieldSearchResults(results,editor.query);
 #endif
             bool found=!results.empty();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
             const auto words=su::QueryWords(editor.query);
             for(const auto& plugin:g_plugins->host.Plugins()){
                 if(!PluginHasSettings(plugin)||words.empty())continue;
@@ -648,7 +648,7 @@
             ImGui::PushFont(GetUIFontEmphasis(),settingsTitlePx);ImGui::TextUnformatted(su::PageLabel(editor.page));su::Observe("page-title");ImGui::PopFont();ImGui::Dummy(ImVec2(0,8));
             if(editor.page==su::Page::ExternalAi){
 #include "ExternalAiSettingsPage.inl"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
             }else if(editor.page==su::Page::Plugins){
 #include "SettingsPluginsPage.inl"
 #endif
@@ -767,7 +767,7 @@
         ImGui::PopStyleVar();
         if(!editor.open){ImGui::CloseCurrentPopup();MarkSettingsDirty(state);}
 #include "SettingsActions.inl"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
         if(editor.open && !editor.closePrompt && editor.action=="update-harken"){
             editor.action.clear();state.showUpdateCenter=true;editor.open=false;ImGui::CloseCurrentPopup();
         }

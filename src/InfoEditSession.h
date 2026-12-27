@@ -22,6 +22,11 @@ struct InfoEditSession {
         awaitingChoice=true;
         return true;
     }
+    bool CancelLeave() {
+        if (!active || !awaitingChoice) return false;
+        awaitingChoice = false;
+        return true;
+    }
     bool Resolve(bool save, bool saveSucceeded) {
         if (!awaitingChoice || (save && !saveSucceeded)) return false;
         active=false; awaitingChoice=false; return true;

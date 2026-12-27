@@ -324,6 +324,20 @@ extern "C" void HarkenOsxFlushPendingText()
 
 @end
 
+// AppKit uses bottom-left screen points, ImGui uses top-left desktop points.
+// Use the primary screen as the fixed reference even when the key window moves.
+ImVec2 ImGui_ImplOSX_DesktopPoint(double x, double y)
+{
+    return ImVec2((float)x, (float)(NSMaxY(NSScreen.screens.firstObject.frame) - y));
+}
+
+void ImGui_ImplOSX_AttachViewportInput(NSView* view)
+{
+    KeyEventResponder* responder = [[KeyEventResponder alloc] initWithFrame:NSZeroRect];
+    [view addSubview:responder];
+    [responder release];
+}
+
 // Functions
 
 // Not static to allow third-party code to use that if they want to (but undocumented)
@@ -480,7 +494,7 @@ bool ImGui_ImplOSX_Init(NSView* view)
     bd->Observer = [ImGuiObserver new];
     bd->Window = view.window ?: NSApp.orderedWindows.firstObject;
     ImGuiViewport* main_viewport = ImGui::GetMainViewport();
-    main_viewport->PlatformHandle = main_viewport->PlatformHandleRaw = (__bridge_retained void*)bd->Window;
+    main_viewport->PlatformHandle = main_viewport->PlatformHandleRaw = (__bridge void*)bd->Window;
 
     // Load cursors. Some of them are undocumented.
     bd->MouseCursorHidden = false;
@@ -540,20 +554,26 @@ bool ImGui_ImplOSX_Init(NSView* view)
     bd->InputContext = [bd->KeyEventResponder.inputContext retain];
     ImGui_ImplOSX_AddTrackingArea(view);
 
-    platform_io.Platform_SetImeDataFn = [](ImGuiContext*, ImGuiViewport*, ImGuiPlatformImeData* data) -> void
+    platform_io.Platform_SetImeDataFn = [](ImGuiContext*, ImGuiViewport* viewport, ImGuiPlatformImeData* data) -> void
     {
         ImGui_ImplOSX_Data* bd = ImGui_ImplOSX_GetBackendData();
+        NSWindow* window = viewport ? (__bridge NSWindow*)viewport->PlatformHandle : nil;
+        KeyEventResponder* responder = [window.firstResponder isKindOfClass:[KeyEventResponder class]]
+            ? (KeyEventResponder*)window.firstResponder : bd->KeyEventResponder;
+        NSTextInputContext* input = responder.inputContext;
         if (data->WantVisible)
         {
-            [bd->InputContext activate];
+            [input activate];
         }
         else
         {
-            [bd->InputContext discardMarkedText];
-            [bd->InputContext invalidateCharacterCoordinates];
-            [bd->InputContext deactivate];
+            [input discardMarkedText];
+            [input invalidateCharacterCoordinates];
+            [input deactivate];
         }
-        [bd->KeyEventResponder setImePosX:data->InputPos.x imePosY:data->InputPos.y + data->InputLineHeight];
+        const ImVec2 origin = viewport ? viewport->Pos : ImVec2();
+        [responder setImePosX:data->InputPos.x - origin.x imePosY:data->InputPos.y - origin.y + data->InputLineHeight];
+        [responder updateImePosWithView:responder.superview];
     };
 
     return true;
@@ -565,13 +585,16 @@ void ImGui_ImplOSX_Shutdown()
     IM_ASSERT(bd != nullptr && "No platform backend to shutdown, or already shutdown?");
 
     [[NSNotificationCenter defaultCenter] removeObserver:bd->Observer];
-    bd->Observer = nullptr;
     if (bd->Monitor != nullptr)
     {
         [NSEvent removeMonitor:bd->Monitor];
         bd->Monitor = nullptr;
     }
 
+    [bd->Observer release];
+    [bd->InputContext release];
+    [bd->KeyEventResponder removeFromSuperview];
+    [bd->KeyEventResponder release];
     ImGui_ImplOSX_DestroyBackendData();
 
     ImGuiIO& io = ImGui::GetIO();
@@ -579,7 +602,7 @@ void ImGui_ImplOSX_Shutdown()
 
     io.BackendPlatformName = nullptr;
     io.BackendPlatformUserData = nullptr;
-    io.BackendFlags &= ~(ImGuiBackendFlags_HasMouseCursors | ImGuiBackendFlags_HasGamepad);
+    io.BackendFlags &= ~(ImGuiBackendFlags_HasMouseCursors | ImGuiBackendFlags_HasGamepad | ImGuiBackendFlags_PlatformHasViewports);
     platform_io.ClearPlatformHandlers();
 }
 
@@ -739,6 +762,14 @@ static void ImGui_ImplOSX_UpdateMousePos(NSEvent* event, NSView* view, ImGuiIO& 
 {
     // Mouse-down and mouse-up do not imply a preceding move. A click that arrives
     // without one would otherwise land at the last cursor position.
+    if ((io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) && event.window)
+    {
+        NSPoint screen = [event.window convertPointToScreen:event.locationInWindow];
+        const ImVec2 pos = ImGui_ImplOSX_DesktopPoint(screen.x, screen.y);
+        io.AddMouseSourceEvent(GetMouseSource(event));
+        io.AddMousePosEvent(pos.x, pos.y);
+        return;
+    }
     NSPoint mousePoint = event.locationInWindow;
     if (event.window == nil)
         mousePoint = [[view window] convertPointFromScreen:mousePoint];
@@ -751,9 +782,14 @@ static void ImGui_ImplOSX_UpdateMousePos(NSEvent* event, NSView* view, ImGuiIO& 
 
 static bool ImGui_ImplOSX_HandleEvent(NSEvent* event, NSView* view)
 {
-    // Only process events from the window containing ImGui view
+    // Accept only registered ImGui windows. Native dialogs belong to AppKit.
     if (event.window != view.window)
-        return false;
+    {
+        if (!event.window || !(ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) ||
+            !ImGui::FindViewportByPlatformHandle((__bridge void*)event.window))
+            return false;
+        view = event.window.contentView;
+    }
     // Posted keys on this machine also arrive with mouse clicks whose location is NaN.
     // Feeding that position to ImGui clears the active text field.
     const NSEventType type = event.type;
@@ -913,7 +949,7 @@ static void ImGui_ImplOSX_AddTrackingArea(NSView* _Nonnull view)
     {
         // Let the text input client handle composition before forwarding key downs.
         // Keep monitoring key ups because AppKit may not deliver them for Command shortcuts.
-        if (event.type == NSEventTypeKeyDown && event.window.firstResponder == bd->KeyEventResponder)
+        if (event.type == NSEventTypeKeyDown && [event.window.firstResponder isKindOfClass:[KeyEventResponder class]])
             return event;
         ImGui_ImplOSX_HandleEvent(event, view);
         return event;

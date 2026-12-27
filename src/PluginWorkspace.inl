@@ -1,6 +1,6 @@
 // Plugins inside Harken's own window: what they get from the rest of the application, the
 // panels they bring along, and the question before one is installed. Included by main.cpp.
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
 
 #include "platform/plugin_module.h"
 #include "plugins/PluginHost.h"
@@ -102,11 +102,16 @@ bool TakesFiles(AppState& state, const Playlist& playlist) {
 
 PluginPlace PluginPlaceAt(AppState& state, POINT pointer, std::uint32_t targets) {
     const auto& before = g_pluginPlaces[(ImGui::GetFrameCount() - 1) & 1];
+#if defined(__APPLE__)
+    void* window = MacPluginWindowAt(pointer.x, pointer.y);
+#else
     const HWND window = GetAncestor(WindowFromPoint(pointer), GA_ROOT);
+#endif
     if (!window || before.frame != ImGui::GetFrameCount() - 1) return {};
     const auto under = [&](const ImRect& rect) {
         const auto screen = WaveformScreenRect(rect.Min.x, rect.Min.y, rect.GetWidth(), rect.GetHeight());
-        return PtInRect(&screen, pointer) != 0;
+        return pointer.x >= screen.left && pointer.x < screen.right &&
+               pointer.y >= screen.top && pointer.y < screen.bottom;
     };
     // A floating panel, the plugin's own for one, may cover a place.
     const ImGuiWindow* top = nullptr;
@@ -130,6 +135,9 @@ struct PluginLanding {
 PluginLanding g_pluginLanding; // told to the plugin in the next frame
 
 std::string g_pluginCard; // the plugin whose card follows the right button, empty while there is none
+#if defined(__APPLE__)
+HarkenSearch::AudioDragCard::CardSpec g_insideCard;
+#endif
 std::uint32_t g_pluginCardTargets = 0;
 const ImGuiID g_pluginCardId = ImHashStr("##plugin-card"); // active meanwhile, so that nothing below reacts to the button
 
@@ -145,6 +153,14 @@ DragCardOrigin CardOrigin(const hp::DragCard& card) {
 class HarkenForPlugins final : public hp::Services {
 public:
     explicit HarkenForPlugins(AppState& state) : state_(state) {}
+#if defined(__APPLE__)
+    ~HarkenForPlugins() override {
+        // ShutdownMacPlugins runs with the main GL context current.
+        NewFrame();
+        for (const GLuint texture : textures_) glDeleteTextures(1, &texture);
+    }
+    bool libraryChanged = false;
+#endif
 
     void NewFrame() {
         for (const GLuint texture : freed_) glDeleteTextures(1, &texture);
@@ -152,10 +168,19 @@ public:
     }
 
     void Log(int level, const std::string& text) override {
+#if defined(__APPLE__)
+        if (std::getenv("HARKEN_PLUGIN_PROBE")) std::fprintf(stderr, "[plugin:%d] %s\n", level, text.c_str());
+#endif
         if (level == HK_LOG_INFO) DIAG_ACTION_FMT("Plugins", "%s", text.c_str());
         else DIAG_SYSTEM_FMT("Plugins", "%s", text.c_str());
     }
-    void Exit() override { RequestHarkenSearchExit(g_hwnd, L"plugins-stopped"); }
+    void Exit() override {
+#if defined(__APPLE__)
+        FinishMacPluginExit();
+#else
+        RequestHarkenSearchExit(g_hwnd, L"plugins-stopped");
+#endif
+    }
 
     std::map<std::string, std::string>& Values() override { return state_.settings.pluginValues; }
     void Save() override { MarkSettingsDirty(state_); }
@@ -236,25 +261,37 @@ public:
         const auto origin = CardOrigin(card);
         HarkenSearch::AudioDragCard::CardSpec shown;
         shown.fileName = origin.displayName;
-        shown.envelope = BuildDragCardEnvelope(origin.peaks, origin.peakChannels, 76);
+        shown.envelope = HarkenSearch::AudioDragCard::BuildDragCardEnvelope(
+            origin.peaks, origin.peakChannels, HarkenSearch::AudioDragCard::kWaveBars);
         shown.hasSourceRect = origin.hasSourceRect;
         shown.sourceLeft = origin.sourceRect.left;
         shown.sourceTop = origin.sourceRect.top;
         shown.sourceWidth = origin.sourceRect.right - origin.sourceRect.left;
         shown.sourceHeight = origin.sourceRect.bottom - origin.sourceRect.top;
         shown.animationsEnabled = Platform::Animation::ClientAreaAnimationEnabled();
+#if defined(__APPLE__)
+        g_insideCard = std::move(shown);
+#else
         HarkenSearch::AudioDragCard::BeginDrag(shown);
+#endif
     }
     float SpectrogramShare() override { return GetReadableSpectrogramPreset().blend; }
 
-    std::string DataFolder(const std::string& plugin) override { return Platform::GetAppDataDir() + "/plugins/" + plugin; }
+    static std::string ProfileFolder(const std::string& name) {
+#if defined(__APPLE__)
+        return Platform::PluginModule::SharedFolder(name);
+#else
+        return Platform::GetAppDataDir() + "/" + name;
+#endif
+    }
+    std::string DataFolder(const std::string& plugin) override { return ProfileFolder("plugins/" + plugin); }
     std::string DefaultExportFolder(const std::string& name) override {
         if (!state_.settings.defaultExportPath.empty()) return state_.settings.defaultExportPath;
 #if !ARIS_PREVIEW_ISOLATION
         static const auto music = Platform::PluginModule::MusicFolder();
-        if (!music.empty()) return music + "\\" + name;
+        if (!music.empty()) return (std::filesystem::u8path(music) / std::filesystem::u8path(name)).u8string();
 #endif
-        return Platform::GetAppDataDir() + "/Exports/" + name;
+        return ProfileFolder("Exports/" + name);
     }
     std::string AskSave(const std::string& suggestedName) override {
         const auto dot = suggestedName.rfind('.');
@@ -280,8 +317,12 @@ public:
                 record.fileSize = static_cast<std::int64_t>(Platform::FileSystem::ProbeRegularFile(record.filePath).sizeBytes);
                 state_.database.probeAudioFileInfo(record.filePath, record.sampleRate, record.channels,
                                                    record.totalFrames, record.durationSeconds);
-                if (record.totalFrames && state_.database.addExplicitLibraryFile(record, true))
+                if (record.totalFrames && state_.database.addExplicitLibraryFile(record, true)) {
                     id = state_.database.getFileByPath(record.filePath).id;
+#if defined(__APPLE__)
+                    libraryChanged = true;
+#endif
+                }
             }
             if (id > 0) ids.push_back(id);
         }
@@ -523,12 +564,36 @@ void UpdatePluginCard(AppState& state) {
         if (place.target)
             ImGui::GetForegroundDrawList(place.window->Viewport)->AddRect(place.rect.Min, place.rect.Max,
                 ImGui::GetColorU32(ThemeColors::current().waveformSelectionEdge), 0.0f, 0, 1.0f);
+#if defined(__APPLE__)
+        using namespace HarkenSearch::AudioDragCard;
+        auto* viewport = ImGui::FindViewportByPlatformHandle(MacPluginWindowAt(screen.left, screen.top));
+        auto* draw = ImGui::GetForegroundDrawList(viewport ? viewport : ImGui::GetMainViewport());
+        const ImVec2 at(mouse.x + kCursorGap, mouse.y + kCursorGap);
+        draw->AddRectFilled(at, {at.x+kCardWidth,at.y+kCardHeight}, ImGui::GetColorU32(ImGuiCol_PopupBg), kCardRadius);
+        draw->AddRect(at, {at.x+kCardWidth,at.y+kCardHeight}, ImGui::GetColorU32(place.target ? ImGuiCol_CheckMark : ImGuiCol_Border), kCardRadius);
+        auto& bars = g_insideCard.envelope;
+        for (size_t i=0; i<bars.size(); ++i) {
+            float x = at.x+kPaddingX+(i+.5f)*(kCardWidth-2*kPaddingX)/bars.size();
+            float y = at.y+kPaddingTop+kWaveHeight*.5f;
+            float half = std::max(.5f,bars[i]*kWaveHeight*.5f);
+            draw->AddLine({x,y-half},{x,y+half},ImGui::GetColorU32(ImGuiCol_PlotLines));
+        }
+        draw->PushClipRect(at,{at.x+kCardWidth,at.y+kCardHeight});
+        draw->AddText(nullptr, 13, {at.x+kPaddingX,at.y+kPaddingTop+kWaveHeight+kCaptionGap},
+                      ImGui::GetColorU32(ImGuiCol_Text),WideToUtf8(g_insideCard.fileName).c_str());
+        draw->PopClipRect();
+#else
         HarkenSearch::AudioDragCard::SetDropIndicator(place.target != 0);
         HarkenSearch::AudioDragCard::UpdateDragPosition();
+#endif
         return;
     }
     if (ImGui::GetActiveID() == g_pluginCardId) ImGui::ClearActiveID();
+#if defined(__APPLE__)
+    g_insideCard = {};
+#else
     HarkenSearch::AudioDragCard::EndDrag(place.target != 0);
+#endif
     g_pluginLanding = {std::exchange(g_pluginCard, {}), place.target, place.id};
 }
 
@@ -585,6 +650,17 @@ static void NotePluginList(const AppState& state, const ImRect& rect) {
 }
 
 // Harken wants to close. True while a plugin still has to settle something with the user.
+#if defined(__APPLE__)
+bool ConsumePluginLibraryChange() {
+    return g_plugins && std::exchange(g_plugins->services.libraryChanged, false);
+}
+
+void ShutdownMacPlugins() {
+    g_pluginLanding = {};
+    g_pluginCard.clear();
+    g_plugins.reset();
+}
+#endif
 bool HoldExitForPlugins() { return g_plugins && g_plugins->host.HoldExit(); }
 
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION

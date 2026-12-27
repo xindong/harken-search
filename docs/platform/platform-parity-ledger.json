@@ -25,13 +25,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "BeginAppearancePreview",
-   "status": "pending",
-   "feature": "设置里外观改动的实时预览",
-   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "CloseNativeHandle",
    "status": "mac-not-needed",
    "feature": "退出时释放单实例互斥量",
@@ -54,16 +47,10 @@
   {
    "kind": "frame-loop-call",
    "key": "CurrentProcessId",
-   "status": "pending",
+   "status": "aligned",
    "feature": "窗口在后台时降低刷新频率",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "DestroyPlatformWindows",
-   "status": "pending",
-   "feature": "面板拖出成为独立浮窗",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+   "macSymbol": "Decide",
+   "mac": "macos_app_host.mm 将应用激活、窗口可见、遮挡及最小化状态交给共用 FramePacing::Decide，隐藏时只处理后台工作。"
   },
   {
    "kind": "frame-loop-call",
@@ -89,13 +76,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "EndAppearancePreview",
-   "status": "pending",
-   "feature": "设置里外观改动的实时预览",
-   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "GetClientRect",
    "status": "mac-not-needed",
    "feature": "取主窗口绘制区域",
@@ -111,45 +91,28 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "GetThemeClearColor",
-   "status": "pending",
-   "feature": "窗口底色用主题背景色",
-   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "GuardInfoMetadataContext",
-   "status": "pending",
-   "feature": "编辑元数据时切走先问是否保存",
-   "card": "BUG-20261221-MAC-METADATA-LEAVE-PROMPT"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "HandleShowManagerHotkeyToggle",
-   "status": "pending",
-   "feature": "「显示/隐藏 Harken」全局快捷键",
-   "card": "REQ-20261221-MAC-GLOBAL-HOTKEY"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "HarkenSearchHasHostedPlatformViewports",
-   "status": "pending",
+   "status": "aligned",
    "feature": "面板拖出成为独立浮窗",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+   "mac": "主窗被遮挡时，仍为可见的独立 Cocoa 面板绘制。",
+   "macSymbol": "HasVisibleWindow"
   },
   {
    "kind": "frame-loop-call",
    "key": "IsGlobalHotkeyPressedOnce",
-   "status": "pending",
+   "status": "aligned",
    "feature": "「显示/隐藏 Harken」全局快捷键",
-   "card": "REQ-20261221-MAC-GLOBAL-HOTKEY"
+   "card": "REQ-20261221-MAC-GLOBAL-HOTKEY",
+   "mac": "启动和设置保存时通过 Carbon 注册，按下与释放事件去重，无需逐帧轮询。",
+   "macSymbol": "ApplyShowManagerGlobalHotkey"
   },
   {
    "kind": "frame-loop-call",
    "key": "IsIconic",
-   "status": "pending",
+   "status": "aligned",
    "feature": "窗口最小化/隐藏时暂停绘制省电",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+   "macSymbol": "Decide",
+   "mac": "macos_app_host.mm 将应用激活、窗口可见、遮挡及最小化状态交给共用 FramePacing::Decide，隐藏时只处理后台工作。"
   },
   {
    "kind": "frame-loop-call",
@@ -185,13 +148,6 @@
    "status": "mac-not-needed",
    "feature": "QA 命令文件",
    "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "ProcessPendingProductModeToggle",
-   "status": "pending",
-   "feature": "切换列预设时音效/音乐模式跟着切",
-   "card": "BUG-20261221-MAC-PRODUCT-MODE-PRESET"
   },
   {
    "kind": "frame-loop-call",
@@ -244,24 +200,10 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "RenderInfoMetadataLeavePrompt",
-   "status": "pending",
-   "feature": "编辑元数据时切走先问是否保存",
-   "card": "BUG-20261221-MAC-METADATA-LEAVE-PROMPT"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "RenderOverlay",
    "status": "mac-not-needed",
    "feature": "主题检查器覆盖层",
    "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "RenderPlatformWindowsDefault",
-   "status": "pending",
-   "feature": "面板拖出成为独立浮窗",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
   },
   {
    "kind": "frame-loop-call",
@@ -280,9 +222,10 @@
   {
    "kind": "frame-loop-call",
    "key": "SetWindowTextW",
-   "status": "pending",
+   "status": "aligned",
    "feature": "窗口标题显示当前资料库和文件数",
-   "card": "REQ-20261221-MAC-WINDOW-TITLE"
+   "mac": "src/platform/macos_app_host.mm 在启动重开和切库刷新时用 NSWindow setTitle 应用共用标题",
+   "macSymbol": "UpdateDatabaseWindowTitle"
   },
   {
    "kind": "frame-loop-call",
@@ -308,9 +251,10 @@
   {
    "kind": "frame-loop-call",
    "key": "SyncExtraViewportCaptionSubclasses",
-   "status": "pending",
+   "status": "aligned",
    "feature": "面板拖出成为独立浮窗",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
+   "mac": "macOS 浮窗使用无边框 NSWindow，标题拖动沿用共用面板手势，通过视口回调同步位置及输入。",
+   "macSymbol": "InstallViewportCallbacks"
   },
   {
    "kind": "frame-loop-call",
@@ -335,20 +279,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "UpdateImGuiUiScaleSchemeB",
-   "status": "pending",
-   "feature": "改阅读/列表字号或字体后立即重建字体",
-   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "UpdatePlatformWindows",
-   "status": "pending",
-   "feature": "面板拖出成为独立浮窗",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "UpdateYamnetQaScan",
    "status": "mac-not-needed",
    "feature": "YAMNet QA 扫描",
@@ -364,16 +294,18 @@
   {
    "kind": "frame-loop-call",
    "key": "WindowIsVisible",
-   "status": "pending",
+   "status": "aligned",
    "feature": "窗口最小化/隐藏时暂停绘制省电",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+   "macSymbol": "Decide",
+   "mac": "macos_app_host.mm 将应用激活、窗口可见、遮挡及最小化状态交给共用 FramePacing::Decide，隐藏时只处理后台工作。"
   },
   {
    "kind": "frame-loop-call",
    "key": "WindowProcessId",
-   "status": "pending",
+   "status": "aligned",
    "feature": "窗口在后台时降低刷新频率",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+   "macSymbol": "Decide",
+   "mac": "macos_app_host.mm 将应用激活、窗口可见、遮挡及最小化状态交给共用 FramePacing::Decide，隐藏时只处理后台工作。"
   },
   {
    "kind": "frame-loop-call",
@@ -454,20 +386,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "aura::ui::focus::UpdateFocusTracker",
-   "status": "pending",
-   "feature": "键盘焦点框",
-   "card": "BUG-20261221-MAC-FOCUS-RING"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.audioEngine.getLastLoadError",
-   "status": "pending",
-   "feature": "试听文件打不开时提示，丢失文件提示重新定位",
-   "card": "BUG-20261221-MAC-LOAD-FAIL-FEEDBACK"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "state.diagnosticOverlayMonitor.IsOpen",
    "status": "mac-not-needed",
    "feature": "诊断覆盖层",
@@ -483,9 +401,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/AIEngine.cpp|const auto executable = Platform::GetExecutablePath();|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "AI 模型默认目录",
-   "card": "REQ-20261221-MAC-AI-ENGINE"
+   "mac": "AIEngine.cpp GetDefaultModelDir 使用 CanonicalSettingsDir 下的 models。macos_app_host.mm 初始化共用 AIEngine，CMake 链接 whisper.cpp 和 ggml CPU。"
   },
   {
    "kind": "windows-only-block",
@@ -496,10 +414,10 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/AudioDragCard.h|#include <functional>|1",
-   "status": "pending",
+   "key": "src/AudioDragCard.h|bool RenderToPixels(const CardSpec& spec, float scaleX, float scaleY,|1",
+   "status": "aligned",
    "feature": "拖出文件时的波形小卡",
-   "card": "REQ-20261221-MAC-DRAG-CARD"
+   "mac": "Mac 在 macos_app_host.mm 用 NSDraggingItem 展示共用 CardSpec 的波形、文件名与多选计数。"
   },
   {
    "kind": "windows-only-block",
@@ -546,23 +464,16 @@
   {
    "kind": "windows-only-block",
    "key": "src/ConsentManager.cpp|namespace {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "首次启动的用户协议与隐私确认",
-   "card": "REQ-20261221-MAC-FIRST-RUN-CONSENT"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ConsentManager.cpp|void* consentMutex = nullptr;|1",
-   "status": "pending",
-   "feature": "首次启动的用户协议与隐私确认",
-   "card": "REQ-20261221-MAC-FIRST-RUN-CONSENT"
+   "mac": "macos_app_host.mm 启动时调用 EnsureRequiredConsent，macos_consent.mm 逐份显示随包文档，只在当前文末允许同意。"
   },
   {
    "kind": "windows-only-block",
    "key": "src/ConsentManager.h|struct ConsentDialogRuntimeTestResult {|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "首次启动的用户协议与隐私确认",
-   "card": "REQ-20261221-MAC-FIRST-RUN-CONSENT"
+   "mac": "TestMacConsentReader 在 Cocoa 实际阅读窗口上检查未到底、精确到底、滚回和拒绝，并验证完整确认流程与重启。"
   },
   {
    "kind": "windows-only-block",
@@ -646,6 +557,22 @@
   },
   {
    "kind": "windows-only-block",
+   "key": "src/Database.cpp|{|1",
+   "status": "mac-not-needed",
+   "feature": "目录移除的大小写不敏感补查",
+   "reason": "Windows 保留旧索引的大小写兼容查询。Mac 按索引中实际保存的路径匹配，避免把大小写不同的目录一并删除。",
+   "card": "BUG-20261224-MAC-IMPORT-PRECOMPUTE-TEST"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/Database.cpp|if (candidateCount > 0) {|1",
+   "status": "mac-not-needed",
+   "feature": "目录移除的大小写补查诊断",
+   "reason": "该日志记录大小写不敏感查询的候选数量。Mac 目录移除没有执行该查询。",
+   "card": "BUG-20261224-MAC-IMPORT-PRECOMPUTE-TEST"
+  },
+  {
+   "kind": "windows-only-block",
    "key": "src/DevToolsHarkenSearchSmoke.cpp|std::free(section);|1",
    "status": "mac-not-needed",
    "feature": "冒烟窗口环境变量",
@@ -653,59 +580,10 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/ExternalAiAuthorization.cpp|std::wstring Fold(const std::wstring& value)|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/ExternalAiLibrary.cpp|if (name.back() == L'.' || name.back() == L' ') {|1",
    "status": "mac-not-needed",
    "feature": "文件名结尾的点和空格",
    "reason": "Windows 文件名规则，Mac 允许"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|, path(database)|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|fs::path path;|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|ExternalAiWin32::GuardPtr windows_ = ExternalAiWin32::MakeGuard();|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|class LiteralTokenizer final {|1",
-   "status": "pending",
-   "feature": "外部 AI 助手按原文搜索",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|literalTokenizer_.Initialize(raw) &&|1",
-   "status": "pending",
-   "feature": "外部 AI 助手按原文搜索",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/ExternalAiLibrary.cpp|LiteralTokenizer literalTokenizer_;|1",
-   "status": "pending",
-   "feature": "外部 AI 助手按原文搜索",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
   },
   {
    "kind": "windows-only-block",
@@ -752,9 +630,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/MediaFoundationAudioDecoder.h|namespace detail {|1",
-   "status": "pending",
-   "feature": "M4A/AAC/MP4/WMA 解码",
-   "card": "REQ-20261221-MAC-AAC-WMA-DECODE"
+   "status": "aligned",
+   "feature": "M4A/AAC/MP4 音频解码",
+   "mac": "src/platform/media_foundation_audio_macos.cpp（AudioToolbox；macOS 不支持 WMA）"
   },
   {
    "kind": "windows-only-block",
@@ -818,6 +696,13 @@
    "status": "pending",
    "feature": "Pro Tools 发送",
    "card": "REQ-20261221-MAC-DAW-INTEGRATION"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/ReaperBridgeClient.cpp|wchar_t isolatedPipe[256]{};|1",
+   "status": "mac-not-needed",
+   "feature": "隔离测试用的 REAPER 通道名覆盖",
+   "reason": "只在隔离测试构建里读取环境变量，避免自动化测试连到正在使用的 REAPER，不是用户功能"
   },
   {
    "kind": "windows-only-block",
@@ -977,6 +862,22 @@
    "reason": "Windows 安装器/启动器/自动更新链路；按本卡「不做」项，安装器类不列待补，Mac 暂无发布与更新渠道"
   },
   {
+   "kind": "shared-block",
+   "key": "src/clippackage/ReaperEditRunner.cpp|#include \"ReaperExportScript.h\"|1",
+   "status": "aligned",
+   "feature": "DAW 工作台：裁边/音量后用 REAPER 重新渲染",
+   "card": "REQ-20261224-MAC-REAPER-PROJECT-LIBRARY",
+   "mac": "src/clippackage/ReaperEditRunner.cpp Mac 与 Windows 共用内嵌导出脚本、文件校验与编辑请求"
+  },
+  {
+   "kind": "shared-block",
+   "key": "src/clippackage/ReaperEditRunner.cpp|namespace {|1",
+   "status": "aligned",
+   "feature": "DAW 工作台：裁边/音量后用 REAPER 重新渲染",
+   "card": "REQ-20261224-MAC-REAPER-PROJECT-LIBRARY",
+   "mac": "src/clippackage/ReaperEditRunner.cpp Mac 通过应用包中的 REAPER 独立渲染，共用副本及试听回执校验"
+  },
+  {
    "kind": "windows-only-block",
    "key": "src/main.cpp|static bool ParseBool(const std::string& v, bool defVal) {|1",
    "status": "aligned",
@@ -1014,9 +915,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/main.cpp|typedef BOOL(WINAPI* PFNWGLSWAPINTERVALEXTPROC)(int interval);|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "帧率上限与垂直同步",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
+   "mac": "macos_app_host.mm 按 fpsLimit 更新定时器，按共用 SwapInterval 切换 OpenGL 垂直同步。"
   },
   {
    "kind": "windows-only-block",
@@ -1028,16 +929,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/main.cpp|static bool g_mainWindowHiddenForDrag = false;|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "拖出时隐藏主窗口（设置项）",
-   "card": "REQ-20261221-MAC-DRAG-CARD"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks, int channels, int bars) {|1",
-   "status": "pending",
-   "feature": "拖出文件时的波形小卡",
-   "card": "REQ-20261221-MAC-DRAG-CARD"
+   "mac": "Mac 在 NSDraggingSession 跟踪期间按设置延迟最小化，取消还原，成功后保持收起。"
   },
   {
    "kind": "windows-only-block",
@@ -1045,13 +939,6 @@
    "status": "aligned",
    "feature": "把文件拖到其他软件",
    "mac": "Mac 用 NSPasteboard 文件拖放（macos_app_host.mm StartMacFileDrag）"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, const std::string& desiredFileNameUtf8) {|1",
-   "status": "pending",
-   "feature": "拖到 DAW 时用改名副本（带处理后缀）",
-   "card": "REQ-20261221-MAC-DRAG-CARD"
   },
   {
    "kind": "windows-only-block",
@@ -1097,59 +984,10 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|static std::string FormatReaperImportResultMessage(const Database::PlaylistImportResult& result,|1",
-   "status": "pending",
-   "feature": "从 REAPER 文件列表导入歌单",
-   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|typedef void (WINAPI * PFNGLGENBUFFERSPROC) (GLsizei n, GLuint *buffers);|1",
-   "status": "pending",
-   "feature": "频谱图异步上传（GPU 缓冲）",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|glGenBuffers = (PFNGLGENBUFFERSPROC)wglGetProcAddress(\"glGenBuffers\");|1",
-   "status": "pending",
-   "feature": "频谱图异步上传（GPU 缓冲）",
-   "card": "REQ-20261221-MAC-POWER-THROTTLE"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/main.cpp|if (ProcessIsElevated() && ImGui::TreeNode(L(ScanUi_MappedDriveHelp))) {|1",
    "status": "mac-not-needed",
    "feature": "管理员权限下映射盘不可见提示",
    "reason": "Windows UAC 与映射盘提示，Mac 没有"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|ImGui::BeginDisabled(state.isScanning.load());|1",
-   "status": "pending",
-   "feature": "从 REAPER 文件列表导入歌单",
-   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|PumpReaperFileListImportResult(state);|1",
-   "status": "pending",
-   "feature": "从 REAPER 文件列表导入歌单",
-   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|ImGuiViewport* nativeViewport = ImGui::GetWindowViewport();|1",
-   "status": "pending",
-   "feature": "面板拖出成为独立浮窗（圆角）",
-   "card": "REQ-20261221-MAC-FLOATING-PANELS"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/main.cpp|PumpReaperFileListImportResult(state);|2",
-   "status": "pending",
-   "feature": "从 REAPER 文件列表导入歌单",
-   "card": "REQ-20261221-MAC-REAPER-LIST-IMPORT"
   },
   {
    "kind": "windows-only-block",
@@ -1161,9 +999,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/platform/animation_preferences_win32.cpp|#define WIN32_LEAN_AND_MEAN|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "界面动画跟随系统设置",
-   "card": "REQ-20261221-MAC-REDUCE-MOTION"
+   "mac": "src/platform/animation_preferences_macos.mm 通过 NSWorkspace 读取系统减弱动态效果设置"
   },
   {
    "kind": "windows-only-block",
@@ -1175,9 +1013,9 @@
   {
    "kind": "windows-only-block",
    "key": "src/platform/audio_drag_card.cpp|#ifndef NOMINMAX|1",
-   "status": "pending",
+   "status": "aligned",
    "feature": "拖出文件时的波形小卡",
-   "card": "REQ-20261221-MAC-DRAG-CARD"
+   "mac": "Mac 在 macos_app_host.mm 用 NSDraggingItem 展示共用 CardSpec 的波形、文件名与多选计数。"
   },
   {
    "kind": "windows-only-block",
@@ -1255,27 +1093,6 @@
    "status": "aligned",
    "feature": "平台适配层（整文件只在 Windows 编译）",
    "mac": "CMake 在 macOS 编译 executable_path_macos.mm"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/platform/external_ai_bridge_server.cpp|#include <windows.h>|1",
-   "status": "mac-not-needed",
-   "feature": "头文件宏",
-   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/platform/external_ai_bridge_server.cpp|constexpr DWORD kMaxRequestBytes = 64 * 1024;|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/platform/external_ai_bridge_server.cpp|Owner().Stop();|1",
-   "status": "pending",
-   "feature": "外部 AI 助手连接",
-   "card": "REQ-20261221-MAC-EXTERNAL-AI-BRIDGE"
   },
   {
    "kind": "windows-only-block",
@@ -1461,31 +1278,18 @@
   },
   {
    "kind": "mac-stub",
-   "key": "src/AIEngineStub.cpp",
-   "status": "pending",
-   "feature": "AI 转写、语音增强等 AI 功能",
-   "card": "REQ-20261221-MAC-AI-ENGINE"
-  },
-  {
-   "kind": "mac-stub",
    "key": "src/BpmDetectorStub.cpp",
    "status": "aligned",
    "feature": "BPM 检测",
    "mac": "Windows 默认/公开版同样不链接 GPL 的 aubio（AURO_ENABLE_AUBIO_BPM 默认 OFF），也用 BpmDetectorStub，两端一致"
   },
   {
-   "kind": "mac-stub",
-   "key": "src/KeyDetectorStub.cpp",
-   "status": "pending",
+   "kind": "shared-block",
+   "key": "src/MusicAnalyzer.h|inline void StartDesktopMusicAnalysis(MusicAnalyzer& analyzer) {|1",
+   "status": "aligned",
    "feature": "调性（Key）检测",
-   "card": "REQ-20261221-MAC-KEY-DETECT"
-  },
-  {
-   "kind": "mac-stub",
-   "key": "src/platform/animation_preferences_unsupported.cpp",
-   "status": "pending",
-   "feature": "界面动画跟随系统设置",
-   "card": "REQ-20261221-MAC-REDUCE-MOTION"
+   "card": "REQ-20261221-MAC-KEY-DETECT",
+   "mac": "macos_app_host.mm 和 WindowsMain.cpp 共用 StartDesktopMusicAnalysis，Music 预设下经 MusicAnalyzer 调用 KeyDetector.cpp，调性与 Camelot 码回写资料库"
   },
   {
    "kind": "mac-stub",
@@ -1493,13 +1297,6 @@
    "status": "mac-not-needed",
    "feature": "功能裁剪清单签名校验",
    "reason": "只用于 Windows 发行包按签名清单裁剪功能；Mac 上校验不可用时 isEnabled 一律放行，用户不会少功能"
-  },
-  {
-   "kind": "mac-stub",
-   "key": "src/platform/media_foundation_audio_unsupported.cpp",
-   "status": "pending",
-   "feature": "M4A/AAC/MP4/WMA 解码",
-   "card": "REQ-20261221-MAC-AAC-WMA-DECODE"
   },
   {
    "kind": "mac-stub",
@@ -1530,137 +1327,156 @@
    "reason": "BuildTransferPayloadForPaths 只在 Windows 把 / 换成反斜杠；macOS 用原生 / 路径，换了反而指向不存在的文件（BUG-20261221-MAC-LIST-DRAG-OUT）"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/PlaylistQuickBar.cpp|NotePluginPlaylist(chip.id);|1",
-   "status": "pending",
-   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件拖出的声音落到列表、播放列表和波形",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/PlaylistQuickBar.cpp 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/PlaylistQuickBar.cpp|NotePluginPlaylist(kids[k]->id);|1",
-   "status": "pending",
-   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件拖出的声音落到列表、播放列表和波形",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/PlaylistQuickBar.cpp 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/PlaylistQuickBar.cpp|void NotePluginPlaylist(int64_t playlistId);|1",
-   "status": "pending",
-   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件拖出的声音落到列表、播放列表和波形",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/PlaylistQuickBar.cpp 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/PluginWorkspace.inl|#include \"platform/plugin_module.h\"|1",
-   "status": "pending",
-   "feature": "插件页与插件运行（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件页与插件运行",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/PluginWorkspace.inl 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/SettingsCatalog.h|{\"plugins\",Page::Plugins,0,LStr::Plugins_Title,u8\"插件 安装 卸载 更新 扩展 plugin install uninstall update extension プラグイン\"},|1",
-   "status": "pending",
-   "feature": "设置里的插件页、插件设置搜索和插件动作（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "设置里的插件页、插件设置搜索和插件动作",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/SettingsCatalog.h 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/SettingsDialog.inl|const auto words=su::QueryWords(editor.query);|1",
-   "status": "pending",
-   "feature": "设置里的插件页、插件设置搜索和插件动作（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "设置里的插件页、插件设置搜索和插件动作",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/SettingsDialog.inl 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/SettingsDialog.inl|if(editor.open && !editor.closePrompt && editor.action==\"update-harken\"){|1",
-   "status": "pending",
-   "feature": "设置里的插件页、插件设置搜索和插件动作（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "设置里的插件页、插件设置搜索和插件动作",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/SettingsDialog.inl 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/SettingsDialog.inl|su::Page::Plugins,|1",
-   "status": "pending",
-   "feature": "设置里的插件页、插件设置搜索和插件动作（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "设置里的插件页、插件设置搜索和插件动作",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/SettingsDialog.inl 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/SettingsDialog.inl|}else if(editor.page==su::Page::Plugins){|1",
-   "status": "pending",
-   "feature": "设置里的插件页、插件设置搜索和插件动作（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "设置里的插件页、插件设置搜索和插件动作",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/SettingsDialog.inl 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
    "kind": "windows-only-block",
    "key": "src/WindowsMain.cpp|#include \"platform/plugin_module.h\"|1",
-   "status": "pending",
-   "feature": "插件出错记录和退出前的插件确认（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件出错记录和退出前的插件确认",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/platform/plugin_module_macos.cpp 隔离进程退出后经 PluginHost.cpp 的 Host::Failed 记录并停用"
   },
   {
    "kind": "windows-only-block",
    "key": "src/WindowsMain.cpp|bool HoldExitForPlugins();|1",
-   "status": "pending",
-   "feature": "插件出错记录和退出前的插件确认（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件出错记录和退出前的插件确认",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/platform/macos_app_host.mm 的 applicationShouldTerminate 调用 HoldExitForPlugins"
   },
   {
    "kind": "windows-only-block",
    "key": "src/WindowsMain.cpp|bool pluginNoted = pExceptionInfo && pExceptionInfo->ExceptionRecord &&|1",
-   "status": "pending",
-   "feature": "插件出错记录和退出前的插件确认（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件出错记录和退出前的插件确认",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/platform/plugin_module_macos.cpp 隔离进程退出后经 PluginHost.cpp 的 Host::Failed 记录并停用"
   },
   {
    "kind": "windows-only-block",
    "key": "src/WindowsMain.cpp|if (g_appState && !g_loginPhaseActive && HoldExitForPlugins()) {|1",
-   "status": "pending",
-   "feature": "插件出错记录和退出前的插件确认（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件出错记录和退出前的插件确认",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/platform/macos_app_host.mm 的 applicationShouldTerminate 调用 HoldExitForPlugins"
   },
   {
    "kind": "windows-only-block",
    "key": "src/WindowsMain.cpp|pluginNoted = pluginNoted || Platform::PluginModule::NoteCrash(|1",
-   "status": "pending",
-   "feature": "插件出错记录和退出前的插件确认（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件出错记录和退出前的插件确认",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/platform/plugin_module_macos.cpp 隔离进程退出后经 PluginHost.cpp 的 Host::Failed 记录并停用"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/main.cpp|NotePluginList(state, librarySwitchBounds);|1",
-   "status": "pending",
-   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件拖出的声音落到列表、播放列表和波形",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/main.cpp 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/main.cpp|NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});|1",
-   "status": "pending",
-   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件拖出的声音落到列表、播放列表和波形",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/main.cpp 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/main.cpp|NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});|2",
-   "status": "pending",
-   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件拖出的声音落到列表、播放列表和波形",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/main.cpp 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/main.cpp|NotePluginPlaylist(pl.id);|1",
-   "status": "pending",
-   "feature": "插件拖出的声音落到列表、播放列表和波形（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件拖出的声音落到列表、播放列表和波形",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/main.cpp 的共用插件宿主代码，Mac 和 Windows 同时编译"
   },
   {
-   "kind": "windows-only-block",
+   "kind": "shared-block",
    "key": "src/main.cpp|StartPlugins(state);|1",
-   "status": "pending",
-   "feature": "插件页与插件运行（本轮只做 Windows，Mac 版待 Windows 正式发布后另开跟进卡）",
-   "card": "REQ-20261217-PLUGIN-HOST"
+   "status": "aligned",
+   "feature": "插件页与插件运行",
+   "card": "REQ-20261227-MAC-PLUGIN-HOST",
+   "mac": "src/main.cpp 的共用插件宿主代码，Mac 和 Windows 同时编译"
   }
  ]
 }

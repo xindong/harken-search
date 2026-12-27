@@ -9056,6 +9056,12 @@
       "en": "Window docking:",
       "ja": "ウィンドウドック："
     },
+    {"id": "PL_ReaperImportMenu", "type": "ui", "zh": "导入 REAPER 列表…", "en": "Import REAPER MediaDB/FileList...", "ja": "REAPER リストを読み込む…"},
+    {"id": "PL_ReaperImportTitle", "type": "ui", "zh": "导入 REAPER 列表", "en": "Import REAPER list", "ja": "REAPER リストの読み込み"},
+    {"id": "PL_ReaperImported", "type": "ui", "zh": "已导入播放列表", "en": "Imported playlist", "ja": "読み込んだプレイリスト"},
+    {"id": "PL_ReaperFailed", "type": "ui", "zh": "未能导入 REAPER 列表", "en": "REAPER list import failed", "ja": "REAPER リストを読み込めませんでした"},
+    {"id": "PL_ReaperEmpty", "type": "ui", "zh": "列表中没有可导入的文件记录。", "en": "The list contains no FILE records.", "ja": "リストに FILE レコードがありません。"},
+    {"id": "PL_ReaperSummaryFmt", "type": "ui", "zh": "读取 %d 条记录，跳过 %d 条重复记录。\n新增到资料库 %d 个文件，加入播放列表 %d 个。\n找不到 %d 个，不支持 %d 个，入库失败 %d 个。", "en": "Read %d entries, skipped %d duplicates.\nIndexed %d files, added %d to the playlist.\nMissing: %d, unsupported: %d, indexing failed: %d.", "ja": "%d 件を読み取り、重複 %d 件をスキップしました。\nライブラリに %d 件、プレイリストに %d 件を追加しました。\n不明 %d 件、未対応 %d 件、登録失敗 %d 件。"},
     {
       "id": "Main_ImportReaperList",
       "type": "ui",
@@ -9489,13 +9495,6 @@
       "zh": "上半区: 淡变手柄 · 下半区: 入/出端点",
       "en": "Upper half: Fade handles · Lower half: IN/OUT endpoints",
       "ja": "上半分: フェードハンドル · 下半分: イン/アウト端点"
-    },
-    {
-      "id": "Main_MiniWaveBackfillNote",
-      "type": "ui",
-      "zh": "迷你波形后台渐进补齐",
-      "en": "mini waveforms are filled in gradually in the background",
-      "ja": "ミニ波形はバックグラウンドで順次補完"
     },
     {
       "id": "Main_BracketStatusFmt",
@@ -10316,13 +10315,6 @@
       "zh": "总耗时：%s",
       "en": "Total elapsed: %s",
       "ja": "総所要時間：%s"
-    },
-    {
-      "id": "Main_IndexReadyNote",
-      "type": "ui",
-      "zh": "已可开始工作；迷你波形将按需或后台渐进补齐。",
-      "en": "Ready to work; mini waveforms fill on demand or gradually in background.",
-      "ja": "作業開始できます。ミニ波形は都度またはバックグラウンドで順次補完します。"
     },
     {
       "id": "Main_SimIndexCheckingFmt",
@@ -15697,10 +15689,22 @@
     {"id":"Batch_RuleModeSetFixed","type":"ui","zh":"设为固定值","en":"Set fixed value","ja":"固定値に設定"},
     {"id":"Batch_RuleModeAppendBefore","type":"ui","zh":"追加到前面","en":"Append before","ja":"前に追加"},
     {"id":"Batch_RuleModeAppendAfter","type":"ui","zh":"追加到后面","en":"Append after","ja":"後ろに追加"},
-    {"id":"View_ClipPackageTracks","type":"ui","zh":"剪辑包轨道","en":"Clip Package Tracks","ja":"クリップパッケージのトラック"},
     {"id":"ClipTracks_SelectPackage","type":"ui","zh":"选择一个剪辑包即可查看轨道。","en":"Select a clip package to see its tracks.","ja":"クリップパッケージを選択するとトラックを表示します。"},
     {"id":"ClipTracks_Reading","type":"ui","zh":"正在读取轨道…","en":"Reading tracks…","ja":"トラックを読み込み中…"},
     {"id":"ClipTracks_Unavailable","type":"ui","zh":"无法读取轨道编排","en":"Track layout unavailable","ja":"トラック構成を読み込めません"},
+    {"id":"ReaperProject_PreviewUnavailable","type":"ui","zh":"试听已过期或缺失，请从 REAPER 重新导出","en":"Preview missing or out of date. Export again from REAPER.","ja":"プレビューがないか古くなっています。REAPER から再書き出ししてください。"},
+    {"id":"ReaperProject_Installed","type":"ui","zh":"已安装工程导出和发送组件。请启动 REAPER。","en":"Project export and send component installed. Start REAPER.","ja":"プロジェクトの書き出し・送信コンポーネントをインストールしました。REAPER を起動してください。"},
+    {"id":"ReaperProject_NoReceiver","type":"ui","zh":"请安装发送组件，重启 REAPER 并选中一条轨道。","en":"Install the send component, restart REAPER and select one track.","ja":"送信コンポーネントをインストールし、REAPER を再起動してトラックを 1 つ選択してください。"},
+    {"id":"ReaperProject_NoReply","type":"ui","zh":"REAPER 未确认插入结果，请先检查目标工程。","en":"No confirmation from REAPER. Check the target project before sending again.","ja":"REAPER から応答がありません。再送信する前に対象のプロジェクトを確認してください。"},
+    {"id":"ReaperProject_Workbench","type":"ui","zh":"DAW 工作台","en":"DAW Workbench","ja":"DAW ワークベンチ"},
+    {"id":"ReaperProject_Rendering","type":"ui","zh":"正在渲染试听…","en":"Rendering preview…","ja":"プレビューをレンダリング中…"},
+    {"id":"ReaperProject_RenderFailed","type":"ui","zh":"试听渲染失败","en":"Preview render failed","ja":"プレビューのレンダリングに失敗しました"},
+    {"id":"ReaperProject_Library","type":"ui","zh":"工程库","en":"Projects","ja":"プロジェクト"},
+    {"id":"ReaperProject_Search","type":"ui","zh":"搜索工程","en":"Search projects","ja":"プロジェクトを検索"},
+    {"id":"ReaperProject_NoProjects","type":"ui","zh":"没有工程","en":"No projects","ja":"プロジェクトなし"},
+    {"id":"ReaperProject_Play","type":"ui","zh":"播放","en":"Play","ja":"再生"},
+    {"id":"ReaperProject_Pause","type":"ui","zh":"暂停","en":"Pause","ja":"一時停止"},
+    {"id":"ReaperProject_Stop","type":"ui","zh":"停止","en":"Stop","ja":"停止"},
     {"id":"ClipTracks_NoPreview","type":"ui","zh":"包内无混音试听","en":"No mix preview","ja":"ミックスプレビューがありません"},
     {"id":"ClipTracks_Unsupported","type":"ui","zh":"部分事件暂不支持","en":"Some events are unsupported","ja":"一部のイベントには対応していません"},
     {"id":"ClipTracks_NoWaveform","type":"ui","zh":"源波形未确认","en":"Source waveform unavailable","ja":"元の波形を確認できません"},
@@ -15866,6 +15870,10 @@
     {"id": "Plugins_Crashed", "type": "ui", "zh": "上次运行出错，已停用", "en": "Stopped after an error", "ja": "エラーが発生したため停止しました"},
     {"id": "Plugins_WouldNotStart", "type": "ui", "zh": "无法启动", "en": "Could not start", "ja": "起動できません"},
     {"id": "Plugins_Stopping", "type": "ui", "zh": "正在停止…", "en": "Stopping…", "ja": "停止しています…"},
-    {"id": "Plugins_Retry", "type": "ui", "zh": "重新启用", "en": "Turn on again", "ja": "再度有効にする"}
+    {"id": "Plugins_Retry", "type": "ui", "zh": "重新启用", "en": "Turn on again", "ja": "再度有効にする"},
+    {"id": "Consent_ReadEula", "type": "ui", "zh": "用户协议", "en": "User agreement", "ja": "利用規約"},
+    {"id": "Consent_ReadPrivacy", "type": "ui", "zh": "隐私政策", "en": "Privacy policy", "ja": "プライバシーポリシー"},
+    {"id": "Consent_ScrollHint", "type": "ui", "zh": "请阅读并滚动到文末，再选择是否同意。", "en": "Read and scroll to the end before agreeing.", "ja": "最後までスクロールして内容をご確認ください。"},
+    {"id": "Consent_Unavailable", "type": "ui", "zh": "无法完成确认。请检查协议文件是否完整、设置目录是否可写，然后重新启动。", "en": "Could not complete confirmation. Check the documents and settings folder permissions, then restart.", "ja": "確認を完了できません。文書と設定フォルダの書き込み権限を確認し、再起動してください。"}
   ]
 }

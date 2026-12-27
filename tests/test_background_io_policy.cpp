@@ -1,10 +1,12 @@
 #include "BackgroundIoPolicy.h"
+#include "FramePacing.h"
 
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <regex>
 #include <sstream>
 #include <string>
 
@@ -1907,7 +1909,8 @@ void TestFilteredCoverWallRetirementNarrowsLegacySearchFallbackContract() {
     const std::string tileMembershipBody =
         ExtractFunctionBody(databaseSource, "std::vector<int64_t> Database::getFileIdsForCoverTileMembership");
     const std::string buildSearchWhereBody =
-        ExtractFunctionBody(databaseSource, "Database::BuiltSearchQuery Database::buildSearchWhere");
+        ExtractFunctionBody(databaseSource,
+                            "Database::BuiltSearchQuery Database::buildSearchWhere(const SearchFilter& filter, bool exactFolder)");
     Check(databaseSource.find("CREATE TABLE IF NOT EXISTS cover_tile_membership") != std::string::npos &&
           databaseSource.find("void Database::rebuildCoverTileMembershipIndex()") != std::string::npos,
           "BDD: Replacement tile membership has a canonical DB index that can be rebuilt independently of legacy audio cover-key fields");
@@ -2778,11 +2781,16 @@ void TestGlobalCoverWallCompletenessCeilingAndDiagnosticsContract() {
         (globalModeStart != std::string::npos && globalModeEnd != std::string::npos)
             ? renderBody.substr(globalModeStart, globalModeEnd - globalModeStart)
             : std::string();
+    const std::regex boundedReloadLimit(
+        R"(\breloadLimit\s*=\s*static_cast<int>\(std::clamp\(\s*cw\.scanBackfillReloadItemCount,\s*size_t\{kGlobalCoverWallPageSize\},\s*size_t\{50000\}\)\);)");
+    const std::string globalReload = ExtractLambdaBody(
+        globalMode, "cw.entriesFuture = std::async(std::launch::async, [dbPath, reloadLimit]");
     Check(!globalMode.empty() &&
           globalMode.find("BuildCoverWallItemsFromCoverFacets") == std::string::npos &&
           globalMode.find("state.currentCoverFacets") == std::string::npos &&
           globalMode.find("currentTotal <= 50000") == std::string::npos &&
-          globalMode.find("return LoadGlobalCoverWallPage(dbPath, {}, kGlobalCoverWallPageSize);") != std::string::npos,
+          std::regex_search(globalMode, boundedReloadLimit) &&
+          globalReload.find("return LoadGlobalCoverWallPage(dbPath, {}, reloadLimit);") != std::string::npos,
           "BDD: Every no-filter library keeps file-list page order even when filtered facets finish first");
     Check(databaseSource.find("AppendString(out, e.sourcePath)") != std::string::npos &&
           databaseSource.find("cover_cluster_v5") != std::string::npos &&
@@ -3185,11 +3193,20 @@ void TestDawRunningProbeNeverBlocksRenderThreadContract() {
           renderBody.find("AutoDetectReaperRootPath") == std::string::npos &&
           renderBody.find("PrepareReaperBridgeForSend") == std::string::npos,
           "BDD: RenderUI keeps REAPER diagnosis and repair off the render thread");
-    const size_t sendWorkerStart = dispatchBody.find("state.dawSendThread = std::thread(");
+    const std::string sendDispatch = ExtractLambdaBody(dispatchBody, "auto dispatch = [&state,");
+    const std::string workerFactory = ExtractFunctionBody(
+        ReadTextFile(sourcePath.parent_path() / "DawSendFeedback.h"), "auto MakeDawSendWorker(");
+    const std::string workerBody = ExtractLambdaBody(workerFactory, "return [&sendFeedback,");
     const size_t reaperPreflight = dispatchBody.find("PrepareReaperBridgeForSend");
-    Check(sendWorkerStart != std::string::npos &&
-          reaperPreflight != std::string::npos &&
-          sendWorkerStart < reaperPreflight,
+    const size_t makeWorker = dispatchBody.find(
+        "auto worker = HarkenSearch::UI::MakeDawSendWorker(state.dawSendFeedback, std::move(dispatch),");
+    const size_t startWorker = dispatchBody.find("state.dawSendThread = std::thread(std::move(worker));");
+    const std::regex inlineDispatch(R"(\b(?:dispatch|worker)\s*\()");
+    Check(sendDispatch.find("PrepareReaperBridgeForSend") != std::string::npos &&
+          reaperPreflight < makeWorker && makeWorker < startWorker && startWorker != std::string::npos &&
+          reaperPreflight == dispatchBody.rfind("PrepareReaperBridgeForSend") &&
+          !std::regex_search(dispatchBody, inlineDispatch) &&
+          workerBody.find("sendFeedback.finish(dispatch());") != std::string::npos,
           "BDD: DAW send dispatch preflights REAPER only inside its worker");
     Check(reaperUpdateBody.find("compare_exchange_strong") != std::string::npos &&
           reaperUpdateBody.find("return false;") != std::string::npos,
@@ -3519,8 +3536,8 @@ void TestModuleDockEdgeSnapRejectsNestedPanelSplitsContract() {
           "BDD: Module dock preview follows an armed title drag and current pointer zone");
     Check(dragBody.find("const aura::ui::dock::DockHit commitHit = zone;") != std::string::npos &&
           dragBody.find("g_dockDrag.CommitFloatingOnMouseUp();") != std::string::npos &&
-          dragBody.find("g_dockDrag.CommitOnMouseUp();") != std::string::npos &&
-          dragBody.find("MirrorDockCommitToPanel(panel, landedSide, landedSide, g_dockDropPlan.rootRect);") != std::string::npos &&
+          dragBody.find("g_dockDrag.CommitOnMouseUp(g_dockDropPlan);") != std::string::npos &&
+          dragBody.find("MirrorDockCommitToPanel(state, panel, landedSide, g_dockDropPlan.rootRect);") != std::string::npos &&
           source.find("driveFloatingDockDrag(\"filter\", state.panelSidebar, pos, size);") != std::string::npos &&
           source.find("driveFloatingDockDrag(\"info\", state.panelFileInfo, pos, size);") != std::string::npos,
           "BDD: Module dock commit uses the release-frame zone for sidebar and info panels");
@@ -3615,15 +3632,9 @@ void TestResultListFormatColumnUsesListFontContract() {
     const std::string windowsSource = windowsBuffer.str();
     Check(!windowsSource.empty(),
           "BDD: Given list font contract runs, src/WindowsMain.cpp can be opened");
-    const size_t listMonoPos = windowsSource.find("g_uiListMono = AddFontFromCandidates(");
-    Check(listMonoPos != std::string::npos &&
-          windowsSource.find("listPx + 1.0f", listMonoPos) != std::string::npos &&
-          windowsSource.find("listPx + 1.0f", listMonoPos) - listMonoPos < 400,
+    Check(windowsSource.find("g_uiListMono = buildMono(listPixelSize + 1.0f, true);") != std::string::npos,
           "BDD: List mono face is built at the list font size with mono optical compensation");
-    const size_t listEmphasisPos = windowsSource.find("g_uiListEmphasis = AddFontFromCandidates(");
-    Check(listEmphasisPos != std::string::npos &&
-          windowsSource.find("listPx,", listEmphasisPos) != std::string::npos &&
-          windowsSource.find("listPx,", listEmphasisPos) - listEmphasisPos < 400,
+    Check(windowsSource.find("g_uiListEmphasis = buildText(listPixelSize, uiEmphasisLatinBase, uiEmphasisCjkMerge);") != std::string::npos,
           "BDD: List emphasis face for headers is built at the list font size");
     Check(windowsSource.find("ImFont* GetUIListMono() {") != std::string::npos &&
           windowsSource.find("ImFont* GetUIListEmphasis() {") != std::string::npos,
@@ -3676,7 +3687,13 @@ void TestNaturalFilenameSortUsesSharedComparatorContract() {
     Check(utilsSource.find("int CompareNaturalUtf8(std::string_view lhs, std::string_view rhs)") != std::string::npos &&
           utilsSource.find("isAsciiDigit") != std::string::npos,
           "BDD: Utils.cpp implements natural compare by recognizing ASCII digit runs");
-    Check(dbSource.find("\"AURA_NATURAL\"") != std::string::npos &&
+    const std::string collationBody = ExtractFunctionBody(
+        ReadTextFile(dbSourcePath.parent_path() / "SqliteNaturalCollation.h"),
+        "int RegisterSqliteNaturalCollation(");
+    const std::string dbRegistration = ExtractFunctionBody(dbSource, "static void RegisterAuraNaturalCollation(");
+    Check(dbRegistration.find("HarkenSearch::RegisterSqliteNaturalCollation(db)") != std::string::npos &&
+          collationBody.find("sqlite3_create_collation(database, \"AURA_NATURAL\"") != std::string::npos &&
+          collationBody.find("return CompareNaturalUtf8(lhs, rhs);") != std::string::npos &&
           dbSource.find("idx_files_name_natural") != std::string::npos &&
           dbSource.find("idx_files_folder_name_natural") != std::string::npos &&
           dbSource.find("af.file_name COLLATE AURA_NATURAL") != std::string::npos,
@@ -3698,7 +3715,35 @@ void TestNaturalFilenameSortUsesSharedComparatorContract() {
 
 } // namespace
 
+static void TestFramePacing() {
+    using namespace harken::frame;
+    Check(Decide(true, true, false, false, false, 2.0, 3).delayMs == 0 &&
+          Decide(true, true, false, false, false, 2.1, 3).delayMs == 66,
+          "foreground idle only after two seconds");
+    Check(Decide(true, true, true, false, false, 5, 5).delayMs == 0 &&
+          Decide(true, true, false, false, true, 5, 5).delayMs == 0,
+          "playback and work keep focused rendering active");
+    Check(Decide(false, false, false, false, false, 5, 0.49).delayMs == 16 &&
+          Decide(false, true, false, false, false, 1.99, 3).delayMs == 16,
+          "interaction wakes a background window before other work");
+    Check(Decide(false, true, false, true, true, 5, 5).delayMs == 16 &&
+          Decide(false, true, false, false, true, 5, 5).delayMs == 33,
+          "scan completion takes priority over background work");
+    Check(Decide(false, true, false, false, false, 2, 2).delayMs == 66 &&
+          Decide(false, false, true, false, false, 5, 5).delayMs == 66 &&
+          Decide(false, false, false, false, false, 5, 0.5).delayMs == 250,
+          "visible or playing background windows differ from hidden idle windows");
+    Check(TimerInterval(30, 60, 16) == 1.0 / 30 && TimerInterval(60, 120, 0) == 1.0 / 60 &&
+          TimerInterval(120, 60, 0) == 1.0 / 120 && TimerInterval(144, 60, 0) == 1.0 / 144 &&
+          TimerInterval(0, 120, 0) == 1.0 / 120 && TimerInterval(0, 0, 0) == 1.0 / 60 &&
+          TimerInterval(144, 60, 250) == 0.25,
+          "frame cap and idle delay select the slower cadence");
+    Check(SwapInterval(0) == 0 && SwapInterval(30) == 1 && SwapInterval(60) == 1 &&
+          SwapInterval(120) == 0 && SwapInterval(144) == 0, "vsync follows the selected cap");
+}
+
 int main() {
+    TestFramePacing();
     TestForegroundPlaybackPausesUnrelatedBackgroundIo();
     TestBrowserMiniWaveformWorkerDoesNotRequireOpenDatabaseContract();
     TestWaveformRebuildPausesAllBackgroundIo();

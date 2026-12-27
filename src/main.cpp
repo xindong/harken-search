@@ -139,6 +139,7 @@
 #include "HarkenSearchThemeManager.h"   // 次世代视觉管理器
 // Audio drag card (waveform mini card that follows the cursor)
 #include "AudioDragCard.h"
+#include "DragRenderFile.h"
 #include "platform/animation_preferences.h"
 #include "HarkenSearchWidgets.h"        // Aris shared controls for core product flows
 #include "HarkenSearchMetrics.h"
@@ -221,6 +222,7 @@
 #include "clippackage/PackCommand.h"
 #include "clippackage/TrackView.h"
 #include "clippackage/ReaperDropPlan.h"
+#include "clippackage/ReaperProject.h"
 #include "CoverRebuildRecordProcessor.h"
 #include "CoverRebuildLifecycleWorkflow.h"
 #include "CoverRebuildBatchCommitWorkflow.h"
@@ -282,6 +284,7 @@
 #include "AsyncSnapshotWorker.h"
 #include "BetaFeatureFlags.h"
 #include "WaveformPresentationPolicy.h"
+#include "WaveformCacheRemoval.h"
 #include "WaveformExtractor.h"
 #include "WaveformRegionEditor.h"
 #include "MiniWaveformGeometry.h"
@@ -374,6 +377,9 @@ static std::string FeedbackErrorText(const CueviFeedback::Result& result) {
 #include "WwiseTransferPanel.h"    // F-034 S7: Transfer Panel UI
 #include "DawBridgeInstaller.h"    // AUR-P1-047: DAW bridge auto-installer
 #include "ReaperBridgeClient.h"
+#ifdef __APPLE__
+#include "platform/reaper_project_macos.h"
+#endif
 #include "nlohmann_json.hpp"
 #include "ImGuiAcrylicFader.h" // F-016b: Acrylic Art Fader v5.1
 
@@ -1071,7 +1077,7 @@ static bool SidebarClearAllGlyphButton(const char* id_str, const ImVec2& size_ar
 bool HorizontalSplitter(const char* id, float* panelHeight, float minHeight = 50.0f, float maxHeight = 500.0f, float width = 0.0f, bool growWhenDraggingDown = false);
 void MaybeSkipLeadingSilence(AppState& state);
 static void StartCoverBatchPaste(AppState& state, const std::vector<std::string>& targets);
-static void MarkScanReadyToWorkCoversSatisfied(AppState& state);
+void MarkScanReadyToWorkCoversSatisfied(AppState& state);
 using aura::search::HasAdvancedDbFilters;
 using aura::search::CompileSearchBufferKeywordForFilter;
 using aura::search::ApplyFileTypePolicyToFilter;
@@ -3417,30 +3423,6 @@ struct DragCardOrigin {
     std::wstring displayName;
 };
 
-#ifdef _WIN32
-static std::vector<float> BuildDragCardEnvelope(const std::vector<float>& peaks, int channels, int bars) {
-    if (peaks.empty() || bars <= 0) return {};
-    const int safeChannels = (std::max)(1, channels);
-    const int frames = (int)(peaks.size() / (size_t)safeChannels);
-    if (frames <= 0) return {};
-
-    std::vector<float> envelope((size_t)bars, 0.0f);
-    for (int frame = 0; frame < frames; ++frame) {
-        float framePeak = 0.0f;
-        for (int ch = 0; ch < safeChannels; ++ch) {
-            const size_t index = (size_t)(frame * safeChannels + ch);
-            if (index < peaks.size()) framePeak = (std::max)(framePeak, std::fabs(peaks[index]));
-        }
-        const int bar = (int)(((int64_t)frame * bars) / frames);
-        if (bar >= 0 && bar < bars) {
-            envelope[(size_t)bar] = (std::max)(envelope[(size_t)bar], framePeak);
-        }
-    }
-    for (float& value : envelope) value = std::clamp(value, 0.0f, 1.0f);
-    return envelope;
-}
-#endif
-
 static std::wstring DisplayNameForDragPath(const std::string& pathUtf8) {
     std::wstring wide = Utf8ToWide(pathUtf8);
     try {
@@ -3470,13 +3452,44 @@ static bool TryGetCachedDragPeaks(const std::string& pathUtf8, std::vector<float
     return false;
 }
 
+static HarkenSearch::AudioDragCard::CardSpec MakeAudioDragCard(
+        const std::vector<std::string>& files, const DragCardOrigin* origin) {
+    using namespace HarkenSearch::AudioDragCard;
+    HarkenSearch::AudioDragCard::CardSpec card;
+    if (origin && !origin->peaks.empty()) {
+        card.envelope = BuildDragCardEnvelope(origin->peaks, origin->peakChannels, kWaveBars);
+    } else {
+        std::vector<float> peaks;
+        int peakChannels = 1;
+        TryGetCachedDragPeaks(files[0], peaks, peakChannels);
+        card.envelope = BuildDragCardEnvelope(peaks, peakChannels, kWaveBars);
+    }
+    card.fileName = (origin && !origin->displayName.empty())
+                        ? origin->displayName
+                        : DisplayNameForDragPath(files[0]);
+    card.itemCount = (int)files.size();
+    card.hasSourceRect = origin && origin->hasSourceRect;
+    if (card.hasSourceRect) {
+        card.sourceLeft = origin->sourceRect.left;
+        card.sourceTop = origin->sourceRect.top;
+        card.sourceWidth = origin->sourceRect.right - origin->sourceRect.left;
+        card.sourceHeight = origin->sourceRect.bottom - origin->sourceRect.top;
+    }
+    card.animationsEnabled = Platform::Animation::ClientAreaAnimationEnabled();
+    return card;
+}
+
 #ifdef _WIN32
 void SuppressDefaultDragImage(IDataObject* dataObject);
 
 // Start drag operation for files
 #endif
 #ifdef __APPLE__
-bool StartMacAudioFileDrags(const std::vector<std::string>& paths);
+bool StartMacPluginFileDrag(const std::vector<std::string>& paths, const HarkenSearch::AudioDragCard::CardSpec& card,
+                            std::function<bool(int,int)> hit, bool& dropped);
+void* MacPluginWindowAt(int x,int y);
+void FinishMacPluginExit();
+bool StartMacAudioFileDrags(const std::vector<std::string>& paths, const HarkenSearch::AudioDragCard::CardSpec& card);
 #endif
 
 bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin = nullptr,
@@ -3524,27 +3537,7 @@ bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
         g_mainWindowHiddenForDrag = false;
 
         // 拖出波形小卡：文件名取源文件，波形优先用起拖处提供的峰值，其次读可见行缓存。
-        HarkenSearch::AudioDragCard::CardSpec card;
-        if (origin && !origin->peaks.empty()) {
-            card.envelope = BuildDragCardEnvelope(origin->peaks, origin->peakChannels, 76);
-        } else {
-            std::vector<float> peaks;
-            int peakChannels = 1;
-            TryGetCachedDragPeaks(files[0], peaks, peakChannels);
-            card.envelope = BuildDragCardEnvelope(peaks, peakChannels, 76);
-        }
-        card.fileName = (origin && !origin->displayName.empty())
-                            ? origin->displayName
-                            : DisplayNameForDragPath(files[0]);
-        card.itemCount = (int)files.size();
-        card.hasSourceRect = origin && origin->hasSourceRect;
-        if (card.hasSourceRect) {
-            card.sourceLeft = origin->sourceRect.left;
-            card.sourceTop = origin->sourceRect.top;
-            card.sourceWidth = origin->sourceRect.right - origin->sourceRect.left;
-            card.sourceHeight = origin->sourceRect.bottom - origin->sourceRect.top;
-        }
-        card.animationsEnabled = Platform::Animation::ClientAreaAnimationEnabled();
+        auto card = MakeAudioDragCard(files, origin);
         card.hideMainDelayMs = (shouldHideWindow && g_hwnd) ? g_hideWindowOnDragDelayMs : 0;
         card.onHideMainDelayElapsed = []() {
             // One-shot: minimize main window after a short delay (confirm drag)
@@ -3643,13 +3636,17 @@ bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* 
 #elif defined(__APPLE__)
     // AppKit runs the drag session on its own and returns at once, so the row
     // that called us stays active until it ends. One attempt per mouse press,
-    // like the modal Windows drag; no drag card or window hiding on macOS.
-    (void)origin;
+    // like the modal Windows drag.
     (void)fileFormat;
-    (void)inside; // plugin pages, which drop back into Harken, are Windows only
     if (files.empty() || g_isDragging || g_dragInitiated) return false;
     g_dragInitiated = true;
-    if (!StartMacAudioFileDrags(files)) {
+    auto card = MakeAudioDragCard(files, origin);
+    if (inside) {
+        ImGui::ClearActiveID();
+        return StartMacPluginFileDrag(files, card, [&](int x,int y) { return inside->over({x,y}); }, inside->dropped);
+    }
+    card.hideMainDelayMs = g_hideWindowOnDrag ? g_hideWindowOnDragDelayMs : 0;
+    if (!StartMacAudioFileDrags(files, card)) {
         if (g_appState) {
             g_appState->loadErrorToast = L(Misc_DragFailed);
             g_appState->loadErrorToastUntil = ImGui::GetTime() + 6.0;
@@ -3730,26 +3727,6 @@ static void TrackTempDragFile(const std::string& pathUtf8, std::shared_ptr<const
     }
 }
 
-#ifdef _WIN32
-// Create a temp "alias" for a file so the DAW sees a different filename (suffix), without altering the original.
-static std::string CreateTempAliasForFile(const std::string& originalPathUtf8, const std::string& desiredFileNameUtf8) {
-    std::string dirUtf8 = GetTempDragDirUtf8();
-    std::string dstUtf8 = dirUtf8 + desiredFileNameUtf8;
-
-    std::wstring wSrc = Utf8ToWide(originalPathUtf8);
-    std::wstring wDst = Utf8ToWide(dstUtf8);
-
-    // Try hardlink first (fast, no extra disk) - only works on same volume.
-    if (CreateHardLinkW(wDst.c_str(), wSrc.c_str(), nullptr) == 0) {
-        // Fallback to copy
-        Platform::FileSystem::CopyFile(originalPathUtf8, dstUtf8, false);
-    }
-
-    TrackTempDragFile(dstUtf8);
-    return dstUtf8;
-}
-#endif
-
 namespace drag_export {
 static void SplitFileNameUtf8(const std::string& pathUtf8, std::string& outStem, std::string& outExtWithDot) {
     try {
@@ -3802,10 +3779,6 @@ static DragCardOrigin MakeRegionDragOrigin(AudioEngine& engine, bool withSourceR
     return origin;
 }
 
-#ifdef __APPLE__
-bool StartMacAudioFileDrag(const std::string& path);
-#endif
-
 // Export region to temp file and start drag
 // Uses unified PrepareCurrentAudioForTransfer — same rules as Send-to-DAW
 void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFadeOutNorm,
@@ -3817,6 +3790,9 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
 #endif
     if (!engine.isLoaded()) return;
     if (g_isDragging) return;
+#ifdef __APPLE__
+    if (g_dragInitiated) return;
+#endif
 
     ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
 
@@ -3825,20 +3801,6 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
     if (PrepareCurrentAudioForTransfer(engine, files, error, regionFadeInNorm, regionFadeOutNorm,
                                        keepHarkenSearchProcessingSuffix, harkenMetaJson)) {
         ImGui::ClearActiveID();
-#ifdef __APPLE__
-        // One attempt per mouse press: list and browser rows call this every
-        // frame while the press is active, and AppKit returns at once.
-        g_dragInitiated = true;
-        if (StartMacAudioFileDrag(files.front())) {
-            MaybePausePlaybackOnInScopeDragStart();
-        } else {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
-            if (g_appState) {
-                g_appState->loadErrorToast = L(Misc_DragFailed);
-                g_appState->loadErrorToastUntil = ImGui::GetTime() + 6.0;
-            }
-        }
-#else
         DragCardOrigin regionOrigin = origin ? *origin : MakeRegionDragOrigin(engine, false, RECT{ 0, 0, 0, 0 });
         if (regionOrigin.displayName.empty()) {
             regionOrigin.displayName = DisplayNameForDragPath(engine.getFileInfo().filePath);
@@ -3848,7 +3810,6 @@ void StartRegionDrag(AudioEngine& engine, float regionFadeInNorm, float regionFa
             WaveformExtractor::ExtractExactMonoEnvelope(files.front(), 100, regionOrigin.peaks);
         }
         StartFileDrag(files, &regionOrigin);
-#endif
     } else {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
         extern HWND g_hwnd;
@@ -4055,18 +4016,21 @@ static bool PrepareCurrentAudioForTransfer(AudioEngine& engine,
         std::string tempDir = GetTempDragDirUtf8();
         if (tempDir.empty()) { outError = "Drag temporary directory unavailable"; return false; }
         std::string finalName = MakeUniqueDragName(tempDir, stem + suffix, ".wav");
-        std::string tempFile = tempDir + finalName;
+        const std::string tempFile = tempDir + finalName;
+        DragRenderFile output(tempFile, kStageNamedDragRender && !suffix.empty());
+        if (output.path().empty()) { outError = "Drag staging failed"; return false; }
 
         ExportRegionInfo info;
-        if (!engine.exportRegion(tempFile, regionFadeInNorm, regionFadeOutNorm, &info,
+        if (!engine.exportRegion(output.path(), regionFadeInNorm, regionFadeOutNorm, &info,
                                  &processingSnapshot)) {
             outError = engine.getLastExportError().empty() ? "Export failed" : engine.getLastExportError();
             return false;
         }
         uint64_t spotInTime = info.regionStartFrame;
         EmbedExtraParams embedStem;
-        EmbedTransferMetadata(tempFile, engine.getFileInfo().filePath, info.regionStartFrame, embedStem,
+        EmbedTransferMetadata(output.path(), engine.getFileInfo().filePath, info.regionStartFrame, embedStem,
                               &spotInTime, harkenMetaJson);
+        if (!output.publish()) { outError = "Drag file publication failed"; return false; }
         SpotRequest spot;
         spot.daw = "drag";
         spot.spotAsRegion = true;
@@ -4140,9 +4104,12 @@ static bool ExportFileWithCurrentTransferProcessing(AudioEngine& currentEngine,
     std::string stem, ext;
     drag_export::SplitFileNameUtf8(sourcePath, stem, ext);
     std::string tempDir = GetTempDragDirUtf8();
-    std::string finalName = MakeUniqueDragName(
-        tempDir, stem + BuildTransferSuffix(processingSnapshot, includeRegion, keepHarkenSearchProcessingSuffix), ".wav");
-    std::string tempFile = tempDir + finalName;
+    if (tempDir.empty()) { outError = "Drag temporary directory unavailable"; return false; }
+    const auto suffix = BuildTransferSuffix(processingSnapshot, includeRegion, keepHarkenSearchProcessingSuffix);
+    std::string finalName = MakeUniqueDragName(tempDir, stem + suffix, ".wav");
+    const std::string tempFile = tempDir + finalName;
+    DragRenderFile output(tempFile, kStageNamedDragRender && !suffix.empty());
+    if (output.path().empty()) { outError = "Drag staging failed"; return false; }
 
     const bool useCurrentEngineRegion =
         includeRegion &&
@@ -4159,7 +4126,7 @@ static bool ExportFileWithCurrentTransferProcessing(AudioEngine& currentEngine,
     uint32_t channels = currentEngineMatchesSource ? currentEngine.getFileInfo().channels : 0;
     if (useCurrentEngineRegion) {
         ExportRegionInfo info;
-        if (!currentEngine.exportRegion(tempFile, regionFadeInNorm, regionFadeOutNorm, &info,
+        if (!currentEngine.exportRegion(output.path(), regionFadeInNorm, regionFadeOutNorm, &info,
                                         &processingSnapshot)) {
             outError = currentEngine.getLastExportError().empty() ? "Export failed" : currentEngine.getLastExportError();
             return false;
@@ -4170,14 +4137,15 @@ static bool ExportFileWithCurrentTransferProcessing(AudioEngine& currentEngine,
         sampleRate = info.sampleRate;
         channels = info.channels;
     } else {
-        if (!currentEngine.exportFileProcessed(sourcePath, tempFile, &processingSnapshot)) {
+        if (!currentEngine.exportFileProcessed(sourcePath, output.path(), &processingSnapshot)) {
             outError = currentEngine.getLastExportError().empty() ? "Export failed" : currentEngine.getLastExportError();
             return false;
         }
     }
     uint64_t spotInTime = regionStartFrame;
     EmbedExtraParams embedStem;
-    EmbedTransferMetadata(tempFile, sourcePath, regionStartFrame, embedStem, &spotInTime, harkenMetaJson);
+    EmbedTransferMetadata(output.path(), sourcePath, regionStartFrame, embedStem, &spotInTime, harkenMetaJson);
+    if (!output.publish()) { outError = "Drag file publication failed"; return false; }
     SpotRequest spot;
     spot.daw = "drag";
     spot.spotAsRegion = includeRegion;
@@ -4222,6 +4190,16 @@ static bool BuildTransferPayloadForPaths(AudioEngine& engine,
     outFiles.reserve(count);
     for (size_t i = 0; i < count; ++i) {
         if (sourcePaths[i].empty()) continue;
+
+        if (harken::reaper_project::AppEnabled && harken::reaper_project::IsProjectPath(sourcePaths[i])) {
+            const auto native = harken::reaper_project::NativeTransferPath(Utf8ToPath(sourcePaths[i]));
+            if (native.empty()) {
+                outError = "REAPER 工程文件缺失或无法读取";
+                return false;
+            }
+            outFiles.push_back(PathToUtf8(native));
+            continue;
+        }
 
         std::string normalizedPath = sourcePaths[i];
 #ifdef _WIN32
@@ -5678,6 +5656,12 @@ static void DispatchPreparedSendToDAW(AppState& state,
                                       std::vector<std::string> files,
                                       HarkenSearch::CubaseAdapter::TransferActionKind transferAction) {
     const bool isReaperPipe = IsReaperNamedPipeTarget(target);
+    if (!isReaperPipe && std::any_of(files.begin(), files.end(), [](const std::string& path) {
+            return harken::reaper_project::IsProjectPath(path);
+        })) {
+        PublishDawSendFailure(state, LedgerText("REAPER 工程只能发送到 REAPER"));
+        return;
+    }
     const bool keepHarkenSearchProcessingSuffix = state.settings.keepHarkenSearchOutputProcessingSuffix;
     DawTarget targetCopy = target;
     if (!state.dawSendFeedback.begin(static_cast<int>(files.size()))) return;
@@ -5694,6 +5678,19 @@ static void DispatchPreparedSendToDAW(AppState& state,
         bool bridgeKeyed = false;
 
         if (isReaperPipe) {
+#ifdef __APPLE__
+            if (!files.empty() && std::all_of(files.begin(), files.end(), [](const auto& file) {
+                    return harken::reaper_project::IsProjectPath(file);
+                })) {
+                using Platform::ReaperMac::SendStatus;
+                const auto result = Platform::ReaperMac::SendProjects(files, status);
+                if (result == SendStatus::Offline) status = L(ReaperProject_NoReceiver);
+                if (result == SendStatus::Unconfirmed) status = L(ReaperProject_NoReply);
+                const bool ok = result == SendStatus::Sent;
+                feedback.sent = ok ? feedback.total : 0;
+                feedback.outcome = ClassifyDawSendResult(ok, feedback.sent, feedback.total);
+            } else
+#endif
             if (PrepareReaperBridgeForSend(targetCopy, status, &bridgeSnap, &bridgeKeyed)) {
                 auto result = HarkenSearch::ReaperBridge::SendFiles(
                     files,
@@ -5755,6 +5752,18 @@ static void SendToDAWForPaths(AppState& state,
     }
 
     DispatchPreparedSendToDAW(state, target, std::move(files), transferAction);
+}
+
+int harken::clippackage::ReaperProjectSendTarget(const AppState& state) {
+    const auto& targets = state.settings.dawTargets;
+    const auto target = std::find_if(targets.begin(), targets.end(), [](const DawTarget& candidate) {
+        return candidate.enabled && IsReaperNamedPipeTarget(candidate);
+    });
+    return target == targets.end() ? -1 : static_cast<int>(target - targets.begin());
+}
+
+void harken::clippackage::SendReaperProject(AppState& state, const std::string& path) {
+    SendToDAWForPaths(state, ReaperProjectSendTarget(state), {path});
 }
 
 static void OpenTransferDialogForRecords(AppState& state, const std::vector<AudioRecord>& records) {
@@ -5870,6 +5879,19 @@ void LoadAudioSettingsEarly(AppState& state) {
 
 // F-034: forward declaration (defined just before SaveAppSettings)
 static void InitDefaultColumnPresets(AppState& state);
+
+// The Mac dial can select Music without exposing the separate beta toggle.
+// Windows keeps its column-only wheel and drag behavior.
+#ifdef __APPLE__
+static constexpr bool kSyncModeOnPresetSelection = true;
+#else
+static constexpr bool kSyncModeOnPresetSelection = false;
+#endif
+
+static bool CanUseMusicMode() {
+    return HarkenSearch::BetaFeatureFlags::kExposeMusicModeSwitch ||
+           (kSyncModeOnPresetSelection && ProductEdition::hasFeature("music_analysis"));
+}
 
 static constexpr int kCacheWaveformsOnScanSchema = 2;
 
@@ -6105,8 +6127,7 @@ void LoadAppSettings(AppState& state) {
 
     // Product mode (F-033)
     state.settings.productMode = (ProductMode)ParseInt(kv["productMode"], (int)state.settings.productMode);
-    if (!HarkenSearch::BetaFeatureFlags::kExposeMusicModeSwitch &&
-        state.settings.productMode == ProductMode::Music) {
+    if (state.settings.productMode == ProductMode::Music && !CanUseMusicMode()) {
         state.settings.productMode = ProductMode::SFX;
     }
 
@@ -7475,10 +7496,8 @@ void SaveAppSettings(const AppState& state) {
     (void)TrySaveAppSettings(state);
 }
 
-// F-033: consumed once per frame after ImGui::Render() by the main loop in
-// WindowsMain.cpp. Kept here because it touches file-static caches
-// (g_miniWaveTextureCache / g_pendingMiniWaveTextureScheduler) defined in this
-// translation unit. Declared extern in WindowsMain.cpp.
+// Both hosts consume the queued target after RenderUI and FlushSettingsDirty.
+// Keep the cache updates here alongside the file-static waveform caches.
 //
 // WHY deferred: productMode drives many Music-only branches (Module 2.5 Key+BPM,
 // Module 3.5 BPM/TAP, multi-channel waveform). Flipping the flag mid-frame
@@ -7502,10 +7521,10 @@ static void ApplyDeferredProductModeChange(AppState& state, ProductMode newMode)
     state.waveformCache.clear();
     state.clearPendingWaveforms();
     state.waveformFailed.clear();
-    for (auto& [path, tex] : g_miniWaveTextureCache) {
-        if (tex.textureId != 0) {
-            DeleteMiniWaveTexture(tex.textureId);
-        }
+    // Draw commands for this frame can still reference the old waveforms.
+    // Both hosts flush these IDs after rendering all viewports.
+    for (auto& entry : g_miniWaveTextureCache) {
+        g_deferredMiniWaveTextureDeletes.Queue(entry.second.textureId);
     }
     g_miniWaveTextureCache.clear();
     g_pendingMiniWaveTextureScheduler.clear();
@@ -7513,8 +7532,7 @@ static void ApplyDeferredProductModeChange(AppState& state, ProductMode newMode)
 }
 
 static void QueueDeferredProductModeChange(AppState& state, ProductMode newMode) {
-    if (!HarkenSearch::BetaFeatureFlags::kExposeMusicModeSwitch &&
-        newMode == ProductMode::Music) {
+    if (newMode == ProductMode::Music && !CanUseMusicMode()) {
         state.pendingProductModeToggle = false;
         state.pendingProductModeTarget = -1;
         return;
@@ -7550,8 +7568,7 @@ void ProcessPendingProductModeToggle(AppState& state) {
     }
     state.pendingProductModeToggle = false;
     state.pendingProductModeTarget = -1;
-    if (!HarkenSearch::BetaFeatureFlags::kExposeMusicModeSwitch &&
-        targetMode == ProductMode::Music) {
+    if (targetMode == ProductMode::Music && !CanUseMusicMode()) {
         return;
     }
     ApplyDeferredProductModeChange(state, targetMode);
@@ -7591,6 +7608,21 @@ static bool RenderPresetDial(AppState& state) {
 
     const float dt = GetIO().DeltaTime;
 
+    auto selectPreset = [&](int index) {
+        *pLastApplied = (float)index;
+        state.activeColumnPreset = index;
+        state.columnViewPreset = state.columnPresets[index].builtIn ? index + 1 : 0;
+        state.columnViewPresetDirty = true;
+        state.columnPresetDirty = true;
+        changed = true;
+        if (kSyncModeOnPresetSelection) {
+            QueueProductModeSyncForPreset(state, index);
+            // The deferred change saves both fields together at frame end.
+            if (state.pendingProductModeToggle) return;
+        }
+        SaveAppSettings(state);
+    };
+
 // Drag + scroll wheel handling
     bool hovered, held;
     ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_MouseButtonLeft);
@@ -7617,24 +7649,15 @@ static bool RenderPresetDial(AppState& state) {
         *pScroll = ImLerp(*pScroll, target, ImSaturate(10.0f * dt));
 
         // Apply preset immediately when scroll settles on a new real index.
-        // Wheel/drag changes only update visible columns — explicit click/menu
-        // entry (line ~4723) keeps the library_type sync.
         int snapIdx = (int)roundf(*pScroll);
         if (fabsf(*pScroll - (float)snapIdx) < 0.08f &&
             snapIdx >= 0 && snapIdx < N &&
             (float)snapIdx != *pLastApplied) {
-            *pLastApplied = (float)snapIdx;
-            state.activeColumnPreset = snapIdx;
-            state.columnViewPreset   = state.columnPresets[snapIdx].builtIn ? snapIdx + 1 : 0;
-            state.columnViewPresetDirty = true;
-            state.columnPresetDirty     = true;
-            changed = true;
-            SaveAppSettings(state);
+            selectPreset(snapIdx);
         }
     }
 
 // Release logic (drag)
-    // Same as wheel: drag-release only updates visible columns, not library_type.
     if (IsItemDeactivated()) {
         if (fabsf(*pScroll - (-1.0f)) < 0.25f) {
             *pAddArmedF = 1.0f;
@@ -7642,13 +7665,7 @@ static bool RenderPresetDial(AppState& state) {
             int newIdx = (int)roundf(*pScroll);
             newIdx = ImClamp(newIdx, 0, N - 1);
             if (newIdx != state.activeColumnPreset) {
-                *pLastApplied = (float)newIdx;
-                state.activeColumnPreset = newIdx;
-                state.columnViewPreset   = state.columnPresets[newIdx].builtIn ? newIdx + 1 : 0;
-                state.columnViewPresetDirty = true;
-                state.columnPresetDirty     = true;
-                changed = true;
-                SaveAppSettings(state);
+                selectPreset(newIdx);
             }
         }
         *pDragAccum = 0.0f;
@@ -11039,6 +11056,12 @@ public:
     void markAnalysisComplete() override { state_.pendingBpm.isAnalyzing = false; }
     void applyPendingUpdate(
         const aura::music_analysis::SingleMusicPendingUpdate& update) override {
+#ifdef __APPLE__
+        // An explicit Key action has no tempo result to present. The common
+        // workflow already persisted the key and refreshed the matching row.
+        if (state_.keyOnlyGeneration != 0 &&
+            state_.keyOnlyGeneration == state_.bpmGeneration) return;
+#endif
         if (update.applyBpm) {
             state_.pendingBpm.bpm = update.bpm;
             state_.pendingBpm.confidence = update.bpmConfidence;
@@ -11063,6 +11086,9 @@ public:
     void applyKeyToFirstMatchingRecord(
         std::int64_t fileId, const std::string& key,
         const std::string& camelot, float confidence) override {
+#ifdef __APPLE__
+        if (fileId == state_.currentFileId) ++state_.musicKeyRevision;
+#endif
         for (auto& record : state_.searchResults) {
             if (record.id != fileId) continue;
             record.musicalKey = key;
@@ -11189,29 +11215,6 @@ void PumpDeferredWaveformDetail(AppState& state) {
     s_lastMismatchLog.clear();
 #endif
 
-}
-
-// 移除整个目录后用它一次清完，避免逐个文件查表/删纹理造成的界面卡顿。
-static void ClearWaveformUiCachesForFolderPrefix(AppState& state, const std::string& folderPrefix) {
-    if (folderPrefix.empty()) return;
-    const auto hasPrefix = [&](const std::string& path) {
-        return path.size() >= folderPrefix.size() &&
-            _strnicmp(path.c_str(), folderPrefix.c_str(), folderPrefix.size()) == 0;
-    };
-    for (auto it = state.waveformCache.begin(); it != state.waveformCache.end();) {
-        it = hasPrefix(it->first) ? state.waveformCache.erase(it) : std::next(it);
-    }
-    for (auto it = state.waveformFailed.begin(); it != state.waveformFailed.end();) {
-        it = hasPrefix(*it) ? state.waveformFailed.erase(it) : std::next(it);
-    }
-    for (auto it = state.waveformMiniCacheMiss.begin(); it != state.waveformMiniCacheMiss.end();) {
-        it = hasPrefix(*it) ? state.waveformMiniCacheMiss.erase(it) : std::next(it);
-    }
-    for (auto it = g_miniWaveTextureCache.begin(); it != g_miniWaveTextureCache.end();) {
-        if (!hasPrefix(it->first)) { ++it; continue; }
-        if (it->second.textureId != 0) DeleteMiniWaveTexture(it->second.textureId);
-        it = g_miniWaveTextureCache.erase(it);
-    }
 }
 
 static void ClearWaveformUiCachesForPath(AppState& state, const std::string& filePath) {
@@ -12612,6 +12615,13 @@ static bool SwitchDatabase(AppState& state,
     state.folderRemovalPhase = HarkenSearch::LibraryTaskPhase::Idle;
     state.folderRemovalDetails = false;
     state.backfillQueue.onDbClosing(state.backfillDbGeneration);
+#ifdef __APPLE__
+    // IDs may be reused in the next library. Discard late analysis results.
+    ++state.bpmGeneration;
+    ++state.musicKeyRevision;
+    state.musicAnalyzer.cancelAll();
+    state.pendingBpm = {};
+#endif
 
 // 主线程必须做的事：GPU 资源释放 + UI 数据结构清理（一帧内完成）
     state.sameFolderScanActive = false;
@@ -17166,8 +17176,17 @@ void FinalizeFolderSubtreeDbRemoval(AppState& state,
             })) {
         state.clearSelection();
     }
-    // 目录移除：按前缀一次清完，逐条遍历在万级文件时会明显卡一下。
-    ClearWaveformUiCachesForFolderPrefix(state, canonTarget + "\\");
+#ifdef _WIN32
+    const std::string folderPrefix = canonTarget + "\\";
+    aura::waveform::ClearWaveformUiCachesMatching(state, g_miniWaveTextureCache, [&](const std::string& path) {
+        return path.size() >= folderPrefix.size() &&
+            _strnicmp(path.c_str(), folderPrefix.c_str(), folderPrefix.size()) == 0;
+    }, DeleteMiniWaveTexture);
+#else
+    // Use the committed row paths so case-distinct Mac folders keep their cache entries.
+    aura::waveform::ClearRemovedWaveformUiCaches(
+        state, g_miniWaveTextureCache, result.removedPaths, DeleteMiniWaveTexture);
+#endif
     if (loadedFileRemoved || currentRecordRemoved) {
         state.audioEngine.stop();
         state.audioEngine.clearCurrentWaveformVisual();
@@ -18346,66 +18365,6 @@ void PersistPlaylistQuickBarOrderFromCurrent(AppState& state) {
         if (pl.id > 0) state.settings.playlistQuickBarOrder.push_back(pl.id);
     }
 }
-
-#ifdef _WIN32
-static std::string FormatReaperImportResultMessage(const Database::PlaylistImportResult& result,
-                                                   const std::string& playlistName,
-                                                   bool success) {
-    std::ostringstream msg;
-    if (success) {
-        msg << "Imported REAPER MediaDB/FileList into Harken Search.\n\n"
-            << "Playlist: " << playlistName << "\n";
-    } else {
-        msg << "REAPER MediaDB/FileList import failed.";
-        if (!result.error.empty()) msg << "\n\n" << result.error;
-        msg << "\n\n";
-    }
-    msg << "Parsed FILE rows: " << result.parsedFiles << "\n"
-        << "Unique paths: " << result.uniqueFiles << "\n"
-        << "Duplicate FILE rows: " << result.duplicateInputFiles << "\n"
-        << "Imported into current Harken Search DB: " << result.indexedFiles << "\n"
-        << "Usable in current Harken Search DB: " << result.matchedFiles << "\n"
-        << "Added to playlist: " << result.addedFiles << "\n"
-        << "Missing/unusable paths: " << result.missingFiles << "\n"
-        << "Missing on disk: " << result.missingOnDiskFiles << "\n"
-        << "Unsupported files: " << result.unsupportedFiles << "\n"
-        << "Failed DB imports: " << result.failedIndexFiles;
-    return msg.str();
-}
-
-static void PumpReaperFileListImportResult(AppState& state) {
-    if (!state.reaperImportResultReady.exchange(false, std::memory_order_acq_rel)) return;
-
-    Database::PlaylistImportResult result;
-    std::string playlistName;
-    {
-        std::lock_guard<std::mutex> lk(state.reaperImportResultMutex);
-        result = state.reaperImportResult_;
-        playlistName = state.reaperImportPlaylistName_;
-    }
-
-    const bool success = result.playlistId > 0 && result.error.empty();
-    if (success) {
-        state.playlists = state.database.getAllPlaylists();
-        if (std::find(state.settings.playlistQuickBarOrder.begin(),
-                      state.settings.playlistQuickBarOrder.end(),
-                      result.playlistId) == state.settings.playlistQuickBarOrder.end()) {
-            state.settings.playlistQuickBarOrder.push_back(result.playlistId);
-            SaveAppSettings(state);
-        }
-        ApplyPlaylistQuickBarOrder(state);
-        state.database.rebuildFolderIndex();
-        StartDeferredSidebarBootstrap(state, true, false);
-        state.invalidateCoverWallAfterDatabaseContentChange();
-        ActivatePlaylistView(state, result.playlistId, false, true);
-    }
-
-    state.scanSummaryToastUntil = ImGui::GetTime() + 10.0;
-    Platform::ShowMessageBox(g_hwnd,
-                Utf8ToWide(FormatReaperImportResultMessage(result, playlistName, success)).c_str(),
-                Lw(MB_ReaperImportTitle).c_str(),                MB_OK | (success ? MB_ICONINFORMATION : MB_ICONWARNING));
-}
-#endif
 
 static bool MovePlaylistQuickBarItem(AppState& state, int64_t movedId, int64_t targetId) {
     if (movedId <= 0 || targetId <= 0 || movedId == targetId) return false;
@@ -20622,7 +20581,7 @@ static void RenderSidebarPanelContent(AppState& state, const char* idScope) {
                     ImGui::EndPopup();
                 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
                 NotePluginPlaylist(pl.id);
 #endif
                 if (ImGui::BeginDragDropTarget()) {
@@ -20807,6 +20766,7 @@ static void BeginInfoMetadataEdit(AppState& state, const AudioRecord& record) {
     state.metadataBatchIds.clear();
     for (const auto& item:state.infoEditRecords) state.metadataBatchIds.push_back(item.id);
     state.metadataEditFileId=record.id;
+    state.infoEditViewMode=state.viewMode;
     state.infoEditSelectionId=record.id;
     state.infoEditDatabasePath=state.database.getMainDbPath();
     state.infoEditVisibleMask=state.settings.infoPages.visibleMask;
@@ -20923,6 +20883,50 @@ static bool SaveInfoMetadataDraft(AppState& state) {
     return true;
 }
 
+#ifdef __APPLE__
+static void CancelInfoMetadataLeave(AppState& state) {
+    if (!state.infoEditSession.CancelLeave()) return;
+    state.infoEditAfterLeave = {};
+    state.infoEditError.clear();
+
+    if (state.viewMode == ViewMode::Browser) state.viewMode = state.infoEditViewMode;
+
+    // A click may already have changed selection and started another preview.
+    // Restore by identity, never by the row number before a sort or refresh.
+    const auto& rows = state.searchResults;
+    const auto edited = std::find_if(rows.begin(), rows.end(), [&](const AudioRecord& row) {
+        return row.id == state.metadataEditFileId;
+    });
+    if (edited == rows.end()) {
+        // A new filter may hide the row. Keep the captured draft and its write
+        // target intact, but don't ask again until the next selection change.
+        const int selected = state.selectedResultIndex;
+        state.infoEditSelectionId = selected >= 0 && selected < static_cast<int>(rows.size())
+            ? rows[selected].id : state.currentFileId;
+        return;
+    }
+    state.infoEditSelectionId = edited->id;
+    const int index = static_cast<int>(edited - rows.begin());
+    if (state.selectedResultIndex == index) return;
+    state.clearSelection();
+    state.selectedIndicesSet.insert(index);
+    if (state.metadataBatchMode) {
+        const std::set<int64_t> ids(state.metadataBatchIds.begin(), state.metadataBatchIds.end());
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+            if (ids.count(rows[i].id)) state.selectedIndicesSet.insert(i);
+        }
+    }
+    state.lastClickedIndex = index;
+    state.scrollToSelected = true;
+    state.audioEngine.stop();
+    state.beginAudioTargetFromSearchResult(index);
+    state.audioEngine.loadFileAsync(edited->filePath, false);
+    ResetWaveformZoom(state);
+    ScheduleDeferredWaveformDetail(state, edited->filePath, AppState::WAVEFORM_DEFAULT_DETAIL_PEAKS);
+    state.syncToTab();
+}
+#endif
+
 void RenderInfoMetadataLeavePrompt(AppState& state) {
     const char* title=L(Info_SaveBeforeLeaving);
     // 后台保存完成时状态已经解了，这一帧只负责把弹窗收掉。
@@ -20931,6 +20935,9 @@ void RenderInfoMetadataLeavePrompt(AppState& state) {
     bool resolved=false;
     if (aura::ui::BeginAlertDialog(title,title,ImGuiWindowFlags_AlwaysAutoResize,false)) {
         if (!state.infoEditSession.awaitingChoice) {
+            // BeginAlertDialog positions the cursor below its caption. Even the
+            // final frame after an async save must submit a content item.
+            ImGui::Dummy(ImVec2(0, 0));
             ImGui::CloseCurrentPopup();
         } else {
         ImGui::TextUnformatted(L(Info_SaveBeforeLeavingBody));
@@ -20946,6 +20953,14 @@ void RenderInfoMetadataLeavePrompt(AppState& state) {
         ImGui::SameLine();
         const bool no=aura::ui::ActionButton(L(Info_SaveNo),ImVec2(140,0), aura::ui::ButtonVariant::Quiet);
         ThemeInspector::RegisterLastItem("info.saveNo",L(Info_SaveNo),"src/main.cpp");
+#ifdef __APPLE__
+        ImGui::SameLine();
+        const bool cancel = aura::ui::ActionButton(L(Cancel), ImVec2(140,0), aura::ui::ButtonVariant::Secondary);
+        if (!saving && !yes && !no && (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+            CancelInfoMetadataLeave(state);
+            ImGui::CloseCurrentPopup();
+        }
+#endif
         if (saving) ImGui::EndDisabled();
         if (!saving && (yes || no)) {
             if (!yes) {
@@ -25202,7 +25217,7 @@ static void CommitScanCompletionState(AppState& state) {
     }
 }
 
-static void MarkScanReadyToWorkCoversSatisfied(AppState& state) {
+void MarkScanReadyToWorkCoversSatisfied(AppState& state) {
     std::lock_guard<std::recursive_mutex> lk(state.scanReadyToWorkMutex);
     if (!state.scanReadyToWorkCoverPostProcessPending) return;
     state.scanReadyToWorkCoverPostProcessPending = false;
@@ -25630,62 +25645,57 @@ static bool GenerateSpectrogramPixels(const std::string& filePath, std::vector<u
     return true;
 }
 
-// OpenGL PBO (Pixel Buffer Object) 扩展与底层加速
+// Spectrogram results are independent requests. A buffer can be reused,
+// but its previous pixels must never be submitted for the next request.
+#ifdef __APPLE__
+static GLuint s_spectrogramBuffers[2]{};
+static unsigned s_nextSpectrogramBuffer = 0;
 
-#ifndef GL_PIXEL_UNPACK_BUFFER
-#define GL_PIXEL_UNPACK_BUFFER 0x88EC
-#define GL_STREAM_DRAW 0x88E0
-#define GL_WRITE_ONLY 0x88B9
-#endif
-
-#ifndef GLsizeiptr
-typedef ptrdiff_t GLsizeiptr;
-#endif
-
-#ifdef _WIN32
-typedef void (WINAPI * PFNGLGENBUFFERSPROC) (GLsizei n, GLuint *buffers);
-typedef void (WINAPI * PFNGLBINDBUFFERPROC) (GLenum target, GLuint buffer);
-typedef void (WINAPI * PFNGLBUFFERDATAPROC) (GLenum target, GLsizeiptr size, const void *data, GLenum usage);
-typedef void* (WINAPI * PFNGLMAPBUFFERPROC) (GLenum target, GLenum access);
-typedef GLboolean (WINAPI * PFNGLUNMAPBUFFERPROC) (GLenum target);
-
-static PFNGLGENBUFFERSPROC glGenBuffers = nullptr;
-static PFNGLBINDBUFFERPROC glBindBuffer = nullptr;
-static PFNGLBUFFERDATAPROC glBufferData = nullptr;
-static PFNGLMAPBUFFERPROC glMapBuffer = nullptr;
-static PFNGLUNMAPBUFFERPROC glUnmapBuffer = nullptr;
-#endif
-
-static bool s_pboInitialized = false;
-static GLuint s_pboIds[2] = {0, 0};
-static int s_pboIndex = 0;
-
-static void InitOpenGLPBO() {
-    if (s_pboInitialized) return;
-#ifdef _WIN32
-    glGenBuffers = (PFNGLGENBUFFERSPROC)wglGetProcAddress("glGenBuffers");
-    glBindBuffer = (PFNGLBINDBUFFERPROC)wglGetProcAddress("glBindBuffer");
-    glBufferData = (PFNGLBUFFERDATAPROC)wglGetProcAddress("glBufferData");
-    glMapBuffer = (PFNGLMAPBUFFERPROC)wglGetProcAddress("glMapBuffer");
-    glUnmapBuffer = (PFNGLUNMAPBUFFERPROC)wglGetProcAddress("glUnmapBuffer");
-
-    if (glGenBuffers && glBindBuffer && glBufferData && glMapBuffer && glUnmapBuffer) {
-        glGenBuffers(2, s_pboIds);
-        s_pboInitialized = true;
-    }
-#endif
+void ReleaseSpectrogramUploadBuffers() {
+    glDeleteBuffers(2, s_spectrogramBuffers);
+    s_spectrogramBuffers[0] = s_spectrogramBuffers[1] = 0;
+    s_nextSpectrogramBuffer = 0;
 }
 
-// Non-blocking ping-pong texture uploader.
+static bool StageSpectrogramPixels(const uint8_t* pixels, size_t bytes) {
+    if (!s_spectrogramBuffers[0]) glGenBuffers(2, s_spectrogramBuffers);
+    const GLuint buffer = s_spectrogramBuffers[s_nextSpectrogramBuffer];
+    if (!buffer) return false;
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+    // Orphan storage first so pending transfers can finish without a CPU wait.
+    glBufferData(GL_PIXEL_UNPACK_BUFFER, bytes, nullptr, GL_STREAM_DRAW);
+    GLint capacity = 0;
+    glGetBufferParameteriv(GL_PIXEL_UNPACK_BUFFER, GL_BUFFER_SIZE, &capacity);
+    if (capacity <= 0 || static_cast<size_t>(capacity) != bytes) return false;
+    void* mapped = glMapBuffer(GL_PIXEL_UNPACK_BUFFER, GL_WRITE_ONLY);
+    if (!mapped) return false;
+    std::memcpy(mapped, pixels, bytes);
+    if (!glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER)) return false;
+    s_nextSpectrogramBuffer ^= 1;
+    return true;
+}
+#else
+#ifndef GL_PIXEL_UNPACK_BUFFER
+#define GL_PIXEL_UNPACK_BUFFER 0x88EC
+#endif
+#endif
+
 static void UploadSpectrogramTexture(GLuint& texId, int& outWidth, int& outHeight,
                                      const std::vector<uint8_t>& pixels, int texWidth, int texHeight) {
     DIAG_SCOPED_DETAIL("Spectrogram", "uploadTexture");
     if (pixels.empty() || texWidth <= 0 || texHeight <= 0) return;
-    InitOpenGLPBO();
-
-    size_t dataSize = (size_t)texWidth * texHeight * 4;
-
-    bool needsDirectUpload = false;
+    const size_t bytes = static_cast<size_t>(texWidth) * texHeight * 4;
+    if (pixels.size() < bytes) return;
+#ifdef __APPLE__
+    GLint previousBuffer = 0;
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previousBuffer);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+#else
+    using BindBuffer = void (WINAPI*)(GLenum, GLuint);
+    static const auto bindBuffer = reinterpret_cast<BindBuffer>(wglGetProcAddress("glBindBuffer"));
+    if (bindBuffer) bindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+#endif
+    const bool resized = !texId || outWidth != texWidth || outHeight != texHeight;
     if (texId == 0) {
         glGenTextures(1, &texId);
         if (texId != 0) {
@@ -25699,52 +25709,30 @@ static void UploadSpectrogramTexture(GLuint& texId, int& outWidth, int& outHeigh
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texWidth, texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        needsDirectUpload = true; // PBO 尚未填充，首次必须直传
-    } else if (outWidth != texWidth || outHeight != texHeight) {
-        glBindTexture(GL_TEXTURE_2D, texId);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texWidth, texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        needsDirectUpload = true; // 尺寸变化，PBO 旧数据无效
     } else {
         glBindTexture(GL_TEXTURE_2D, texId);
     }
-
-    // Spectrogram uploads are request-scoped, not per-frame streaming. Upload
-    // the current CPU pixels directly so same-size refreshes cannot submit a
-    // stale ping-pong PBO and visually double/ghost the waveform layer.
-    if (glBindBuffer) {
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    if (resized) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texWidth, texHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     }
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    if (!needsDirectUpload) {
+    const void* source = pixels.data();
+#ifdef __APPLE__
+    const bool buffered = StageSpectrogramPixels(pixels.data(), bytes);
+    if (buffered) source = nullptr; // offset zero in the buffer just filled
+    else glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+#endif
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, source);
+#ifdef __APPLE__
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, static_cast<GLuint>(previousBuffer));
+    if (std::getenv("HARKEN_FRAME_PACING_PROBE")) {
+        std::fprintf(stderr, "[spectrum] pbo=%d size=%dx%d bytes=%zu buffer=%u\n",
+            buffered, texWidth, texHeight, bytes, buffered ? s_spectrogramBuffers[s_nextSpectrogramBuffer ^ 1] : 0);
+    }
+#else
+    if (!resized) {
         DIAG_ACTION_FMT("Spectrogram", "DirectUploadCurrentPixels: tex=%dx%d", texWidth, texHeight);
     }
-    outWidth = texWidth;
-    outHeight = texHeight;
-    return;
-
-    if (needsDirectUpload || !s_pboInitialized) {
-        // 首次或尺寸变化：直接上传，避免 PBO 未填充导致纹理显示垃圾/旧数据
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    } else {
-        // 乒乓缓冲：当前帧用 PBO_A 上传，同时向 PBO_B 写数据
-        s_pboIndex = (s_pboIndex + 1) % 2;
-        int nextIndex = (s_pboIndex + 1) % 2;
-
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, s_pboIds[s_pboIndex]);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_RGBA, GL_UNSIGNED_BYTE, 0);
-
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, s_pboIds[nextIndex]);
-        glBufferData(GL_PIXEL_UNPACK_BUFFER, dataSize, 0, GL_STREAM_DRAW);
-        void* ptr = glMapBuffer(GL_PIXEL_UNPACK_BUFFER, GL_WRITE_ONLY);
-        if (ptr) {
-            memcpy(ptr, pixels.data(), dataSize);
-            glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
-        }
-
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-    }
-
+#endif
     outWidth = texWidth;
     outHeight = texHeight;
 }
@@ -31205,7 +31193,7 @@ void RenderHybridWaveformDock(AppState& state, float x, float y, float width, fl
 
         auto wfPtr = state.audioEngine.getWaveformData();
         const auto& fileInfo = state.audioEngine.getFileInfo();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
         NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
 #endif
 
@@ -33022,6 +33010,8 @@ static void ResetScanDialogResult(AppState& state) {
 
 }
 
+#include "ReaperFileListImportUI.inl"
+
 static void ScanDialogNextAction(float width) {
     const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
     if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right)
@@ -33832,6 +33822,9 @@ static std::string RenderUndoMenuLabel(LStr emptyLabel, LStr actionFormat, std::
     return label.Render();
 }
 
+static void PumpFrameResults(AppState& state);
+static void PumpFrameScanCompletion(AppState& state);
+
 void RenderUI(AppState& state) {
 #ifdef __APPLE__
     state.visibleFilePaths.clear();
@@ -33846,7 +33839,7 @@ void RenderUI(AppState& state) {
 #endif
     PumpExternalAiWriteBridge(state);
     PumpExternalAiMetadataRefresh(state);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
     StartPlugins(state);
     // After everything else, whichever way this function is left.
     const struct PluginTurn {
@@ -35312,6 +35305,7 @@ void RenderUI(AppState& state) {
             ImGui::SetNextItemWidth(modelComboWidth);
             if (ImGui::Combo("##AIModelSelect", &modelIdx, modelItems, IM_ARRAYSIZE(modelItems))) {
                 state.aiModelName = modelNames[modelIdx];
+                state.aiModelDownloadProgress.store(0.0f);
                 state.aiModelLoaded.store(GetAIEngine().IsModelLoaded() &&
                     GetAIEngine().GetModelPath() == GetAIModelPath(state.aiModelName));
             }
@@ -35328,6 +35322,12 @@ void RenderUI(AppState& state) {
                 const float trackWidth = ImGui::GetContentRegionAvail().x - 96.0f;
                 DrawUnifiedProgressBar(downloadProgress, ImVec2(trackWidth > 48.0f ? trackWidth : 48.0f, 0), pctBuf);
             } else if (!selectedModelLoaded) {
+#ifdef __APPLE__
+                if (state.aiModelDownloadProgress.load() < 0.0f) {
+                    ImGui::TextColored(aiErrColor, "%s", L(Task_Failed));
+                    ImGui::TextWrapped("%s", selectedModelPath.c_str());
+                }
+#endif
                 const std::string modelPath = selectedModelPath;
                 const std::string selectedModelName = state.aiModelName;
                 char modelButtonLabel[128];
@@ -35337,15 +35337,21 @@ void RenderUI(AppState& state) {
                 if (aura::ui::ActionButton(modelButtonLabel)) {
                     state.aiModelDownloading.store(true);
                     state.aiModelDownloadProgress.store(0.0f);
-                    std::thread([&state, selectedModelExists, modelPath, selectedModelName]() {
+                    GetAIEngine().RunModelJob([&state, selectedModelExists, modelPath, selectedModelName]() {
                         bool loaded = false;
                         if (selectedModelExists) {
                             loaded = GetAIEngine().LoadModel(modelPath);
-                            if (!loaded) {
-                                Platform::FileSystem::RemoveFile(modelPath);
-                            }
                         }
-                        if (!loaded) {
+#ifdef __APPLE__
+                        // A local model may be user-provided. Preserve it if parsing fails.
+                        const bool needsDownload = !selectedModelExists;
+#else
+                        if (selectedModelExists && !loaded) {
+                            Platform::FileSystem::RemoveFile(modelPath);
+                        }
+                        const bool needsDownload = !loaded;
+#endif
+                        if (needsDownload) {
                             bool downloaded = GetAIEngine().DownloadModel(selectedModelName, "",
                                 [&state](float progress) {
                                     state.aiModelDownloadProgress.store(progress);
@@ -35355,9 +35361,9 @@ void RenderUI(AppState& state) {
                             }
                         }
                         state.aiModelLoaded.store(loaded);
-                        if (loaded) state.aiModelDownloadProgress.store(1.0f);
+                        state.aiModelDownloadProgress.store(loaded ? 1.0f : -1.0f);
                         state.aiModelDownloading.store(false);
-                    }).detach();
+                    });
                 }
             }
 
@@ -35487,9 +35493,12 @@ void RenderUI(AppState& state) {
 
                                     ImGui::Spacing();
                                     if (aura::ui::ActionButton(L(AI_SaveToAsset))) {
-                                        // 更新数据库描述 - 通过 updateFile
+                                        // Save only the explicit transcript edit on macOS.
                                         AudioRecord rec = state.database.getFileById(state.currentFileId);
                                         if (rec.id > 0) {
+#ifdef __APPLE__
+                                            const auto previousKeywords = rec.keywords;
+#endif
                                             if (organization) {
                                                 rec.description = organization->searchableDescription;
                                                 if (!organization->keywordCsv.empty()) {
@@ -35500,7 +35509,24 @@ void RenderUI(AppState& state) {
                                             } else {
                                                 rec.description = it->second;
                                             }
+#ifdef __APPLE__
+                                            // Scan upserts intentionally preserve the old description and keywords.
+                                            MetadataEditPatch patch;
+                                            patch.setDescription(rec.description);
+                                            if (organization && !organization->keywordCsv.empty()) {
+                                                if (previousKeywords.find(organization->keywordCsv) == std::string::npos)
+                                                    patch.setKeywords(rec.keywords);
+                                            }
+                                            if (state.database.applyMetadataPatch(rec.id, patch)) {
+                                                RefreshSearchResults(state, false);
+                                                state.syncToTab();
+                                            } else {
+                                                state.loadErrorToast = L(Similar_FailureSave);
+                                                state.loadErrorToastUntil = ImGui::GetTime() + 4.0;
+                                            }
+#else
                                             state.database.updateFile(rec);
+#endif
                                         }
                                     }
                                     ImGui::SameLine();
@@ -39725,8 +39751,8 @@ void RenderUI(AppState& state) {
                 if (plugin.running && ImGui::MenuItem(plugin.title.c_str(), nullptr, &plugin.state.visible)) MarkSettingsDirty(state);
                 ImGui::PopID();
             }
-            if (harken::clippackage::AppEnabled &&
-                ImGui::MenuItem(L(View_ClipPackageTracks), nullptr, state.panelClipTracks.visible)) {
+            if (harken::clippackage::TrackWindowAvailable() &&
+                ImGui::MenuItem(harken::clippackage::TrackWindowTitle(), nullptr, state.panelClipTracks.visible)) {
                 if (state.panelClipTracks.visible) {
                     state.panelClipTracks.visible = false;
                     MarkSettingsDirty(state);
@@ -39938,9 +39964,14 @@ void RenderUI(AppState& state) {
                 state.showPlaylistDialog = true;
                 memset(state.playlistNameBuffer, 0, sizeof(state.playlistNameBuffer));
             }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
             ImGui::BeginDisabled(state.isScanning.load());
-            if (ImGui::MenuItem(L(Main_ImportReaperList))) {
+#ifdef _WIN32
+            const char* reaperImportLabel = L(Main_ImportReaperList);
+#else
+            const char* reaperImportLabel = L(PL_ReaperImportMenu);
+#endif
+            if (ImGui::MenuItem(reaperImportLabel)) {
                 std::string importPath =
                     Platform::ReaperDialogs::OpenReaperFileListDialogUtf8(g_hwnd);
                 if (!importPath.empty()) {
@@ -40033,7 +40064,7 @@ void RenderUI(AppState& state) {
                             if (!state.aiModelDownloading.exchange(true)) {
                                 state.showAIPanel = true;
                                 state.aiModelDownloadProgress.store(0.0f);
-                                std::thread([&state, selectedModelName, selectedModelPath, selectedModelExists]() {
+                                GetAIEngine().RunModelJob([&state, selectedModelName, selectedModelPath, selectedModelExists]() {
                                     bool downloaded = selectedModelExists;
                                     if (!downloaded) {
                                         downloaded = GetAIEngine().DownloadModel(selectedModelName, "",
@@ -40043,11 +40074,9 @@ void RenderUI(AppState& state) {
                                     }
                                     const bool loaded = downloaded && GetAIEngine().LoadModel(selectedModelPath);
                                     state.aiModelLoaded.store(loaded);
-                                    if (loaded) {
-                                        state.aiModelDownloadProgress.store(1.0f);
-                                    }
+                                    state.aiModelDownloadProgress.store(loaded ? 1.0f : -1.0f);
                                     state.aiModelDownloading.store(false);
-                                }).detach();
+                                });
                             }
                         }
                     }
@@ -40230,6 +40259,7 @@ void RenderUI(AppState& state) {
     ImGui::PopFont();
     DrawUcsCsvImportConfirmPopup(state);
     DrawUcsCsvWriteResultPopup(state);
+    DrawReaperImportResultPopup(state);
 
 
     // MAIN LAYOUT - classic library layout
@@ -40341,7 +40371,7 @@ void RenderUI(AppState& state) {
             ApplyAsyncSearchDelivery(appState, result);
         },
         [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     PumpReaperFileListImportResult(state);
 #endif
 
@@ -40388,7 +40418,7 @@ void RenderUI(AppState& state) {
     // one horizontal geometry. The preset dial can then terminate at the real
     // Results edge instead of drifting over the docked Info panel.
     const float minReadableCenterWidth = layoutTinyWidth ? 360.0f : (layoutCompactWidth ? 460.0f : 520.0f);
-    if constexpr (!harken::clippackage::AppEnabled) {
+    if (!harken::clippackage::TrackWindowAvailable()) {
         state.panelClipTracks.visible = false;
         state.dockTabGroups.Detach("mod-clip-tracks");
         if (g_dockLayout.Find("mod-clip-tracks")) g_dockLayout.Detach("mod-clip-tracks");
@@ -40403,7 +40433,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-transfer") return &state.panelTransfer;
         if (id == "mod-batch-edit") return &state.panelBatchEdit;
         if (id == "mod-relink") return &state.panelRelink;
-        if (harken::clippackage::AppEnabled && id == "mod-clip-tracks") return &state.panelClipTracks;
+        if (harken::clippackage::TrackWindowAvailable() && id == "mod-clip-tracks") return &state.panelClipTracks;
         if (auto* plugin = FindPluginPanel(state, id)) return &plugin->state;
         return nullptr;
     };
@@ -42617,6 +42647,13 @@ void RenderUI(AppState& state) {
             !existing->TitleBarRect().Contains(ImGui::GetMousePos())) {
             floatFlags |= ImGuiWindowFlags_NoMove;
         }
+#ifdef __APPLE__
+        // Only the shared docking gesture may reattach a panel. Do not lose
+        // AppKit's mouse-up by auto-merging its window mid-drag.
+        ImGuiWindowClass panelClass;
+        panelClass.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
+        ImGui::SetNextWindowClass(&panelClass);
+#endif
         const bool visible = beginSharedDockWindowHost(title, open, floatFlags);
         ImGui::PopStyleColor(6);
         ImGui::PopStyleVar(4);
@@ -42625,7 +42662,7 @@ void RenderUI(AppState& state) {
             ImGui::PushStyleColor(ImGuiCol_Text, floatingBodyInk);
             const ImVec2 pos = ImGui::GetWindowPos();
             const ImVec2 size = ImGui::GetWindowSize();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
             ImGuiViewport* nativeViewport = ImGui::GetWindowViewport();
             if (ImGui::GetCurrentWindowRead()->ViewportOwned && nativeViewport &&
                 nativeViewport->ID != ImGui::GetMainViewport()->ID &&
@@ -43063,7 +43100,7 @@ void RenderUI(AppState& state) {
         if (id == "mod-workflow") return L(ModuleUI_WorkflowTitle);
         if (id == "mod-batch-edit") return L(Dlg_BatchOp);
         if (id == "mod-relink") return L(Relink_Title);
-        if (id == "mod-clip-tracks") return L(View_ClipPackageTracks);
+        if (id == "mod-clip-tracks") return harken::clippackage::TrackWindowTitle();
         if (const auto* plugin = FindPluginPanel(state, id)) return plugin->title.c_str();
         return L(ModuleUI_TransferTitle);
     };
@@ -43568,9 +43605,24 @@ void RenderUI(AppState& state) {
                     }
                     // 当 ImGui 判定当前 Tab 被激活时，执行我们自己的状态同步
                     if (!pendingSelectionForAnotherTab && state.activeTabIndex != ti) {
-                        state.activateTab(ti, ImGui::GetTime());
-
-                        state.listTabs[ti].restoreScrollY = true;
+#ifdef __APPLE__
+                        // Keep the source results live until the draft is resolved.
+                        // The destination may move while a save is outstanding.
+                        if (RequestInfoMetadataLeave(state, [&state, targetId = tab.id] {
+                            for (int i = 0; i < static_cast<int>(state.listTabs.size()); ++i) {
+                                if (state.listTabs[i].id == targetId) {
+                                    state.pendingTabSelectionIndex = i;
+                                    break;
+                                }
+                            }
+                        })) {
+                            state.pendingTabSelectionIndex = state.activeTabIndex;
+                        } else
+#endif
+                        {
+                            state.activateTab(ti, ImGui::GetTime());
+                            state.listTabs[ti].restoreScrollY = true;
+                        }
                     }
                     state.listTabs[ti].lastActivatedAt = ImGui::GetTime();
                     ImGui::EndTabItem();
@@ -44041,7 +44093,9 @@ void RenderUI(AppState& state) {
             ImGui::InvisibleButton("##TabPresetBtn", ImVec2(tpW, tpH));
             const bool tpHov = ImGui::IsItemHovered();
             const bool tpClk = ImGui::IsItemClicked();
-            ImGui::SetCursorScreenPos(tpSavedCursor);
+            // The album grid has already filled the child. Only the regular
+            // results path submits another item at the saved cursor.
+            if (!albumTabActive) ImGui::SetCursorScreenPos(tpSavedCursor);
 
             // Minimal style: just the glyph, color shifts on hover. No fill, no border.
             const auto& tpTheme = ThemeColors::current();
@@ -46533,7 +46587,8 @@ void RenderUI(AppState& state) {
 
                                 bool isMultiSelect = (state.browserSelectedIndicesSet.size() > 1 &&
                                                       state.browserSelectedIndicesSet.count(entryIndex) > 0);
-                                if (!isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
+                                if (!harken::reaper_project::IsProjectPath(entry.fullPath) &&
+                                    !isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
                                     // 单文件 + 有调整/选区：生成临时渲染文件，保证"所听即所得"
                                     StartRegionDrag(state.audioEngine, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                                                     state.settings.keepHarkenSearchOutputProcessingSuffix, nullptr,
@@ -46583,7 +46638,8 @@ void RenderUI(AppState& state) {
                         }
                     }
 
-                    if (state.panelClipTracks.visible && !entry.isDirectory && g_suppressImGuiDragTooltipFrames <= 0 &&
+                    if (harken::clippackage::AppEnabled && state.panelClipTracks.visible && !entry.isDirectory &&
+                        g_suppressImGuiDragTooltipFrames <= 0 &&
                         ImGui::BeginDragDropSource()) {
                         MaybePausePlaybackOnInScopeDragStart();
                         const auto* active = ImGui::GetDragDropPayload();
@@ -48272,6 +48328,9 @@ void RenderUI(AppState& state) {
                                 : std::string(L(Meta_ReanalyzeKey));
                             if (ImGui::MenuItem(keyLabel.c_str())) {
                                 uint64_t gen = ++state.bpmGeneration;
+#ifdef __APPLE__
+                                state.keyOnlyGeneration = gen;
+#endif
                                 for (const auto& r : selectedRecords) {
                                     if (r.filePath.empty()) continue;
                                     MusicAnalysisRequest req;
@@ -48388,7 +48447,8 @@ void RenderUI(AppState& state) {
 
                                 bool isMultiSelect = (state.selectedIndicesSet.size() > 1 &&
                                                       state.selectedIndicesSet.count(i) > 0);
-                                if (!isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
+                                if (!harken::reaper_project::IsProjectPath(record.filePath) &&
+                                    !isMultiSelect && isCurrentFile && (audioAdjusted || hasRegion)) {
                                     // 单文件 + 有调整/选区：生成临时渲染文件，保证"所听即所得"
                                     StartRegionDrag(state.audioEngine, state.uiState.regionFadeInNorm, state.uiState.regionFadeOutNorm,
                                                     state.settings.keepHarkenSearchOutputProcessingSuffix, nullptr,
@@ -48578,7 +48638,7 @@ void RenderUI(AppState& state) {
 
                         const bool waveActive = ImGui::IsItemActive();
                         bool dragWaveToTracks = false;
-                        if (waveActive && state.panelClipTracks.visible && record.id > 0) {
+                        if (harken::clippackage::AppEnabled && waveActive && state.panelClipTracks.visible && record.id > 0) {
                             const auto* payload = ImGui::GetDragDropPayload();
                             const float mouseY = ImGui::GetMousePos().y;
                             const float dragThreshold = ImGui::GetIO().MouseDragThreshold;
@@ -49151,7 +49211,7 @@ void RenderUI(AppState& state) {
             ImRect librarySwitchBounds = ImGui::GetCurrentTable()->InnerClipRect;
             librarySwitchBounds.Min.y = std::max(librarySwitchBounds.Min.y, librarySwitchBodyTop);
             resultsFeedbackBounds = ImGui::GetCurrentTable()->InnerClipRect;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
             NotePluginList(state, librarySwitchBounds);
 #endif
             DrawResultsFeedbackOverlay(resultsFeedbackBounds);
@@ -49173,221 +49233,7 @@ void RenderUI(AppState& state) {
         RefreshSearchResults(state, true);
     }
 
-    // Async search results handoff (refresh/load more/load all)
-    aura::search::Pump(
-        state,
-        [](AppState& appState, AsyncSearchResult& result) {
-            ApplyAsyncSearchDelivery(appState, result);
-        },
-        [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
-#ifdef _WIN32
-    PumpReaperFileListImportResult(state);
-#endif
-
-    // Consume completed waveform worker results.
-    // 补齐断链：如果不 poll 结果，失败的波形永远进不了 state.waveformFailed，导致每帧无限提交！
-    // Normal browsing must not drain priority-0 waveform backfill in the
-    // background. Visible/current requests use priority > 0 and still pass
-    // through throttled mode; explicit rebuild and foreground scan completion
-    // own priority-0 bulk work.
-    const bool scanForegroundWaveformDrainActive =
-        state.scanCompletionPending.load(std::memory_order_acquire) &&
-        state.scanCompletionWaveformsPending.load(std::memory_order_acquire);
-    const bool shouldThrottleWaveformWorker =
-        !scanForegroundWaveformDrainActive &&
-        (!state.waveformRebuildActive || state.audioEngine.isWaveformDetailPending());
-    state.waveformWorker.setThrottleMode(shouldThrottleWaveformWorker);
-    PumpScanWaveformBackfillQueue(state);
-    {
-        std::vector<WaveformResult> wfResults;
-        state.waveformWorker.pollResults(wfResults, 50);  // 每帧限流 50，防止掉帧
-        for (auto& res : wfResults) {
-            ObserveWaveformRebuildWorkerResult(state, res);
-            if (res.hasBackfillJob) {
-                const bool deferredDbWrite = res.errorCode == "deferred_scan_db_write";
-                const aura::BackfillCompletionOutcome outcome = res.success
-                    ? aura::BackfillCompletionOutcome::Success
-                    : (deferredDbWrite
-                        ? aura::BackfillCompletionOutcome::TransientFailure
-                        : aura::BackfillCompletionOutcome::PermanentFailure);
-                state.backfillQueue.reportOutcome(res.backfillJob, outcome);
-                if (res.success ||
-                    state.backfillQueue.itemState(res.backfillJob.fileId, res.backfillJob.kind) ==
-                        aura::BackfillItemState::FailedPermanent) {
-                    const std::string foregroundReason = res.success
-                        ? "mini_cached"
-                        : (res.errorCode.empty() ? "waveform_backfill_failed" : res.errorCode);
-                    if (harken::frame::MarkScanForegroundMiniTerminalForJob(
-                            state,
-                            res.backfillJob,
-                            res.success,
-                            foregroundReason)) {
-                        state.database.clearBackfillPending(
-                            res.backfillJob.fileId,
-                            static_cast<int>(res.backfillJob.kind));
-                    }
-                }
-            }
-            if (res.cacheOnly) {
-                if (res.success) {
-                    state.waveformFailed.erase(res.filePath);
-                } else if (res.errorCode == "deferred_scan_db_write") {
-                    continue;
-                } else if (res.errorCode == "mini_cache_miss_no_decode") {
-                    if (state.holdVisibleMiniMissForRebuild(res.filePath)) continue;
-                    state.waveformMiniCacheMiss.erase(res.filePath);
-                    state.removePendingWaveform(res.filePath);
-                    if (state.waveformWorker.submitVisibleRequest(res.filePath)) {
-                        DIAG_ACTION_FMT("MiniWave",
-                                        "VisibleCacheMissPromotedToDecode: path=%s",
-                                        res.filePath.c_str());
-                    } else {
-                        state.addPendingWaveform(res.filePath, true);
-                    }
-                    continue;
-                } else {
-                    state.waveformFailed.insert(res.filePath);
-                    state.waveformWorker.enqueueFailurePersistence(res);
-                }
-                state.removePendingWaveform(res.filePath);
-                continue;
-            }
-            if (harken::frame::MergeWaveformMeterResult(state, res)) continue;
-            if (res.success) {
-                // Full rebuilds already persisted these peaks. Streaming every
-                // off-screen result into the drawing cache evicts visible minis.
-                if (res.fullRebuild &&
-                    state.visibleFilePaths.count(res.filePath) == 0 &&
-                    state.waveformCache.count(res.filePath) == 0) {
-                    InvalidateMiniWaveTextureAfterFrame(res.filePath);
-                    state.waveformFailed.erase(res.filePath);
-                    state.waveformMiniCacheMiss.erase(res.filePath);
-                    state.meterFollowupPending.erase(res.filePath);
-                    state.removePendingWaveform(res.filePath);
-                    continue;
-                }
-                if (!state.memoryBudget &&
-                    state.waveformCache.find(res.filePath) == state.waveformCache.end() &&
-                    state.waveformCache.size() >= (size_t)AppState::MAX_WAVEFORM_CACHE_SIZE) {
-                    DIAG_ACTION_FMT("MiniWave", "dataCacheTrim size=%zu limit=%d",
-                                    state.waveformCache.size(),
-                                    AppState::MAX_WAVEFORM_CACHE_SIZE);
-                    state.waveformCache.erase(state.waveformCache.begin());
-                }
-                // Invalidate stale GPU texture so it regenerates from new data
-                InvalidateMiniWaveTextureAfterFrame(res.filePath);
-                state.waveformCache[res.filePath] = std::move(res.waveform);
-                state.waveformFailed.erase(res.filePath);
-                state.waveformMiniCacheMiss.erase(res.filePath);
-                harken::frame::QueueWaveformMeterFollowup(state, res);
-            } else {
-                if (res.errorCode == "mini_cache_miss_no_decode") {
-                    if (state.holdVisibleMiniMissForRebuild(res.filePath)) continue;
-                    state.waveformMiniCacheMiss.erase(res.filePath);
-                    state.removePendingWaveform(res.filePath);
-                    if (state.waveformWorker.submitVisibleRequest(res.filePath)) {
-                        DIAG_ACTION_FMT("MiniWave",
-                                        "VisibleCacheMissPromotedToDecode: path=%s",
-                                        res.filePath.c_str());
-                    } else {
-                        state.addPendingWaveform(res.filePath, true);
-                    }
-                    continue;
-                }
-                RecordWaveformRebuildFailure(state, res);
-                state.waveformFailed.insert(res.filePath);
-                state.meterFollowupPending.erase(res.filePath);
-                state.waveformWorker.enqueueFailurePersistence(res);
-            }
-            state.removePendingWaveform(res.filePath);
-        }
-    }
-
-    // Poll BPM analysis results (music mode)
-    {
-        const bool isMusicModePoll = (state.settings.productMode == ProductMode::Music);
-        if (isMusicModePoll) {
-            // F-033: wire GaplessEngine onTrackChanged → update currentFileId + waveform
-            if (!state.gaplessEngine.onTrackChanged) {
-                state.gaplessEngine.onTrackChanged = [&state](const std::string& newPath) {
-                    // Find file record by path in expandedTracks or searchResults
-                    for (const auto& t : state.albumGrid.expandedTracks) {
-                        if (t.filePath == newPath) {
-                            state.currentFileId = t.id;
-                            state.addPendingWaveform(newPath, false);
-                            return;
-                        }
-                    }
-                    for (const auto& r : state.searchResults) {
-                        if (r.filePath == newPath) {
-                            state.currentFileId = r.id;
-                            state.addPendingWaveform(newPath, false);
-                            return;
-                        }
-                    }
-                };
-            }
-            // Poll for auto track-transition
-            state.gaplessEngine.poll();
-
-            std::vector<MusicAnalysisResult> bpmResults;
-            state.musicAnalyzer.pollResults(bpmResults, 64); // 64/frame: handles fast-fail batch bursts
-            AppBpmBatchResultPort bpmBatchResultPort(state);
-            AppSingleMusicAnalysisResultPort singleMusicResultPort(state);
-            for (const auto& res : bpmResults) {
-                // T3 batch result: write directly to DB, no bubble.
-                // Don't gate on batchRunning() — results may still be in the
-                // poll queue after the pending count reaches zero and the flag
-                // is cleared.  P2 results always come from a batch scan.
-                if (aura::music_analysis::ProcessBpmBatchResult(
-                        ToBpmBatchResult(res), bpmBatchResultPort,
-                        bpmBatchResultPort, bpmBatchResultPort)) continue;
-
-                (void)aura::music_analysis::ProcessSingleMusicAnalysisResult(
-                    ToSingleMusicAnalysisResult(res), state.bpmGeneration,
-                    singleMusicResultPort, singleMusicResultPort,
-                    singleMusicResultPort);
-            }
-            // Auto-dismiss bubble after 10s
-            if (state.pendingBpm.isReady) {
-                state.pendingBpm.bubbleTimer += ImGui::GetIO().DeltaTime;
-                if (state.pendingBpm.bubbleTimer >= 10.0)
-                    state.pendingBpm.isReady = false;
-            }
-            // Clear tap if expired and no result showing
-            if (state.tapTempo.isExpired() && state.tapTempo.tapCount() > 0 &&
-                !state.pendingBpm.isReady)
-                state.tapTempo.reset();
-
-            // Mark T3 batch complete when queue drains
-            AppBpmBatchCompletionPort bpmBatchCompletionPort(state);
-            aura::music_analysis::CompleteBpmBatchIfDrained(
-                bpmBatchCompletionPort.snapshot(),
-                bpmBatchCompletionPort);
-        }
-
-    }
-
-    // Deferred batch cover import (after load-all finished)
-    PumpDeferredCoverImport(state);
-    // 批量封面操作（粘贴/删除，每帧处理几个）
-    PumpCoverBatchOperation(state);
-    PumpEmbedMetadataBatch(state);  // 驱动物理写入
-    // 重建所有封面（每帧处理几个）
-    PumpCoverRebuild(state);
-    // 重建全库波形缓存（流式分批，每帧提交少量）
-    PumpSelectedWaveformRebuild(state);
-    MaybeStartAdaptiveMiniWaveformFormatUpgrade(state);
-    PollBackgroundReconcileScanToast(state);
-    PumpIdleAssetBackfill(state, DetectHarkenSearchUserInteractionForIdleAssetBackfill());
-    PumpWaveformRebuild(state);
-    if (!state.dbSwitchInProgress && state.viewMode != ViewMode::Browser &&
-        aura::cover_cache::PumpPersistence()) {
-        state.database.clearSearchCountMemoryCache();
-    }
-    // Deferred cover key priming (frame-budgeted, avoids blocking on filter click)
-    // Limit background waveform submissions to 15 per frame.
-    aura::search::PumpDeferredCoverPriming(state, 15);
+    PumpFrameResults(state);
 
     // 批量封面操作进度条（Overlay 弹窗）
     if (state.coverBatchActive && state.coverBatchTotal > 1) {
@@ -49555,30 +49401,7 @@ void RenderUI(AppState& state) {
 
     const bool mergeBottomStatusIntoWaveTransportBar = showDockedWaveform;
     const bool mergeBottomStatusIntoWaveFooter = false;
-    const bool postProcessCoverRefresh =
-        state.database.consumePostProcessCoverRefresh();
-    const bool backfillCoverRefresh =
-        aura::ConsumeCoverBackfillUiRefresh(state.backfillDbGeneration);
-    if (postProcessCoverRefresh) {
-        state.invalidateCoverWallAfterDatabaseContentChange();
-#if AURA_BUILD_DIAGNOSTICS
-        DIAG_ACTION("CoverWall", "PostProcessHeavyInvalidationConsumed");
-#endif
-        MarkScanReadyToWorkCoversSatisfied(state);
-    }
-    if (backfillCoverRefresh && !state.dbSwitchInProgress) {
-        if (state.scanCoverResultsRefresh.scanGeneration == 0) {
-            state.requestCoverWallBackfillDisplayRefresh();
-#if AURA_BUILD_DIAGNOSTICS
-            DIAG_ACTION("CoverWall", "BackfillLightRefreshConsumed");
-#endif
-        }
-        MarkScanReadyToWorkCoversSatisfied(state);
-    }
-    PumpScanReadyToWorkFirstScreenCovers(state);
-    RefreshScanReadyToWorkState(state);
-    RefreshScanCompletionState(state);
-    PumpScanCoverResultsRefresh(state, backfillCoverRefresh);
+    PumpFrameScanCompletion(state);
 
     static bool s_bottomStatusWasScanning = false;
     const bool bottomStatusScanningNow = state.isScanning.load();
@@ -50442,6 +50265,14 @@ void RenderUI(AppState& state) {
             static float s_keyBpmKeyConf = 0.0f;
             static float s_keyBpmBpmConf = 0.0f;
 
+#ifdef __APPLE__
+            // A completed analysis can change the key without changing selection.
+            static uint64_t cachedKeyRevision = 0;
+            if (cachedKeyRevision != state.musicKeyRevision) {
+                cachedKeyRevision = state.musicKeyRevision;
+                s_keyBpmCachedId = -1;
+            }
+#endif
             if (state.currentFileId != s_keyBpmCachedId) {
                 s_keyBpmCachedId = state.currentFileId;
                 s_keyBpmKey.clear();
@@ -52317,7 +52148,7 @@ void RenderUI(AppState& state) {
         // Generate spectrogram if needed（与 RenderHybridWaveformDock 解耦一致）
         auto wfPtr = state.audioEngine.getWaveformData();
         const auto& fileInfo = state.audioEngine.getFileInfo();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
         NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});
 #endif
         // Require a current database record before showing loaded waveform state.
@@ -55063,7 +54894,7 @@ void RenderUI(AppState& state) {
     state.batchEditFocusRequested = false;
     const auto clipTracksMinimum = aura::ui::dock::DockModuleMinimum("mod-clip-tracks");
     renderFunctionFloatingWindow("mod-clip-tracks", state.panelClipTracks,
-        &state.panelClipTracks.visible, L(View_ClipPackageTracks),
+        &state.panelClipTracks.visible, harken::clippackage::TrackWindowTitle(),
         "##FloatClipTracksMenu", clipTracksMinimum.width, clipTracksMinimum.height);
     for (auto& plugin : state.pluginPanels) {
         const auto minimum = aura::ui::dock::DockModuleMinimum(plugin.module);
@@ -55530,7 +55361,7 @@ void RenderUI(AppState& state) {
             &state.showRelinkDialog, L(Relink_Title),
             "##DockedRelink", "##DockedRelinkMenu");
         renderFunctionDockedModule(leaf, "mod-clip-tracks", state.panelClipTracks,
-            &state.panelClipTracks.visible, L(View_ClipPackageTracks),
+            &state.panelClipTracks.visible, harken::clippackage::TrackWindowTitle(),
             "##DockedClipTracks", "##DockedClipTracksMenu");
         for (auto& plugin : state.pluginPanels)
             renderFunctionDockedModule(leaf, plugin.module.c_str(), plugin.state, &plugin.state.visible,
@@ -56387,6 +56218,28 @@ void RenderUI(AppState& state) {
     // Maintenance feedback is drawn in the final foreground pass so it stays
     // visible without introducing another focusable ImGui window.
     RenderForegroundMaintenanceToasts(state);
+#ifdef __APPLE__
+    // The docked waveform replaces the status bar, and its footer has no
+    // status lane. Keep transient load feedback visible without taking focus.
+    if (showDockedWaveform && !state.loadErrorToast.empty() &&
+        state.loadErrorToastUntil > ImGui::GetTime()) {
+        ImGui::PushFont(GetUIFontRegular());
+        const float pad = ImGui::GetFontSize() * 0.75f;
+        const float wrap = std::max(1.0f, viewport->WorkSize.x - 4.0f * pad);
+        const char* message = state.loadErrorToast.c_str();
+        const ImVec2 size = ImGui::CalcTextSize(message, nullptr, false, wrap);
+        const ImVec2 origin(viewport->WorkPos.x + (viewport->WorkSize.x - size.x) * 0.5f,
+                            viewport->WorkPos.y + viewport->WorkSize.y - size.y - 4.0f * pad);
+        const ImVec2 min(origin.x - pad, origin.y - pad);
+        const ImVec2 max(origin.x + size.x + pad, origin.y + size.y + pad);
+        ImDrawList* draw = ImGui::GetForegroundDrawList(viewport);
+        draw->AddRectFilled(min, max, ImGui::GetColorU32(kCurrentModules.surface.toolbar), pad * 0.5f);
+        draw->AddRect(min, max, ImGui::GetColorU32(kCurrentModules.surface.border), pad * 0.5f);
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), origin,
+                      ImGui::GetColorU32(kCurrentModules.results.text), message, nullptr, wrap);
+        ImGui::PopFont();
+    }
+#endif
     DrawReaperSetupNotice(state);
 
     if (state.settings.showClickRipple && state.listRipple.time > 0.0f) {
@@ -56418,3 +56271,257 @@ void RenderUI(AppState& state) {
     }
     LayerWorkspaceSplitterOverlays(workspaceWindow);
 } // <--- 这是 RenderUI 的最后一个大括号，必须有！
+
+// Keep the visible frame's handoff points in their original order. A host
+// without a drawable still drains the same queues, without building panels.
+static void PumpFrameResults(AppState& state) {
+    // Async search results handoff (refresh/load more/load all)
+    aura::search::Pump(
+        state,
+        [](AppState& appState, AsyncSearchResult& result) {
+            ApplyAsyncSearchDelivery(appState, result);
+        },
+        [](const char* line) { AppendHarkenSearchPerfLogLine(line); });
+#if defined(_WIN32) || defined(__APPLE__)
+    PumpReaperFileListImportResult(state);
+#endif
+
+    // Consume completed waveform worker results.
+    // 补齐断链：如果不 poll 结果，失败的波形永远进不了 state.waveformFailed，导致每帧无限提交！
+    // Normal browsing must not drain priority-0 waveform backfill in the
+    // background. Visible/current requests use priority > 0 and still pass
+    // through throttled mode; explicit rebuild and foreground scan completion
+    // own priority-0 bulk work.
+    const bool scanForegroundWaveformDrainActive =
+        state.scanCompletionPending.load(std::memory_order_acquire) &&
+        state.scanCompletionWaveformsPending.load(std::memory_order_acquire);
+    const bool shouldThrottleWaveformWorker =
+        !scanForegroundWaveformDrainActive &&
+        (!state.waveformRebuildActive || state.audioEngine.isWaveformDetailPending());
+    state.waveformWorker.setThrottleMode(shouldThrottleWaveformWorker);
+    PumpScanWaveformBackfillQueue(state);
+    {
+        std::vector<WaveformResult> wfResults;
+        state.waveformWorker.pollResults(wfResults, 50);  // 每帧限流 50，防止掉帧
+        for (auto& res : wfResults) {
+            ObserveWaveformRebuildWorkerResult(state, res);
+            if (res.hasBackfillJob) {
+                const bool deferredDbWrite = res.errorCode == "deferred_scan_db_write";
+                const aura::BackfillCompletionOutcome outcome = res.success
+                    ? aura::BackfillCompletionOutcome::Success
+                    : (deferredDbWrite
+                        ? aura::BackfillCompletionOutcome::TransientFailure
+                        : aura::BackfillCompletionOutcome::PermanentFailure);
+                state.backfillQueue.reportOutcome(res.backfillJob, outcome);
+                if (res.success ||
+                    state.backfillQueue.itemState(res.backfillJob.fileId, res.backfillJob.kind) ==
+                        aura::BackfillItemState::FailedPermanent) {
+                    const std::string foregroundReason = res.success
+                        ? "mini_cached"
+                        : (res.errorCode.empty() ? "waveform_backfill_failed" : res.errorCode);
+                    if (harken::frame::MarkScanForegroundMiniTerminalForJob(
+                            state,
+                            res.backfillJob,
+                            res.success,
+                            foregroundReason)) {
+                        state.database.clearBackfillPending(
+                            res.backfillJob.fileId,
+                            static_cast<int>(res.backfillJob.kind));
+                    }
+                }
+            }
+            if (res.cacheOnly) {
+                if (res.success) {
+                    state.waveformFailed.erase(res.filePath);
+                } else if (res.errorCode == "deferred_scan_db_write") {
+                    continue;
+                } else if (res.errorCode == "mini_cache_miss_no_decode") {
+                    if (state.holdVisibleMiniMissForRebuild(res.filePath)) continue;
+                    state.waveformMiniCacheMiss.erase(res.filePath);
+                    state.removePendingWaveform(res.filePath);
+                    if (state.waveformWorker.submitVisibleRequest(res.filePath)) {
+                        DIAG_ACTION_FMT("MiniWave",
+                                        "VisibleCacheMissPromotedToDecode: path=%s",
+                                        res.filePath.c_str());
+                    } else {
+                        state.addPendingWaveform(res.filePath, true);
+                    }
+                    continue;
+                } else {
+                    state.waveformFailed.insert(res.filePath);
+                    state.waveformWorker.enqueueFailurePersistence(res);
+                }
+                state.removePendingWaveform(res.filePath);
+                continue;
+            }
+            if (harken::frame::MergeWaveformMeterResult(state, res)) continue;
+            if (res.success) {
+                // Full rebuilds already persisted these peaks. Streaming every
+                // off-screen result into the drawing cache evicts visible minis.
+                if (res.fullRebuild &&
+                    state.visibleFilePaths.count(res.filePath) == 0 &&
+                    state.waveformCache.count(res.filePath) == 0) {
+                    InvalidateMiniWaveTextureAfterFrame(res.filePath);
+                    state.waveformFailed.erase(res.filePath);
+                    state.waveformMiniCacheMiss.erase(res.filePath);
+                    state.meterFollowupPending.erase(res.filePath);
+                    state.removePendingWaveform(res.filePath);
+                    continue;
+                }
+                if (!state.memoryBudget &&
+                    state.waveformCache.find(res.filePath) == state.waveformCache.end() &&
+                    state.waveformCache.size() >= (size_t)AppState::MAX_WAVEFORM_CACHE_SIZE) {
+                    DIAG_ACTION_FMT("MiniWave", "dataCacheTrim size=%zu limit=%d",
+                                    state.waveformCache.size(),
+                                    AppState::MAX_WAVEFORM_CACHE_SIZE);
+                    state.waveformCache.erase(state.waveformCache.begin());
+                }
+                // Invalidate stale GPU texture so it regenerates from new data
+                InvalidateMiniWaveTextureAfterFrame(res.filePath);
+                state.waveformCache[res.filePath] = std::move(res.waveform);
+                state.waveformFailed.erase(res.filePath);
+                state.waveformMiniCacheMiss.erase(res.filePath);
+                harken::frame::QueueWaveformMeterFollowup(state, res);
+            } else {
+                if (res.errorCode == "mini_cache_miss_no_decode") {
+                    if (state.holdVisibleMiniMissForRebuild(res.filePath)) continue;
+                    state.waveformMiniCacheMiss.erase(res.filePath);
+                    state.removePendingWaveform(res.filePath);
+                    if (state.waveformWorker.submitVisibleRequest(res.filePath)) {
+                        DIAG_ACTION_FMT("MiniWave",
+                                        "VisibleCacheMissPromotedToDecode: path=%s",
+                                        res.filePath.c_str());
+                    } else {
+                        state.addPendingWaveform(res.filePath, true);
+                    }
+                    continue;
+                }
+                RecordWaveformRebuildFailure(state, res);
+                state.waveformFailed.insert(res.filePath);
+                state.meterFollowupPending.erase(res.filePath);
+                state.waveformWorker.enqueueFailurePersistence(res);
+            }
+            state.removePendingWaveform(res.filePath);
+        }
+    }
+
+    // Poll BPM analysis results (music mode)
+    {
+        const bool isMusicModePoll = (state.settings.productMode == ProductMode::Music);
+        if (isMusicModePoll) {
+            // F-033: wire GaplessEngine onTrackChanged → update currentFileId + waveform
+            if (!state.gaplessEngine.onTrackChanged) {
+                state.gaplessEngine.onTrackChanged = [&state](const std::string& newPath) {
+                    // Find file record by path in expandedTracks or searchResults
+                    for (const auto& t : state.albumGrid.expandedTracks) {
+                        if (t.filePath == newPath) {
+                            state.currentFileId = t.id;
+                            state.addPendingWaveform(newPath, false);
+                            return;
+                        }
+                    }
+                    for (const auto& r : state.searchResults) {
+                        if (r.filePath == newPath) {
+                            state.currentFileId = r.id;
+                            state.addPendingWaveform(newPath, false);
+                            return;
+                        }
+                    }
+                };
+            }
+            // Poll for auto track-transition
+            state.gaplessEngine.poll();
+
+            std::vector<MusicAnalysisResult> bpmResults;
+            state.musicAnalyzer.pollResults(bpmResults, 64); // 64/frame: handles fast-fail batch bursts
+            AppBpmBatchResultPort bpmBatchResultPort(state);
+            AppSingleMusicAnalysisResultPort singleMusicResultPort(state);
+            for (const auto& res : bpmResults) {
+                // T3 batch result: write directly to DB, no bubble.
+                // Don't gate on batchRunning() — results may still be in the
+                // poll queue after the pending count reaches zero and the flag
+                // is cleared.  P2 results always come from a batch scan.
+                if (aura::music_analysis::ProcessBpmBatchResult(
+                        ToBpmBatchResult(res), bpmBatchResultPort,
+                        bpmBatchResultPort, bpmBatchResultPort)) continue;
+
+                (void)aura::music_analysis::ProcessSingleMusicAnalysisResult(
+                    ToSingleMusicAnalysisResult(res), state.bpmGeneration,
+                    singleMusicResultPort, singleMusicResultPort,
+                    singleMusicResultPort);
+            }
+            // Auto-dismiss bubble after 10s
+            if (state.pendingBpm.isReady) {
+                state.pendingBpm.bubbleTimer += ImGui::GetIO().DeltaTime;
+                if (state.pendingBpm.bubbleTimer >= 10.0)
+                    state.pendingBpm.isReady = false;
+            }
+            // Clear tap if expired and no result showing
+            if (state.tapTempo.isExpired() && state.tapTempo.tapCount() > 0 &&
+                !state.pendingBpm.isReady)
+                state.tapTempo.reset();
+
+            // Mark T3 batch complete when queue drains
+            AppBpmBatchCompletionPort bpmBatchCompletionPort(state);
+            aura::music_analysis::CompleteBpmBatchIfDrained(
+                bpmBatchCompletionPort.snapshot(),
+                bpmBatchCompletionPort);
+        }
+
+    }
+
+    // Deferred batch cover import (after load-all finished)
+    PumpDeferredCoverImport(state);
+    // 批量封面操作（粘贴/删除，每帧处理几个）
+    PumpCoverBatchOperation(state);
+    PumpEmbedMetadataBatch(state);  // 驱动物理写入
+    // 重建所有封面（每帧处理几个）
+    PumpCoverRebuild(state);
+    // 重建全库波形缓存（流式分批，每帧提交少量）
+    PumpSelectedWaveformRebuild(state);
+    MaybeStartAdaptiveMiniWaveformFormatUpgrade(state);
+    PollBackgroundReconcileScanToast(state);
+    PumpIdleAssetBackfill(state, DetectHarkenSearchUserInteractionForIdleAssetBackfill());
+    PumpWaveformRebuild(state);
+    if (!state.dbSwitchInProgress && state.viewMode != ViewMode::Browser &&
+        aura::cover_cache::PumpPersistence()) {
+        state.database.clearSearchCountMemoryCache();
+    }
+    // Deferred cover key priming (frame-budgeted, avoids blocking on filter click)
+    // Limit background waveform submissions to 15 per frame.
+    aura::search::PumpDeferredCoverPriming(state, 15);
+}
+
+static void PumpFrameScanCompletion(AppState& state) {
+    const bool postProcessCoverRefresh =
+        state.database.consumePostProcessCoverRefresh();
+    const bool backfillCoverRefresh =
+        aura::ConsumeCoverBackfillUiRefresh(state.backfillDbGeneration);
+    if (postProcessCoverRefresh) {
+        state.invalidateCoverWallAfterDatabaseContentChange();
+#if AURA_BUILD_DIAGNOSTICS
+        DIAG_ACTION("CoverWall", "PostProcessHeavyInvalidationConsumed");
+#endif
+        MarkScanReadyToWorkCoversSatisfied(state);
+    }
+    if (backfillCoverRefresh && !state.dbSwitchInProgress) {
+        if (state.scanCoverResultsRefresh.scanGeneration == 0) {
+            state.requestCoverWallBackfillDisplayRefresh();
+#if AURA_BUILD_DIAGNOSTICS
+            DIAG_ACTION("CoverWall", "BackfillLightRefreshConsumed");
+#endif
+        }
+        MarkScanReadyToWorkCoversSatisfied(state);
+    }
+    PumpScanReadyToWorkFirstScreenCovers(state);
+    RefreshScanReadyToWorkState(state);
+    RefreshScanCompletionState(state);
+    PumpScanCoverResultsRefresh(state, backfillCoverRefresh);
+}
+
+void PumpHiddenFrame(AppState& state) {
+    state.audioEngine.pumpRegionPlayback();
+    PumpExternalAiWriteBridge(state);
+    PumpFrameResults(state);
+    PumpFrameScanCompletion(state);
+}
