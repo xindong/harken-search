@@ -2045,6 +2045,7 @@ elseif(APPLE)
     aura_set_test_labels(TestPlatformMacOpenShortcutInput core)
     add_executable(TestPlatformMacUiFonts EXCLUDE_FROM_ALL
         tests/test_platform_mac_ui_fonts.cpp
+        src/platform/filesystem_std.cpp
         src/platform/ui_fonts_macos.cpp
         src/platform/executable_path_macos.mm
         src/LucideFont.cpp
@@ -2222,13 +2223,19 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lucide/lucide.ttf")
         COMMENT "Copying lucide.ttf...")
 endif()
 
-if(WIN32)
+if(WIN32 OR APPLE)
     set(HARKEN_UI_FONTS SourceHanSansSC-Regular.otf Inter.ttf JetBrainsMono-Regular.ttf)
     list(TRANSFORM HARKEN_UI_FONTS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/")
-    add_custom_command(TARGET HarkenSearch POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HarkenSearch>/assets/fonts"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HARKEN_UI_FONTS} "$<TARGET_FILE_DIR:HarkenSearch>/assets/fonts"
-        VERBATIM)
+    set(font_targets HarkenSearch)
+    if(TARGET TestPlatformMacUiFonts)
+        list(APPEND font_targets TestPlatformMacUiFonts)
+    endif()
+    foreach(target IN LISTS font_targets)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>/assets/fonts"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HARKEN_UI_FONTS} "$<TARGET_FILE_DIR:${target}>/assets/fonts"
+            VERBATIM)
+    endforeach()
 endif()
 
 # F-035 T5: copy brand icon PNGs next to HarkenSearch.exe. Search icons are derived

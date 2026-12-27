@@ -25,13 +25,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "BeginAppearancePreview",
-   "status": "pending",
-   "feature": "设置里外观改动的实时预览",
-   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "BuildBackgroundIoContextForWindowsMain",
    "status": "pending",
    "feature": "后台读盘让路（封面/波形/预热按忙闲调度）",
@@ -90,13 +83,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "EndAppearancePreview",
-   "status": "pending",
-   "feature": "设置里外观改动的实时预览",
-   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "GetClientRect",
    "status": "mac-not-needed",
    "feature": "取主窗口绘制区域",
@@ -109,13 +95,6 @@
    "feature": "启动进入主界面的过渡画面",
    "mac": "Mac 用 WKWebView 欢迎页/加载页显示启动进度（macos_app_host.mm showStartupPages、advanceStartupAfterPresent）",
    "macSymbol": "BuildProgressScript"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "GetThemeClearColor",
-   "status": "pending",
-   "feature": "窗口底色用主题背景色",
-   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
   },
   {
    "kind": "frame-loop-call",
@@ -367,13 +346,6 @@
    "status": "mac-not-needed",
    "feature": "退出时关闭 COM/OLE",
    "reason": "Windows COM/OLE 生命周期，Mac 没有对应物"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "UpdateImGuiUiScaleSchemeB",
-   "status": "pending",
-   "feature": "改阅读/列表字号或字体后立即重建字体",
-   "card": "BUG-20261221-MAC-APPEARANCE-LIVE"
   },
   {
    "kind": "frame-loop-call",

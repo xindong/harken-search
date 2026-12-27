@@ -1,4 +1,5 @@
 #include "AppState.h"
+#include "BundledUiFonts.h"
 #include "HarkenSearchIcons.h"
 #include "Theme.h"
 #include "WindowsMain.h"
@@ -172,11 +173,15 @@ void MergeFilenameFallbacks(ImFontAtlas& atlas, ImFont* face, float pixels) {
     atlas.AddFontFromFileTTF("/System/Library/Fonts/Apple Symbols.ttf", pixels, &config);
 }
 
-ImFont* AddFace(ImFontAtlas& atlas, const char* path, float pixels, bool chinese) {
+ImFont* AddFace(ImFontAtlas& atlas, const char* path, float pixels, bool chinese,
+                const UiFontFamilies& families = {}) {
     ImFontConfig config;
     config.SizePixels = pixels;
     config.Flags |= ImFontFlags_NoLoadError;
-    ImFont* face = atlas.AddFontFromFileTTF(path, pixels, &config);
+    ImFont* face = aura::ui::AddPreferredFonts(atlas, pixels, config, families);
+    config.MergeMode = face != nullptr;
+    config.DstFont = face;
+    if (auto* added = atlas.AddFontFromFileTTF(path, pixels, &config)) face = added;
     if (!face) {
         face = atlas.AddFontDefault(&config);
     }
@@ -193,13 +198,13 @@ ImFont* AddFace(ImFontAtlas& atlas, const char* path, float pixels, bool chinese
     return face;
 }
 
-FontFaces AddFaces(ImFontAtlas& atlas, float pixels) {
-    auto* regular = AddFace(atlas, kRegularPath, pixels, true);
+FontFaces AddFaces(ImFontAtlas& atlas, float pixels, const UiFontFamilies& families) {
+    auto* regular = AddFace(atlas, kRegularPath, pixels, true, families);
     aura::ui::MergeLucideFont(&atlas, pixels);
     MergeFilenameFallbacks(atlas, regular, pixels);
-    auto* emphasis = AddFace(atlas, kEmphasisPath, pixels, true);
+    auto* emphasis = AddFace(atlas, kEmphasisPath, pixels, true, families);
     MergeFilenameFallbacks(atlas, emphasis, pixels);
-    return {regular, emphasis, AddFace(atlas, kMonoPath, pixels, false)};
+    return {regular, emphasis, AddFace(atlas, kMonoPath, pixels, false, families)};
 }
 
 const FontFaces& ActiveFaces() {
@@ -209,10 +214,15 @@ const FontFaces& ActiveFaces() {
 }
 
 void LoadChineseFont(ImGuiIO& io, float chromePixelSize, float readingPixelSize, float listPixelSize) {
+    LoadUiFonts(io, chromePixelSize, readingPixelSize, listPixelSize, {});
+}
+
+void LoadUiFonts(ImGuiIO& io, float chromePixelSize, float readingPixelSize, float listPixelSize,
+                 const UiFontFamilies& families) {
     fonts = {};
-    fonts.chrome = AddFaces(*io.Fonts, chromePixelSize);
-    fonts.reading = AddFaces(*io.Fonts, readingPixelSize);
-    fonts.list = AddFaces(*io.Fonts, listPixelSize);
+    fonts.chrome = AddFaces(*io.Fonts, chromePixelSize, families);
+    fonts.reading = AddFaces(*io.Fonts, readingPixelSize, families);
+    fonts.list = AddFaces(*io.Fonts, listPixelSize, families);
     fonts.timecode = AddFace(*io.Fonts, kMonoPath, chromePixelSize + 1.0f, false);
     fonts.meter = AddFace(*io.Fonts, kRegularPath, 10.0f, false);
     io.FontDefault = fonts.chrome.regular;
