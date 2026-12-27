@@ -1,9 +1,12 @@
 #include "ReaperEditRunner.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
 #include "ReaperExportScript.h"
 #include "platform/filesystem.h"
 #include "platform/process_launch.h"
+#ifdef __APPLE__
+#include "platform/reaper_project_macos.h"
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -19,7 +22,7 @@
 
 namespace harken::reaper_project {
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) // parity: shared
 namespace {
 
 namespace fs = std::filesystem;
@@ -135,9 +138,20 @@ std::string BuildScript(const EditRequest& request, const Preview& preview, cons
     return script.str();
 }
 
+#ifdef __APPLE__
+using Platform::ReaperMac::RunRender;
+#else
 std::wstring QuoteFile(const fs::path& file) {
     return L"\"" + file.wstring() + L"\"";
 }
+
+Platform::ProcessRunResult RunRender(const fs::path& executable, const fs::path& job) {
+    const auto command = QuoteFile(executable) + L" -newinst -nosplash -noactivate -ignoreerrors -cfgfile " +
+                         QuoteFile(job / "reaper.ini") + L" -splashlog " + QuoteFile(job / "startup.log") +
+                         L" -new " + QuoteFile(job / "render.lua");
+    return Platform::RunProcessAndWait(executable.native(), command, {true, false, true}, 120000, 124);
+}
+#endif
 
 void WriteRenderProfile(const fs::path& job, const fs::path& resources) {
     const auto emptyPlugins = job / "empty-plugins";
@@ -161,7 +175,12 @@ void WriteRenderProfile(const fs::path& job, const fs::path& resources) {
             line.size() < 32768 && line.find('\0') == std::string::npos)
             entry->second = line.substr(equals + 1);
     }
-    for (const auto* name : {"reaper-vstplugins64.ini", "reaper-vstshells64.ini", "reaper-clap-win64.ini"}) {
+#ifdef __APPLE__
+    const char* caches[] = {"reaper-vstplugins_arm64.ini", "reaper-clap-macos-arm64.ini", "reaper-auplugins64.ini"};
+#else
+    const char* caches[] = {"reaper-vstplugins64.ini", "reaper-vstshells64.ini", "reaper-clap-win64.ini"};
+#endif
+    for (const auto* name : caches) {
         const auto original = resources / name;
         std::error_code error;
         if (pal::FileByteSize(original, error) <= 2 * 1024 * 1024 && !error)
@@ -169,19 +188,30 @@ void WriteRenderProfile(const fs::path& job, const fs::path& resources) {
     }
     std::string ini = "[REAPER]\nrunafterstartup=\n";
     for (const auto& [key, value] : allowed) ini += key + "=" + value + "\n";
+#ifdef __APPLE__
+    ini += "coreaudiobs=512\ncoreaudiobsuse=0\ncoreaudiosrate=48000\ncoreaudiosrateuse=0\ncoreaudioignorereset=0\n"
+           "coreaudioindevnew=<default>\ncoreaudiooutdevnew=<default>\ncoreaudioignprojsr=1\nrenderclosewhendone=4\n";
+#else
     ini += "[audioconfig]\nmode=4\n";
+#endif
     WriteBytes(job / "reaper.ini", ini);
 }
 
 }
 #endif
 
-EditResult RenderEditedProject(const std::filesystem::path& executable,
+EditResult RenderEditedProject(const std::filesystem::path& configured,
                                const std::filesystem::path& revisionRoot,
                                const EditRequest& request, const std::filesystem::path& reaperResource) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
+#ifdef __APPLE__
+    const auto executable = Platform::ReaperMac::ResolveExecutable(configured);
+    if (!RegularFile(executable))
+#else
+    const auto& executable = configured;
     if (!RegularFile(executable) ||
         !EqualsAscii(std::basic_string_view<wchar_t>(executable.extension().native()), ".exe"))
+#endif
         throw std::runtime_error("REAPER executable is not configured");
     if ((request.edits.empty() && !request.auditionTracks) || request.edits.size() > 20000 ||
         (request.auditionTracks && request.auditionTracks->size() > 512))
@@ -195,11 +225,12 @@ EditResult RenderEditedProject(const std::filesystem::path& executable,
     const auto job = ReserveRevision(fs::u8path(pal::AbsolutePath(revisionRoot.u8string())));
     WriteBytes(job / "export.lua", {reinterpret_cast<const char*>(ReaperExportScript), sizeof(ReaperExportScript)});
     WriteBytes(job / "render.lua", BuildScript(inputs, preview, job));
+#ifdef __APPLE__
+    WriteRenderProfile(job, reaperResource.empty() ? Platform::ReaperMac::ResourceDirectory() : reaperResource);
+#else
     WriteRenderProfile(job, reaperResource.empty() ? executable.parent_path() : reaperResource);
-    const auto command = QuoteFile(executable) + L" -newinst -nosplash -noactivate -ignoreerrors -cfgfile " +
-                         QuoteFile(job / "reaper.ini") + L" -splashlog " + QuoteFile(job / "startup.log") +
-                         L" -new " + QuoteFile(job / "render.lua");
-    const auto process = Platform::RunProcessAndWait(executable.native(), command, {true, false, true}, 120000, 124);
+#endif
+    const auto process = RunRender(executable, job);
     if (process.status == Platform::ProcessRunStatus::TimedOut)
         throw std::runtime_error("Timed out waiting for REAPER to render the updated project");
     if (process.status != Platform::ProcessRunStatus::Completed || process.exitCode != 0)
@@ -223,7 +254,7 @@ EditResult RenderEditedProject(const std::filesystem::path& executable,
         throw std::runtime_error("The updated REAPER audition file is missing");
     return {result, audition};
 #else
-    static_cast<void>(executable);
+    static_cast<void>(configured);
     static_cast<void>(revisionRoot);
     static_cast<void>(request);
     static_cast<void>(reaperResource);

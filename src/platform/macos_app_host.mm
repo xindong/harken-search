@@ -65,6 +65,8 @@ void* MacPluginWindowAt(int x,int y) {
 #include "WindowsMain.h"
 #include "clippackage/ReaperDropPlan.h"
 #include "clippackage/ClipPackageFormat.h"
+#include "clippackage/ReaperProject.h"
+#include "platform/reaper_project_macos.h"
 #include "platform/harken_user_data_layout.h"
 #include "macos_startup_progress.h"
 #include "macos_consent.h"
@@ -450,7 +452,7 @@ bool StartMacClipPackageDrag(const std::string& path, bool reaperTransfer,
 }
 
 MacReaperClipDropInstall InstallMacReaperClipDrop() {
-    if (!harken::clippackage::AppEnabled) return MacReaperClipDropInstall::Failed;
+    if (!harken::clippackage::AppEnabled && !harken::reaper_project::AppEnabled) return MacReaperClipDropInstall::Failed;
     if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.cockos.reaper"].count)
         return MacReaperClipDropInstall::ReaperRunning;
     NSURL* source = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"reaper_harken.dylib"];
@@ -458,8 +460,10 @@ MacReaperClipDropInstall InstallMacReaperClipDrop() {
     NSData* extension = [NSData dataWithContentsOfURL:source];
     if (!extension.length) return MacReaperClipDropInstall::Failed;
     NSFileManager* files = NSFileManager.defaultManager;
-    NSURL* support = [[files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
-    NSURL* directory = [support URLByAppendingPathComponent:@"REAPER/UserPlugins" isDirectory:YES];
+    const auto resources = Platform::ReaperMac::ResourceDirectory();
+    if (!resources.is_absolute()) return MacReaperClipDropInstall::Failed;
+    NSURL* directory = [NSURL fileURLWithFileSystemRepresentation:(resources / "UserPlugins").c_str()
+                                                     isDirectory:YES relativeToURL:nil];
     if (!directory || ![files createDirectoryAtURL:directory withIntermediateDirectories:YES
                                       attributes:nil error:nullptr]) return MacReaperClipDropInstall::Failed;
     NSURL* destination = [directory URLByAppendingPathComponent:source.lastPathComponent];
@@ -1462,6 +1466,8 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             _appState->scanThread.join();
         }
         _appState->joinRetiredScanThreads();
+        // The project sender still owns AppState feedback until the host acknowledges the batch.
+        if (_appState->dawSendThread.joinable()) _appState->dawSendThread.join();
         aura::ui::ShutdownRelinkWorkflow(*_appState);
         aura::GlobalBackfillWorkerPool().stop();
         _appState->database.stopFileSystemWatcher();

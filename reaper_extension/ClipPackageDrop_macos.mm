@@ -145,9 +145,14 @@ void AddDropTarget()
 } // namespace
 } // namespace harken::reaper
 
+int RegisterMacProjectBridge(reaper_plugin_info_t* host);
+
 extern "C" int ReaperPluginEntry(void*, reaper_plugin_info_t* host)
 {
-    if (!harken::clippackage::AppEnabled) return 0;
+    if (host && (host->caller_version != harken::reaper::ReaperPluginVersion || !host->Register || !host->GetFunc))
+        return 0;
+    const int projectBridge = RegisterMacProjectBridge(host);
+    if (!harken::clippackage::AppEnabled) return projectBridge;
     using namespace harken::reaper;
     if (!host) {
         if (reaperHost) reaperHost->Register("-timer", reinterpret_cast<void*>(AddDropTarget));
@@ -157,7 +162,6 @@ extern "C" int ReaperPluginEntry(void*, reaper_plugin_info_t* host)
         apiLoaded = false;
         return 0;
     }
-    if (host->caller_version != ReaperPluginVersion || !host->Register || !host->GetFunc) return 0;
     reaperHost = host;
     if (LoadReaper() && host->Register("timer", reinterpret_cast<void*>(AddDropTarget))) return 1;
     reaperHost = nullptr;

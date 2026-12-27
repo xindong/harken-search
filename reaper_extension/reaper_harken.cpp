@@ -1,10 +1,11 @@
 #include "reaper_plugin.h"
 #include "ReaperBridgeProtocol.h"
+#ifdef _WIN32
 #include "ClipPackageDrop.h"
+#include <windows.h>
+#endif
 #include "clippackage/ClipPackageFormat.h"
 #include "clippackage/ReaperProject.h"
-
-#include <windows.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -19,6 +20,7 @@
 #include <vector>
 
 static reaper_plugin_info_t* g_rec = nullptr;
+#ifdef _WIN32
 static volatile bool g_pipeRunning = false;
 static HANDLE g_pipeThread = nullptr;
 static int g_actionCmdId = 0;
@@ -31,6 +33,7 @@ struct InsertBatchRequest {
 
 static std::queue<InsertBatchRequest> g_insertQueue;
 static std::mutex g_queueMutex;
+#endif
 
 using fn_InsertMedia = int (*)(const char*, int);
 using fn_CountSelectedTracks = int (*)(ReaProject*);
@@ -105,6 +108,7 @@ static bool LoadReaperAPI() {
            SetMediaItemInfo_Value_fn && GetMediaItemTrack_fn &&
            DeleteTrackMediaItem_fn && CountTracks_fn && GetTrack_fn && DeleteTrack_fn;
 }
+#ifdef _WIN32
 static void PipeWriteResponse(HANDLE pipe, const std::string& message) {
     if (pipe == INVALID_HANDLE_VALUE) return;
     DWORD written = 0;
@@ -211,6 +215,14 @@ static DWORD WINAPI PipeServerThread(LPVOID) {
     }
     return 0;
 }
+
+#else
+static bool Utf8FileExists(const std::string& path) {
+    std::error_code error;
+    return !path.empty() && path.front() == '/' && path.find('\0') == std::string::npos &&
+           harken::reaper_project::IsProjectPath(path) && std::filesystem::is_regular_file(path, error);
+}
+#endif
 
 static std::unordered_set<MediaItem*> SnapshotItems() {
     std::unordered_set<MediaItem*> items;
@@ -380,6 +392,7 @@ static bool InsertBatchAtEditCursor(
     return true;
 }
 
+#ifdef _WIN32
 static void ProcessInsertQueue() {
     for (;;) {
         InsertBatchRequest request;
@@ -520,3 +533,7 @@ int ReaperPluginEntry(HINSTANCE instance, reaper_plugin_info_t* rec) {
     }
     return g_pipeThread ? 1 : 0;
 }
+
+#else
+#include "ReaperProjectBridge_macos.inl"
+#endif
