@@ -506,3 +506,9 @@ Pass signals:
 - 在 Windows 复查原有键盘导航顺序、焦点框及鼠标切换行为。
 
 这份是“人验产品”的入口；命令行那份 [acceptance-checklist.md](acceptance-checklist.md) 仍保留给工程侧使用。
+
+## Mac 列预设联动（BUG-20261221-MAC-PRODUCT-MODE-PRESET）
+
+- 在隔离资料库中从 SFX 拖到 Music，检查播放栏的调性与 BPM、配置中的 productMode=1 和库类型 MUSIC。重启后再核对一次。
+- 用滚轮或拖动切回 SFX、Meta 或 Loud，确认音乐控件收起、productMode=0、库类型 SFX。自定义预设只改列，保留当前模式。
+- 发布前复核 Windows 拨盘的滚轮与拖动仍只改列，两端都不新增独立的模式按钮。

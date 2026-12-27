@@ -5856,6 +5856,19 @@ void LoadAudioSettingsEarly(AppState& state) {
 // F-034: forward declaration (defined just before SaveAppSettings)
 static void InitDefaultColumnPresets(AppState& state);
 
+// The Mac dial can select Music without exposing the separate beta toggle.
+// Windows keeps its column-only wheel and drag behavior.
+#ifdef __APPLE__
+static constexpr bool kSyncModeOnPresetSelection = true;
+#else
+static constexpr bool kSyncModeOnPresetSelection = false;
+#endif
+
+static bool CanUseMusicMode() {
+    return HarkenSearch::BetaFeatureFlags::kExposeMusicModeSwitch ||
+           (kSyncModeOnPresetSelection && ProductEdition::hasFeature("music_analysis"));
+}
+
 static constexpr int kCacheWaveformsOnScanSchema = 2;
 
 static bool RemoveKeyValueFileEntry(const std::string& pathUtf8, const std::string& keyToRemove) {
@@ -6090,8 +6103,7 @@ void LoadAppSettings(AppState& state) {
 
     // Product mode (F-033)
     state.settings.productMode = (ProductMode)ParseInt(kv["productMode"], (int)state.settings.productMode);
-    if (!HarkenSearch::BetaFeatureFlags::kExposeMusicModeSwitch &&
-        state.settings.productMode == ProductMode::Music) {
+    if (state.settings.productMode == ProductMode::Music && !CanUseMusicMode()) {
         state.settings.productMode = ProductMode::SFX;
     }
 
@@ -7460,10 +7472,8 @@ void SaveAppSettings(const AppState& state) {
     (void)TrySaveAppSettings(state);
 }
 
-// F-033: consumed once per frame after ImGui::Render() by the main loop in
-// WindowsMain.cpp. Kept here because it touches file-static caches
-// (g_miniWaveTextureCache / g_pendingMiniWaveTextureScheduler) defined in this
-// translation unit. Declared extern in WindowsMain.cpp.
+// Both hosts consume the queued target after RenderUI and FlushSettingsDirty.
+// Keep the cache updates here alongside the file-static waveform caches.
 //
 // WHY deferred: productMode drives many Music-only branches (Module 2.5 Key+BPM,
 // Module 3.5 BPM/TAP, multi-channel waveform). Flipping the flag mid-frame
@@ -7487,10 +7497,10 @@ static void ApplyDeferredProductModeChange(AppState& state, ProductMode newMode)
     state.waveformCache.clear();
     state.clearPendingWaveforms();
     state.waveformFailed.clear();
-    for (auto& [path, tex] : g_miniWaveTextureCache) {
-        if (tex.textureId != 0) {
-            DeleteMiniWaveTexture(tex.textureId);
-        }
+    // Draw commands for this frame can still reference the old waveforms.
+    // Both hosts flush these IDs after rendering all viewports.
+    for (auto& entry : g_miniWaveTextureCache) {
+        g_deferredMiniWaveTextureDeletes.Queue(entry.second.textureId);
     }
     g_miniWaveTextureCache.clear();
     g_pendingMiniWaveTextureScheduler.clear();
@@ -7498,8 +7508,7 @@ static void ApplyDeferredProductModeChange(AppState& state, ProductMode newMode)
 }
 
 static void QueueDeferredProductModeChange(AppState& state, ProductMode newMode) {
-    if (!HarkenSearch::BetaFeatureFlags::kExposeMusicModeSwitch &&
-        newMode == ProductMode::Music) {
+    if (newMode == ProductMode::Music && !CanUseMusicMode()) {
         state.pendingProductModeToggle = false;
         state.pendingProductModeTarget = -1;
         return;
@@ -7535,8 +7544,7 @@ void ProcessPendingProductModeToggle(AppState& state) {
     }
     state.pendingProductModeToggle = false;
     state.pendingProductModeTarget = -1;
-    if (!HarkenSearch::BetaFeatureFlags::kExposeMusicModeSwitch &&
-        targetMode == ProductMode::Music) {
+    if (targetMode == ProductMode::Music && !CanUseMusicMode()) {
         return;
     }
     ApplyDeferredProductModeChange(state, targetMode);
@@ -7576,6 +7584,21 @@ static bool RenderPresetDial(AppState& state) {
 
     const float dt = GetIO().DeltaTime;
 
+    auto selectPreset = [&](int index) {
+        *pLastApplied = (float)index;
+        state.activeColumnPreset = index;
+        state.columnViewPreset = state.columnPresets[index].builtIn ? index + 1 : 0;
+        state.columnViewPresetDirty = true;
+        state.columnPresetDirty = true;
+        changed = true;
+        if (kSyncModeOnPresetSelection) {
+            QueueProductModeSyncForPreset(state, index);
+            // The deferred change saves both fields together at frame end.
+            if (state.pendingProductModeToggle) return;
+        }
+        SaveAppSettings(state);
+    };
+
 // Drag + scroll wheel handling
     bool hovered, held;
     ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_MouseButtonLeft);
@@ -7602,24 +7625,15 @@ static bool RenderPresetDial(AppState& state) {
         *pScroll = ImLerp(*pScroll, target, ImSaturate(10.0f * dt));
 
         // Apply preset immediately when scroll settles on a new real index.
-        // Wheel/drag changes only update visible columns — explicit click/menu
-        // entry (line ~4723) keeps the library_type sync.
         int snapIdx = (int)roundf(*pScroll);
         if (fabsf(*pScroll - (float)snapIdx) < 0.08f &&
             snapIdx >= 0 && snapIdx < N &&
             (float)snapIdx != *pLastApplied) {
-            *pLastApplied = (float)snapIdx;
-            state.activeColumnPreset = snapIdx;
-            state.columnViewPreset   = state.columnPresets[snapIdx].builtIn ? snapIdx + 1 : 0;
-            state.columnViewPresetDirty = true;
-            state.columnPresetDirty     = true;
-            changed = true;
-            SaveAppSettings(state);
+            selectPreset(snapIdx);
         }
     }
 
 // Release logic (drag)
-    // Same as wheel: drag-release only updates visible columns, not library_type.
     if (IsItemDeactivated()) {
         if (fabsf(*pScroll - (-1.0f)) < 0.25f) {
             *pAddArmedF = 1.0f;
@@ -7627,13 +7641,7 @@ static bool RenderPresetDial(AppState& state) {
             int newIdx = (int)roundf(*pScroll);
             newIdx = ImClamp(newIdx, 0, N - 1);
             if (newIdx != state.activeColumnPreset) {
-                *pLastApplied = (float)newIdx;
-                state.activeColumnPreset = newIdx;
-                state.columnViewPreset   = state.columnPresets[newIdx].builtIn ? newIdx + 1 : 0;
-                state.columnViewPresetDirty = true;
-                state.columnPresetDirty     = true;
-                changed = true;
-                SaveAppSettings(state);
+                selectPreset(newIdx);
             }
         }
         *pDragAccum = 0.0f;
@@ -44053,7 +44061,9 @@ void RenderUI(AppState& state) {
             ImGui::InvisibleButton("##TabPresetBtn", ImVec2(tpW, tpH));
             const bool tpHov = ImGui::IsItemHovered();
             const bool tpClk = ImGui::IsItemClicked();
-            ImGui::SetCursorScreenPos(tpSavedCursor);
+            // The album grid has already filled the child. Only the regular
+            // results path submits another item at the saved cursor.
+            if (!albumTabActive) ImGui::SetCursorScreenPos(tpSavedCursor);
 
             // Minimal style: just the glyph, color shifts on hover. No fill, no border.
             const auto& tpTheme = ThemeColors::current();

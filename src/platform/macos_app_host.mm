@@ -1245,6 +1245,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             PumpHiddenFrame(state);
         }
         FlushSettingsDirty(state);
+        ProcessPendingProductModeToggle(state);
         UpdateContinuousPlayback(state);
         if (state.reaperImportTitlePending) {
             state.reaperImportTitlePending = false;

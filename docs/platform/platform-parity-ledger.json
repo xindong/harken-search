@@ -165,13 +165,6 @@
   },
   {
    "kind": "frame-loop-call",
-   "key": "ProcessPendingProductModeToggle",
-   "status": "pending",
-   "feature": "切换列预设时音效/音乐模式跟着切",
-   "card": "BUG-20261221-MAC-PRODUCT-MODE-PRESET"
-  },
-  {
-   "kind": "frame-loop-call",
    "key": "PumpAudioDecoderPrewarm",
    "status": "pending",
    "feature": "预热下一首的解码器（切歌更快）",
