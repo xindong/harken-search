@@ -701,7 +701,10 @@ def test_folder_tree_search_preserves_refresh_and_locate_action_width():
     sources = between(main, "static ExplorerSource BrowserExplorerSource", "static void RenderRelatedPathsExplorerPane")
 
     assert "2.0f * (kButtonGap + aura::folder_tree::controls::kButtonSize) + 2.0f" in toolbar
-    assert "ImGui::GetContentRegionAvail().x - searchReserve" in toolbar
+    assert "ImGui::GetCurrentWindow()->ClipRect.Max.x - ImGui::GetCursorScreenPos().x" in toolbar
+    assert "wrapActions = visibleWidth < 80.0f + searchReserve" in toolbar
+    assert "wrapActions ? visibleWidth : visibleWidth - searchReserve" in toolbar
+    assert "if (!wrapActions) ImGui::SameLine(0, kButtonGap);" in toolbar
     assert "searchBufSize, searchWidth, palette);" in toolbar
     assert "search.cleared" in toolbar and "onSearchEscape();" in toolbar
     assert "DrawButton(refreshId, ICON_LC_REFRESH, true," in toolbar
@@ -1241,8 +1244,10 @@ def test_pitch_mode_toggle_reserves_its_full_bottom_tail():
         "// Waveform display with region selection",
     )
 
-    assert "const float pitchModeTopOffset = 22.0f;" in pitch_column
-    assert "const float pitchModeHeight = 14.0f;" in pitch_column
+    assert "const float pitchModeTopOffset = pitchModeHeight + 8.0f;" in pitch_column
+    assert "const float pitchModeHeight = std::max(14.0f, waveFooterTextHeight);" in pitch_column
+    assert "2.0f * unitWidth + 12.0f, readoutWidth + 8.0f" in pitch_column
+    assert "pwHeight + pitchModeTopOffset - 2.0f" in pitch_column
     assert (
         "const float pitchColumnTailHeight = pitchModeTopOffset + pitchModeHeight;"
         in pitch_column
@@ -1255,3 +1260,32 @@ def test_pitch_mode_toggle_reserves_its_full_bottom_tail():
     assert "float pwHeight = pitchWheelHeight;" in pitch_column
     assert "const float segY = pwY + pwHeight + pitchModeTopOffset;" in pitch_column
     assert "const float segH = pitchModeHeight;" in pitch_column
+
+
+def test_ai_model_actions_wrap_instead_of_disappearing():
+    model = between(read(MAIN_CPP), 'const char* modelNames[] = { "tiny"', 'Platform::OpenInFileManager(modelDir);')
+    assert "FittedActionButtonSize(L(AI_ModelDirLink))" in model
+    assert "ScanDialogNextAction(modelComboWidth);" in model
+    assert model.index("ScanDialogNextAction(actionWidth);") < model.index("ActionButton(modelButtonLabel)")
+    assert model.index("ScanDialogNextAction(linkWidth);") < model.index("SmallActionButton(L(AI_ModelDirLink)")
+    assert "remainingWidth < linkWidth" not in model
+
+
+def test_shortcuts_allow_a_separate_hint_and_wrapped_restore_action():
+    editor = between(read(MAIN_CPP), "// Shortcuts dialog", "// Table of shortcuts")
+    assert 'TextWrapped("%s", L(Main_ShortcutsHint))' in editor
+    assert "for (const char* name : presetNames)" in editor
+    assert "comboWidth + labelWidth + gap + restoreWidth" in editor
+    assert "actionX >= ImGui::GetItemRectMax().x + gap" in editor
+    assert "ScanDialogNextAction(restoreWidth);" in editor
+
+
+def test_slash_commands_take_precedence_over_the_search_tooltip():
+    source = read(MAIN_CPP)
+    search = between(source, "const float kHistoryButtonWidth", "const float searchAndHistoryRightX")
+    assert '!ImGui::IsPopupOpen(kCmdMenuPopupId) && HarkenSearch::BeginTooltip()' in search
+    popup = between(source, "// CMD_MENU popup", "// Render suggestion popup")
+    assert "BeginTransientScrollbarPopup(kCmdMenuPopupId, flags)" in popup
+    assert "commandWidth(cmd->description)" in popup and "commandWidth(cmd->syntaxHint)" in popup
+    assert "std::max(22.0f, ImGui::GetTextLineHeight() + 4.0f)" in popup
+    assert "acceptCommandBySelected();" in popup
