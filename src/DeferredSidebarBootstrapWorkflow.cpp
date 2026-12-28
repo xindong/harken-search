@@ -86,7 +86,7 @@ void StartDeferredSidebarBootstrap(
                                      bool stillPending) {
                     std::lock_guard<std::mutex> lock(g_state.mutex);
                     if (g_state.generation.load(std::memory_order_acquire) != generation ||
-                        g_state.dbPath != dbPath) {
+                        g_state.dbPath != dbPath || !g_state.playlistsPending) {
                         return false;
                     }
                     g_state.playlistsResult = std::move(playlists);
@@ -104,19 +104,24 @@ void StartDeferredSidebarBootstrap(
                 return;
             }
 
-            std::lock_guard<std::mutex> lock(g_state.mutex);
-            if (g_state.generation.load(std::memory_order_acquire) != generation ||
-                g_state.dbPath != dbPath) {
-                return;
-            }
-            g_state.playlistsResult.clear();
-            g_state.playlistsReady = true;
-            g_state.playlistsPending = false;
+            publishPlaylists({}, false);
         }).detach();
     }
 }
 
 namespace aura::sidebar_bootstrap {
+
+void ReloadPlaylistsAfterWrite(AppState& state) {
+    // A startup read may have captured the old playlists. Discard both queued
+    // and in-flight results without invalidating the independent folder tree.
+    {
+        std::lock_guard<std::mutex> lock(g_state.mutex);
+        g_state.playlistsPending = false;
+        g_state.playlistsReady = false;
+        g_state.playlistsResult.clear();
+    }
+    state.playlists = state.database.getAllPlaylists();
+}
 
 void Pump(AppState& state) {
     FolderInfo folderTree;

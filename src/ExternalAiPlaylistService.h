@@ -36,11 +36,13 @@ private:
 
 // Handles one JSON request end to end: loads the authorization document, runs the
 // bridge rules, performs the write and stores the receipt. Returns the response
-// JSON the connector expects. Never throws.
+// JSON the connector expects. Signals new additions separately so the UI can
+// refresh after the bridge has answered the request. Never throws.
 std::string HandleExternalAiPlaylistWriteRequest(Database& database, const std::string& libraryId,
                                                  const std::string& authorizationPath,
                                                  const std::string& receiptsPath,
-                                                 const std::string& requestJson);
+                                                 const std::string& requestJson,
+                                                 bool& playlistsChanged);
 
 // "<settingsDirectory>/external-ai/receipts.json"
 std::string ExternalAiReceiptsPath(const std::string& settingsDirectory);

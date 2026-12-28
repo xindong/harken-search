@@ -172,8 +172,10 @@ std::string ExternalAiReceiptsPath(const std::string& settingsDirectory)
 std::string HandleExternalAiPlaylistWriteRequest(Database& database, const std::string& libraryId,
                                                  const std::string& authorizationPath,
                                                  const std::string& receiptsPath,
-                                                 const std::string& requestJson)
+                                                 const std::string& requestJson,
+                                                 bool& playlistsChanged)
 try {
+    playlistsChanged = false;
     using nlohmann::json;
     auto respond = [](const ExternalAiPlaylistWriteReceipt& receipt) {
         json body = {
@@ -278,6 +280,7 @@ try {
     ExternalAiDatabasePlaylistWriter writer(database, authorization, libraryId);
     const auto receipt = ApplyExternalAiPlaylistWrite(authorization, write, writer, receipts);
     if (receipt.status == "ok" && !receipt.repeated) {
+        playlistsChanged = receipt.added > 0;
         receipts.Save(receiptsPath);
     }
     return respond(receipt);
