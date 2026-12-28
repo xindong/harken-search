@@ -8,7 +8,7 @@ def read(name):
     return (ROOT / name).read_text(encoding="utf-8")
 
 
-def test_registered_actions_and_project_only_receiver():
+def test_registered_actions_and_project_or_media_receiver():
     bridge = read("reaper_extension/ReaperProjectBridge_macos.inl")
     for action in ("Harken_ExportProject.lua", "Harken_ExportProjectToFolder.lua"):
         assert action in bridge
@@ -17,7 +17,11 @@ def test_registered_actions_and_project_only_receiver():
     assert "CFRunLoopGetMain()" in bridge
     assert "CFMessagePortInvalidate" in bridge
     shared = read("reaper_extension/reaper_harken.cpp")
-    assert "harken::reaper_project::IsProjectPath(path) && std::filesystem::is_regular_file" in shared
+    assert "path.front() != '/'" in shared and r"path.find('\0')" in shared
+    assert "!std::filesystem::is_regular_file(path, error)" in shared
+    assert "if (harken::reaper_project::IsProjectPath(path)) return true;" in shared
+    assert 'g_rec->GetFunc("IsMediaExtension")' in shared
+    assert "isMedia(extension.c_str() + 1, false)" in shared
     assert 'std::string_view(sourceType) != "RPP_PROJECT"' in shared
 
 

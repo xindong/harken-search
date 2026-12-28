@@ -16,6 +16,7 @@ std::string InsertProjects(CFDataRef data) {
     double start = 0, end = 0;
     const std::string_view request(reinterpret_cast<const char*>(CFDataGetBytePtr(data)),
                                    static_cast<size_t>(CFDataGetLength(data)));
+    if (request == BuildHelloRequest()) return BuildHelloResponse(0);
     if (!ParseInsertBatchRequest(request, paths, error) || !InsertBatchAtEditCursor(paths, start, end, error))
         return "ERR|INSERT|" + error + "\n";
     return BuildInsertBatchSuccessResponse(static_cast<int>(paths.size()), start, end);

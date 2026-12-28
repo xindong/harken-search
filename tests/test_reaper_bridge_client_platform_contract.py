@@ -129,7 +129,13 @@ class ReaperBridgeClientPlatformContract(unittest.TestCase):
         options = NAMED_WIN32.split("MessageExchangeResult ExchangeMessageWithOptions", 1)[1]
         self.assertIn("fixedAttempts ? 0 : ClientClock()", options)
 
-    def test_named_pipe_options_have_unsupported_macos_parity(self):
+    def test_macos_media_channel_is_scoped_to_reaper_profile(self):
+        self.assertIn("ReaperMac::MediaPrefix", NAMED_MACOS)
+        self.assertIn("!resource.is_absolute()", NAMED_MACOS)
+        self.assertIn("ReaperMac::CreatePortName(resource.c_str())", NAMED_MACOS)
+        self.assertIn("CFMessagePortSendRequest", NAMED_MACOS)
+        self.assertIn("options.responseCapacity", NAMED_MACOS)
+        self.assertIn("options.trimTrailingCrLf", NAMED_MACOS)
         self.assertIn("ExchangeMessageWithOptions", NAMED_MACOS)
         self.assertIn("MessageExchangeStatus::Unsupported", NAMED_MACOS)
 

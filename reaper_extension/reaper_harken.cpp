@@ -219,8 +219,13 @@ static DWORD WINAPI PipeServerThread(LPVOID) {
 #else
 static bool Utf8FileExists(const std::string& path) {
     std::error_code error;
-    return !path.empty() && path.front() == '/' && path.find('\0') == std::string::npos &&
-           harken::reaper_project::IsProjectPath(path) && std::filesystem::is_regular_file(path, error);
+    if (path.empty() || path.front() != '/' || path.find('\0') != std::string::npos ||
+        !std::filesystem::is_regular_file(path, error)) return false;
+    if (harken::reaper_project::IsProjectPath(path)) return true;
+    // Accept media supported by this REAPER installation, never a script or a directory.
+    const auto extension = std::filesystem::path(path).extension().string();
+    const auto isMedia = reinterpret_cast<bool (*)(const char*, bool)>(g_rec->GetFunc("IsMediaExtension"));
+    return isMedia && extension.size() > 1 && isMedia(extension.c_str() + 1, false);
 }
 #endif
 

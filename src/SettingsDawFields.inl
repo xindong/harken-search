@@ -1,4 +1,4 @@
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 ImVec4 dawCardFill=ImLerp(preview.dialogBG,preview.interfaceText,.06f);
 #include "SettingsCardDisclosure.inl"
 auto reaperStatusFor=[](const DawTarget& target) {
@@ -215,9 +215,11 @@ auto drawDawCard=[&](const su::Entry& entry,size_t index) {
             ImGui::EndCombo();
         }
         if (browseRequested) {
-            const std::string picked=folderPath
-                ? Platform::BrowseFolderDialogModern(g_hwnd,L(Main_ReaperRootDir))
-                : Platform::ExecutableDialogs::OpenExecutableFileDialogUtf8(
+            const std::string picked=
+#ifndef __APPLE__
+                folderPath ? Platform::BrowseFolderDialogModern(g_hwnd,L(Main_ReaperRootDir)) :
+#endif
+                Platform::ExecutableDialogs::OpenExecutableFileDialogUtf8(
                     g_hwnd,Utf8ToWide(pathLabel),Utf8ToWide(target.exePath));
             if (!picked.empty()) target.exePath=picked;
         }

@@ -45,6 +45,15 @@ inline bool DawNamesEqual(std::string_view left, std::string_view right) {
         [&](char lhs, char rhs) { return lower(lhs) == lower(rhs); });
 }
 
+#ifdef __APPLE__
+// Keep legacy non-REAPER preferences on disk without exposing them as destinations.
+inline bool IsMacReaperTarget(const DawTarget& target) {
+    return target.mode == DawSendMode::NamedPipe && DawNamesEqual(target.name, "REAPER") &&
+           (target.processName.empty() || DawNamesEqual(target.processName, "reaper.exe") ||
+            DawNamesEqual(target.processName, "REAPER"));
+}
+#endif
+
 template<class Targets>
 auto FindSettingsDawTarget(Targets& targets, const SettingsDawPreset& preset) {
     return std::find_if(targets.begin(), targets.end(), [&](const DawTarget& target) {

@@ -6,6 +6,9 @@
 // Reads from AppState.settings.dawTargets (user-configured).
 
 #include "DAWPanel.h"
+#ifdef __APPLE__
+#include "SettingsDawTargets.h"
+#endif
 #include "AppState.h"
 #include "HarkenSearchWidgets.h"
 #include "ui/TextInk.h"
@@ -126,6 +129,9 @@ static ImU32 GetStatusDotColor(const DawTarget& dt) {
 }
 
 static bool IsSupportedDawDisplayTarget(const DawTarget& target) {
+#ifdef __APPLE__
+    return harken::settings::IsMacReaperTarget(target);
+#else
     std::string name = target.name;
     std::string process = target.processName;
     std::transform(name.begin(), name.end(), name.begin(),
@@ -140,6 +146,7 @@ static bool IsSupportedDawDisplayTarget(const DawTarget& target) {
            process.find("nuendo") != std::string::npos ||
            name.find("cubase") != std::string::npos ||
            process.find("cubase") != std::string::npos;
+#endif
 }
 
 // Theme palette
@@ -288,7 +295,11 @@ bool DrawSendToDAWWidget(AppState& state, std::optional<int> fixedTarget, bool s
         // Status dot
         ImU32 dotCol = GetStatusDotColor(selTarget);
         dl->AddCircleFilled({cx+3, rc.Min.y+btnH*.5f}, 3.0f, dotCol);
+#ifdef __APPLE__
+        if (hov) HarkenSearch::SetTooltip(L(DawMac_SendHint), selTarget.name.c_str());
+#else
         if (hov) HarkenSearch::SetTooltip(L(DAW_SendToTargetTooltip), selTarget.name.c_str());
+#endif
     }
 
 // Arrow button (click = dropdown)
