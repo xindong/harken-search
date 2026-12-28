@@ -27,6 +27,8 @@ REVIEW_GRACE = timedelta(minutes=15)
 PASSED, RUNNING, MISSING = "SUCCESS", "RUNNING", "没跑"
 CHINESE = re.compile(r"[\u4e00-\u9fff]")
 TESTED_MERGE = re.compile(r"HEAD is now at [0-9a-f]+ Merge ([0-9a-f]{40}) into ([0-9a-f]{40})")
+ALLOW_ESCAPES = "--allow-escape-sequences"
+ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)")  # 颜色、光标和超链接
 QUERY = """query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
  number url title body state isDraft createdAt headRefOid headRefName baseRefName mergeable mergeCommit{oid}
  reviewThreads(first:100){totalCount nodes{isResolved}}
@@ -153,9 +155,21 @@ def latest_base() -> str:
         raise QueryFailed("读不到最新 " + BASE_REF) from error
 
 
+def job_log(job: int) -> str:
+    """一次检查的日志，去掉颜色码再用。gh 2.97 起要带参数才输出带颜色码的日志；更早的版本不认识这个参数，不带就能读。"""
+    request = ("api", f"repos/{REPOSITORY}/actions/jobs/{job}/logs")
+    try:
+        log = run_gh(*request, ALLOW_ESCAPES)
+    except QueryFailed as error:
+        if "unknown flag: " + ALLOW_ESCAPES not in str(error):
+            raise
+        log = run_gh(*request)
+    return ESCAPES.sub("", log)
+
+
 def tested_base(pr: PullRequest, name: str) -> str:
     """必检实际跑在哪个基线上：以检查日志里检出的合并提交为准。Actions 的检查编号就是 job 编号。"""
-    found = TESTED_MERGE.search(run_gh("api", f"repos/{REPOSITORY}/actions/jobs/{pr.checks[name].id}/logs"))
+    found = TESTED_MERGE.search(job_log(pr.checks[name].id))
     if not found or found.group(1) != pr.head:
         raise QueryFailed(f"{name} 的日志里没有候选 {pr.head[:8]} 的合并基线")
     return found.group(2)

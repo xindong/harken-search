@@ -16,6 +16,11 @@ OLD_BASE = "c" * 40
 FAST = "Harken Search / checks"
 WINDOWS = "Harken Search / build and test"
 MACOS = "Harken Search / macOS build and test"
+ALLOW_ESCAPES = "--allow-escape-sequences"
+CHECKOUT = "2026-12-28T13:50:20.3812568Z HEAD is now at 73924b2 Merge {head} into {base}\r\n"
+COLOURED = CHECKOUT + "2026-12-28T13:50:24.2372001Z \x1b[36;1mpython -m pip install -r requirements-ci.txt\x1b[0m\r\n"  # what job logs look like
+COLOURED_CHECKOUT = ("2026-12-28T13:50:20.3812568Z \x1b[1mHEAD is now at \x1b[33m73924b2\x1b[m Merge "
+                     "\x1b]8;;https://example.invalid\x1b\\{head}\x1b]8;;\x07 into \x1b[32m{base}\x1b[0m\r\n")
 
 
 def ago(minutes):
@@ -44,6 +49,7 @@ class FakeGitHub:
         self.events = {}  # check id -> what started it, when not the pull request
         self.checked_head = self.logged_head = None  # when GitHub answers about another commit
         self.check_total = self.record_total = None  # when there is more than one page
+        self.log = CHECKOUT
         self.calls = []
 
     def __call__(self, *args):
@@ -54,7 +60,7 @@ class FakeGitHub:
         if path.endswith("/git/ref/heads/qa/current"):
             return json.dumps({"object": {"sha": self.latest_base}})
         if path.endswith("/logs"):
-            return f"2026-12-28T00:00:00Z HEAD is now at 1234567 Merge {self.logged_head or self.head} into {self.tested_base}\n"
+            return self.log.format(head=self.logged_head or self.head, base=self.tested_base)
         if "/check-runs?" in path:
             runs = self.earlier + self.runs
             return json.dumps({"total_count": self.record_total or len(runs), "check_runs": [
@@ -80,6 +86,23 @@ class FakeGitHub:
                            "checkSuite": {"workflowRun": {"event": self.events.get(number, "pull_request")}}} for number, name, status, conclusion in self.runs],
             }}}}]},
         }
+
+
+class InstalledGh:
+    """The gh program itself: since 2.97 it prints escape sequences only when told to, before that it does not know the flag."""
+
+    def __init__(self, github, knows_flag):
+        self.github, self.knows_flag = github, knows_flag
+
+    def __call__(self, command, **_options):
+        allowed = ALLOW_ESCAPES in command
+        if allowed and not self.knows_flag:
+            return subprocess.CompletedProcess(command, 1, "", f"unknown flag: {ALLOW_ESCAPES}\n\nUsage:  gh api <endpoint> [flags]\n")
+        answer = self.github(*(part for part in command[1:] if part != ALLOW_ESCAPES))
+        if "\x1b" in answer and self.knows_flag and not allowed:
+            return subprocess.CompletedProcess(
+                command, 1, "", f"the response contains terminal escape sequences; pass {ALLOW_ESCAPES} to output it anyway\n")
+        return subprocess.CompletedProcess(command, 0, answer, "")
 
 
 class GateTests(unittest.TestCase):
@@ -258,6 +281,30 @@ class GateQueryFailureTests(unittest.TestCase):
             vars(github).update(change)
             with self.subTest(change=change), patch.object(gate, "run_gh", github):
                 self.assert_failed(reason, *mode)
+
+    def test_job_logs_give_the_same_verdict_with_old_and_new_gh(self):
+        for knows_flag in (False, True):
+            for log in (CHECKOUT, COLOURED, COLOURED_CHECKOUT):
+                github = FakeGitHub()
+                github.log = log
+                with self.subTest(knows_flag=knows_flag, log=log), patch.object(gate.subprocess, "run", InstalledGh(github, knows_flag)):
+                    code, output = self.run_gate("--for-merge")
+                    self.assertEqual(code, 0, output)
+                    github.tested_base = OLD_BASE
+                    code, output = self.run_gate("--for-merge")
+                    self.assertEqual(code, 2, output)
+                    self.assertIn("旧基线 " + OLD_BASE[:8], output)
+                    github.logged_head = "d" * 40
+                    self.assert_failed("日志", "--for-merge")
+
+    def test_another_log_error_is_not_retried_into_a_pass(self):
+        gh = InstalledGh(FakeGitHub(), knows_flag=True)
+
+        def offline(command, **_options):
+            return subprocess.CompletedProcess(command, 1, "", "error connecting to api.github.com") if ALLOW_ESCAPES in command else gh(command)
+
+        with patch.object(gate.subprocess, "run", offline):
+            self.assert_failed("error connecting", "--for-merge")
 
     def test_arguments_are_checked_before_any_query(self):
         with patch.object(gate, "run_gh", side_effect=AssertionError("no query expected")):
