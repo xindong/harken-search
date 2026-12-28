@@ -1017,8 +1017,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     harken::theme_schedule::Initialize(g_appSettingsPathUtf8);
     harken::theme_schedule::Tick(*_appState, true);
     UpdateImGuiUiScaleSchemeB(*_appState, MainWindowUiDpiScale());
-    _reopenLibrary = !_appState->currentDbPathUtf8.empty() &&
-        PathExistsUtf8(_appState->currentDbPathUtf8);
+    std::string startupPath;
+    _reopenLibrary = ResolveStartupDatabaseSelectionForMount(*_appState, startupPath);
+    if (_reopenLibrary) _appState->currentDbPathUtf8 = std::move(startupPath);
     [self showStartupPages];
 
     Platform::Shim::RegisterMainWindow((__bridge void*)self.window);
@@ -1067,6 +1068,10 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
                      ImGui::GetFrameCount(), _startupCovers.size());
         std::fflush(stderr);
     }
+    auto cancelLibraryStartup = [&] {
+        if (!state.database.isOpen()) RequireStartupDatabaseSetup(state);
+        _startup.cancel();
+    };
     switch (_startup.phase()) {
         case StartupPhase::OpenDatabase:
             _startup.presented(now);
@@ -1078,7 +1083,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             if (BeginStartupDatabaseSwitch(state, state.currentDbPathUtf8))
                 _startup.advance();
             else
-                _startup.cancel();
+                cancelLibraryStartup();
             break;
         case StartupPhase::WaitForDatabase:
             if (!_reopenLibrary) {
@@ -1092,7 +1097,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
                         _deferredUcsStartupGeneration = state.backfillDbGeneration;
                     _startup.advance();
                 } else {
-                    _startup.cancel();
+                    cancelLibraryStartup();
                 }
             }
             break;

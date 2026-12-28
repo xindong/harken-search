@@ -12703,6 +12703,33 @@ bool BeginSwitchDatabase(AppState& state, const std::string& newDbPathUtf8) {
     return SwitchDatabase(state, newDbPathUtf8);
 }
 
+void RequireStartupDatabaseSetup(AppState& state) {
+    state.startupNeedsDatabaseSetup = true;
+    state.startupDatabaseSetupReason =
+        state.currentDbPathUtf8.empty() && state.recentDbPathsUtf8.empty()
+            ? AppState::StartupDatabaseSetupReason::FirstRunNoDatabase
+            : AppState::StartupDatabaseSetupReason::MissingConfiguredDatabase;
+    state.currentDbPathUtf8.clear();
+}
+
+bool ResolveStartupDatabaseSelectionForMount(AppState& state, std::string& outDbPathUtf8) {
+    state.startupNeedsDatabaseSetup = false;
+    state.startupDatabaseSetupReason = AppState::StartupDatabaseSetupReason::None;
+    auto selectLibrary = [&](const std::string& path) {
+        const auto canonical = ResolveCanonicalHarkenSearchDatabasePathUtf8(path);
+        if (!IsDatabaseLibrarySelectable(ClassifyDatabaseLibraryPath(canonical))) return false;
+        outDbPathUtf8 = canonical;
+        return true;
+    };
+    if (selectLibrary(state.currentDbPathUtf8)) return true;
+    for (const auto& recent : state.recentDbPathsUtf8) {
+        if (selectLibrary(recent)) return true;
+    }
+    outDbPathUtf8.clear();
+    RequireStartupDatabaseSetup(state);
+    return false;
+}
+
 #ifdef __APPLE__
 bool BeginStartupDatabaseSwitch(AppState& state, const std::string& pathUtf8) {
     return SwitchDatabase(state, pathUtf8, false, nullptr, -1, false, {}, true);
@@ -35714,6 +35741,10 @@ void RenderUI(AppState& state) {
 
     // F-034: one-time prompt to set Aris as default audio player (shown once after warmup)
     if (!state.settings.defaultPlayerPrompted &&
+#ifdef __APPLE__
+        // Keep the first-library choice on top until its asynchronous open completes.
+        !state.startupNeedsDatabaseSetup && !ImGui::IsPopupOpen(L(Dlg_NewDB)) &&
+#endif
         !state.filePlayerFastPathActive &&
         state.warmupFramesRemaining == 0 &&
         !IsRegisteredAsDefault()) {
@@ -35740,6 +35771,11 @@ void RenderUI(AppState& state) {
     }
 
     // Scan folder dialog
+    // A queued shortcut or menu request must not open a second modal ahead of setup.
+    if (state.showScanDialog && state.startupNeedsDatabaseSetup) {
+        state.showScanDialog = false;
+        state.scanDialogAutoStart = false;
+    }
     if (state.showScanDialog && !state.pendingScanFolders.empty() &&
         !state.isScanning.load() && !state.scanCompletionPending.load()) {
         // A new folder is a new request, not a request to reopen the old result.
