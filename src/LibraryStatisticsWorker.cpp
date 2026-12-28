@@ -11,14 +11,12 @@ namespace {
 struct ReadOnlyCounter {
     sqlite3* db = nullptr;
     ~ReadOnlyCounter() { if (db) sqlite3_close(db); }
-    LibraryStatisticsResult Count(const std::string& requestedPath,
-                             const LibraryStatisticsWorker::CancelCheck& cancel, bool version2) {
-        LibraryStatisticsResult result;
+    bool Open(const std::string& requestedPath, const LibraryStatisticsWorker::CancelCheck& cancel) {
         // Open for each request so reopening/replacing the same path cannot keep
         // an old file handle. No sidecars, migrations, schema writes, or UI lock.
         if (db) { sqlite3_close(db); db = nullptr; }
         if (cancel() || sqlite3_open_v2(requestedPath.c_str(), &db,
-                SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nullptr) != SQLITE_OK) return result;
+                SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nullptr) != SQLITE_OK) return false;
         auto* check = const_cast<LibraryStatisticsWorker::CancelCheck*>(&cancel);
         sqlite3_progress_handler(db, 1000, [](void* p) {
             return (*static_cast<LibraryStatisticsWorker::CancelCheck*>(p))() ? 1 : 0;
@@ -29,6 +27,12 @@ struct ReadOnlyCounter {
             return 1;
         }, check);
         sqlite3_exec(db, "PRAGMA query_only=ON; PRAGMA mmap_size=536870912; PRAGMA cache_size=-8000;", nullptr, nullptr, nullptr);
+        return true;
+    }
+    LibraryStatisticsResult Count(const std::string& requestedPath,
+                             const LibraryStatisticsWorker::CancelCheck& cancel, bool version2) {
+        LibraryStatisticsResult result;
+        if (!Open(requestedPath, cancel)) return result;
         // Keep the total and valid-coverage reads on one SQLite snapshot.
         if (sqlite3_exec(db, "BEGIN", nullptr, nullptr, nullptr) != SQLITE_OK) return result;
         // Same population and feature-version rule as Database::tryGetFeatureIndexCounts.
@@ -71,6 +75,23 @@ struct ReadOnlyCounter {
     }
 };
 }
+LibraryStatisticsResult QueryLibraryFileCount(
+    const std::string& path, const LibraryStatisticsWorker::CancelCheck& cancel) {
+    // Scan batches commit through another connection. Neither folder_index
+    // nor the UI connection's cached count is necessarily current yet.
+    ReadOnlyCounter reader;
+    LibraryStatisticsResult result;
+    if (!reader.Open(path, cancel)) return result;
+    sqlite3_stmt* stmt = nullptr;
+    if (!cancel() && sqlite3_prepare_v2(reader.db, "SELECT COUNT(*) FROM audio_files", -1,
+                                        &stmt, nullptr) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_ROW) {
+        result.libraryFileCount = sqlite3_column_int64(stmt, 0);
+        result.success = sqlite3_step(stmt) == SQLITE_DONE && !cancel();
+    }
+    sqlite3_finalize(stmt);
+    return result;
+}
+
 LibraryStatisticsWorker::Handler MakeFeatureIndexCountHandler(bool version2,
                                                               std::function<bool()> semanticAvailable) {
     return [version2, semanticAvailable = std::move(semanticAvailable),

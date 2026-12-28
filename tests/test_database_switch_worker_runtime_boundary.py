@@ -77,10 +77,10 @@ switch_region = MAIN.split("void WaitForDatabaseSwitchThread()", 1)[1].split(
     "bool BeginSwitchDatabase", 1
 )[0]
 
-# Windows replacement cannot rename a library while either statistics reader
+# Windows replacement cannot rename a library while any statistics reader
 # still owns a SQLite handle. Cancellation alone does not release that handle.
 worker_region = switch_region.split("g_databaseSwitchWorkerRuntime.Start(", 1)[1]
-for reader in ("featureStatistics", "idleStatistics"):
+for reader in ("featureStatistics", "idleStatistics", "titleStatistics"):
     drain = f"{reader}->CancelAndWait()"
     assert drain in worker_region, f"{reader} must release its connection on the switch worker before replacement"
     assert worker_region.index(drain) < worker_region.index("RunBlockingDatabaseSwitchOperation(")

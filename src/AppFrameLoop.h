@@ -18,7 +18,9 @@
 //   BeginUiFrame
 //   [host: RenderUI and the panels drawn with it]
 //   RunBackgroundWorkAfterUi
+//   ConsumeDatabaseWindowTitle     [host: apply the new native title, if any]
 
+#include <optional>
 #include <string>
 
 struct AppState;
@@ -54,6 +56,9 @@ void PumpAfterAudioLoad(AppState& state);
 // After a scan: rebuild the folder index, reload the sidebar, apply the
 // scanned-path filter and requery the list.
 void PumpScanResults(AppState& state);
+
+// Poll only. The count is read off the UI thread, including for hidden frames.
+std::optional<std::string> ConsumeDatabaseWindowTitle(AppState& state);
 
 struct CoverRefreshSignals {
     bool postProcessCoverRefresh = false;  // post-scan maintenance finished

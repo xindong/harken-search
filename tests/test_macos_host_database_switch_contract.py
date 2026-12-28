@@ -116,6 +116,44 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
         self.assertIn("BuildDatabaseWindowTitleUtf8(state.currentDbPathUtf8, state.database.getFileCount())", host)
         self.assertIn("[window setTitle:", host)
 
+    def test_native_titles_consume_committed_library_totals_on_both_hosts(self):
+        for host, entry, setter in (
+            (HOST, "- (void)renderFrame {", "[self.window setTitle:"),
+            (WINDOWS_HOST, "int WINAPI WinMain(", "SetWindowTextW(hwnd,"),
+        ):
+            with self.subTest(host=host.name):
+                frame = host.read_text(encoding="utf-8").split(entry, 1)[1]
+                after_ui = frame.split("harken::frame::RunBackgroundWorkAfterUi(", 1)[1]
+                before_present = after_ui.split("ImGui::Render();", 1)[0]
+                self.assertIn("harken::frame::ConsumeDatabaseWindowTitle(state)", before_present)
+                self.assertIn(setter, before_present)
+
+    def test_scan_title_is_independent_of_folder_filters_and_dialog_lifetime(self):
+        scan = shared_step("void PumpScanResults(AppState& state) {")
+        commit = scan.split("if (state.scanDataCommitted.load())", 1)[1]
+        self.assertIn("state.databaseWindowTitle.request();", commit.split("if (state.viewMode", 1)[0])
+        finish = scan.split("state.needsDatabaseRefresh.exchange(false)", 1)[1]
+        self.assertIn("state.databaseWindowTitle.request();", finish)
+        update = shared_step("ConsumeDatabaseWindowTitle(AppState& state) {")
+        self.assertIn("state.dbSwitchInProgress || !state.database.isOpen()", update)
+        self.assertIn("state.database.dataRevision()", update)
+        self.assertIn("state.needsDatabaseRefresh.load()", update)
+        self.assertNotIn("state.totalFileCount", update)
+        self.assertNotIn("state.scanProgress", update)
+
+    def test_folder_removal_notifies_the_title_and_old_readers_cannot_cross_libraries(self):
+        database = (ROOT / "src/Database.cpp").read_text(encoding="utf-8")
+        removal = database.split("Database::removeFolderSubtreeFromLibraryOnWorker(", 1)[1].split("\n}", 1)[0]
+        self.assertRegex(removal, r"if \(result.status == FolderSubtreeRemovalStatus::Removed\) \{\s*"
+                                  r"bumpDataRevision\(\);")
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        invalidate = main.index('state.titleStatistics->SetDatabase("", -1);')
+        reset = main.index("state.databaseWindowTitle = {};", invalidate)
+        self.assertLess(reset, main.index("g_databaseSwitchWorkerRuntime.Start(", invalidate))
+        shutdown = shared_step("void ShutdownLibraryAndAudio(")
+        self.assertLess(shutdown.index("state.titleStatistics->CancelAndWait();"),
+                        shutdown.index("state.database.close();"))
+
     def test_workers_stop_before_app_state_is_destroyed(self):
         host = HOST.read_text(encoding="utf-8")
         shutdown = host.split("- (void)applicationWillTerminate:", 1)[1].split("\n}", 1)[0]

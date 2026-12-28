@@ -668,6 +668,7 @@ void PumpScanResults(AppState& state) {
     DevTools_BeginFramePhase("PreRender.ScanRefresh");
     if (state.scanDataCommitted.load()) {
         state.scanDataCommitted = false;
+        state.databaseWindowTitle.request();
 
         // During scan, refresh list incrementally to show newly committed data.
         if (state.viewMode == ViewMode::Database && state.isScanning.load() && !scanPopupOpen) {
@@ -720,6 +721,7 @@ void PumpScanResults(AppState& state) {
     if (!scanPopupOpen && !state.dbSwitchInProgress && !state.isScanning.load() &&
         state.needsDatabaseRefresh.exchange(false)) {
         state.invalidateCoverWallAfterDatabaseContentChange();
+        state.databaseWindowTitle.request();
         // Refresh can precede the last scan or REAPER import writes to state.
         // Keep the handle for beginNewScanTask() to retire or shutdown to join.
 
@@ -771,6 +773,32 @@ void PumpScanResults(AppState& state) {
         }
     }
     DevTools_EndFramePhase();
+}
+
+std::optional<std::string> ConsumeDatabaseWindowTitle(AppState& state) {
+    if (state.dbSwitchInProgress || !state.database.isOpen()) return std::nullopt;
+    auto& refresh = state.databaseWindowTitle;
+    auto& reader = state.titleStatistics;
+    const auto now = DatabaseWindowTitleRefresh::Clock::now();
+    refresh.observe(state.database.dataRevision(), state.isScanning.load(),
+                    state.needsDatabaseRefresh.load());
+
+    if (refresh.reading()) {
+        const auto count = reader->Poll();
+        if (!count) return std::nullopt;
+        if (refresh.shouldPublish(count->success, count->libraryFileCount, now)) {
+            return BuildDatabaseWindowTitleUtf8(state.currentDbPathUtf8, count->libraryFileCount);
+        }
+    }
+    if (refresh.due(now)) {
+        if (!reader) {
+            reader = std::make_shared<HarkenSearch::LibraryStatisticsWorker>(
+                HarkenSearch::QueryLibraryFileCount);
+        }
+        reader->SetDatabase(state.database.getMainDbPath(), state.backfillDbGeneration);
+        if (reader->Request()) refresh.started(now);
+    }
+    return std::nullopt;
 }
 
 CoverRefreshSignals ConsumeCoverRefreshSignals(AppState& state) {
@@ -1430,6 +1458,7 @@ void ShutdownLibraryAndAudio(AppState& state, ShutdownTrace trace, void (*stopQa
     trace("DatabaseCloseBegin");
     if (stopQaScan) stopQaScan();
     state.folderRemoval.Wait();
+    if (state.titleStatistics) state.titleStatistics->CancelAndWait();
     // 批量改元数据的后台线程同样拿着这个连接：先叫停再等它退出，然后才关库。
     state.metadataBatch.RequestCancel();
     state.metadataBatch.Join();

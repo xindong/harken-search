@@ -1274,9 +1274,11 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         const bool pluginImport = ConsumePluginLibraryChange();
         if (state.reaperImportTitlePending) {
             state.reaperImportTitlePending = false;
-            UpdateDatabaseWindowTitle(self.window, state);
-        } else if (pluginImport) {
-            UpdateDatabaseWindowTitle(self.window, state);
+            state.databaseWindowTitle.request();
+        }
+        if (pluginImport) state.databaseWindowTitle.request();
+        if (const auto title = harken::frame::ConsumeDatabaseWindowTitle(state)) {
+            [self.window setTitle:[NSString stringWithUTF8String:title->c_str()]];
         }
     }
 

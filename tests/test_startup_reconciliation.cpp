@@ -84,6 +84,50 @@ int main() {
           "Window title follows the Japanese ledger");
     g_currentLanguage = originalLanguage;
 
+    {
+        using namespace std::chrono_literals;
+        DatabaseWindowTitleRefresh title;
+        const auto start = DatabaseWindowTitleRefresh::Clock::time_point{} + 10s;
+        title.observe(1, false, false);
+        check(!title.due(start), "Idle frames keep the startup title without recounting");
+        title.observe(1, true, false);
+        check(!title.due(start), "Discovering scan candidates is not a committed file count");
+        title.request();
+        check(title.due(start), "First committed batch refreshes even behind a scan dialog");
+        title.started(start);
+        title.request();
+        check(title.shouldPublish(true, 3, start + 50ms) && !title.due(start + 100ms),
+              "Publish the first batch while the next batch is throttled");
+        check(title.due(start + 2s),
+              "Burst commits coalesce without losing the trailing notification");
+        title.started(start + 2s);
+        title.observe(1, false, true);
+        check(!title.shouldPublish(true, 4, start + 2100ms) && title.due(start + 2100ms),
+              "Pause/keep and completion supersede stale batches and bypass throttling");
+        title.started(start + 2100ms);
+        check(title.shouldPublish(true, 5, start + 2200ms), "Publish the retained total");
+        title.observe(1, false, true);
+        check(!title.due(start + 3s), "An open completion dialog does not continuously recount");
+        title.observe(2, false, false);
+        check(title.due(start + 3s), "Folder removal revision refreshes without another scan");
+        title.started(start + 3s);
+        check(title.shouldPublish(true, 0, start + 3s), "Removal publishes a real zero");
+        title.observe(2, false, true);
+        check(title.due(start + 3s), "An import finishing between frames still refreshes");
+        title.started(start + 3s);
+        check(!title.shouldPublish(false, 0, start + 3s) && !title.due(start + 3s) && title.due(start + 5s),
+              "A busy read cannot replace the last known count");
+        title.started(start + 5s);
+        check(!title.shouldPublish(false, 0, start + 5s) && !title.due(start + 10s),
+              "A failed retry waits for a new notification");
+        title.request();
+        title.started(start + 10s);
+        check(!title.shouldPublish(true, 0, start + 10s), "No native write for an unchanged count");
+        title = {};
+        title.observe(2, false, false);
+        check(!title.due(start + 11s), "A switch clears old-library work even at the same revision");
+    }
+
     const fs::path repoRoot = fs::path(__FILE__).parent_path().parent_path();
     const fs::path windowsMainPath = repoRoot / "src" / "WindowsMain.cpp";
     const fs::path mainPath = repoRoot / "src" / "main.cpp";
