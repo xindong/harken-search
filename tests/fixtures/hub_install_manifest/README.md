@@ -19,7 +19,7 @@ Harken Search 和 Harken Hub 用同一份样例测试 `search-manifest.json`。H
 | `search-manifest.disabled.json` | 序号 3，停用 | 签名有效，但不能安装 |
 | `search-manifest.same-sequence.json` | 序号也是 1，换成了另一个安装包 | 收到过 `search-manifest.json` 以后要拒绝 |
 
-改了清单格式后，在仓库根目录运行 `python tests/fixtures/hub_install_manifest/make_samples.py` 重新生成。
+改了清单格式后，在 Harken Search 仓库根目录运行 `python tests/fixtures/hub_install_manifest/make_samples.py` 重新生成。这个脚本要用到本仓库的工具，在 Hub 仓里不能运行。
 
 ## 候选格式
 
@@ -30,7 +30,7 @@ Harken Search 和 Harken Hub 用同一份样例测试 `search-manifest.json`。H
 | 字段 | 内容 | 停用后 |
 | --- | --- | --- |
 | `product`、`channel`、`platform`、`architecture` | 固定为 `HarkenSearch`、`stable`、`windows`、`x64` | 保留 |
-| `version` | 软件版本，例如 `1.2.3` | 保留 |
+| `version` | 软件版本，例如 `1.2.3`，和安装包里写的版本一致 | 保留 |
 | `buildId` | 构建所用的完整提交号 | 保留 |
 | `status` | `active` 表示可以安装，`disabled` 表示已停用 | `disabled` |
 | `releaseSequence` | 从 1 开始的整数，发布、续签和停用都要用更大的序号 | 新序号 |
@@ -60,11 +60,15 @@ python $tool renew @key @package --valid-days <天数> --previous online.json --
 # 停用：之后要恢复安装，用 generate 重新发布
 python $tool disable @key --valid-days <天数> --previous online.json --output search-manifest.json
 
-# 上传后读回来核对；核对停用清单时加 --status disabled，并去掉 @package
-python $tool verify @key @package --manifest downloaded.json --previous online.json
+# 上传后读回来，和刚生成的那份比：读到的还是旧清单就不会通过
+python $tool verify @key @package --manifest downloaded.json --previous search-manifest.json
+
+# 停用后读回来核对
+python $tool verify @key --manifest downloaded.json --previous search-manifest.json --status disabled
 ```
 
 - `online.json` 是动手之前线上那份清单。每次都要从线上取最新的一份，序号才不会用重。
+- 安装包必须已经完成代码签名并带时间戳，公司名称和版本都要一致。先签代码，再生成清单。
 - 成功时退出码为 0，并输出清单内容。没有通过时退出码为 1，错误输出里有固定的代码和原因，例如 `未通过 [package_unsigned]：安装包没有代码签名。`，这时不会改动 `--output` 指向的文件。参数写错时退出码为 2。
 - 中途失败要重试时，加上 `--sequence` 和 `--published-at`，填第一次用的序号和签发时间，会得到完全相同的文件。
-- 安装包必须已经完成代码签名并带时间戳，公司名称要完全一致。先签代码，再生成清单。
+- 输出是 UTF-8。要在 Windows PowerShell 里保存输出，先运行 `[Console]::OutputEncoding = [Text.Encoding]::UTF8`，否则中文会乱码。

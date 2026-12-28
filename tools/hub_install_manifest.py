@@ -4,7 +4,8 @@
 Hub uses this file to confirm that a Harken Search installer was published by
 the company before it starts the ordinary setup wizard. The release process runs
 this script after the installer is code signed, timestamped and uploaded. The
-private key never enters the repository; it is read from KEY_ENV.
+private key never enters the repository; it is read from KEY_ENV. The commands
+and the field table are in tests/fixtures/hub_install_manifest/README.md.
 
 CANDIDATE FORMAT: the release rules that define the fields were not available.
 The envelope and field names follow the release manifest Hub already verifies
@@ -52,6 +53,9 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 MAX_VALID_DAYS = 366
 # -----------------------------------------------------------------------------
 
+# The signing and the checking machine may disagree a little about the time.
+CLOCK_TOLERANCE = timedelta(minutes=5)
+
 _VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 _BUILD_ID = re.compile(r"(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -65,10 +69,12 @@ $signer = ''
 if ($signature.SignerCertificate) {
     $signer = $signature.SignerCertificate.GetNameInfo('SimpleName', $false)
 }
+$version = [Diagnostics.FileVersionInfo]::GetVersionInfo($env:HARKEN_SIGNATURE_PATH).ProductVersion
 $report = ConvertTo-Json -Compress @{
     status = [string]$signature.Status
     signer = $signer
     timestamped = $null -ne $signature.TimeStamperCertificate
+    version = "$version".Trim()
 }
 [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($report))
 """
@@ -87,6 +93,7 @@ class CodeSignature:
     status: str
     signer: str
     timestamped: bool
+    version: str  # The product version stored inside the signed file.
 
 
 def installer_name(version: str) -> str:
@@ -97,8 +104,9 @@ def read_code_signature(package: Path) -> CodeSignature:
     """Ask Windows for the Authenticode state of one file."""
     if sys.platform != "win32":
         raise ManifestError("signature_check_unavailable", "只有 Windows 能核对安装包的代码签名，请在 Windows 上运行。")
-    # Windows PowerShell cannot load its own modules through PowerShell 7's path.
-    environment = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}
+    # The child has no use for the private key, and Windows PowerShell cannot
+    # load its own modules through PowerShell 7's module path.
+    environment = {name: value for name, value in os.environ.items() if name.upper() not in (KEY_ENV, "PSMODULEPATH")}
     environment["HARKEN_SIGNATURE_PATH"] = str(package.resolve())
     powershell = Path(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
     result = subprocess.run(
@@ -134,7 +142,7 @@ def generate(
     if package.name != installer_name(version):
         raise ManifestError("package_name_unexpected", f"安装包文件名应为 {installer_name(version)}，实际是 {package.name}。")
     old = None if previous is None else read_manifest(previous, public_key)
-    _check_code_signature(package, signer)
+    _check_code_signature(package, signer, version)
     payload = {
         **IDENTITY, "version": version, "buildId": build_id, "status": ACTIVE,
         "packageUrl": package_url, **_measure(package),
@@ -171,19 +179,23 @@ def disable(
 
 def verify(
     manifest: bytes, *, public_key: bytes, package: Path | None = None, signer: str = "",
-    previous: bytes | None = None, expected_status: str = ACTIVE, now: datetime | None = None,
+    previous: bytes | None = None, expected_status: str = ACTIVE,
 ) -> dict[str, object]:
-    """Return the payload if the manifest, and the installer if given, can be used now."""
+    """Return the payload if the manifest can be used now.
+
+    An active manifest is only accepted together with the installer it names.
+    """
     payload = read_manifest(manifest, public_key)
     if payload["status"] != expected_status:
         if payload["status"] == DISABLED:
             raise ManifestError("manifest_disabled", "清单已停用，不能据此安装。")
         raise ManifestError("manifest_active", "清单仍在启用，没有停用。")
-    if _parse_time(payload["expiresAt"]) <= (now or datetime.now(timezone.utc)):
-        raise ManifestError("manifest_expired", f"清单已在 {payload['expiresAt']} 到期。")
+    _check_time(payload)
     if previous is not None:
         _check_sequence(read_manifest(previous, public_key), payload)
-    if package is not None:
+    if payload["status"] == ACTIVE:
+        if package is None:
+            raise ManifestError("package_required", "核对启用中的清单时，必须同时给出安装包。")
         _check_package(payload, package, signer)
     return payload
 
@@ -191,23 +203,28 @@ def verify(
 def read_manifest(manifest: bytes, public_key: bytes) -> dict[str, object]:
     """Return a correctly signed payload, whatever its status or age."""
     try:
-        envelope = json.loads(manifest, object_pairs_hook=_unique_fields)
+        envelope = _load(manifest)
         if set(envelope) != ENVELOPE_FIELDS or envelope["algorithm"] != "ed25519":
             raise ValueError("unknown envelope")
         body = base64.b64decode(envelope["payloadBase64"], validate=True)
         signature = base64.b64decode(envelope["signatureBase64"], validate=True)
-    except (ValueError, TypeError) as error:
+    except (ValueError, TypeError, RecursionError) as error:
         raise ManifestError("manifest_malformed", "这不是有效的安装清单文件。") from error
     try:
         Ed25519PublicKey.from_public_bytes(public_key).verify(signature, body)
     except InvalidSignature as error:
         raise ManifestError("manifest_signature_invalid", "清单签名不对：内容被改过，或不是用这把密钥签的。") from error
     try:
-        payload = json.loads(body, object_pairs_hook=_unique_fields)
+        payload = _load(body)
     except ValueError as error:
         raise ManifestError("manifest_malformed", "清单内容不是有效的 JSON。") from error
     _check_payload(payload)
     return payload
+
+
+def _load(data: bytes) -> object:
+    # json.loads(bytes) would also take UTF-16, which Hub cannot read.
+    return json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
 
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -224,6 +241,11 @@ def _parse_time(text: object) -> datetime:
     return parsed
 
 
+def _now() -> datetime:
+    """The only place that reads the clock, so tests and samples can fix it."""
+    return datetime.now(timezone.utc)
+
+
 def _check_payload(payload: object) -> None:
     """Accept only the exact fields and value shapes that this tool writes."""
     status = payload.get("status") if isinstance(payload, dict) else None
@@ -237,7 +259,8 @@ def _check_payload(payload: object) -> None:
     valid = {name: payload[name] == value for name, value in IDENTITY.items()}
     valid["version"] = matches("version", _VERSION)
     valid["buildId"] = matches("buildId", _BUILD_ID)
-    valid["releaseSequence"] = type(payload["releaseSequence"]) is int and payload["releaseSequence"] >= 1
+    # Hub reads the sequence as a signed 64-bit number.
+    valid["releaseSequence"] = type(payload["releaseSequence"]) is int and 1 <= payload["releaseSequence"] < 2 ** 63
     try:
         valid["expiresAt"] = _parse_time(payload["publishedAt"]) < _parse_time(payload["expiresAt"])
     except ValueError:
@@ -253,6 +276,15 @@ def _check_payload(payload: object) -> None:
     wrong = [name for name, ok in valid.items() if not ok]
     if wrong:
         raise ManifestError("field_invalid", "清单字段的值不合要求：" + "、".join(wrong) + "。")
+
+
+def _check_time(payload: dict[str, object]) -> None:
+    """A wrong issue date would silently stretch or end the validity period."""
+    now = _now()
+    if _parse_time(payload["publishedAt"]) > now + CLOCK_TOLERANCE:
+        raise ManifestError("manifest_not_yet_valid", f"清单的签发时间 {payload['publishedAt']} 还没有到。")
+    if _parse_time(payload["expiresAt"]) <= now:
+        raise ManifestError("manifest_expired", f"清单已在 {payload['expiresAt']} 到期。")
 
 
 def _check_sequence(old: dict[str, object], new: dict[str, object]) -> None:
@@ -274,15 +306,16 @@ def _validity(
     if not 1 <= valid_days <= MAX_VALID_DAYS:
         raise ManifestError("validity_invalid", f"有效天数要在 1 到 {MAX_VALID_DAYS} 之间。")
     try:
-        start = datetime.now(timezone.utc) if published_at is None else _parse_time(published_at)
-    except ValueError as error:
-        raise ManifestError("time_invalid", "发布时间要写成 2026-01-31T08:00:00Z 这样的 UTC 时间。") from error
+        start = _now() if published_at is None else _parse_time(published_at)
+        end = start + timedelta(days=valid_days)
+    except (ValueError, OverflowError) as error:
+        raise ManifestError("time_invalid", "签发时间要写成 2026-01-31T08:00:00Z 这样的 UTC 时间。") from error
     if sequence is None:
         sequence = 1 if old is None else old["releaseSequence"] + 1
     return {
         "releaseSequence": sequence,
         "publishedAt": start.strftime(TIME_FORMAT),
-        "expiresAt": (start + timedelta(days=valid_days)).strftime(TIME_FORMAT),
+        "expiresAt": end.strftime(TIME_FORMAT),
     }
 
 
@@ -297,10 +330,10 @@ def _measure(package: Path) -> dict[str, object]:
 def _check_package(payload: dict[str, object], package: Path, signer: str) -> None:
     if any(payload.get(name) != value for name, value in _measure(package).items()):
         raise ManifestError("package_changed", "安装包和清单对不上：文件被改过、没下载完整，或不是这一版。")
-    _check_code_signature(package, signer)
+    _check_code_signature(package, signer, payload["version"])
 
 
-def _check_code_signature(package: Path, signer: str) -> None:
+def _check_code_signature(package: Path, signer: str, version: str) -> None:
     if not signer.strip():
         raise ManifestError("signer_required", "核对安装包时必须给出代码签名的公司名称。")
     signature = read_code_signature(package)
@@ -314,10 +347,14 @@ def _check_code_signature(package: Path, signer: str) -> None:
         raise ManifestError("package_signer_unexpected", f"安装包的签名者是“{signature.signer}”，不是“{signer}”。")
     if not signature.timestamped:
         raise ManifestError("package_timestamp_missing", "安装包的代码签名没有时间戳，证书到期后会失效。")
+    # The file name can be changed after signing, the version inside cannot.
+    if signature.version != version:
+        raise ManifestError("package_version_unexpected", f"安装包里写的版本是“{signature.version}”，不是 {version}。")
 
 
 def _sign(payload: dict[str, object], old: dict[str, object] | None, public_key: bytes) -> bytes:
     _check_payload(payload)
+    _check_time(payload)
     if old is not None:
         _check_sequence(old, payload)
     encoded = os.environ.get(KEY_ENV)
@@ -338,8 +375,18 @@ def _sign(payload: dict[str, object], old: dict[str, object] | None, public_key:
 def _write_atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_bytes(data)
-    os.replace(temporary, path)
+    try:
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _json_file(text: str) -> Path:
+    # A mixed-up argument must never overwrite the installer.
+    if not text.endswith(".json"):
+        raise argparse.ArgumentTypeError("输出文件名要以 .json 结尾")
+    return Path(text)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -348,13 +395,14 @@ def _parser() -> argparse.ArgumentParser:
                     f"签名私钥只从环境变量 {KEY_ENV} 读取。")
     commands = parser.add_subparsers(dest="command", required=True)
     generate_command = commands.add_parser("generate", help="为已完成代码签名的安装包生成清单")
-    verify_command = commands.add_parser("verify", help="核对清单，可同时核对安装包")
+    verify_command = commands.add_parser("verify", help="核对清单和它对应的安装包")
     renew_command = commands.add_parser("renew", help="安装包不变，延长清单有效期")
     disable_command = commands.add_parser("disable", help="停用清单，不再提供安装包")
 
     for command in (generate_command, verify_command, renew_command, disable_command):
         command.add_argument("--public-key", required=True, metavar="BASE64", help="清单公钥（32 字节的 Base64）")
     for command in (generate_command, verify_command, renew_command):
+        # Only a disabled manifest can be verified without them.
         required = command is not verify_command
         command.add_argument("--package", type=Path, required=required, help="已完成代码签名的 setup.exe")
         command.add_argument("--signer", default="", required=required, help="安装包代码签名上的公司名称，须完全一致")
@@ -362,7 +410,7 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--valid-days", type=int, required=True, help="清单有效几天")
         command.add_argument("--sequence", type=int, help="发布序号；不填就用现有清单的序号加 1")
         command.add_argument("--published-at", metavar="UTC", help="签发时间；不填就用现在")
-        command.add_argument("--output", type=Path, required=True, help="写到哪个文件")
+        command.add_argument("--output", type=_json_file, required=True, help="写到哪个 .json 文件")
     for command in (renew_command, disable_command):
         command.add_argument("--previous", type=Path, required=True, help="线上现有的清单")
 
@@ -373,7 +421,7 @@ def _parser() -> argparse.ArgumentParser:
     existing.add_argument("--previous", type=Path, help="线上现有的清单")
     existing.add_argument("--first-release", action="store_true", help="线上还没有清单")
     verify_command.add_argument("--manifest", type=Path, required=True)
-    verify_command.add_argument("--previous", type=Path, help="上一份清单，用来核对序号")
+    verify_command.add_argument("--previous", type=Path, help="用来比较序号的清单，上传后核对时填刚生成的那份")
     verify_command.add_argument("--status", choices=(ACTIVE, DISABLED), default=ACTIVE, help="应当处于的状态")
     return parser
 
@@ -386,7 +434,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             args.manifest.read_bytes(), public_key=public_key, package=args.package, signer=args.signer,
             previous=previous, expected_status=args.status,
         )
-        return {"manifest": str(args.manifest), "packageChecked": args.package is not None, "payload": payload}
+        return {"manifest": str(args.manifest), "payload": payload}
     common = {
         "public_key": public_key, "valid_days": args.valid_days,
         "sequence": args.sequence, "published_at": args.published_at,
