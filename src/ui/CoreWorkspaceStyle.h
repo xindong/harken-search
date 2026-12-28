@@ -50,6 +50,15 @@ struct CoreWorkspaceMetrics {
 
 inline constexpr CoreWorkspaceMetrics kCoreWorkspaceMetrics{};
 
+struct StatusBarLayout {
+    float height;
+    float lineHeight;
+    float textY;
+};
+
+// Call in the workspace window before budgeting the standalone status child.
+StatusBarLayout MeasureStatusBar(ImFont* regular, ImFont* mono, bool roseCedar);
+
 // The composition layer maps the current Aris theme into this value. The
 // workspace foundation deliberately owns no global theme state.
 struct CoreWorkspacePaletteInput {

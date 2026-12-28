@@ -28,6 +28,49 @@ bool Near(float left, float right, float epsilon = 0.0001f) {
     return std::fabs(left - right) <= epsilon;
 }
 
+void TestStatusBarUsesRenderedFontSizes() {
+    using aura::ui::workspace::MeasureStatusBar;
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(880, 560);
+    ImFontConfig config;
+    config.SizePixels = 14.0f;
+    ImFont* regular = io.Fonts->AddFontDefault(&config);
+    config.SizePixels = 16.0f;
+    ImFont* mono = io.Fonts->AddFontDefault(&config);
+    unsigned char* pixels = nullptr;
+    int width = 0, height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    for (float dpi : {1.0f, 1.25f}) {
+        for (float scale : {0.8f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f}) {
+            ImGui::GetStyle().FontScaleMain = scale;
+            ImGui::GetStyle().FontScaleDpi = dpi;
+            ImGui::NewFrame();
+            ImGui::Begin("StatusBarHost");
+            const int depth = ImGui::GetCurrentContext()->FontStack.Size;
+            const float originalSize = ImGui::GetFontSize();
+            for (bool rose : {false, true}) {
+                const auto bar = MeasureStatusBar(regular, mono, rose);
+                Check(Near(bar.lineHeight, 16.0f * dpi * scale, 0.51f),
+                      "status counts include monitor and application scale exactly once");
+                Check(bar.textY >= (rose ? 7.0f : 5.0f) &&
+                      bar.height - bar.textY - bar.lineHeight >= (rose ? 7.0f : 5.0f),
+                      "the whole line fits between the original top and bottom insets");
+                Check(Near(bar.height, MeasureStatusBar(mono, regular, rose).height),
+                      "taller regular text also determines status height");
+                if (scale == 1.0f && dpi == 1.0f)
+                    Check(Near(bar.height, rose ? 36.0f : 28.0f), "default heights stay unchanged");
+            }
+            Check(ImGui::GetCurrentContext()->FontStack.Size == depth &&
+                  Near(ImGui::GetFontSize(), originalSize), "measurement restores the workspace font");
+            ImGui::End();
+            ImGui::EndFrame();
+        }
+    }
+    ImGui::DestroyContext();
+}
+
 void TestNativeChromeDimensionsScaleTogether() {
     using namespace aura::ui::dpi;
     using namespace aura::ui::transport;
@@ -860,6 +903,7 @@ void TestBrowserSettingsDoNotOverwriteDatabaseAndPlaylist() {
 } // namespace
 
 int main() {
+    TestStatusBarUsesRenderedFontSizes();
     TestNativeChromeDimensionsScaleTogether();
     TestInvariantMetrics();
     TestPaletteIsCallerSupplied();
