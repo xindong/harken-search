@@ -215,6 +215,14 @@ void TestSpaceForOneDockedResult() {
     Check(CanFitDockedWaveform(403, 144, 220), "keep the existing 150% minimum-window layout");
     Check(CanFitDockedWaveform(140, 192, 0), "no measured file row keeps the existing visibility rule");
     Check(Near(HeightForFirstRow(201, 80, 0, 4, 2), 291), "custom pitch and no scrollbar");
+    // Windows at 125% system and 200% interface scale: row 70, header 55, scrollbar 30.
+    const float actual = HeightForFirstRow(248, 70, 30, 4, 2);
+    const float estimate = HeightForFirstRow(193 + 70, 70, 30, 4, 2);
+    Check(Near(actual, 358), "125% x 200% needs header, row and scrollbar");
+    Check(estimate >= actual && estimate - actual < 70, "a table that was never drawn asks for enough room");
+    Check(!NeedsTightSpacing(358, 358), "keep normal gaps when the row fits exactly");
+    Check(NeedsTightSpacing(357, 358), "close the gaps one point short");
+    Check(!NeedsTightSpacing(100, 0), "no measured file row keeps normal gaps");
 }
 
 void TestSelectionUnderFrozenHeader(float scale) {

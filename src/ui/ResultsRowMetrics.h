@@ -49,6 +49,12 @@ inline bool CanFitDockedWaveform(float sharedHeight, float minimumWaveform, floa
     return resultsHeight <= 0.0f || sharedHeight >= minimumWaveform + resultsHeight;
 }
 
+// Close the blank gaps around the path row only when the first row would
+// otherwise be cut.
+inline bool NeedsTightSpacing(float resultsRoom, float resultsHeight) noexcept {
+    return resultsHeight > 0.0f && resultsRoom < resultsHeight;
+}
+
 inline float LimitWaveformForRow(float normalLimit, float minimumWaveform,
                                  float sharedHeight, float resultsHeight) noexcept {
     if (resultsHeight <= 0.0f) return normalLimit;
