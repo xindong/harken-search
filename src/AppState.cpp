@@ -143,6 +143,14 @@ std::string GetShortcutString(ShortcutAction action) {
             const KeyBinding& kb = (g_shortcuts[i].customKey.key != ImGuiKey_None) 
                                    ? g_shortcuts[i].customKey 
                                    : g_shortcuts[i].defaultKey;
+#ifdef __APPLE__
+            if (action == ShortcutAction::SendToDAW1 || action == ShortcutAction::SpotToDAW) {
+                // ImGui maps Command to its logical Ctrl modifier on macOS.
+                auto label = kb.toString();
+                if (kb.ctrl && label.rfind("Ctrl+", 0) == 0) label.replace(0, 4, "Cmd");
+                return label;
+            }
+#endif
             return kb.toString();
         }
     }

@@ -549,7 +549,11 @@ else()
         set(AURO_REGION_WAV_EXPORT_DIALOG_SOURCE src/platform/region_wav_export_dialog_std.cpp)
         set(AURO_SCAN_FAILURE_EXPORT_DIALOG_SOURCE src/platform/scan_failure_export_dialog_std.cpp)
     endif()
-    set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_std.cpp)
+    if(APPLE)
+        set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_macos.mm)
+    else()
+        set(AURO_EXECUTABLE_FILE_DIALOG_SOURCE src/platform/executable_file_dialog_std.cpp)
+    endif()
     set(AURO_AVATAR_IMAGE_FILE_DIALOG_SOURCE src/platform/avatar_image_file_dialog_std.cpp)
     set(AURO_REAPER_FILE_LIST_DIALOG_SOURCE src/platform/reaper_file_list_dialog_std.cpp)
     set(AURO_THESAURUS_JSON_DIALOG_SOURCE src/platform/thesaurus_json_dialog_std.cpp)
@@ -945,7 +949,8 @@ elseif(APPLE)
         src/platform/harken_user_data_layout_macos.cpp
         src/platform/hmac_sha256_unsupported.cpp
         src/platform/process_launch_macos.cpp
-        src/platform/process_query_unsupported.cpp
+        src/platform/reaper_module_macos.mm
+        src/platform/process_query_macos.cpp
         src/platform/durable_file_ops_macos.cpp
         src/platform/shim_window_macos.mm
         src/platform/ui_fonts_macos.cpp
@@ -3757,4 +3762,14 @@ set(HARKEN_FULL_TEST_PROGRAMS "" CACHE STRING "Targets built by HarkenFullTestPr
 if(HARKEN_FULL_TEST_PROGRAMS)
     add_custom_target(HarkenFullTestPrograms)
     add_dependencies(HarkenFullTestPrograms ${HARKEN_FULL_TEST_PROGRAMS})
+endif()
+
+if(APPLE)
+    add_executable(TestMacDawProcess EXCLUDE_FROM_ALL tests/test_mac_daw_process.cpp
+        src/platform/process_query_macos.cpp src/platform/reaper_module_macos.mm)
+    target_link_libraries(TestMacDawProcess PRIVATE "-framework Foundation")
+    target_include_directories(TestMacDawProcess PRIVATE src)
+    target_compile_features(TestMacDawProcess PRIVATE cxx_std_17)
+    add_dependencies(TestMacDawProcess reaper_harken)
+    add_test(NAME TestMacDawProcess COMMAND TestMacDawProcess --module $<TARGET_FILE:reaper_harken>)
 endif()

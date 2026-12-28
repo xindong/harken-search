@@ -204,7 +204,7 @@ struct Editor {
         Field(&RuntimeValues::dayImported),Field(&RuntimeValues::nightImported)};
     DawTargetDraft dawTargets;
     bool reaperInstallConsent=false;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     bool reaperConfigOpen=false, reaperDiagnosticsOpen=false, reaperFocusPath=false;
     std::string reaperDetectedPath, reaperConsentDestination;
 #endif
@@ -232,7 +232,7 @@ struct Editor {
 };
 inline Editor& SettingsEditor() { static Editor editor; return editor; }
 inline std::atomic<int>& QaRequestedSettingsPage() { static std::atomic<int> page{-1}; return page; }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 inline void AppendReaperFieldSearchResults(std::vector<const Entry*>& results,const char* query) {
     static const Entry fields[]{
         {"daw-reaper",Page::DawIntegration,0,LStr::DawPrefs_ReaperPath,u8"路径 根目录 path folder パス"},

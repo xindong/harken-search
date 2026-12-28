@@ -145,9 +145,9 @@ def test_unsupported_daw_cards_show_only_name_and_disabled_configuration():
     assert '#include "SettingsCardDisclosure.inl"' in fields
     disclosure = read("src/SettingsCardDisclosure.inl").split("auto drawDawDisclosure", 1)[1]
     assert "Tooltip" not in disclosure
-    assert re.findall(r"ImGui::\w*Tooltip\([^\n]+", header) == [
-        'ImGui::SetTooltip("%s",L(DawPrefs_Consent));',
-        'ImGui::SetTooltip("%s",pathState);',
+    assert re.findall(r"(?:ImGui|HarkenSearch)::\w*Tooltip\w*\([^\n]+", header) == [
+        'HarkenSearch::SetTooltipUngated("%s",L(DawPrefs_Consent));',
+        'HarkenSearch::SetTooltipUngated("%s",pathState);',
     ]
     labels = {row["id"]: row for row in json.loads(read("locale/harken.ui.strings.json"))["entries"]}
     assert "DawPrefs_SendUnavailable" not in labels

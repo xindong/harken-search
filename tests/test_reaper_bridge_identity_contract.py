@@ -29,6 +29,13 @@ class ReaperBridgeIdentityContract(unittest.TestCase):
         probe = DOCTOR.split("BridgeBinaryInfo ProbeBridgeBinary(", 1)[1].split(
             "InstallStatus ProbeReaperBridge(", 1
         )[0]
+        mac, probe = probe.split("#else", 1)
+        self.assertIn("info.sha256 == ComputeSha256(reference)", mac)
+        self.assertIn("info.architecture == ReaperBridge::CurrentArchitecture()", mac)
+        self.assertIn("IsManagedReaperPluginName(path)", mac)
+        self.assertIn("!SamePath(path, reference)", mac)
+        self.assertIn("info.legacySignature = true", mac)
+        self.assertIn('"harken_draft", "6harken11clippackage"', mac)
         current = probe.split("info.trustedSource =", 1)[1].split(";", 1)[0]
         legacy = probe.split("info.trustedSource =", 1)[1].split(";", 1)[1]
         self.assertIn('info.productName == "HarkenSearch"', current)

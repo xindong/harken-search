@@ -46,11 +46,13 @@ fs::path ResolveExecutable(const fs::path& configured) {
     }
 }
 
-SendStatus SendProjects(const std::vector<std::string>& paths, std::string& detail) {
+SendStatus SendProjects(const std::vector<std::string>& paths, std::string& detail,
+                        const std::filesystem::path& resourceDirectory) {
     using namespace HarkenSearch::ReaperBridge;
     std::string request;
     if (!BuildInsertBatchRequest(paths, request, detail)) return SendStatus::Failed;
-    const auto name = CreatePortName(ResourceDirectory().c_str());
+    if (!resourceDirectory.is_absolute()) return SendStatus::Offline;
+    const auto name = CreatePortName(resourceDirectory.c_str());
     const auto port = name ? CFMessagePortCreateRemote(nullptr, name) : nullptr;
     if (name) CFRelease(name);
     if (!port) return SendStatus::Offline;

@@ -379,6 +379,7 @@ static std::string FeedbackErrorText(const CueviFeedback::Result& result) {
 #include "ReaperBridgeClient.h"
 #ifdef __APPLE__
 #include "platform/reaper_project_macos.h"
+#include "platform/reaper_project_port.h"
 #endif
 #include "nlohmann_json.hpp"
 #include "ImGuiAcrylicFader.h" // F-016b: Acrylic Art Fader v5.1
@@ -1269,6 +1270,16 @@ static bool NavigatePlaybackHistory(AppState& state, bool backward) {
 
 // Forward declarations for functions defined later in the file
 static std::string BuildBrowserSelectedAudioPaths(AppState& state);
+// Retain the persisted shortcut indices, including slots hidden on this platform.
+static bool IsAvailableDawShortcut(ShortcutAction action) {
+#ifdef __APPLE__
+    return action < ShortcutAction::SendToDAW2 || action > ShortcutAction::SendToDAW4;
+#else
+    (void)action;
+    return true;
+#endif
+}
+
 static void SendToDAW(AppState& state, int dawIndex);
 static void SendToDAW(AppState& state, int dawIndex, HarkenSearch::CubaseAdapter::TransferActionKind transferAction);
 static bool IsPlaylistSystemView(ViewMode mode);
@@ -1386,6 +1397,7 @@ static void ProcessKeybindings(AppState& state) {
         };
 
         for (int i = 0; i < SHORTCUT_COUNT; ++i) {
+            if (!IsAvailableDawShortcut(g_shortcuts[i].action)) continue;
             const KeyBinding& kb = (g_shortcuts[i].customKey.key != ImGuiKey_None)
                                    ? g_shortcuts[i].customKey
                                    : g_shortcuts[i].defaultKey;
@@ -1441,6 +1453,7 @@ static void ProcessKeybindings(AppState& state) {
     // 列表 ↑/↓ 选曲若不与 g_shortcuts 中任一绑定撞车再处理，避免 Shift+↑/↓ 调 pitch 同时切条目、Alt+↑/↓ 与试听历史重复等
     auto ModifiersMatchAnyShortcutBindingForKey = [&](ImGuiKey arrow) -> bool {
         for (int i = 0; i < SHORTCUT_COUNT; ++i) {
+            if (!IsAvailableDawShortcut(g_shortcuts[i].action)) continue;
             const KeyBinding& kb = (g_shortcuts[i].customKey.key != ImGuiKey_None)
                                    ? g_shortcuts[i].customKey
                                    : g_shortcuts[i].defaultKey;
@@ -1771,11 +1784,18 @@ static void ProcessKeybindings(AppState& state) {
                 }
             }
             // Send to DAW (Ctrl+Shift+1/2/3/4)
+#ifdef __APPLE__
+            if (IsShortcutPressedSnapshot(ShortcutAction::SendToDAW1, ks) ||
+                (!io.WantTextInput && IsShortcutPressedSnapshot(ShortcutAction::SpotToDAW, ks))) {
+                SendToDAW(state, harken::clippackage::ReaperProjectSendTarget(state));
+            }
+#else
             if (IsShortcutPressedSnapshot(ShortcutAction::SendToDAW1, ks)) SendToDAW(state, 0);
             if (IsShortcutPressedSnapshot(ShortcutAction::SendToDAW2, ks)) SendToDAW(state, 1);
             if (IsShortcutPressedSnapshot(ShortcutAction::SendToDAW3, ks)) SendToDAW(state, 2);
             if (IsShortcutPressedSnapshot(ShortcutAction::SendToDAW4, ks)) SendToDAW(state, 3);
             if (!io.WantTextInput && IsShortcutPressedSnapshot(ShortcutAction::SpotToDAW, ks)) SendToDAW(state, state.selectedDAWIndex);
+#endif
 
             // Ctrl+Z: Global Undo (F-025)
             if (!io.WantTextInput &&
@@ -4607,7 +4627,7 @@ static void UpdateDAWRunningState(AppState& state) {
     DawRunningProbeBatch requests;
     std::unordered_set<std::string> submittedKeys;
     bool submitStartup = false;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     if (setupPagePath && (!g_reaperSetupPageStatus || *setupPagePath != g_reaperSetupStatusPath ||
                          now - g_reaperSetupStatusAt >= kProbeIntervalSeconds)) {
         DawRunningProbeRequest request;
@@ -4633,10 +4653,14 @@ static void UpdateDAWRunningState(AppState& state) {
 #endif
     for (const auto& target : state.settings.dawTargets) {
         const bool isReaperTarget = IsReaperNamedPipeTarget(target);
+#ifdef __APPLE__
+        if (!isReaperTarget) continue;
+#else
         if (!isReaperTarget) {
             if (!target.autoDetect) continue;
             if (target.processName.empty() && !IsSteinbergLaunchTarget(target)) continue;
         }
+#endif
         if (now - target.lastDetectTime < kProbeIntervalSeconds) continue;
 
         DawRunningProbeRequest request;
@@ -4791,9 +4815,13 @@ const char* GetCapabilityTag(const DawTarget& dt) {
 }
 
 static bool IsSupportedDawDisplayTarget(const DawTarget& dt) {
+#ifdef __APPLE__
+    return IsReaperNamedPipeTarget(dt);
+#else
     return IsReaperNamedPipeTarget(dt) ||
            IsProToolsLaunchTarget(dt) ||
            HarkenSearch::CubaseAdapter::IsSteinbergDirectInsertTarget(dt);
+#endif
 }
 
 static bool EnsureProToolsSdkGuideReadme(const HarkenSearch::ProTools::InstallProbePlan& plan) {
@@ -4945,6 +4973,9 @@ static bool SendFilesToReaperPipe(const std::vector<std::string>& files, std::st
 //   3. %APPDATA%\REAPER\UserPlugins (standard install)
 
 static bool IsReaperNamedPipeTarget(const DawTarget& target) {
+#ifdef __APPLE__
+    return harken::settings::IsMacReaperTarget(target);
+#else
     if (target.mode != DawSendMode::NamedPipe) return false;
     auto ciFind = [](const std::string& hay, const char* needle) {
         std::string h = hay;
@@ -4952,6 +4983,7 @@ static bool IsReaperNamedPipeTarget(const DawTarget& target) {
         return h.find(needle) != std::string::npos;
     };
     return ciFind(target.processName, "reaper") || ciFind(target.name, "reaper");
+#endif
 }
 
 static HarkenSearch::DawBridge::ReaperBridgeProbeOptions BuildReaperBridgeProbeOptions(
@@ -5022,6 +5054,9 @@ static bool PrepareReaperBridgeForSend(
     StoreReaperBridgeUiStatus(target, diagnosis.after);
     const auto& status = diagnosis.after;
     if (status.state == HarkenSearch::DawBridge::InstallState::HandshakeReady) {
+#ifdef __APPLE__
+        if (outKeyed) *outKeyed = status;
+#endif
         return true;
     }
 
@@ -5321,6 +5356,9 @@ static bool IsProToolsLaunchTarget(const DawTarget& target) {
            CaseInsensitiveContains(target.exePath, "protools");
 }
 
+using HarkenSearch::UI::ClassifyDawSendResult;
+
+#ifndef __APPLE__
 static bool SendFilesToSteinbergLaunchTarget(DawTarget& target,
                                              const std::vector<std::string>& files,
                                              std::string& outStatus) {
@@ -5348,8 +5386,6 @@ static bool SendFilesToSteinbergLaunchTarget(DawTarget& target,
                 " direct send via launch arguments is not supported; use drag-and-drop into the timeline";
     return false;
 }
-
-using HarkenSearch::UI::ClassifyDawSendResult;
 
 static bool SendFilesToProToolsTarget(
     DawTarget& target,
@@ -5611,6 +5647,8 @@ static bool DispatchToDaw(DawTarget& target, const std::vector<std::string>& fil
     }
 }
 
+#endif
+
 // Top-level: Send = prepare payload (shared with drag) → dispatch to DAW (async)
 static void SendToDAW(AppState& state, int dawIndex) {
     SendToDAW(state, dawIndex, HarkenSearch::CubaseAdapter::TransferActionKind::SpotToHost);
@@ -5656,6 +5694,12 @@ static void DispatchPreparedSendToDAW(AppState& state,
                                       std::vector<std::string> files,
                                       HarkenSearch::CubaseAdapter::TransferActionKind transferAction) {
     const bool isReaperPipe = IsReaperNamedPipeTarget(target);
+#ifdef __APPLE__
+    if (!isReaperPipe) {
+        PublishDawSendFailure(state, LedgerText::keyed(LStr::DAW_NoTarget));
+        return;
+    }
+#endif
     if (!isReaperPipe && std::any_of(files.begin(), files.end(), [](const std::string& path) {
             return harken::reaper_project::IsProjectPath(path);
         })) {
@@ -5683,7 +5727,12 @@ static void DispatchPreparedSendToDAW(AppState& state,
                     return harken::reaper_project::IsProjectPath(file);
                 })) {
                 using Platform::ReaperMac::SendStatus;
-                const auto result = Platform::ReaperMac::SendProjects(files, status);
+                // Older project-only modules still accept inserts without the audio HELLO.
+                // Resolve the same profile as the installer without requiring that handshake.
+                const auto profile = HarkenSearch::DawBridge::ProbeReaperBridge(
+                    BuildReaperBridgeProbeOptions(targetCopy));
+                const auto result = Platform::ReaperMac::SendProjects(files, status,
+                    std::filesystem::u8path(profile.resourcePath));
                 if (result == SendStatus::Offline) status = L(ReaperProject_NoReceiver);
                 if (result == SendStatus::Unconfirmed) status = L(ReaperProject_NoReply);
                 const bool ok = result == SendStatus::Sent;
@@ -5694,7 +5743,11 @@ static void DispatchPreparedSendToDAW(AppState& state,
             if (PrepareReaperBridgeForSend(targetCopy, status, &bridgeSnap, &bridgeKeyed)) {
                 auto result = HarkenSearch::ReaperBridge::SendFiles(
                     files,
-                    [&state](int sent, int total) { state.dawSendFeedback.setProgress(sent, total); });
+                    [&state](int sent, int total) { state.dawSendFeedback.setProgress(sent, total); }
+#ifdef __APPLE__
+                    , Platform::ReaperMac::MediaChannel(bridgeSnap.resourcePath)
+#endif
+                );
                 feedback.outcome = ClassifyDawSendResult(result.ok, result.sent, result.total);
                 feedback.sent = result.sent;
                 feedback.total = result.total;
@@ -5702,12 +5755,15 @@ static void DispatchPreparedSendToDAW(AppState& state,
             } else {
                 feedback.outcome = DawSendOutcome::Failure;
             }
-        } else {
+        }
+#ifndef __APPLE__
+        else {
             const bool delivered = DispatchToDaw(targetCopy, files, status, feedback, transferAction,
                 keepHarkenSearchProcessingSuffix, &bridgeSnap, &bridgeKeyed);
             if (feedback.outcome == DawSendOutcome::Idle)
                 feedback.outcome = ClassifyDawSendResult(delivered, feedback.sent, feedback.total);
         }
+#endif
         if (feedback.detail.empty()) feedback.detail = std::move(status);
         if (bridgeKeyed) {
             feedback.outcome = DawSendOutcome::BridgeFailure;
@@ -6388,9 +6444,11 @@ void LoadAppSettings(AppState& state) {
                 state.settings.dawTargets.push_back(std::move(dt));
             };
             add("REAPER",            "reaper.exe",      DawSendMode::NamedPipe);
+#ifndef __APPLE__
             add("Pro Tools",         "ProTools.exe",     DawSendMode::LaunchExe);
             add("Cubase",            "Cubase14.exe",     DawSendMode::LaunchExe);
             add("Nuendo",            "Nuendo.exe",       DawSendMode::LaunchExe);
+#endif
             state.selectedDAWIndex = 0;
         }
     }
@@ -38140,6 +38198,7 @@ void RenderUI(AppState& state) {
     if (requireDatabaseSetup) ImGui::PopStyleColor(4);
     newDbDialogSurfaceStyle.reset();
 
+#ifndef __APPLE__
     // DAW Target Configuration Dialog
 
     if (state.showDawTargetSettings) {
@@ -38593,6 +38652,7 @@ void RenderUI(AppState& state) {
         aura::ui::EndAlertDialog();
     }
 
+#endif
     #include "SettingsDialog.inl"
 
 // F-006: Full Metadata Edit Dialog
@@ -39041,7 +39101,9 @@ void RenderUI(AppState& state) {
                     if (ImGui::IsKeyPressed(key)) {
                         // Tab (no modifiers) advances to the next shortcut slot
                         if (key == ImGuiKey_Tab && !io.KeyCtrl && !io.KeyShift && !io.KeyAlt) {
-                            recordingShortcutIndex = (recordingShortcutIndex + 1) % SHORTCUT_COUNT;
+                            do {
+                                recordingShortcutIndex = (recordingShortcutIndex + 1) % SHORTCUT_COUNT;
+                            } while (!IsAvailableDawShortcut(g_shortcuts[recordingShortcutIndex].action));
                             break;
                         }
 
@@ -39055,7 +39117,8 @@ void RenderUI(AppState& state) {
                         std::optional<LStr> conflictLabel = ReservedOpenShortcutLabel(newBinding);
                         if (!conflictLabel) {
                             for (int shortcutIndex = 0; shortcutIndex < SHORTCUT_COUNT; ++shortcutIndex) {
-                                if (shortcutIndex == recordingShortcutIndex) continue;
+                                if (shortcutIndex == recordingShortcutIndex ||
+                                    !IsAvailableDawShortcut(g_shortcuts[shortcutIndex].action)) continue;
                                 const ShortcutEntry& entry = g_shortcuts[shortcutIndex];
                                 const KeyBinding& binding = entry.customKey.key != ImGuiKey_None
                                     ? entry.customKey : entry.defaultKey;
@@ -39089,6 +39152,7 @@ void RenderUI(AppState& state) {
 
         // Helper lambda to render shortcut row with edit button
         auto renderShortcutRow = [&](int i) {
+            if (!IsAvailableDawShortcut(g_shortcuts[i].action)) return;
             // Retired ToggleFavorite occupies the slot immediately after Refresh.
             if (g_shortcuts[i].action == static_cast<ShortcutAction>(
                     static_cast<int>(ShortcutAction::Refresh) + 1)) {
@@ -39100,16 +39164,13 @@ void RenderUI(AppState& state) {
 
             ImGui::TableNextColumn();
             // Show current binding
-            const KeyBinding& kb = (g_shortcuts[i].customKey.key != ImGuiKey_None)
-                                   ? g_shortcuts[i].customKey
-                                   : g_shortcuts[i].defaultKey;
-
+            const auto bindingText = GetShortcutString(g_shortcuts[i].action);
             // Make it clickable for editing only in edit mode
             bool isRecording = (recordingShortcutIndex == i);
             ImGui::PushID(i);
 
             if (!shortcutsEditable) {
-                ImGui::Text("%s", kb.toString().c_str());
+                ImGui::Text("%s", bindingText.c_str());
                 if (g_shortcuts[i].customKey.key != ImGuiKey_None) {
                     ImGui::SameLine();
                     ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "*");
@@ -39119,14 +39180,14 @@ void RenderUI(AppState& state) {
             } else {
                 if (g_shortcuts[i].customKey.key != ImGuiKey_None) {
                     // Custom binding - show in green
-                    if (ImGui::Selectable(kb.toString().c_str(), false, ImGuiSelectableFlags_None, ImVec2(100, 0))) {
+                    if (ImGui::Selectable(bindingText.c_str(), false, ImGuiSelectableFlags_None, ImVec2(100, 0))) {
                         recordingShortcutIndex = i;
                     }
                     ImGui::SameLine();
                     ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "*");
                 } else {
                     // Default binding
-                    if (ImGui::Selectable(kb.toString().c_str(), false, ImGuiSelectableFlags_None, ImVec2(100, 0))) {
+                    if (ImGui::Selectable(bindingText.c_str(), false, ImGuiSelectableFlags_None, ImVec2(100, 0))) {
                         recordingShortcutIndex = i;
                     }
                 }
@@ -39134,6 +39195,12 @@ void RenderUI(AppState& state) {
             ImGui::PopID();
 
             ImGui::TableNextColumn();
+#ifdef __APPLE__
+            if (g_shortcuts[i].action == ShortcutAction::SendToDAW1 ||
+                g_shortcuts[i].action == ShortcutAction::SpotToDAW)
+                ImGui::TextDisabled(L(DawMac_SendHint), harken::settings::kSettingsDawPresets.front().name);
+            else
+#endif
             ImGui::TextDisabled("%s", GetLocalizedString(g_shortcuts[i].description));
 
             ImGui::TableNextColumn();
@@ -46845,11 +46912,19 @@ void RenderUI(AppState& state) {
                             if (!folderTarget.empty()) ImGui::SetClipboardText(folderTarget.c_str());
                         }
 
-                        if (!entry.isDirectory && !browserSendPaths.empty() && !state.settings.dawTargets.empty()) {
+                        if (!entry.isDirectory && !browserSendPaths.empty() &&
+#ifdef __APPLE__
+                            harken::clippackage::ReaperProjectSendTarget(state) >= 0) {
+#else
+                            !state.settings.dawTargets.empty()) {
+#endif
                             ImGui::Separator();
                             if (ImGui::BeginMenu(L(Ctx_SendToDAW))) {
                                 for (int di = 0; di < (int)state.settings.dawTargets.size(); ++di) {
                                     const auto& dt = state.settings.dawTargets[di];
+#ifdef __APPLE__
+                                    if (!IsReaperNamedPipeTarget(dt)) continue;
+#endif
                                     if (!dt.enabled) continue;
                                     ImGui::PushID(di);
                                     if (ImGui::MenuItem(dt.name.c_str())) {
@@ -47824,6 +47899,7 @@ void RenderUI(AppState& state) {
                                 dawCtx.dawIndex = di;
                                 dawCtx.label = dt.name.empty() ? L(Ctx_SendToDAW) : dt.name;
                                 dawCtx.capability = ToSendTargetCapabilityState(dt);
+#ifndef __APPLE__
                                 if (IsSteinbergLaunchTarget(dt)) {
                                     if (HarkenSearch::CubaseAdapter::IsNuendoLaunchTarget(dt)) {
                                         dawCtx.preflightSummaryOverride = GetCapabilityDetail(dt);
@@ -47882,6 +47958,7 @@ void RenderUI(AppState& state) {
                                     dawCtx.hostModeLabelOverride = ptPresentation.actionLabel;
                                     dawCtx.hostModeDisabledReasonOverride = ptPresentation.disabledReason;
                                 }
+#endif
                                 sendCtx.dawTargets.push_back(std::move(dawCtx));
                             }
                             if (sendCtx.dawTargets.empty()) {

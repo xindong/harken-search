@@ -69,25 +69,28 @@ bool CheckMacBridge(const fs::path& home) {
         !ResolveExecutable("REAPER.app").empty() || !ResolveExecutable(home / "unknown").empty()) return false;
     TestReceiver unrelated(other);
     std::string detail;
-    if (!unrelated.source || SendProjects({"/missing.rpp"}, detail) != SendStatus::Offline) {
+    if (!unrelated.source || SendProjects({"/missing.rpp"}, detail, root) != SendStatus::Offline) {
         std::cerr << "Could not establish an isolated test receiver\n";
         return false;
     }
     TestReceiver receiver(root);
     if (!receiver.source) return false;
-    auto sent = std::async(std::launch::async, [] {
+    auto sent = std::async(std::launch::async, [&] {
         std::string detail;
-        return SendProjects({"/海风 Demo.rpp"}, detail) == SendStatus::Sent && detail.empty() &&
-               SendProjects({"/no-track.rpp"}, detail) == SendStatus::Failed &&
+        return SendProjects({"/海风 Demo.rpp"}, detail, {}) == SendStatus::Offline &&
+               SendProjects({"/海风 Demo.rpp"}, detail, home / "absent") == SendStatus::Offline &&
+               SendProjects({"/海风 Demo.rpp"}, detail, other) == SendStatus::Sent &&
+               SendProjects({"/海风 Demo.rpp"}, detail, root) == SendStatus::Sent && detail.empty() &&
+               SendProjects({"/no-track.rpp"}, detail, root) == SendStatus::Failed &&
                detail == "INSERT|no selected track" &&
-               SendProjects({"/wrong-count.rpp"}, detail) == SendStatus::Failed &&
+               SendProjects({"/wrong-count.rpp"}, detail, root) == SendStatus::Failed &&
                detail == "incompatible batch acknowledgement";
     });
     while (sent.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready)
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, true);
     const bool ok = sent.get();
     std::cout << "profile callbacks=" << receiver.calls << " unrelated=" << unrelated.calls << '\n';
-    return ok && receiver.calls == 3 && unrelated.calls == 0;
+    return ok && receiver.calls == 3 && unrelated.calls == 1;
 }
 
 int CheckMacProfile() {
