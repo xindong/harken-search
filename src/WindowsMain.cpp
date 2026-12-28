@@ -13587,6 +13587,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             waveformProbe.seedSubmitted = &s_frameBudgetColdMini.seedSubmitted;
 #endif
         harken::frame::RunBackgroundWorkAfterUi(state, waveformProbe);
+        if (const auto updatedTitle = harken::frame::ConsumeDatabaseWindowTitle(state)) {
+            SetWindowTextW(hwnd, Utf8ToWide(*updatedTitle).c_str());
+        }
 
         if (startupEntryTransitionActive) {
             const auto nowTransition = std::chrono::steady_clock::now();
