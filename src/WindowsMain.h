@@ -282,6 +282,8 @@ void OnAudioLoadPumped(AppState& state);
 void MaybeSkipLeadingSilence(AppState& state);
 // 开始异步切库（大库不卡主线程）；返回 true 表示已开始
 bool BeginSwitchDatabase(AppState& state, const std::string& newDbPathUtf8);
+bool ResolveStartupDatabaseSelectionForMount(AppState& state, std::string& outDbPathUtf8);
+void RequireStartupDatabaseSetup(AppState& state);
 #ifdef __APPLE__
 bool BeginStartupDatabaseSwitch(AppState& state, const std::string& pathUtf8);
 #endif

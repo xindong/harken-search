@@ -15,6 +15,44 @@ def shared_step(name):
 
 
 class MacosHostDatabaseSwitchContract(unittest.TestCase):
+    def test_first_library_uses_one_selection_policy_even_for_empty_libraries(self):
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        host = HOST.read_text(encoding="utf-8")
+        windows = WINDOWS_HOST.read_text(encoding="utf-8")
+        self.assertIn("_reopenLibrary = ResolveStartupDatabaseSelectionForMount(", host)
+        self.assertIn("ResolveStartupDatabaseSelectionForMount(state, dbPathUtf8)", windows)
+        policy = main.split("bool ResolveStartupDatabaseSelectionForMount(", 1)[1].split("\n}", 1)[0]
+        self.assertLess(policy.index("state.currentDbPathUtf8"), policy.index("state.recentDbPathsUtf8"))
+        self.assertIn("IsDatabaseLibrarySelectable", policy)
+        self.assertNotIn("getFileCount", policy)
+        self.assertIn("RequireStartupDatabaseSetup(state);", policy)
+        setup = main.split("void RequireStartupDatabaseSetup(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("state.startupNeedsDatabaseSetup = true;", setup)
+        self.assertIn("FirstRunNoDatabase", setup)
+        self.assertIn("MissingConfiguredDatabase", setup)
+        self.assertIn("state.currentDbPathUtf8.clear();", setup)
+        self.assertRegex(main, r"state\.currentDbPathUtf8 = pendingPath;\s*state\.startupNeedsDatabaseSetup = false;")
+
+    def test_startup_failure_and_scan_requests_cannot_bypass_first_library(self):
+        host = HOST.read_text(encoding="utf-8")
+        startup = host.split("- (void)advanceStartupAfterPresent {", 1)[1].split(
+            "case StartupPhase::PrepareLibrary:", 1)[0]
+        self.assertIn("RequireStartupDatabaseSetup(state);", startup)
+        self.assertIn("BeginStartupDatabaseSwitch(state, state.currentDbPathUtf8)", startup)
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        recovery = main.split("void PumpDatabaseSwitchIfPending(AppState& state) {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("restored = state.database.openReadOnly(oldPath);", recovery)
+        self.assertIn("restored = state.database.open(oldPath, true);", recovery)
+        self.assertRegex(recovery, r"if \(!restored\) \{\s*state\.database\.close\(\);\s*"
+                         r"RequireStartupDatabaseSetup\(state\);")
+        self.assertLess(recovery.index("if (!restored)"), recovery.index("if (!oldPath.empty() && state.database.isOpen())"))
+        player = main.split("if (!state.settings.defaultPlayerPrompted &&", 1)[1].split("!IsRegisteredAsDefault()", 1)[0]
+        self.assertIn("!state.startupNeedsDatabaseSetup", player)
+        scan = main.split("// Scan folder dialog", 1)[1].split("ImGui::OpenPopup(scanView", 1)[0]
+        self.assertRegex(scan, r"if \(state\.showScanDialog && state\.startupNeedsDatabaseSetup\) \{\s*"
+                         r"state\.showScanDialog = false;\s*state\.scanDialogAutoStart = false;")
+        self.assertIn("ImGui::OpenPopup(L(Dlg_NewDB));", main)
+
     def test_both_hosts_run_shared_steps_once_in_the_same_order(self):
         steps = (
             "harken::frame::PumpDeferredSearchAfterSwitch(",

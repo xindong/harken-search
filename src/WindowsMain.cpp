@@ -275,39 +275,6 @@ std::string ResolveCanonicalHarkenSearchDatabasePathUtf8(const std::string& path
 
 static void SyncDiagnosticFileEnabledFromSettings();
 
-static bool ResolveStartupDatabaseSelectionForMount(
-    const AppState& state,
-    std::string& outDbPathUtf8,
-    AppState::StartupDatabaseSetupReason& outReason) {
-    outDbPathUtf8.clear();
-    outReason = AppState::StartupDatabaseSetupReason::None;
-
-    const std::string currentDbPathUtf8 =
-        ResolveCanonicalHarkenSearchDatabasePathUtf8(state.currentDbPathUtf8);
-    if (IsDatabaseLibrarySelectable(
-            ClassifyDatabaseLibraryPath(currentDbPathUtf8))) {
-        outDbPathUtf8 = currentDbPathUtf8;
-        return true;
-    }
-
-    for (const auto& recentPathRaw : state.recentDbPathsUtf8) {
-        const std::string recentDbPathUtf8 =
-            ResolveCanonicalHarkenSearchDatabasePathUtf8(recentPathRaw);
-        if (IsDatabaseLibrarySelectable(
-                ClassifyDatabaseLibraryPath(recentDbPathUtf8))) {
-            outDbPathUtf8 = recentDbPathUtf8;
-            return true;
-        }
-    }
-
-    const bool hasKnownDatabasePath =
-        !currentDbPathUtf8.empty() || !state.recentDbPathsUtf8.empty();
-    outReason = hasKnownDatabasePath
-        ? AppState::StartupDatabaseSetupReason::MissingConfiguredDatabase
-        : AppState::StartupDatabaseSetupReason::FirstRunNoDatabase;
-    return false;
-}
-
 static std::string GetHarkenSearchRuntimeRootUtf8() {
     char* runtimeRoot = nullptr;
     size_t runtimeRootLen = 0;
@@ -12874,13 +12841,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 // Phase 0: 打开数据库（异步执行，避免登录后主线程阻塞）
             {
                 std::string dbPathUtf8;
-                AppState::StartupDatabaseSetupReason startupDbReason =
-                    AppState::StartupDatabaseSetupReason::None;
-                if (!ResolveStartupDatabaseSelectionForMount(
-                        state, dbPathUtf8, startupDbReason)) {
-                    state.startupNeedsDatabaseSetup = true;
-                    state.startupDatabaseSetupReason = startupDbReason;
-                    state.currentDbPathUtf8.clear();
+                if (!ResolveStartupDatabaseSelectionForMount(state, dbPathUtf8)) {
                     DIAG_SYSTEM(
                         "Startup",
                         "No database available on startup; waiting for explicit user setup.");
@@ -12888,9 +12849,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                     return;
                 }
 
-                state.startupNeedsDatabaseSetup = false;
-                state.startupDatabaseSetupReason =
-                    AppState::StartupDatabaseSetupReason::None;
                 const auto dataLayout = Platform::HarkenUserData::EnsureLayout();
                 // 0/7 紧贴真正的 database.open 上报，不在选库、建目录阶段提前发。
                 report(0, kStartupPhaseTotal, L(Splash_StageMountIntegrity));
