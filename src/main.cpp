@@ -33821,7 +33821,8 @@ static void PumpExternalAiMetadataRefresh(AppState& state) {
     }
 }
 
-static void PumpExternalAiWriteBridge(AppState& state) {    static int frameSkip = 0;
+static void PumpExternalAiWriteBridge(AppState& state) {
+    static int frameSkip = 0;
     if (++frameSkip % 60 == 0) {
         const std::string library = state.currentDbPathUtf8;
         if (library.empty()) {
@@ -33846,13 +33847,18 @@ static void PumpExternalAiWriteBridge(AppState& state) {    static int frameSkip
     }
     if (!HarkenSearch::ExternalAiBridgeServerRunning()) return;
     const std::string settingsDirectory = ExternalAiSettingsDirectory();
-    HarkenSearch::DrainExternalAiBridgeServer([&state, settingsDirectory](const std::string& request) {
+    bool playlistsChanged = false;
+    HarkenSearch::DrainExternalAiBridgeServer([&state, settingsDirectory, &playlistsChanged](const std::string& request) {
         const std::string libraryId = HarkenSearch::ExternalAiLibraryIdForPath(state.currentDbPathUtf8);
         const std::string document = HarkenSearch::ExternalAiSettingsPath(settingsDirectory, libraryId);
         const std::string receipts = HarkenSearch::ExternalAiReceiptsPath(settingsDirectory);
         return HarkenSearch::HandleExternalAiPlaylistWriteRequest(
-            state.database, libraryId, document, receipts, request);
+            state.database, libraryId, document, receipts, request, playlistsChanged);
     });
+    if (playlistsChanged) {
+        aura::sidebar_bootstrap::ReloadPlaylistsAfterWrite(state);
+        ApplyPlaylistQuickBarOrder(state);
+    }
 }
 
 static std::string RenderUndoMenuLabel(LStr emptyLabel, LStr actionFormat, std::string action) {

@@ -10,6 +10,7 @@ void StartDeferredSidebarBootstrap(
 namespace aura::sidebar_bootstrap {
 
 void Pump(AppState& state);
+void ReloadPlaylistsAfterWrite(AppState& state);
 bool IsFolderTreeLoading();
 bool ArePlaylistsLoading();
 
