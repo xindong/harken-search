@@ -83,15 +83,37 @@ int main() {
         require(sqlite3_open(dbPath.c_str(), &writer) == SQLITE_OK, "fixture open failed");
         require(sqlite3_exec(writer, "PRAGMA journal_mode=WAL; CREATE TABLE audio_files(audio_features BLOB, features_version INTEGER);"
             "INSERT INTO audio_files VALUES(NULL,1),(x'01',0),(x'02',1),(x'03',2);", nullptr,nullptr,nullptr) == SQLITE_OK, "fixture creation failed");
+        // The window must show committed library rows, not a possibly stale
+        // folder index, an in-flight batch, or a filtered subset.
+        LibraryStatisticsWorker titles(HarkenSearch::QueryLibraryFileCount);
+        titles.SetDatabase(dbPath, 1);
+        auto expectTitleCount = [&](int64_t expected) {
+            require(titles.Request(), "title count rejected");
+            until([&] { result = titles.Poll(); return result.has_value(); });
+            require(result->success && result->libraryFileCount == expected, "wrong committed title count");
+        };
+        require(sqlite3_exec(writer, "CREATE TABLE folder_index(file_count INTEGER);"
+            "INSERT INTO folder_index VALUES(999); BEGIN; INSERT INTO audio_files VALUES(NULL,1);",
+            nullptr, nullptr, nullptr) == SQLITE_OK, "title transaction setup failed");
+        expectTitleCount(4);
+        require(sqlite3_exec(writer, "ROLLBACK", nullptr, nullptr, nullptr) == SQLITE_OK, "rollback failed");
+        expectTitleCount(4);
         LibraryStatisticsWorker databaseStats(HarkenSearch::MakeFeatureIndexCountHandler());
         databaseStats.SetDatabase(dbPath,1); require(databaseStats.Request(), "SQL count request rejected");
         until([&] { result=databaseStats.Poll(); return result.has_value(); });
         require(result->success && result->total==4 && result->indexed==2, "SQL null/version population mismatch");
         sqlite3_exec(writer, "INSERT INTO audio_files VALUES(x'04',1);", nullptr,nullptr,nullptr);
+        expectTitleCount(5);
         require(databaseStats.Request(), "refresh SQL rejected");
         until([&] { result=databaseStats.Poll(); return result.has_value(); });
         require(result->success && result->total==5 && result->indexed==3, "newly indexed file not reflected");
         sqlite3_exec(writer, "DELETE FROM audio_files;", nullptr,nullptr,nullptr);
+        expectTitleCount(0);
+        titles.CancelAndWait();
+        require(!HarkenSearch::QueryLibraryFileCount(dbPath, [] { return true; }).success,
+                "cancellation must not publish a zero count");
+        require(!HarkenSearch::QueryLibraryFileCount(dbPath + ".missing", [] { return false; }).success,
+                "a failed read must not replace the last valid title");
         require(databaseStats.Request(), "empty SQL rejected");
         until([&] { result=databaseStats.Poll(); return result.has_value(); });
         require(result->success && result->total==0 && result->indexed==0, "empty library mismatch");

@@ -38,4 +38,21 @@ inline RowMetrics ComputeRowMetrics(float configuredRowHeight,
     return {target, padding, rowHeight - padding * 2.0f, rowHeight};
 }
 
+// Measure from the panel origin rather than adding the currently visible body
+// to a deficit: at high scales the header itself can already be clipped.
+inline float HeightForFirstRow(float headerBottom, float rowHeight, float scrollbarHeight,
+                               float shellInset, float frameWidth) noexcept {
+    return std::ceil(2.0f * shellInset + headerBottom + rowHeight + scrollbarHeight + frameWidth);
+}
+
+inline bool CanFitDockedWaveform(float sharedHeight, float minimumWaveform, float resultsHeight) noexcept {
+    return resultsHeight <= 0.0f || sharedHeight >= minimumWaveform + resultsHeight;
+}
+
+inline float LimitWaveformForRow(float normalLimit, float minimumWaveform,
+                                 float sharedHeight, float resultsHeight) noexcept {
+    if (resultsHeight <= 0.0f) return normalLimit;
+    return std::clamp(sharedHeight - resultsHeight, minimumWaveform, normalLimit);
+}
+
 } // namespace harken::results

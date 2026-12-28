@@ -15,6 +15,7 @@ struct LibraryStatisticsResult {
     int semanticIndexed = 0;
     int pending = 0;
     int64_t missingWaveforms = 0, pendingAssets = 0;
+    int64_t libraryFileCount = 0;
     double startedWallMs = 0, queryMilliseconds = 0;
     unsigned long threadId = 0;
 };
@@ -58,4 +59,6 @@ private:
 };
 LibraryStatisticsWorker::Handler MakeFeatureIndexCountHandler(
     bool version2 = false, std::function<bool()> semanticAvailable = {});
+LibraryStatisticsResult QueryLibraryFileCount(
+    const std::string& path, const LibraryStatisticsWorker::CancelCheck& cancel);
 } // namespace HarkenSearch

@@ -4,6 +4,7 @@
 #include "InfoEditSession.h"
 #include "ThemeScheduleClock.h"
 #include "LibraryStatisticsWorker.h"
+#include "DatabaseWindowTitle.h"
 #include "LibraryTaskProgress.h"
 #if AURA_BUILD_DIAGNOSTICS
 #include "PerformanceMonitor.h"
@@ -1688,6 +1689,8 @@ struct AppState {
     // targets independent of the optional worker implementation at link time.
     std::shared_ptr<HarkenSearch::LibraryStatisticsWorker> featureIndexStatistics;
     std::shared_ptr<HarkenSearch::LibraryStatisticsWorker> idleAssetStatistics;
+    std::shared_ptr<HarkenSearch::LibraryStatisticsWorker> titleStatistics;
+    DatabaseWindowTitleRefresh databaseWindowTitle;
     bool idleAssetStatisticsPending = false;
     std::string idleAssetStatisticsDbPath;
     int64_t idleAssetStatisticsDbGeneration = -1;

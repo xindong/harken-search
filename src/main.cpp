@@ -12676,6 +12676,8 @@ static bool SwitchDatabase(AppState& state,
     state.dbSwitchAwaitingResults = true;
     if (state.featureIndexStatistics) state.featureIndexStatistics->SetDatabase("", -1);
     if (state.idleAssetStatistics) state.idleAssetStatistics->SetDatabase("", -1);
+    if (state.titleStatistics) state.titleStatistics->SetDatabase("", -1);
+    state.databaseWindowTitle = {};
     state.idleAssetStatisticsPending = false;
 
     WaitForDatabaseSwitchThread();
@@ -12684,12 +12686,14 @@ static bool SwitchDatabase(AppState& state,
     g_databaseSwitchWorkerRuntime.Start(
         [&state, initialWaveformCacheMode, allowCreate, overwriteExisting, replacingCurrent, deferUcsStartupRepair,
          featureStatistics = state.featureIndexStatistics,
+         titleStatistics = state.titleStatistics,
          idleStatistics = state.idleAssetStatistics]() {
         aura::cover_cache::StopPersistence();
         // Cancel on the UI immediately, but drain connections only here. Windows
         // package replacement must not race a statistics reader's file handle.
         if (featureStatistics) featureStatistics->CancelAndWait();
         if (idleStatistics) idleStatistics->CancelAndWait();
+        if (titleStatistics) titleStatistics->CancelAndWait();
         return aura::database_switch::RunBlockingDatabaseSwitchOperation(
             state.batchFeatureThread,
             g_sameFolderScanner,
@@ -42195,16 +42199,41 @@ void RenderUI(AppState& state) {
     float statusBarHeight = std::ceil(std::max(
         kIsRoseCedarTheme ? 36.0f : 28.0f,
         layoutStatusTextH + (kIsRoseCedarTheme ? 14.0f : 10.0f)));
-    // Limit waveform height so at least 200 pixels remain for the file list.
+    // Budget the fixed bands before sharing height between Results and Waveform.
     // Keep this in lock-step with the actual widgets rendered below. The old
     // magic +25 was too small at high DPI / startup transitions, so the status
     // bar could be pushed into the parent clip rect and appear cut off.
-    const bool showDockedWaveform = state.panelWaveform.visible && !state.panelWaveform.floating && !layoutVeryShortHeight;
+    // The table renders after this budget. Read its last measured height from
+    // the workspace, never from a floating copy or the saved splitter setting.
+    const ImGuiID resultsHeightId = ImGui::GetID("##ResultsHeightForOneRow");
+    const bool hasDatabaseRows = state.viewMode == ViewMode::Database && state.totalFileCount > 0;
+    const float requiredResultsH = hasDatabaseRows ? ImGui::GetStateStorage()->GetFloat(resultsHeightId) : 0.0f;
+    const float minWaveformH = workspacePx(96.0f);
+    const float playlistQuickBarHeight = state.settings.showPlaylistQuickBar ? workspacePx(36.0f) : 0.0f;
     const float waveShellPad = aura::ui::workspace::kCoreWorkspaceMetrics.space4;
-    const float waveformPanelGapReserve = showDockedWaveform
-        ? WorkspacePanelGapPx() - 2.0f * waveShellPad
-        : 0.0f;
-    const float bottomLayoutReserve = showDockedWaveform ? 1.0f : 13.0f;
+    const float dockedGap = WorkspacePanelGapPx() - 2.0f * waveShellPad;
+    constexpr float kDockedBottomReserve = 1.0f;
+    const float bandCenterWidth = std::max(1.0f, mainWorkW -
+        (leftDockSlotRequired ? leftDockColumnWidth + splitterWidth : 0.0f) -
+        (rightDockSlotRequired ? rightDockColumnWidth + splitterWidth : 0.0f));
+    const float minContentHeight = std::max(requiredResultsH,
+        layoutVeryShortHeight ? 240.0f : (layoutShortHeight ? 220.0f : 200.0f));
+    const float dockedWaveformFloor = std::max(layoutShortHeight ? 96.0f : 150.0f,
+        requiredResultsH > 0.0f ? minWaveformH : 0.0f);
+    const float minimumBands = hasDatabaseRows ? aura::ui::dock::MinimumDockBandSpace(
+        g_dockLayout, viewport->DpiScale, bandCenterWidth) : 0.0f;
+    // A tall saved dock can clip the entire table before it can report its
+    // header height. Give the first measurement the space above the band floors.
+    const bool measuringWithBands = minimumBands > 0.0f && requiredResultsH <= 0.0f;
+    // Keep the existing short-window layout until both the minimum waveform
+    // and a complete row fit. Ignore transient startup offsets for this choice.
+    const float roomWithWaveform = mainWorkH - workspaceHeaderHeight - playlistQuickBarHeight - minimumBands
+        - dockedGap - kDockedBottomReserve;
+    const bool showDockedWaveform = state.panelWaveform.visible && !state.panelWaveform.floating &&
+        !layoutVeryShortHeight && !measuringWithBands && harken::results::CanFitDockedWaveform(
+            roomWithWaveform, dockedWaveformFloor, requiredResultsH > 0.0f ? minContentHeight : 0.0f);
+    const float waveformPanelGapReserve = showDockedWaveform ? dockedGap : 0.0f;
+    const float bottomLayoutReserve = showDockedWaveform ? kDockedBottomReserve : 13.0f;
     const float startupListOffsetReserve = 15.0f * (1.0f - t);
     const float startupWaveformOffsetReserve =
         showDockedWaveform ? 40.0f * (1.0f - t) : 0.0f;
@@ -42215,20 +42244,19 @@ void RenderUI(AppState& state) {
         reservedTaskRowsHeight;
     const float statusBottomLayoutReserve =
         showDockedWaveform ? 0.0f : std::max(2.0f, ImGui::GetStyle().FramePadding.y + 1.0f);
-    const float minContentHeight = layoutVeryShortHeight ? 240.0f : (layoutShortHeight ? 220.0f : 200.0f);
-    const float playlistQuickBarHeight = state.settings.showPlaylistQuickBar ? workspacePx(36.0f) : 0.0f;
     const float baseOverhead = workspaceHeaderHeight + reservedStatusBarHeight +
         waveformPanelGapReserve + statusBottomLayoutReserve + startupListOffsetReserve +
         startupWaveformOffsetReserve + bottomLayoutReserve;
-    const float minimumWaveform = showDockedWaveform ? (layoutShortHeight ? 96.0f : 150.0f) : 0.0f;
-    const float bandAvailableHeight = mainWorkH - baseOverhead - playlistQuickBarHeight - minimumWaveform;
-    const float bandCenterWidth = std::max(1.0f, mainWorkW -
-        (leftDockSlotRequired ? leftDockColumnWidth + splitterWidth : 0.0f) -
-        (rightDockSlotRequired ? rightDockColumnWidth + splitterWidth : 0.0f));
+    const float minimumWaveform = showDockedWaveform ? dockedWaveformFloor : 0.0f;
+    // A transient startup offset must not permanently float a docked panel.
+    const float bandAvailableHeight = mainWorkH - baseOverhead - playlistQuickBarHeight - minimumWaveform
+        + (hasDatabaseRows ? startupListOffsetReserve + startupWaveformOffsetReserve : 0.0f);
+    const float bandCenterFloor = measuringWithBands
+        ? std::max(minContentHeight, bandAvailableHeight - minimumBands) : minContentHeight;
     const auto dockBandReserve = aura::ui::dock::ResolveDockBandReserve(
         g_dockLayout, dockSavedHeight, std::clamp(mainWorkH * .20f, 96.0f, 240.0f),
         viewport->DpiScale, bandAvailableHeight,
-        bandCenterWidth, minContentHeight);
+        bandCenterWidth, bandCenterFloor);
     const auto floatOverflowBand = [&](aura::ui::dock::DockSide side, bool overflow) {
         if (!overflow || mainWorkH <= 0.0f) return; // back from being minimized, the first frame has no size yet
         struct Entry { const char* id; PanelState* panel; };
@@ -42256,9 +42284,12 @@ void RenderUI(AppState& state) {
     const float topDockReserve = topDockBandHeight > 0.0f ? topDockBandHeight + dockBandSplitter : 0.0f;
     const float bottomDockReserve = bottomDockBandHeight > 0.0f ? bottomDockBandHeight + dockBandSplitter : 0.0f;
     float fixedOverhead = baseOverhead + topDockReserve + bottomDockReserve;
-    float maxWaveformH = std::max(workspacePx(layoutShortHeight ? 96.0f : 150.0f),
-        mainWorkH - fixedOverhead - playlistQuickBarHeight - minContentHeight);
-    const float minWaveformH = workspacePx(96.0f);
+    const float sharedHeight = mainWorkH - fixedOverhead - playlistQuickBarHeight;
+    const float normalWaveformLimit = std::max(workspacePx(layoutShortHeight ? 96.0f : 150.0f),
+        sharedHeight - minContentHeight);
+    const float maxWaveformH = harken::results::LimitWaveformForRow(
+        normalWaveformLimit, minWaveformH, sharedHeight, requiredResultsH);
+    float measuredResultsHeight = 0.0f;
     float waveformPanelHeight = 0.0f;
     if (showDockedWaveform) {
         const float desiredWaveformH = layoutShortHeight
@@ -46216,6 +46247,11 @@ void RenderUI(AppState& state) {
             }
             if (!browserFileTable) DrawResultsColumnSelector(ImGui::GetCurrentTable(), legacyColumnCount);
             const float librarySwitchBodyTop = ImGui::GetCurrentTable()->RowPosY2;
+            if (state.viewMode == ViewMode::Database && !emptyLibraryFileTable) {
+                measuredResultsHeight = harken::results::HeightForFirstRow(
+                    librarySwitchBodyTop - s_centerPanelMin.y, rowMetrics.rowHeight,
+                    ImGui::GetCurrentWindow()->ScrollbarSizes.y, kDockShellVerticalInset, kResultsPerimeterWidth);
+            }
 
             const bool isResultsWaveColumnVisible =
                 (ImGui::TableGetColumnFlags(1) & ImGuiTableColumnFlags_IsEnabled) != 0;
@@ -47448,9 +47484,9 @@ void RenderUI(AppState& state) {
                 // 随机播放等场景：先跳到目标行附近，确保 Clipper 能渲染到它
                 if (state.scrollToSelected && state.selectedResultIndex >= 0 &&
                     state.selectedResultIndex < (int)state.searchResults.size()) {
-                    float targetY = state.selectedResultIndex * actualRowHeight;
-                    float windowH = ImGui::GetWindowHeight();
-                    ImGui::SetScrollY(std::max(0.0f, targetY - windowH * 0.5f));
+                    const float bodyH = ImGui::GetCurrentTable()->InnerClipRect.Max.y - librarySwitchBodyTop;
+                    state.scrollToSelected = harken::results::ScrollToSelectedRow(
+                        state.selectedResultIndex, actualRowHeight, bodyH, state.viewMode == ViewMode::Database);
                 }
 
                 ImGuiListClipper clipper;
@@ -49357,6 +49393,8 @@ void RenderUI(AppState& state) {
     renderLeftColumn(renderDockTabsInShell);
     ImGui::SetCursorScreenPos(ImVec2(resultsHomePos.x, resultsHomePos.y + kDockShellVerticalInset));
     renderResultsSurface(centerWidth, availHeight - 2.0f * kDockShellVerticalInset);
+    // Only the home surface shares this splitter. Floating copies render later.
+    ImGui::GetStateStorage()->SetFloat(resultsHeightId, measuredResultsHeight);
 
     // Right Column - File Info with title bar
     const auto* rightTabGroup = anchoredTabGroup("info");

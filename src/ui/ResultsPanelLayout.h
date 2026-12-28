@@ -31,6 +31,19 @@ inline constexpr ImGuiTableFlags TableOuterFlags(bool emptyLibrary) noexcept {
     return emptyLibrary ? ImGuiTableFlags_PadOuterX : ImGuiTableFlags_BordersOuter;
 }
 
+// Return whether to finish centering the selection once the clipper draws it.
+// On a one-row database viewport centering in the entire table can hide the
+// selected row behind the frozen header. Align it to the body in one jump.
+[[nodiscard]] inline bool ScrollToSelectedRow(int index, float rowHeight, float bodyHeight, bool database) {
+    const float targetY = index * rowHeight;
+    if (database && bodyHeight < 2.0f * rowHeight) {
+        ImGui::SetScrollY(targetY);
+        return false;
+    }
+    ImGui::SetScrollY((std::max)(0.0f, targetY - ImGui::GetWindowHeight() * 0.5f));
+    return true;
+}
+
 inline void AlignBrowserPathLabel(bool emptyLibrary) {
     const float tableBorder = emptyLibrary ? 0.0f : 1.0f;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetStyle().CellPadding.x + tableBorder);
