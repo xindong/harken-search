@@ -39198,7 +39198,7 @@ void RenderUI(AppState& state) {
 #ifdef __APPLE__
             if (g_shortcuts[i].action == ShortcutAction::SendToDAW1 ||
                 g_shortcuts[i].action == ShortcutAction::SpotToDAW)
-                ImGui::TextDisabled(L(DawMac_SendHint), "REAPER");
+                ImGui::TextDisabled(L(DawMac_SendHint), harken::settings::kSettingsDawPresets.front().name);
             else
 #endif
             ImGui::TextDisabled("%s", GetLocalizedString(g_shortcuts[i].description));
