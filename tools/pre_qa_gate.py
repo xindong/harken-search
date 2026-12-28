@@ -26,7 +26,8 @@ BUILD_CHECKS = ("Harken Search / build and test", "Harken Search / macOS build a
 REVIEW_GRACE = timedelta(minutes=15)
 PASSED, RUNNING, MISSING = "SUCCESS", "RUNNING", "没跑"
 CHINESE = re.compile(r"[\u4e00-\u9fff]")
-TESTED_MERGE = re.compile(r"HEAD is now at [0-9a-f]+ Merge ([0-9a-f]{40}) into ([0-9a-f]{40})")
+# 整行都对上才算：行首只许有时间，两个 SHA 都是完整的 40 位，后面不能再有别的字。
+TESTED_MERGE = re.compile(r"^(?:\d\S*Z )?HEAD is now at [0-9a-f]+ Merge ([0-9a-f]{40}) into ([0-9a-f]{40})[ \t\r]*$", re.MULTILINE)
 ALLOW_ESCAPES = "--allow-escape-sequences"
 ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)")  # 颜色、光标和超链接
 QUERY = """query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
@@ -41,6 +42,10 @@ pause = time.sleep
 
 class QueryFailed(RuntimeError):
     """没查成。调用方必须停下，不能当作通过。"""
+
+    def __init__(self, message: str, stderr: str = ""):
+        super().__init__(message)
+        self.stderr = stderr  # gh 的错误输出原文
 
 
 @dataclass
@@ -93,7 +98,7 @@ def run_gh(*args: str) -> str:
     except (OSError, subprocess.TimeoutExpired) as error:
         raise QueryFailed("gh 没有跑成：" + str(error)) from error
     if result.returncode:
-        raise QueryFailed(f"gh {' '.join(args[:2])} 退出码 {result.returncode}：{(result.stderr or result.stdout).strip()}")
+        raise QueryFailed(f"gh {' '.join(args[:2])} 退出码 {result.returncode}：{(result.stderr or result.stdout).strip()}", result.stderr)
     return result.stdout
 
 
@@ -161,7 +166,8 @@ def job_log(job: int) -> str:
     try:
         log = run_gh(*request, ALLOW_ESCAPES)
     except QueryFailed as error:
-        if "unknown flag: " + ALLOW_ESCAPES not in str(error):
+        # gh 自己不认识参数时，错误输出的第一行只有这一句。服务端报错里带着同样的字，不算，也不重读。
+        if error.stderr.partition("\n")[0] != "unknown flag: " + ALLOW_ESCAPES:
             raise
         log = run_gh(*request)
     return ESCAPES.sub("", log)

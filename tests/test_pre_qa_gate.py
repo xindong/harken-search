@@ -284,7 +284,7 @@ class GateQueryFailureTests(unittest.TestCase):
 
     def test_job_logs_give_the_same_verdict_with_old_and_new_gh(self):
         for knows_flag in (False, True):
-            for log in (CHECKOUT, COLOURED, COLOURED_CHECKOUT):
+            for log in (CHECKOUT, CHECKOUT.split(" ", 1)[1], COLOURED, COLOURED_CHECKOUT):
                 github = FakeGitHub()
                 github.log = log
                 with self.subTest(knows_flag=knows_flag, log=log), patch.object(gate.subprocess, "run", InstalledGh(github, knows_flag)):
@@ -297,14 +297,46 @@ class GateQueryFailureTests(unittest.TestCase):
                     github.logged_head = "d" * 40
                     self.assert_failed("日志", "--for-merge")
 
-    def test_another_log_error_is_not_retried_into_a_pass(self):
-        gh = InstalledGh(FakeGitHub(), knows_flag=True)
+    def test_only_a_gh_that_does_not_know_the_flag_is_asked_again(self):
+        unknown = "unknown flag: " + ALLOW_ESCAPES
+        usage = "\n\nUsage:  gh api <endpoint> [flags]\n"
+        for failures in (  # (stderr, stdout) of each failed read; the read after them would succeed
+            [("error connecting to api.github.com", "")],
+            [(f"gh: Upstream error: {unknown} (HTTP 502)", "")],
+            [(f"gh: Upstream error:\n{unknown}{usage}(HTTP 502)", "")],
+            [(f"{unknown} (HTTP 502)", "")],
+            [("", unknown + usage)],
+            [(unknown + usage, ""), ("gh: Service Unavailable (HTTP 503)", "")],
+        ):
+            github, reads = FakeGitHub(), []
 
-        def offline(command, **_options):
-            return subprocess.CompletedProcess(command, 1, "", "error connecting to api.github.com") if ALLOW_ESCAPES in command else gh(command)
+            def run(command, github=github, reads=reads, failures=failures, **_options):
+                if command[2].endswith("/logs"):
+                    reads.append(command)
+                    if len(reads) <= len(failures):
+                        stderr, stdout = failures[len(reads) - 1]
+                        return subprocess.CompletedProcess(command, 1, stdout, stderr)
+                return subprocess.CompletedProcess(command, 0, github(*(part for part in command[1:] if part != ALLOW_ESCAPES)), "")
 
-        with patch.object(gate.subprocess, "run", offline):
-            self.assert_failed("error connecting", "--for-merge")
+            with self.subTest(failures=failures), patch.object(gate.subprocess, "run", run):
+                self.assert_failed("logs 退出码 1", "--for-merge")
+                self.assertEqual([ALLOW_ESCAPES in command for command in reads], [True, False][:len(failures)])
+
+    def test_checkout_line_must_match_from_start_to_end(self):
+        for change in (
+            {"tested_base": BASE + "f"},  # 41 digits that start with the latest base
+            {"tested_base": BASE + "F"},
+            {"tested_base": BASE + "-dirty"},
+            {"tested_base": BASE + " and more"},
+            {"tested_base": BASE + "\x1b[0mf"},
+            {"tested_base": BASE[:39]},
+            {"logged_head": HEAD + "a"},
+            {"log": CHECKOUT.replace("HEAD is", "echo HEAD is")},  # quoted by some other output
+        ):
+            github = FakeGitHub()
+            vars(github).update(change)
+            with self.subTest(change=change), patch.object(gate, "run_gh", github):
+                self.assert_failed("合并基线", "--for-merge")
 
     def test_arguments_are_checked_before_any_query(self):
         with patch.object(gate, "run_gh", side_effect=AssertionError("no query expected")):
