@@ -15,6 +15,8 @@ Mac、Windows 每端同一时间一个工作会话；Windows 由另一个独立 
 
 **四件缺一，不许推阶段。** 推上去也只会卡在待合入。
 
+推 `awaiting_qa` 前再过门禁，两端同一条命令（macOS 上 `python` 写成 `python3`）：`python tools/pre_qa_gate.py <PR号> <候选完整SHA>`。退出码 0 才送验；2 是还不行，1 是没查成，都不能送。
+
 ## 二、证据
 
 - 证据必须本机产出、可回读：命令、退出码、计数、截图/日志的绝对路径。
@@ -22,6 +24,8 @@ Mac、Windows 每端同一时间一个工作会话；Windows 由另一个独立 
 - 拿不到证据就写「未验证」和缺什么，不许用「已完成」「基本可用」代替。
 
 ## 三、收尾（验收通过后由验收线执行）
+
+两端用同一条命令走完，停下后补齐缺项再运行同一条：`python tools/card_closeout.py <卡号> --session <占卡会话编号> --retest "<复测命令>"`。用法见 `docs/agent-methods/automated-delivery.md` 第 3 节，下面是它依次做的事和服务端要求。
 
 合入 `qa/current`（开 PR 等必检）→ 最终复测 → 清理工作树与分支 → `complete-verified` → `archive`，回读到 `done + archived` 才算完成。
 
@@ -77,8 +81,8 @@ Mac、Windows 每端同一时间一个工作会话；Windows 由另一个独立 
 
 Windows 线与 Mac 线同样是全自动，但闸口按 Windows 实际分两步；完整要求以 `docs/agent-methods/automated-delivery.md` 为准，本机入口 `AGENTS.md`（不提交）只补充机器路径。
 
-- **送验前（开发中 → 待验收）**：commit 到本卡分支 + push 到 origin，候选 SHA 此刻固定。验收回执要 `candidateSha`，`complete-verified` 要求它等于 `qaMerge.acceptedCandidateSha`，缺一不许送验。
-- **合并前**：必须有已通过必过检查的 PR 开到 `qa/current`；PR 号用 `POST /v1/work-items/{卡号}/pull-request` 上报，候选 SHA 进 `POST /v1/progress` 的 `commitsOrArtifacts`，写完回读。PR 不必在送验时就开。
+- **送验前（开发中 → 待验收）**：commit 到本卡分支 + push 到 origin + 开 PR 到 `qa/current` + 过门禁（第一节），候选 SHA 此刻固定。验收回执要 `candidateSha`，`complete-verified` 要求它等于 `qaMerge.acceptedCandidateSha`，缺一不许送验。
+- **合并前**：必须有已通过必过检查的 PR 开到 `qa/current`；PR 号用 `POST /v1/work-items/{卡号}/pull-request` 上报，候选 SHA 进 `POST /v1/progress` 的 `commitsOrArtifacts`，写完回读。
 - **收尾链路**：传证据附件 → `pre-merge-acceptance` → 合并 → 合并后复测（填 `verificationUri` / `verifiedAt`）→ `complete-verified` → `archive` → 回读 `done + archived`。
 - **Windows 验收**：界面/前端变化也由独立 AI 会话实机验收，开发会话不验自己的卡；发版前钟子裕再过一遍。`docs/agent-methods/` 里“界面改动走人工 QA”的旧说法不再适用于 Windows。
 - 旧规矩「不提交、不推送、不自行合并」作废。红线不变：不伪造回执、不 force 推共享分支、不发版。

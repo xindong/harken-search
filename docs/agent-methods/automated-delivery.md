@@ -2,6 +2,7 @@
 
 Windows 线与 Mac 线共用同一套自动交付要求。一消一的执行者按这份文件自主推进，不靠人催。
 旧规矩「不提交、不推送、不自行合并」已作废：它会让卡停在待合入却没有任何 PR。
+下文命令都写 `python`，macOS 上写成 `python3`；Python 3.9 起就能跑，不用装别的包。
 
 ## 1. 候选交付
 
@@ -11,15 +12,17 @@ Windows 线与 Mac 线共用同一套自动交付要求。一消一的执行者�
 
 1. **commit**：改动提交到本卡分支，提交信息写清卡号和实际改动。
 2. **push**：把本卡分支推到 origin。不直推 `qa/current`，不对共享分支用 force。
+3. **open PR**：向 `qa/current` 开 PR。标题带卡号；标题和正文用简体中文，写清改动范围、验证方式和证据位置。
+4. **回填候选身份**：把 PR 号与链接通过 `POST /v1/work-items/<卡号>/pull-request` 上报，把候选 SHA 写进 `POST /v1/progress` 的 `commitsOrArtifacts`；两处写完都回读确认。只改计划文字会漏掉正式的 PR 关联。
+5. **过门禁**：两端都运行 `python tools/pre_qa_gate.py <PR号> <候选完整SHA>`，输出写进验收报告。退出码 0 才送验；2 是还不行，照它列出的原因处理；1 是没查成，不能当作通过。编译与测试还在跑时可以送验。
 
 候选 SHA = 本卡分支最新提交。必须先在送验前定住，因为验收回执 `pre-merge-acceptance` 要 `candidateSha`，`complete-verified` 又要求它等于 `qaMerge.acceptedCandidateSha`；没 commit 就没有可核对的候选身份，后面全对不上。
 
 ### 合并前（待验收/待合入 → 合并）
 
-3. **open PR**：向 `qa/current` 开 PR。标题带卡号，正文写清卡号、改动范围、验证方式和证据位置；必过检查通过后按保留祖先的普通 merge 合入。没有 PR 就不合并。
-4. **回填候选身份**：把 PR 号与链接通过 `POST /v1/work-items/<卡号>/pull-request` 上报，把候选 SHA 写进 `POST /v1/progress` 的 `commitsOrArtifacts`；两处写完都回读确认。只改计划文字会漏掉正式的 PR 关联。
+三项必过检查都已通过，而且跑在最新 `qa/current` 上，才按保留祖先的普通 merge 合入。收尾命令会核对这些；只想先看结果，就在门禁命令后面加 `--for-merge`。
 
-PR 不必在送验时就开；但合入那一刻必须已存在且检查通过。缺 PR、缺 SHA、旧回执失效都算没做完，不推阶段、不登记验收、不报告完成。
+缺 PR、缺 SHA、旧回执失效都算没做完，不推阶段、不登记验收、不报告完成。
 
 ## 2. 证据
 
@@ -29,17 +32,34 @@ PR 不必在送验时就开；但合入那一刻必须已存在且检查通过�
 
 ## 3. 收尾链路
 
-候选合入与结卡按固定顺序，每一步都回读：
+独立 AI 验收会话先把证据附件传到本卡、回读附件 id，再登记正式验收（`method=ai`）。之后两端都用同一条命令走完：
 
-1. 把证据附件传到本卡，回读附件 id。
-2. `POST /pre-merge-acceptance`，`method=ai`（独立 AI 验收会话出具）。
-3. 合并 PR 到 `qa/current`，用保留祖先的普通 merge。
-4. **合并后复测**：在合并后的 `qa/current` 上重新构建并跑本卡相关的定向测试。候选单独通过不代表与最新基线合并后仍通过；用实际结果填 `qaMerge.verificationUri` 与 `verifiedAt`。
-5. `POST /complete-verified`：`evidenceUri=cuevi:attachment:<id>`，`candidateSha` 必须等于 `qaMerge.acceptedCandidateSha`，`verifiedAt >= confirmedAt`。
-6. `POST /archive`。
-7. 回读卡片，确认 `done + archived`。
+```
+python tools/card_closeout.py <卡号> --session <占卡会话编号> --retest "<复测命令>"
+```
 
-缺 PR、缺 SHA、旧回执失效都要查清并补齐，不能用 CI 绿或移动卡列冒充正式验收。
+- 它依次核对验收回执、合入、合并后复测、清理本卡工作树和分支、结卡、归档，回读到 `done + archived` 才算完成，并打印开始、结束和各步用时。
+- 停下或中断后，补齐它说的缺项，再运行同一条命令；做完的步骤不会重做。退出码 0 是完成，2 是缺一项或还要等，1 是没查成或报错；要人处理的缺项和报错原文会写回卡片。
+- 在主仓目录里运行，不要站在要删的卡目录里。卡没人占时不写 `--session`，脚本自己登记。先加 `--check` 可以只核对下一步，不写任何东西。
+- 复测命令按本卡改动选，可以写多次，按顺序跑：先构建受影响的目标，再跑相关测试。默认在本卡工作树里跑；构建目录在主仓的，加 `--retest-dir <主仓目录>`。
+
+```
+# Windows
+--retest "cmake --build build_debug --config Debug --target Test<名字> -- /m" --retest "ctest --test-dir build_debug -C Debug -R <名字> --output-on-failure"
+# macOS
+--retest "cmake --build build_debug_arm64 --target Test<名字>" --retest "ctest --test-dir build_debug_arm64 -R <名字> --output-on-failure"
+```
+
+几种停下后的接法：
+
+| 停在哪里 | 怎么接着做 |
+|---|---|
+| 检查跑在旧基线上 | 脚本已关闭再打开 PR 让检查重跑，跑完再运行同一条命令 |
+| 同一候选有必检失败过、复跑才通过 | 核对报告写了失败原文、复跑次数和结果，再加 `--flaky-explained "<写在哪里>"` |
+| 工作树是 Cindy 任务自带的 | 在 Cindy 里归档那个任务，它会删掉工作树；再从主仓运行同一条命令 |
+| 提示卡目录不在这台机器上 | 到建目录的那台机器上运行 |
+
+候选单独通过不代表与最新基线合并后仍通过，所以合并后复测不能省。缺 PR、缺 SHA、旧回执失效都要查清并补齐，不能用 CI 绿或移动卡列冒充正式验收，也不手工调用 `complete-verified` 或 `archive` 去绕过停下的那一步。
 
 ## 4. 界面/前端可见变化：独立 AI 验收，发版前用户复核
 

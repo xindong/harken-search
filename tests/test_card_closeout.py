@@ -1,0 +1,432 @@
+"""One command closes a card, stops at the first missing item, and resumes there."""
+import contextlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from tools import card_closeout as closeout
+
+
+CARD = "REQ-20261228-SAMPLE"
+BRANCH = "feature/" + CARD
+PASSED, RUNNING = ("COMPLETED", "SUCCESS"), ("IN_PROGRESS", None)
+PYTHON = '"' + sys.executable + '"'
+# Git asks this instead of ssh, so the real GitHub address reaches a local bare repository.
+FAKE_SSH = """f() {{ verb="${{2%% *}}"; git "${{verb#git-}}" "{origin}"; }}; f"""
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout.strip()
+
+
+class GitHub:
+    """The pull request side: real merges in the bare origin, answers shaped like gh prints them."""
+
+    def __init__(self, origin, base, head):
+        self.origin, self.tested_base, self.head = origin, base, head
+        self.state, self.merge_commit = "OPEN", None
+        self.threads, self.files = [], ["tools/sample.py"]
+        self.builds, self.run_ids = PASSED, [11, 12, 13]
+        self.earlier_failure = False
+        self.offline, self.offline_after = False, None
+        self.actions = []
+
+    def base(self):
+        return git(self.origin, "rev-parse", "qa/current")
+
+    def merge_into_base(self, subject, *parents):
+        links = [part for parent in parents for part in ("-p", parent)]
+        merged = git(self.origin, "commit-tree", parents[-1] + "^{tree}", *links, "-m", subject)
+        git(self.origin, "update-ref", "refs/heads/qa/current", merged)
+        return merged
+
+    def __call__(self, *args):
+        if self.offline:
+            self.offline = False
+            raise closeout.gate.QueryFailed("gh 退出码 1：error connecting to api.github.com")
+        if args[0] == "pr":
+            action = args[1]
+            self.actions.append(action)
+            if action == "merge":
+                assert args[args.index("--match-head-commit") + 1] == self.head and "--merge" in args and "--admin" not in args
+                self.merge_commit = self.merge_into_base(args[args.index("--subject") + 1], self.base(), self.head)
+            self.state = {"merge": "MERGED", "close": "CLOSED", "reopen": "OPEN"}[action]
+            if action == self.offline_after:
+                self.offline, self.offline_after = True, None
+            return ""
+        path = args[1]
+        if path == "graphql":
+            return json.dumps({"data": {"repository": {"pullRequest": self.pull_request()}}})
+        if path.endswith("/git/ref/heads/qa/current"):
+            return json.dumps({"object": {"sha": self.base()}})
+        if path.endswith("/logs"):
+            return f"HEAD is now at 1234567 Merge {self.head} into {self.tested_base}\n"
+        if "/check-runs?" in path:
+            runs = [{"name": closeout.CHECKS[2], "conclusion": "failure", "html_url": "https://example.invalid/flaky"}] if self.earlier_failure else []
+            return json.dumps({"total_count": len(runs), "check_runs": runs})
+        if "/files" in path:
+            return "\n".join(self.files) + "\n"
+        raise AssertionError("unexpected gh call: " + repr(args))
+
+    def pull_request(self):
+        return {
+            "number": 7, "url": "https://example.invalid/pull/7", "title": CARD + "：示例改动", "body": "改了什么、怎么验的。",
+            "state": self.state, "isDraft": False, "createdAt": "2026-12-28T00:00:00Z", "headRefOid": self.head,
+            "headRefName": BRANCH, "baseRefName": "qa/current", "mergeable": "MERGEABLE",
+            "mergeCommit": self.merge_commit and {"oid": self.merge_commit},
+            "reviewThreads": {"totalCount": len(self.threads), "nodes": [{"isResolved": resolved} for resolved in self.threads]},
+            "reviews": {"nodes": [{"commit": {"checkSuites": {"nodes": [
+                {"status": "COMPLETED", "conclusion": "SUCCESS", "app": {"slug": "greptile-apps"}}]}}}]},
+            "head": {"nodes": [{"commit": {"oid": self.head, "statusCheckRollup": {"contexts": {"totalCount": 3, "nodes": [
+                {"__typename": "CheckRun", "databaseId": number, "name": name, "status": status, "conclusion": conclusion,
+                 "checkSuite": {"workflowRun": {"event": "pull_request"}}}
+                for number, name, (status, conclusion) in zip(self.run_ids, closeout.CHECKS, [PASSED, self.builds, self.builds])]}}}}]},
+        }
+
+
+class Board(ThreadingHTTPServer):
+    """One card behind the real routes, refusing the same things the service refuses."""
+
+    def __init__(self, candidate, worktree):
+        super().__init__(("127.0.0.1", 0), BoardHandler)
+        self.revision, self.stage, self.archived, self.category = 20, "awaiting_merge", False, "requirement"
+        self.session = {
+            "id": "session-owner", "revision": 1, "status": "active", "actorLabel": "开发会话", "lastHeartbeatAt": "2026-12-28T01:00:00Z",
+            "branchName": BRANCH, "workspacePath": str(worktree),
+        }
+        self.attachments = {"attachment-report": ("report.html", b"<html>ok</html>")}
+        self.receipt = {
+            "method": "ai", "result": "passed", "candidateSha": candidate, "packagePath": "package.zip", "packageSha256": "e" * 64,
+            "evidenceAttachmentId": "attachment-report", "confirmedAt": "2026-12-28T01:00:00Z", "qaRevision": 13,
+        }
+        self.acceptance_state = "current"
+        self.pull_request = {"number": 7, "url": "https://example.invalid/pull/7", "state": "open", "headSha": candidate, "ciStatus": "passed"}
+        self.notes, self.writes, self.completion = [], [], None
+        self.moves_on = False  # the board refreshes the pull request itself just before the next write
+        self.fail_once = {}  # action -> (status, message, whether the write still lands)
+
+    def card(self):
+        shown = self.session if self.session["status"] == "active" else None  # a stale session still occupies the card but is not shown
+        return {
+            "id": CARD, "category": self.category, "stage": self.stage, "archived": self.archived, "revision": self.revision,
+            "preMergeAcceptance": self.receipt, "acceptanceState": "superseded" if self.stage == "done" else self.acceptance_state,
+            "pullRequest": self.pull_request, "activeSessionId": shown and shown["id"], "activeSessions": [shown] if shown else [],
+        }
+
+    def write(self, action, raw):
+        if action == "heartbeat":
+            assert json.loads(raw)["expectedRevision"] == self.session["revision"] and self.session["status"] != "ended"
+            self.session.update(status="active", revision=self.session["revision"] + 1)
+            return 200, {}
+        if action == "attachments":
+            body = {name.decode(): value.decode() for name, value in re.findall(rb'name="(\w+)"\r\n\r\n(.*?)\r\n--', raw, re.S)}
+            body["content"] = re.search(rb'name="file";.*?\r\n\r\n(.*)\r\n--', raw, re.S).group(1)
+        else:
+            body = json.loads(raw)
+        if self.moves_on:
+            self.moves_on, self.revision = False, self.revision + 1
+        if int(body.pop("expectedRevision")) != self.revision:
+            return 409, {"error": {"code": "revision_conflict", "message": f"current revision {self.revision}"}}
+        assert len(body.pop("idempotencyKey")) >= 8
+        answer = getattr(self, "on_" + action.replace("-", "_"))(**body)
+        if isinstance(answer, tuple):
+            status, code, message = answer
+            return status, {"error": {"code": code, "message": message}}
+        self.revision += 1
+        self.writes.append(action)
+        return 200, answer or {}
+
+    def on_sessions(self, id, workItemId, actorKind, actorLabel, isolationMode, branchName, workspacePath=None):
+        assert workItemId == CARD and actorKind == "ai" and isolationMode in {"branch", "worktree"}
+        if self.session["status"] != "ended":
+            return 409, "occupancy_conflict", "work item already occupied by active session " + self.session["id"]
+        self.session = {**self.session, "id": id, "revision": 1, "status": "active", "actorLabel": actorLabel, "branchName": branchName, "workspacePath": workspacePath}
+
+    def on_attachments(self, role, mediaKind, displayName, sessionId, content):
+        assert (role, mediaKind, sessionId, self.session["status"]) == ("evidence", "file", self.session["id"], "active")
+        key = f"attachment-{len(self.attachments)}"
+        self.attachments[key] = displayName, content
+        return {"attachment": {"id": key}}
+
+    def on_pull_request(self, pullRequest):
+        self.pull_request = pullRequest
+
+    def on_context_notes(self, text, authorKind, authorLabel):
+        self.notes.append(text)
+
+    def on_complete_verified(self, sessionId, acceptance, qaMerge):
+        expected = {key: self.receipt[key] for key in ("method", "result", "packagePath", "packageSha256", "candidateSha", "confirmedAt")}
+        expected["evidenceUri"] = "cuevi:attachment:" + self.receipt["evidenceAttachmentId"]
+        if self.stage != "awaiting_merge" or acceptance != expected or (sessionId, self.session["status"]) != (self.session["id"], "active"):
+            return 422, "validation_failed", "verified closeout requires the current acceptance, its original evidence and the current session"
+        if self.pull_request["state"] != "merged" or self.pull_request["ciStatus"] != "passed" or qaMerge["localQaSha"] != qaMerge["remoteQaSha"]:
+            return 422, "validation_failed", "verified closeout requires the merged pull request, passing checks and matching QA revisions"
+        if qaMerge["acceptedCandidateSha"] != self.receipt["candidateSha"] or qaMerge["verifiedAt"] < acceptance["confirmedAt"]:
+            return 422, "validation_failed", "QA merge verification must follow acceptance"
+        self.stage, self.completion, self.session["status"] = "done", qaMerge, "ended"
+
+    def on_archive(self):
+        if self.completion is None:
+            return 422, "validation_failed", "archiving a work item without a current trusted completion requires an explicit cancel or hide intent"
+        self.archived = True
+
+
+class BoardHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        board, path = self.server, self.path.split("?")[0]
+        if path == f"/v1/work-items/{CARD}":
+            return self.answer(200, {"workItem": board.card()})
+        if path.endswith("/timeline"):
+            return self.answer(200, {"items": [], "sessions": [board.session]})
+        if path.endswith("/attachments"):
+            return self.answer(200, {"items": [{"id": key, "displayName": name} for key, (name, _content) in board.attachments.items()]})
+        if path.startswith("/v1/sessions/"):
+            return self.answer(200, {"session": board.session})
+        found = board.attachments.get(path.split("/")[3]) if path.endswith("/content") else None
+        self.answer(200, found[1]) if found else self.answer(404, {"error": {"code": "attachment_not_found", "message": "attachment not found"}})
+
+    def do_POST(self):
+        action = self.path.rsplit("/", 1)[-1]
+        raw = self.rfile.read(int(self.headers["content-length"]))
+        status, message, lands = self.server.fail_once.pop(action, (None, None, True))
+        answer = self.server.write(action, raw) if lands else None
+        self.answer(*((status, {"error": {"code": "injected", "message": message}}) if status else answer))
+
+
+class CloseoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.template = Path(temp.name).resolve()
+        who = {f"GIT_{role}_{part}": value for role in ("AUTHOR", "COMMITTER") for part, value in (("NAME", "CI"), ("EMAIL", "ci@example.invalid"))}
+        environment = patch.dict(os.environ, who)
+        environment.start()
+        cls.addClassCleanup(environment.stop)
+        origin, main, card = (cls.template / name for name in ("origin.git", "main-repository", "harken-" + CARD))
+        for folder, options in ((origin, ["--bare"]), (main, [])):
+            subprocess.run(["git", "init", "--template=", "-b", "qa/current", *options, str(folder)], check=True, capture_output=True)
+        git(main, "remote", "add", "origin", "git@github.com:xindong/harken-search.git")
+        (main / ".gitignore").write_text("build/\n", encoding="utf-8")
+        cls.base = cls.commit(main, "base.txt", origin, "qa/current")
+        git(main, "worktree", "add", "-b", BRANCH, str(card))
+        cls.candidate = cls.commit(card, "sample.txt", origin, BRANCH)
+
+    @staticmethod
+    def commit(repo, name, origin, branch):
+        (repo / name).write_text(name, encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-m", name)
+        git(repo, "push", str(origin), "HEAD:refs/heads/" + branch)
+        return git(repo, "rev-parse", "HEAD")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        shutil.copytree(self.template, self.root, dirs_exist_ok=True)
+        self.origin, self.main, self.card = (self.root / name for name in ("origin.git", "main-repository", "harken-" + CARD))
+        git(self.main, "worktree", "repair", str(self.card))
+        ssh = patch.dict(os.environ, {"GIT_SSH_COMMAND": FAKE_SSH.format(origin=self.origin.as_posix()), "GIT_SSH_VARIANT": "simple"})
+        ssh.start()
+        self.addCleanup(ssh.stop)
+
+        self.github = GitHub(self.origin, self.base, self.candidate)
+        gh = patch.object(closeout.gate, "run_gh", self.github)
+        gh.start()
+        self.addCleanup(gh.stop)
+        self.board = Board(self.candidate, self.card)
+        threading.Thread(target=self.board.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(self.board.server_close)
+        self.addCleanup(self.board.shutdown)
+        self.retests = self.root / "retests.txt"
+
+    def run_closeout(self, *extra, session="session-owner", retest=True, code=0):
+        arguments = [CARD, "--service", f"http://127.0.0.1:{self.board.server_port}", "--main-repository", str(self.main)]
+        arguments += ["--session", session] if session else []
+        command = f"{PYTHON} -c \"open(r'{self.retests}', 'a').write('x'); print('retest ran'); raise SystemExit({code})\""
+        arguments += ["--retest", command] if retest else []
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            status = closeout.main([*arguments, *extra])
+        return status, output.getvalue()
+
+    def assert_stopped(self, result, *reasons, status=2):
+        self.assertEqual(result[0], status, result[1])
+        for reason in reasons:
+            self.assertIn(reason, result[1])
+        self.assertFalse(self.board.archived)
+
+    def assert_ready_to_merge(self, result):
+        self.assertEqual(result[0], 0, result[1])
+        self.assertIn("合入 PR #7", result[1])
+        self.assertNotIn("merge", self.github.actions)
+
+    def assert_finished(self, result):
+        self.assertEqual(result[0], 0, result[1])
+        self.assertEqual((self.board.stage, self.board.archived), ("done", True), result[1])
+        self.assertFalse(self.card.exists())
+        for repo in (self.main, self.origin):
+            self.assertEqual(git(repo, "for-each-ref", "refs/heads/" + BRANCH), "")
+        self.assertNotIn(BRANCH, git(self.main, "worktree", "list"))
+        self.assertEqual(self.github.actions.count("merge"), 1)
+        for action in ("complete-verified", "archive"):
+            self.assertEqual(self.board.writes.count(action), 1)
+
+    def test_one_command_finishes_an_accepted_card(self):
+        (self.card / "build").mkdir()
+        (self.card / "build" / "app.exe").write_bytes(b"built")
+        self.board.moves_on = True
+        result = self.run_closeout()
+        self.assert_finished(result)
+        self.assertRegex(result[1], r"开始 .*结束 ")
+        self.assertEqual((self.root / (self.card.name + "-ignored-backup") / "build" / "app.exe").read_bytes(), b"built")
+        merged = self.github.merge_commit
+        self.assertEqual(self.board.completion["localQaSha"], merged)
+        proof = self.board.attachments[self.board.completion["verificationUri"].rsplit(":", 1)[-1]][1].decode("utf-8")
+        self.assertIn("retest ran", proof)
+        self.assertEqual(json.loads(proof.rstrip().rsplit("\n", 1)[-1])["qaSha"], merged)
+        self.assertEqual(self.board.notes, [])
+        writes = list(self.board.writes)
+        self.assert_finished(self.run_closeout())
+        self.assertEqual(self.board.writes, writes)
+
+    def test_mac_layout_retests_in_the_main_repository_around_the_nested_card_directory(self):
+        self.card = self.main / ("harken-mac-" + CARD)
+        git(self.main, "worktree", "move", str(self.root / ("harken-" + CARD)), str(self.card))
+        self.assert_finished(self.run_closeout("--retest-dir", str(self.main)))
+        self.assertEqual(git(self.main, "rev-parse", "HEAD"), self.github.merge_commit)
+
+    def test_every_interruption_after_the_merge_resumes_at_the_missing_step(self):
+        self.github.offline_after = "merge"
+        self.assert_stopped(self.run_closeout(), "没查成", status=1)
+        self.assert_stopped(self.run_closeout(retest=False), "缺合并后复测")
+        self.assert_stopped(self.run_closeout(code=3), "退出码 3", "retest ran")
+        self.assertIn("退出码 3", self.board.notes[-1])
+        self.assert_stopped(self.run_closeout("--retest", f"{PYTHON} -c \"open('notes.txt', 'w').write('work')\""), "notes.txt")
+        self.assertEqual((self.card / "notes.txt").read_text(encoding="utf-8"), "work")
+        self.assertTrue(git(self.origin, "for-each-ref", "refs/heads/" + BRANCH))
+        shutil.rmtree(self.card)
+        self.board.session["status"] = "stale"  # nobody sent a heartbeat while this waited
+        self.board.fail_once["complete-verified"] = (500, "database is locked", False)
+        self.assert_stopped(self.run_closeout(), "HTTP 500", "database is locked", status=1)
+        self.assertIn("HTTP 500", self.board.notes[-1])
+        self.board.fail_once["complete-verified"] = (502, "bad gateway", True)
+        self.assert_stopped(self.run_closeout(), "HTTP 502", status=1)
+        self.board.fail_once["archive"] = (502, "bad gateway", True)
+        self.assertEqual(self.run_closeout()[0], 1)
+        self.assert_finished(self.run_closeout())
+        self.assertEqual(self.retests.read_text(encoding="utf-8"), "xx")
+
+    def test_directory_owned_by_another_tool_stops_before_done_and_the_registered_session_resumes(self):
+        self.board.session["status"] = "ended"
+        managed = self.root / "sincere-lamarr"
+        git(self.main, "worktree", "move", str(self.card), str(managed))
+        self.assert_stopped(self.run_closeout(session=None), str(managed), "回收")
+        self.assertTrue((managed / "sample.txt").exists())
+        self.assertEqual(self.board.stage, "awaiting_merge")
+        git(self.main, "worktree", "remove", str(managed))
+        managed.mkdir()  # an open terminal kept the emptied directory alive
+        self.assert_finished(self.run_closeout(session=None))
+        self.assertFalse(managed.exists())
+
+    def test_card_directory_on_another_machine_stops_before_the_merge(self):
+        git(self.main, "worktree", "remove", str(self.card))
+        self.board.session["workspacePath"] = str(self.root / "not-mounted" / self.card.name)
+        self.assert_stopped(self.run_closeout(), "不在这台机器上")
+        self.assertEqual(self.github.actions, [])
+
+    def test_check_mode_changes_nothing(self):
+        self.assert_ready_to_merge(self.run_closeout("--check"))
+        self.assertEqual((self.board.writes, self.github.actions, self.board.session["revision"]), ([], [], 1))
+        self.assertFalse((self.main / ".git" / "card-closeout").exists())
+
+    def test_missing_acceptance_items_stop_before_the_merge(self):
+        for change, reason in (
+            ({"receipt": None}, "缺正式验收回执"),
+            ({"acceptance_state": "invalidated"}, "invalidated"),
+            ({"pull_request": None}, "没有登记 PR"),
+        ):
+            with self.subTest(reason=reason), patch.multiple(self.board, **change):
+                self.assert_stopped(self.run_closeout(), reason)
+                self.assertIn(reason, self.board.notes[-1])
+        self.board.attachments.clear()
+        self.assert_stopped(self.run_closeout(), "HTTP 404", "attachment not found", status=1)
+        self.assertIn("HTTP 404", self.board.notes[-1])
+        self.assertEqual(self.github.actions, [])
+
+    def test_card_held_by_another_session_is_left_alone_even_when_that_session_expired(self):
+        for status in ("active", "stale"):
+            with self.subTest(status=status):
+                self.board.session["status"] = status
+                self.assert_stopped(self.run_closeout(session=None), "占用", "session-owner", status)
+                self.assertEqual((self.board.writes, self.github.actions), ([], []))
+
+    def test_service_out_of_reach_is_never_a_pass(self):
+        with patch.object(self.board, "server_port", 0):
+            self.assert_stopped(self.run_closeout(), "没连上", status=1)
+        self.assertEqual(self.github.actions, [])
+
+    def test_merge_waits_for_builds_without_noise_on_the_card(self):
+        self.github.builds = RUNNING
+        self.assert_stopped(self.run_closeout(), "还在跑")
+        self.assertEqual((self.github.actions, self.board.writes), ([], []))
+
+    def test_gate_problems_stop_the_merge_and_are_written_to_the_card_once(self):
+        self.github.threads = [False]
+        for _attempt in range(2):
+            self.assert_stopped(self.run_closeout(), "审查意见没解决")
+        self.assertEqual((self.github.actions, self.board.writes), ([], ["context-notes"]))
+        self.assertIn("审查意见没解决", self.board.notes[0])
+
+    def test_checks_on_an_old_base_are_rerun_once_even_when_reopening_was_interrupted(self):
+        self.github.merge_into_base("another card", self.github.base())
+        self.github.offline_after = "close"
+        self.assert_stopped(self.run_closeout(), "没查成", status=1)
+        self.assertEqual(self.github.state, "CLOSED")
+        for _attempt in range(2):
+            self.assert_stopped(self.run_closeout(), "还没开始")
+        self.assertEqual(self.github.actions, ["close", "reopen"])
+        self.github.run_ids = [21, 22, 23]
+        self.assert_stopped(self.run_closeout(), "仍不在最新基线上")
+        self.github.tested_base = self.github.base()
+        self.assert_ready_to_merge(self.run_closeout("--check"))
+
+    def test_bug_card_needs_a_changed_test_or_manual_step_before_the_merge(self):
+        self.board.category = "bug"
+        self.assert_stopped(self.run_closeout(), "测试")
+        self.assertEqual(self.github.actions, [])
+        for proof in ("tests/test_sample.py", "docs/behavior/manual-acceptance-checklist.md"):
+            with self.subTest(proof=proof):
+                self.github.files = ["src/sample.cpp", proof]
+                self.assert_ready_to_merge(self.run_closeout("--check"))
+
+    def test_failure_that_later_passed_must_be_explained_first(self):
+        self.github.earlier_failure = True
+        self.assert_stopped(self.run_closeout(), "https://example.invalid/flaky")
+        self.assertEqual(self.github.actions, [])
+        self.assert_ready_to_merge(self.run_closeout("--check", "--flaky-explained", "报告第 3 节"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -23,6 +23,8 @@ base: 9cdc9bcf
 
 ## 1. 一轮走完的顺序
 
+正式验收登记好以后（下面第 2 步），第 3 到 8 步先用一条命令走，两端相同：`python tools/card_closeout.py <卡号> --session <占卡会话编号> --retest "<复测命令>"`。停下后补齐它说的缺项，再运行同一条命令；用法和几种停下后的接法见 `docs/agent-methods/automated-delivery.md` 第 3 节。归档看板截图不在脚本里，仍要补。PR 在验收后又叠了审查修复、最新提交不再是验收候选时，脚本会停下，这种情况按下面各节手工处理。
+
 1. 定位并对齐：读卡 revision、时间线、活跃会话、PR，确认候选和本轮 QA 轮次；每次写卡前重读 revision。
 2. 登记人工验收；只把已验收补丁原样提交到本卡分支，不夹带改动。
 3. 合入 `qa/current`（PR、必检、审查线程 resolve、普通 merge）。
@@ -39,7 +41,7 @@ base: 9cdc9bcf
 
 1. 把最新 `origin/qa/current` 合进本卡分支，保留验收候选为祖先。`git merge-tree --write-tree origin/qa/current <候选>` 可不切目录预判冲突。
 2. 界面或布局改动：开 PR 前对照 CI 精确执行额外步骤（工作区样式边界、筛选器证据）。逐个 `cmake --build --target <受影响测试目标>`，因为 CI 不构建 `EXCLUDE_FROM_ALL` 的行为测试目标。
-3. 向 `qa/current` 开 PR，不直推、不 force。两项必检（Harken Search / checks、Harken Search / build and test）通过；审查线程（含 Greptile）逐条回复并 resolve，未 resolve 时 PR 一直是 BLOCKED。用保留祖先的普通 merge；不用 `--delete-branch` 抢在复测和清理回读之前删分支。
+3. 向 `qa/current` 开 PR，不直推、不 force。三项必检（Harken Search / checks、Harken Search / build and test、Harken Search / macOS build and test）通过；审查线程（含 Greptile）逐条回复并 resolve，未 resolve 时 PR 一直是 BLOCKED。用保留祖先的普通 merge；不用 `--delete-branch` 抢在复测和清理回读之前删分支。
 4. 合入后 `git fetch`，回读远端与本机 `qa/current` 都包含候选和合并提交；再把本机主仓的 `qa/current` 快进到远端（`--ff-only`）。相邻卡可能在这期间再次快进 QA：记录本卡的 PR 合并 SHA 与验收源码 SHA，以两者都是祖先为准，不回退别人的卡。
 
 ## 3. 清理：删目录、删本地分支、删远端分支
