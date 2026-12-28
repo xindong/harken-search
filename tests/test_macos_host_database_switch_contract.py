@@ -38,8 +38,14 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
         startup = host.split("- (void)advanceStartupAfterPresent {", 1)[1].split(
             "case StartupPhase::PrepareLibrary:", 1)[0]
         self.assertIn("RequireStartupDatabaseSetup(state);", startup)
-        self.assertEqual(startup.count("cancelLibraryStartup();"), 2)
+        self.assertIn("BeginStartupDatabaseSwitch(state, state.currentDbPathUtf8)", startup)
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        recovery = main.split("void PumpDatabaseSwitchIfPending(AppState& state) {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("restored = state.database.openReadOnly(oldPath);", recovery)
+        self.assertIn("restored = state.database.open(oldPath, true);", recovery)
+        self.assertRegex(recovery, r"if \(!restored\) \{\s*state\.database\.close\(\);\s*"
+                         r"RequireStartupDatabaseSetup\(state\);")
+        self.assertLess(recovery.index("if (!restored)"), recovery.index("if (!oldPath.empty() && state.database.isOpen())"))
         player = main.split("if (!state.settings.defaultPlayerPrompted &&", 1)[1].split("!IsRegisteredAsDefault()", 1)[0]
         self.assertIn("!state.startupNeedsDatabaseSetup", player)
         scan = main.split("// Scan folder dialog", 1)[1].split("ImGui::OpenPopup(scanView", 1)[0]

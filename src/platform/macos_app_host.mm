@@ -1068,10 +1068,6 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
                      ImGui::GetFrameCount(), _startupCovers.size());
         std::fflush(stderr);
     }
-    auto cancelLibraryStartup = [&] {
-        if (!state.database.isOpen()) RequireStartupDatabaseSetup(state);
-        _startup.cancel();
-    };
     switch (_startup.phase()) {
         case StartupPhase::OpenDatabase:
             _startup.presented(now);
@@ -1082,8 +1078,10 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
             AppendDiagLogF(L"STARTUP: reopening library %hs", state.currentDbPathUtf8.c_str());
             if (BeginStartupDatabaseSwitch(state, state.currentDbPathUtf8))
                 _startup.advance();
-            else
-                cancelLibraryStartup();
+            else {
+                RequireStartupDatabaseSetup(state);
+                _startup.cancel();
+            }
             break;
         case StartupPhase::WaitForDatabase:
             if (!_reopenLibrary) {
@@ -1097,7 +1095,8 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
                         _deferredUcsStartupGeneration = state.backfillDbGeneration;
                     _startup.advance();
                 } else {
-                    cancelLibraryStartup();
+                    // The switch pump has either restored a usable library or required setup.
+                    _startup.cancel();
                 }
             }
             break;

@@ -12454,13 +12454,22 @@ void PumpDatabaseSwitchIfPending(AppState& state) {
             ? state.database.getLastError() : state.dbSwitchError;
         if (switchError.empty()) switchError = L(Db_CreateNotStarted);
         state.dbSwitchError = switchError;
+        [[maybe_unused]] bool restored = false;
         if (!oldPath.empty()) {
             const auto dataLayout = Platform::HarkenUserData::EnsureLayout();
             if (dataLayout.readOnly)
-                state.database.openReadOnly(oldPath);
+                restored = state.database.openReadOnly(oldPath);
             else
-                state.database.open(oldPath, true);
+                restored = state.database.open(oldPath, true);
         }
+#ifdef __APPLE__
+        // Schema initialization can fail after SQLite has already assigned a handle.
+        // Close it before restarting workers or deciding whether setup is required.
+        if (!restored) {
+            state.database.close();
+            RequireStartupDatabaseSetup(state);
+        }
+#endif
         if (!oldPath.empty() && state.database.isOpen()) {
             state.currentDbPathUtf8 = oldPath;
             PushRecentDbPath(state, oldPath);
