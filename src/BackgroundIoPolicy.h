@@ -59,6 +59,14 @@ struct MiniWaveformWorkerDecision {
     const char* reason = "blocked";
 };
 
+// A rebuild needs priority-0 jobs to run even when list submissions are
+// suppressed. Pending main waveform detail still takes precedence.
+inline bool ShouldThrottleWaveformWorker(bool rebuilding, bool detailPending,
+                                         bool throttleForBrowsing)
+{
+    return detailPending || (!rebuilding && throttleForBrowsing);
+}
+
 struct AutomaticBackgroundMaintenanceDecision {
     bool allowed = false;
     const char* reason = "blocked";

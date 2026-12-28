@@ -56297,7 +56297,9 @@ static void PumpFrameResults(AppState& state) {
         state.scanCompletionWaveformsPending.load(std::memory_order_acquire);
     const bool shouldThrottleWaveformWorker =
         !scanForegroundWaveformDrainActive &&
-        (!state.waveformRebuildActive || state.audioEngine.isWaveformDetailPending());
+        ShouldThrottleWaveformWorker(state.waveformRebuildActive,
+                                     state.audioEngine.isWaveformDetailPending(),
+                                     /*throttleForBrowsing=*/true);
     state.waveformWorker.setThrottleMode(shouldThrottleWaveformWorker);
     PumpScanWaveformBackfillQueue(state);
     {

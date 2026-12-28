@@ -720,9 +720,8 @@ void PumpScanResults(AppState& state) {
     if (!scanPopupOpen && !state.dbSwitchInProgress && !state.isScanning.load() &&
         state.needsDatabaseRefresh.exchange(false)) {
         state.invalidateCoverWallAfterDatabaseContentChange();
-        if (state.scanThread.joinable()) {
-            state.scanThread.detach();
-        }
+        // Refresh can precede the last scan or REAPER import writes to state.
+        // Keep the handle for beginNewScanTask() to retire or shutdown to join.
 
         // scanDirectoryEx commits before returning, so no second commit is needed here.
         // Rebuild folder_index (write op), then use a fresh read-only
@@ -911,8 +910,6 @@ static void PumpFrameWaveforms(AppState& state, bool isMouseIdle, WaveformFrameP
     }
     s_miniListWasForegroundBlocked = miniDecision.cancelQueuedListWork;
     const bool foregroundWaveformRebuild = state.waveformRebuildActive;
-    const bool mainWaveformPending =
-        !foregroundWaveformRebuild && state.audioEngine.isWaveformDetailPending();
     // Foreground scan completion owns priority-0 mini backfill. If the
     // worker stays throttled here, scan-created jobs can starve forever.
     const bool scanForegroundWaveformDrainActive =
@@ -920,7 +917,8 @@ static void PumpFrameWaveforms(AppState& state, bool isMouseIdle, WaveformFrameP
         state.scanCompletionWaveformsPending.load(std::memory_order_acquire);
     const bool throttleWaveformWorker =
         !scanForegroundWaveformDrainActive &&
-        (mainWaveformPending || miniDecision.throttleWorker);
+        ShouldThrottleWaveformWorker(foregroundWaveformRebuild, miniIo.detailPending,
+                                     miniDecision.throttleWorker);
     // List submissions here are stored-mini reads (submitVisibleCacheRequest).
     // A rebuild keeps them going on the worker's lookup lane; a miss
     // then waits for the rebuild instead of decoding.
