@@ -225,6 +225,73 @@ void TestSpaceForOneDockedResult() {
     Check(!NeedsTightSpacing(100, 0), "no measured file row keeps normal gaps");
 }
 
+// Windows at 125% system and 200% interface scale, default window. The table
+// first starts below the panel's clip edge, so ImGui never opens it. Run the
+// same budget as the workspace for several frames and watch the row come back.
+void TestRowRecoversFromAFullyClippedTable() {
+    using namespace harken::results;
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    io.DisplaySize = ImVec2(900.0f, 700.0f);
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowPadding = style.ItemSpacing = style.CellPadding = ImVec2(0.0f, 0.0f);
+    style.WindowBorderSize = style.ChildBorderSize = 0.0f;
+    style.ScrollbarSize = 30.0f;
+    constexpr float shared = 591.0f, waveFloor = 240.0f, baseHeight = 200.0f;
+    constexpr float row = 70.0f, header = 55.0f, tableTop = 193.0f, saving = 35.0f;
+    float stored = 0.0f;
+    float settled = 0.0f;
+    for (int frame = 0; frame < 8; ++frame) {
+        const bool fits = CanFitDockedWaveform(shared, waveFloor, stored > 0.0f ? (std::max)(stored, baseHeight) : 0.0f);
+        const bool tight = !fits;
+        Check(fits || CanFitDockedWaveform(shared, waveFloor, stored - saving), "the waveform stays docked");
+        const float required = tight ? stored - saving : stored;
+        const float wave = LimitWaveformForRow(shared - (std::max)(required, baseHeight), waveFloor, shared, required);
+        const float saved = tight ? saving : 0.0f;
+        bool drawn = false;
+        float body = 0.0f;
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("Recovery", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::BeginChild("Panel", ImVec2(800.0f, shared - wave - 8.0f), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        const float panelTop = ImGui::GetWindowPos().y;
+        ImGui::Dummy(ImVec2(1.0f, tableTop - saved));
+        float measured = saved + HeightForFirstRow(
+            ImGui::GetCursorScreenPos().y - panelTop + row, row, style.ScrollbarSize, 4.0f, 2.0f);
+        if (ImGui::BeginTable("Files", 2, ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                              ImGuiTableFlags_BordersOuter, ImVec2(0.0f, 0.0f), 1700.0f)) {
+            drawn = true;
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableNextRow(ImGuiTableRowFlags_Headers, header);
+            const ImGuiTable* table = ImGui::GetCurrentTable();
+            const float bodyTop = table->RowPosY2;
+            measured = saved + HeightForFirstRow(bodyTop - panelTop, row,
+                ImGui::GetCurrentWindow()->ScrollbarSizes.y, 4.0f, 2.0f);
+            body = table->InnerClipRect.Max.y - bodyTop;
+            for (int i = 0; i < 3; ++i) ImGui::TableNextRow(0, row);
+            ImGui::EndTable();
+        }
+        ImGui::EndChild();
+        ImGui::End();
+        ImGui::Render();
+        stored = measured;
+        if (frame == 0) Check(!drawn, "the first frame reproduces the table that is never drawn");
+        else Check(drawn, "the estimate opens the table on the next frame");
+        // ImGui knows a new table's horizontal scrollbar only after its first
+        // frame, so the measured height is final from the fourth frame on.
+        if (frame >= 3) Check(body >= row, "one complete row stays visible");
+        if (frame == 3) settled = stored;
+        if (frame > 3) Check(Near(stored, settled), "tightening the gaps does not change the stored height");
+    }
+    ImGui::DestroyContext();
+}
+
 void TestSelectionUnderFrozenHeader(float scale) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -399,6 +466,7 @@ void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell,
 int main() {
     TestRowMetricsKeepEveryCellInsideTheRow();
     TestSpaceForOneDockedResult();
+    TestRowRecoversFromAFullyClippedTable();
     TestSelectionUnderFrozenHeader(1.75f);
     TestSelectionUnderFrozenHeader(2.0f);
     TestDrawnPitchTracksTheClipperWhileScrolling(false);
