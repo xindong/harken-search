@@ -197,6 +197,18 @@ inline DockMinimumSize DockBandMinimum(const DockNode* root, float scale) {
     return minimum;
 }
 
+// Count only bands that can stay docked at this width. The same readable
+// minima and splitter widths are used by ResolveDockBandReserve below.
+inline float MinimumDockBandSpace(const DockLayout& layout, float scale, float centerWidth) {
+    float space = 0.0f;
+    for (const auto side : {DockSide::Top, DockSide::Bottom}) {
+        const auto minimum = DockBandMinimum(layout.RegionRoot(side), scale);
+        if (minimum.height > 0.0f && minimum.width <= centerWidth + .5f)
+            space += minimum.height + kDockBandSplitterHeight;
+    }
+    return space;
+}
+
 inline void PurgeObsoleteDockTestModules(DockLayout& layout) {
     for (const char* id : {"mod-docktest-similar", "mod-docktest-band"}) {
         if (layout.Find(id)) layout.Detach(id);

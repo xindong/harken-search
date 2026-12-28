@@ -468,9 +468,42 @@ def test_standalone_status_bar_anchors_to_the_full_dock_column_bottom():
     assert "dockColumnTop + sideColumnHeight + ImGui::GetStyle().ItemSpacing.y" in status
 
 
+def test_docked_results_budget_uses_the_real_table_and_the_splitter_limit():
+    main = read(MAIN_CPP)
+    budget = between(main, "const ImGuiID resultsHeightId =", "const float waveBandHeight =")
+    assert "minContentHeight = std::max(requiredResultsH," in budget
+    assert "MinimumDockBandSpace(" in budget and "playlistQuickBarHeight - minimumBands" in budget
+    assert "CanFitDockedWaveform(" in budget
+    assert "roomWithWaveform, dockedWaveformFloor, requiredResultsH > 0.0f ? minContentHeight : 0.0f" in budget
+    assert "showDockedWaveform ? dockedWaveformFloor : 0.0f" in budget
+    assert "measuringWithBands = minimumBands > 0.0f && requiredResultsH <= 0.0f" in budget
+    assert "!measuringWithBands && harken::results::CanFitDockedWaveform(" in budget
+    assert "std::max(minContentHeight, bandAvailableHeight - minimumBands) : minContentHeight" in budget
+    assert "bandCenterWidth, bandCenterFloor);" in budget
+    assert "harken::results::LimitWaveformForRow(" in budget
+    assert "GetFloat(resultsHeightId)" in budget
+    assert "std::min(desiredWaveformH, maxWaveformH)" in budget
+    table = between(main, "const float librarySwitchBodyTop =", "// F-034 Relink:")
+    assert "harken::results::HeightForFirstRow(" in table
+    assert "librarySwitchBodyTop - s_centerPanelMin.y" in table
+    assert "rowMetrics.rowHeight" in table and "ScrollbarSizes.y" in table
+    jump = between(table, "if (state.scrollToSelected &&", "ImGuiListClipper clipper;")
+    assert "InnerClipRect.Max.y - librarySwitchBodyTop" in jump
+    assert "state.scrollToSelected = harken::results::ScrollToSelectedRow(" in jump
+    assert "state.selectedResultIndex, actualRowHeight, bodyH, state.viewMode == ViewMode::Database" in jump
+    layout = read(ROOT / "src" / "ui" / "ResultsPanelLayout.h")
+    assert "database && bodyHeight < 2.0f * rowHeight" in layout
+    assert "targetY - ImGui::GetWindowHeight() * 0.5f" in layout
+    home = between(main, "renderLeftColumn(renderDockTabsInShell);", "// Right Column - File Info")
+    assert home.index("renderResultsSurface(centerWidth,") < home.index("SetFloat(resultsHeightId,")
+    assert main.count("SetFloat(resultsHeightId,") == 1  # floating copies cannot replace the home measurement
+    splitter = between(main, 'HorizontalSplitter("##WaveformSplitter"', "const float waveformDockHeight =")
+    assert "minWaveformH, maxWaveformH" in splitter
+
+
 def test_bottom_waveform_uses_the_same_visible_gap_as_the_columns():
     main = read(MAIN_CPP)
-    budget = between(main, "const bool showDockedWaveform =", "const float minimumWaveform =")
+    budget = between(main, "const float waveShellPad =", "const float minimumWaveform =")
     seam = between(main, "// BOTTOM - Waveform and Transport", 'BeginTransientScrollbarChild("WaveformPanel"')
     waveform_child = between(main, 'BeginTransientScrollbarChild("WaveformPanel"', "const auto& waveformShellTheme")
 
