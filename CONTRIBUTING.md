@@ -75,6 +75,10 @@ Before opening a pull request, run the local Inner Source Gates entry:
 python tools/run_inner_source_gates.py
 ```
 
+The public checks also run the [offline legacy QA checks](docs/behavior/legacy-qa-checklist.md).
+That list identifies the exact modes covered, the pre-release device checks
+and retired scripts. A passing analyzer fixture does not verify a live window.
+
 If product code or build inputs change, also run the Debug build and focused
 tests above. Do not open a pull request while required gates fail.
 

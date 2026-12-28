@@ -47,6 +47,11 @@ def main() -> int:
         commands = (
             [sys.executable, "tools/check_release_compliance.py"],
             [sys.executable, "-m", "pytest", *TESTS, "-q", "--basetemp", str(Path(test_root) / "pytest")],
+            # Run only the reviewed offline entry points. Keep their timings visible in CI.
+            [sys.executable, "-m", "pytest", "-q", "-s",
+             "tests/test_legacy_qa.py", "tests/test_qa_cover_wall_stability.py",
+             "tests/test_info_family_theme_audit.py", "tests/test_transport_theme_audit.py",
+             "--basetemp", str(Path(test_root) / "legacy-qa")],
         )
         for command in commands:
             print("+ " + " ".join(command), flush=True)
