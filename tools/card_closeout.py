@@ -4,7 +4,7 @@
 
 依次核对验收回执、合入 qa/current、合并后复测、清理本卡工作树和分支、结卡、归档。
 每次运行都重新读取看板、GitHub 和 Git 的实际状态，做完的步骤不重做；停下后补齐缺项，再运行同一条命令。
-加 --check 只核对下一步能不能做，不写任何东西。
+加 --check 只核对下一步能不能做：不改卡、PR、分支、工作树文件和收尾记录；会照常 git fetch。
 
 退出码：0=已完成并归档（--check 时表示下一步可以做）；2=缺一项或还要等；1=没查成或命令、接口报错。
 """
@@ -577,6 +577,7 @@ class Closeout:
     def run(self) -> None:
         say(f"{self.id}：看板 {self.service.base}，主仓 {self.main}")
         card = self.card()
+        archived_earlier = card["archived"]
         if card["stage"] != "done" and not card["archived"]:
             self.take()
             receipt = self.check_acceptance(card)
@@ -596,17 +597,20 @@ class Closeout:
             card = self.card()
         if card["stage"] != "done" or not card["archived"]:
             raise Stop(f"读回的阶段是 {card['stage']}，已归档 {card['archived']}，不是完成并归档", "查看卡片时间线")
-        self.summarize(card)
+        self.summarize(card, archived_earlier)
 
-    def summarize(self, card: dict) -> None:
+    def summarize(self, card: dict, archived_earlier: bool) -> None:
         say(f"{self.id} 已完成并归档，revision {card['revision']}")
         if "startedAt" not in self.state:
             return
-        if "finishedAt" not in self.state:
+        if "finishedAt" not in self.state and not archived_earlier:  # 卡早就归档了就只读：现在的时刻不是结束时间
             self.remember(finishedAt=now())
-        start, end = self.state["startedAt"], self.state["finishedAt"]
-        print(f"开始 {start}，结束 {end}，共 {seconds_between(start, end):.0f} 秒")
-        for name, step in self.state["steps"].items():
+        start, end = self.state["startedAt"], self.state.get("finishedAt")
+        if end:
+            print(f"开始 {start}，结束 {end}，共 {seconds_between(start, end):.0f} 秒")
+        else:
+            print(f"开始 {start}，结束时间没有记下；看板上的归档时间是 {card['archivedAt']}")
+        for name, step in self.state.get("steps", {}).items():
             print(f"  {name}：{step['开始']} 到 {step['结束']}，{seconds_between(step['开始'], step['结束']):.0f} 秒")
         if "movedTo" in self.state:
             print(f"构建产物挪到了 {self.state['movedTo']}，保留 7 天后可删")
@@ -623,7 +627,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cleaned-elsewhere", metavar="说明", help="登记过的卡目录在别的机器上清理过，或者归别的任务了：写怎么核对的")
     parser.add_argument("--service", metavar="地址", help="看板地址，默认读主仓绑定")
     parser.add_argument("--main-repository", metavar="目录", help="主仓目录，默认由脚本所在仓库推出")
-    parser.add_argument("--check", action="store_true", help="只核对，不写任何东西")
+    parser.add_argument("--check", action="store_true", help="只核对下一步：不改卡、PR、分支、工作树文件和收尾记录；会照常 git fetch")
     args = parser.parse_args(argv)
     if not cleanup.CARD_NAME.fullmatch(args.card):
         parser.error("卡号只能用字母、数字、点、横线和下划线")

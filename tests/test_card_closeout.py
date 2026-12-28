@@ -19,6 +19,7 @@ from tools import card_closeout as closeout
 
 CARD = "REQ-20261228-SAMPLE"
 BRANCH = "feature/" + CARD
+ARCHIVED_AT = "2026-12-28T09:30:00.000Z"
 PASSED, RUNNING = ("COMPLETED", "SUCCESS"), ("IN_PROGRESS", None)
 PYTHON = '"' + sys.executable + '"'
 # Git asks this instead of ssh, so the real GitHub address reaches a local bare repository.
@@ -125,6 +126,7 @@ class Board(ThreadingHTTPServer):
         shown = self.session if self.session["status"] == "active" else None  # a stale session still occupies the card but is not shown
         return {
             "id": CARD, "category": self.category, "stage": self.stage, "archived": self.archived, "revision": self.revision,
+            "archivedAt": ARCHIVED_AT if self.archived else None,
             "preMergeAcceptance": self.receipt, "acceptanceState": "superseded" if self.stage == "done" else self.acceptance_state,
             "pullRequest": self.pull_request, "activeSessionId": shown and shown["id"], "activeSessions": [shown] if shown else [],
         }
@@ -289,6 +291,22 @@ class CloseoutTests(unittest.TestCase):
             return original(*args, **kwargs)
         return patch.object(owner, name, wrapped)
 
+    def left_alone(self):
+        """What --check promises not to change: the card, the pull request, branches, working files and the closeout record."""
+        record = self.main / ".git" / "card-closeout"
+        files = {path: path.read_bytes() for folder in (self.main, self.card, record) for path in folder.rglob("*")
+                 if path.is_file() and (folder == record or ".git" not in path.relative_to(folder).parts)}
+        branches = [git(repo, "for-each-ref", "refs/heads") for repo in (self.main, self.origin)]
+        board = [self.board.card(), self.board.session, self.board.writes, self.board.notes, list(self.board.attachments)]
+        return files, branches, git(self.main, "worktree", "list"), json.dumps([board, self.github.state, self.github.actions])
+
+    def assert_only_checked(self, expected, status=0):
+        before = self.left_alone()
+        result = self.run_closeout("--check")
+        self.assertEqual(result[0], status, result[1])
+        self.assertIn(expected, result[1])
+        self.assertEqual(self.left_alone(), before)
+
     def assert_stopped(self, result, *reasons, status=2):
         self.assertEqual(result[0], status, result[1])
         for reason in reasons:
@@ -320,7 +338,7 @@ class CloseoutTests(unittest.TestCase):
         self.board.moves_on = True
         result = self.run_closeout("--retest", "git rev-parse HEAD")
         self.assert_finished(result)
-        self.assertRegex(result[1], r"开始 .*结束 ")
+        times = re.search(r"开始 .*结束 .*共 .*", result[1]).group()
         self.assertEqual((self.root / (self.card.name + "-ignored-backup") / "build" / "app.exe").read_bytes(), b"built")
         merged = self.github.merge_commit
         self.assertEqual(self.board.completion["localQaSha"], merged)
@@ -333,7 +351,9 @@ class CloseoutTests(unittest.TestCase):
         self.assertEqual(json.loads(proof.rstrip().rsplit("\n", 1)[-1])["qaSha"], merged)
         self.assertEqual(self.board.notes, [])
         writes = list(self.board.writes)
-        self.assert_finished(self.run_closeout())
+        again = self.run_closeout()
+        self.assert_finished(again)
+        self.assertIn(times, again[1])
         self.assertEqual(self.board.writes, writes)
 
     def test_mac_layout_retests_in_the_main_repository_around_the_nested_card_directory(self):
@@ -482,10 +502,45 @@ class CloseoutTests(unittest.TestCase):
         self.assert_stopped(self.run_closeout(), "stash", BRANCH)
         self.assertEqual(self.github.actions, [])
 
-    def test_check_mode_changes_nothing(self):
-        self.assert_ready_to_merge(self.run_closeout("--check"))
-        self.assertEqual((self.board.writes, self.github.actions, self.board.session["revision"]), ([], [], 1))
-        self.assertFalse((self.main / ".git" / "card-closeout").exists())
+    def test_check_mode_changes_nothing_whichever_step_comes_next(self):
+        def power_cut():
+            raise OSError("power cut")
+
+        self.assert_only_checked("从这里开始：合入 PR #7")
+        self.github.offline_after = "merge"
+        self.run_closeout()
+        self.assert_only_checked("从这里开始：把 PR 已合入写回卡片")
+        self.board.pull_request = {**self.board.pull_request, "state": "merged"}  # the board noticed by itself; this machine never timed that step
+        self.assert_only_checked("复测合入后的 qa/current")
+        with self.during(closeout.Closeout, "clean", power_cut):
+            self.run_closeout()
+        self.assert_only_checked("从这里开始：移除卡目录")
+        self.board.fail_once["complete-verified"] = (500, "database is locked", False)
+        self.run_closeout()
+        self.assert_only_checked("从这里开始：结卡")
+        self.board.fail_once["complete-verified"] = (502, "bad gateway", True)
+        self.run_closeout()
+        self.assert_only_checked("从这里开始：归档")
+        self.board.fail_once["archive"] = (502, "bad gateway", True)
+        self.run_closeout()
+        self.assert_only_checked("已完成并归档")
+
+    def test_card_archived_earlier_is_read_back_without_making_up_an_end_time(self):
+        self.board.fail_once["archive"] = (502, "bad gateway", True)
+        self.assertEqual(self.run_closeout()[0], 1)
+        record = self.main / ".git" / "card-closeout" / CARD / "state.json"
+        unfinished = json.loads(record.read_text(encoding="utf-8"))
+        closed_elsewhere = {"startedAt": unfinished["startedAt"]}
+        for state in (unfinished, closed_elsewhere):
+            record.write_text(json.dumps(state), encoding="utf-8")
+            for mode in (["--check"], []):
+                with self.subTest(state=list(state), mode=mode):
+                    before = self.left_alone()
+                    status, output = self.run_closeout(*mode)
+                    self.assertEqual(status, 0, output)
+                    self.assertRegex(output, f"开始 {state['startedAt']}.*{ARCHIVED_AT}")
+                    self.assertNotRegex(output, "开始 .*共 ")
+                    self.assertEqual(self.left_alone(), before)
 
     def test_missing_acceptance_items_stop_before_the_merge(self):
         for change, reason in (
@@ -494,7 +549,7 @@ class CloseoutTests(unittest.TestCase):
             ({"pull_request": None}, "没有登记 PR"),
         ):
             with self.subTest(reason=reason), patch.multiple(self.board, **change):
-                self.assert_stopped(self.run_closeout("--check"), reason)
+                self.assert_only_checked(reason, status=2)
                 self.assert_stopped(self.run_closeout(), reason)
                 self.assertIn(reason, self.board.notes[-1])
         self.board.attachments.clear()
@@ -553,9 +608,11 @@ class CloseoutTests(unittest.TestCase):
 
     def test_checks_on_an_old_base_are_rerun_once_even_when_reopening_was_interrupted(self):
         self.github.merge_into_base("another card", self.github.base())
+        self.assert_only_checked("从这里开始：检查跑在旧基线上，关闭再打开 PR #7")
         self.github.offline_after = "close"
         self.assert_stopped(self.run_closeout(), "没查成", status=1)
         self.assertEqual(self.github.state, "CLOSED")
+        self.assert_only_checked("从这里开始：重新打开 PR #7")
         for _attempt in range(2):
             self.assert_stopped(self.run_closeout(), "还没开始")
         self.assertEqual(self.github.actions, ["close", "reopen"])
