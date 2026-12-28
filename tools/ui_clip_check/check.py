@@ -21,6 +21,8 @@ def registry():
 
 
 def validate(data):
+    if data.get("statusControls") != ["database", "count", "files", "display", "shown"]:
+        raise ValueError("The idle status bar must register all five text runs")
     seen = set()
     for rule in data["exceptions"]:
         page, control, kind = (rule[key] for key in ("page", "control", "kind"))
@@ -75,6 +77,44 @@ def row_measurement(frame):
     return dict(visible=visible, available=height, needed=needed, fits=fits)
 
 
+def status_measurement(frame, rules):
+    """Compare unclipped atlas ink to every live limiter, in screen coordinates."""
+    items = frame.get("controls", [])
+    ids = [i["id"] for i in items]
+    findings, runs = [], []
+
+    def missing(key):
+        findings.append(dict(page="status", control=key, kind="missing-geometry"))
+
+    def positive(r):
+        return rect(r) and r[2] > r[0] and r[3] > r[1]
+
+    for key in rules["statusControls"]:
+        if ids.count(key) != 1:
+            missing(key)
+    limits = [frame.get(k) for k in ("viewport", "window", "inner")]
+    for item in items:
+        ink, key = item.get("ink"), item["id"]
+        boxes = limits + [item.get("clip")]
+        if not positive(ink) or not all(map(positive, boxes)):
+            missing(key)
+            continue
+        visible = intersection(*boxes)
+        if not positive(visible):
+            missing(key)
+            continue
+        # Unlike a layout box, half a point of lost ink is a full Retina pixel.
+        overflow = [max(0., d) for d in (visible[0] - ink[0], visible[1] - ink[1],
+                                          ink[2] - visible[2], ink[3] - visible[3])]
+        run = dict(control=key, label=item.get("label", ""), ink=ink, limit=visible,
+                   overflow=overflow, fontSize=item.get("fontSize"))
+        runs.append(run)
+        if any(overflow):
+            findings.append(dict(page="status", kind="status-ink-clipped", **run))
+    return dict(fits=not findings, runs=runs, image=frame.get("image"),
+                frame=frame.get("frame"), issues=findings)
+
+
 def inspect_frame(frame, rules):
     page = frame["page"]
     errors = []
@@ -85,6 +125,8 @@ def inspect_frame(frame, rules):
     if page not in rules["pages"]:
         fail("unregistered-page", page)
         return errors
+    if page == "status":
+        return status_measurement(frame, rules)["issues"]
     viewport = frame.get("viewport")
     window = frame.get("window", viewport)
     if not rect(viewport) or not rect(window) or ("window" not in frame and page != "results"):

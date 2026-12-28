@@ -13,6 +13,7 @@ namespace ui_clip {
 bool MinimumWindow();
 void PrepareWindow(void* window);
 void Begin(AppState& state);
+void StatusText(const char* id, const char* format, ...);
 void Results(float pitch, std::size_t rows);
 void Column(int index, const char* name, ImVec2 pos);
 void FirstRow(float y, float height);

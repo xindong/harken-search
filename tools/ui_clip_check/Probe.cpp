@@ -30,9 +30,14 @@ namespace settings = harken::settings;
 
 const char* Mode() { return std::getenv("HARKEN_UI_CLIP_MODE"); }
 bool Is(const char* mode) { return Mode() && std::strcmp(mode, Mode()) == 0; }
+// Preserve the original results layout. Capture the independent status bar
+// in a second native frame, then restore the waveform before settings.
+constexpr int kResults = -2;
+constexpr int kStatus = -1;
 struct Run {
     fs::path out;
-    int pageIndex = -1;
+    int pageIndex = kResults;
+    bool waveformVisible = false;
     int settling = 0;
     bool complete = false;
     std::vector<int> pages;
@@ -47,7 +52,7 @@ struct Run {
 Json Box(const ImRect& r) { return {r.Min.x, r.Min.y, r.Max.x, r.Max.y}; }
 Json At(ImVec2 a, ImVec2 size) { return {a.x, a.y, a.x + size.x, a.y + size.y}; }
 Json Last() { return Box({ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}); }
-bool Listing() { return !run.frame.is_null() && run.pageIndex < 0; }
+bool Listing() { return !run.frame.is_null() && run.pageIndex == kResults; }
 bool InDialog() { return !run.frame.is_null() && run.pageIndex >= 0; }
 
 Json& Control(const std::string& id, const Json& box) {
@@ -117,8 +122,13 @@ void Begin(AppState& state) {
         run.out = dir / "frames";
         fs::create_directories(run.out);
     }
+    if (run.pageIndex == kStatus && run.settling == 0) {
+        run.waveformVisible = state.panelWaveform.visible;
+        state.panelWaveform.visible = false;
+    }
     if (run.pageIndex >= 0 && run.settling == 0 && !run.followUp) {
         if (run.pageIndex == 0) {
+            state.panelWaveform.visible = run.waveformVisible;
             state.showSettingsDialog = true;
         } else {
             auto& editor = settings::SettingsEditor();
@@ -128,15 +138,42 @@ void Begin(AppState& state) {
         }
     }
     // Wait out docking, scrollbar feedback, font uploads and the initial search.
-    if (++run.settling < (run.pageIndex < 0 ? 15 : 5)) return;
+    if (++run.settling < (run.pageIndex == kResults ? 15 : 5)) return;
     if (!Is("bootstrap") && state.searchResults.size() < 3 && run.pageIndex < 0 && run.settling < 180)
         return;
     auto* v = ImGui::GetMainViewport();
-    run.frame = {{"page", run.pageIndex < 0 ? "results" : "missing-settings"},
+    run.frame = {{"page", run.pageIndex == kResults ? "results" : run.pageIndex == kStatus ? "status" : "missing-settings"},
                  {"scale", state.settings.uiScalePercent}, {"uiScale", aura::ui::dpi::InterfaceScale()},
                  {"dpi", ImGui::GetStyle().FontScaleDpi}, {"language", static_cast<int>(g_currentLanguage)},
                  {"viewport", At(v->Pos, v->Size)}, {"frame", ImGui::GetFrameCount()},
                  {"controls", Json::array()}};
+}
+
+void StatusText(const char* id, const char* format, ...) {
+    if (run.pageIndex != kStatus || run.frame.is_null()) return;
+    const auto* w = ImGui::GetCurrentWindowRead();
+    run.frame["window"] = At(w->Pos, w->Size);
+    run.frame["inner"] = Box(w->InnerClipRect);
+    auto& items = run.frame["controls"];
+    const auto* dl = ImGui::GetWindowDrawList();
+    items.push_back({{"id", id}, {"box", Last()},
+                     {"clip", Box(ImRect(dl->GetClipRectMin(), dl->GetClipRectMax()))}});
+    auto& item = items.back();
+    // Same formatting and font as the preceding Text/TextUnformatted call.
+    // Measure before clipping, even when ImGui discarded the whole item.
+    va_list args;
+    va_start(args, format);
+    const char *begin, *end;
+    ImFormatStringToTempBufferV(&begin, &end, format, args);
+    va_end(args);
+    const std::string label(begin, end);
+    item["label"] = label;
+    item["fontSize"] = ImGui::GetFontSize();
+    const auto ink = aura::ui::TextInk::Measure(label.data(), label.data() + label.size());
+    const ImVec2 origin = ImTrunc(ImGui::GetItemRectMin());
+    if (ink.visible)
+        item["ink"] = {origin.x + ink.minX, origin.y + ink.minY,
+                       origin.x + ink.maxX, origin.y + ink.maxY};
 }
 
 void Results(float pitch, std::size_t rows) {

@@ -60,7 +60,7 @@ def evaluate(folder, record, scale, window, lang, rules, platform):
     pages = [f["page"] for f in main]
     if len(pages) != len(set(pages)) or not pages or pages[0] != "results":
         raise ValueError("No unique overview for each surface")
-    declared = ["results"] + [f"settings.{number}" for number in record["pages"]]
+    declared = ["results"] + (["status"] if "status" in pages else []) + [f"settings.{number}" for number in record["pages"]]
     if pages != declared:
         raise ValueError(f"Settings navigation and actual frames differ: {declared} vs {pages}")
     viewport = main[0]["viewport"]
@@ -88,6 +88,8 @@ def evaluate(folder, record, scale, window, lang, rules, platform):
         if page.startswith("settings."):
             required = {"settings-title", "page-title", "search", "close", "footer-status", "done"}
             required.update(f"nav.{n}" for n in record["pages"])
+        elif page == "status":
+            required = set()  # status_measurement checks ink and exact run counts.
         else:
             required = {"heading.0"}
             if f.get("first") is not None and not any(i["kind"] == "no-full-row" for i in issues):
@@ -111,7 +113,10 @@ def evaluate(folder, record, scale, window, lang, rules, platform):
     result = main[0]
     row = (check.row_measurement(result) if all(k in result for k in ("body", "table", "pitch"))
            else dict(fits=False))
+    status = next((f for f in main if f["page"] == "status"), {})
     return dict(case=folder.name, scale=scale, window=window, language=lang, size=client,
+                status=check.status_measurement(status, rules), dpi=result["dpi"],
+                uiScale=result["uiScale"], effectiveScale=result["dpi"] * result["uiScale"],
                 pages=pages, row=row, frames=len(frames), controls=sum(len(f["controls"]) for f in main),
                 failures=failures)
 
@@ -173,7 +178,8 @@ def run(args):
     row_failures = [c["case"] for c in cases if not c["row"]["fits"]]
     settings_failures = [c["case"] for c in cases
                          if any(f["page"].startswith("settings.") for f in c["failures"])]
-    report = dict(session=session, cases=cases, replay=args.replay, negative=args.negative,
+    status_failures = [c["case"] for c in cases if not c["status"]["fits"]]
+    report = dict(statusWithIssues=status_failures, session=session, cases=cases, replay=args.replay, negative=args.negative,
                   incompleteFirstRow=row_failures, settingsWithIssues=settings_failures,
                   seconds=time.monotonic() - start, exit=1 if any(c["failures"] for c in cases) else 0)
     name = ("replay-" + (args.negative or "checks")) if args.replay else "report"
@@ -181,6 +187,7 @@ def run(args):
     html_report.render(out, report, rules, name)
     report["includingReportSeconds"] = time.monotonic() - start
     save(out / (name + ".json"), report)
+    print("Status with issues:", ", ".join(status_failures) or "none", flush=True)
     print("First row not confirmed:", ", ".join(row_failures) or "none", flush=True)
     print("Settings with issues:", ", ".join(settings_failures) or "none", flush=True)
     print(f"{len(cases)} cases, {sum(not x['failures'] for x in cases)} clean, "

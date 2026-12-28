@@ -166,3 +166,63 @@ def test_windows_recorder_must_match_compiled_root(tmp_path, monkeypatch):
     exe.write_bytes(b"clip-check.request\0" + isolated.as_posix().encode() + b"\0")
     assert native.configuration(tmp_path) == (exe.resolve(), isolated.resolve())
     assert not isolated.exists()
+
+
+def idle_status():
+    box = [-600, 738, 580, 766]
+    return dict(page="status", viewport=[-600, 90, 580, 850], window=box, inner=box,
+                controls=[dict(id=name, clip=box, ink=[-589, 740, -507, 766])
+                          for name in check.registry()["statusControls"]])
+
+
+def test_status_real_200_percent_retina_loss_and_exact_fit():
+    data = idle_status()
+    assert failures(data) == []
+    # Same measured vertical bounds as the pre-fix Chinese "database" label.
+    data["controls"][0]["ink"][3] = 766.5
+    issue, = check.inspect_frame(data, check.registry())
+    assert (issue["kind"], issue["control"]) == ("status-ink-clipped", "database")
+    assert issue["overflow"] == [0, 0, 0, 0.5]
+    assert issue["limit"][3] == 766
+
+
+@pytest.mark.parametrize("limiter", ["viewport", "window", "inner", "clip"])
+def test_status_intersects_all_real_clips(limiter):
+    data = idle_status()
+    target = data["controls"][1] if limiter == "clip" else data
+    target[limiter] = [-588, 741, 580, 765]
+    issues = check.inspect_frame(data, check.registry())
+    assert len(issues) == (1 if limiter == "clip" else 5)
+    assert all(i["overflow"] == [1, 1, 0, 1] for i in issues)
+
+
+def test_status_missing_duplicate_empty_or_invisible_is_never_green():
+    data = idle_status()
+    data["controls"].pop()
+    assert failures(data) == ["missing-geometry"]
+    data = idle_status()
+    data["controls"].append(data["controls"][0])
+    assert failures(data) == ["missing-geometry"]
+    for key, value in [("ink", None), ("ink", [1, 2, 1, 3]), ("ink", [1, 2, 3, float("nan")]),
+                       ("clip", [-500, 100, -400, 120])]:
+        data = idle_status()
+        data["controls"][-1][key] = value
+        assert failures(data) == ["missing-geometry"]
+    rules = check.registry()
+    assert check.coverage_errors(set(rules["pages"]) - {"status"}, rules) == ["status"]
+    rules["statusControls"].pop()
+    with pytest.raises(ValueError, match="five text"):
+        check.validate(rules)
+
+
+def test_status_geometry_only_and_no_ellipsis_or_scroll_escape():
+    frame_data = idle_status()
+    frame_data.update(scale=200, dpi=1.25)
+    assert not failures(frame_data)
+    frame_data.update(scale=100, dpi=1)
+    frame_data["controls"][0].update(ink=[-590, 740, 582, 765], scrollX=800, ellipsis=True)
+    assert failures(frame_data) == ["status-ink-clipped"]
+    rules = check.registry()
+    rules["exceptions"].append(dict(page="status", control="database", kind="ellipsis-x", reason="bad"))
+    with pytest.raises(ValueError, match="scope"):
+        check.validate(rules)
