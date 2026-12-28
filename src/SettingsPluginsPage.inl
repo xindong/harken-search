@@ -282,10 +282,15 @@
     }
     const float rowX=ImGui::GetCursorPosX(),rowW=ImGui::GetContentRegionAvail().x;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(L(Plugins_Package));
-    const auto size=aura::ui::FittedActionButtonSize(L(Plugins_FromFile));
-    ImGui::SameLine(rowX+rowW-size.x);
-    const bool fromFile=aura::ui::ActionButton(L(Plugins_FromFile),size);
+    ImGui::TextWrapped("%s",L(Plugins_Package));
+    const auto installCaption=WrapButtonLabel(L(Plugins_FromFile),rowW-2.f);
+    const auto size=aura::ui::FittedActionButtonSize(installCaption.c_str());
+    const float buttonX=rowX+std::max(0.f,rowW-size.x);
+    if(rowX+ImGui::CalcTextSize(L(Plugins_Package)).x+ImGui::GetStyle().ItemSpacing.x<=buttonX)
+        ImGui::SameLine(buttonX);
+    else
+        ImGui::SetCursorPosX(buttonX);
+    const bool fromFile=aura::ui::ActionButton(installCaption.c_str(),size);
     su::Observe("plugin-from-file");
     if (fromFile || pickPackage) {
         const auto file=Platform::OpenFileDialog(g_hwnd,L(Plugins_FromFile),

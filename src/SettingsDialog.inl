@@ -311,7 +311,10 @@
         const float navW=std::min(winSize.x*.34f,std::max(212.f,navTextW+60.f));
         const float contentX=navW+28.f,contentW=winSize.x-contentX-28.f;
         const float settingsScale=aura::ui::dpi::UiScale();
-        const float headerH=std::max(aura::ui::dpi::ScalePx(68.f,settingsScale),ImGui::GetFrameHeight()+aura::ui::dpi::ScalePx(30.f,settingsScale));
+        const float preferredHeader=std::max(aura::ui::dpi::ScalePx(68.f,settingsScale),ImGui::GetFrameHeight()+aura::ui::dpi::ScalePx(30.f,settingsScale));
+        const bool compact=su::CompactSettingsFrame(winSize.y,preferredHeader,
+            aura::ui::dpi::ScalePx(72.f,settingsScale),ImGui::GetFrameHeight());
+        const float headerH=compact ? ImGui::GetFrameHeight()+32.f : preferredHeader;
         const auto pendingChanges = editor.ChangedCount();
         const bool footerHasError = !editor.error.empty();
         char pendingText[128]{};
@@ -320,9 +323,12 @@
         }
         const std::string footerStatus = footerHasError ? editor.error :
             (pendingChanges ? pendingText : L(SetUX_NoPendingChanges));
-        const float footerMinButtonH = aura::ui::dpi::ScalePx(38.0f, settingsScale);
+        // In short windows reclaim decorative spacing first. Text and controls
+        // still use their full measured size, including system DPI.
+        const float footerScale = compact ? 1.f : settingsScale;
+        const float footerMinButtonH = aura::ui::dpi::ScalePx(38.0f, footerScale);
         const auto footerMinimum = [&](float logicalWidth) {
-            return ImVec2(std::min(contentW, aura::ui::dpi::ScalePx(logicalWidth, settingsScale)), footerMinButtonH);
+            return ImVec2(std::min(contentW, aura::ui::dpi::ScalePx(logicalWidth, footerScale)), footerMinButtonH);
         };
         const ImVec2 footerRevertSize = pendingChanges
             ? aura::ui::FittedActionButtonSize(L(SetUX_Revert), footerMinimum(140.0f))
@@ -343,9 +349,9 @@
         const float footerContentH = footerStatusBesideActions
             ? std::max(footerStatusH, footerActionsH)
             : footerStatusH + footerSpacing.y + footerActionsH;
-        const float footerBottomInset = aura::ui::dpi::ScalePx(18.0f, settingsScale);
-        const float footerH = std::max(aura::ui::dpi::ScalePx(72.0f, settingsScale),
-            footerContentH + footerBottomInset + aura::ui::dpi::ScalePx(14.0f, settingsScale));
+        const float footerBottomInset = compact ? 10.f : aura::ui::dpi::ScalePx(18.0f, settingsScale);
+        const float footerH = std::max(aura::ui::dpi::ScalePx(72.0f, footerScale),
+            footerContentH + footerBottomInset + (compact ? 10.f : aura::ui::dpi::ScalePx(14.0f, settingsScale)));
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
         su::observation.open=true; su::observation.page=(int)editor.page; su::observation.pending=editor.ChangedCount();
         su::observation.draftVolume=draft.defaultVolume; su::observation.draftRealtime=draft.searchRealtime; su::observation.draftTheme=(int)draft.theme;
@@ -422,7 +428,7 @@
         searchOptions.requestFocus = ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_K);
         searchOptions.minHeight = ImGui::GetFrameHeight();
         const auto search = harken::toolbar::DrawSearchField("##settings-search", L(SetUX_SearchSettingsCtrlK),
-            editor.query, sizeof(editor.query), contentW-52, searchPalette, searchOptions);
+            editor.query, sizeof(editor.query), contentW-std::max(52.f,ImGui::GetFrameHeight()+ImGui::GetStyle().ItemSpacing.x), searchPalette, searchOptions);
         su::Observe("search");
         if (search.active) editor.recording=false;
         ImGui::SameLine();
@@ -442,8 +448,33 @@
         if(editor.previousPage!=editor.page || editor.previousSearching!=(editor.query[0]!=0) || editor.scrollToTop)ImGui::SetScrollY(0);
         editor.scrollToTop=false;
         editor.previousPage=editor.page;editor.previousSearching=editor.query[0]!=0;
-        auto heading=[&](const char* title){ImGui::PushFont(GetUIFontEmphasis(),settingsBodyPx);ImGui::TextUnformatted(title);ImGui::PopFont();ImGui::Separator();};
-        auto actionButton=[&](const char* label,const char* action){if(aura::ui::ActionButton(label))requestAction(action);};
+        auto heading=[&](const char* title){ImGui::PushFont(GetUIFontEmphasis(),settingsBodyPx);ImGui::TextWrapped("%s",title);ImGui::PopFont();ImGui::Separator();};
+        // Measure with the same font as the control. For a two-line caption,
+        // avoid leaving only punctuation (e.g. the Japanese ellipsis) below.
+        auto WrapSettingsCaption=[](const char* label,float available) {
+            const float textW=std::max(1.f,std::floor(available));
+            const float natural=ImGui::CalcTextSize(label).x;
+            if(natural<=textW)return std::string(label);
+            std::string result;
+            const char* end=label+std::strlen(label);
+            for(const char* start=label;start<end;){
+                const char* next=ImGui::GetFont()->CalcWordWrapPosition(ImGui::GetFontSize(),start,end,textW);
+                if(start==label && natural<textW*1.5f){
+                    const char* split=ImGui::GetFont()->CalcWordWrapPosition(ImGui::GetFontSize(),start,end,natural*.5f);
+                    if(split>start && split<next && ImGui::CalcTextSize(split,end).x<=textW)next=split;
+                }
+                if(next<=start)next=start+1;
+                while(next<end&&(*next&0xc0)==0x80)++next;
+                if(!result.empty())result+='\n';
+                result.append(start,next);
+                while(next<end&&(*next==' '||*next=='\t'))++next;
+                start=next;
+            }
+            return result;
+        };
+        auto WrapButtonLabel=[&](const char* label,float width) {
+            return WrapSettingsCaption(label,width-2.f*ImGui::GetStyle().FramePadding.x);
+        };
         // Settings values read as one centered column. The native combo preview is
         // left aligned, so keep the frame and popup and paint the same text centered.
         // What does not fit its control is read by pointing at it.
@@ -566,9 +597,34 @@
             ImGui::PushID(id.c_str());
             if(editor.focusId==id){ImGui::SetScrollHereY(.25f);editor.focusId.clear();}
             const float rowW=ImGui::GetContentRegionAvail().x-rightInset;
-            const float controlW=std::min(270.f,rowW*.44f),controlX=rowX+rowW-controlW;
-            ImGui::AlignTextToFramePadding();
             const char* entryLabel=entry.Label((int)g_currentLanguage);
+            const std::string hotkeyLabel=id!="hotkey" ? std::string{} :
+                (editor.recording ? L(Set_ListeningKeys) : draft.showManagerHotkey.toString());
+            const auto widthOf=[](const char* caption){return aura::ui::FittedActionButtonSize(caption).x;};
+            const float actionWidth=[&]() -> float {
+                if(id=="themeEditor")return std::max(widthOf(L(Set_EditTheme)),widthOf(L(SetUX_ImportTheme)));
+                if(id=="dictionary")return widthOf(L(SetUX_EditThesaurus));
+                if(id=="database")return widthOf(L(Set_OpenDBFolder));
+                if(id=="maintenance")return widthOf(L(SetUX_MaintenanceTools));
+                if(id=="hotkey")return std::max(widthOf(hotkeyLabel.c_str()),widthOf(L(Set_ClearHotkey2)));
+                if(id=="shortcuts")return widthOf(L(SetUX_EditShortcuts));
+                if(id=="avatar")return 48.f+12.f+widthOf(L(SetUX_EditAvatar));
+                if(id=="export")return widthOf(L(Set_ExportSettings));
+                if(id=="import")return widthOf(L(Set_ImportSettings));
+                if(id=="resetAll")return widthOf(L(Set_ResetAllDefaults));
+                if(id=="resetTheme")return widthOf(L(Set_RestoreDefaultTheme));
+                if(id=="diagnosticTools")return widthOf(L(SetUX_LogTools));
+                if(entry.page==su::Page::DawIntegration && id!="daw-reaper-install"){
+                    const float check=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x;
+                    return std::max(check+ImGui::CalcTextSize(L(DawPrefs_EnableSend)).x,
+                        widthOf(L(DawPrefs_Browse))+ImGui::GetStyle().ItemSpacing.x+widthOf(L(DawPrefs_Clear)));
+                }
+                return 0.f;
+            }();
+            const auto columns=su::ResolveFieldColumns(rowW,ImGui::CalcTextSize(entryLabel).x,actionWidth);
+            const float controlW=columns.controlWidth;
+            const float controlX=rowX+rowW-(columns.stacked?0.f:controlW);
+            ImGui::AlignTextToFramePadding();
             aura::ui::BeginSettingsSearchHighlight(editor.highlightId==id?editor.highlightQuery.c_str():"",entryLabel,entry.keywords.c_str());
             ImGui::PushTextWrapPos(controlX-20);aura::ui::DrawSettingsSearchableLabel(entryLabel);ImGui::PopTextWrapPos();
             if(id=="systemFont")su::Observe("system-font-preview");
@@ -581,16 +637,24 @@
             }
             aura::ui::EndSettingsSearchHighlight();
             if(id=="themeEditor"){
-                ImGui::SameLine(0,12);
+                if(ImGui::CalcTextSize(entryLabel).x+12.f+ImGui::CalcTextSize(L(SetUX_ThemeDownloadLink)).x<=controlX-rowX-20.f)
+                    ImGui::SameLine(0,12);
+                ImGui::PushTextWrapPos(controlX-20.f);
                 ImGui::PushStyleColor(ImGuiCol_Text,preview.controlAccent);
                 ImGui::TextUnformatted(L(SetUX_ThemeDownloadLink));
                 if(ImGui::IsItemHovered())ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                 if(ImGui::IsItemClicked())Platform::OpenUrl("https://harkensearch.xd.com");
                 su::Observe("theme-download-link");
                 ImGui::PopStyleColor();
+                ImGui::PopTextWrapPos();
             }
             const float labelBottom=ImGui::GetCursorPosY();
-            ImGui::SetCursorPos(ImVec2(controlX,rowY)); ImGui::SetNextItemWidth(controlW-2);
+            ImGui::SetCursorPos(columns.stacked?ImVec2(rowX,labelBottom):ImVec2(controlX,rowY));
+            ImGui::SetNextItemWidth(controlW-2);
+            auto actionButton=[&](const char* label,const char* action){
+                const auto caption=WrapButtonLabel(label,std::min(controlW-2.f,ImGui::GetContentRegionAvail().x));
+                if(aura::ui::ActionButton(caption.c_str()))requestAction(action);
+            };
             ImGui::BeginGroup();ImGui::PushTextWrapPos(rowX+rowW-2);
             if (entry.page==su::Page::DawIntegration) {
                 drawDawFields(id,controlW);
@@ -645,7 +709,9 @@
             ImGui::PopStyleVar();
         }else{
             ImGui::TextDisabled("%s",L(SetUX_PREFERENCES));
-            ImGui::PushFont(GetUIFontEmphasis(),settingsTitlePx);ImGui::TextUnformatted(su::PageLabel(editor.page));su::Observe("page-title");ImGui::PopFont();ImGui::Dummy(ImVec2(0,8));
+            ImGui::PushFont(GetUIFontEmphasis(),settingsTitlePx);
+            ImGui::TextWrapped("%s",su::PageLabel(editor.page));su::Observe("page-title");
+            ImGui::PopFont();ImGui::Dummy(ImVec2(0,8));
             if(editor.page==su::Page::ExternalAi){
 #include "ExternalAiSettingsPage.inl"
 #if defined(_WIN32) || defined(__APPLE__) // parity: shared
@@ -717,7 +783,11 @@
                     const bool has=std::any_of(su::Catalog().begin(),su::Catalog().end(),[&](const auto& e){return e.page==editor.page && e.group==group;});if(!has)continue;
                     if(!editor.focusId.empty()){const auto target=std::find_if(su::Catalog().begin(),su::Catalog().end(),[&](const auto& e){return e.id==editor.focusId;});if(target!=su::Catalog().end()&&target->group==group)ImGui::SetNextItemOpen(true);}
                     const char* label=group==1?L(SetUX_WaveformSpectrumMeters):group==2?L(SetUX_DisplayDetails):group==3?L(SetUX_AdvancedAudio):group==4?L(SetUX_ChannelsMonitoring):group==5?L(SetUX_CustomPerformance):L(SetUX_DragSystemIntegration);
-                    if(ImGui::CollapsingHeader(label))for(const auto& entry:su::Catalog())if(entry.page==editor.page && entry.group==group)drawEntry(entry);
+                    const float arrow=ImGui::GetFontSize()+3.f*ImGui::GetStyle().FramePadding.x;
+                    const auto caption=WrapSettingsCaption(label,ImGui::GetContentRegionAvail().x-arrow);
+                    // Keep the original ID when a resize changes the number of lines.
+                    if(ImGui::TreeNodeEx(label,ImGuiTreeNodeFlags_CollapsingHeader,"%s",caption.c_str()))
+                        for(const auto& entry:su::Catalog())if(entry.page==editor.page && entry.group==group)drawEntry(entry);
                 }
             }
         }

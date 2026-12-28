@@ -24,6 +24,35 @@ class SettingsBodyScrollHeightSourceContractTests(unittest.TestCase):
         self.assertIn('winSize.y-headerH-footerH', shell)
         self.assertNotIn('s_settingsBodyContentH', shell)
 
+    def test_localized_fields_share_the_body_width_and_wrap_actions(self) -> None:
+        shell = (ROOT / "src/SettingsDialog.inl").read_text(encoding="utf-8")
+        fields = (ROOT / "src/SettingsFields.inl").read_text(encoding="utf-8")
+        daw = (ROOT / "src/SettingsDawFields.inl").read_text(encoding="utf-8")
+        plugins = (ROOT / "src/SettingsPluginsPage.inl").read_text(encoding="utf-8")
+        self.assertIn("ResolveFieldColumns(", shell)
+        self.assertIn("columns.stacked", shell)
+        self.assertIn("WrapButtonLabel(", shell)
+        self.assertIn("WrapButtonLabel(", plugins)
+        self.assertIn("WrapButtonLabel(", fields)
+        self.assertIn("WrapButtonLabel(hotkeyLabel.c_str()", fields)
+        self.assertIn("WrapSettingsCaption(L(DawPrefs_EnableSend)", daw)
+        self.assertIn("if (pathActions<=controlW-2.f)", daw)
+        self.assertNotIn("ImGui::SameLine(rowX+rowW-size.x)", plugins)
+
+    def test_external_ai_uses_the_scrollable_body_even_when_the_title_fills_the_view(self) -> None:
+        page = (ROOT / "src/ExternalAiSettingsPage.inl").read_text(encoding="utf-8")
+        # A clipped child used to skip the switch entirely on a 125% Windows desktop.
+        self.assertNotIn('BeginChild("##ext-ai-status"', page)
+        self.assertEqual(page.count('su::Observe("ext-ai-enabled")'), 1)
+        self.assertIn("aura::ui::Toggle(", page)
+        self.assertIn("SetExternalAiMasterSwitch(", page)
+        self.assertIn("ResolveStatusLine(", page)
+        self.assertIn("WrapButtonLabel(L(ExtAi_SaveCurrent)", page)
+        self.assertIn("FitActionLine(", page)
+        self.assertIn("accessSizes[option]", page)
+        self.assertIn('su::Observe("ext-ai-directory-summary")', page)
+        self.assertIn('su::Observe((std::string("ext-ai-capability-")', page)
+        self.assertNotIn("placeRight(accessGroupWidth)", page)
 
     def test_cpp_behavior_test_is_wired(self) -> None:
         self.assertTrue(CPP_TEST.is_file())
