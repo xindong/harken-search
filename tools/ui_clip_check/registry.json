@@ -1,5 +1,7 @@
 {
+  "statusControls": ["database", "count", "files", "display", "shown"],
   "pages": {
+    "status": "底部状态栏",
     "results": "结果列表",
     "settings.1": "外观与显示",
     "settings.2": "音频与播放",

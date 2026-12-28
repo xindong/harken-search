@@ -56022,25 +56022,40 @@ void RenderUI(AppState& state) {
                 ImGui::TextColored(COLOR_ACCENT, L(Scan_CountingResults), spinnerChar);
             } else {
                 ImGui::TextUnformatted(L(Status_Database));
+#ifdef HARKEN_UI_CLIP_CHECK
+                ui_clip::StatusText("database", "%s", L(Status_Database));
+#endif
                 ImGui::SameLine(0, 6);
                 ImGui::PushFont(GetUIFontMono());
                 ImGui::PushStyleColor(ImGuiCol_Text, statusCountText);
                 // Display the count read above.
                 ImGui::Text(L(Main_LldFmt), (long long)totalFilesCount);
+#ifdef HARKEN_UI_CLIP_CHECK
+                ui_clip::StatusText("count", L(Main_LldFmt), (long long)totalFilesCount);
+#endif
                 ImGui::PopStyleColor();
                 ImGui::PopFont();
                 ImGui::SameLine(0, 4);
                 ImGui::TextUnformatted(L(Status_Files));
+#ifdef HARKEN_UI_CLIP_CHECK
+                ui_clip::StatusText("files", "%s", L(Status_Files));
+#endif
 
                 ImGui::SameLine(0, 30);
                 if (state.viewMode == ViewMode::Browser) {
                     ImGui::Text(L(Status_CurrentDir), (int)state.fileBrowser.activeEntries().size());
                 } else {
                     ImGui::Text("%s:", L(Status_Display));
+#ifdef HARKEN_UI_CLIP_CHECK
+                    ui_clip::StatusText("display", "%s:", L(Status_Display));
+#endif
                     ImGui::SameLine(0, 6);
                     ImGui::PushFont(GetUIFontMono());
                     ImGui::PushStyleColor(ImGuiCol_Text, statusCountText);
                     ImGui::Text(L(Main_LldFmt), (long long)state.totalFileCount);
+#ifdef HARKEN_UI_CLIP_CHECK
+                    ui_clip::StatusText("shown", L(Main_LldFmt), (long long)state.totalFileCount);
+#endif
                     ImGui::PopStyleColor();
                     ImGui::PopFont();
                 }

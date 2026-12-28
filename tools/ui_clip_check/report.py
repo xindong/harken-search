@@ -47,6 +47,9 @@ a{color:#185694}summary span{display:inline-block;margin-right:7px}
 
 def describe(f):
     kind = f["kind"]
+    if kind == "status-ink-clipped":
+        return "状态栏墨迹越过可见边界，" + "、".join(
+            f"{name} {d:g}" for name, d in zip("左上右下", f["overflow"]) if d > 0)
     if kind == "no-full-row":
         return f"表体可用 {f['available']:g}，完整首行需要 {f['needed']:g}，首行未完整显示"
     if kind in ("control-outside-window", "text-outside-control"):
@@ -73,12 +76,12 @@ def render(out, report, rules, name):
     sections = [f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>界面裁剪检查 · {platform}</title>
 <style>{STYLE}</style><main><header><small>HARKEN SEARCH　/　{platform}　/　{escape(mode)}</small>
-<h1>结果列表和设置页裁剪检查</h1>
+<h1>结果列表、底部状态栏和设置页裁剪检查</h1>
 <p>共 {count} 组，{sum(not c['failures'] for c in cases)} 组无告警，{len(issues)} 条告警。检查用时 {report['seconds']:.2f} 秒。</p>
 <div class="grid"><div>首行放不下<b>{no_rows} / {count}</b></div>
 <div>设置页告警<b>{bad_settings} / {count}</b></div>
-<div>采集画面<b>{sum(c['frames'] for c in cases)}</b></div></div>
-<p>仅检查本轮实际打开的结果表格和设置导航页。收起组、二级弹窗和其他产品页面未覆盖。开发检查结果不代表独立验收。</p>
+<div>状态栏告警<b>{len(report['statusWithIssues'])} / {count}</b></div></div>
+<p>先测原始结果列表，再收起波形测独立状态栏，恢复波形后检查设置导航页。收起组、二级弹窗和其他产品页面未覆盖。开发检查结果不代表独立验收。</p>
 <small>代码 HEAD　<code>{escape(session['commit'])}</code><br>测试程序 SHA-256　<code>{escape(session['binary'])}</code></small>
 </header><div class="box"><b>如何读图</b><p>每组使用独立三文件测试库。坐标为 ImGui 逻辑单位，表体扣除表头和滚动条。按首屏判定，越界控件可自动滚到所在位置补图。每个组合、页面、控件按错误类型列出，补图不重复计数。</p>
 <small>例外仅限登记的滚动轴或带省略号的文字。首行检查不豁免。所有图片已内嵌，图下标明原始 PNG 相对路径。</small></div>"""]
@@ -98,6 +101,15 @@ def render(out, report, rules, name):
         shots = defaultdict(list)
         for issue in errors:
             shots[issue["image"]].append(issue)
+        status = case["status"]
+        verdict = "完整" if status["fits"] else "未通过"
+        sections.append(f'<p>状态栏{verdict}，测得 {len(status["runs"])} 段文字。'
+                        f'系统倍率 {case["dpi"]:g}，合计倍率 {case["effectiveScale"]:g}。</p>')
+        if status["fits"]:
+            path = out / case["case"] / "frames" / status["image"]
+            sections.append(f'<figure><img loading="lazy" alt="{summary} 状态栏" src="{picture(path)}">'
+                            f'<figcaption><small>{escape(path.relative_to(out).as_posix())} · '
+                            f'第 {status["frame"]} 帧</small></figcaption></figure>')
         for image, group in shots.items():
             path = out / case["case"] / "frames" / image
             title = escape(pages.get(group[0]["page"], group[0]["page"]))
