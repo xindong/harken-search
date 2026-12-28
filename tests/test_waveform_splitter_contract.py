@@ -38,12 +38,15 @@ class WaveformSplitterContract(unittest.TestCase):
 
     def test_docked_waveform_budgets_only_the_spacing_used_by_its_splitter(self) -> None:
         main = _read()
-        start = main.index("const bool showDockedWaveform =")
+        start = main.index("const float waveShellPad =")
         end = main.index("const float minimumWaveform", start)
         budget = main[start:end]
-        self.assertIn("WorkspacePanelGapPx() - 2.0f * waveShellPad", budget)
+        self.assertIn("dockedGap = WorkspacePanelGapPx() - 2.0f * waveShellPad", budget)
+        self.assertIn("waveformPanelGapReserve = showDockedWaveform ? dockedGap : 0.0f;", budget)
         self.assertIn("waveformPanelGapReserve + statusBottomLayoutReserve", budget)
-        self.assertIn("bottomLayoutReserve = showDockedWaveform ? 1.0f : 13.0f;", budget)
+        self.assertIn("kDockedBottomReserve = 1.0f;", budget)
+        self.assertIn("bottomLayoutReserve = showDockedWaveform ? kDockedBottomReserve : 13.0f;", budget)
+        self.assertIn("- dockedGap - kDockedBottomReserve;", budget)
         self.assertIn("startupWaveformOffsetReserve + bottomLayoutReserve;", budget)
         self.assertNotIn("ItemSpacing.y", budget)
         placement = main.split("// BOTTOM - Waveform and Transport", 1)[1].split(

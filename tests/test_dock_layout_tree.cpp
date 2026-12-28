@@ -741,6 +741,15 @@ int main() {
             DockLayout band;
             if (!band.InsertModule("info", side, 0.5f)) return fail(707);
             if (DockBandMinimum(band.RegionRoot(side), 1.0f).height != 180.0f) return fail(708);
+            // At 200% the measured table needs 291 points including its header.
+            // A tall saved band may shrink, but must leave that entire budget.
+            const float floor = MinimumDockBandSpace(band, 1.0f, 800.0f);
+            if (floor != 180.0f + kDockBandSplitterHeight ||
+                MinimumDockBandSpace(band, 1.0f, 10.0f) != 0.0f) return fail(712);
+            const auto limited = ResolveDockBandReserve(band, [](std::string_view) { return 500.0f; },
+                220.0f, 1.0f, 291.0f + floor, 800.0f, 291.0f);
+            if (limited.floatTop || limited.floatBottom || limited.top + limited.bottom != 180.0f)
+                return fail(713);
             if (!band.InsertAdjacent("info", "similar-sounds", DockSide::Bottom, 0.5f)) return fail(709);
             const auto* root = band.RegionRoot(side);
             for (const float scale : {1.0f, 1.25f}) {
@@ -755,6 +764,18 @@ int main() {
                     return fail(711);
             }
         }
+    }
+
+    {
+        DockLayout bands;
+        if (MinimumDockBandSpace(bands, 1, 800) != 0.0f) return fail(714);
+        if (!bands.InsertModule("info", DockSide::Top, 0.5f) ||
+            !bands.InsertModule("similar-sounds", DockSide::Bottom, 0.5f)) return fail(715);
+        const float floor = MinimumDockBandSpace(bands, 1, 800);
+        const auto reserve = ResolveDockBandReserve(bands, [](std::string_view) { return 500.0f; },
+            220.0f, 1.0f, 291.0f + floor, 800.0f, 291.0f);
+        if (reserve.floatTop || reserve.floatBottom ||
+            reserve.top + reserve.bottom + 2 * kDockBandSplitterHeight != floor) return fail(716);
     }
 
     // Diagnostic/regression: Info top + SimilarSounds bottom in the Right
