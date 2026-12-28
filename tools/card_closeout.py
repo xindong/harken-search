@@ -412,9 +412,9 @@ class Closeout:
         self.before(f"在 {folder} 复测合入后的 {gate.BASE_REF}")
         base = self.latest_base(folder)
         local = self.follow_in_main(base)
-        git(folder, "merge", "--ff-only", base)
-        if git(folder, "rev-parse", "HEAD") != base:
+        if not contains(folder, base, "HEAD"):
             raise Stop(f"复测目录 {folder} 有 {gate.BASE_REF} 之外的提交，不是合入后的版本", "换一个干净的检出目录：--retest-dir <目录>")
+        git(folder, "merge", "--ff-only", base)
         log = self.folder / f"retest-{base[:12]}.log"
         with log.open("wb") as output:
             def line(text: str) -> None:

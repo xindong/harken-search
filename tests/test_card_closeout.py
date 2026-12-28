@@ -318,7 +318,7 @@ class CloseoutTests(unittest.TestCase):
         git(self.main, "stash", "push")
         (self.main / "base.txt").write_text("someone else's edit", encoding="utf-8")
         self.board.moves_on = True
-        result = self.run_closeout()
+        result = self.run_closeout("--retest", "git rev-parse HEAD")
         self.assert_finished(result)
         self.assertRegex(result[1], r"开始 .*结束 ")
         self.assertEqual((self.root / (self.card.name + "-ignored-backup") / "build" / "app.exe").read_bytes(), b"built")
@@ -329,6 +329,7 @@ class CloseoutTests(unittest.TestCase):
         self.assertEqual(len(git(self.main, "stash", "list").splitlines()), 1)
         proof = self.board.attachments[self.board.completion["verificationUri"].rsplit(":", 1)[-1]][1].decode("utf-8")
         self.assertIn("retest ran", proof)
+        self.assertIn("$ git rev-parse HEAD\n" + merged, proof)
         self.assertEqual(json.loads(proof.rstrip().rsplit("\n", 1)[-1])["qaSha"], merged)
         self.assertEqual(self.board.notes, [])
         writes = list(self.board.writes)
@@ -429,6 +430,13 @@ class CloseoutTests(unittest.TestCase):
         self.assert_stopped(self.run_closeout(), "缺复测目录")
         self.assert_finished(self.run_closeout("--retest-dir", str(self.main)))
 
+    def test_retest_directory_with_other_commits_is_refused(self):
+        other = self.root / "other-checkout"
+        git(self.main, "worktree", "add", "-b", "someone-elses-work", str(other))
+        git(other, "commit", "--allow-empty", "-m", "not merged")
+        self.assert_stopped(self.run_closeout("--retest-dir", str(other)), "之外的提交", str(other))
+        self.assertFalse(self.retests.exists())
+
     def test_unsaved_work_in_any_directory_of_the_card_stops_before_the_merge(self):
         leftover = self.root / "another-drive" / self.card.name
         leftover.mkdir(parents=True)
@@ -456,6 +464,7 @@ class CloseoutTests(unittest.TestCase):
             ({"pull_request": None}, "没有登记 PR"),
         ):
             with self.subTest(reason=reason), patch.multiple(self.board, **change):
+                self.assert_stopped(self.run_closeout("--check"), reason)
                 self.assert_stopped(self.run_closeout(), reason)
                 self.assertIn(reason, self.board.notes[-1])
         self.board.attachments.clear()

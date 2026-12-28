@@ -41,6 +41,9 @@ class FakeGitHub:
         self.earlier = []
         self.latest_base = BASE
         self.tested_base = BASE
+        self.events = {}  # check id -> what started it, when not the pull request
+        self.checked_head = self.logged_head = None  # when GitHub answers about another commit
+        self.check_total = self.record_total = None  # when there is more than one page
         self.calls = []
 
     def __call__(self, *args):
@@ -51,10 +54,10 @@ class FakeGitHub:
         if path.endswith("/git/ref/heads/qa/current"):
             return json.dumps({"object": {"sha": self.latest_base}})
         if path.endswith("/logs"):
-            return f"2026-12-28T00:00:00Z HEAD is now at 1234567 Merge {self.head} into {self.tested_base}\n"
+            return f"2026-12-28T00:00:00Z HEAD is now at 1234567 Merge {self.logged_head or self.head} into {self.tested_base}\n"
         if "/check-runs?" in path:
             runs = self.earlier + self.runs
-            return json.dumps({"total_count": len(runs), "check_runs": [
+            return json.dumps({"total_count": self.record_total or len(runs), "check_runs": [
                 {"id": number, "name": name, "conclusion": conclusion and conclusion.lower(), "html_url": f"https://example.invalid/{number}"}
                 for number, name, _status, conclusion in runs]})
         raise AssertionError("unexpected gh call: " + repr(args))
@@ -71,10 +74,10 @@ class FakeGitHub:
             },
             "reviews": {"nodes": [{"commit": {"checkSuites": {"nodes": [
                 {"status": status, "conclusion": conclusion, "app": {"slug": slug}} for slug, status, conclusion in self.reviews]}}}]},
-            "head": {"nodes": [{"commit": {"oid": self.head, "statusCheckRollup": {"contexts": {
-                "totalCount": len(self.runs),
+            "head": {"nodes": [{"commit": {"oid": self.checked_head or self.head, "statusCheckRollup": {"contexts": {
+                "totalCount": self.check_total or len(self.runs),
                 "nodes": [{"__typename": "CheckRun", "databaseId": number, "name": name, "status": status, "conclusion": conclusion,
-                           "checkSuite": {"workflowRun": {"event": "pull_request"}}} for number, name, status, conclusion in self.runs],
+                           "checkSuite": {"workflowRun": {"event": self.events.get(number, "pull_request")}}} for number, name, status, conclusion in self.runs],
             }}}}]},
         }
 
@@ -130,7 +133,7 @@ class GateTests(unittest.TestCase):
 
     def test_conflict_blocks(self):
         self.github.mergeable = "CONFLICTING"
-        self.assert_blocked("有冲突")
+        self.assert_blocked("和最新 qa/current 有冲突")
 
     def test_unknown_mergeability_is_not_a_pass(self):
         self.github.mergeable = "UNKNOWN"
@@ -168,6 +171,14 @@ class GateTests(unittest.TestCase):
         self.github.runs.insert(0, (1, WINDOWS, "COMPLETED", "FAILURE"))
         code, output = self.run_gate()
         self.assertEqual(code, 0, output)
+
+    def test_only_checks_of_this_pull_request_and_candidate_count(self):
+        self.set_run(WINDOWS, "COMPLETED", "FAILURE")
+        self.github.runs.append((21, WINDOWS, "COMPLETED", "SUCCESS"))
+        self.github.events = {21: "workflow_dispatch"}
+        self.assert_blocked(WINDOWS)
+        self.github.runs, self.github.checked_head = FakeGitHub().runs, "d" * 40
+        self.assert_blocked("没跑")
 
     def test_missing_automatic_review_waits_fifteen_minutes_then_is_reported(self):
         self.github.reviews = [("greptile-apps", "QUEUED", None)]
@@ -236,6 +247,17 @@ class GateQueryFailureTests(unittest.TestCase):
         github = FakeGitHub()
         with patch.object(gate, "run_gh", lambda *args: "no checkout line" if args[1].endswith("/logs") else github(*args)):
             self.assert_failed("日志", "--for-merge")
+
+    def test_partial_answers_or_another_candidates_log_are_failures(self):
+        for change, reason, mode in (
+            ({"check_total": 101}, "没查全", []),
+            ({"record_total": 101}, "没查全", ["--for-merge"]),
+            ({"logged_head": "d" * 40}, "日志", ["--for-merge"]),
+        ):
+            github = FakeGitHub()
+            vars(github).update(change)
+            with self.subTest(change=change), patch.object(gate, "run_gh", github):
+                self.assert_failed(reason, *mode)
 
     def test_arguments_are_checked_before_any_query(self):
         with patch.object(gate, "run_gh", side_effect=AssertionError("no query expected")):
