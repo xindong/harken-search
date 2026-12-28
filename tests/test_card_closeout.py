@@ -153,7 +153,9 @@ class Board(ThreadingHTTPServer):
         self.session = {**self.session, "id": id, "revision": 1, "status": "active", "actorLabel": actorLabel, "branchName": branchName, "workspacePath": workspacePath}
 
     def on_attachments(self, role, mediaKind, displayName, sessionId, content):
-        assert (role, mediaKind, sessionId, self.session["status"]) == ("evidence", "file", self.session["id"], "active")
+        assert (role, mediaKind) == ("evidence", "file")
+        if (sessionId, self.session["status"]) != (self.session["id"], "active"):
+            return 409, "session_not_current", "session no longer owns the card: " + sessionId
         key = f"attachment-{len(self.attachments)}"
         self.attachments[key] = displayName, content
         return {"attachment": {"id": key}}
@@ -200,10 +202,10 @@ class BoardHandler(BaseHTTPRequestHandler):
             return self.answer(200, {"items": [], "sessions": [board.session]})
         if path.endswith("/attachments"):
             return self.answer(200, {"items": [{"id": key, "displayName": name} for key, (name, _content) in board.attachments.items()]})
-        if path.startswith("/v1/sessions/"):
+        if path == "/v1/sessions/" + board.session["id"]:
             return self.answer(200, {"session": board.session})
         found = board.attachments.get(path.split("/")[3]) if path.endswith("/content") else None
-        self.answer(200, found[1]) if found else self.answer(404, {"error": {"code": "attachment_not_found", "message": "attachment not found"}})
+        self.answer(200, found[1]) if found else self.answer(404, {"error": {"code": "not_found", "message": f"not found: {path}"}})
 
     def do_POST(self):
         action = self.path.rsplit("/", 1)[-1]
@@ -271,6 +273,15 @@ class CloseoutTests(unittest.TestCase):
             status = closeout.main([*arguments, *extra])
         return status, output.getvalue()
 
+    @staticmethod
+    def during(owner, name, change):
+        original = getattr(owner, name)
+
+        def wrapped(*args, **kwargs):
+            change()
+            return original(*args, **kwargs)
+        return patch.object(owner, name, wrapped)
+
     def assert_stopped(self, result, *reasons, status=2):
         self.assertEqual(result[0], status, result[1])
         for reason in reasons:
@@ -296,6 +307,7 @@ class CloseoutTests(unittest.TestCase):
     def test_one_command_finishes_an_accepted_card(self):
         (self.card / "build").mkdir()
         (self.card / "build" / "app.exe").write_bytes(b"built")
+        (self.main / "base.txt").write_text("someone else's edit", encoding="utf-8")
         self.board.moves_on = True
         result = self.run_closeout()
         self.assert_finished(result)
@@ -303,6 +315,8 @@ class CloseoutTests(unittest.TestCase):
         self.assertEqual((self.root / (self.card.name + "-ignored-backup") / "build" / "app.exe").read_bytes(), b"built")
         merged = self.github.merge_commit
         self.assertEqual(self.board.completion["localQaSha"], merged)
+        self.assertEqual(git(self.main, "rev-parse", "refs/heads/qa/current"), merged)
+        self.assertEqual((self.main / "base.txt").read_text(encoding="utf-8"), "someone else's edit")
         proof = self.board.attachments[self.board.completion["verificationUri"].rsplit(":", 1)[-1]][1].decode("utf-8")
         self.assertIn("retest ran", proof)
         self.assertEqual(json.loads(proof.rstrip().rsplit("\n", 1)[-1])["qaSha"], merged)
@@ -340,6 +354,7 @@ class CloseoutTests(unittest.TestCase):
 
     def test_directory_owned_by_another_tool_stops_before_done_and_the_registered_session_resumes(self):
         self.board.session["status"] = "ended"
+        git(self.main, "switch", "-c", "someone-elses-work")
         managed = self.root / "sincere-lamarr"
         git(self.main, "worktree", "move", str(self.card), str(managed))
         self.assert_stopped(self.run_closeout(session=None), str(managed), "回收")
@@ -349,6 +364,21 @@ class CloseoutTests(unittest.TestCase):
         managed.mkdir()  # an open terminal kept the emptied directory alive
         self.assert_finished(self.run_closeout(session=None))
         self.assertFalse(managed.exists())
+        self.assertEqual(git(self.main, "rev-parse", "refs/heads/qa/current"), self.github.merge_commit)
+        self.assertEqual(git(self.main, "rev-parse", "HEAD"), self.base)
+
+    def test_main_repository_that_cannot_follow_stops_before_the_retest(self):
+        blocker = self.main / "sample.txt"
+        blocker.write_text("someone else's file", encoding="utf-8")
+        self.assert_stopped(self.run_closeout(), "主仓", "sample.txt")
+        self.assertEqual(blocker.read_text(encoding="utf-8"), "someone else's file")
+        blocker.unlink()
+        git(self.main, "merge", "--ff-only", "refs/remotes/origin/qa/current")
+        git(self.main, "commit", "--allow-empty", "-m", "not pushed")
+        self.assert_stopped(self.run_closeout(), "主仓", git(self.main, "rev-parse", "HEAD"))
+        self.assertFalse(self.retests.exists())
+        git(self.main, "reset", "--hard", "HEAD~1")
+        self.assert_finished(self.run_closeout())
 
     def test_card_directory_on_another_machine_stops_before_the_merge(self):
         git(self.main, "worktree", "remove", str(self.card))
@@ -371,9 +401,34 @@ class CloseoutTests(unittest.TestCase):
                 self.assert_stopped(self.run_closeout(), reason)
                 self.assertIn(reason, self.board.notes[-1])
         self.board.attachments.clear()
-        self.assert_stopped(self.run_closeout(), "HTTP 404", "attachment not found", status=1)
+        self.assert_stopped(self.run_closeout(), "HTTP 404", "attachment-report", status=1)
         self.assertIn("HTTP 404", self.board.notes[-1])
         self.assertEqual(self.github.actions, [])
+
+    def test_acceptance_withdrawn_midway_stops_before_the_next_change(self):
+        def withdraw():
+            self.board.acceptance_state = "invalidated"
+
+        with self.during(closeout.gate, "judge", withdraw):
+            self.assert_stopped(self.run_closeout(), "invalidated")
+        self.assertEqual(self.github.actions, [])
+        self.board.acceptance_state = "current"
+        with self.during(closeout.Closeout, "run_command", withdraw):
+            self.assert_stopped(self.run_closeout(), "invalidated")
+        self.assertTrue((self.card / "sample.txt").exists())
+        self.assertTrue(git(self.origin, "for-each-ref", "refs/heads/" + BRANCH))
+        self.assertNotIn("complete-verified", self.board.writes)
+
+    def test_card_taken_by_someone_else_midway_is_not_written_to(self):
+        def taken():
+            self.board.session = {**self.board.session, "id": "session-other"}
+
+        for owner, step in ((closeout.gate, "judge"), (closeout.Closeout, "run_command")):
+            with self.subTest(step=step), self.during(owner, step, taken):
+                self.assert_stopped(self.run_closeout(), "session-owner", status=1)
+                self.assertEqual(self.board.notes, [])
+                self.assertTrue(self.card.exists())
+            self.board.session["id"] = "session-owner"
 
     def test_card_held_by_another_session_is_left_alone_even_when_that_session_expired(self):
         for status in ("active", "stale"):

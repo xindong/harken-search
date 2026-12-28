@@ -154,7 +154,7 @@ def latest_base() -> str:
 
 
 def tested_base(pr: PullRequest, name: str) -> str:
-    """必检实际跑在哪个基线上：以检查日志里检出的合并提交为准。"""
+    """必检实际跑在哪个基线上：以检查日志里检出的合并提交为准。Actions 的检查编号就是 job 编号。"""
     found = TESTED_MERGE.search(run_gh("api", f"repos/{REPOSITORY}/actions/jobs/{pr.checks[name].id}/logs"))
     if not found or found.group(1) != pr.head:
         raise QueryFailed(f"{name} 的日志里没有候选 {pr.head[:8]} 的合并基线")
@@ -162,6 +162,7 @@ def tested_base(pr: PullRequest, name: str) -> str:
 
 
 def earlier_failures(pr: PullRequest) -> list[str]:
+    """检查虽然跑在合并提交上，每次尝试的结果都记在候选提交上，filter=all 连复跑前的也列出来。"""
     answer = query_json("api", f"repos/{REPOSITORY}/commits/{pr.head}/check-runs?filter=all&per_page=100")
     try:
         if answer["total_count"] > 100:

@@ -165,8 +165,8 @@ class Closeout:
         self.main = main_repository(args.main_repository)
         self.service = Service(args.service or bound_service(self.main))
         self.sessions: list[dict] = []
-        self.ours = False  # 核对过占用：没有别人占着这张卡
         self.session: str | None = None
+        self.receipt: dict = {}
         self.branch = ""
         self.directory: Path | None = None
         # 只记这台机器上的事实：自己登记的会话、要求过的重跑、各步起止时间。进度以看板、GitHub 和 Git 为准。
@@ -200,9 +200,14 @@ class Closeout:
         say(action)
 
     def before(self, action: str) -> None:
-        """每个写入动作之前都过这里：--check 到此为止，正式运行先占住卡。"""
+        """每个写入动作之前都过这里：--check 到此为止，正式运行先确认验收没变，再占住卡。"""
+        if not self.args.check:
+            card = self.card()
+            if card["preMergeAcceptance"] != self.receipt or card["acceptanceState"] != "current":
+                raise Stop(f"验收在收尾途中变了：阶段 {card['stage']}，状态 {card['acceptanceState']}。没有做：{action}",
+                           "按当前候选重新验收，再运行同一条命令")
+            self.hold()
         self.announce(action)
-        self.hold()
 
     def card(self) -> dict:
         return self.service.read(self.path)["workItem"]
@@ -223,9 +228,11 @@ class Closeout:
 
     def record(self, text: str) -> None:
         """缺项和报错写回卡片；同一句话只写一次，别人占着的卡不写。"""
-        if not self.ours or self.args.check or self.state.get("note") == text:
+        if self.args.check or self.state.get("note") == text:
             return
         try:
+            if self.others():
+                return
             self.write("context-notes", text=text, authorKind="ai", authorLabel=LABEL)
             self.remember(note=text)
         except Failed as error:
@@ -237,15 +244,17 @@ class Closeout:
 
     # ---- 1. 占用和验收回执 ----
 
-    def take(self) -> None:
-        """心跳过期（stale）的会话，看板不再显示，但仍占着卡，所以按会话记录判断。"""
+    def others(self) -> list[dict]:
+        """别人占着这张卡的会话。心跳过期（stale）的看板不再显示，但仍占着卡，所以按会话记录判断。"""
         self.sessions = self.service.read(self.path + "/timeline?limit=1")["sessions"]
-        holders = [item for item in self.sessions if item["status"] != "ended"]
-        for item in holders:
-            if item["id"] not in (self.args.session, self.state.get("sessionId")):
-                raise Stop(f"卡正被「{item['actorLabel']}」占用，会话编号 {item['id']}，状态 {item['status']}，最后心跳 {item['lastHeartbeatAt']}",
-                           "是你自己的会话就加 --session <会话编号>；不是就让位，过期的也先找它的主人确认", record=False)
-        self.session, self.ours = holders[0]["id"] if holders else None, True
+        mine = (self.args.session, self.state.get("sessionId"))
+        return [item for item in self.sessions if item["status"] != "ended" and item["id"] not in mine]
+
+    def take(self) -> None:
+        for item in self.others():
+            raise Stop(f"卡正被「{item['actorLabel']}」占用，会话编号 {item['id']}，状态 {item['status']}，最后心跳 {item['lastHeartbeatAt']}",
+                       "是你自己的会话就加 --session <会话编号>；不是就让位，过期的也先找它的主人确认", record=False)
+        self.session = next((item["id"] for item in self.sessions if item["status"] != "ended"), None)
 
     def hold(self) -> None:
         """自己的会话续一次心跳，过期的也会恢复；没人占就登记一个。"""
@@ -280,6 +289,7 @@ class Closeout:
         if self.state.get("candidateSha") != receipt["candidateSha"] and not self.args.check:  # 换了候选就重新计时
             self.state = {"sessionId": self.state.get("sessionId")}
             self.remember(candidateSha=receipt["candidateSha"], startedAt=now())
+        self.receipt = receipt
         return receipt
 
     # ---- 2. 合入 ----
@@ -391,6 +401,7 @@ class Closeout:
         require_saved(folder)
         self.before(f"在 {folder} 复测合入后的 {gate.BASE_REF}")
         base = self.latest_base(folder)
+        local = self.follow_in_main(base)
         git(folder, "merge", "--ff-only", base)
         if git(folder, "rev-parse", "HEAD") != base:
             raise Stop(f"复测目录 {folder} 有 {gate.BASE_REF} 之外的提交，不是合入后的版本", "换一个干净的检出目录：--retest-dir <目录>")
@@ -402,7 +413,7 @@ class Closeout:
 
             line(f"{self.id} 合并后复测，{platform.platform()}，开始 {now()}")
             line(f"PR #{pr.number}：候选 {pr.head}，合并提交 {pr.merge_commit}，上级 {git(folder, 'show', '-s', '--format=%P', str(pr.merge_commit))}")
-            line(f"复测目录 {folder}，HEAD 和远端 {gate.BASE_REF} 都是 {base}")
+            line(f"复测目录 {folder}，HEAD、远端 {gate.BASE_REF} 和主仓 {gate.BASE_REF} 都是 {base}")
             if self.args.flaky_explained:
                 line("偶发失败的说明：" + self.args.flaky_explained)
             for command in self.args.retest:
@@ -413,7 +424,7 @@ class Closeout:
                 if code:
                     tail = "\n".join(log.read_bytes().decode("utf-8", "replace").splitlines()[-15:])
                     raise Stop(f"合并后复测没通过：{command} 退出码 {code}\n{tail}", f"完整日志在 {log}；查清后再运行同一条命令")
-            proof = {"result": "passed", "qaSha": base, "mergeCommit": pr.merge_commit, "candidateSha": pr.head, "verifiedAt": now()}
+            proof = {"result": "passed", "qaSha": base, "localQaSha": local, "mergeCommit": pr.merge_commit, "candidateSha": pr.head, "verifiedAt": now()}
             line("\n" + json.dumps(proof))
         content = log.read_bytes()
         attachment = self.with_revision(lambda revision: self.service.upload(self.path + "/attachments", {
@@ -422,6 +433,25 @@ class Closeout:
         if self.service.call("GET", f"/v1/attachments/{attachment}/content") != content:
             raise Failed(f"复测日志 {attachment} 读回来和本地不一致")
         return {**proof, "attachmentId": attachment}
+
+    def follow_in_main(self, base: str) -> str:
+        """主仓的 qa/current 快进到远端，读回实际提交。会碰到没提交的改动时 Git 自己拒绝，不覆盖。"""
+        records = cleanup.worktree_records(self.main)
+        holder = next((record["worktree"] for record in records if record.get("branch") == BASE_BRANCH), None)
+        local = cleanup.branch_sha(self.main, gate.BASE_REF)
+        try:
+            if holder:
+                git(Path(holder), "merge", "--ff-only", base)
+            elif not local or contains(self.main, base, local):
+                git(self.main, "update-ref", BASE_BRANCH, base)
+        except Failed as error:
+            raise Stop(f"主仓的 {gate.BASE_REF} 在 {local}，没能快进到远端 {base}：{error}",
+                       "先处理挡住快进的内容，再运行同一条命令；脚本不会动它们") from error
+        local = cleanup.branch_sha(self.main, gate.BASE_REF)
+        if local != base:
+            raise Stop(f"主仓的 {gate.BASE_REF} 在 {local}，比刚读到的远端 {base} 多出提交",
+                       "再运行一次同一条命令；还是这样，就是主仓里有没推送的提交，先查清是谁的")
+        return local
 
     def run_command(self, command: str, folder: Path, output) -> int:
         process = subprocess.Popen(command, shell=True, cwd=folder, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
@@ -509,7 +539,7 @@ class Closeout:
             **{key: receipt[key] for key in ("method", "result", "packagePath", "packageSha256", "candidateSha", "confirmedAt")},
             "evidenceUri": "cuevi:attachment:" + receipt["evidenceAttachmentId"],
         }, qaMerge={
-            "localQaSha": proof["qaSha"], "remoteQaSha": proof["qaSha"], "acceptedCandidateSha": receipt["candidateSha"],
+            "localQaSha": proof["localQaSha"], "remoteQaSha": proof["qaSha"], "acceptedCandidateSha": receipt["candidateSha"],
             "verificationUri": "cuevi:attachment:" + proof["attachmentId"], "verifiedAt": proof["verifiedAt"],
         })
 
