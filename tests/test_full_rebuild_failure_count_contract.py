@@ -19,9 +19,13 @@ def test_worker_marks_full_rebuild_results():
 
 def test_failed_full_rebuild_result_reaches_the_completion_notice():
     main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-    assert main.count("g_waveformRebuildRuntimeState.RecordFailure(state, res);") == 1
+    frame = (ROOT / "src/AppFrameLoop.cpp").read_text(encoding="utf-8")
+    recorder = main.split("void RecordWaveformRebuildFailure(", 1)[1].split("\n}", 1)[0]
+    assert main.count("g_waveformRebuildRuntimeState.RecordFailure(") == 1
+    assert "g_waveformRebuildRuntimeState.RecordFailure(state, result);" in recorder
+    assert "if (!result.success && result.fullRebuild) RecordWaveformRebuildFailure(state, result);" in frame
     assert (
-        "g_waveformRebuildRuntimeState.RecordFailure(state, res);\n"
+        "RecordWaveformRebuildFailure(state, res);\n"
         "                state.waveformFailed.insert(res.filePath);"
     ) in main
     assert main.count("g_waveformRebuildRuntimeState.Complete(state);") == 1

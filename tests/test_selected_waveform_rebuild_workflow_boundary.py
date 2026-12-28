@@ -126,7 +126,9 @@ assert "正在重建当前文件波形" in MAIN
 assert "g_selectedWaveformRebuildWorkflow.observeWorkerResult(" in MAIN
 assert "void ShutdownSelectedWaveformRebuild()" in MAIN
 assert "g_selectedWaveformRebuildWorkflow.shutdown()" in MAIN
-assert "ShutdownSelectedWaveformRebuild();" in WINMAIN
+SHARED_FRAME = (ROOT / "src/AppFrameLoop.cpp").read_text(encoding="utf-8")
+assert "harken::frame::ShutdownBackgroundWork(state, logShutdownStage);" in WINMAIN
+assert "ShutdownSelectedWaveformRebuild();" in SHARED_FRAME.split("void ShutdownBackgroundWork(", 1)[1]
 assert "g_selectedWaveformRebuildWorkflow" not in WINMAIN
 
 for token in (

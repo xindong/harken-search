@@ -244,6 +244,7 @@ void PlayRandomFile(AppState& state);
 
 // Search/filter (defined in main.cpp; primary declaration in SearchQuery.h)
 void RefreshSearchResults(AppState& state, bool resetPagination);
+void MarkScanReadyToWorkCoversSatisfied(AppState& state);
 void PumpScanCoverResultsRefresh(AppState& state, bool coverBackfillUpdated);
 void ForceCoverWallReload(AppState& state);
 void StartCoverRebuild(AppState& state);
@@ -265,6 +266,10 @@ void PumpDatabaseSwitchIfPending(AppState& state);
 // Join the owned asynchronous database-switch worker before tearing down
 // shared database/runtime resources.
 void WaitForDatabaseSwitchThread();
+void StopCleanMissingCountProbe(AppState& state);
+struct WaveformResult;
+void RecordWaveformRebuildFailure(AppState& state, const WaveformResult& result);
+void ObserveWaveformRebuildWorkerResult(AppState& state, const WaveformResult& result);
 void ShutdownSelectedWaveformRebuild();
 // 轮询异步随机池构建结果
 void PumpInitRandomSamplingPoolIfPending(AppState& state);

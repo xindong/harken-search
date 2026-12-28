@@ -18,6 +18,7 @@ class Stage6MainThreadFrameBudgetProbeContract(unittest.TestCase):
         cls.source = read_optional("src/FrameBudgetDiagnostics.cpp")
         cls.unit = read_optional("tests/test_frame_budget_diagnostics.cpp")
         cls.windows = read_optional("src/WindowsMain.cpp")
+        cls.frame = read_optional("src/AppFrameLoop.cpp")
         cls.main = read_optional("src/main.cpp")
         cls.floating_layout = read_optional("src/FloatingPanelLayout.h")
         cls.app_state = read_optional("src/AppState.h")
@@ -118,11 +119,11 @@ class Stage6MainThreadFrameBudgetProbeContract(unittest.TestCase):
             self.windows,
             "release builds must retain a no-op QA poll symbol",
         )
-        waveform_start = self.windows.find("const std::string loadedWaveformPath")
-        waveform_block = self.windows[waveform_start:self.windows.find("if (!foregroundWaveformRebuild", waveform_start)]
+        waveform_start = self.frame.index("const std::string loadedWaveformPath")
+        waveform_block = self.frame[waveform_start:self.frame.index("if (!foregroundWaveformRebuild", waveform_start)]
         self.assertRegex(
             waveform_block,
-            r"#if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA[\s\S]*miniCaptureState[\s\S]*#endif",
+            r"#if AURA_BUILD_DIAGNOSTICS && !AURA_INTERNAL_BETA[\s\S]*probe.seedSubmitted[\s\S]*#endif",
             "cold-mini diagnostics state must be guarded in release builds",
         )
         self.assertNotIn(
@@ -238,11 +239,16 @@ class Stage6MainThreadFrameBudgetProbeContract(unittest.TestCase):
         )
         self.assertRegex(
             self.windows,
-            r"BusyWarmup[\s\S]*BusyCapture[\s\S]*miniIo\.playing\s*=\s*false"
-            r"[\s\S]*ResolveMiniWaveformWorkerDecision\(miniIo\)",
+            r"waveformProbe\.ignorePlaying[\s\S]*BusyWarmup[\s\S]*BusyCapture"
+            r"[\s\S]*RunBackgroundWorkAfterUi\(state, waveformProbe\)",
             "busy capture must override only the copied mini policy context",
         )
-        self.assert_tokens(self.windows, (
+        self.assertRegex(
+            self.frame,
+            r"if \(probe\.ignorePlaying\) miniIo\.playing = false;"
+            r"[\s\S]*ResolveMiniWaveformWorkerDecision\(miniIo\)",
+        )
+        self.assert_tokens(self.windows + self.frame, (
             "listSubmitted", "listSuccessfulConsumed", "submitVisibleCacheRequest",
             "isCurrentListPath", "isLoadedFileResult", "observeMiniActivity",
             "RestoreFrameBudgetColdMini", "GlobalBackfillWorkerPool().start",
@@ -256,9 +262,13 @@ class Stage6MainThreadFrameBudgetProbeContract(unittest.TestCase):
         )
         self.assertRegex(
             self.windows,
+            r"if \(miniCaptureState == aura::diagnostics::FrameCaptureState::BusyCapture\)"
+            r"\s*waveformProbe\.seedSubmitted = &s_frameBudgetColdMini\.seedSubmitted;",
+        )
+        self.assertRegex(
+            self.frame,
             r"s_miniListWasForegroundBlocked = miniDecision\.cancelQueuedListWork;"
-            r"[\s\S]*?miniCaptureState == aura::diagnostics::FrameCaptureState::BusyCapture"
-            r"[\s\S]*?submitBudget > 0[\s\S]*?!s_frameBudgetColdMini\.seedSubmitted"
+            r"[\s\S]*?probe\.seedSubmitted && submitBudget > 0 && !\*probe\.seedSubmitted"
             r"[\s\S]*?filePath == loadedWaveformPath[\s\S]*?submitVisibleRequest",
             "seed must run after cancellation only in counted BusyCapture with positive budget",
         )

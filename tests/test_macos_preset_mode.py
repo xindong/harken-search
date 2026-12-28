@@ -17,9 +17,13 @@ def test_hosts_consume_preset_target_once_between_settings_and_playback():
         consume = "ProcessPendingProductModeToggle(state);"
         assert frame.count(consume) == 1, path
         steps = ["RenderUI(state);", "FlushSettingsDirty(state);", consume,
-                 "UpdateContinuousPlayback(state);"]
+                 "harken::frame::RunBackgroundWorkAfterUi(state"]
+        assert "UpdateContinuousPlayback(state);" not in frame
+        assert frame.count(steps[-1]) == 1, path
         positions = [frame.index(step) for step in steps]
         assert positions == sorted(positions), path
+    after_ui = code("AppFrameLoop.cpp").split("void RunBackgroundWorkAfterUi(", 1)[1].split("\n}", 1)[0]
+    assert after_ui.count("UpdateContinuousPlayback(state);") == 1
 
 
 def test_wheel_and_drag_queue_the_shared_mapping_without_switching_mid_frame():

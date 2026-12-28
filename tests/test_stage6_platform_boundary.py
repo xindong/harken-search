@@ -2091,13 +2091,13 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertIn("Platform::SetThreadBackgroundPriority();", body)
         self.assertNotIn("SetThreadPriority(", body)
 
-    def test_windows_main_background_workers_use_thread_background_mode_pal(self) -> None:
-        source = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
+    def test_shared_prewarm_workers_use_thread_background_mode_pal(self) -> None:
+        source = (ROOT / "src/AppFrameLoop.cpp").read_text(encoding="utf-8")
         main_body = source.split("static void PumpMainDetailPrewarm", 1)[1].split(
             "struct AudioDecoderPrewarmResult", 1
         )[0]
         audio_body = source.split("static AudioDecoderPrewarmResult PrewarmAudioDecoder", 1)[1].split(
-            "static void EnqueueAudioDecoderPrewarmWindow", 1
+            "static BackgroundIoContext BuildBackgroundIoContext", 1
         )[0]
 
         for body in (main_body, audio_body):
@@ -6783,10 +6783,12 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertIn("OperationResult InitializeDecoderFromFileWithFormat(", header)
         self.assertIn("OperationResult InitializeDecoderFromFileWithFormat(", backend)
         self.assertIn("Platform::AudioDataSource::InitializeDecoderFromFileWithFormat(", source)
-        self.assertEqual(2, source.count("Platform::AudioDataSource::UninitializeDecoder("))
+        shared = (ROOT / "src" / "AppFrameLoop.cpp").read_text(encoding="utf-8")
+        for unit in (source, shared):
+            self.assertEqual(1, unit.count("Platform::AudioDataSource::UninitializeDecoder("))
+            self.assertNotIn("ma_decoder_uninit(", unit)
+            self.assertNotIn("Platform::AudioDataSource::BorrowDecoder(&decoder)", unit)
         self.assertEqual(2, source.count("Platform::AudioDataSource::BorrowDataSource(decoder)"))
-        self.assertNotIn("Platform::AudioDataSource::BorrowDecoder(&decoder)", source)
-        self.assertNotIn("ma_decoder_uninit(", source)
         self.assertIn("ma_decoder_uninit", backend)
 
     def test_windows_main_spectrogram_tile_uses_standard_frame_count(self) -> None:

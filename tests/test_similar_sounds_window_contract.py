@@ -329,10 +329,10 @@ assert cache_miss.index("state.visibleFilePaths.insert(row.filePath)") < \
 
 # Decode completion uses the frame's cross-window visibility set. Checking
 # only central searchResults would discard successful Similar Sounds decodes.
-windows_main = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
-visibility_start = windows_main.index("bool isStillVisiblePageItem")
-visibility_end = windows_main.index("const bool isLoadedFileResult", visibility_start)
-completion_visibility = windows_main[visibility_start:visibility_end]
+frame_loop = (ROOT / "src" / "AppFrameLoop.cpp").read_text(encoding="utf-8")
+visibility_start = frame_loop.index("bool isStillVisiblePageItem")
+visibility_end = frame_loop.index("const bool isLoadedFileResult", visibility_start)
+completion_visibility = frame_loop[visibility_start:visibility_end]
 assert "state.visibleFilePaths.find(result.filePath)" in completion_visibility
 assert "state.searchResults" in completion_visibility
 

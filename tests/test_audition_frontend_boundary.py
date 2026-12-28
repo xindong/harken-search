@@ -307,6 +307,8 @@ def test_loop_without_region_keeps_current_sound_looping() -> None:
     engine_h = source(ROOT / "src/AudioEngine.h")
     engine = source(ROOT / "src/AudioEngine.cpp")
     windows_main = source(ROOT / "src/WindowsMain.cpp")
+    # The audio-load pump both hosts call each frame (src/AppFrameLoop.h).
+    frame_loop = source(ROOT / "src/AppFrameLoop.cpp")
 
     play_fn = workflow[
         workflow.index("void AuditionNativeIntentWorkflow::toggleVisibleFooterPlayback") :
@@ -388,7 +390,8 @@ def test_loop_without_region_keeps_current_sound_looping() -> None:
         engine.index("static void ApplyExportSoftClip")
     ]
     assert "m_userLoopEnabled" in clear_fn
-    assert "playIfLoadReady();" in windows_main
+    assert "playIfLoadReady();" in frame_loop
+    assert "harken::frame::PumpAudioLoad(state)" in windows_main
 
     load_file = engine[
         engine.index("bool AudioEngine::loadFile(") :

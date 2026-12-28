@@ -172,6 +172,9 @@ static void checkScanDialogPrecomputeControlContract() {
         "../../src/main.cpp",
     });
     check(!source.empty(), "main.cpp source is readable for scan dialog contract");
+    const std::string frameLoop = readFirstExistingTextFile({
+        "src/AppFrameLoop.cpp", "../src/AppFrameLoop.cpp", "../../src/AppFrameLoop.cpp",
+    });
     const std::string ledger = readFirstExistingTextFile({"locale/harken.ui.strings.json"});
     check(!ledger.empty(), "localization ledger is readable for scan dialog contract");
     const std::string scanPresentation = readFirstExistingTextFile({
@@ -240,6 +243,9 @@ static void checkScanDialogPrecomputeControlContract() {
           "BDD: Native scan logs when the mini waveform warm-drain budget expires before full completion");
     check(source.find("ScanComplete: total=%d added=%d updated=%d skipped=%d removed=%d errors=%d ingested=%d ingestMs=%lld cancelled=%d waveformCacheRequested=%d") != std::string::npos,
           "BDD: Native scan completion is emitted independently from waveform cache drain completion");
+    check(frameLoop.find("state.database.consumePostProcessCoverRefresh()") != std::string::npos &&
+              frameLoop.find("aura::ConsumeCoverBackfillUiRefresh(state.backfillDbGeneration)") != std::string::npos,
+          "BDD: Shared frame consumes post-process and backfill cover signals");
     const size_t postProcessRefresh =
         source.find("state.database.consumePostProcessCoverRefresh()");
     const size_t backfillRefresh =
@@ -549,7 +555,7 @@ static void checkScanDialogPrecomputeControlContract() {
     check(windowsMain.find("const bool presentationPending =\n            HasOutstandingReadyToWorkMiniWavePresentationForQa(") != std::string::npos &&
               windowsMain.find("if (pendingRows <= 0 && !presentationPending) {") != std::string::npos,
           "BDD: Runtime ready-to-work waveform debt does not clear until visible mini-wave presentation also settles");
-    check(windowsMain.find("state.dbSwitchSettleFramesRemaining =\n                    (std::max)(state.dbSwitchSettleFramesRemaining, 120);") != std::string::npos,
+    check(frameLoop.find("state.dbSwitchSettleFramesRemaining =\n                (std::max)(state.dbSwitchSettleFramesRemaining, 120);") != std::string::npos,
           "BDD: Runtime scan completion arms a short settle window before first-screen background cache work resumes");
     check(windowsMain.find("const int backfillThreads =\n            aura::ResolveScanBackfillWorkerThreads(\n                workerThreads, std::thread::hardware_concurrency());") != std::string::npos,
           "BDD: Runtime scan mini-cache backfill uses the unified worker-thread policy instead of a hardcoded pool");
@@ -558,20 +564,20 @@ static void checkScanDialogPrecomputeControlContract() {
           "BDD: Runtime scan mini-cache backfill starts with the computed backfill worker count");
     check(windowsMain.find("ScanForegroundWaveformDrain: scoped=%d") != std::string::npos,
           "BDD: Runtime scan path reports requested mini waveform cache as foreground completion work");
-    check(windowsMain.find("VisibleCacheMissPromotedToDecode: path=%s") != std::string::npos,
+    check(frameLoop.find("VisibleCacheMissPromotedToDecode: path=%s") != std::string::npos,
           "BDD: Runtime visible-row cache miss is promoted to source decode instead of permanent blank mini waveform");
-    check(windowsMain.find("state.postSearchMiniWaveThrottleFrames > 0 && !scanForegroundWaveformDrainActive") != std::string::npos &&
-              windowsMain.find("submitBudget = (std::min)(submitBudget, 1);") != std::string::npos,
+    check(frameLoop.find("state.postSearchMiniWaveThrottleFrames > 0 && !scanForegroundWaveformDrainActive") != std::string::npos &&
+              frameLoop.find("submitBudget = (std::min)(submitBudget, 1);") != std::string::npos,
           "BDD: Runtime search-result mini-wave fill is briefly throttled so text results can paint before decode catch-up");
-    check(windowsMain.find("visibleDecodePromotionsThisFrame < visibleDecodePromotionBudget") != std::string::npos &&
-              windowsMain.find("++visibleDecodePromotionsThisFrame;") != std::string::npos,
+    check(frameLoop.find("visibleDecodePromotionsThisFrame < visibleDecodePromotionBudget") != std::string::npos &&
+              frameLoop.find("++visibleDecodePromotionsThisFrame;") != std::string::npos,
           "BDD: Runtime visible-row cache-miss decode promotion is per-frame bounded after search refresh");
-    check(windowsMain.find("result.errorCode == \"mini_cache_miss_no_decode\"") != std::string::npos &&
-              windowsMain.find("state.waveformMiniCacheMiss.erase(result.filePath);") != std::string::npos,
+    check(frameLoop.find("result.errorCode == \"mini_cache_miss_no_decode\"") != std::string::npos &&
+              frameLoop.find("state.waveformMiniCacheMiss.erase(result.filePath);") != std::string::npos,
           "BDD: Runtime visible-row cache miss does not poison waveformMiniCacheMiss before retrying decode");
-    check(windowsMain.find("state.addPendingWaveform(result.filePath, true);") != std::string::npos,
+    check(frameLoop.find("state.addPendingWaveform(result.filePath, true);") != std::string::npos,
           "BDD: Runtime visible-row cache miss remains retryable when decode promotion is already queued");
-    check(windowsMain.find("state.waveformMiniCacheMiss.insert(result.filePath);") == std::string::npos,
+    check(frameLoop.find("state.waveformMiniCacheMiss.insert(result.filePath);") == std::string::npos,
           "BDD: Runtime visible-row cache miss never writes a permanent miss throttle");
 
     const std::string databaseSource = readFirstExistingTextFile({
@@ -999,14 +1005,14 @@ static void checkBackgroundReconcileScanToastContract() {
 }
 
 static void checkPlaybackMainDetailStaysSessionOnlyContract() {
-    const std::string windowsMain = readFirstExistingTextFile({
-        "src/WindowsMain.cpp",
-        "../src/WindowsMain.cpp",
-        "../../src/WindowsMain.cpp",
+    const std::string frameLoop = readFirstExistingTextFile({
+        "src/AppFrameLoop.cpp",
+        "../src/AppFrameLoop.cpp",
+        "../../src/AppFrameLoop.cpp",
     });
-    check(!windowsMain.empty(), "WindowsMain.cpp source is readable for playback detail contract");
+    check(!frameLoop.empty(), "AppFrameLoop.cpp source is readable for playback detail contract");
     const std::string playedBody =
-        extractFunctionBody(windowsMain, "static void PumpPlayedMetadataCache(AppState& state, bool isMouseIdle)");
+        extractFunctionBody(frameLoop, "static void PumpPlayedMetadataCache(AppState& state, bool isMouseIdle)");
     check(!playedBody.empty(), "PumpPlayedMetadataCache body can be inspected");
     check(playedBody.find("saveWaveformDetailByPath(") == std::string::npos,
           "played-file metadata cache does not persist main waveform detail");
@@ -1054,10 +1060,14 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
     const std::string removalPump = extractFunctionBody(source, "void PumpFolderSubtreeRemoval(");
     const std::string macHost = readFirstExistingTextFile({"src/platform/macos_app_host.mm"});
     const std::string windowsHost = readFirstExistingTextFile({"src/WindowsMain.cpp"});
+    const std::string libraryWork = extractFunctionBody(
+        readFirstExistingTextFile({"src/AppFrameLoop.cpp"}), "void PumpLibraryWork(");
     check(removalPump.find("state.folderRemoval.Poll(state.backfillDbGeneration)") != std::string::npos &&
               removalPump.find("FinalizeFolderSubtreeDbRemoval(state, completed->path, completed->result)") != std::string::npos &&
-              macHost.find("PumpFolderSubtreeRemoval(state);") != std::string::npos &&
-              windowsHost.find("PumpFolderSubtreeRemoval(state);") != std::string::npos,
+              macHost.find("harken::frame::PumpLibraryWork(state, false);") != std::string::npos &&
+              windowsHost.find("harken::frame::PumpLibraryWork(state, s_isIngestMode);") != std::string::npos &&
+              libraryWork.find("PumpFolderSubtreeRemoval(state);") < libraryWork.find("PumpDatabaseSwitchIfPending(state);") &&
+              libraryWork.find("PumpDatabaseSwitchIfPending(state);") != std::string::npos,
           "BDD: Both hosts finalize completed folder removal on the active library's frame");
     check(clearCacheBlock.find("clearWaveformCacheByFolder(targetPath)") == std::string::npos,
           "BDD: Folder-tree remove path does not regress to waveform-only cache clearing");

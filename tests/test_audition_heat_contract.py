@@ -25,7 +25,10 @@ class AuditionHeatContract(unittest.TestCase):
                 self.assertIsNone(re.search(r"\b(?:incrementPlayCount|RecordSuccessfulPlayStats)\(", read(path)))
         windows = read("src/WindowsMain.cpp")
         self.assertNotIn("incrementPlayCount(", windows)
-        self.assertEqual(windows.count("RecordSuccessfulPlayStats("), 1)
+        # One recording site for both hosts: the shared audio-load pump.
+        self.assertEqual(windows.count("RecordSuccessfulPlayStats("), 0)
+        self.assertEqual(read("src/platform/macos_app_host.mm").count("RecordSuccessfulPlayStats("), 0)
+        self.assertEqual(read("src/AppFrameLoop.cpp").count("RecordSuccessfulPlayStats("), 1)
 
     def test_new_label_is_in_the_standard_dictionary(self):
         entries = json.loads(read("locale/harken.ui.strings.json"))["entries"]
