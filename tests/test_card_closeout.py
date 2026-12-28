@@ -425,6 +425,36 @@ class CloseoutTests(unittest.TestCase):
         self.assertFalse(clone.exists())
         self.assert_finished(self.run_closeout())
 
+    def test_directory_now_on_another_branch_is_left_alone(self):
+        product = self.card / "build" / "app.bin"
+        product.parent.mkdir()
+        product.write_text("in use", encoding="utf-8")
+
+        def taken_over():
+            git(self.card, "switch", "-c", "someone-elses-task")
+
+        taken_over()
+        for mode in (["--check"], []):
+            self.assert_stopped(self.run_closeout(*mode), "换了分支", str(self.card))
+        self.assertEqual(self.github.actions, [])
+        git(self.card, "switch", BRANCH)
+        git(self.card, "branch", "-D", "someone-elses-task")
+        with self.during(closeout.Closeout, "run_command", taken_over):
+            self.assert_stopped(self.run_closeout(), "换了分支", str(self.card))
+        self.assertTrue(product.exists())
+        self.assertEqual(self.run_closeout("--cleaned-elsewhere", "目录已经给别的任务用了")[0], 0)
+        self.assertTrue(self.board.archived)
+        self.assertTrue(product.exists())
+        self.assertFalse(git(self.origin, "for-each-ref", "refs/heads/" + BRANCH))
+
+    def test_commits_that_were_never_merged_stop_before_anything_is_moved(self):
+        product = self.card / "build" / "app.bin"
+        product.parent.mkdir()
+        product.write_text("in use", encoding="utf-8")
+        git(self.card, "commit", "--allow-empty", "-m", "follow-up work")
+        self.assert_stopped(self.run_closeout("--retest-dir", str(self.main)), "没合入", "follow-up work", str(self.card))
+        self.assertTrue(product.exists())
+
     def test_worktree_deleted_by_hand_needs_another_checkout_for_the_retest(self):
         shutil.rmtree(self.card)
         self.assert_stopped(self.run_closeout(), "缺复测目录")

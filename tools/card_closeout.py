@@ -305,23 +305,29 @@ class Closeout:
                 if record.get("branch") == "refs/heads/" + self.branch]
 
     def card_directories(self) -> list[Path]:
-        """本卡分支在这台机器上的目录，工作树排在前面。看不到不等于已清理：在这台机器上见过、后来没了的才算。"""
+        """本卡分支在这台机器上的目录，工作树排在前面。看不到、换了分支都不等于已清理：在这台机器上见过、后来没了的才算。"""
         found = dict.fromkeys(self.worktrees())
         seen = {*self.state.get("seen", []), *map(os.path.normcase, found)}
         for path in dict.fromkeys(item["workspacePath"] for item in self.sessions if item["branchName"] == self.branch and item["workspacePath"]):
-            if Path(path).exists():
+            exists = Path(path).exists()
+            if exists and self.still_ours(Path(path).resolve()):
                 found[Path(path).resolve()] = None
                 seen.add(os.path.normcase(path))
-            elif os.path.normcase(path) in seen and Path(path).parent.is_dir():
+            elif not exists and os.path.normcase(path) in seen and Path(path).parent.is_dir():
                 say(f"卡目录 {path} 已经不在这台机器上")
-            elif self.args.cleaned_elsewhere:
-                say(f"卡目录 {path} 在这台机器上看不到，按说明当作已清理：{self.args.cleaned_elsewhere}")
             else:
-                raise Stop(f"登记过的卡目录 {path} 在这台机器上看不到，不能当作已清理",
-                           '到建它的机器上清理；核对过确实不在了，再加 --cleaned-elsewhere "<怎么核对的>"')
+                problem, step = (("换了分支，可能给别的任务用了", "还是本卡的就切回本卡分支；确认归别的任务了") if exists else
+                                 ("在这台机器上看不到", "到建它的机器上清理；核对过确实不在了"))
+                if not self.args.cleaned_elsewhere:
+                    raise Stop(f"登记过的卡目录 {path} {problem}，不能当作已清理", step + '，再加 --cleaned-elsewhere "<怎么核对的>"')
+                say(f"卡目录 {path} {problem}，按说明当作已清理：{self.args.cleaned_elsewhere}")
         if not self.args.check:
             self.remember(seen=sorted(seen))
         return [folder for folder in found if folder != self.main]
+
+    def still_ours(self, folder: Path) -> bool:
+        """没有 .git 的是上次没删完的卡目录，清理时另外说明。"""
+        return folder == self.main or not (folder / ".git").exists() or git(folder, "branch", "--show-current") == self.branch
 
     def merge(self, card: dict, receipt: dict) -> tuple[gate.PullRequest, str]:
         number, candidate = card["pullRequest"]["number"], receipt["candidateSha"]
@@ -492,6 +498,8 @@ class Closeout:
     # ---- 4. 清理 ----
 
     def clean(self) -> None:
+        cleanup.assert_feature_branch_name(self.branch, gate.BASE_REF, "card-" + self.id, "card-")
+        self.directories = self.card_directories()  # 复测要跑一阵，挪动和删除之前重新核对目录归谁
         for folder in self.directories:
             if filled(folder):
                 self.remove_directory(folder)
@@ -501,7 +509,6 @@ class Closeout:
         for folder in self.worktrees():
             self.before(f"注销已经不在的工作树 {folder}")
             git(self.main, "worktree", "remove", str(folder))
-        cleanup.assert_feature_branch_name(self.branch, gate.BASE_REF, "card-" + self.id, "card-")
         remote, local = cleanup.prove_feature_branches(self.main, self.main, self.branch, gate.BASE_REF)
         if remote or local:
             self.before("删除已合入的分支 " + self.branch)
@@ -522,7 +529,12 @@ class Closeout:
         cleanup.assert_no_card_stash(folder, self.id)
 
     def remove_directory(self, folder: Path) -> None:
+        """要拦的都在挪动文件之前拦下，清理工具删除前还会再核对一遍。"""
         self.require_nothing_left(folder)
+        base = self.latest_base(folder)
+        if not contains(folder, base, "HEAD"):
+            commits = git(folder, "log", "-5", "--format=%h %s", base + "..HEAD").splitlines()
+            raise Stop(f"{folder} 里还有没合入 {gate.BASE_REF} 的提交：" + "、".join(commits), "先确认是谁的、要不要留，处理好再运行同一条命令；脚本不会删它们")
         prefix = folder.name[:-len(self.id)]
         if not prefix or not folder.name.endswith(self.id):
             raise Stop(f"工作树还在：{folder}。它不是按「前缀＋卡号」建的卡目录，脚本不删",
@@ -608,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--retest", action="append", default=[], metavar="命令", help="合并后复测命令，可以写多次，按顺序跑")
     parser.add_argument("--retest-dir", metavar="目录", help="在哪个检出目录复测，默认用本卡工作树")
     parser.add_argument("--flaky-explained", metavar="位置", help="偶发失败写在报告哪里")
-    parser.add_argument("--cleaned-elsewhere", metavar="说明", help="别的机器上的卡目录已清理：写怎么核对的")
+    parser.add_argument("--cleaned-elsewhere", metavar="说明", help="登记过的卡目录在别的机器上清理过，或者归别的任务了：写怎么核对的")
     parser.add_argument("--service", metavar="地址", help="看板地址，默认读主仓绑定")
     parser.add_argument("--main-repository", metavar="目录", help="主仓目录，默认由脚本所在仓库推出")
     parser.add_argument("--check", action="store_true", help="只核对，不写任何东西")
