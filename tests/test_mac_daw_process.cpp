@@ -19,6 +19,16 @@ int main(int argc, char** argv) {
         if (IsMacReaperTarget(target) != (preset.id == "daw-reaper")) return 12;
     }
     std::cout << "PASS: legacy targets cannot masquerade as REAPER by changing send mode\n";
+    auto portable = kSettingsDawPresets.front().MakeTarget();
+    portable.name = "REAPER Portable";
+    portable.enabled = true;
+    if (!IsMacReaperTarget(portable)) return 13;
+    portable.processName = "REAPER";
+    const std::vector<DawTarget> migrated{kSettingsDawPresets[1].MakeTarget(), portable};
+    if (FindSettingsDawTarget(migrated, kSettingsDawPresets.front()) != migrated.begin() + 1) return 14;
+    portable.processName = "REAPERHelper";
+    if (IsMacReaperTarget(portable)) return 15;
+    std::cout << "PASS: custom name and host alias retained, helper rejected\n";
     const auto path = Platform::ReadProcessImagePath(getpid());
     if (path.status != Platform::ProcessImagePathStatus::Success) return 1;
     const auto ids = Platform::FindProcessIdsByImageName("testmacdawprocess");

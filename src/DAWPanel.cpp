@@ -407,9 +407,16 @@ bool DrawSendToDAWWidget(AppState& state, std::optional<int> fixedTarget, bool s
             const char* capTag = GetCapabilityTag(dt);
             pdl->AddText({textX, ip.y+5+nameSz.y+1}, pal.txtSub, capTag);
 
+#ifdef __APPLE__
+            // A migrated REAPER entry may not occupy the first persisted slot.
+            {
+                const auto binding = GetShortcutString(ShortcutAction::SendToDAW1);
+                const char* hint = binding.c_str();
+#else
             // Shortcut hint (slots 1-3): show full key combo for discoverability
             if (i < 3) {
                 char hint[20]; snprintf(hint, sizeof(hint), "Ctrl+Shift+%d", i+1);
+#endif
                 ImVec2 hsz = ImGui::CalcTextSize(hint);
                 float hx = ip.x + isz.x - 34 - hsz.x;  // leave room for the checkmark
                 pdl->AddText(aura::ui::TextInk::LabelOrigin(

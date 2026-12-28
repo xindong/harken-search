@@ -30,6 +30,8 @@ def test_project_send_and_shutdown():
     send = main.split("if (isReaperPipe) {", 1)[1].split("PrepareReaperBridgeForSend", 1)[0]
     assert "std::all_of" in send and "IsProjectPath(file)" in send
     assert "Platform::ReaperMac::SendProjects(files" in send
+    assert "BuildReaperBridgeProbeOptions(targetCopy)" in send
+    assert "std::filesystem::u8path(profile.resourcePath)" in send
     shutdown = read("src/platform/macos_app_host.mm").split("[self.renderTimer invalidate]", 1)[1]
     assert shutdown.index("harken::frame::ShutdownBackgroundWork(*_appState,") < shutdown.index(
         "harken::frame::ShutdownLibraryAndAudio(*_appState,")
@@ -39,7 +41,9 @@ def test_project_send_and_shutdown():
 
 def test_private_render_instance_and_same_profile_for_send():
     mac = read("src/platform/reaper_project_macos.mm")
-    assert "CreatePortName(ResourceDirectory().c_str())" in mac
+    assert "CreatePortName(resourceDirectory.c_str())" in mac
+    assert "CreatePortName(ResourceDirectory().c_str())" not in mac
+    assert "!resourceDirectory.is_absolute()" in mac
     assert "ParseInsertBatchSuccessResponse" in mac
     assert '"-newinst"' in mac and '"-cfgfile", ini.c_str()' in mac
     assert "posix_spawn(" in mac and "waitpid(pid," in mac

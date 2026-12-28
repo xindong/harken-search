@@ -51,3 +51,11 @@ def test_selected_profile_bound_to_handshake_and_audio_send():
     assert "info.st_dev" in port and "info.st_ino" in port
     bridge = (ROOT / "reaper_extension/ReaperProjectBridge_macos.inl").read_text(encoding="utf-8")
     assert "CreatePortName(root)" in bridge and "BuildHelloRequest()" in bridge
+
+
+def test_shortcut_hints_follow_the_binding_not_the_legacy_target_index():
+    assert "GetShortcutString(ShortcutAction::SendToDAW1)" in read("DAWPanel.cpp")
+    assert "GetShortcutString(g_shortcuts[i].action)" in read("main.cpp")
+    app = read("AppState.cpp")
+    assert 'label.replace(0, 4, "Cmd")' in app
+    assert "case ShortcutPreset::ProTools:" in app

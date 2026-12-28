@@ -5727,7 +5727,12 @@ static void DispatchPreparedSendToDAW(AppState& state,
                     return harken::reaper_project::IsProjectPath(file);
                 })) {
                 using Platform::ReaperMac::SendStatus;
-                const auto result = Platform::ReaperMac::SendProjects(files, status);
+                // Older project-only modules still accept inserts without the audio HELLO.
+                // Resolve the same profile as the installer without requiring that handshake.
+                const auto profile = HarkenSearch::DawBridge::ProbeReaperBridge(
+                    BuildReaperBridgeProbeOptions(targetCopy));
+                const auto result = Platform::ReaperMac::SendProjects(files, status,
+                    std::filesystem::u8path(profile.resourcePath));
                 if (result == SendStatus::Offline) status = L(ReaperProject_NoReceiver);
                 if (result == SendStatus::Unconfirmed) status = L(ReaperProject_NoReply);
                 const bool ok = result == SendStatus::Sent;
@@ -39159,16 +39164,13 @@ void RenderUI(AppState& state) {
 
             ImGui::TableNextColumn();
             // Show current binding
-            const KeyBinding& kb = (g_shortcuts[i].customKey.key != ImGuiKey_None)
-                                   ? g_shortcuts[i].customKey
-                                   : g_shortcuts[i].defaultKey;
-
+            const auto bindingText = GetShortcutString(g_shortcuts[i].action);
             // Make it clickable for editing only in edit mode
             bool isRecording = (recordingShortcutIndex == i);
             ImGui::PushID(i);
 
             if (!shortcutsEditable) {
-                ImGui::Text("%s", kb.toString().c_str());
+                ImGui::Text("%s", bindingText.c_str());
                 if (g_shortcuts[i].customKey.key != ImGuiKey_None) {
                     ImGui::SameLine();
                     ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "*");
@@ -39178,14 +39180,14 @@ void RenderUI(AppState& state) {
             } else {
                 if (g_shortcuts[i].customKey.key != ImGuiKey_None) {
                     // Custom binding - show in green
-                    if (ImGui::Selectable(kb.toString().c_str(), false, ImGuiSelectableFlags_None, ImVec2(100, 0))) {
+                    if (ImGui::Selectable(bindingText.c_str(), false, ImGuiSelectableFlags_None, ImVec2(100, 0))) {
                         recordingShortcutIndex = i;
                     }
                     ImGui::SameLine();
                     ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "*");
                 } else {
                     // Default binding
-                    if (ImGui::Selectable(kb.toString().c_str(), false, ImGuiSelectableFlags_None, ImVec2(100, 0))) {
+                    if (ImGui::Selectable(bindingText.c_str(), false, ImGuiSelectableFlags_None, ImVec2(100, 0))) {
                         recordingShortcutIndex = i;
                     }
                 }
@@ -39193,6 +39195,12 @@ void RenderUI(AppState& state) {
             ImGui::PopID();
 
             ImGui::TableNextColumn();
+#ifdef __APPLE__
+            if (g_shortcuts[i].action == ShortcutAction::SendToDAW1 ||
+                g_shortcuts[i].action == ShortcutAction::SpotToDAW)
+                ImGui::TextDisabled(L(DawMac_SendHint), "REAPER");
+            else
+#endif
             ImGui::TextDisabled("%s", GetLocalizedString(g_shortcuts[i].description));
 
             ImGui::TableNextColumn();
