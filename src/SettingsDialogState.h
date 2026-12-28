@@ -11,6 +11,7 @@
 #include "SettingsCatalog.h"
 #include "ShowManagerHotkeyInput.h"
 #include "SettingsDawTargets.h"
+#include "SettingsLayout.h"
 #include "BuiltinThemeScheme.h"
 #include "ThemeSchedule.h"
 #include "ThemeSchedulePaletteCodec.h"
@@ -18,6 +19,7 @@
 #include "ThemeLibraryFiles.h"
 #include "platform/filesystem.h"
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <string>

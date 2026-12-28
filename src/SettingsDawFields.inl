@@ -382,7 +382,9 @@ auto drawDawFields=[&](const std::string& id,float controlW) {
         if (su::kSettingsDawPresets[index].id!=id) continue;
         auto& target=editor.dawTargets.Value()[index];
         const bool reaper=index==0;
-        ImGui::Checkbox(L(DawPrefs_EnableSend), &target.enabled);
+        const float checkWidth=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x;
+        const auto sendCaption=WrapSettingsCaption(L(DawPrefs_EnableSend),controlW-2.f-checkWidth);
+        ImGui::Checkbox(sendCaption.c_str(), &target.enabled);
         su::Observe((id+"-enabled").c_str());
         const auto previousPath=target.exePath;
         ImGui::SetNextItemWidth(controlW-2);
@@ -400,7 +402,9 @@ auto drawDawFields=[&](const std::string& id,float controlW) {
             if (!picked.empty()) target.exePath=picked;
         }
         su::Observe((id+"-browse").c_str());
-        ImGui::SameLine();
+        const float pathActions=aura::ui::FittedActionButtonSize(L(DawPrefs_Browse)).x+
+            ImGui::GetStyle().ItemSpacing.x+aura::ui::FittedActionButtonSize(L(DawPrefs_Clear)).x;
+        if (pathActions<=controlW-2.f) ImGui::SameLine();
         if (aura::ui::SmallActionButton(L(DawPrefs_Clear))) target.exePath.clear();
         if (reaper) {
             if (target.exePath.empty() && g_reaperSetupPageStatus && g_reaperSetupStatusPath.empty() &&
