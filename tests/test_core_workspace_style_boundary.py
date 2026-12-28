@@ -1289,3 +1289,67 @@ def test_slash_commands_take_precedence_over_the_search_tooltip():
     assert "commandWidth(cmd->description)" in popup and "commandWidth(cmd->syntaxHint)" in popup
     assert "std::max(22.0f, ImGui::GetTextLineHeight() + 4.0f)" in popup
     assert "acceptCommandBySelected();" in popup
+
+
+def test_clip_controls_in_real_imgui_frames(tmp_path):
+    """Build the actual main.cpp layout statements without launching the application.
+
+    The three rows live inside a single large UI function. Keep the sizing, wrapping,
+    placement and popup guards verbatim. Stop at click handlers so this test cannot
+    download a model, change a preset or open a folder.
+    """
+    import subprocess
+    import sys
+
+    source = read(MAIN_CPP)
+    model = between(source, 'const char* modelNames[] = { "tiny"', 'Platform::OpenInFileManager(modelDir);')
+    editor = between(source, "// Shortcuts dialog", "// Table of shortcuts")
+    search = between(source, "const float kHistoryButtonWidth", "const float searchAndHistoryRightX")
+    popup = between(source, "// CMD_MENU popup", "// Render suggestion popup")
+
+    def emit(name, body):
+        (tmp_path / f"{name}.inc").write_text(body, encoding="utf-8")
+
+    emit("helpers", between(source, "static void ScanDialogNextAction(float width) {", "\n}") + "\n}\n" +
+         between(source, "static const char* GetAIModelSizeLabel(", "\n}") + "\n}\n")
+    emit("model", between(model, "ImGui::AlignTextToFramePadding();", "const bool downloading =") +
+         'Item("model title");\n' +
+         between(model, "const char* status =", "const float linkWidth =") +
+         'Item("model status");\n' +
+         between(model, "const float linkWidth =", "if (ImGui::Combo(") +
+         between(model, 'ImGui::Combo("##AIModelSelect"', ") {") + ";\nImGui::EndDisabled();\n")
+    emit("download", between(model, "char modelButtonLabel[", "if (aura::ui::ActionButton("))
+    emit("directory", between(model, "ScanDialogNextAction(linkWidth);", "if (aura::ui::SmallActionButton("))
+    emit("shortcut_size", between(editor, "const float shortcutWidth =", "BeginTransientScrollbarWindow("))
+    emit("shortcut_hint", between(editor, "ImGui::TextWrapped(", "// F-027:"))
+    emit("shortcut_row", between(editor, "static int currentPreset =", "if (ImGui::Combo(") +
+         between(editor, "ImGui::Combo(L(Main_PresetSchemeCombo)", ") {") + ";\n")
+    emit("restore", between(editor, "ScanDialogNextAction(restoreWidth);", "if (aura::ui::ActionButton("))
+    emit("help", between(search, "if (HoveredForHelp())", "ImGui::PushTextWrapPos(") + "return true; }}\n")
+    # Intercept each text draw at the position chosen by the popup, before clipping.
+    emit("popup", between(popup, "ImGuiWindowFlags flags =", "ImGui::EndPopup();")
+         .replace("dl->AddText(", "CheckColumn(dl, ") +
+         "ImGui::EndPopup(); }\n" + between(popup, "ImGui::PopStyleColor(2);", "} else if (ImGui::IsPopupOpen"))
+
+    subprocess.run([sys.executable, ROOT / "tools/generate_localization.py",
+                    "--ledger", ROOT / "locale/harken.ui.strings.json",
+                    "--generate", "--output-dir", tmp_path], check=True)
+    (tmp_path / "CMakeLists.txt").write_text("""
+cmake_minimum_required(VERSION 3.16)
+project(ClipLayout LANGUAGES CXX)
+set(imgui "${root}/thirdparty/imgui")
+add_executable(layout "${root}/tests/clip_layout_probe.cpp"
+    "${root}/src/Localization.cpp" "${root}/src/SearchCommands.cpp"
+    "${imgui}/imgui.cpp" "${imgui}/imgui_draw.cpp" "${imgui}/imgui_widgets.cpp" "${imgui}/imgui_tables.cpp")
+target_compile_features(layout PRIVATE cxx_std_17)
+target_include_directories(layout PRIVATE . "${root}/src" "${imgui}")
+if(MSVC)
+    target_compile_options(layout PRIVATE /utf-8)
+endif()
+enable_testing()
+add_test(NAME clip_layout COMMAND layout WORKING_DIRECTORY "${root}")
+""", encoding="utf-8")
+    subprocess.run(["cmake", "-S", ".", "-B", "build", f"-Droot:PATH={ROOT}"], cwd=tmp_path, check=True)
+    subprocess.run(["cmake", "--build", "build", "--config", "Debug", "--parallel", "4"],
+                   cwd=tmp_path, check=True)
+    subprocess.run(["ctest", "-C", "Debug", "-V", "--no-tests=error"], cwd=tmp_path / "build", check=True)
