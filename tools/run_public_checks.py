@@ -30,6 +30,7 @@ TESTS = (
     "tests/test_localization_purity.py",
     "tests/test_repository_update_migration.py",
     "tests/test_build_update_manifest.py",
+    "tests/test_hub_install_manifest.py",
     "tests/test_update_product_composition.py",
     "tests/test_sidebar_metadata_picker_contract.py",
     "tests/test_release_history_website_contract.py",

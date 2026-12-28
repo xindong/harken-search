@@ -37,6 +37,7 @@ python tools/remove_card_directory.py --workspace-root "<absolute-parent>" --car
 Windows quick build / packaging guide:
 
 - [BUILD_WINDOWS.md](BUILD_WINDOWS.md)
+- [Windows 安装说明](docs/manual/windows-install.md)
 - [Optional local MCP connector](docs/manual/external-ai-mcp.md)
 - [Plugin development](sdk/README.md)
 - [Harken Loopback, the first plugin](plugins/loopback/README.md)
