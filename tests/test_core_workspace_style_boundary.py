@@ -471,7 +471,15 @@ def test_standalone_status_bar_anchors_to_the_full_dock_column_bottom():
 def test_docked_results_budget_uses_the_real_table_and_the_splitter_limit():
     main = read(MAIN_CPP)
     budget = between(main, "const ImGuiID resultsHeightId =", "const float waveBandHeight =")
-    assert "CanFitDockedWaveform(roomWithWaveform, minWaveformH, requiredResultsH)" in budget
+    assert "minContentHeight = std::max(requiredResultsH," in budget
+    assert "MinimumDockBandSpace(" in budget and "playlistQuickBarHeight - minimumBands" in budget
+    assert "CanFitDockedWaveform(" in budget
+    assert "roomWithWaveform, dockedWaveformFloor, requiredResultsH > 0.0f ? minContentHeight : 0.0f" in budget
+    assert "showDockedWaveform ? dockedWaveformFloor : 0.0f" in budget
+    assert "measuringWithBands = minimumBands > 0.0f && requiredResultsH <= 0.0f" in budget
+    assert "!measuringWithBands && harken::results::CanFitDockedWaveform(" in budget
+    assert "std::max(minContentHeight, bandAvailableHeight - minimumBands) : minContentHeight" in budget
+    assert "bandCenterWidth, bandCenterFloor);" in budget
     assert "harken::results::LimitWaveformForRow(" in budget
     assert "GetFloat(resultsHeightId)" in budget
     assert "std::min(desiredWaveformH, maxWaveformH)" in budget
@@ -481,9 +489,11 @@ def test_docked_results_budget_uses_the_real_table_and_the_splitter_limit():
     assert "rowMetrics.rowHeight" in table and "ScrollbarSizes.y" in table
     jump = between(table, "if (state.scrollToSelected &&", "ImGuiListClipper clipper;")
     assert "InnerClipRect.Max.y - librarySwitchBodyTop" in jump
-    assert "bodyH < 2.0f * actualRowHeight" in jump
-    assert jump.index("ImGui::SetScrollY(targetY);") < jump.index("state.scrollToSelected = false;")
-    assert "targetY - ImGui::GetWindowHeight() * 0.5f" in jump
+    assert "state.scrollToSelected = harken::results::ScrollToSelectedRow(" in jump
+    assert "state.selectedResultIndex, actualRowHeight, bodyH, state.viewMode == ViewMode::Database" in jump
+    layout = read(ROOT / "src" / "ui" / "ResultsPanelLayout.h")
+    assert "database && bodyHeight < 2.0f * rowHeight" in layout
+    assert "targetY - ImGui::GetWindowHeight() * 0.5f" in layout
     home = between(main, "renderLeftColumn(renderDockTabsInShell);", "// Right Column - File Info")
     assert home.index("renderResultsSurface(centerWidth,") < home.index("SetFloat(resultsHeightId,")
     assert main.count("SetFloat(resultsHeightId,") == 1  # floating copies cannot replace the home measurement

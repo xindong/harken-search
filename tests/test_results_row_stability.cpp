@@ -3,6 +3,7 @@
 // the row past that pitch, and the list then slides against the scrollbar a
 // little more on every scroll step.
 #include "ui/AuditionHeat.h"
+#include "ui/ResultsPanelLayout.h"
 #include "ui/ResultsRowMetrics.h"
 
 #include "imgui.h"
@@ -46,6 +47,9 @@ struct TableProbe {
     float scrollMaxY = 0.0f;
     int fullVisibleRows = 0;
     float viewportHeight = 0.0f;
+    int selected = -1;
+    bool scrollToSelected = false;
+    bool selectedFullyVisible = false;
 };
 
 void RenderFrame(const char* tableName, TableProbe& probe, float requestedScrollY) {
@@ -57,9 +61,13 @@ void RenderFrame(const char* tableName, TableProbe& probe, float requestedScroll
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                  ImGuiWindowFlags_NoSavedSettings);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(4.0f, probe.cellPaddingY));
-    const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg |
-        ImGuiTableFlags_BordersOuter | ImGuiTableFlags_SizingFixedFit;
-    if (ImGui::BeginTable(tableName, 4, flags, ImVec2(0.0f, 0.0f))) {
+    // The file table has a horizontal scrollbar as well as a frozen header.
+    // Both affect the last row's clip boundary and maximum scroll offset.
+    const bool fileTable = probe.selected >= 0;
+    const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | harken::results::TableOuterFlags(false) |
+        (fileTable ? ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingStretchProp
+                   : ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit);
+    if (ImGui::BeginTable(tableName, 4, flags, ImVec2(0.0f, 0.0f), fileTable ? 1700.0f : 0.0f)) {
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Wave", ImGuiTableColumnFlags_WidthFixed, 200.0f);
         ImGui::TableSetupColumn("Length", ImGuiTableColumnFlags_WidthFixed, 90.0f);
@@ -73,7 +81,13 @@ void RenderFrame(const char* tableName, TableProbe& probe, float requestedScroll
         const float bodyBottom = table->InnerClipRect.Max.y;
         probe.viewportHeight = bodyBottom - bodyTop;
         probe.fullVisibleRows = 0;
-        ImGui::SetScrollY(requestedScrollY);
+        probe.selectedFullyVisible = false;
+        if (probe.selected < 0) {
+            ImGui::SetScrollY(requestedScrollY);
+        } else if (probe.scrollToSelected) {
+            probe.scrollToSelected = harken::results::ScrollToSelectedRow(
+                probe.selected, probe.rowHeight, probe.viewportHeight, true);
+        }
         probe.scrollMaxY = ImGui::GetScrollMaxY();
         probe.scrollY = ImGui::GetScrollY();
         probe.drawn.clear();
@@ -88,15 +102,21 @@ void RenderFrame(const char* tableName, TableProbe& probe, float requestedScroll
                 ImGui::TableNextRow(0, probe.rowHeight);
                 const float rowTop = table->RowPosY1;
                 probe.drawn.push_back({i, rowTop});
-                if (rowTop >= bodyTop && rowTop + probe.rowHeight <= bodyBottom)
+                if (rowTop >= bodyTop && rowTop + probe.rowHeight <= bodyBottom) {
                     ++probe.fullVisibleRows;
+                    if (i == probe.selected) probe.selectedFullyVisible = true;
+                }
                 ImGui::TableNextColumn();
                 ImGui::PushID(i);
-                ImGui::Selectable("##RowSelect", false,
+                ImGui::Selectable("##RowSelect", i == probe.selected,
                                   ImGuiSelectableFlags_SpanAllColumns |
                                   ImGuiSelectableFlags_AllowOverlap,
                                   ImVec2(0.0f, probe.rowContentHeight));
                 ImGui::PopID();
+                if (i == probe.selected && probe.scrollToSelected) {
+                    ImGui::SetScrollHereY(0.5f);
+                    probe.scrollToSelected = false;
+                }
                 ImGui::TableNextColumn();
                 ImGui::Dummy(ImVec2(200.0f, probe.rowContentHeight));
                 ImGui::TableNextColumn();
@@ -195,6 +215,45 @@ void TestSpaceForOneDockedResult() {
     Check(CanFitDockedWaveform(403, 144, 220), "keep the existing 150% minimum-window layout");
     Check(CanFitDockedWaveform(140, 192, 0), "no measured file row keeps the existing visibility rule");
     Check(Near(HeightForFirstRow(201, 80, 0, 4, 2), 291), "custom pitch and no scrollbar");
+}
+
+void TestSelectionUnderFrozenHeader(float scale) {
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    io.DisplaySize = ImVec2(900.0f, 150.0f);
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImFontConfig font;
+    font.SizePixels = 18.0f;
+    io.Fonts->AddFontDefault(&font);
+    ImGui::GetStyle().FontSizeBase = font.SizePixels;
+    ImGui::GetStyle().FontScaleMain = scale;
+    const auto metrics = harken::results::ComputeRowMetrics(28, 18 * scale, 18 * scale, scale);
+    TableProbe probe;
+    probe.rowCount = 3;
+    probe.selected = 0;
+    probe.rowHeight = metrics.rowHeight;
+    probe.cellPaddingY = metrics.cellPaddingY;
+    probe.rowContentHeight = metrics.rowContentHeight;
+    auto frame = [&]() { RenderFrame("OneRowSelection", probe, 0.0f); };
+    for (int i = 0; i < 4; ++i) frame();
+    // Leave only the two spare points measured in the high-scale workspace.
+    io.DisplaySize.y += probe.rowHeight + 2.0f - probe.viewportHeight;
+    for (int i = 0; i < 4; ++i) frame();
+    Check(Near(probe.viewportHeight, probe.rowHeight + 2.0f),
+          "frozen header leaves room for just one full row");
+    for (int index : {0, 1, 2, 1, 0}) {
+        probe.selected = index;
+        probe.scrollToSelected = true;
+        frame(); // A single key press queues a jump for the next frame.
+        Check(!probe.scrollToSelected, "compact navigation leaves no deferred center request");
+        for (int i = 0; i < 3; ++i) {
+            frame();
+            Check(probe.selectedFullyVisible, "selected row stays between the header and body bottom");
+        }
+    }
+    ImGui::DestroyContext();
 }
 
 void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell,
@@ -332,6 +391,8 @@ void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell,
 int main() {
     TestRowMetricsKeepEveryCellInsideTheRow();
     TestSpaceForOneDockedResult();
+    TestSelectionUnderFrozenHeader(1.75f);
+    TestSelectionUnderFrozenHeader(2.0f);
     TestDrawnPitchTracksTheClipperWhileScrolling(false);
     TestDrawnPitchTracksTheClipperWhileScrolling(false, 16.0f, 0.9f);
     // Sensitivity guard: the same fixture must observe the growth when the heat

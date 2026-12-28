@@ -42206,19 +42206,32 @@ void RenderUI(AppState& state) {
     // The table renders after this budget. Read its last measured height from
     // the workspace, never from a floating copy or the saved splitter setting.
     const ImGuiID resultsHeightId = ImGui::GetID("##ResultsHeightForOneRow");
-    const float requiredResultsH = state.viewMode == ViewMode::Database && state.totalFileCount > 0
-        ? ImGui::GetStateStorage()->GetFloat(resultsHeightId) : 0.0f;
+    const bool hasDatabaseRows = state.viewMode == ViewMode::Database && state.totalFileCount > 0;
+    const float requiredResultsH = hasDatabaseRows ? ImGui::GetStateStorage()->GetFloat(resultsHeightId) : 0.0f;
     const float minWaveformH = workspacePx(96.0f);
     const float playlistQuickBarHeight = state.settings.showPlaylistQuickBar ? workspacePx(36.0f) : 0.0f;
     const float waveShellPad = aura::ui::workspace::kCoreWorkspaceMetrics.space4;
     const float dockedGap = WorkspacePanelGapPx() - 2.0f * waveShellPad;
     constexpr float kDockedBottomReserve = 1.0f;
+    const float bandCenterWidth = std::max(1.0f, mainWorkW -
+        (leftDockSlotRequired ? leftDockColumnWidth + splitterWidth : 0.0f) -
+        (rightDockSlotRequired ? rightDockColumnWidth + splitterWidth : 0.0f));
+    const float minContentHeight = std::max(requiredResultsH,
+        layoutVeryShortHeight ? 240.0f : (layoutShortHeight ? 220.0f : 200.0f));
+    const float dockedWaveformFloor = std::max(layoutShortHeight ? 96.0f : 150.0f,
+        requiredResultsH > 0.0f ? minWaveformH : 0.0f);
+    const float minimumBands = hasDatabaseRows ? aura::ui::dock::MinimumDockBandSpace(
+        g_dockLayout, viewport->DpiScale, bandCenterWidth) : 0.0f;
+    // A tall saved dock can clip the entire table before it can report its
+    // header height. Give the first measurement the space above the band floors.
+    const bool measuringWithBands = minimumBands > 0.0f && requiredResultsH <= 0.0f;
     // Keep the existing short-window layout until both the minimum waveform
     // and a complete row fit. Ignore transient startup offsets for this choice.
-    const float roomWithWaveform = mainWorkH - workspaceHeaderHeight - playlistQuickBarHeight
+    const float roomWithWaveform = mainWorkH - workspaceHeaderHeight - playlistQuickBarHeight - minimumBands
         - dockedGap - kDockedBottomReserve;
     const bool showDockedWaveform = state.panelWaveform.visible && !state.panelWaveform.floating &&
-        !layoutVeryShortHeight && harken::results::CanFitDockedWaveform(roomWithWaveform, minWaveformH, requiredResultsH);
+        !layoutVeryShortHeight && !measuringWithBands && harken::results::CanFitDockedWaveform(
+            roomWithWaveform, dockedWaveformFloor, requiredResultsH > 0.0f ? minContentHeight : 0.0f);
     const float waveformPanelGapReserve = showDockedWaveform ? dockedGap : 0.0f;
     const float bottomLayoutReserve = showDockedWaveform ? kDockedBottomReserve : 13.0f;
     const float startupListOffsetReserve = 15.0f * (1.0f - t);
@@ -42231,19 +42244,19 @@ void RenderUI(AppState& state) {
         reservedTaskRowsHeight;
     const float statusBottomLayoutReserve =
         showDockedWaveform ? 0.0f : std::max(2.0f, ImGui::GetStyle().FramePadding.y + 1.0f);
-    const float minContentHeight = layoutVeryShortHeight ? 240.0f : (layoutShortHeight ? 220.0f : 200.0f);
     const float baseOverhead = workspaceHeaderHeight + reservedStatusBarHeight +
         waveformPanelGapReserve + statusBottomLayoutReserve + startupListOffsetReserve +
         startupWaveformOffsetReserve + bottomLayoutReserve;
-    const float minimumWaveform = showDockedWaveform ? (layoutShortHeight ? 96.0f : 150.0f) : 0.0f;
-    const float bandAvailableHeight = mainWorkH - baseOverhead - playlistQuickBarHeight - minimumWaveform;
-    const float bandCenterWidth = std::max(1.0f, mainWorkW -
-        (leftDockSlotRequired ? leftDockColumnWidth + splitterWidth : 0.0f) -
-        (rightDockSlotRequired ? rightDockColumnWidth + splitterWidth : 0.0f));
+    const float minimumWaveform = showDockedWaveform ? dockedWaveformFloor : 0.0f;
+    // A transient startup offset must not permanently float a docked panel.
+    const float bandAvailableHeight = mainWorkH - baseOverhead - playlistQuickBarHeight - minimumWaveform
+        + (hasDatabaseRows ? startupListOffsetReserve + startupWaveformOffsetReserve : 0.0f);
+    const float bandCenterFloor = measuringWithBands
+        ? std::max(minContentHeight, bandAvailableHeight - minimumBands) : minContentHeight;
     const auto dockBandReserve = aura::ui::dock::ResolveDockBandReserve(
         g_dockLayout, dockSavedHeight, std::clamp(mainWorkH * .20f, 96.0f, 240.0f),
         viewport->DpiScale, bandAvailableHeight,
-        bandCenterWidth, minContentHeight);
+        bandCenterWidth, bandCenterFloor);
     const auto floatOverflowBand = [&](aura::ui::dock::DockSide side, bool overflow) {
         if (!overflow || mainWorkH <= 0.0f) return; // back from being minimized, the first frame has no size yet
         struct Entry { const char* id; PanelState* panel; };
@@ -47471,16 +47484,9 @@ void RenderUI(AppState& state) {
                 // 随机播放等场景：先跳到目标行附近，确保 Clipper 能渲染到它
                 if (state.scrollToSelected && state.selectedResultIndex >= 0 &&
                     state.selectedResultIndex < (int)state.searchResults.size()) {
-                    const float targetY = state.selectedResultIndex * actualRowHeight;
                     const float bodyH = ImGui::GetCurrentTable()->InnerClipRect.Max.y - librarySwitchBodyTop;
-                    if (state.viewMode == ViewMode::Database && bodyH < 2.0f * actualRowHeight) {
-                        // Centering in the whole table can leave two partial rows
-                        // under the frozen header. Align the selected row instead.
-                        ImGui::SetScrollY(targetY);
-                        state.scrollToSelected = false;
-                    } else {
-                        ImGui::SetScrollY(std::max(0.0f, targetY - ImGui::GetWindowHeight() * 0.5f));
-                    }
+                    state.scrollToSelected = harken::results::ScrollToSelectedRow(
+                        state.selectedResultIndex, actualRowHeight, bodyH, state.viewMode == ViewMode::Database);
                 }
 
                 ImGuiListClipper clipper;
