@@ -99,24 +99,24 @@
         const auto linkRoot=HarkenSearch::ExternalAiLinkRootFor(page.settings.roots);
         linkTarget.rootPath=linkRoot.path;
         linkTarget.settingsPath=page.documentPath;
-        const float rowRight=ImGui::GetWindowContentRegionMax().x;
-        // 所有右侧控件共用同一条右边缘：内缩 12px，文字先量宽再定位。
-        const float edgeRight=rowRight-12.f;
-        auto placeRight=[&](float width) { ImGui::SameLine(std::max(ImGui::GetCursorPosX(),edgeRight-width)); };
+        const float rowLeft=ImGui::GetCursorPosX();
+        const float edgeRight=rowLeft+ImGui::GetContentRegionAvail().x-12.f;
+        const float available=edgeRight-rowLeft;
+        // Align at the same right inset. A long translation or a wrapped
+        // description must not be overpainted by the next action.
+        auto placeRight=[&](float width) {
+            const float x=std::max(rowLeft,edgeRight-width);
+            const float lastRight=ImGui::GetItemRectMax().x-ImGui::GetCursorScreenPos().x+ImGui::GetCursorPosX();
+            if (x>=lastRight+8.f) ImGui::SameLine(x);
+            else ImGui::SetCursorPosX(x);
+        };
         const ImVec2 framePadding=ImGui::GetStyle().FramePadding;
         auto smallActionWidth=[&](const char* label) {
             return ImGui::CalcTextSize(label,nullptr,true).x+2.f*framePadding.x;
         };
-        auto itemCenterY=[]() {
-            return (ImGui::GetItemRectMin().y+ImGui::GetItemRectMax().y)*.5f;
-        };
-        auto placeCenteredY=[](float centerY,float height) {
-            ImVec2 position=ImGui::GetCursorScreenPos();
-            position.y=centerY-height*.5f;
-            ImGui::SetCursorScreenPos(position);
-        };
         auto sectionHeading=[&](const char* number,const char* title,const char* meta,bool showSeparator=true) {
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(8.f,4.f));
+            ImGui::PushTextWrapPos(edgeRight);
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(theme.controlAccent,"%s",number);
             ImGui::SameLine();
@@ -125,9 +125,10 @@
             ImGui::PopFont();
             if (meta && *meta) {
                 const float metaWidth=ImGui::CalcTextSize(meta).x;
-                ImGui::SameLine(std::max(ImGui::GetCursorPosX()+16.f,edgeRight-metaWidth));
+                placeRight(metaWidth);
                 ImGui::TextDisabled("%s",meta);
             }
+            ImGui::PopTextWrapPos();
             ImGui::PopStyleVar();
             if (showSeparator) {
                 ImGui::PushStyleColor(ImGuiCol_Separator,theme.chromeBorder);
@@ -137,7 +138,9 @@
         };
         auto copyable=[&](const char* label,const std::string& value,const char* copyId) {
             const char* copyLabel=L(AI_CopyMenu);
+            ImGui::PushTextWrapPos(edgeRight);
             ImGui::TextDisabled("%s",label);
+            ImGui::PopTextWrapPos();
             placeRight(smallActionWidth(copyLabel));
             ImGui::PushID(copyId);
             if (aura::ui::SmallActionButton(copyLabel)) ImGui::SetClipboardText(value.c_str());
@@ -146,31 +149,43 @@
             ImGui::TextWrapped("%s",value.c_str());
         };
 
-        // —— 连接状态横条：左边当前库，右边开关组，一行放完 ——
-        ImVec4 bandBg=theme.dialogPanelBG; bandBg.w=1.0f;
-        ImGui::PushStyleColor(ImGuiCol_ChildBg,bandBg);
-        ImGui::BeginChild("##ext-ai-status",ImVec2(0,52),false,
-            ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
+        // Keep the switch in the parent's scroll range. A fully clipped child
+        // skips its contents, so it cannot provide the switch's geometry.
         {
+            const ImVec2 origin=ImGui::GetCursorScreenPos();
+            const float bandWidth=ImGui::GetContentRegionAvail().x;
+            const float innerWidth=bandWidth-24.f;
+            const char* libraryLabel=L(ExtAi_CurrentLibrary);
+            const char* allowLabel=L(ExtAi_Enabled);
             const char* stateText=page.settings.enabled?L(ExtAi_StateOn):L(ExtAi_StateOff);
-            const float switchSlotWidth=44.f;
-            const float clusterWidth=ImGui::CalcTextSize(L(ExtAi_Enabled)).x+8.f+
-                ImGui::CalcTextSize(stateText).x+10.f+switchSlotWidth;
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY()+8.f);
-            ImGui::SetCursorPosX(12.f);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("%s",L(ExtAi_CurrentLibrary));
-            ImGui::SameLine();
+            const float libraryWidth=ImGui::CalcTextSize(libraryLabel).x+8.f+ImGui::CalcTextSize(libraryName.c_str()).x;
+            const auto line=su::ResolveStatusLine(bandWidth,libraryWidth,ImGui::CalcTextSize(allowLabel).x,
+                ImGui::CalcTextSize(stateText).x);
+            const auto caption=WrapSettingsCaption(allowLabel,line.captionWidth);
+            const float captionH=ImGui::CalcTextSize(caption.c_str()).y;
+            const bool wrapLibrary=libraryWidth>innerWidth;
+            const float libraryH=wrapLibrary
+                ? ImGui::CalcTextSize(libraryLabel,nullptr,false,innerWidth).y+ImGui::GetStyle().ItemSpacing.y+
+                  ImGui::CalcTextSize(libraryName.c_str(),nullptr,false,innerWidth).y+6.f
+                : (line.libraryBelow?ImGui::GetTextLineHeight()+6.f:0.f);
+            const float bandHeight=std::max(52.f,captionH+libraryH+16.f);
+            const float y=origin.y+(bandHeight-captionH-libraryH)*.5f;
+            ImVec4 bandBg=theme.dialogPanelBG; bandBg.w=1.f;
+            ImGui::GetWindowDrawList()->AddRectFilled(origin,ImVec2(origin.x+bandWidth,origin.y+bandHeight),
+                ImGui::GetColorU32(bandBg));
+            ImGui::SetCursorScreenPos(ImVec2(origin.x+12.f,line.libraryBelow?y+captionH+6.f:y));
+            ImGui::PushTextWrapPos(edgeRight);
+            ImGui::TextDisabled("%s",libraryLabel);
+            if (!wrapLibrary) ImGui::SameLine(0.f,8.f);
+            else ImGui::SetCursorPosX(rowLeft+12.f);
             ImGui::TextUnformatted(libraryName.c_str());
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX()+24.f,edgeRight-24.f-clusterWidth));
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(L(ExtAi_Enabled));
-            ImGui::SameLine();
-            ImGui::AlignTextToFramePadding();
+            ImGui::PopTextWrapPos();
+            ImGui::SetCursorScreenPos(ImVec2(origin.x+line.captionX,y));
+            ImGui::TextUnformatted(caption.c_str());
+            ImGui::SetCursorScreenPos(ImVec2(origin.x+line.stateX,y));
             ImGui::TextDisabled("%s",stateText);
             su::Observe("ext-ai-master-state");
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX(),edgeRight-24.f-switchSlotWidth));
-            placeCenteredY(ImGui::GetWindowPos().y+ImGui::GetWindowHeight()*.5f,18.f);
+            ImGui::SetCursorScreenPos(ImVec2(origin.x+line.toggleX,y+(ImGui::GetTextLineHeight()-18.f)*.5f));
             bool enabled=page.settings.enabled;
             if (aura::ui::Toggle("##ext-ai-enabled",&enabled)) {
                 std::string error;
@@ -188,9 +203,9 @@
                 }
             }
             su::Observe("ext-ai-enabled");
+            ImGui::SetCursorScreenPos(origin);
+            ImGui::Dummy(ImVec2(bandWidth,bandHeight));
         }
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
 
         // —— 可操作目录 ——
         ImGui::Dummy(ImVec2(0,10));
@@ -204,7 +219,9 @@
         snprintf(folderMeta,sizeof(folderMeta),L(ExtAi_FolderCountFmt),tickedCount);
         const char* addLabel=L(ExtAi_AddRoot);
         ImGui::AlignTextToFramePadding();
+        ImGui::PushTextWrapPos(edgeRight);
         ImGui::TextDisabled("%s · %s：%s",folderMeta,L(Set_FolderTreePathMode),pathModeLabel);
+        ImGui::PopTextWrapPos();
         su::Observe("ext-ai-directory-summary");
         placeRight(addButtonSize.x);
         const bool addClicked=aura::ui::ActionButton(addLabel,addButtonSize);
@@ -231,13 +248,15 @@
         if (ImGui::BeginTable("##ext-ai-folders",3,
                 ImGuiTableFlags_BordersOuter|ImGuiTableFlags_BordersInnerH|
                 ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoSavedSettings)) {
-            ImGui::TableSetupColumn("##folder-tick",ImGuiTableColumnFlags_WidthFixed,26.0f);
+            ImGui::TableSetupColumn("##folder-tick",ImGuiTableColumnFlags_WidthFixed,std::max(26.f,ImGui::GetFrameHeight()));
             ImGui::TableSetupColumn("##folder-path",ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("##folder-action",ImGuiTableColumnFlags_WidthFixed,64.0f);
+            ImGui::TableSetupColumn("##folder-action",ImGuiTableColumnFlags_WidthFixed,std::max(64.f,smallActionWidth(L(Main_RemoveBtn2))+2.f));
             if (page.settings.roots.empty()) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(1);
+                ImGui::PushTextWrapPos(0.f);
                 ImGui::TextDisabled("%s",L(ExtAi_NoRoots));
+                ImGui::PopTextWrapPos();
             }
             for (std::size_t index=0; index<page.settings.roots.size(); ++index) {
                 ImGui::PushID(static_cast<int>(index));
@@ -289,14 +308,14 @@
         const bool linkReady=page.settings.enabled&&!page.dirty&&hasConnector&&
             !linkTarget.libraryId.empty()&&
             !linkTarget.databasePath.empty()&&!linkTarget.rootPath.empty()&&!linkTarget.settingsPath.empty();
+        ImGui::PushTextWrapPos(edgeRight);
         if (!hasConnector) {
             ImGui::TextDisabled("%s",L(ExtAi_ConnectNoExe));
-            ImGui::PushTextWrapPos(0.0f);
             ImGui::TextDisabled("%s",linkTarget.executablePath.c_str());
-            ImGui::PopTextWrapPos();
         } else if (!linkReady) {
             ImGui::TextDisabled("%s",L(ExtAi_ConnectNotReady));
         }
+        ImGui::PopTextWrapPos();
         struct ClientCleanupFailure {
             bool revoked;
             std::string detail;
@@ -462,35 +481,45 @@
         const char* capabilityLabels[]{L(ExtAi_CapSearchAudio),L(ExtAi_CapFindSimilar),L(ExtAi_CapFindFolders),
             L(ExtAi_CapReadFileName),L(ExtAi_CapReadMetadata),L(ExtAi_CapEditMetadata),L(ExtAi_CapAiNaming),
             L(ExtAi_CapReadPlaylist),L(ExtAi_CapEditPlaylist)};
-        const char* accessLabels[]{L(ExtAi_AccessNone),L(ExtAi_AccessRead),L(ExtAi_AccessEdit)};
+        const std::string accessLabels[]{WrapButtonLabel(L(ExtAi_AccessNone),available),
+            WrapButtonLabel(L(ExtAi_AccessRead),available),WrapButtonLabel(L(ExtAi_AccessEdit),available)};
         const int groupStarts[]{0,3,7};
         const int groupEnds[]{2,6,8};
         const int groupCount=3;
         const ImVec2 accessButtonFloor(62.f,28.f);
         const float accessButtonGap=3.f;
         ImVec2 accessSizes[3];
-        float accessGroupWidth=accessButtonGap*2.f;
+        float accessWidths[3];
         for (int option=0; option<3; ++option) {
-            accessSizes[option]=aura::ui::ActionButtonStyle::EnsureTextCapacity(accessLabels[option], accessButtonFloor);
-            accessGroupWidth+=accessSizes[option].x;
+            accessSizes[option]=aura::ui::ActionButtonStyle::EnsureTextCapacity(accessLabels[option].c_str(), accessButtonFloor);
+            accessWidths[option]=accessSizes[option].x;
         }
         for (int group=0; group<groupCount; ++group) {
             const char* groupTitle=group==0?L(ExtAi_GroupLookup)
                 :(group==1?L(ExtAi_GroupMetadata):L(ExtAi_GroupPlaylist));
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(8.f,4.f));
+            ImGui::PushTextWrapPos(edgeRight);
             ImGui::TextColored(theme.controlAccent,"%s",groupTitle);
+            ImGui::PopTextWrapPos();
             ImGui::PopStyleVar();
             for (int index=groupStarts[group]; index<=groupEnds[group]; ++index) {
                 ImGui::PushID(index);
                 ImGui::AlignTextToFramePadding();
+                ImGui::PushTextWrapPos(edgeRight);
                 ImGui::TextUnformatted(capabilityLabels[index]);
-                const float capabilityCenterY=itemCenterY();
+                ImGui::PopTextWrapPos();
                 su::Observe("ext-ai-capability-label");
-                placeRight(accessGroupWidth);
                 const int currentAccess=static_cast<int>(page.settings.capabilities[static_cast<std::size_t>(index)]);
+                int nextLine=0;
                 for (int option=0; option<3; ++option) {
-                    if (option>0) ImGui::SameLine(0.f,accessButtonGap);
-                    placeCenteredY(capabilityCenterY,accessSizes[option].y);
+                    if (option==nextLine) {
+                        const auto line=su::FitActionLine(accessWidths+option,3-option,accessButtonGap,available);
+                        nextLine+=std::max(1,line.count);
+                        if (line.count==3) placeRight(line.width);
+                        else ImGui::SetCursorPosX(line.count ? edgeRight-line.width : rowLeft);
+                    } else {
+                        ImGui::SameLine(0.f,accessButtonGap);
+                    }
                     const bool selected=currentAccess==option;
                     const ImVec4 selectedBg=option==static_cast<int>(HarkenSearch::ExternalAiAccess::Editable)
                         ?theme.controlAccent:theme.resultsTabActive;
@@ -501,7 +530,7 @@
                     ImGui::PushStyleColor(ImGuiCol_ButtonHovered,selected?selectedBg:theme.frameBgBase);
                     ImGui::PushStyleColor(ImGuiCol_ButtonActive,selected?selectedBg:theme.frameBgBase);
                     ImGui::PushStyleColor(ImGuiCol_Text,selected?selectedText:theme.resultsSecondaryText);
-                    if (aura::ui::TextInk::Button(accessLabels[option],accessSizes[option])) {
+                    if (aura::ui::TextInk::Button(accessLabels[option].c_str(),accessSizes[option])) {
                         page.settings.capabilities[static_cast<std::size_t>(index)]=
                             static_cast<HarkenSearch::ExternalAiAccess>(option);
                         page.dirty=true;
@@ -522,7 +551,7 @@
         ImGui::Dummy(ImVec2(0,10));
         const std::string commandLine=linkReady?HarkenSearch::ExternalAiClientCommandLine(linkTarget):std::string{};
         const std::string copyPromptLink=std::string(L(ExtAi_CopyAiPrompt))+"###ext-ai-copy-ai-prompt";
-        ImGui::TextUnformatted(L(ExtAi_AiPromptRow));
+        ImGui::TextWrapped("%s",L(ExtAi_AiPromptRow));
         su::Observe("ext-ai-ai-prompt-label");
         placeRight(ImGui::CalcTextSize(copyPromptLink.c_str(),nullptr,true).x);
         ImGui::BeginDisabled(!linkReady);
@@ -578,20 +607,28 @@
         ImGui::Separator();
         ImGui::PopStyleColor();
         ImGui::Dummy(ImVec2(0,8));
-        const ImVec2 reloadSize=aura::ui::ActionButtonStyle::EnsureTextCapacity(L(ExtAi_Reload), ImVec2(112.f, 32.f));
-        const ImVec2 saveSize=aura::ui::ActionButtonStyle::EnsureTextCapacity(L(ExtAi_SaveCurrent), ImVec2(132.f, 32.f));
+        const auto reloadCaption=WrapButtonLabel(L(ExtAi_Reload),available);
+        const auto saveCaption=WrapButtonLabel(L(ExtAi_SaveCurrent),available);
+        const ImVec2 reloadSize=aura::ui::ActionButtonStyle::EnsureTextCapacity(reloadCaption.c_str(), ImVec2(112.f, 32.f));
+        const ImVec2 saveSize=aura::ui::ActionButtonStyle::EnsureTextCapacity(saveCaption.c_str(), ImVec2(132.f, 32.f));
         const char* footerNote=!page.status.empty() && ImGui::GetTime()<page.statusUntil
             ? page.status.c_str()
             : (page.dirty?L(ExtAi_Unsaved):"");
         if (*footerNote) {
             ImGui::AlignTextToFramePadding();
+            ImGui::PushTextWrapPos(edgeRight);
             ImGui::TextDisabled("%s",footerNote);
+            ImGui::PopTextWrapPos();
         }
-        placeRight(reloadSize.x+8.f+saveSize.x);
-        if (aura::ui::ActionButton(L(ExtAi_Reload),reloadSize,aura::ui::ButtonVariant::Quiet)) loadLibrary(databasePath);
+        const float actionSpan=reloadSize.x+8.f+saveSize.x;
+        const float firstLine=actionSpan<=available?actionSpan:reloadSize.x;
+        if (*footerNote) placeRight(firstLine);
+        else ImGui::SetCursorPosX(std::max(rowLeft,edgeRight-firstLine));
+        if (aura::ui::ActionButton(reloadCaption.c_str(),reloadSize,aura::ui::ButtonVariant::Quiet)) loadLibrary(databasePath);
         su::Observe("ext-ai-reload");
-        placeRight(saveSize.x);
-        if (aura::ui::ActionButton(L(ExtAi_SaveCurrent),saveSize,aura::ui::ButtonVariant::PrimarySearch)) saveDocument();
+        if (actionSpan<=available) ImGui::SameLine(0.f,8.f);
+        else ImGui::SetCursorPosX(std::max(rowLeft,edgeRight-saveSize.x));
+        if (aura::ui::ActionButton(saveCaption.c_str(),saveSize,aura::ui::ButtonVariant::PrimarySearch)) saveDocument();
         su::Observe("ext-ai-save");
         if (!page.error.empty()) { ImGui::PushTextWrapPos(0.0f); ImGui::TextWrapped("%s",page.error.c_str()); ImGui::PopTextWrapPos(); }
     }

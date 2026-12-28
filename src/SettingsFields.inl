@@ -184,7 +184,11 @@ else if(id=="similarConcurrency") {ImGui::SliderInt("##value",&draft.similarityA
 else if(id=="startupScan")ImGui::Checkbox("##value",&draft.autoReconcileOnStartup);
 else if(id=="backfill")ImGui::Checkbox("##value",&draft.idleAssetBackfillEnabled);
 else if(id=="idleMinutes") {ImGui::BeginDisabled(!draft.idleAssetBackfillEnabled);ImGui::SliderInt("##value",&draft.idleAssetBackfillDelayMinutes,1,240,L(SetUX_DMin),ImGuiSliderFlags_AlwaysClamp);ImGui::EndDisabled();}
-else if(id=="database") {ImGui::TextWrapped("%s",state.currentDbPathUtf8.c_str());if(aura::ui::SmallActionButton(L(Set_OpenDBFolder)))Platform::OpenInFileManager(state.currentDbPathUtf8);}
+else if(id=="database") {
+    ImGui::TextWrapped("%s",state.currentDbPathUtf8.c_str());
+    const auto caption=WrapButtonLabel(L(Set_OpenDBFolder),controlW-2.f);
+    if(aura::ui::SmallActionButton(caption.c_str()))Platform::OpenInFileManager(state.currentDbPathUtf8);
+}
 else if(id=="maintenance")actionButton(L(SetUX_MaintenanceTools),"maintenance");
 else if(id=="fps") {ImGui::BeginDisabled(draft.memoryProfile!=3);const int values[]{0,30,60,120,144};int n=0;for(int i=0;i<5;++i)if(draft.fpsLimit==values[i])n=i;if(combo(n,{L(Set_FPSNoLimit),"30 FPS","60 FPS","120 FPS","144 FPS"}))draft.fpsLimit=values[n];ImGui::EndDisabled();}
 else if(id=="thumb") {ImGui::BeginDisabled(draft.memoryProfile!=3);int n=draft.thumbnailMaxResolution<=128?0:draft.thumbnailMaxResolution<=256?1:2;if(combo(n,{"128 px","256 px","512 px"}))draft.thumbnailMaxResolution=128<<n;ImGui::EndDisabled();}
@@ -195,7 +199,8 @@ else if(id=="confirm") {bool value=!draft.suppressConfirmDialogs;if(ImGui::Check
 else if(id=="hotkeyEnabled") {ImGui::Checkbox("##value",&draft.enableShowManagerHotkey);if(!draft.enableShowManagerHotkey)editor.recording=false;}
 else if(id=="hotkey") {
     ImGui::BeginDisabled(!draft.enableShowManagerHotkey);
-    if(aura::ui::ActionButton(editor.recording?L(Set_ListeningKeys):draft.showManagerHotkey.toString().c_str())){editor.recording=true;ImGui::ClearActiveID();}
+    const auto shortcutCaption=WrapButtonLabel(hotkeyLabel.c_str(),controlW-2.f);
+    if(aura::ui::ActionButton(shortcutCaption.c_str())){editor.recording=true;ImGui::ClearActiveID();}
     su::Observe("hotkey-record");
     if(editor.recording){
         if(ImGui::IsKeyPressed(ImGuiKey_Escape))editor.recording=false;
@@ -211,7 +216,8 @@ else if(id=="hotkey") {
             }
         }
     }
-    if(aura::ui::SmallActionButton(L(Set_ClearHotkey2)))draft.showManagerHotkey={ImGuiKey_None,false,false,false};
+    const auto clearCaption=WrapButtonLabel(L(Set_ClearHotkey2),controlW-2.f);
+    if(aura::ui::SmallActionButton(clearCaption.c_str()))draft.showManagerHotkey={ImGuiKey_None,false,false,false};
     ImGui::EndDisabled();
     if(!g_showManagerHotkeyRegisterOk&&state.settings.enableShowManagerHotkey)ImGui::TextWrapped("%s",L(Set_HotkeyConflict));
 }
@@ -222,7 +228,11 @@ else if(id=="pauseDrag")ImGui::Checkbox("##value",&draft.pausePlaybackOnDragStar
 else if(id=="treePath") {int n=(int)draft.folderTreePathMode;if(combo(n,{L(Set_FolderTreePathAbsolute),L(Set_FolderTreePathPilot)}))draft.folderTreePathMode=(aura::folder_tree::PathMode)n;}
 else if(id=="shell")actionButton(L(Set_ShellIntegration),"shell");
 else if(id=="username")stringInput(draft.userName);
-else if(id=="avatar") { DrawCurrentSettingsAvatar(48.f); ImGui::SameLine(0,12); actionButton(L(SetUX_EditAvatar),"avatar"); }
+else if(id=="avatar") {
+    DrawCurrentSettingsAvatar(48.f);
+    if(48.f+12.f+widthOf(L(SetUX_EditAvatar))<=controlW-2.f)ImGui::SameLine(0,12);
+    actionButton(L(SetUX_EditAvatar),"avatar");
+}
 else if(id=="exportPath") {stringInput(draft.defaultExportPath);if(aura::ui::SmallActionButton(L(Browse))){auto folder=OpenFolderDialog(g_hwnd);if(!folder.empty())draft.defaultExportPath=folder;}}
 else if(id=="suffix")ImGui::Checkbox("##value",&draft.keepHarkenSearchOutputProcessingSuffix);
 #ifdef __APPLE__
@@ -230,7 +240,10 @@ else if(id=="preventDiskIdle")ImGui::Checkbox("##value",&draft.preventDiskIdleWh
 #endif
 else if(id=="export")actionButton(L(Set_ExportSettings),"export");
 else if(id=="import")actionButton(L(Set_ImportSettings),"import");
-else if(id=="resetTheme") {if(aura::ui::ActionButton(L(Set_RestoreDefaultTheme))){draft.theme=AppTheme::Dark;draft.useCustomColors=false;draft.themeScheduleMode=schedule::Mode::Off;}}
+else if(id=="resetTheme") {
+    const auto caption=WrapButtonLabel(L(Set_RestoreDefaultTheme),controlW-2.f);
+    if(aura::ui::ActionButton(caption.c_str())){draft.theme=AppTheme::Dark;draft.useCustomColors=false;draft.themeScheduleMode=schedule::Mode::Off;}
+}
 else if(id=="resetAll")actionButton(L(Set_ResetAllDefaults),"reset-all");
 else if(id=="diagnosticExport")drawDiagnosticExportButton();
 else if(id=="logging")ImGui::Checkbox("##value",&draft.diagnosticMode);
