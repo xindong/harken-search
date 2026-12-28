@@ -140,6 +140,12 @@ void RequireMacScanShutdownBeforeStateReset(const std::string& macHost,
     const auto drain = macHost.find("harken::frame::ShutdownBackgroundWork(", stopTimer);
     const auto close = macHost.find("harken::frame::ShutdownLibraryAndAudio(", drain);
     const auto destroy = macHost.find("_appState.reset();", close);
+    // Refresh can be published before a scan or REAPER import finishes
+    // writing to AppState. The handle must survive until retirement or exit.
+    if (frameLoop.find("scanThread.detach(") != std::string::npos) {
+        std::cerr << "Database refresh must not detach a scan or REAPER import thread\n";
+        std::exit(1);
+    }
     const auto background = frameLoop.find("void ShutdownBackgroundWork(");
     const auto waitForSwitch = frameLoop.find("WaitForDatabaseSwitchThread();", background);
     const auto cancelScan = frameLoop.find("state.requestCancelScanTask();", waitForSwitch);
@@ -163,6 +169,18 @@ int main() {
     const std::string windowsHeader = ReadText(root / "src" / "WindowsMain.h");
     const std::string mainCpp = ReadText(root / "src" / "main.cpp");
     const std::string frameLoop = ReadText(root / "src" / "AppFrameLoop.cpp");
+    const auto reaper = ReadText(root / "src" / "ReaperFileListImportWorkflow.cpp");
+    const auto appState = ReadText(root / "src" / "AppState.h");
+    RequireContains(appState, "retiredScanThreads.emplace_back(std::move(scanThread))",
+                    "previous scan retained on replacement");
+    for (const auto* source : { &mainCpp, &reaper }) {
+        const auto start = source->find("state.beginNewScanTask(");
+        const auto launch = source->find("state.scanThread = std::thread", start);
+        if (launch == std::string::npos || source->find("scanThread.detach(") != std::string::npos) {
+            std::cerr << "Scan and REAPER import must keep their thread owned by AppState\n";
+            std::exit(1);
+        }
+    }
 
     RequireContains(windowsHeader,
                     "void RequestHarkenSearchExit(HWND hwnd, const wchar_t* reason);",

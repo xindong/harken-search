@@ -942,6 +942,7 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
               "scanForegroundWaveformDrainActive",
               "state.scanCompletionWaveformsPending.load(std::memory_order_acquire)",
               "shouldThrottleWaveformWorker",
+              "ShouldThrottleWaveformWorker(",
               "!scanForegroundWaveformDrainActive &&",
               "state.waveformWorker.setThrottleMode(shouldThrottleWaveformWorker)",
           }) &&
@@ -949,6 +950,9 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
                   "scanForegroundWaveformDrainActive",
                   "state.scanCompletionWaveformsPending.load(std::memory_order_acquire)",
                   "throttleWaveformWorker",
+                  "ShouldThrottleWaveformWorker(",
+                  "miniIo.detailPending",
+                  "miniDecision.throttleWorker",
                   "!scanForegroundWaveformDrainActive &&",
                   "state.waveformWorker.setThrottleMode(throttleWaveformWorker)",
               }),

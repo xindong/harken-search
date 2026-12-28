@@ -191,8 +191,12 @@ void testRebuildKeepsStoredMinisVisible() {
     g_appState = &state;
     WaveformWorker worker;
     worker.start(&lib.db, 1);          // the rebuild runs on one worker thread
-    worker.setThrottleMode(false);     // and the rebuild is not throttled
     state.waveformRebuildActive = true;
+    BackgroundIoContext io;
+    io.waveformRebuildActive = state.waveformRebuildActive;
+    const auto decision = ResolveMiniWaveformWorkerDecision(io);
+    worker.setThrottleMode(ShouldThrottleWaveformWorker(
+        io.waveformRebuildActive, io.detailPending, decision.throttleWorker));
     check(worker.submitFullRebuildRequest(lib.paths["rebuilding.wav"], lib.ids["rebuilding.wav"], true),
           "a) the rebuild takes its file");
     check(waitUntilStuck(*disk), "a) the rebuild is busy reading its file");

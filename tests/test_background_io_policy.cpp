@@ -134,6 +134,14 @@ void TestWaveformRebuildPausesAllBackgroundIo() {
           "BDD: Given waveform rebuild is active, decoder prewarm is skipped");
     Check(mini.submitListBudget == 0,
           "BDD: Given waveform rebuild is active, mini-waveform list submission is paused");
+    Check(!ShouldThrottleWaveformWorker(ctx.waveformRebuildActive, ctx.detailPending, mini.throttleWorker),
+          "A paused list must not throttle priority-0 rebuild jobs at frame end");
+    Check(ShouldThrottleWaveformWorker(true, true, false),
+          "Pending main detail still takes precedence during rebuild");
+    Check(!ShouldThrottleWaveformWorker(false, false, false) &&
+              ShouldThrottleWaveformWorker(false, false, true) &&
+              ShouldThrottleWaveformWorker(false, true, false),
+          "Outside rebuild the list policy and main detail still control throttling");
 }
 
 void TestIdleAllowsBoundedBackgroundIo() {
