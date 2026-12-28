@@ -15,6 +15,7 @@ TESTS = (
     "tests/test_qa_workflow_identity.py",
     "tests/test_remove_card_directory.py",
     "tests/test_settings_body_scroll_height.py",
+    "tests/test_ui_clip_check.py",
     "tests/test_close_glyph_measurement.py",
     "tests/test_qa_full_scan_completion_cleanup.py",
     "tests/test_qa_settings_cleanup.py",

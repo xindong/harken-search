@@ -22,6 +22,9 @@
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_osx.h"
 #include "macos_viewports.h"
+#ifdef HARKEN_UI_CLIP_CHECK
+#include "../../tools/ui_clip_check/Probe.h"
+#endif
 
 #include "AppFrameLoop.h"
 #include "RelinkWorkflow.h"
@@ -932,6 +935,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
                                                   defer:NO];
     [self.window setTitle:@"Harken Search"];
     [self.window setContentMinSize:NSMakeSize(880, 560)];
+#ifdef HARKEN_UI_CLIP_CHECK
+    if (ui_clip::MinimumWindow()) [self.window setContentSize:self.window.contentMinSize];
+#endif
     // ImGui writes sRGB values into the OpenGL framebuffer. Without a declared
     // colour space the window server hands those numbers to a wide-gamut
     // display as if they were already display-native, which oversaturates every
@@ -1305,6 +1311,11 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         glClearColor(clear.x, clear.y, clear.z, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+#ifdef HARKEN_UI_CLIP_CHECK
+        const NSRect pixels = [self.glView convertRectToBacking:bounds];
+        if (ui_clip::Presented(static_cast<int>(pixels.size.width), static_cast<int>(pixels.size.height)))
+            dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+#endif
     }
     // Update even after EndFrame: the platform backend must retire old windows
     // before the next NewFrame, including frames with an occluded main window.
