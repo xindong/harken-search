@@ -55981,9 +55981,10 @@ void RenderUI(AppState& state) {
             }
         }
         ImGui::SetCursorPos(ImVec2(mergeWaveformAndStatusShell ? 14.0f : 10.0f, statusLayout.textY));
+        const float statusTextH = statusLayout.lineHeight;
         const bool statusBarScanningNow = bottomStatusScanningNow;
         if (scanIsCleanup || scanView.surface != HarkenSearch::ScanDialogSurface::Progress)
-            DrawScanActivityIndicator(state, statusLayout.lineHeight);
+            DrawScanActivityIndicator(state, statusTextH);
 
         // Compact background controls share the foreground's real counters.
         if (scanIsCleanup && (statusBarScanningNow || state.scanCompletionPending.load())) {
