@@ -163,6 +163,40 @@ void TestRowMetricsKeepEveryCellInsideTheRow() {
     Check(Near(AuditionHeatCellHeight(28.0f, -1.0f), 28.0f), "a negative padding cannot inflate the cell");
 }
 
+void TestSpaceForOneDockedResult() {
+    using namespace harken::results;
+    // Measured with three files and both side panels open. "shared" excludes
+    // the menu, toolbar, quick bar, splitter and other fixed bands.
+    struct Case {
+        float scale, shared, oldLimit, headerBottom, scrollbar, expectedWave;
+    };
+    const Case cases[] = {
+        {1.00f, 657, 457, 103,   12, 200},
+        {1.25f, 630, 430, 125.5f,15, 250},
+        {1.50f, 603, 403, 150,   18, 300},
+        {1.75f, 576, 376, 172.5f,21, 323},
+        {2.00f, 547, 347, 201,   24, 256},
+    };
+    for (const auto& c : cases) {
+        const float pitch = ComputeRowMetrics(28, 18 * c.scale, 18 * c.scale, c.scale).rowHeight;
+        const float need = HeightForFirstRow(c.headerBottom, pitch, c.scrollbar, 4, 2);
+        const float limit = LimitWaveformForRow(c.oldLimit, 96 * c.scale, c.shared, need);
+        const float wave = (std::min)(200 * c.scale, limit);
+        const float body = c.shared - wave - 8 - c.headerBottom - c.scrollbar;
+        Check(body >= pitch, "a complete file row fits under the header and above the scrollbar");
+        Check(Near(wave, c.expectedWave), "only take the missing space from the docked waveform");
+        Check(limit <= c.oldLimit && limit >= 96 * c.scale, "splitter bounds stay ordered");
+    }
+    Check(Near(LimitWaveformForRow(347, 192, 547, 0), 347), "no table keeps the old limit");
+    Check(Near(LimitWaveformForRow(300, 192, 420, 291), 192), "never shrink below the waveform minimum");
+    Check(!CanFitDockedWaveform(444, 192, 291), "a 657-point window at 200% still needs the short layout");
+    Check(!CanFitDockedWaveform(482, 192, 291), "one point short of fitting both");
+    Check(CanFitDockedWaveform(483, 192, 291), "restore the dock exactly when both fit");
+    Check(CanFitDockedWaveform(403, 144, 220), "keep the existing 150% minimum-window layout");
+    Check(CanFitDockedWaveform(140, 192, 0), "no measured file row keeps the existing visibility rule");
+    Check(Near(HeightForFirstRow(201, 80, 0, 4, 2), 291), "custom pitch and no scrollbar");
+}
+
 void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell,
                                                 float configuredHeight = 28.0f,
                                                 float scale = 1.0f) {
@@ -297,6 +331,7 @@ void TestDrawnPitchTracksTheClipperWhileScrolling(bool fullRowHeatCell,
 
 int main() {
     TestRowMetricsKeepEveryCellInsideTheRow();
+    TestSpaceForOneDockedResult();
     TestDrawnPitchTracksTheClipperWhileScrolling(false);
     TestDrawnPitchTracksTheClipperWhileScrolling(false, 16.0f, 0.9f);
     // Sensitivity guard: the same fixture must observe the growth when the heat
