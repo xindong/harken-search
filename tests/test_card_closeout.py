@@ -104,6 +104,7 @@ class Board(ThreadingHTTPServer):
             "id": "session-owner", "revision": 1, "status": "active", "actorLabel": "开发会话", "lastHeartbeatAt": "2026-12-28T01:00:00Z",
             "branchName": BRANCH, "workspacePath": str(worktree),
         }
+        self.earlier_sessions = []
         self.attachments = {"attachment-report": ("report.html", b"<html>ok</html>")}
         self.receipt = {
             "method": "ai", "result": "passed", "candidateSha": candidate, "packagePath": "package.zip", "packageSha256": "e" * 64,
@@ -114,6 +115,11 @@ class Board(ThreadingHTTPServer):
         self.notes, self.writes, self.completion = [], [], None
         self.moves_on = False  # the board refreshes the pull request itself just before the next write
         self.fail_once = {}  # action -> (status, message, whether the write still lands)
+
+    def worked_in(self, path, branch=BRANCH):
+        """An earlier session of this card, already ended, that was registered in another directory."""
+        self.earlier_sessions.append({**self.session, "id": f"session-{len(self.earlier_sessions)}", "status": "ended",
+                                      "branchName": branch, "workspacePath": path and str(path)})
 
     def card(self):
         shown = self.session if self.session["status"] == "active" else None  # a stale session still occupies the card but is not shown
@@ -150,6 +156,7 @@ class Board(ThreadingHTTPServer):
         assert workItemId == CARD and actorKind == "ai" and isolationMode in {"branch", "worktree"}
         if self.session["status"] != "ended":
             return 409, "occupancy_conflict", "work item already occupied by active session " + self.session["id"]
+        self.earlier_sessions.append(self.session)
         self.session = {**self.session, "id": id, "revision": 1, "status": "active", "actorLabel": actorLabel, "branchName": branchName, "workspacePath": workspacePath}
 
     def on_attachments(self, role, mediaKind, displayName, sessionId, content):
@@ -199,7 +206,7 @@ class BoardHandler(BaseHTTPRequestHandler):
         if path == f"/v1/work-items/{CARD}":
             return self.answer(200, {"workItem": board.card()})
         if path.endswith("/timeline"):
-            return self.answer(200, {"items": [], "sessions": [board.session]})
+            return self.answer(200, {"items": [], "sessions": [*board.earlier_sessions, board.session]})
         if path.endswith("/attachments"):
             return self.answer(200, {"items": [{"id": key, "displayName": name} for key, (name, _content) in board.attachments.items()]})
         if path == "/v1/sessions/" + board.session["id"]:
@@ -307,6 +314,8 @@ class CloseoutTests(unittest.TestCase):
     def test_one_command_finishes_an_accepted_card(self):
         (self.card / "build").mkdir()
         (self.card / "build" / "app.exe").write_bytes(b"built")
+        (self.main / "base.txt").write_text("another card's stash", encoding="utf-8")
+        git(self.main, "stash", "push")
         (self.main / "base.txt").write_text("someone else's edit", encoding="utf-8")
         self.board.moves_on = True
         result = self.run_closeout()
@@ -317,6 +326,7 @@ class CloseoutTests(unittest.TestCase):
         self.assertEqual(self.board.completion["localQaSha"], merged)
         self.assertEqual(git(self.main, "rev-parse", "refs/heads/qa/current"), merged)
         self.assertEqual((self.main / "base.txt").read_text(encoding="utf-8"), "someone else's edit")
+        self.assertEqual(len(git(self.main, "stash", "list").splitlines()), 1)
         proof = self.board.attachments[self.board.completion["verificationUri"].rsplit(":", 1)[-1]][1].decode("utf-8")
         self.assertIn("retest ran", proof)
         self.assertEqual(json.loads(proof.rstrip().rsplit("\n", 1)[-1])["qaSha"], merged)
@@ -328,6 +338,10 @@ class CloseoutTests(unittest.TestCase):
     def test_mac_layout_retests_in_the_main_repository_around_the_nested_card_directory(self):
         self.card = self.main / ("harken-mac-" + CARD)
         git(self.main, "worktree", "move", str(self.root / ("harken-" + CARD)), str(self.card))
+        self.board.session["workspacePath"] = str(self.card)
+        self.board.worked_in(self.main)
+        self.board.worked_in(None)
+        self.board.worked_in("/Users/someone/qa/accept-r1", branch=None)
         self.assert_finished(self.run_closeout("--retest-dir", str(self.main)))
         self.assertEqual(git(self.main, "rev-parse", "HEAD"), self.github.merge_commit)
 
@@ -340,7 +354,11 @@ class CloseoutTests(unittest.TestCase):
         self.assert_stopped(self.run_closeout("--retest", f"{PYTHON} -c \"open('notes.txt', 'w').write('work')\""), "notes.txt")
         self.assertEqual((self.card / "notes.txt").read_text(encoding="utf-8"), "work")
         self.assertTrue(git(self.origin, "for-each-ref", "refs/heads/" + BRANCH))
-        shutil.rmtree(self.card)
+        git(self.main, "worktree", "remove", "--force", str(self.card))
+        self.card.mkdir()  # Git gave up halfway: a program had this file open
+        (self.card / "in-use.txt").write_text("left behind", encoding="utf-8")
+        self.assert_stopped(self.run_closeout(), "in-use.txt")
+        (self.card / "in-use.txt").unlink()  # an open terminal still keeps the emptied directory alive
         self.board.session["status"] = "stale"  # nobody sent a heartbeat while this waited
         self.board.fail_once["complete-verified"] = (500, "database is locked", False)
         self.assert_stopped(self.run_closeout(), "HTTP 500", "database is locked", status=1)
@@ -353,17 +371,15 @@ class CloseoutTests(unittest.TestCase):
         self.assertEqual(self.retests.read_text(encoding="utf-8"), "xx")
 
     def test_directory_owned_by_another_tool_stops_before_done_and_the_registered_session_resumes(self):
-        self.board.session["status"] = "ended"
         git(self.main, "switch", "-c", "someone-elses-work")
         managed = self.root / "sincere-lamarr"
         git(self.main, "worktree", "move", str(self.card), str(managed))
+        self.board.session.update(status="ended", workspacePath=str(managed))
         self.assert_stopped(self.run_closeout(session=None), str(managed), "回收")
         self.assertTrue((managed / "sample.txt").exists())
         self.assertEqual(self.board.stage, "awaiting_merge")
         git(self.main, "worktree", "remove", str(managed))
-        managed.mkdir()  # an open terminal kept the emptied directory alive
         self.assert_finished(self.run_closeout(session=None))
-        self.assertFalse(managed.exists())
         self.assertEqual(git(self.main, "rev-parse", "refs/heads/qa/current"), self.github.merge_commit)
         self.assertEqual(git(self.main, "rev-parse", "HEAD"), self.base)
 
@@ -380,10 +396,52 @@ class CloseoutTests(unittest.TestCase):
         git(self.main, "reset", "--hard", "HEAD~1")
         self.assert_finished(self.run_closeout())
 
-    def test_card_directory_on_another_machine_stops_before_the_merge(self):
-        git(self.main, "worktree", "remove", str(self.card))
-        self.board.session["workspacePath"] = str(self.root / "not-mounted" / self.card.name)
-        self.assert_stopped(self.run_closeout(), "不在这台机器上")
+    def test_directory_never_seen_on_this_machine_is_not_assumed_clean(self):
+        for path in (str(self.root / self.card.name.replace("harken-", "elsewhere-")), "/Users/someone/harken-mac-" + CARD, "q:\\tmp\\harken-" + CARD):
+            with self.subTest(path=path):
+                self.board.earlier_sessions.clear()
+                self.board.worked_in(path)
+                self.assert_stopped(self.run_closeout("--check"), path)
+                self.assert_stopped(self.run_closeout(), path)
+                self.assertIn(path, self.board.notes[-1])
+                self.assertEqual(self.github.actions, [])
+        result = self.run_closeout("--cleaned-elsewhere", "在那台机器上看过，目录已删")
+        self.assert_finished(result)
+        self.assertIn("在那台机器上看过，目录已删", self.board.attachments["attachment-1"][1].decode("utf-8"))
+
+    def test_every_directory_of_the_card_on_this_machine_is_removed(self):
+        drive, unplugged = self.root / "another-drive", self.root / "unplugged"
+        clone = drive / self.card.name
+        git(self.root, "clone", "--quiet", "-b", BRANCH, str(self.origin), str(clone))
+        git(clone, "remote", "set-url", "origin", git(self.main, "remote", "get-url", "origin"))
+        self.board.worked_in(clone)
+        self.assert_stopped(self.run_closeout(code=3), "退出码 3")
+        drive.rename(unplugged)
+        self.assert_stopped(self.run_closeout(), "看不到", str(clone))
+        unplugged.rename(drive)
+        self.board.fail_once["complete-verified"] = (500, "database is locked", False)
+        self.assert_stopped(self.run_closeout(), "HTTP 500", status=1)
+        self.assertFalse(clone.exists())
+        self.assert_finished(self.run_closeout())
+
+    def test_worktree_deleted_by_hand_needs_another_checkout_for_the_retest(self):
+        shutil.rmtree(self.card)
+        self.assert_stopped(self.run_closeout(), "缺复测目录")
+        self.assert_finished(self.run_closeout("--retest-dir", str(self.main)))
+
+    def test_unsaved_work_in_any_directory_of_the_card_stops_before_the_merge(self):
+        leftover = self.root / "another-drive" / self.card.name
+        leftover.mkdir(parents=True)
+        self.board.worked_in(leftover)
+        for folder in (self.card, leftover):
+            (folder / "notes.txt").write_text("work", encoding="utf-8")
+            for mode in (["--check"], []):
+                self.assert_stopped(self.run_closeout(*mode), str(folder), "notes.txt")
+            self.assertEqual((folder / "notes.txt").read_text(encoding="utf-8"), "work")
+            (folder / "notes.txt").unlink()
+        (self.card / "base.txt").write_text("work", encoding="utf-8")
+        git(self.card, "stash", "push")
+        self.assert_stopped(self.run_closeout(), "stash", BRANCH)
         self.assertEqual(self.github.actions, [])
 
     def test_check_mode_changes_nothing(self):

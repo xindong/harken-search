@@ -22,6 +22,7 @@ COMMIT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 # root as a safety net so a leftover one never blocks a proven-clean closeout.
 ALLOWED_RUNTIME_FILES = frozenset({"_cuevi-session.json"})
 WORKTREE_POINTER = re.compile(r"gitdir: (.+)$")
+STASH_BRANCH = re.compile(r"(?:WIP on|On) ([^: ]+):")
 
 
 class CleanupRefused(RuntimeError):
@@ -46,7 +47,7 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def git_output(repo: Path, *args: str) -> str:
     result = git(repo, *args)
     if result.returncode:
-        refuse("Git 核验失败：" + " ".join(args))
+        refuse("Git 核验失败：" + " ".join(args) + "：" + result.stderr.strip())
     return result.stdout.strip()
 
 
@@ -142,6 +143,21 @@ def assert_no_local_content(root: Path) -> None:
         refuse("目录还有未保存或被 Git 忽略的文件")
 
 
+def belongs_to_card(branch: str, card: str) -> bool:
+    return any(part == card or part.startswith(card + "-") for part in branch.split("/"))
+
+
+def assert_no_card_stash(root: Path, card: str) -> None:
+    stashes = git_output(root, "stash", "list", "--format=%gs").splitlines()
+    if worktree_gitdir(root) is not None:
+        # Every worktree of a repository lists the same stashes, and they stay in the main
+        # repository, so only work stashed on a branch of this card counts.
+        stashes = [entry for entry in stashes
+                   if (made_on := STASH_BRANCH.match(entry)) and belongs_to_card(made_on.group(1), card)]
+    if stashes:
+        refuse("目录还有 stash：" + "；".join(stashes))
+
+
 def assert_no_linked_worktrees(root: Path) -> None:
     worktrees = [line.removeprefix("worktree ") for line in git_output(root, "worktree", "list", "--porcelain").splitlines()
                  if line.startswith("worktree ")]
@@ -224,8 +240,6 @@ def assert_merged_and_clean(root: Path, repository: str, integration_ref: str, m
     assert_origin(root, repository)
     assert_no_submodules(root)
     assert_no_local_content(root)
-    if git_output(root, "stash", "list", "--format=%gd"):
-        refuse("目录还有 stash")
     remote_ref = "refs/remotes/origin/" + integration_ref
     source_ref = "refs/heads/" + integration_ref
     git_output(root, "fetch", "--no-tags", "origin", "+" + source_ref + ":" + remote_ref)
@@ -293,7 +307,7 @@ def assert_feature_branch_name(branch: str, integration_ref: str, card_name: str
     if not BRANCH_NAME.fullmatch(branch) or git(Path.cwd(), "check-ref-format", "refs/heads/" + branch).returncode:
         refuse("功能分支名称无效")
     identity = card_name[len(card_prefix):]
-    if not any(part == identity or part.startswith(identity + "-") for part in branch.split("/")):
+    if not belongs_to_card(branch, identity):
         refuse("功能分支不属于这一张卡")
 
 
@@ -387,8 +401,9 @@ def delete_allowed_runtime_files(root: Path) -> None:
 def remove_registered_worktree(main_repo: Path, root: Path) -> None:
     # Git refuses to drop a worktree holding even a tolerated untracked runtime file.
     delete_allowed_runtime_files(root)
-    if git(main_repo, "worktree", "remove", str(root)).returncode:
-        refuse("git worktree remove 失败；请人工核验卡目录和登记状态")
+    removed = git(main_repo, "worktree", "remove", str(root))
+    if removed.returncode:
+        refuse("git worktree remove 失败；请人工核验卡目录和登记状态：" + removed.stderr.strip())
     git(main_repo, "worktree", "prune")
     remaining = [record for record in worktree_records(main_repo)
                  if os.path.normcase(str(Path(record.get("worktree", "")).resolve(strict=False)))
@@ -440,6 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         assert_no_links(target)
         linked_worktree = worktree_gitdir(target) is not None
         head = assert_merged_and_clean(target, args.repository, args.integration_ref, main_repo, args.feature_branch)
+        assert_no_card_stash(target, args.card_name[len(args.card_prefix):])
         remote_sha, main_sha = prove_feature_branches(target, main_repo, args.feature_branch, args.integration_ref)
         if args.dry_run:
             print_cleanup_plan(target, head, args.feature_branch, args.integration_ref, remote_sha, main_sha, linked_worktree)

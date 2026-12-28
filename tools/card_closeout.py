@@ -89,6 +89,10 @@ def contains(repo: Path, newer: str, older: str) -> bool:
     return cleanup.git(repo, "merge-base", "--is-ancestor", older, newer).returncode == 0
 
 
+def filled(folder: Path) -> bool:
+    return folder.is_dir() and any(folder.iterdir())
+
+
 def require_saved(folder: Path) -> None:
     """没提交的内容要先有人处理。嵌在里面的别的工作树不算（Mac 的卡目录就建在主仓里）。"""
     status = git(folder, "status", "--porcelain=v1", "-z", "--untracked-files=all")
@@ -168,7 +172,8 @@ class Closeout:
         self.session: str | None = None
         self.receipt: dict = {}
         self.branch = ""
-        self.directory: Path | None = None
+        self.directories: list[Path] = []
+        self.directory: Path | None = None  # 其中的工作树，复测默认在这里跑
         # 只记这台机器上的事实：自己登记的会话、要求过的重跑、各步起止时间。进度以看板、GitHub 和 Git 为准。
         self.folder = self.main / ".git" / "card-closeout" / self.id
         try:
@@ -299,28 +304,31 @@ class Closeout:
         return [Path(record["worktree"]).resolve() for record in cleanup.worktree_records(self.main)[1:]
                 if record.get("branch") == "refs/heads/" + self.branch]
 
-    def card_directory(self) -> Path | None:
-        """本卡工作树在哪里。别的机器上的目录看不到，不等于已经清理。"""
-        registered = self.worktrees()
-        if registered:
-            return registered[0]
-        for session in self.sessions:
-            if session["branchName"] != self.branch or not session["workspacePath"]:
-                continue
-            folder = Path(session["workspacePath"])
-            if not folder.is_absolute() or not folder.parent.is_dir():
-                raise Stop(f"卡目录 {folder} 不在这台机器上，不能当作已清理", "到那台机器上运行同一条命令", record=False)
-            if not folder.exists():
-                say(f"登记过的卡目录 {folder} 在这台机器上已经不在")
-            elif folder.resolve() != self.main:
-                return folder.resolve()
-        return None
+    def card_directories(self) -> list[Path]:
+        """本卡分支在这台机器上的目录，工作树排在前面。看不到不等于已清理：在这台机器上见过、后来没了的才算。"""
+        found = dict.fromkeys(self.worktrees())
+        seen = {*self.state.get("seen", []), *map(os.path.normcase, found)}
+        for path in dict.fromkeys(item["workspacePath"] for item in self.sessions if item["branchName"] == self.branch and item["workspacePath"]):
+            if Path(path).exists():
+                found[Path(path).resolve()] = None
+                seen.add(os.path.normcase(path))
+            elif os.path.normcase(path) in seen and Path(path).parent.is_dir():
+                say(f"卡目录 {path} 已经不在这台机器上")
+            elif self.args.cleaned_elsewhere:
+                say(f"卡目录 {path} 在这台机器上看不到，按说明当作已清理：{self.args.cleaned_elsewhere}")
+            else:
+                raise Stop(f"登记过的卡目录 {path} 在这台机器上看不到，不能当作已清理",
+                           '到建它的机器上清理；核对过确实不在了，再加 --cleaned-elsewhere "<怎么核对的>"')
+        if not self.args.check:
+            self.remember(seen=sorted(seen))
+        return [folder for folder in found if folder != self.main]
 
     def merge(self, card: dict, receipt: dict) -> tuple[gate.PullRequest, str]:
         number, candidate = card["pullRequest"]["number"], receipt["candidateSha"]
         pr = gate.read_pull_request(number)
         self.branch = pr.branch
-        self.directory = self.card_directory()
+        self.directories = self.card_directories()
+        self.directory = next(iter(self.directories), None)
         if pr.state == "CLOSED" and self.state.get("rerun", {}).get("reopened") is False:
             self.reopen(number)
             pr = gate.read_pull_request(number)
@@ -354,6 +362,8 @@ class Closeout:
             say("提示：" + note)
         if verdict.blocked:
             raise Stop("还不能合入：" + "；".join(verdict.reasons), "处理后再运行同一条命令；改了代码就是新候选，要重新验收")
+        for folder in filter(filled, self.directories):
+            self.require_nothing_left(folder)
         if card["category"] == "bug":
             files = gate.run_gh("api", f"repos/{gate.REPOSITORY}/pulls/{pr.number}/files?per_page=100", "--paginate",
                                 "--jq", '.[]|select(.status!="removed")|.filename').splitlines()
@@ -396,7 +406,7 @@ class Closeout:
         if not self.args.retest:
             raise Stop("缺合并后复测：没有给复测命令", '加 --retest "<复测命令>"，可以写多次')
         folder = Path(self.args.retest_dir).resolve() if self.args.retest_dir else self.directory
-        if folder is None or not folder.is_dir():
+        if folder is None or not (folder / ".git").exists():
             raise Stop("缺复测目录：这台机器上没有本卡的工作树", "加 --retest-dir <干净的检出目录>")
         require_saved(folder)
         self.before(f"在 {folder} 复测合入后的 {gate.BASE_REF}")
@@ -416,6 +426,8 @@ class Closeout:
             line(f"复测目录 {folder}，HEAD、远端 {gate.BASE_REF} 和主仓 {gate.BASE_REF} 都是 {base}")
             if self.args.flaky_explained:
                 line("偶发失败的说明：" + self.args.flaky_explained)
+            if self.args.cleaned_elsewhere:
+                line("别的机器上的卡目录：" + self.args.cleaned_elsewhere)
             for command in self.args.retest:
                 line("\n$ " + command)
                 started = now()
@@ -480,36 +492,43 @@ class Closeout:
     # ---- 4. 清理 ----
 
     def clean(self) -> None:
-        folder = self.directory
-        if folder and folder.is_dir() and any(folder.iterdir()):
-            self.remove_directory(folder)
-        else:
-            if folder and folder.is_dir():  # 上次删除时有程序占着，只剩空目录
+        for folder in self.directories:
+            if filled(folder):
+                self.remove_directory(folder)
+            elif folder.is_dir():  # 上次删除时有程序占着，只剩空目录
                 self.before(f"删掉空的卡目录 {folder}")
                 folder.rmdir()
-            if self.worktrees():
-                self.before(f"注销已经不在的工作树 {folder}")
-                git(self.main, "worktree", "remove", str(folder))
-            cleanup.assert_feature_branch_name(self.branch, gate.BASE_REF, "card-" + self.id, "card-")
-            remote, local = cleanup.prove_feature_branches(self.main, self.main, self.branch, gate.BASE_REF)
-            if remote or local:
-                self.before("删除已合入的分支 " + self.branch)
-                cleanup.delete_feature_branches(self.main, self.main, self.branch, remote, local)
-        left = [str(folder)] if folder and folder.exists() else []
+        for folder in self.worktrees():
+            self.before(f"注销已经不在的工作树 {folder}")
+            git(self.main, "worktree", "remove", str(folder))
+        cleanup.assert_feature_branch_name(self.branch, gate.BASE_REF, "card-" + self.id, "card-")
+        remote, local = cleanup.prove_feature_branches(self.main, self.main, self.branch, gate.BASE_REF)
+        if remote or local:
+            self.before("删除已合入的分支 " + self.branch)
+            cleanup.delete_feature_branches(self.main, self.main, self.branch, remote, local)
+        left = [str(folder) for folder in self.directories if folder.exists()]
         left += ["工作树登记"] if self.worktrees() else []
         left += ["本地分支"] if cleanup.branch_sha(self.main, self.branch) else []
         left += ["远端分支"] if cleanup.remote_branch_sha(self.main, self.branch) else []
         if left:
             raise Stop("清理后还在：" + "、".join(left), "查清是谁在用，再运行同一条命令")
 
+    def require_nothing_left(self, folder: Path) -> None:
+        """卡目录里没有会丢的东西。合入前先看一次，缺项早点说；删除前再看一次。"""
+        if not (folder / ".git").exists():
+            raise Stop(f"{folder} 不是 Git 工作目录，里面还有：" + "、".join(sorted(item.name for item in folder.iterdir())[:10]),
+                       "先看清是什么：要留的搬走，上次没删完的就关掉占用它的程序再删；然后运行同一条命令")
+        require_saved(folder)
+        cleanup.assert_no_card_stash(folder, self.id)
+
     def remove_directory(self, folder: Path) -> None:
+        self.require_nothing_left(folder)
         prefix = folder.name[:-len(self.id)]
         if not prefix or not folder.name.endswith(self.id):
             raise Stop(f"工作树还在：{folder}。它不是按「前缀＋卡号」建的卡目录，脚本不删",
                        "由建它的工具回收后再运行同一条命令；Cindy 任务自带的工作树，归档那个任务时 Cindy 会删")
         if self.started_in == folder or folder in self.started_in.parents:
             raise Stop("当前就在要删除的卡目录里", f"先切到 {self.main}，再运行同一条命令", record=False)
-        require_saved(folder)
         self.before(f"移除卡目录 {folder} 和分支 {self.branch}")
         self.move_generated(folder)
         cleanup.main(["--workspace-root", str(folder.parent), "--card-name", folder.name, "--card-prefix", prefix,
@@ -589,6 +608,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--retest", action="append", default=[], metavar="命令", help="合并后复测命令，可以写多次，按顺序跑")
     parser.add_argument("--retest-dir", metavar="目录", help="在哪个检出目录复测，默认用本卡工作树")
     parser.add_argument("--flaky-explained", metavar="位置", help="偶发失败写在报告哪里")
+    parser.add_argument("--cleaned-elsewhere", metavar="说明", help="别的机器上的卡目录已清理：写怎么核对的")
     parser.add_argument("--service", metavar="地址", help="看板地址，默认读主仓绑定")
     parser.add_argument("--main-repository", metavar="目录", help="主仓目录，默认由脚本所在仓库推出")
     parser.add_argument("--check", action="store_true", help="只核对，不写任何东西")

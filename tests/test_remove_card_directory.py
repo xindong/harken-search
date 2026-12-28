@@ -510,6 +510,23 @@ class CardDirectoryCleanupTests(unittest.TestCase):
         git(self.main_repo, "switch", REF)
         self.assertEqual(cleanup.main(self.args("--dry-run")), 0)
 
+    def test_only_this_cards_stash_blocks_worktree_cleanup(self):
+        self.make_worktree_card()
+        git(self.main_repo, "switch", "-c", "feature/ones-menu")
+        (self.main_repo / "tracked.txt").write_text("another card's work\n", encoding="utf-8")
+        git(self.main_repo, "stash", "push", "-m", "kept by its owner")
+        self.assertEqual(cleanup.main(self.args("--dry-run")), 0)
+        for message in ("WIP on feature/one-menu: 1234567 title", "On feature/one-first-name: saved", "On fix/one: saved", "WIP on one-menu: 1234567 before Git 2.36"):
+            with self.subTest(message=message):
+                (self.card / "tracked.txt").write_text("this card's work\n", encoding="utf-8")
+                saved = git(self.card, "stash", "create")
+                git(self.card, "checkout", "--", "tracked.txt")
+                self.assertEqual(cleanup.main(self.args("--dry-run")), 0)
+                git(self.card, "stash", "store", "-m", message, saved)
+                self.refused("--dry-run")
+                git(self.card, "stash", "drop")
+        self.assertEqual(len(git(self.main_repo, "stash", "list").splitlines()), 1)
+
     def test_worktree_with_untracked_file_is_preserved(self):
         self.make_worktree_card()
         (self.card / "untracked.txt").write_text("work", encoding="utf-8")
