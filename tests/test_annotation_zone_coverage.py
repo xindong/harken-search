@@ -9,6 +9,7 @@ MOVED_UI = "".join(
         "LibraryTaskProgressUi.cpp",
         "MagicEqBar.cpp",
         "WorkspaceSplitters.cpp",
+        "MainWaveformView.cpp",
     )
 )
 

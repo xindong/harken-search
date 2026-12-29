@@ -25,6 +25,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "MagicEqBar.cpp",
     ROOT / "src" / "WorkspaceSplitters.cpp",
     ROOT / "src" / "TransportWidgets.cpp",
+    ROOT / "src" / "MainWaveformView.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
