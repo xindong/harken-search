@@ -14,6 +14,7 @@ MAIN_CPP = ROOT / "src" / "main.cpp"
 # UI code split out of main.cpp stays under the same scrollbar rules.
 MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "LibraryTaskProgressUi.cpp",
+    ROOT / "src" / "WaveformRebuildControl.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

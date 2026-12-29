@@ -7054,7 +7054,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_runtime_state_owns_reset_and_private_modes(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildRuntimeState.h").read_text(
             encoding="utf-8"
         )
@@ -7224,7 +7227,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_adaptive_mini_format_finalization_owns_terminal_transitions(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp")
+        )
         header = (ROOT / "src/AdaptiveMiniWaveformFormatFinalization.h").read_text(
             encoding="utf-8"
         )
@@ -7238,7 +7244,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             ROOT / "src/WaveformRebuildCancellationRecovery.cpp"
         ).read_text(encoding="utf-8")
         start = self._function_body(
-            main, "static void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
+            main, "void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
         )
         pump = self._function_body(
             main, "static void PumpWaveformRebuild(AppState& state)"
@@ -7274,7 +7280,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_adaptive_mini_format_preparation_owns_database_decision(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp")
+        )
         header = (ROOT / "src/AdaptiveMiniWaveformFormatPreparation.h").read_text(
             encoding="utf-8"
         )
@@ -7282,7 +7291,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         start = self._function_body(
-            main, "static void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
+            main, "void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
         )
 
         self.assertEqual(main.count("PrepareAdaptiveMiniWaveformFormat("), 1)
@@ -7313,7 +7322,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_adaptive_mini_rebuild_activation_owns_success_transition(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp")
+        )
         header = (ROOT / "src/AdaptiveMiniWaveformRebuildActivation.h").read_text(
             encoding="utf-8"
         )
@@ -7321,7 +7333,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         start = self._function_body(
-            main, "static void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
+            main, "void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
         )
 
         self.assertEqual(main.count("ActivateAdaptiveMiniWaveformRebuild("), 1)

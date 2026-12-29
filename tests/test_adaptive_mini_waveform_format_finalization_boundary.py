@@ -16,7 +16,11 @@ LIFECYCLE = (ROOT / "src/WaveformRebuildBatchLifecycle.cpp").read_text(
 RECOVERY = (ROOT / "src/WaveformRebuildCancellationRecovery.cpp").read_text(
     encoding="utf-8"
 )
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+# The rebuild entry points live in WaveformRebuildControl.cpp, split out of main.cpp.
+MAIN = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "WaveformRebuildControl.cpp")
+)
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 
@@ -55,7 +59,7 @@ for owned in (
     assert owned in SOURCE, owned
 
 start = function_body(
-    MAIN, "static void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
+    MAIN, "void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
 )
 pump = function_body(MAIN, "static void PumpWaveformRebuild(AppState& state)")
 assert MAIN.count("FinalizeAdaptiveMiniWaveformFormat(") == 1

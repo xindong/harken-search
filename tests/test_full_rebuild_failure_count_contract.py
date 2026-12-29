@@ -18,7 +18,10 @@ def test_worker_marks_full_rebuild_results():
 
 
 def test_failed_full_rebuild_result_reaches_the_completion_notice():
-    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    main = "\n".join(
+        (ROOT / "src" / name).read_text(encoding="utf-8")
+        for name in ("main.cpp", "WaveformRebuildControl.cpp")
+    )
     task_ui = (ROOT / "src/LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
     frame = (ROOT / "src/AppFrameLoop.cpp").read_text(encoding="utf-8")
     recorder = main.split("void RecordWaveformRebuildFailure(", 1)[1].split("\n}", 1)[0]

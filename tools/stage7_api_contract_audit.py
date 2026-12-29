@@ -22,6 +22,8 @@ REVIEWED_CONTRACTS = {
     "src/LibraryStatisticsWorker.h": "tests/test_feature_index_statistics.cpp",
     # Split out of main.cpp unchanged; drawn on the UI thread inside RenderUI.
     "src/LibraryTaskProgressUi.h": "tests/test_scan_dialog_simple_contract.py",
+    # Split out of main.cpp unchanged; called on the UI thread, owns no state.
+    "src/WaveformRebuildControl.h": "tests/test_waveform_rebuild_runtime_state_boundary.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

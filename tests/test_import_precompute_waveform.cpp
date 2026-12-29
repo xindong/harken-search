@@ -760,9 +760,14 @@ static void checkIncrementalWaveformMenuFillsMiniOnlyContract() {
         "../../src/main.cpp",
     });
     check(!source.empty(), "main.cpp source is readable for incremental waveform menu contract");
+    const std::string control = readFirstExistingTextFile({
+        "src/WaveformRebuildControl.cpp",
+        "../src/WaveformRebuildControl.cpp",
+        "../../src/WaveformRebuildControl.cpp",
+    });
 
     const std::string startBody =
-        extractFunctionBody(source, "static void StartIncrementalWaveformRebuild(AppState& state,");
+        extractFunctionBody(control, "void StartIncrementalWaveformRebuild(AppState& state,");
     check(!startBody.empty(), "StartIncrementalWaveformRebuild body can be inspected");
     check(startBody.find("countFilesNeedingWaveformCache()") != std::string::npos,
           "BDD: Given fast scan has filled mini cache, when user clicks fill missing waveforms, then only missing mini cache is counted");
@@ -875,12 +880,12 @@ static void checkManualWaveformRebuildClickPathContract() {
 
 
 static void checkFullWaveformRebuildDoesNotSynchronouslyClearWholeLibraryContract() {
-    const std::string source = readFirstExistingTextFile({
-        "src/main.cpp",
-        "../src/main.cpp",
-        "../../src/main.cpp",
+    const std::string control = readFirstExistingTextFile({
+        "src/WaveformRebuildControl.cpp",
+        "../src/WaveformRebuildControl.cpp",
+        "../../src/WaveformRebuildControl.cpp",
     });
-    const std::string functionBody = extractFunctionBody(source, "static bool StartFullWaveformRebuild");
+    const std::string functionBody = extractFunctionBody(control, "bool StartFullWaveformRebuild");
     check(functionBody.find("state.database.clearWaveformCache()") == std::string::npos,
         "StartFullWaveformRebuild must not synchronously clear/compact the whole waveform cache on the UI click path");
     check(functionBody.find("countAllFilesForWaveformRebuild()") != std::string::npos,
@@ -907,12 +912,20 @@ static void checkIdleAssetBackfillContract() {
     check(appState.find("idleAssetBackfillStartedMiniTotal") != std::string::npos,
           "BDD: Idle asset backfill tracks mini totals for persistent progress feedback");
 
-    const std::string source = readFirstExistingTextFile({
+    const std::string mainSource = readFirstExistingTextFile({
         "src/main.cpp",
         "../src/main.cpp",
         "../../src/main.cpp",
     });
-    check(!source.empty(), "main.cpp source is readable for idle asset backfill contract");
+    const std::string control = readFirstExistingTextFile({
+        "src/WaveformRebuildControl.cpp",
+        "../src/WaveformRebuildControl.cpp",
+        "../../src/WaveformRebuildControl.cpp",
+    });
+    check(!mainSource.empty() && !control.empty(),
+          "main.cpp and WaveformRebuildControl.cpp are readable for idle asset backfill contract");
+    // The idle backfill moved to WaveformRebuildControl.cpp; its frame call stays in main.cpp.
+    const std::string source = mainSource + control;
     const std::string settingsCatalog = readFirstExistingTextFile({"src/SettingsCatalog.h"});
     const std::string settingsFields = readFirstExistingTextFile({"src/SettingsFields.inl"});
     check(source.find("idleAssetBackfillEnabled") != std::string::npos &&

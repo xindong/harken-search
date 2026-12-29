@@ -3124,13 +3124,13 @@ void TestPlaybackAndIdleTakeoverStatePolicy() {
           "BDD: A stopped pool may be started to drain queued idle work");
 
     const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
-    std::ifstream mainInput(root / "src" / "main.cpp");
+    std::ifstream controlInput(root / "src" / "WaveformRebuildControl.cpp");
     std::ifstream stateInput(root / "src" / "AppState.h");
-    std::ostringstream mainBuffer;
+    std::ostringstream controlBuffer;
     std::ostringstream stateBuffer;
-    mainBuffer << mainInput.rdbuf();
+    controlBuffer << controlInput.rdbuf();
     stateBuffer << stateInput.rdbuf();
-    const std::string source = mainBuffer.str();
+    const std::string source = controlBuffer.str();
     const std::string appState = stateBuffer.str();
     const std::string stopBody = ExtractFunctionBody(
         source, "static void StopIdleAssetBackfill(AppState& state, bool completed, bool interrupted)");
@@ -3146,9 +3146,13 @@ void TestIdleAssetBackfillForegroundSurfaceIsProgressOnlyContract() {
     Check(input.good(),
           "BDD: Given idle backfill surface validation runs, main.cpp can be opened");
     if (!input.good()) return;
+    // The idle backfill lives in WaveformRebuildControl.cpp; it must stay headless there too.
+    std::ifstream controlInput(sourcePath.parent_path() / "WaveformRebuildControl.cpp");
+    Check(controlInput.good(),
+          "BDD: Given idle backfill surface validation runs, WaveformRebuildControl.cpp can be opened");
 
     std::ostringstream buffer;
-    buffer << input.rdbuf();
+    buffer << input.rdbuf() << controlInput.rdbuf();
     const std::string source = buffer.str();
     const std::string foregroundBody = ExtractFunctionBody(
         source, "static void RenderForegroundMaintenanceToasts(AppState& state)");
