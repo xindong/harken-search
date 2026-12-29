@@ -502,6 +502,7 @@ def test_settings_gear_and_headline_free_results():
     assert "expanded ? ButtonVariant::Selected : ButtonVariant::Quiet" in action_impl
     assert 'RegisterLastItem("similar.settings", name)' in action_impl
     assert "ImGui::IsItemFocused() && ImGui::GetIO().NavVisible" in action_impl
+    assert 'ImGui::SetTooltip("%s", name)' in action_impl
     assert 'SetTooltipUngated("%s", name)' in action_impl
     assert body.index('BeginChild("##SimilarMoreContent"') < body.index("L(Similar_ResultCountFmt)")
     assert body.index("L(Similar_ResultCountFmt)") < body.index(

@@ -195,7 +195,9 @@ static bool DrawSimilarSoundsActionRow(
                     return clicked;
                 });
             ThemeInspector::RegisterLastItem("similar.settings", name);
-            if (ImGui::IsItemHovered() || (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible))
+            if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible)
+                ImGui::SetTooltip("%s", name);
+            else if (ImGui::IsItemHovered())
                 HarkenSearch::SetTooltipUngated("%s", name);
         };
         const auto drawSearch = [&] {
