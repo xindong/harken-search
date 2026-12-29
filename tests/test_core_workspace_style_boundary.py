@@ -20,6 +20,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "SidebarFilterInputs.cpp",
     ROOT / "src" / "AudioTransferExport.cpp",
     ROOT / "src" / "AppSettingsStore.cpp",
+    ROOT / "src" / "MagicEqBar.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

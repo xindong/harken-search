@@ -106,6 +106,12 @@
       1
     ],
     [
+      "src/MagicEqBar.cpp",
+      "AddText[4]",
+      "EQ",
+      1
+    ],
+    [
       "src/MetadataFields.cpp",
       "registerField[1]",
       "Arranger",
@@ -1153,12 +1159,6 @@
       "src/main.cpp",
       "AddText[2]",
       "Running",
-      1
-    ],
-    [
-      "src/main.cpp",
-      "AddText[4]",
-      "EQ",
       1
     ],
     [

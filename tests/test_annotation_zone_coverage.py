@@ -2,14 +2,21 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# UI drawing that used to live in main.cpp.
+MOVED_UI = "".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in (
+        "LibraryTaskProgressUi.cpp",
+        "MagicEqBar.cpp",
+    )
+)
 
 
 def test_native_ui_regions_collect_for_bridge_without_visual_inspector():
     main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-    task_ui = (ROOT / "src" / "LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
 
-    assert "if (ThemeInspector::IsActive())" not in main + task_ui
-    assert main.count("if (ThemeInspector::IsCollecting())") >= 11
+    assert "if (ThemeInspector::IsActive())" not in main + MOVED_UI
+    assert (main + MOVED_UI).count("if (ThemeInspector::IsCollecting())") >= 11
     for key in (
         "menuBarBG",
         "searchButtonBG",

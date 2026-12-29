@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src" / "main.cpp"
+MAGIC_EQ_BAR = ROOT / "src" / "MagicEqBar.cpp"
 LOCALIZATION = ROOT / "src" / "Localization.cpp"
 DATASOURCE = ROOT / "src" / "CenterSenseDataSource.cpp"
 LEDGER = ROOT / "locale" / "harken.ui.strings.json"
@@ -30,12 +31,14 @@ class MagicEqUiContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.main = MAIN.read_text(encoding="utf-8")
+        cls.magic_eq_bar = MAGIC_EQ_BAR.read_text(encoding="utf-8")
         cls.localization = LOCALIZATION.read_text(encoding="utf-8")
         cls.datasource = DATASOURCE.read_text(encoding="utf-8")
         cls.ledger = json.loads(LEDGER.read_text(encoding="utf-8"))["entries"]
 
     def draw_body(self) -> str:
-        return function_body(self.main, "static bool DrawMagicEQBar(", "static bool DrawSoundstagePopupContent(")
+        # DrawMagicEQBar is the last function of the file.
+        return self.magic_eq_bar[self.magic_eq_bar.index("bool DrawMagicEQBar("):]
 
     def test_isolated_qa_drag_uses_real_handle_zones_and_imgui_input(self):
         windows = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
