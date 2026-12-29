@@ -88,7 +88,8 @@ class ExternalDragGate(unittest.TestCase):
     def test_waveform_top_band_drag_stays_windows_only(self):
         # Out of scope for this card: the macOS waveform keeps its own region drag.
         text = main_source()
-        self.assertEqual(text.count("dawTopZone = kWaveformTopZoneDragAvailable && isTop15;"), 2)
+        # The second, unused waveform renderer was removed, so only one place is left.
+        self.assertEqual(text.count("dawTopZone = kWaveformTopZoneDragAvailable && isTop15;"), 1)
         self.assertNotIn("dawTopZone = kExternalFileDragAvailable", text)
         on = "static constexpr bool kWaveformTopZoneDragAvailable = true;"
         self.assertEqual(preprocessor_guard_for(text, on), "#ifdef _WIN32")
