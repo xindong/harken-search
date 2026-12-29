@@ -84,6 +84,7 @@ SHARED_UI = (
     Path("src/SpectrogramView.cpp"),
     Path("src/ScanCompletionStatus.cpp"),
     Path("src/NamingRules.cpp"),
+    Path("src/LeadingSilenceSkip.cpp"),
 )
 # Shared code both hosts call each frame (src/AppFrameLoop.h). A call there
 # runs on macOS as well, so it counts as a Mac call like one in main.cpp.

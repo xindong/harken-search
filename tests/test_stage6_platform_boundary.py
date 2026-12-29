@@ -6528,7 +6528,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("(ma_uint64)(playPos", body)
 
     def test_main_leading_silence_loop_indices_use_standard_types(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "LeadingSilenceSkip.cpp").read_text(encoding="utf-8")
         body = source.split("static bool DetectLeadingSilenceFromSourceFile", 1)[1].split(
             "void MaybeSkipLeadingSilence", 1
         )[0]
@@ -6562,7 +6562,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("for (ma_uint32 ch = 0;", body)
 
     def test_main_decoder_scalar_types_use_standard_uint32(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "LeadingSilenceSkip.cpp").read_text(encoding="utf-8")
         silence_body = source.split("static bool DetectLeadingSilenceFromSourceFile", 1)[1].split(
             "void MaybeSkipLeadingSilence", 1
         )[0]
@@ -6636,8 +6636,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
         spectrogram_view = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
         self.assertIn('#include "platform/audio_data_source.h"', main)
+        leading_silence = (ROOT / "src" / "LeadingSilenceSkip.cpp").read_text(encoding="utf-8")
         self.assertIn('#include "platform/audio_data_source.h"', spectrogram_view)
-        source = main + spectrogram_view
+        self.assertIn('#include "platform/audio_data_source.h"', leading_silence)
+        source = main + spectrogram_view + leading_silence
 
         self.assertIn("void UninitializeDecoder(BorrowedDecoder decoder) noexcept;", header)
         self.assertIn("OperationResult InitializeDecoderFromFileWithFormat(", header)
