@@ -26,6 +26,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "WorkspaceSplitters.cpp",
     ROOT / "src" / "TransportWidgets.cpp",
     ROOT / "src" / "MainWaveformView.cpp",
+    ROOT / "src" / "LoudnessMeter.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

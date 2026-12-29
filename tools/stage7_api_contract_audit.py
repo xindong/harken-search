@@ -33,6 +33,7 @@ REVIEWED_CONTRACTS = {
     "src/WorkspaceSplitters.h": "tests/test_waveform_splitter_contract.py",
     "src/TransportWidgets.h": "tests/test_core_workspace_style_boundary.py",
     "src/MainWaveformView.h": "tests/test_waveform_footer_loudness_label_contract.py",
+    "src/LoudnessMeter.h": "tests/test_multichannel_meter.cpp",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",
