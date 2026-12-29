@@ -4153,9 +4153,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         )
 
     def test_main_thesaurus_save_preserves_binary_stream_semantics_through_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split("static void SaveThesaurusJson()", 1)[1].split(
-            "static void LoadThesaurusJson()", 1
+        source = (ROOT / "src" / "ThesaurusStore.cpp").read_text(encoding="utf-8")
+        body = source.split("void SaveThesaurusJson()", 1)[1].split(
+            "void LoadThesaurusJson()", 1
         )[0]
 
         self.assertIn("if (thes.readOnly) return;", body)
@@ -4361,9 +4361,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::file_size", body)
 
     def test_main_thesaurus_load_uses_filesystem_pal_with_legacy_fallback(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split("static void LoadThesaurusJson() {", 1)[1].split(
-            "static std::vector<std::string> SplitThesaurusWords", 1
+        source = (ROOT / "src" / "ThesaurusStore.cpp").read_text(encoding="utf-8")
+        body = source.split("void LoadThesaurusJson() {", 1)[1].split(
+            "std::vector<std::string> SplitThesaurusWords", 1
         )[0]
 
         ensure_call = "Platform::HarkenUserData::EnsureThesaurusFileUtf8(GetExeDirUtf8())"

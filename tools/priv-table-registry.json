@@ -2026,7 +2026,7 @@
    "rationale": "wz Wwise 豁免带（Lead 裁决在册，10-A 正册⑦）"
   },
   {
-   "path": "src/main.cpp",
+   "path": "src/ThesaurusStore.cpp",
    "pair": [
     "Bite",
     "怪物"
@@ -2034,7 +2034,7 @@
    "rationale": "AI 封面词库（侦察⑨正册）"
   },
   {
-   "path": "src/main.cpp",
+   "path": "src/ThesaurusStore.cpp",
    "pair": [
     "Bubble",
     "水"
@@ -2042,7 +2042,7 @@
    "rationale": "AI 封面词库（侦察⑨正册）"
   },
   {
-   "path": "src/main.cpp",
+   "path": "src/ThesaurusStore.cpp",
    "pair": [
     "Cast",
     "光"
@@ -2050,7 +2050,7 @@
    "rationale": "AI 封面词库（侦察⑨正册）"
   },
   {
-   "path": "src/main.cpp",
+   "path": "src/ThesaurusStore.cpp",
    "pair": [
     "Hydraulic",
     "科幻"
@@ -2058,7 +2058,7 @@
    "rationale": "AI 封面词库（侦察⑨正册）"
   },
   {
-   "path": "src/main.cpp",
+   "path": "src/ThesaurusStore.cpp",
    "pair": [
     "Splatter",
     "血肉"

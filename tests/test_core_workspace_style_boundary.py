@@ -53,6 +53,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "MissingRecordsCleanup.cpp",
     ROOT / "src" / "DatabaseSwitch.cpp",
     ROOT / "src" / "AppStateMemoryGc.cpp",
+    ROOT / "src" / "ThesaurusStore.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

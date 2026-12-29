@@ -55,6 +55,7 @@ REVIEWED_CONTRACTS = {
     "src/PlaylistActions.h": "tests/test_playlist_quick_bar_boundary.py",
     "src/MissingRecordsCleanup.h": "tests/test_destructive_maintenance_guard.py",
     "src/DatabaseSwitch.h": "tests/test_switch_database_boundary.cpp",
+    "src/ThesaurusStore.h": "tests/test_stage6_platform_boundary.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",
