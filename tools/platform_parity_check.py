@@ -81,6 +81,7 @@ SHARED_UI = (
     Path("src/WaveformRegionInteraction.cpp"),
     Path("src/AppThemeApply.cpp"),
     Path("src/SearchResultText.cpp"),
+    Path("src/SpectrogramView.cpp"),
 )
 # Shared code both hosts call each frame (src/AppFrameLoop.h). A call there
 # runs on macOS as well, so it counts as a Mac call like one in main.cpp.

@@ -39,6 +39,7 @@ REVIEWED_CONTRACTS = {
     "src/AppThemeApply.h": "tests/test_builtin_theme_scheme_boundary.py",
     "src/MiniWaveTextureCache.h": "tests/test_builtin_theme_scheme_boundary.py",
     "src/SearchResultText.h": "tests/test_result_row_filename_contract.py",
+    "src/SpectrogramView.h": "tests/test_magic_eq_spectrum_contract.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

@@ -1082,7 +1082,7 @@ void TestCoverWallTextureMirrorRejectsNonCoverTextureReuseContract() {
           "BDD: Tab activation runs global cache GC before restoring cover-wall texture mirrors, so restored mirrors never point at post-GC stale cover textures");
 
     const std::string spectrogramUploadBody = ExtractFunctionBody(
-        mainSource, "static void UploadSpectrogramTexture(GLuint& texId, int& outWidth, int& outHeight,");
+        mainSource, "void UploadSpectrogramTexture(GLuint& texId, int& outWidth, int& outHeight,");
     Check(spectrogramUploadBody.find("CullTextureMirrorsMatchingNonCoverTexture(") != std::string::npos,
           "BDD: Creating a spectrogram texture culls only matching cover-wall mirrors instead of refreshing the whole wall");
 }

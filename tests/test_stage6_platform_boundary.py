@@ -912,9 +912,11 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("GetTickCount64()", body)
 
     def test_main_ui_timers_use_monotonic_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-
-        self.assertIn('#include "platform/system.h"', source)
+        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        spectrogram_view = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "platform/system.h"', main)
+        self.assertIn('#include "platform/system.h"', spectrogram_view)
+        source = main + spectrogram_view
         self.assertEqual(2, source.count("Platform::MonotonicMilliseconds()"))
         self.assertNotIn("GetTickCount64()", source)
 
@@ -6564,7 +6566,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         silence_body = source.split("static bool DetectLeadingSilenceFromSourceFile", 1)[1].split(
             "void MaybeSkipLeadingSilence", 1
         )[0]
-        spectrogram_body = source.split("static bool GenerateSpectrogramPixels", 1)[1].split(
+        spectrogram_view = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
+        spectrogram_body = spectrogram_view.split("static bool GenerateSpectrogramPixels", 1)[1].split(
             "if (outDecodedFrames)", 1
         )[0]
 
@@ -6578,7 +6581,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("const ma_uint32 decodeSR", spectrogram_body)
 
     def test_main_spectrogram_downmix_indices_use_standard_types(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
         body = source.split("static bool GenerateSpectrogramPixels", 1)[1].split(
             "if (outDecodedFrames)", 1
         )[0]
@@ -6588,7 +6591,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("for (ma_uint32 c = 0;", body)
 
     def test_main_spectrogram_channel_count_uses_standard_type(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
         body = source.split("static bool GenerateSpectrogramPixels", 1)[1].split(
             "if (outDecodedFrames)", 1
         )[0]
@@ -6604,7 +6607,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_main_spectrogram_decoder_reads_use_data_source_boundary(self) -> None:
         header = (ROOT / "src" / "platform" / "audio_data_source.h").read_text(encoding="utf-8")
         backend = (ROOT / "src" / "platform" / "audio_data_source_miniaudio.cpp").read_text(encoding="utf-8")
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
         body = source.split("static bool GenerateSpectrogramPixels", 1)[1].split(
             "if (outDecodedFrames)", 1
         )[0]
@@ -6630,9 +6633,12 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_main_decoder_cleanup_uses_data_source_boundary(self) -> None:
         header = (ROOT / "src" / "platform" / "audio_data_source.h").read_text(encoding="utf-8")
         backend = (ROOT / "src" / "platform" / "audio_data_source_miniaudio.cpp").read_text(encoding="utf-8")
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        spectrogram_view = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "platform/audio_data_source.h"', main)
+        self.assertIn('#include "platform/audio_data_source.h"', spectrogram_view)
+        source = main + spectrogram_view
 
-        self.assertIn('#include "platform/audio_data_source.h"', source)
         self.assertIn("void UninitializeDecoder(BorrowedDecoder decoder) noexcept;", header)
         self.assertIn("OperationResult InitializeDecoderFromFileWithFormat(", header)
         self.assertIn("OperationResult InitializeDecoderFromFileWithFormat(", backend)
@@ -6723,7 +6729,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("ma_decoder_init_file(", body)
 
     def test_main_spectrogram_engine_rate_snapshot_uses_standard_type(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
         body = source.split("const std::string reqPath = s_requestedPath", 1)[1].split(
             "s_future = std::async", 1
         )[0]

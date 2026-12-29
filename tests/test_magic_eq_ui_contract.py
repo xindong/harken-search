@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src" / "main.cpp"
 MAGIC_EQ_BAR = ROOT / "src" / "MagicEqBar.cpp"
+SPECTROGRAM_VIEW = ROOT / "src" / "SpectrogramView.cpp"
 LOCALIZATION = ROOT / "src" / "Localization.cpp"
 DATASOURCE = ROOT / "src" / "CenterSenseDataSource.cpp"
 LEDGER = ROOT / "locale" / "harken.ui.strings.json"
@@ -32,6 +33,7 @@ class MagicEqUiContractTests(unittest.TestCase):
     def setUpClass(cls):
         cls.main = MAIN.read_text(encoding="utf-8")
         cls.magic_eq_bar = MAGIC_EQ_BAR.read_text(encoding="utf-8")
+        cls.spectrogram_view = SPECTROGRAM_VIEW.read_text(encoding="utf-8")
         cls.localization = LOCALIZATION.read_text(encoding="utf-8")
         cls.datasource = DATASOURCE.read_text(encoding="utf-8")
         cls.ledger = json.loads(LEDGER.read_text(encoding="utf-8"))["entries"]
@@ -388,7 +390,7 @@ class MagicEqUiContractTests(unittest.TestCase):
         require_text(self, render, "magicEqSampleRate")
 
     def test_spectrum_mask_direction_is_mode_specific_and_bypass_is_clear(self):
-        overlay = function_body(self.main, "static void DrawMagicEQSelectionOverlay(", "static void FormatSpectrogramFrequencyLabel(")
+        overlay = function_body(self.spectrogram_view, "void DrawMagicEQSelectionOverlay(", "static void FormatSpectrogramFrequencyLabel(")
         require_text(self, overlay, "AddRectFilled")
         require_text(self, overlay, "MagicEQMode::Notch")
         require_text(self, overlay, "settings.enabled")
@@ -431,9 +433,10 @@ class MagicEqUiContractTests(unittest.TestCase):
         self.assertNotIn("settings.halfWidthPercent", release.group(0))
 
     def test_current_spectrogram_gets_frequency_band_overlay_only_when_its_file_is_current(self):
-        body = self.main
-        require_text(self, body, "DrawMagicEQSelectionOverlay(")
-        overlay = function_body(body, "static void DrawMagicEQSelectionOverlay(", "static void FormatSpectrogramFrequencyLabel(")
+        # The overlay is drawn by SpectrogramView.cpp; both spectrogram layouts in main.cpp call it.
+        body = self.main + self.spectrogram_view
+        require_text(self, self.main, "DrawMagicEQSelectionOverlay(")
+        overlay = function_body(self.spectrogram_view, "void DrawMagicEQSelectionOverlay(", "static void FormatSpectrogramFrequencyLabel(")
         require_text(self, overlay, "SpectrogramFrequencyToScreenY")
         require_text(self, overlay, "magicEQEdges")
         self.assertGreaterEqual(body.count("DrawMagicEQSelectionOverlay("), 3)
