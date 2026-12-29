@@ -124,11 +124,13 @@ int main() {
 #endif
 
     // Settings load/save lives in AppSettingsStore.cpp, the channel solo capsule in TransportWidgets.cpp,
-    // the main waveform drawing in MainWaveformView.cpp.
+    // the main waveform drawing in MainWaveformView.cpp, the splitters in WorkspaceSplitters.
     const std::string mainCpp = readText(root / "src" / "main.cpp") +
         readText(root / "src" / "AppSettingsStore.cpp") +
         readText(root / "src" / "TransportWidgets.cpp") +
-        readText(root / "src" / "MainWaveformView.cpp");
+        readText(root / "src" / "MainWaveformView.cpp") +
+        readText(root / "src" / "WorkspaceSplitters.h") +
+        readText(root / "src" / "WorkspaceSplitters.cpp");
 
     const std::string appStateH = readText(root / "src" / "AppState.h");
 
