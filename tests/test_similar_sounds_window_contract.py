@@ -434,13 +434,11 @@ def test_independent_similar_layout_is_separate_from_theme_colors():
 
 def test_action_row_wraps_search_cancel_and_disclosure():
     assert "searching ? L(Cancel)" in action_impl
-    assert "actionSize.x + spacing + moreSize.x" in action_impl
-    assert "referenceMin + spacing + controlsWidth <= available" in action_impl
-    assert "else drawMore();" in action_impl and "if (oneRow) drawMore();" in action_impl
+    assert "similar::DrawHeader(available, referenceMin, actionSize.x, moreSize.x," in action_impl
+    assert "similar::DrawDisclosure(state.similarSoundsMoreExpanded" in action_impl
     assert "TriggerSimilarSoundsAction(state, workflow, searching)" in action_impl
     assert "ImGui::BeginDisabled(disabled)" in action_impl
     assert 'action += "###SimilarSearchAction"' in action_impl
-    assert 'disclosure += "###SimilarMore"' in action_impl
 
 
 def test_default_panel_hides_details_and_preserves_results_interactions():
@@ -451,14 +449,14 @@ def test_default_panel_hides_details_and_preserves_results_interactions():
     assert body.index("if (indexing) DrawSimilarityIndexProgress(state)") < body.index(
         "if (state.similarSoundsMoreExpanded)")
     assert 'ThemeInspector::RegisterLastItem("similar.status")' in body
-    assert "const int scoreColumn = showDetails ? 4 : 2;" in results_table
-    assert 'ImGui::BeginTable("##SimilarResultsTable", scoreColumn + 1' in results_table
+    assert "similar::ResultColumnCount(showDetails)" in results_table
+    assert 'ImGui::BeginTable("##SimilarResultsTable", columnCount' in results_table
     assert "ImGui::TableSetColumnIndex(scoreColumn)" in results_table
     assert "const bool scrollColumns = tableAvailable.x < rowWidth" in results_table
     assert "waveColumnHovered" in results_table
     assert "if (showDetails) {" in results_table
-    assert "state.similarSoundsMoreExpanded = false" in render
-    assert "state.similarSoundsMoreExpanded = false" in window.split(
+    assert "similar::ResetDisclosureOnClose(" in render
+    assert "similar::ResetDisclosureOnClose(" in window.split(
         "void OpenSimilarSoundsWindow", 1)[1].split("void InvalidateSimilarSoundsWindow", 1)[0]
     assert "similarSoundsMoreExpanded" not in main
     for label in ("Similar_More", "Similar_Less", "Similar_FindShort",

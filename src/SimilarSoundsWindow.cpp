@@ -1,4 +1,5 @@
 #include "SimilarSoundsWindow.h"
+#include "SimilarSoundsHeaderLayout.h"
 
 #include "AppState.h"
 #include "HarkenSearchWidgets.h"
@@ -145,10 +146,8 @@ static bool DrawSimilarSoundsActionRow(
     const ImVec2 lessSize = aura::ui::FittedActionButtonSize(less.c_str(), ImVec2(0.0f, height));
     moreSize.x = std::max(moreSize.x, lessSize.x);
     moreSize.y = std::max(moreSize.y, lessSize.y);
-    const float controlsWidth = actionSize.x + spacing + moreSize.x;
     const float referenceMin = ImGui::CalcTextSize(L(Similar_CurrentAudio)).x +
         spacing + 6.0f * ImGui::GetFontSize();
-    const bool oneRow = referenceMin + spacing + controlsWidth <= available;
 
     const auto& theme = ThemeColors::current();
     const ImVec4 actionSurface = TransportContrast::Over(
@@ -157,40 +156,35 @@ static bool DrawSimilarSoundsActionRow(
     bool searchChanged = false;
     if (ImGui::BeginChild("##SimilarActionRow", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY,
             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::PushStyleColor(ImGuiCol_Text,
-            TransportContrast::ForSurface(theme.metadataPanelText, actionSurface, 4.7));
-        const float referenceWidth = oneRow ? available - controlsWidth - spacing :
-            std::max(1.0f, available - moreSize.x - spacing);
-        DrawSimilarReference(snapshot, referenceWidth, height);
-        ImGui::PopStyleColor();
-
+        const auto drawReference = [&](float width) {
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                TransportContrast::ForSurface(theme.metadataPanelText, actionSurface, 4.7));
+            DrawSimilarReference(snapshot, width, height);
+            ImGui::PopStyleColor();
+        };
         const auto drawMore = [&] {
-            ImGui::SameLine();
-            std::string disclosure = state.similarSoundsMoreExpanded ? less : more;
-            disclosure += "###SimilarMore";
-            if (aura::ui::ActionButton(disclosure.c_str(), moreSize, aura::ui::ButtonVariant::Quiet)) {
-                state.similarSoundsMoreExpanded = !state.similarSoundsMoreExpanded;
-            }
+            similar::DrawDisclosure(state.similarSoundsMoreExpanded, more, less, moreSize,
+                [](const char* label, const ImVec2& size) {
+                    return aura::ui::ActionButton(label, size, aura::ui::ButtonVariant::Quiet);
+                });
             ThemeInspector::RegisterLastItem("similar.more");
         };
-        // Keep the disclosure beside the reference on narrow panels, so it
-        // remains reachable even when the primary label wraps onto two lines.
-        if (oneRow) ImGui::SameLine();
-        else drawMore();
-
-        action += "###SimilarSearchAction";
-        const bool disabled = !searching && (indexing || !hasReference);
-        ImGui::BeginDisabled(disabled);
-        const auto variant = searching ? aura::ui::ButtonVariant::Quiet :
-            disabled ? aura::ui::ButtonVariant::DisabledSearch : aura::ui::ButtonVariant::PrimarySearch;
-        if (aura::ui::ActionButton(action.c_str(), actionSize, variant)) {
-            searchChanged = TriggerSimilarSoundsAction(state, workflow, searching);
-        }
-        ImGui::EndDisabled();
-        ThemeInspector::RegisterLastItem("similar.action");
-        if (compactAction && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            aura::ui::Tooltip(actionLabel);
-        if (oneRow) drawMore();
+        const auto drawSearch = [&] {
+            action += "###SimilarSearchAction";
+            const bool disabled = !searching && (indexing || !hasReference);
+            ImGui::BeginDisabled(disabled);
+            const auto variant = searching ? aura::ui::ButtonVariant::Quiet :
+                disabled ? aura::ui::ButtonVariant::DisabledSearch : aura::ui::ButtonVariant::PrimarySearch;
+            if (aura::ui::ActionButton(action.c_str(), actionSize, variant)) {
+                searchChanged = TriggerSimilarSoundsAction(state, workflow, searching);
+            }
+            ImGui::EndDisabled();
+            ThemeInspector::RegisterLastItem("similar.action");
+            if (compactAction && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                aura::ui::Tooltip(actionLabel);
+        };
+        similar::DrawHeader(available, referenceMin, actionSize.x, moreSize.x,
+                            drawReference, drawSearch, drawMore);
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
@@ -331,7 +325,8 @@ static void DrawSimilarSoundsResultsTable(
     constexpr float minimumTableWidth = 360.0f;
     const ImVec2 tableAvailable = ImGui::GetContentRegionAvail();
     const bool showDetails = state.similarSoundsMoreExpanded;
-    const int scoreColumn = showDetails ? 4 : 2;
+    const int columnCount = similar::ResultColumnCount(showDetails);
+    const int scoreColumn = columnCount - 1;
     const float rowWidth = showDetails
         ? std::max(minimumTableWidth, 23.0f * ImGui::GetFontSize())
         : std::max(180.0f, 13.0f * ImGui::GetFontSize());
@@ -341,7 +336,7 @@ static void DrawSimilarSoundsResultsTable(
     if (scrollColumns) flags |= ImGuiTableFlags_ScrollX;
     const float tableHeight = std::max(tableAvailable.y,
         similarRowHeight + 2.0f * ImGui::GetFrameHeightWithSpacing());
-    if (ImGui::BeginTable("##SimilarResultsTable", scoreColumn + 1, flags, ImVec2(0.0f, tableHeight),
+    if (ImGui::BeginTable("##SimilarResultsTable", columnCount, flags, ImVec2(0.0f, tableHeight),
             scrollColumns ? rowWidth : 0.0f)) {
         ImGui::TableSetupColumn(L(Similar_ColumnFileName),
             ImGuiTableColumnFlags_WidthStretch, 2.5f);
@@ -546,8 +541,8 @@ static void DrawSimilarSoundsResultsTable(
 }
 
 void OpenSimilarSoundsWindow(AppState& state) {
+    similar::ResetDisclosureOnClose(state.panelSimilarSounds.visible, state.similarSoundsMoreExpanded);
     if (!state.panelSimilarSounds.visible) {
-        state.similarSoundsMoreExpanded = false;
         state.batchFeatureCompletionNotice.store(false);
     }
     if (!state.similarSoundsWorkflow) {
@@ -799,7 +794,7 @@ void RenderSimilarSoundsContent(AppState& state, bool independentLayout) {
 }
 
 void RenderSimilarSoundsWindow(AppState& state) {
-    if (!state.panelSimilarSounds.visible) state.similarSoundsMoreExpanded = false;
+    similar::ResetDisclosureOnClose(state.panelSimilarSounds.visible, state.similarSoundsMoreExpanded);
     if (!state.similarSoundsWorkflow || state.panelSimilarSounds.visible ||
         !state.panelSimilarSounds.floating) {
         return;
