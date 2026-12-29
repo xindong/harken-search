@@ -172,6 +172,13 @@ static void checkScanDialogPrecomputeControlContract() {
         "../../src/main.cpp",
     });
     check(!source.empty(), "main.cpp source is readable for scan dialog contract");
+    const std::string taskProgressUi = readFirstExistingTextFile({
+        "src/LibraryTaskProgressUi.cpp",
+        "../src/LibraryTaskProgressUi.cpp",
+        "../../src/LibraryTaskProgressUi.cpp",
+    });
+    check(!extractFunctionBody(taskProgressUi, "void ResetScanDialogResult(").empty(),
+          "LibraryTaskProgressUi.cpp source is readable for scan dialog contract");
     const std::string frameLoop = readFirstExistingTextFile({
         "src/AppFrameLoop.cpp", "../src/AppFrameLoop.cpp", "../../src/AppFrameLoop.cpp",
     });
@@ -344,7 +351,7 @@ static void checkScanDialogPrecomputeControlContract() {
               activity.find("snapshot.pendingTableRows > 0", queueCheck) != std::string::npos &&
               source.find("if (scanIsCleanup || scanView.surface != HarkenSearch::ScanDialogSurface::Progress)\n"
                           "            DrawScanActivityIndicator(state, statusTextH);") != std::string::npos &&
-              extractFunctionBody(source, "static void ResetScanDialogResult(")
+              extractFunctionBody(taskProgressUi, "void ResetScanDialogResult(")
                       .find("scanMiniWaveformsContinueInBackground") == std::string::npos,
           "BDD: The status bar signals remaining background work after the scan result can close");
     check(source.find("const auto scanView = HarkenSearch::BuildScanDialogView({") != std::string::npos &&
@@ -392,7 +399,7 @@ static void checkScanDialogPrecomputeControlContract() {
                                           source.find("state.beginScanWorkflow("));
     const size_t scanFinished = source.find("state.isScanning = false;", scanOutcome);
     const size_t queueRefresh = source.find("state.needsDatabaseRefresh = true;", scanFinished);
-    const std::string resetResult = extractFunctionBody(source, "static void ResetScanDialogResult(");
+    const std::string resetResult = extractFunctionBody(taskProgressUi, "void ResetScanDialogResult(");
     check(scanOutcome < scanFinished && scanFinished < queueRefresh && queueRefresh < doneButtonBlock &&
               doneButtonBody.find("ResetScanDialogResult(state);") != std::string::npos &&
               resetResult.find("state.needsDatabaseRefresh = true;") <

@@ -1695,7 +1695,7 @@ int testAssetBackfillNoticeUsesRemainingCount() {
     check(!drained.visible && drained.remaining == 0, "drained queue hides the notice", failures);
     queue.shutdown();
 
-    const std::string source = readSourceFile("src/main.cpp");
+    const std::string source = readSourceFile("src/LibraryTaskProgressUi.cpp");
     check(!source.empty() &&
               source.find("BuildBackfillNotice(state.backfillQueue.snapshot())") != std::string::npos,
           "backfill notice derives its title from queued and in-flight kinds", failures);

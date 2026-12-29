@@ -2,6 +2,8 @@
   "version": 1,
   "scope": [
     "src/main.cpp",
+    "src/LibraryTaskProgressUi.cpp",
+    "src/LibraryTaskProgressUi.h",
     "src/WindowsMain.cpp",
     "src/WindowsMain.h",
     "src/UIRenderer.cpp",
@@ -272,6 +274,8 @@
     "composition": {
       "files": [
         "src/main.cpp",
+        "src/LibraryTaskProgressUi.cpp",
+        "src/LibraryTaskProgressUi.h",
         "src/WindowsMain.cpp",
         "src/WindowsMain.h",
         "src/AsyncSearchRefreshMemoryStateAdapter.cpp",

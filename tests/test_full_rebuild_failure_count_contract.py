@@ -19,6 +19,7 @@ def test_worker_marks_full_rebuild_results():
 
 def test_failed_full_rebuild_result_reaches_the_completion_notice():
     main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    task_ui = (ROOT / "src/LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
     frame = (ROOT / "src/AppFrameLoop.cpp").read_text(encoding="utf-8")
     recorder = main.split("void RecordWaveformRebuildFailure(", 1)[1].split("\n}", 1)[0]
     assert main.count("g_waveformRebuildRuntimeState.RecordFailure(") == 1
@@ -29,7 +30,7 @@ def test_failed_full_rebuild_result_reaches_the_completion_notice():
         "                state.waveformFailed.insert(res.filePath);"
     ) in main
     assert main.count("g_waveformRebuildRuntimeState.Complete(state);") == 1
-    assert "LibraryTaskKind::Waveform, Phase::Failed" in main
+    assert "LibraryTaskKind::Waveform, Phase::Failed" in task_ui
     assert "const auto& [path, code] = failures[" in main
 
 

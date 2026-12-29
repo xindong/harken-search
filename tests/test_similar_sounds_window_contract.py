@@ -38,7 +38,12 @@ assert "ImGui::SetWindowSize(" not in post_begin
 assert "ImGui::SetNextWindowPos(" not in post_begin
 assert "ImGui::SetNextWindowSize(" not in post_begin
 
-main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+# The similarity index panel moved out of main.cpp with the task progress UI;
+# every whole-file rule below keeps covering both files.
+main = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "LibraryTaskProgressUi.cpp")
+)
 app_state = (ROOT / "src" / "AppState.h").read_text(encoding="utf-8")
 production = main + "\n" + app_state
 window_header_path = ROOT / "src" / "SimilarSoundsWindow.h"
@@ -153,7 +158,7 @@ assert action_row < index_controls < index_snapshot_refresh < results_draw
 assert main.count('##SimilarPreset') == 0
 assert window.count('##SimilarPreset') == 1
 index_start = main.index("void DrawSimilarityIndexPanel(AppState& state, bool independentLayout)")
-index_end = main.index("static std::string ScanDialogLeafName", index_start)
+index_end = main.index("std::string ScanDialogLeafName", index_start)
 index_panel = main[index_start:index_end]
 progress_start = main.index("void DrawSimilarityIndexProgress(AppState& state)")
 index_progress = main[progress_start:index_start]

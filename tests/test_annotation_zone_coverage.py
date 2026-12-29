@@ -6,8 +6,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_native_ui_regions_collect_for_bridge_without_visual_inspector():
     main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+    task_ui = (ROOT / "src" / "LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
 
-    assert "if (ThemeInspector::IsActive())" not in main
+    assert "if (ThemeInspector::IsActive())" not in main + task_ui
     assert main.count("if (ThemeInspector::IsCollecting())") >= 11
     for key in (
         "menuBarBG",

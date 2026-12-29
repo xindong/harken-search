@@ -11,6 +11,10 @@ CPP_TEST = ROOT / "tests" / "test_core_workspace_style.cpp"
 CMAKE = ROOT / "CMakeLists.txt"
 BEHAVIOR = ROOT / "cmake" / "harken_search_behavior_tests.cmake"
 MAIN_CPP = ROOT / "src" / "main.cpp"
+# UI code split out of main.cpp stays under the same scrollbar rules.
+MAIN_SPLIT_SOURCES = (
+    ROOT / "src" / "LibraryTaskProgressUi.cpp",
+)
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
 FILE_INFO_CPP = ROOT / "src" / "FileInfoPanel.cpp"
@@ -1020,7 +1024,7 @@ def test_outer_dock_band_splitters_share_the_layout_floor():
 def test_native_scrollbars_use_independent_region_visibility_gates():
     header = read(STYLE_HEADER)
     source = read(STYLE_SOURCE)
-    main = read(MAIN_CPP)
+    main = "\n".join(read(path) for path in (MAIN_CPP, *MAIN_SPLIT_SOURCES))
     theme = read(THEME_CPP)
     behavior = read(BEHAVIOR)
 

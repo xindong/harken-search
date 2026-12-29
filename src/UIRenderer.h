@@ -31,6 +31,7 @@ PlaybackAction GetPlaybackAction(
     bool isDoubleClick);
 
 std::string FormatTime(float seconds, bool showMs = true);
+std::string FormatDurationMsCompact(int64_t ms);
 float GetSmoothedPlaybackPosition(AppState& state);
 
 // @stage7-contract

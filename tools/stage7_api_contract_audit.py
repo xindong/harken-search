@@ -20,6 +20,8 @@ REVIEWED_CONTRACTS = {
     "src/plugins/PluginPackageName.h": "tests/plugins/test_plugin_store.cpp",
     "src/plugins/PluginStore.h": "tests/plugins/test_plugin_store.cpp",
     "src/LibraryStatisticsWorker.h": "tests/test_feature_index_statistics.cpp",
+    # Split out of main.cpp unchanged; drawn on the UI thread inside RenderUI.
+    "src/LibraryTaskProgressUi.h": "tests/test_scan_dialog_simple_contract.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

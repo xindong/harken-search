@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fail when the Windows build gains something the macOS build does not have.
 
-The product UI (src/main.cpp) is shared, but each platform has its own host:
+The product UI (src/main.cpp and the files split out of it, see SHARED_UI) is
+shared, but each platform has its own host:
 the Windows frame loop and exit sequence live in WinMain (src/WindowsMain.cpp)
 and the macOS ones in src/platform/macos_app_host.mm. Compiling both platforms
 does not notice a step the Windows host gained and the Mac host never calls.
@@ -32,7 +33,7 @@ ledger, when a ledger entry no longer matches anything (delete or update it),
 or when an entry is incomplete.
 
 What counts as a Mac call: the name followed by `(` in the macOS host files,
-or in src/main.cpp or src/AppFrameLoop.cpp (the frame steps both hosts call)
+or in SHARED_UI or src/AppFrameLoop.cpp (the frame steps both hosts call)
 outside Windows-only code, where the preceding token makes
 it a call rather than a declaration or definition. This is a text scan, not a
 compiler: it does not prove the Mac caller runs every frame.
@@ -63,7 +64,10 @@ MAC_HOST_FILES = (
     Path("src/platform/macos_app_host.mm"),
     Path("src/platform/windowsmain_macos.mm"),
 )
-SHARED_UI = Path("src/main.cpp")
+SHARED_UI = (
+    Path("src/main.cpp"),
+    Path("src/LibraryTaskProgressUi.cpp"),
+)
 # Shared code both hosts call each frame (src/AppFrameLoop.h). A call there
 # runs on macOS as well, so it counts as a Mac call like one in main.cpp.
 SHARED_FRAME_LOOP = Path("src/AppFrameLoop.cpp")
@@ -347,7 +351,7 @@ def mac_call_text(root: Path) -> str:
         path = root / relative
         if path.exists():
             parts.append(strip_comments_and_strings(path.read_text(encoding="utf-8", errors="replace")))
-    for relative in (SHARED_UI, SHARED_FRAME_LOOP):
+    for relative in (*SHARED_UI, SHARED_FRAME_LOOP):
         shared = root / relative
         if not shared.exists():
             continue

@@ -115,6 +115,8 @@ void TestBatchExtractionUsesIndependentCancellationSignal() {
     const fs::path repoRoot = fs::path(__FILE__).parent_path().parent_path();
     const std::string appState = ReadTextFile(repoRoot / "src" / "AppState.h");
     const std::string mainSource = ReadTextFile(repoRoot / "src" / "main.cpp");
+    const std::string taskProgressUi =
+        ReadTextFile(repoRoot / "src" / "LibraryTaskProgressUi.cpp");
     const std::string switchRuntime =
         ReadTextFile(repoRoot / "src" / "DatabaseSwitchWorkerRuntime.cpp");
     const std::string switchOperation =
@@ -133,8 +135,11 @@ void TestBatchExtractionUsesIndependentCancellationSignal() {
         surfaceStart == std::string::npos || surfaceEnd == std::string::npos
             ? std::string()
             : mainSource.substr(surfaceStart, surfaceEnd - surfaceStart);
-    // The migrated index panel follows the shared batch entry, before RenderUI.
-    const std::string& surface = helper;
+    Check(!helper.empty() && !taskProgressUi.empty(),
+          "batch entry and its progress UI sources are readable");
+    // The shared batch entry stays in main.cpp; its index panel and progress
+    // surfaces live in LibraryTaskProgressUi.cpp.
+    const std::string surface = helper + taskProgressUi;
 
     Check(appState.find("batchFeatureCancelRequested") != std::string::npos,
           "AppState has a cancellation signal separate from busy state");

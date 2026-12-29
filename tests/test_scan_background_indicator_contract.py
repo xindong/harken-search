@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+TASK_UI = (ROOT / "src/LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
 APP_STATE = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
 CMAKE = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 
@@ -53,9 +54,7 @@ class ScanBackgroundIndicatorContract(unittest.TestCase):
         )
 
     def test_done_acknowledgement_keeps_pause_until_next_scan(self):
-        start = MAIN.index("static void ResetScanDialogResult(")
-        end = MAIN.index("void RenderUI(AppState& state)", start)
-        done_acknowledgement = MAIN[start:end]
+        done_acknowledgement = TASK_UI[TASK_UI.index("void ResetScanDialogResult("):]
         self.assertNotIn("scanStopDisposition.store", done_acknowledgement)
         self.assertIn("scanStopDisposition.store(", APP_STATE)
         self.assertIn("HarkenSearch::ScanStopDisposition::None", APP_STATE)

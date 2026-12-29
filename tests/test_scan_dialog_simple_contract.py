@@ -4,6 +4,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+TASK_UI = (ROOT / "src/LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
 SCAN = MAIN.split("// Scan folder dialog", 1)[1].split("// New playlist dialog", 1)[0]
 SETUP = SCAN.split("auto startScanForFolders", 1)[0]
 
@@ -51,7 +52,7 @@ def test_scan_shell_uses_content_title_without_native_title_strip():
     assert "L(Main_ScannerTitle)" not in SCAN
     assert "ImGui::SameLine(425.0f)" not in SCAN
     assert "PlaceDialogInMainViewport(L(Dlg_ScanFolder)," in SCAN
-    placement = MAIN.split("static void PlaceDialogInMainViewport", 1)[1].split("static void DrawScanSimilarityDialogs", 1)[0]
+    placement = TASK_UI.split("void PlaceDialogInMainViewport", 1)[1].split("void DrawScanSimilarityDialogs", 1)[0]
     assert "SetNextWindowViewport" in placement and "ImGui::GetMainViewport" in placement
     assert "ImGuiCond_Appearing" in placement and "std::clamp" in placement
 
@@ -77,7 +78,7 @@ def test_new_folder_request_discards_only_finished_result_and_preserves_autostar
 
 
 def test_stop_and_result_actions_measure_text_before_deciding_same_line():
-    helper = MAIN.split('static void ScanDialogNextAction(float width)', 1)[1].split('static void PlaceDialogInMainViewport', 1)[0]
+    helper = TASK_UI.split('void ScanDialogNextAction(float width)', 1)[1].split('void PlaceDialogInMainViewport', 1)[0]
     assert 'ImGui::GetWindowContentRegionMax().x' in helper
     assert 'ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right' in helper
     assert 'const char* cancelActionLabel = keepCommittedOnCancel' in SCAN
@@ -113,7 +114,7 @@ def test_speed_and_elapsed_are_visible_without_opening_statistics():
     assert "DrawScanDialogMetrics(state.scanUiMetrics.Value(), false)" in result
     statistics = result.split("if (ImGui::TreeNode(L(ScanUi_Statistics)))", 1)[1].split("ImGui::TreePop();", 1)[0]
     assert "Main_TotalElapsedFmt" not in statistics
-    metrics = MAIN.split("static void DrawScanDialogMetrics",1)[1].split("static void ResetScanDialogResult",1)[0]
+    metrics = TASK_UI.split("void DrawScanDialogMetrics",1)[1].split("void ResetScanDialogResult",1)[0]
     assert "L(ScanUi_SpeedFmt)" in metrics and "L(Main_TotalElapsedFmt)" in metrics
     assert '"scan.metrics.speed"' in metrics and '"scan.metrics.elapsed"' in metrics
     assert "ImGui::GetContentRegionAvail().x" in metrics
@@ -203,7 +204,7 @@ def test_network_details_translate_identifier_with_added_context():
 def test_similarity_reports_actual_saved_and_failed_results():
     # StartBatchFeatureExtraction grew a `manual` argument; anchor on the current
     # signature so the batch/publish contract keeps checking the real function.
-    batch = MAIN.split("void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual)", 1)[1].split("void DrawSimilarityIndexPanel", 1)[0]
+    batch = MAIN.split("void StartBatchFeatureExtraction(AppState& state, bool recheckAll, bool manual)", 1)[1].split("\n}\n", 1)[0]
     publish = MAIN.split("static void PublishBatchSimilarityOutcome", 1)[1].split("void StartBatchFeatureExtraction", 1)[0]
     assert "BuildSimilarityIndex" in batch
     assert "SimilarityIndexScope::PendingOnly" in batch
@@ -215,15 +216,15 @@ def test_similarity_reports_actual_saved_and_failed_results():
     assert "state.batchFeatureResults.Publish(snapshot)" in publish
     for reason in ("Silent", "SaveFailed", "AudioChanged", "ModelFailed"):
         assert "Failure::" + reason in publish
-    assert "##ScanSimilarityProgress" in MAIN
-    assert "##ScanSimilarityResult" in MAIN
+    assert "##ScanSimilarityProgress" in TASK_UI
+    assert "##ScanSimilarityResult" in TASK_UI
 
 
 def test_similarity_checking_progress_reaches_each_existing_surface():
     publish = MAIN.split("static void PublishBatchSimilarityOutcome", 1)[1].split("void StartBatchFeatureExtraction", 1)[0]
-    panel = MAIN.split("void DrawSimilarityIndexProgress(AppState& state)", 1)[1].split("void DrawSimilarityIndexPanel", 1)[0]
-    dialog = MAIN.split("static void DrawScanSimilarityDialogs", 1)[1].split("static std::vector<LibraryTaskRow> BuildLibraryTaskRows", 1)[0]
-    background = MAIN.split("if (state.manualSimilarityNotice.Update", 1)[1].split("const auto pushDerivedRow", 1)[0]
+    panel = TASK_UI.split("void DrawSimilarityIndexProgress(AppState& state)", 1)[1].split("void DrawSimilarityIndexPanel", 1)[0]
+    dialog = TASK_UI.split("void DrawScanSimilarityDialogs", 1)[1].split("std::vector<LibraryTaskRow> BuildLibraryTaskRows", 1)[0]
+    background = TASK_UI.split("if (state.manualSimilarityNotice.Update", 1)[1].split("const auto pushDerivedRow", 1)[0]
     scan_footer = MAIN.rsplit("else if (state.scanSimilarityOwned)", 1)[1]
     assert "snapshot.checking = progress.checking.value_or(-1)" in publish
     for surface in (panel, dialog, background, scan_footer):
@@ -261,7 +262,10 @@ def test_scan_qa_bridge_is_isolated_and_clicks_only_observed_scan_controls():
 
 
 def test_reading_font_scopes_end_before_their_scan_windows():
-    region = MAIN.split("static void DrawScanSimilarityDialogs", 1)[1].split("// New playlist dialog", 1)[0]
+    region = (
+        TASK_UI.split("void DrawScanSimilarityDialogs", 1)[1]
+        + MAIN.split("void RenderUI(AppState& state)", 1)[1].split("// New playlist dialog", 1)[0]
+    )
     for match in re.finditer(r"ReadingTextScope (readingScan|readingResult|readingBusy|readingDrop|reading);", region):
         suffix = region[match.end():]
         for end in re.finditer(r"ImGui::End(?:Popup)?\(\);", suffix):

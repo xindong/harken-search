@@ -159,7 +159,7 @@ def test_manual_check_cannot_replace_an_update_waiting_for_restart() -> None:
 
 
 def test_check_failure_clears_download_task_without_losing_retry_feedback() -> None:
-    source = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    source = (ROOT / "src/LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
     start = source.index("const bool updateDownloading")
     task = source[start:source.index("if (rows.size() > 3)", start)]
     assert re.search(

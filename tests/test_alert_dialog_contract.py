@@ -147,7 +147,7 @@ def test_old_themed_dialog_helper_is_gone():
 
 
 def test_custom_chrome_dialogs_still_ask_for_no_title_bar():
-    main = read(ROOT / "src" / "main.cpp")
+    main = read(ROOT / "src" / "main.cpp") + read(ROOT / "src" / "LibraryTaskProgressUi.cpp")
     for marker in CUSTOM_CHROME_CALLS:
         assert marker in main, f"custom-chrome dialog marker drifted: {marker}"
     assert "ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings;" in main
