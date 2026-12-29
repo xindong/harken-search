@@ -7577,6 +7577,7 @@ static void ApplyDeferredProductModeChange(AppState& state, ProductMode newMode)
     state.coverWall.requestsThisFrame = 0;
     CoverModule::InvalidateViewportCoverTasks();
     state.waveformCache.clear();
+    if (state.memoryBudget) state.memoryBudget->clearEntries(MemoryBudget::CacheType::Waveform);
     state.clearPendingWaveforms();
     state.waveformFailed.clear();
     // Draw commands for this frame can still reference the old waveforms.
@@ -11278,6 +11279,8 @@ void PumpDeferredWaveformDetail(AppState& state) {
 static void ClearWaveformUiCachesForPath(AppState& state, const std::string& filePath) {
     if (filePath.empty()) return;
     state.waveformCache.erase(filePath);
+    if (state.memoryBudget)
+        state.memoryBudget->unregisterEntry(MemoryBudget::CacheType::Waveform, filePath);
     state.waveformFailed.erase(filePath);
     state.removePendingWaveform(filePath);
     state.waveformMiniCacheMiss.erase(filePath);
@@ -11293,6 +11296,7 @@ static void ClearWaveformUiCachesForPath(AppState& state, const std::string& fil
 
 static void ClearAllWaveformUiCaches(AppState& state) {
     state.waveformCache.clear();
+    if (state.memoryBudget) state.memoryBudget->clearEntries(MemoryBudget::CacheType::Waveform);
     state.clearPendingWaveforms();
     state.waveformFailed.clear();
     state.waveformMiniCacheMiss.clear();
@@ -11844,13 +11848,7 @@ static void ConfigureDatabaseRuntimeForFilePlayerMount(AppState& state,
         aura::RecommendedBackfillWorkerThreads());
 
     if (!state.memoryBudget) {
-        state.memoryBudget = new MemoryBudget();
-        MemoryBudget::BudgetConfig config;
-        config.metadataBudget = 500ULL * 1024 * 1024;
-        config.waveformBudget = 500ULL * 1024 * 1024;
-        config.coverBudget = 1024ULL * 1024 * 1024;
-        config.totalBudget = 2ULL * 1024 * 1024 * 1024;
-        state.memoryBudget->setBudgetConfig(config);
+        state.memoryBudget = MemoryBudget::CreateForDesktop().release();
     }
     CoverModule::SetMemoryBudget(state.memoryBudget);
 }
@@ -12342,6 +12340,7 @@ void ResetDatabaseState(AppState& state) {
 
 // 4-5. 封面墙与波形缓存（旧库资源不再有效）
     aura::database_session::ResetDatabaseSessionMediaCaches(state);
+    if (state.memoryBudget) state.memoryBudget->clearEntries(MemoryBudget::CacheType::Waveform);
 
     // Scan progress is database-local. Keeping the previous library's scan
     // summary after a DB switch makes QA and the status bar report stale work.
@@ -12705,6 +12704,7 @@ static bool SwitchDatabase(AppState& state,
     // the detail panel keeps rendering stale waveform / spectrogram from the
     // old library. GPU calls below are safe because we're on the main thread.
     state.waveformCache.clear();
+    if (state.memoryBudget) state.memoryBudget->clearEntries(MemoryBudget::CacheType::Waveform);
     state.waveformFailed.clear();
     state.visibleFilePaths.clear();
     if (state.spectrogramTexture != 0) {
@@ -17282,6 +17282,10 @@ void FinalizeFolderSubtreeDbRemoval(AppState& state,
     }, DeleteMiniWaveTexture);
 #else
     // Use the committed row paths so case-distinct Mac folders keep their cache entries.
+    if (state.memoryBudget) {
+        for (const auto& path : result.removedPaths)
+            state.memoryBudget->unregisterEntry(MemoryBudget::CacheType::Waveform, path);
+    }
     aura::waveform::ClearRemovedWaveformUiCaches(
         state, g_miniWaveTextureCache, result.removedPaths, DeleteMiniWaveTexture);
 #endif
@@ -56547,17 +56551,7 @@ static void PumpFrameResults(AppState& state) {
                     state.removePendingWaveform(res.filePath);
                     continue;
                 }
-                if (!state.memoryBudget &&
-                    state.waveformCache.find(res.filePath) == state.waveformCache.end() &&
-                    state.waveformCache.size() >= (size_t)AppState::MAX_WAVEFORM_CACHE_SIZE) {
-                    DIAG_ACTION_FMT("MiniWave", "dataCacheTrim size=%zu limit=%d",
-                                    state.waveformCache.size(),
-                                    AppState::MAX_WAVEFORM_CACHE_SIZE);
-                    state.waveformCache.erase(state.waveformCache.begin());
-                }
-                // Invalidate stale GPU texture so it regenerates from new data
-                InvalidateMiniWaveTextureAfterFrame(res.filePath);
-                state.waveformCache[res.filePath] = std::move(res.waveform);
+                if (!harken::frame::StoreMiniWaveform(state, res)) continue;
                 state.waveformFailed.erase(res.filePath);
                 state.waveformMiniCacheMiss.erase(res.filePath);
                 harken::frame::QueueWaveformMeterFollowup(state, res);

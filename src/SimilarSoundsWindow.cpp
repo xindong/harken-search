@@ -7,6 +7,7 @@
 #include "DockNativeCaptionBridge.h"
 #include "imgui_internal.h"
 #include "Localization.h"
+#include "MemoryBudget.h"
 #include "SimilarityQueryV2.h"
 #include "SimilarAnalysisReportLayout.h"
 #include "Utils.h"
@@ -431,7 +432,7 @@ static void DrawSimilarSoundsResultsTable(
                 ImGui::IsMouseDragging(ImGuiMouseButton_Left, 10.0f)) {
                 StartAudioFileDrag(state, row.filePath);
             }
-            ImGui::TableSetColumnIndex(1);
+            const bool waveColumnVisible = ImGui::TableSetColumnIndex(1);
             const bool loadedThis = state.audioEngine.isLoaded() &&
                 state.audioEngine.getLoadedFilePath() == row.filePath;
             const float playPos = loadedThis
@@ -439,12 +440,16 @@ static void DrawSimilarSoundsResultsTable(
             const float waveWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x);
             const float waveHeight = similarRowHeight;
             const ImVec2 waveCellMin = ImGui::GetCursorScreenPos();
+            const bool waveVisible = waveColumnVisible &&
+                ImGui::IsRectVisible(ImVec2(waveWidth, waveHeight));
+            if (waveVisible) state.visibleFilePaths.insert(row.filePath);
             const auto cacheIt = state.waveformCache.find(row.filePath);
-            if (cacheIt == state.waveformCache.end()) {
-                state.visibleFilePaths.insert(row.filePath);
-                state.addPendingWaveform(row.filePath, true);
+            if (!waveVisible || cacheIt == state.waveformCache.end()) {
+                if (waveVisible) state.addPendingWaveform(row.filePath, true);
                 ImGui::Dummy(ImVec2(waveWidth, waveHeight));
             } else {
+                if (state.memoryBudget)
+                    state.memoryBudget->updateUsage(MemoryBudget::CacheType::Waveform, row.filePath);
                 const WaveformData& cacheEntry = cacheIt->second;
                 DrawMiniWaveform(cacheEntry, playPos, waveWidth, waveHeight);
             }
