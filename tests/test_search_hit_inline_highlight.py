@@ -37,14 +37,16 @@ class SearchHitInlineHighlightSourceContractTests(unittest.TestCase):
             r"if \(wrapFileName\) \{\s*ImDrawList\* dlName",
         )
 
-        self.assertNotIn("static std::vector<std::pair<size_t, size_t>> BuildResultRowFilenameHighlightSpans", main)
+        painter = (ROOT / "src" / "SearchResultText.cpp").read_text(encoding="utf-8")
+        self.assertNotIn(
+            "static std::vector<std::pair<size_t, size_t>> BuildResultRowFilenameHighlightSpans", main + painter)
         merge_header = (ROOT / "src" / "ResultRowHighlightSpans.h").read_text(encoding="utf-8")
         self.assertIn("std::lower_bound", merge_header)
         self.assertIn("span.first < value", merge_header)
 
-        draw_start = main.index("static void DrawResultRowFilename(")
-        draw_end = main.index("static const char* GetSearchMatchSourceLabel", draw_start)
-        draw = main[draw_start:draw_end]
+        draw_start = painter.index("void DrawResultRowFilename(")
+        draw_end = painter.index("static const char* GetSearchMatchSourceLabel", draw_start)
+        draw = painter[draw_start:draw_end]
         self.assertIn("AddRectFilled", draw)
         self.assertIn("0.38f", draw)
         self.assertIn("wrapFileName", block)

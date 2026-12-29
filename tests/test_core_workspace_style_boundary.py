@@ -30,6 +30,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "InfoMetadataEdit.cpp",
     ROOT / "src" / "WaveformRegionInteraction.cpp",
     ROOT / "src" / "AppThemeApply.cpp",
+    ROOT / "src" / "SearchResultText.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
