@@ -56,3 +56,10 @@ def test_close_dismisses_every_row_kind():
         "state.wwiseTaskDismissed = true",
     ):
         assert call in block, f"missing dismiss target: {call}"
+
+
+def test_toast_window_stays_in_the_main_viewport():
+    """启动首帧就出现的浮层不能变成独立系统窗口，否则一点主窗口就被盖住。"""
+    block = toast_block(read(MAIN_CPP))
+    pin = block.index("ImGui::SetNextWindowViewport(viewport->ID);")
+    assert pin < block.index('BeginTransientScrollbarWindow("##LibraryTaskToasts"')
