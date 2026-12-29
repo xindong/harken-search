@@ -18,9 +18,9 @@ def test_browser_metadata_uses_database_identity_and_complete_record_model():
     )[1].split("std::vector<AudioRecord> Database::getFilesByIds", 1)[0]
     assert "HarkenSearch::CanonicalFolderPath(folderPath)" in exact_folder
     assert "canonicalFolderPath.c_str()" in exact_folder
-    assert "std::unordered_map<std::string, AudioRecord> browserMetaCache" in app_state
+    assert "harken::MetadataCache<AudioRecord, BrowserMetadataStorage> browserMetaCache" in app_state
     assert "struct BrowserMetaMini" not in app_state
-    assert "state.browserMetaCache[r.filePath] = std::move(r);" in main
+    assert "state.browserMetaCache.insert_or_assign(r.filePath, std::move(r));" in main
     assert 'metaIt->second.getMeta("mood")' in main
     assert "metaIt->second.dateAdded > 0" in main
 

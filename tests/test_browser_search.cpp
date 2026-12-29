@@ -815,11 +815,11 @@ int main() {
 
     CHECK(!appStateHeader.empty(), "source contract can read AppState.h");
     if (!appStateHeader.empty()) {
-        CHECK(appStateHeader.find("std::unordered_map<std::string, AudioRecord> browserMetaCache") != std::string::npos &&
+        CHECK(appStateHeader.find("harken::MetadataCache<AudioRecord, BrowserMetadataStorage> browserMetaCache") != std::string::npos &&
               appStateHeader.find("struct BrowserMetaMini") == std::string::npos,
               "Browser metadata cache reuses the complete database AudioRecord model");
     }
-    CHECK(mainCpp.find("state.browserMetaCache[r.filePath] = std::move(r);") != std::string::npos,
+    CHECK(mainCpp.find("state.browserMetaCache.insert_or_assign(r.filePath, std::move(r));") != std::string::npos,
           "Browser metadata preload preserves every database field without a second projection model");
     CHECK(mainCpp.find("const std::string& mood = metaIt->second.getMeta(\"mood\")") != std::string::npos &&
           mainCpp.find("metaIt->second.dateAdded > 0") != std::string::npos,
