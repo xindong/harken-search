@@ -6838,7 +6838,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("SetThreadPriority(", registry_body)
 
     def test_file_player_deferred_db_warmup_runtime_owns_async_session(self) -> None:
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src" / "FilePlayerDatabase.cpp").read_text(encoding="utf-8")
         runtime = (ROOT / "src/FilePlayerDeferredDbWarmupRuntime.cpp").read_text(
             encoding="utf-8"
         )
@@ -6846,8 +6846,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         warmup_body = main.split(
-            "static void StartFilePlayerDeferredDbWarmup", 1
-        )[1].split("static bool MountFilePlayerDatabaseForInteractiveRefresh", 1)[0]
+            "void StartFilePlayerDeferredDbWarmup", 1
+        )[1].split("bool MountFilePlayerDatabaseForInteractiveRefresh", 1)[0]
 
         self.assertEqual(1, operation.count("Platform::SetThreadBackgroundPriority()"))
         self.assertNotIn("SetThreadPriority(", operation)
@@ -6866,16 +6866,17 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(removed, warmup_body)
 
     def test_file_player_database_open_workflow_owns_fallback_policy(self) -> None:
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src" / "FilePlayerDatabase.cpp").read_text(encoding="utf-8")
         core = (ROOT / "src/FilePlayerDatabaseOpenWorkflow.cpp").read_text(
             encoding="utf-8"
         )
         adapter = (ROOT / "src/FilePlayerDatabaseOpenAdapter.cpp").read_text(
             encoding="utf-8"
         )
+        # The mount is the last function of FilePlayerDatabase.cpp.
         mount_body = main.split(
-            "static bool MountFilePlayerDatabaseForInteractiveRefresh", 1
-        )[1].split("void RefreshSearchResults", 1)[0]
+            "bool MountFilePlayerDatabaseForInteractiveRefresh", 1
+        )[1]
 
         self.assertIn("fallbackPathUtf8 == result.activePathUtf8", core)
         self.assertIn("result.fallbackAttempted = true", core)

@@ -54,6 +54,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "DatabaseSwitch.cpp",
     ROOT / "src" / "AppStateMemoryGc.cpp",
     ROOT / "src" / "ThesaurusStore.cpp",
+    ROOT / "src" / "FilePlayerDatabase.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

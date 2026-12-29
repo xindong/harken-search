@@ -141,7 +141,10 @@ assert binding.index("m_acceptFailureWrites ||") < binding.index("m_failureBindi
 submit = function_body(WORKER, "bool WaveformWorker::submitRequestInternal(")
 assert "req.failureBinding = m_failureBinding.load(" in submit
 assert "result.failureBinding = req.failureBinding" in producer
-mount = function_body(MAIN, "static bool MountFilePlayerDatabaseForInteractiveRefresh(")
+mount = function_body(
+    (ROOT / "src/FilePlayerDatabase.cpp").read_text(encoding="utf-8"),
+    "bool MountFilePlayerDatabaseForInteractiveRefresh(",
+)
 assert "state.waveformWorker.start(&state.database," in mount
 
 stop = function_body(WORKER, "void WaveformWorker::stop(")
