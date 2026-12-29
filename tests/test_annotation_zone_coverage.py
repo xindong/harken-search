@@ -11,6 +11,8 @@ MOVED_UI = "".join(
         "WorkspaceSplitters.cpp",
         "MainWaveformView.cpp",
         "InfoMetadataEdit.cpp",
+        "SidebarFilterInputs.cpp",
+        "FolderTreeNode.cpp",
     )
 )
 

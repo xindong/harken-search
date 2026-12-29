@@ -55,7 +55,13 @@ class ScanBackgroundIndicatorContract(unittest.TestCase):
         )
 
     def test_done_acknowledgement_keeps_pause_until_next_scan(self):
-        done_acknowledgement = TASK_UI[TASK_UI.index("void ResetScanDialogResult("):]
+        # The original region ran from this function to RenderUI. The task surfaces moved to
+        # LibraryTaskProgressUi.cpp; the rest, from the library switch background on, is still in main.cpp.
+        rest = MAIN.index("static void DrawLibrarySwitchBackground(")
+        done_acknowledgement = (
+            TASK_UI[TASK_UI.index("void ResetScanDialogResult("):]
+            + MAIN[rest:MAIN.index("void RenderUI(AppState& state)", rest)]
+        )
         self.assertNotIn("scanStopDisposition.store", done_acknowledgement)
         self.assertIn("scanStopDisposition.store(", APP_STATE)
         self.assertIn("HarkenSearch::ScanStopDisposition::None", APP_STATE)
