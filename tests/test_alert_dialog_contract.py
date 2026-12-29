@@ -303,11 +303,11 @@ def test_standalone_caption_buttons_share_lucide_ink():
 
 
 def test_database_switch_closes_folder_rename_preview():
-    main = read(ROOT / "src" / "main.cpp")
+    switch = read(ROOT / "src" / "DatabaseSwitch.cpp")
     windows_main = read(ROOT / "src" / "WindowsMain.cpp")
 
-    start = main.index("static bool SwitchDatabase(AppState& state")
-    switch_block = main[start:main.index("bool BeginSwitchDatabase", start)]
+    start = switch.index("bool SwitchDatabase(AppState& state")
+    switch_block = switch[start:switch.index("bool BeginSwitchDatabase", start)]
     assert "state.folderRenamePreview.clear();" in switch_block
     assert "state.folderRenameLog.clear();" in switch_block
     assert "aura::ui::CloseStandaloneWindow(&state.folderAutoRenameWindow);" in switch_block

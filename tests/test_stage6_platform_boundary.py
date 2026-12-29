@@ -6896,7 +6896,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertIn(retained, mount_body)
 
     def test_database_switch_worker_runtime_owns_thread_publication(self) -> None:
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "DatabaseSwitch.cpp")
+        )
         runtime = (ROOT / "src/DatabaseSwitchWorkerRuntime.cpp").read_text(
             encoding="utf-8"
         )
@@ -6928,7 +6931,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertIn(delegated, switch_body)
 
     def test_database_switch_blocking_operation_owns_order(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "DatabaseSwitch.cpp")
+        )
         operation = (ROOT / "src/DatabaseSwitchBlockingOperation.cpp").read_text(
             encoding="utf-8"
         )
@@ -6956,7 +6962,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("state.database.open(state.pendingDbPath, true)", main)
 
     def test_database_session_view_state_reset_owns_pure_ui_state(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
         source = (ROOT / "src/DatabaseSessionViewStateReset.cpp").read_text(
             encoding="utf-8"
         )
@@ -6995,7 +7001,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_database_session_scan_state_reset_owns_scan_presentation_state(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
         source = (ROOT / "src/DatabaseSessionScanStateReset.cpp").read_text(
             encoding="utf-8"
         )
@@ -7037,7 +7043,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_database_session_media_cache_reset_owns_session_media_invalidation(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
         source = (ROOT / "src/DatabaseSessionMediaCacheReset.cpp").read_text(
             encoding="utf-8"
         )
@@ -7082,7 +7088,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_waveform_rebuild_runtime_state_owns_reset_and_private_modes(self) -> None:
         main = "\n".join(
             (ROOT / "src" / name).read_text(encoding="utf-8")
-            for name in ("main.cpp", "WaveformRebuildControl.cpp", "WaveformRebuildJobs.cpp")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp", "WaveformRebuildJobs.cpp", "DatabaseSwitch.cpp")
         )
         header = (ROOT / "src/WaveformRebuildRuntimeState.h").read_text(
             encoding="utf-8"

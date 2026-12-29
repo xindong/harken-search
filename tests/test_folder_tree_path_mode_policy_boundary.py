@@ -5,6 +5,7 @@ import json
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
 BROWSER_TREE = (ROOT / "src" / "BrowserFolderTree.cpp").read_text(encoding="utf-8")
+DATABASE_SWITCH = (ROOT / "src" / "DatabaseSwitch.cpp").read_text(encoding="utf-8")
 FOLDER_REMOVAL = (ROOT / "src" / "FolderRemoval.cpp").read_text(encoding="utf-8")
 SETTINGS_STORE = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
 WINDOWS_MAIN = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
@@ -103,4 +104,4 @@ def test_personal_preference_saves_and_rebuilds_database_tree():
     exit_fn = exit_fn.split("\n}", 1)[0]
     assert "TrySaveAppSettings(*g_appState)" in exit_fn
     assert "StartDeferredSidebarBootstrap(state, true, true)" in WINDOWS_MAIN
-    assert "StartDeferredSidebarBootstrap(state, true, true)" in MAIN
+    assert "StartDeferredSidebarBootstrap(state, true, true)" in DATABASE_SWITCH

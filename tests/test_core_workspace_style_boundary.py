@@ -51,6 +51,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "FolderRemoval.cpp",
     ROOT / "src" / "PlaylistActions.cpp",
     ROOT / "src" / "MissingRecordsCleanup.cpp",
+    ROOT / "src" / "DatabaseSwitch.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

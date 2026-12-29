@@ -11,6 +11,7 @@ COVER_IMPORT_START = "// COVER IMPORT DIALOG"
 COVER_IMPORT_END = "// AI 封面生成弹窗"
 
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+DATABASE_SWITCH = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
 JOBS = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
 APPSTATE = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -115,13 +116,13 @@ assert "L(Cancel)" in popup_slice
 assert "L(Main_WriteOriginalAudioAsk)" in popup_slice
 assert "L(Main_WriteOriginalAudioNote)" in popup_slice
 
-reset_body = function_body(MAIN, "void ResetDatabaseState(AppState& state)")
+reset_body = function_body(DATABASE_SWITCH, "void ResetDatabaseState(AppState& state)")
 assert "ClearPendingOriginalAudioWrite(state)" in reset_body
 assert reset_body.find("ClearPendingOriginalAudioWrite") < reset_body.find(
     "searchWorker.stop"
 )
 
-switch_body = function_body(MAIN, "static bool SwitchDatabase")
+switch_body = function_body(DATABASE_SWITCH, "bool SwitchDatabase")
 assert "ClearPendingOriginalAudioWrite(state)" in switch_body
 assert switch_body.find("IsNetworkPath") < switch_body.find(
     "ClearPendingOriginalAudioWrite"

@@ -505,6 +505,20 @@
   },
   {
    "kind": "windows-only-block",
+   "key": "src/DatabaseSwitch.cpp|#ifndef WINGDIAPI|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/DatabaseSwitch.cpp|#ifdef ARIS_DEFINED_APIENTRY|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
    "key": "src/CubaseAdapter.cpp|Platform::SleepMilliseconds(static_cast<uint32_t>(pollIntervalMs));|1",
    "status": "mac-not-needed",
    "feature": "发送到 Cubase 时等待对方响应",
