@@ -70,9 +70,6 @@ bool startTrialIfNeeded(LicenseState& state);
 // Check if trial is still active. Updates trialExpired.
 bool isTrialActive(const LicenseState& state);
 
-// Get remaining trial days (0 if expired, -1 if not started)
-int getTrialDaysRemaining(const LicenseState& state);
-
 // Edition Resolution
 
 // Resolve the effective edition from license + trial state
@@ -80,12 +77,6 @@ Edition resolveEdition(const LicenseState& state);
 
 // Initialize license state on startup (load + validate + resolve)
 void initializeLicense(LicenseState& state);
-
-// Activate a new license key
-bool activateLicense(LicenseState& state, const std::string& key);
-
-// Deactivate current license (revert to trial or base)
-void deactivateLicense(LicenseState& state);
 
 // Runtime Edition Queries
 
@@ -100,16 +91,6 @@ void setIntegrityCheckFailed();
 // Set the global license state pointer (called once at startup)
 void setLicenseState(LicenseState* state);
 
-// 是否包含 Pro 及以上功能
-inline bool hasPro() {
-    return static_cast<int>(current()) >= static_cast<int>(Edition::Pro);
-}
-
-// Whether the current edition includes Ultimate feature gates.
-inline bool hasUltimate() {
-    return static_cast<int>(current()) >= static_cast<int>(Edition::Ultimate);
-}
-
 // 按名称判断
 bool hasFeature(const char* featureName);
 
@@ -123,9 +104,6 @@ struct CompatibilityReport {
     std::vector<std::string> warnings;    // Non-blocking issues
     std::vector<std::string> lockedFeatures; // Features that will become read-only
 };
-
-// Check what happens when changing from one edition to another
-CompatibilityReport checkEditionChange(Edition from, Edition to);
 
 } // namespace ProductEdition
 

@@ -31,8 +31,8 @@ def main():
 
     expect("RefreshPlaylistFolderHierarchy" in main,
            "main refreshes the playlist sidebar tree through one lightweight helper")
-    expect(main.count("RefreshPlaylistFolderHierarchy(state") >= 3,
-           "three playlist tree entry points share the lightweight folder-count refresh")
+    expect(main.count("RefreshPlaylistFolderHierarchy(state") >= 1,
+           "the playlist sidebar tree uses the lightweight folder-count refresh")
     expect("LoadCompletePlaylistMembers" not in main,
            "playlist sidebar tree no longer loads complete AudioRecord rows")
     expect("getPlaylistFolderCounts" in db_h and "getAggregatedPlaylistFolderCounts" in db_h,

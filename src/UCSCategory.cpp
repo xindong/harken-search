@@ -400,28 +400,6 @@ std::vector<const UCSEntry*> UCSCategoryManager::getByCategory(const std::string
     return results;
 }
 
-const UCSEntry* UCSCategoryManager::getByCatId(const std::string& catId) {
-    auto it = s_catIdIndex.find(catId);
-    if (it != s_catIdIndex.end() && it->second < (int)s_allEntries.size()) {
-        return &s_allEntries[it->second];
-    }
-    return nullptr;
-}
-
-std::string UCSCategoryManager::getCategoryByCatShort(const std::string& catShort) {
-    auto it = s_catShortMap.find(catShort);
-    if (it != s_catShortMap.end()) return it->second;
-    return "";
-}
-
-std::vector<std::string> UCSCategoryManager::getMainCategories() {
-    std::vector<std::string> result;
-    for (const auto& node : s_categoryTree) {
-        result.push_back(node.name);
-    }
-    return result;
-}
-
 std::vector<const UCSEntry*> UCSCategoryManager::findBySynonym(const std::string& synonym) {
     std::vector<const UCSEntry*> results;
     std::string q = toLowerStr(synonym);
@@ -479,18 +457,6 @@ std::vector<const UCSEntry*> UCSCategoryManager::suggestCategory(const std::stri
     return results;
 }
 
-std::string UCSCategoryManager::getCategoryZh(const std::string& category) {
-    auto it = s_categoryZhMap.find(category);
-    if (it != s_categoryZhMap.end()) return it->second;
-    return "";
-}
-
-std::string UCSCategoryManager::getSubCategoryZh(const std::string& subCategory) {
-    auto it = s_subCategoryZhMap.find(subCategory);
-    if (it != s_subCategoryZhMap.end()) return it->second;
-    return "";
-}
-
 bool UCSCategoryManager::isInitialized() {
     return s_initialized;
 }
@@ -499,54 +465,9 @@ int UCSCategoryManager::getEntryCount() {
     return (int)s_allEntries.size();
 }
 
-// 版本管理 (F-014)
-
-static const char* kUCSVersion = "9.1.0";
-
-std::string UCSCategoryManager::getVersion() {
-    return kUCSVersion;
-}
-
-std::vector<std::string> UCSCategoryManager::checkVersionChanges(const std::string& oldVersion) {
-    std::vector<std::string> changes;
-    if (oldVersion.empty() || oldVersion == kUCSVersion) return changes;
-    // 版本变更日志（新版本添加条目时在此记录）
-    if (oldVersion < "9.1.0") {
-        changes.push_back("UCS 9.1.0: 新增 TECHNOLOGY 主分类 + 12 个子分类");
-        changes.push_back("UCS 9.1.0: AMBIENCE/UNDERWATER 改名为 AMBIENCE/AQUATIC");
-    }
-    return changes;
-}
-
 // 用户自定义分类扩展 (F-014)
 
 static std::vector<UCSEntry> s_customEntries;
-
-void UCSCategoryManager::addCustomEntry(const UCSEntry& entry) {
-    // 去重：同 catId 不重复添加
-    for (const auto& e : s_customEntries) {
-        if (e.catId == entry.catId) return;
-    }
-    s_customEntries.push_back(entry);
-    // 同时添加到全局条目，使 search/suggest 可以匹配到
-    s_allEntries.push_back(entry);
-    // 重建树
-    buildCategoryTree();
-}
-
-bool UCSCategoryManager::removeCustomEntry(const std::string& catId) {
-    auto it = std::remove_if(s_customEntries.begin(), s_customEntries.end(),
-        [&](const UCSEntry& e) { return e.catId == catId; });
-    if (it == s_customEntries.end()) return false;
-    s_customEntries.erase(it, s_customEntries.end());
-    // 也从全局条目移除
-    s_allEntries.erase(
-        std::remove_if(s_allEntries.begin(), s_allEntries.end(),
-            [&](const UCSEntry& e) { return e.catId == catId; }),
-        s_allEntries.end());
-    buildCategoryTree();
-    return true;
-}
 
 const std::vector<UCSEntry>& UCSCategoryManager::getCustomEntries() {
     return s_customEntries;

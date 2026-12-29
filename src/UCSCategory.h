@@ -59,15 +59,6 @@ public:
     // 按主分类获取子分类列表
     static std::vector<const UCSEntry*> getByCategory(const std::string& category);
     
-    // 按 CatID 查找
-    static const UCSEntry* getByCatId(const std::string& catId);
-    
-    // 按 CatShort 获取主分类名
-    static std::string getCategoryByCatShort(const std::string& catShort);
-    
-    // 获取所有不重复的主分类列表
-    static std::vector<std::string> getMainCategories();
-    
     // 根据同义词反查分类
     static std::vector<const UCSEntry*> findBySynonym(const std::string& synonym);
     
@@ -80,25 +71,11 @@ public:
     static std::vector<const UCSEntry*> suggestCategoryFromFeatures(
         const AudioFeatureVector& features, int maxResults = 3);
 
-    // 获取分类的中文翻译
-    static std::string getCategoryZh(const std::string& category);
-    static std::string getSubCategoryZh(const std::string& subCategory);
-
     // 状态
     static bool isInitialized();
     static int getEntryCount();
 
-// 版本管理 (F-014)
-    /// 返回当前加载的 UCS 数据版本号（如 "9.1.0"）
-    static std::string getVersion();
-    /// 检查是否有新增/废弃的分类，返回变更描述列表
-    static std::vector<std::string> checkVersionChanges(const std::string& oldVersion);
-
 // 用户自定义分类扩展 (F-014)
-    /// 添加用户私有分类条目（不影响内置 UCS 条目，重启保留需持久化）
-    static void addCustomEntry(const UCSEntry& entry);
-    /// 移除用户自定义分类
-    static bool removeCustomEntry(const std::string& catId);
     /// 获取所有用户自定义分类
     static const std::vector<UCSEntry>& getCustomEntries();
 

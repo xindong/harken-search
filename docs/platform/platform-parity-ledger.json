@@ -622,13 +622,6 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/HarkenSearchIcons.cpp|std::string base = Platform::GetExeDir() + \"\\\\assets\\\\icons\\\\brand\\\\\";|1",
-   "status": "mac-not-needed",
-   "feature": "品牌图标路径",
-   "reason": "DrawBrandIcon 两端都没有调用者（死代码）；Mac 的字标走 ResolveLogoPath"
-  },
-  {
-   "kind": "windows-only-block",
    "key": "src/MediaFoundationAudioDecoder.h|namespace detail {|1",
    "status": "aligned",
    "feature": "M4A/AAC/MP4 音频解码",
@@ -1442,14 +1435,6 @@
   {
    "kind": "shared-block",
    "key": "src/main.cpp|NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});|1",
-   "status": "aligned",
-   "feature": "插件拖出的声音落到列表、播放列表和波形",
-   "card": "REQ-20261227-MAC-PLUGIN-HOST",
-   "mac": "src/main.cpp 的共用插件宿主代码，Mac 和 Windows 同时编译"
-  },
-  {
-   "kind": "shared-block",
-   "key": "src/main.cpp|NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});|2",
    "status": "aligned",
    "feature": "插件拖出的声音落到列表、播放列表和波形",
    "card": "REQ-20261227-MAC-PLUGIN-HOST",

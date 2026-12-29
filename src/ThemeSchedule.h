@@ -33,8 +33,6 @@ const std::string& LoadWarning(Period period);
 const std::string& ImportedThemeName(Period period);
 bool SavePalette(Period period, const ThemeColorScheme& scheme, std::string& error,
                  const std::string& importedTheme = {});
-// Returns whether the caller should draw its existing ordinary-theme controls.
-bool RenderSettings(AppState& state);
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
 bool SetQaClock(int minuteOfDay); // -1 returns to the actual local clock.
 ImVec4 QaAutoToggleBounds(); // Observed screen coordinates from the actual settings checkbox.
@@ -51,6 +49,5 @@ struct QaSettingsObservation {
     std::vector<Stock> stock;
 };
 const QaSettingsObservation& QaSettingsUi();
-void QaRecordStock(int theme);
 #endif
 }

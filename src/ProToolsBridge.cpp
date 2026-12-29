@@ -148,30 +148,6 @@ int JsonIntField(const std::string& json, const std::string& key, int fallback =
     return end == json.c_str() + valuePos ? fallback : static_cast<int>(value);
 }
 
-std::int64_t JsonInt64Field(const std::string& json, const std::string& key, std::int64_t fallback = 0) {
-    const std::string marker = "\"" + key + "\":";
-    const auto pos = json.find(marker);
-    if (pos == std::string::npos) {
-        return fallback;
-    }
-    const auto valuePos = pos + marker.size();
-    char* end = nullptr;
-    const long long value = std::strtoll(json.c_str() + valuePos, &end, 10);
-    return end == json.c_str() + valuePos ? fallback : static_cast<std::int64_t>(value);
-}
-
-std::uint64_t JsonUInt64Field(const std::string& json, const std::string& key, std::uint64_t fallback = 0) {
-    const std::string marker = "\"" + key + "\":";
-    const auto pos = json.find(marker);
-    if (pos == std::string::npos) {
-        return fallback;
-    }
-    const auto valuePos = pos + marker.size();
-    char* end = nullptr;
-    const unsigned long long value = std::strtoull(json.c_str() + valuePos, &end, 10);
-    return end == json.c_str() + valuePos ? fallback : static_cast<std::uint64_t>(value);
-}
-
 std::vector<std::int64_t> JsonInt64ArrayField(const std::string& json, const std::string& key) {
     std::vector<std::int64_t> values;
     const std::string marker = "\"" + key + "\":[";

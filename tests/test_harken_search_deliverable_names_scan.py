@@ -73,8 +73,6 @@ EXEMPTIONS = (
     ("src/platform/harken_user_data_layout.h", "auro_features.sig", "06 filename constants: older feature signature fallback"),
     ("src/platform/harken_user_data_layout.h", "aris-runtime-pair.json", "06 filename constants: old runtime-pair fallback"),
     ("src/platform/harken_user_data_layout.h", "reaper_auro.dll", "06 filename constants: old REAPER plugin fallback"),
-    ("src/platform/harken_user_data_layout.h", "Aris.manifest", "06 filename constants: old process manifest name"),
-    ("src/platform/harken_user_data_layout.h", "aris.ui.strings.json", "06 filename constants: old locale ledger name"),
     ("tests/test_harken_legacy_data_migrator.cpp", "aris_thesaurus.json", "06 migrator three-path tests for old thesaurus file"),
     ("tests/test_harken_legacy_data_migrator.cpp", "auro_thesaurus.json", "06 migrator three-path tests for older thesaurus file"),
     ("tests/test_harken_search_deliverable_names_scan.py", "aris_thesaurus.json", "this scan names the forbidden tokens"),

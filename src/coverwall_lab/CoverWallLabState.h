@@ -68,7 +68,6 @@ public:
     void setKeyword(std::string keyword);
     void selectPath(std::string path);
     void selectCover(std::string coverKey);
-    void clearKeyword();
     void clearPath();
     void clearCover();
     void clearAllFilters();

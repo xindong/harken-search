@@ -1126,7 +1126,8 @@ class LocalizationPurityBaselineTests(unittest.TestCase):
         # The nine QA-narrator strings remain frozen in stockKeys, but are no
         # longer present in the main-only product source or active baseline.
         # C-1 (TASK-20261127-35D3CA) removed four DBflow/FTS5 mixed entries.
-        self.assertEqual(len(stored), 69)
+        # REQ-20261230-REMOVE-UNUSED-CODE removed 13 strings with the unused gallery code.
+        self.assertEqual(len(stored), 56)
 
 
 if __name__ == "__main__":

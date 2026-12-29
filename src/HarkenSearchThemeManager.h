@@ -83,24 +83,6 @@ public:
     // 获取当前颜色方案 (只读)
     const ThemeColorScheme& colorScheme() const { return m_colorScheme; }
 
-// 波形渲染
-    // 现代化波形绘制 — 支持双色渐变 + Neon 播放头
-    // 在文件列表中使用的迷你波形
-    void drawMiniWaveform(
-        ImDrawList* drawList,
-        ImVec2 pos, float width, float height,
-        const float* peaks, int peakCount,
-        float playbackPos = -1.0f  // <0 表示不绘制播放头
-    );
-
-    // 大波形面板绘制 (含 RMS 层)
-    void drawWaveformPanel(
-        ImDrawList* drawList,
-        ImVec2 pos, float width, float height,
-        const float* peaks, const float* rms, int peakCount,
-        float playbackPos = -1.0f
-    );
-
 // 辅助工具
     // ImVec4 → ImU32 转换
     static ImU32 toImU32(const ImVec4& color);
@@ -122,6 +104,4 @@ private:
     // 内部：从 ThemeColorScheme 派生全量 ImGui 颜色映射
     void applyColorMapping(ImVec4* colors);
 
-    // 内部：绘制 Neon 播放头
-    void drawNeonPlayhead(ImDrawList* drawList, float x, float yTop, float yBottom);
 };

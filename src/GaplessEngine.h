@@ -25,12 +25,6 @@ public:
     void init(AudioEngine* audioEngine);
     void shutdown();
 
-    // Tell GaplessEngine what to play next (called when user changes queue)
-    void setNextTrack(const std::string& filePath);
-
-    // Trigger preload of next track into memory cache (call after setNextTrack)
-    void preloadNext();
-
     // Call every frame from main thread.
     // Returns true if a track transition just occurred (caller should update UI)
     bool poll();
@@ -40,9 +34,6 @@ public:
 
     // Stop playback
     void stop();
-
-    // True if next track is ready to transition without gap
-    bool isNextReady() const { return m_nextReady.load(); }
 
     // Callback: called on main thread when track transition occurs
     // Signature: void(const std::string& newFilePath)
@@ -59,5 +50,4 @@ private:
 
     bool m_wasPlaying = false;  // state from last poll()
 
-    void preloadWorker();
 };

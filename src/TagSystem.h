@@ -115,10 +115,6 @@ public:
     // 合并标签列表为逗号分隔的字符串 (去重)
     static std::string joinTags(const std::vector<std::string>& tags, const std::string& separator = ", ");
     
-    // 根据元数据自动生成所有可能的标签
-    // metadata: field name -> value
-    static std::vector<AutoTagResult> autoGenerateTags(const std::unordered_map<std::string, std::string>& metadata);
-    
     // 标签搜索
     static std::vector<const TagEntry*> searchTags(const std::string& query, int maxResults = 20);
 

@@ -75,9 +75,6 @@ public:
     // 停止所有线程
     void stop();
     
-    // 提交波形加载请求（主线程调用）
-    // 返回 false 如果该路径已在队列中或已在处理中
-    bool submitRequest(const std::string& filePath);
     bool submitVisibleRequest(const std::string& filePath);
     // Reads only the mini waveform already stored in the library. These run on
     // their own lane: a rebuild, the busy-time limit or a file stuck in a read
@@ -302,12 +299,6 @@ public:
     // 获取最新完成的结果（如果 requestId 匹配）
     bool pollResult(AsyncSearchResult& outResult, uint64_t expectedRequestId);
     
-    // 获取最新的 requestId
-    uint64_t latestRequestId() const { return m_latestRequestId.load(); }
-    
-    // 搜索是否正在进行
-    bool isSearching() const { return m_searching.load(); }
-
     // 取消当前/挂起搜索，避免旧请求继续占用查询通道
     void cancelActiveSearch();
 
@@ -368,12 +359,6 @@ public:
             return true;
         }
         return false;
-    }
-    
-    // 立即触发（不等待延迟）
-    void fireNow() {
-        m_fired = true;
-        m_triggered = false;
     }
     
     // 重置

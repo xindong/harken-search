@@ -60,11 +60,6 @@ public:
     // volume: 0-120, isPlaying: 是否有音频播放
     void update(float deltaTime, float volume, bool isPlaying);
     
-    // 渲染音量条边框特效 (在音量条绘制之后调用)
-    void renderVolumeBarEffects(ImDrawList* dl, ThemeType theme,
-                                ImVec2 barPos, float barWidth, float barHeight,
-                                float volume);
-    
     // 渲染过载火焰/水花特效 (在音量条上方)
     void renderOverdriveEffect(ImDrawList* dl, ThemeType theme,
                                ImVec2 barPos, float barWidth, float barHeight,
@@ -82,12 +77,6 @@ public:
     ImU32 getOverdriveFillStart(ThemeType theme) const;
     ImU32 getOverdriveFillEnd(ThemeType theme) const;
     
-// 状态查询
-    bool isMascotDragging() const { return m_isDragging; }
-    bool wasMascotClicked() const { return m_wasClicked; }
-    MascotAnimState getAnimState() const { return m_animState; }
-    float getMascotAlpha() const { return m_currentAlpha; }
-
 private:
     ThemeMascot();
     ~ThemeMascot() = default;
@@ -106,13 +95,6 @@ private:
     
     // 绘制ZZZ睡眠文字 (音量极低时)
     void drawSleepZzz(ImDrawList* dl, float baseX, float baseY, float px);
-    
-// 各主题音量条边框特效
-    void drawOceanBubbles(ImDrawList* dl, ImVec2 pos, float w, float h);
-    void drawSunsetLava(ImDrawList* dl, ImVec2 pos, float w, float h);
-    void drawDarkMist(ImDrawList* dl, ImVec2 pos, float w, float h);
-    void drawKittySparkles(ImDrawList* dl, ImVec2 pos, float w, float h); // RoseCedar 音量条特效
-    void drawGrayPulse(ImDrawList* dl, ImVec2 pos, float w, float h);     // Gray 主题脉冲光效
     
 // 各主题过载特效
     void drawFireOverdrive(ImDrawList* dl, ImVec2 pos, float w, float h, float intensity, float fireSpace);

@@ -567,99 +567,6 @@ void ThemeMascot::drawSleepZzz(ImDrawList* dl, float baseX, float baseY, float p
         IM_COL32(255, 255, 255, (int)(zAlpha * 0.4f)), "Z");
 }
 
-// 音量条边框特效
-
-void ThemeMascot::renderVolumeBarEffects(ImDrawList* dl, ThemeType theme,
-                                         ImVec2 pos, float w, float h, float volume) {
-    switch (theme) {
-        case ThemeType::Ocean:   drawOceanBubbles(dl, pos, w, h); break;
-        case ThemeType::Sunset:  drawSunsetLava(dl, pos, w, h); break;
-        case ThemeType::Dark:    drawDarkMist(dl, pos, w, h); break;
-        case ThemeType::RoseCedar: drawKittySparkles(dl, pos, w, h); break;
-        case ThemeType::Gray:    drawGrayPulse(dl, pos, w, h); break;
-        default: break;
-    }
-}
-
-void ThemeMascot::drawOceanBubbles(ImDrawList* dl, ImVec2 pos, float w, float h) {
-    // 🌊 水光边框 + 气泡 (加强版!)
-    float glowPulse = 0.4f + 0.35f * sinf(m_time * 1.8f);
-    // 内层青光
-    dl->AddRect(ImVec2(pos.x - 1, pos.y - 1),
-                ImVec2(pos.x + w + 1, pos.y + h + 1),
-                IM_COL32(60, 190, 255, (int)(80 * glowPulse)), 4.0f, 0, 1.5f);
-    // 外层柔光
-    dl->AddRect(ImVec2(pos.x - 3, pos.y - 3),
-                ImVec2(pos.x + w + 3, pos.y + h + 3),
-                IM_COL32(40, 160, 240, (int)(45 * glowPulse)), 5.0f, 0, 2.5f);
-    // 气泡 (更多更大更明显)
-    for (int b = 0; b < 6; b++) {
-        float bubbleX = pos.x + w * (0.08f + 0.16f * b);
-        float bubbleY = pos.y + h - fmodf(m_time * 15.0f + b * 12.0f, h + 20);
-        float bubbleSize = 2.0f + sinf(m_time * 1.5f + b) * 1.0f;
-        int bubbleAlpha = (int)(120 - (pos.y + h - bubbleY) * 2.0f);
-        if (bubbleAlpha > 0 && bubbleY > pos.y - 8) {
-            dl->AddCircleFilled(ImVec2(bubbleX, bubbleY), bubbleSize,
-                IM_COL32(140, 210, 255, bubbleAlpha / 2), 8);
-            dl->AddCircle(ImVec2(bubbleX, bubbleY), bubbleSize,
-                IM_COL32(180, 230, 255, bubbleAlpha), 8, 1.0f);
-        }
-    }
-}
-
-void ThemeMascot::drawSunsetLava(ImDrawList* dl, ImVec2 pos, float w, float h) {
-    // 🌅 暖琥珀脉动边框 (加强版!)
-    float lavaPulse = 0.4f + 0.35f * sinf(m_time * 2.0f);
-    // 内层暖光
-    dl->AddRect(ImVec2(pos.x - 1, pos.y - 1),
-                ImVec2(pos.x + w + 1, pos.y + h + 1),
-                IM_COL32(255, 170, 60, (int)(75 * lavaPulse)), 4.0f, 0, 1.5f);
-    // 外层柔光
-    dl->AddRect(ImVec2(pos.x - 3, pos.y - 3),
-                ImVec2(pos.x + w + 3, pos.y + h + 3),
-                IM_COL32(255, 130, 45, (int)(40 * lavaPulse)), 5.0f, 0, 2.5f);
-    // 底部暖色光带 (更宽更亮)
-    float barGlow = 0.5f + 0.4f * sinf(m_time * 2.5f + 0.5f);
-    dl->AddRectFilledMultiColor(
-        ImVec2(pos.x, pos.y + h),
-        ImVec2(pos.x + w, pos.y + h + 5),
-        IM_COL32(255, 140, 45, (int)(50 * barGlow)),
-        IM_COL32(255, 110, 35, (int)(40 * barGlow)),
-        IM_COL32(255, 80, 20, 0),
-        IM_COL32(255, 120, 40, 0));
-    // 小熔岩点 (缓慢飘动)
-    for (int i = 0; i < 3; i++) {
-        float phase = fmodf(m_time * 0.4f + i * 1.2f, 1.0f);
-        float lx = pos.x + w * (0.2f + 0.3f * i) + sinf(m_time + i) * 6.0f;
-        float ly = pos.y + h + 2 - phase * 12.0f;
-        float life = 1.0f - phase;
-        dl->AddCircleFilled(ImVec2(lx, ly), 2.0f * life,
-            IM_COL32(255, 150, 50, (int)(80 * life)), 6);
-    }
-}
-
-void ThemeMascot::drawDarkMist(ImDrawList* dl, ImVec2 pos, float w, float h) {
-    // 🌫️ 幽暗薄雾边框 (加强版!)
-    float mistPulse = 0.3f + 0.3f * sinf(m_time * 1.2f);
-    // 内层紫幽光
-    dl->AddRect(ImVec2(pos.x - 1, pos.y - 1),
-                ImVec2(pos.x + w + 1, pos.y + h + 1),
-                IM_COL32(155, 150, 210, (int)(60 * mistPulse)), 4.0f, 0, 1.5f);
-    // 外层迷雾光
-    dl->AddRect(ImVec2(pos.x - 3, pos.y - 3),
-                ImVec2(pos.x + w + 3, pos.y + h + 3),
-                IM_COL32(130, 120, 195, (int)(35 * mistPulse)), 5.0f, 0, 2.5f);
-    // 飘动雾气团 (更多更明显)
-    for (int i = 0; i < 4; i++) {
-        float phase = m_time * 0.35f + i * 1.57f;
-        float wispX = pos.x + w * (0.15f + 0.23f * i) + sinf(phase) * 10.0f;
-        float wispY = pos.y + h * 0.5f + cosf(phase * 0.7f) * 5.0f;
-        int wispAlpha = (int)(35 + 20 * sinf(m_time * 1.5f + i));
-        dl->AddCircleFilled(ImVec2(wispX, wispY), 8.0f + 3.0f * sinf(m_time * 0.8f + i),
-            IM_COL32(170, 165, 220, wispAlpha), 12);
-    }
-}
-
 // 过载特效 (音量 > 100%)
 
 void ThemeMascot::renderOverdriveEffect(ImDrawList* dl, ThemeType theme,
@@ -1135,34 +1042,6 @@ void ThemeMascot::drawKitty(ImDrawList* dl, float baseX, float baseY, float px) 
     m_mascotBoundsMax = ImVec2(baseX + 14 * px, baseY + 3 * px);
 }
 
-// 🐱 Kitty 星光边框
-
-void ThemeMascot::drawKittySparkles(ImDrawList* dl, ImVec2 pos, float w, float h) {
-    // 粉色脉动边框 (加强版!)
-    float glowPulse = 0.4f + 0.35f * sinf(m_time * 2.0f);
-    dl->AddRect(ImVec2(pos.x - 1, pos.y - 1),
-                ImVec2(pos.x + w + 1, pos.y + h + 1),
-                IM_COL32(240, 140, 180, (int)(75 * glowPulse)), 4.0f, 0, 1.5f);
-    dl->AddRect(ImVec2(pos.x - 3, pos.y - 3),
-                ImVec2(pos.x + w + 3, pos.y + h + 3),
-                IM_COL32(210, 110, 160, (int)(40 * glowPulse)), 5.0f, 0, 2.5f);
-    // 星星闪烁 (更多更大更亮!)
-    for (int i = 0; i < 5; i++) {
-        float sx = pos.x + w * (0.1f + 0.2f * i) + sinf(m_time * 1.5f + i * 2.0f) * 6;
-        float sy = pos.y + h * 0.5f + cosf(m_time * 1.0f + i * 1.5f) * (h * 0.35f);
-        float sparkle = 0.4f + 0.6f * powf(0.5f + 0.5f * sinf(m_time * 3.0f + i * 2.5f), 2.0f);
-        int sa = (int)(110 * sparkle);
-        // 四角星
-        float sz = 3.5f * sparkle;
-        dl->AddLine(ImVec2(sx - sz, sy), ImVec2(sx + sz, sy), IM_COL32(255, 200, 235, sa), 1.2f);
-        dl->AddLine(ImVec2(sx, sy - sz), ImVec2(sx, sy + sz), IM_COL32(255, 200, 235, sa), 1.2f);
-        // 对角线 (八角星效果)
-        float sz2 = sz * 0.6f;
-        dl->AddLine(ImVec2(sx - sz2, sy - sz2), ImVec2(sx + sz2, sy + sz2), IM_COL32(255, 180, 220, sa / 2), 0.8f);
-        dl->AddLine(ImVec2(sx + sz2, sy - sz2), ImVec2(sx - sz2, sy + sz2), IM_COL32(255, 180, 220, sa / 2), 0.8f);
-    }
-}
-
 // 🐱 Kitty 爱心过载特效
 
 void ThemeMascot::drawHeartOverdrive(ImDrawList* dl, ImVec2 pos, float w, float h,
@@ -1376,38 +1255,6 @@ void ThemeMascot::drawRobot(ImDrawList* dl, float baseX, float baseY, float px) 
     // 更新包围盒
     m_mascotBoundsMin = ImVec2(baseX + 1 * px, baseY - 16 * px);
     m_mascotBoundsMax = ImVec2(baseX + 14 * px, baseY + 2 * px);
-}
-
-// 🎛️ 太空灰边框特效 (Pro Tools 风格 - 电子脉冲)
-
-void ThemeMascot::drawGrayPulse(ImDrawList* dl, ImVec2 pos, float w, float h) {
-    // 冷调蓝色脉冲边框
-    float glowPulse = 0.3f + 0.25f * sinf(m_time * 2.0f);
-    // 内层蓝光
-    dl->AddRect(ImVec2(pos.x - 1, pos.y - 1),
-                ImVec2(pos.x + w + 1, pos.y + h + 1),
-                IM_COL32(74, 144, 217, (int)(50 * glowPulse)), 4.0f, 0, 1.5f);
-    // 外层柔光
-    dl->AddRect(ImVec2(pos.x - 3, pos.y - 3),
-                ImVec2(pos.x + w + 3, pos.y + h + 3),
-                IM_COL32(50, 100, 180, (int)(25 * glowPulse)), 5.0f, 0, 2.0f);
-    
-    // 扫描线效果 (从左到右移动的光线)
-    float scanPos = fmodf(m_time * 0.4f, 1.0f);
-    float scanX = pos.x + w * scanPos;
-    float scanAlpha = sinf(scanPos * 3.14159f) * 60;  // 中间亮两边暗
-    dl->AddLine(ImVec2(scanX, pos.y - 2), ImVec2(scanX, pos.y + h + 2),
-                IM_COL32(120, 180, 255, (int)scanAlpha), 2.0f);
-    
-    // 小光点 (科技感)
-    for (int i = 0; i < 3; i++) {
-        float seed = (float)i * 1.732f;
-        float dotX = pos.x + w * fmodf(seed * 0.618f + m_time * 0.05f, 1.0f);
-        float dotY = (i % 2 == 0) ? pos.y - 3 : pos.y + h + 3;
-        float blink = 0.5f + 0.5f * sinf(m_time * 3.0f + seed * 2.0f);
-        int dotAlpha = (int)(50 * blink);
-        dl->AddCircleFilled(ImVec2(dotX, dotY), 1.5f, IM_COL32(100, 170, 255, dotAlpha), 6);
-    }
 }
 
 // 🔷 太空灰过载特效 (电流/能量场)

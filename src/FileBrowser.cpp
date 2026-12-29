@@ -206,10 +206,6 @@ void FileBrowser::startDirScan() {
     });
 }
 
-void FileBrowser::setRootPath(const std::string& path) {
-    navigateTo(path);
-}
-
 void FileBrowser::navigateTo(const std::string& path) {
     try {
         fs::path targetPath = Utf8ToPath(path);
@@ -259,30 +255,6 @@ void FileBrowser::setSelectedIndex(int index) {
         if (m_selectedIndex >= 0 && m_onFileSelected) {
             m_onFileSelected(m_entries[m_selectedIndex]);
         }
-    }
-}
-
-const FileEntry* FileBrowser::getSelectedEntry() const {
-    if (m_selectedIndex >= 0 && m_selectedIndex < (int)m_entries.size()) {
-        return &m_entries[m_selectedIndex];
-    }
-    return nullptr;
-}
-
-void FileBrowser::selectCurrent() {
-    if (m_selectedIndex >= 0 && m_onFileSelected) {
-        m_onFileSelected(m_entries[m_selectedIndex]);
-    }
-}
-
-void FileBrowser::activateCurrent() {
-    const FileEntry* entry = getSelectedEntry();
-    if (!entry) return;
-
-    if (entry->isDirectory) {
-        navigateTo(entry->fullPath);
-    } else if (m_onFileSelected) {
-        m_onFileSelected(*entry);
     }
 }
 

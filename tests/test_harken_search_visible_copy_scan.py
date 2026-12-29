@@ -37,7 +37,6 @@ COMPATIBILITY_SRC_LITERALS = {
     ("src/Utils.cpp", "/Auro.db"): (1, "历史数据库文件路径"),
     ("src/Utils.cpp", "# Aris settings (auto-generated)\n"): (1, "历史设置文件头"),
     ("src/Utils.cpp", "Aris/SiliconFlowApiKey"): (4, "读取并清理历史凭据键"),
-    ("src/WindowsMain.cpp", "\\database\\Aris_Dev.db"): (1, "历史开发库文件路径"),
     ("src/WindowsMain.cpp", "Global\\Auro_SingleInstance_Mutex"): (1, "历史单实例互斥体身份"),
     ("src/WindowsMain.cpp", "Global\\Auro_SingleInstance_Mutex_"): (1, "历史单实例互斥体身份"),
     ("src/WindowsMain.cpp", "Aris_WebView2"): (1, "既有 WebView2 运行目录"),
@@ -47,7 +46,6 @@ COMPATIBILITY_SRC_LITERALS = {
     ("src/platform/floating_window_corners_win32.cpp", "Aris.ModuleShell.RoundRadius"): (1, "Win32 窗口属性键，不是显示文案"),
     ("src/SettingsFileWriter.h", "# Aris settings (auto-generated)\n"): (1, "历史设置文件头"),
     ("src/SettingsDeveloperTools.inl", "# Aris dev mode\n"): (1, "历史开发模式配置头"),
-    ("src/platform/harken_user_data_layout.h", "Aris" + ".manifest"): (1, "迁移旧进程清单文件名"),
     ("src/platform/system_macos.mm", "Auro_Drag"): (1, "既有拖放数据格式身份"),
     ("src/platform/system_win32.cpp", "Auro_Drag\\"): (1, "既有拖放数据格式身份"),
 }

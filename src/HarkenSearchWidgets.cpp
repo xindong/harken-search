@@ -184,13 +184,6 @@ void DrawSettingsSearchableLabel(const char* label) {
     NotifySettingsSearchLabeledItem(label, SettingsSearchLabelKind::Text);
 }
 
-bool TakeSettingsSearchHitLayout(ImVec2* outMin, ImVec2* outMax) {
-    if (!g_settingsSearchHitCaptured || !outMin || !outMax) return false;
-    *outMin = g_settingsSearchHitMin;
-    *outMax = g_settingsSearchHitMax;
-    return true;
-}
-
 // Focus ring (hooked from any widget after its ImGui submit)
 
 void DrawFocusRing() {
@@ -1238,10 +1231,6 @@ void CloseStandaloneWindow(StandaloneWindowState* state) {
     state->minimized = false;
     state->maximized = false;
     state->requestMove = false;
-}
-
-float StandaloneCaptionHeight() {
-    return aura::ui::metrics::kHeightLg;
 }
 
 StandaloneWindowAction DrawStandaloneCaptionStrip(const char* title, bool maximized,

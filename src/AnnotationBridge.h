@@ -28,7 +28,6 @@ public:
     bool Start(const std::filesystem::path& outputDirectory, double maxHz = 10.0);
     void Submit(ThemeInspector::AnnotationFrameSnapshot snapshot);
     void Stop();
-    bool IsRunning() const;
 
 private:
     void Run();

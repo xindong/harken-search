@@ -93,10 +93,6 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 // Reset waveform/spectrogram zoom
 void ResetWaveformZoom(AppState& state);
 
-// Hybrid mode: render main waveform/spectrogram/interaction in a dedicated bottom region
-// (WebUI keeps list/filter/inspector/transport; waveform uses original ImGui logic)
-void RenderHybridWaveformDock(AppState& state, float x, float y, float width, float height);
-
 // Panel System (implemented in main.cpp)
 
 // Draw a vertical splitter for resizing panels
@@ -106,9 +102,6 @@ bool VerticalSplitter(const char* id, float* panelWidth, float minWidth, float m
 bool HorizontalSplitter(const char* id, float* panelHeight, float minHeight, float maxHeight, float width);
 
 // Pitch Control (implemented in main.cpp)
-
-// Draw a horizontal metal scroll wheel for pitch control
-bool PitchKnob(const char* label, float* value, float minVal, float maxVal, float defaultVal);
 
 // Theme (implemented in main.cpp)
 

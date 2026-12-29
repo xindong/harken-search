@@ -237,10 +237,6 @@ inline Proc ResolveCaptionForwardProc(Proc originalProc, Proc hookProc, Proc fal
     return originalProc && originalProc != hookProc ? originalProc : fallbackProc;
 }
 
-inline bool ShouldRequestStandaloneMoveFromNativeDrag(bool nativeDragging, bool floating) {
-    return nativeDragging && floating;
-}
-
 inline bool ShouldMoveExtraHwndWithSetWindowPos(bool extraViewport) {
     return extraViewport;
 }

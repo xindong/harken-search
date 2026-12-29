@@ -174,7 +174,6 @@ struct MetadataEditPatch {
     void setCategory(const std::string& v)    { fields["category"] = v; }
     void setRating(int v)                     { intFields["rating"] = v; }
     void set(const std::string& col, const std::string& v) { fields[col] = v; }
-    void setInt(const std::string& col, int v)              { intFields[col] = v; }
 
     bool isEmpty() const { return fields.empty() && intFields.empty(); }
 };
@@ -768,9 +767,6 @@ public:
                                                                    int64_t afterEnqueuedAt = 0,
                                                                    int64_t afterFileId = 0,
                                                                    int afterKind = -1);
-    bool updateMetadata(int64_t fileId, const std::string& description, 
-                       const std::string& keywords, const std::string& category);
-    bool updateDescription(int64_t fileId, const std::string& description);
 
     /// 仅更新 patch 中标记的字段（覆盖 / 清空 / 不修改）；会刷新 search_data
     bool applyMetadataPatch(int64_t fileId, const MetadataEditPatch& patch);
@@ -809,7 +805,6 @@ public:
                       MusicFieldSource source);
 
     // Library type (F-033 Music Mode)
-    std::string getLibraryType() const;          // returns "SFX" or "MUSIC"
     bool        setLibraryType(const std::string& type); // "SFX" or "MUSIC"
     
     /// 清理无效记录：删除数据库中对应磁盘文件已不存在的记录。支持进度回调与取消。
@@ -832,7 +827,6 @@ public:
     int64_t searchFilesCount(const SearchFilter& filter);
     std::vector<AudioRecord> searchFilesRandom(const SearchFilter& filter, int limit = 500);
     std::vector<AudioRecord> getAllFiles(int limit = 10000, int offset = 0);
-    std::vector<AudioRecord> getRecentFiles(int limit = 50);
     std::vector<AudioRecord> getFilesByFolder(const std::string& folderPath, int limit = 1000, int offset = 0);
     std::vector<AudioRecord> getFilesByExactFolder(const std::string& folderPath, int limit = 1000, int offset = 0);
     std::vector<AudioRecord> getFilesByIds(const std::vector<int64_t>& ids);
@@ -847,7 +841,6 @@ public:
         std::string lastScanTime;       // ISO timestamp
         int64_t folderCount = 0;
     };
-    DatabaseStats getDatabaseStats();
 
     // F-029: Backup & Restore
     static bool backupDatabase(const std::string& srcDbPath, const std::string& dstPath, std::string& errorMessage);
@@ -858,14 +851,9 @@ public:
     RepairCenterSnapshot getRepairCenterSnapshot(
         uint64_t walWarningBytes = 1024ull * 1024ull * 1024ull) const;
 
-    // 清理 macOS AppleDouble 资源分叉文件（._xxx），返回删除的记录数
-    int purgeResourceForkFiles();
-    
     // 清理低精度 waveform_detail 遗留数据（blob 太小的设为 NULL，触发下次播放时重新解码）
     int purgeLowResWaveformDetail(int minFloatCount = 400);
 
-    // 数据库级封面扩散：按 folder_path 继承代表封面到无封面记录
-    void propagateFolderCovers();
     // 仅对“同文件夹唯一封面 key”场景做扩散，返回本次更新的行数。
     int propagateUniqueFolderCovers(int maxFolders = 1200);
 
@@ -920,8 +908,6 @@ public:
     int finalizeCoverRegistryDeltas(const std::vector<CoverRegistryDelta>& deltas,
                                     bool deferFacetInvalidate = false);
     void upsertCoverRegistry(const std::string& coverKey, const std::string& repPath, bool isEmbedded, const std::string& normalizedKey = "");
-    // 孤立清除：封面被移除后，若主表中无引用则从登记表删除
-    void removeCoverRegistryIfOrphan(const std::string& coverKey);
     
     // Waveform cache (list view - low resolution)
     bool saveWaveformByPath(const std::string& filePath,
@@ -959,16 +945,9 @@ public:
     bool saveRmsDataByPath(const std::string& filePath, const std::vector<float>& rmsData);
     std::vector<float> getRmsDataByPath(const std::string& filePath);
 
-    // Spectral band data for SpectralPeaks waveform display
-    bool saveSpectralDataByPath(const std::string& filePath, const std::vector<float>& spectralData);
-    std::vector<float> getSpectralDataByPath(const std::string& filePath);
-    
     // Loudness data storage (ITU-R BS.1770-4)
     bool saveLoudnessByPath(const std::string& filePath, float integrated, float momentary, float shortTerm, float truePeak);
     bool getLoudnessByPath(const std::string& filePath, float& integrated, float& momentary, float& shortTerm, float& truePeak);
-    // Legacy
-    bool saveLufsByPath(const std::string& filePath, float lufs);
-    float getLufsByPath(const std::string& filePath);
 
 // Audio Similarity Features (F-028)
     struct AudioFeatureEntry {
@@ -977,7 +956,6 @@ public:
         AudioFeatureVector features;
     };
     bool saveAudioFeaturesByPath(const std::string& filePath, const AudioFeatureVector& vec);
-    bool getAudioFeaturesByPath(const std::string& filePath, AudioFeatureVector& out);
     bool getAudioFeaturesById(int64_t fileId, AudioFeatureVector& out);
     bool tryLoadAllAudioFeatures(std::vector<AudioFeatureEntry>& out);
     bool tryCountFilesWithFeatures(int& out);
@@ -985,9 +963,6 @@ public:
     bool tryGetFeatureIndexCounts(int& indexed, int& total);
     std::vector<AudioFeatureEntry> loadAllAudioFeatures();  // For cache loading
     int countFilesWithFeatures();
-    int countFilesWithoutFeatures(int limit = 0);
-    // Get file paths missing features (for batch extraction). Returns up to `limit` paths.
-    std::vector<std::string> getFilesWithoutFeatures(int limit = 500);
     
     // Waveform detail cache (main view - high resolution). A complete default
     // detail cache requires waveform_detail + waveform_min_detail and
@@ -1001,7 +976,6 @@ public:
                                   const std::vector<float>& waveform,
                                   const std::vector<float>& minWaveform = {},
                                   int detailChannels = 0);
-    bool clearWaveformDetailByPath(const std::string& filePath);
     bool clearWaveformCacheByPath(const std::string& filePath);
     int clearWaveformCacheByFolder(const std::string& folderPath);
     int purgeAllWaveformDetail();   // 清空所有 detail 波形缓存，返回影响行数
@@ -1017,7 +991,6 @@ public:
                                         const std::string& cacheKey);
     bool getWaveformCacheStateByPath(const std::string& filePath, WaveformCacheState& out);
     int fixCompletedPendingWaveformStates();
-    bool pruneWaveformCacheRows(int maxRows);
     bool clearWaveformCache();
 
     struct WaveformFailureWritePaths {
@@ -1057,16 +1030,6 @@ public:
         uint64_t totalSamples = 0;                // 总采样数（用于计算层级）
     };
     
-    // 保存Mipmap波形数据（自动生成多级精度）
-    bool saveWaveformMipmapByPath(const std::string& filePath, const WaveformMipmap& mipmap);
-    // 获取Mipmap波形数据（根据Zoom Level选择合适层级）
-    bool getWaveformMipmapByPath(const std::string& filePath, WaveformMipmap& mipmap);
-    // 根据Zoom Level和显示宽度获取合适的波形数据
-    std::vector<float> getWaveformForZoom(const std::string& filePath, float zoomLevel, int displayWidth);
-    
-    // 生成Mipmap波形数据（从原始音频数据生成多级精度）
-    static WaveformMipmap generateWaveformMipmap(const std::vector<float>& rawSamples, uint32_t sampleRate);
-    
     // Waveform cache helpers
     std::vector<int64_t> getFilesNeedingWaveformCache(int limit);
     int countFilesNeedingWaveformCache();
@@ -1083,7 +1046,6 @@ public:
     int64_t getFolderFileCountById(int64_t folderId); // 使用DirectoryID查询，速度更快
 
     // Folder hierarchy
-    std::vector<std::string> getUniqueFolders();
     FolderInfo getFolderHierarchy(aura::folder_tree::PathMode pathMode = aura::folder_tree::PathMode::Absolute);
     FolderInfo getFolderHierarchyWithProgress(const std::function<void(int loaded, int total)>& progress,
                                               int progressStep = 200,
@@ -1159,8 +1121,6 @@ public:
     bool setFileTags(int64_t fileId, const std::vector<std::string>& tagNames);
     std::vector<std::string> getFileTags(int64_t fileId);
     std::vector<int64_t> searchFilesByTag(const std::string& tagName);
-    /** 存量 keywords 一次性转化为标签关联，分批事务，progressCallback(processed, total) */
-    int rebuildAllTagsFromKeywords(std::function<void(int, int)> progressCallback);
     /** 按使用频次排序的热门标签，用于标签云 UI */
     std::vector<std::pair<std::string, int>> getTopTags(int limit = 40);
 
@@ -1178,7 +1138,6 @@ public:
     /// 设置文件颜色标记（空字符串 = 清除）。使用 track_colour 列。
     bool setColorMark(int64_t fileId, const std::string& color);
     bool setColorMarkBatch(const std::vector<int64_t>& fileIds, const std::string& color);
-    std::string getColorMark(int64_t fileId);
 
 // 字典编码（列式存储思维）
     int64_t getOrCreateArtistId(const std::string& artistName);
@@ -1187,13 +1146,6 @@ public:
     std::string getAlbumNameById(int64_t albumId);
     int64_t getOrCreateCategoryId(const std::string& categoryName);
     std::string getCategoryNameById(int64_t categoryId);
-
-    // Snooze: hide files for a period (snoozed files are excluded from search results)
-    bool snoozeFilesById(const std::vector<int64_t>& ids, int64_t untilTimestamp);
-    bool snoozeFilesByFolderPath(const std::string& folderPath, int64_t untilTimestamp);
-    bool unsnoozeFilesById(const std::vector<int64_t>& ids);
-    bool unsnoozeAll();
-    int  getSnoozedCount();
 
     // Path maintenance (for rename/move on disk)
     bool updateFilePath(
@@ -1380,10 +1332,6 @@ public:
 
     /** 设置 AppSettings 指针，用于访问性能模式设置 */
     void setSettings(struct AppSettings* settings);
-    /** 获取当前内存性能模式 (0=Eco, 1=Balanced, 2=Ultra, 3=Custom) */
-    int getMemoryProfile() const;
-    /** 获取封面缩略图最大分辨率 (px) */
-    int getThumbnailMaxResolution() const;
 
 // 文件夹索引持久化（启动秒开文件夹树）
     struct FolderIndexEntry { std::string folderPath; int fileCount; int64_t lastUpdated; };
@@ -1407,9 +1355,6 @@ public:
     bool commitTransaction();
     bool rollbackTransaction();
 
-    // Scan progress (uses ScanProgressCallback defined above)
-    int scanDirectory(const std::string& dirPath, bool recursive, ScanProgressCallback callback = nullptr);
-    
     // Scan/import and reconcile share this entry point, but they do not all
     // mean "finish a complete library import before the DB is trustworthy".
     // completeImport=true keeps the legacy blocking cache path; the normal UI
@@ -1495,7 +1440,6 @@ public:
 
     enum class WatcherChangeType { Added, Deleted, Modified, Renamed };
     using WatcherChangeCallback = std::function<void(WatcherChangeType type, const std::string& path)>;
-    void setWatcherChangeCallback(WatcherChangeCallback cb) { m_watcherChangeCallback = std::move(cb); }
 
     // Utility
     std::string getLastError() const { return m_lastError; }
@@ -1740,9 +1684,6 @@ public:
     FolderSubtreeRemovalResult removeFolderSubtreeFromLibraryOnWorker(const std::string& folderPath);
     void discardFolderRemovalReadCaches();
 
-    // 2. main.cpp:8121 — 切库/切表前断开当前连接
-    void detachConnectionForSwitch();
-
     // 3. AsyncWorker waveform 异步重建管线
     struct WaveformRebuildTask {
         int64_t fileId = 0;
@@ -1791,9 +1732,6 @@ private:
     void pruneFacetQueryCache(int maxEntries);
     bool invalidateFolderCoverFacetIndex();
     bool invalidateFolderCoverFacetIndexForPaths(const std::vector<std::string>& filePaths);
-    bool tryGetMaterializedFolderCoverFacets(const SearchFilter& filter,
-                                             int limit,
-                                             std::vector<CoverFacetEntry>& results);
     bool tryGetMaterializedFolderPathFacets(const SearchFilter& filter,
                                             int limit,
                                             std::vector<PathFacetEntry>& results);

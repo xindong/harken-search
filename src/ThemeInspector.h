@@ -58,13 +58,6 @@ AnnotationFrameSnapshot CopyLatestSnapshot();
 // Call once per frame after all zones are registered — performs hit testing and click → scroll request.
 void EndFrame();
 
-// Query results (valid after EndFrame() for the current frame).
-const char* GetHoveredTokenKey();     // nullptr if no zone hovered
-const char* GetHoveredDisplayName();  // nullptr if no zone hovered or no display name
-ImVec2        GetHoveredZoneMin();
-ImVec2        GetHoveredZoneMax();
-bool          HasHoveredZone();
-
 // Set when user clicks a hovered zone while inspect mode is active. Theme editor reads and clears.
 const char* ConsumeScrollRequest();
 
