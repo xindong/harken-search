@@ -102,7 +102,7 @@ jobs:
           TestScanFailureDiagnostics TestUnreadableAudioFile
           TestFullRebuildSpeed TestWavPackDecode TestWaveformRebuildRecordWorkflow
           TestMiniWaveformWhileBusy
-          TestSimilarSoundsHeaderLayout
+          TestSimilarSoundsHeaderLayout TestDiagnosticOverlayLayout
           TestAITaskQueueStop TestAITaskQueueStopLegacyWindow TestToolbarSearchControls
           TestLibraryTaskToastHitOrder
           TestMp3Id3Reader TestPreviewPinyinDatabase TestSelectedRecordRescanWorkflow
@@ -113,7 +113,7 @@ jobs:
       - name: Run update delivery and detached input tests
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
-          -R "^Test(Update(Manifest|CheckService|ApplicationService|Coordinator|Runtime|DownloadManager|StateStore|HttpTransport|PersistencePort|CheckHttpsTransport|FailureExplanation|StaleError)|HarkenSearchBootstrapPlan|UpdaterBaseVolume|BootstrapExitExplanation)(Platform|Boundary)?$|^DetachedViewportInput$|^SidebarMetadataPicker$|^LibraryStatisticsWorker$|^Test(DatabaseSwitchWorkerRuntimeBoundary|DatabaseSwitchBlockingOperationBoundary|SimilarSoundsWindowContract|SimilarSoundsHeaderLayout|ActionButtonStyle)$|^ToolbarSearchControls$"
+          -R "^Test(Update(Manifest|CheckService|ApplicationService|Coordinator|Runtime|DownloadManager|StateStore|HttpTransport|PersistencePort|CheckHttpsTransport|FailureExplanation|StaleError)|HarkenSearchBootstrapPlan|UpdaterBaseVolume|BootstrapExitExplanation)(Platform|Boundary)?$|^DetachedViewportInput$|^SidebarMetadataPicker$|^LibraryStatisticsWorker$|^Test(DatabaseSwitchWorkerRuntimeBoundary|DatabaseSwitchBlockingOperationBoundary|SimilarSoundsWindowContract|SimilarSoundsHeaderLayout|ActionButtonStyle)$|^ToolbarSearchControls$|^DiagnosticOverlayLayout$"
           --output-junit test-results.xml
       - name: Run settings draft and device identity tests
         run: ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure -R "^(PreferenceDraft|TestOutputDeviceComboItem|SettingsFileAtomicSave|TestAppSettingsDefaults)$"
@@ -216,7 +216,7 @@ jobs:
           TestMacKeyDetector
           TestWaveformRebuildRecordWorkflow
           TestMiniWaveformWhileBusy
-          TestSimilarSoundsHeaderLayout
+          TestSimilarSoundsHeaderLayout TestDiagnosticOverlayLayout
           HarkenExternalAiMcp TestExternalAiAuthorization TestExternalAiClientLink TestExternalAiLibrary TestExternalAiBridgeServer
           TestUpdateNoticePresentation
           TestUpdateNoticeContent
@@ -226,8 +226,8 @@ jobs:
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           --output-junit core-tests.xml
           -R "^(TestSettingsMigration|TestPlatformFilesystem|TestSearchQueryTrigram)$"
-      - name: Run Similar Sounds header interaction tests
-        run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^TestSimilarSoundsHeaderLayout$"
+      - name: Run Similar Sounds header and diagnostic overlay tests
+        run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^(TestSimilarSoundsHeaderLayout|DiagnosticOverlayLayout)$"
       - name: Run update history and bundled release notes regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit update-tests.xml

@@ -1,5 +1,6 @@
 #include "DiagnosticOverlay.h"
 
+#include "DiagnosticCacheUsage.h"
 #include "DiagnosticLogBundle.h"
 #include "DiagnosticOverlayLayout.h"
 #include "DiagnosticsLogger.h"
@@ -233,12 +234,17 @@ void FormatLogRow(LogRow& row) {
     }
 }
 
-void Refresh(ViewData& view, Monitor::TimePoint now, const MemoryBudget* memoryBudget) {
+void Refresh(ViewData& view, Monitor::TimePoint now, const MemoryBudget* memoryBudget,
+             std::uint64_t metadataCacheBytes) {
     if (view.updated && now - *view.updated < std::chrono::seconds(1)) return;
     view.updated = now;
     if (view.tab == Tab::Performance) {
         if (memoryBudget) {
             view.cache = memoryBudget->getStatistics();
+            // These metadata caches use their existing retention policies.
+            // Report their observed footprint without changing texture eviction.
+            view.cache->metadataUsage += metadataCacheBytes;
+            view.cache->totalUsage += metadataCacheBytes;
             view.budgets = memoryBudget->getBudgetConfig();
         } else {
             view.cache.reset();
@@ -387,7 +393,7 @@ void DrawPerformance(const Layout& ui, const ViewData& view, const Monitor& moni
             return;
         }
         char usage[56];
-        std::snprintf(usage, sizeof(usage), "%.1f / %.0f MB", used / kBytesPerMiB, limit / kBytesPerMiB);
+        FormatCacheUsage(usage, sizeof(usage), used, limit);
         ui.Right(right, y, usage, kBodySize, ui.ink, total);
         const float fraction = limit ? static_cast<float>(std::min(1.0, static_cast<double>(used) / limit)) : 0.0f;
         auto barColor = modules.diagnostic.accent;
@@ -539,7 +545,7 @@ void PollLogExport() {
 }
 
 bool DrawWindow(Monitor& monitor, const MemoryBudget* memoryBudget, bool justOpened,
-                ImFont* regularFont, ImFont* emphasisFont) {
+                ImFont* regularFont, ImFont* emphasisFont, std::uint64_t metadataCacheBytes) {
     static ViewData view;
     static auto preferred = layout::kDefaultPlacement;
     if (justOpened) view = {};
@@ -596,7 +602,7 @@ bool DrawWindow(Monitor& monitor, const MemoryBudget* memoryBudget, bool justOpe
         if (open) {
             const auto now = Monitor::Clock::now();
             monitor.Tick(now, ReadProcess);
-            Refresh(view, now, memoryBudget);
+            Refresh(view, now, memoryBudget, metadataCacheBytes);
             if (view.tab == Tab::Performance) DrawPerformance(ui, view, monitor, theme);
             else DrawLogs(ui, view);
         }

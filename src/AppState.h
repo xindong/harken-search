@@ -205,6 +205,7 @@ inline bool HoveredForLabel() {
 // Gated tooltip wrappers live in TooltipHoverDelay.h so every TU can use them.
 #include "FileBrowser.h"
 #include "Database.h"
+#include "MetadataCache.h"
 #include "PlaylistCollectionIndex.h"
 #include "AsyncWorker.h"
 #include "SimilaritySearch.h"
@@ -3204,7 +3205,29 @@ struct AppState {
     // Browser DB metadata cache — populated when current directory changes.
     // Reuse the complete database record so Browser follows new metadata fields
     // without maintaining a second, partial projection model.
-    std::unordered_map<std::string, AudioRecord> browserMetaCache;
+    struct BrowserMetadataStorage {
+        std::size_t operator()(const AudioRecord& record) const {
+            using harken::CachedStringStorage;
+            return CachedStringStorage(record.displayName) + CachedStringStorage(record.fileName) +
+                   CachedStringStorage(record.filePath) + CachedStringStorage(record.extension) +
+                   CachedStringStorage(record.format) + CachedStringStorage(record.description) +
+                   CachedStringStorage(record.databaseListDescriptionOverride) + CachedStringStorage(record.matchSnippet) +
+                   CachedStringStorage(record.folderPath) + CachedStringStorage(record.embeddedCoverKey) +
+                   CachedStringStorage(record.folderCoverKey) + CachedStringStorage(record.folderCoverSrcPath) +
+                   CachedStringStorage(record.title) + CachedStringStorage(record.artist) +
+                   CachedStringStorage(record.album) + CachedStringStorage(record.category) +
+                   CachedStringStorage(record.keywords) + CachedStringStorage(record.musicalKey) +
+                   CachedStringStorage(record.musicalKeyCamelot) + CachedStringStorage(record.albumArtist) +
+                   CachedStringStorage(record.rawGenre) + CachedStringStorage(record.rawInstruments) +
+                   CachedStringStorage(record.normGenre) + CachedStringStorage(record.normInstruments) +
+                   CachedStringStorage(record.normMoodTags) + CachedStringStorage(record.vocalType) +
+                   harken::CachedTagStorage(record.meta) + harken::CachedTagStorage(record.id3TextTags);
+        }
+    };
+    harken::MetadataCache<AudioRecord, BrowserMetadataStorage> browserMetaCache;
+#if AURA_BUILD_DIAGNOSTICS
+    std::size_t infoMetadataCacheBytes = 0;
+#endif
     enum class BrowserMetadataLoadState : uint8_t { Loading, Available, Unavailable };
     std::unordered_map<std::string, BrowserMetadataLoadState> browserMetaLoadStates;
     std::string browserMetaCacheDir;   // which directory the cache was built for
