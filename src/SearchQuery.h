@@ -126,9 +126,3 @@ void StartSuggestRebuild(AppState& state);
 
 // Step through suggestion build (call each frame)
 void StepSuggestBuild(AppState& state, int steps = 2);
-
-// Splash Pre-upload Helpers (implemented in main.cpp)
-
-// Pre-upload waveform textures to GPU during splash (bypasses per-frame budget).
-// count: max number of items from state.searchResults/waveformCache to upload.
-void PreUploadWaveformTextures(AppState& state, int count);
