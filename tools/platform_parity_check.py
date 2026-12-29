@@ -103,6 +103,7 @@ SHARED_UI = (
     Path("src/ThesaurusStore.cpp"),
     Path("src/FilePlayerDatabase.cpp"),
     Path("src/RandomPlayback.cpp"),
+    Path("src/UcsCsvImport.cpp"),
 )
 # Shared code both hosts call each frame (src/AppFrameLoop.h). A call there
 # runs on macOS as well, so it counts as a Mac call like one in main.cpp.

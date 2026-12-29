@@ -56,6 +56,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "ThesaurusStore.cpp",
     ROOT / "src" / "FilePlayerDatabase.cpp",
     ROOT / "src" / "RandomPlayback.cpp",
+    ROOT / "src" / "UcsCsvImport.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

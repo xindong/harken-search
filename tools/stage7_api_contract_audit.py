@@ -58,6 +58,7 @@ REVIEWED_CONTRACTS = {
     "src/ThesaurusStore.h": "tests/test_stage6_platform_boundary.py",
     "src/FilePlayerDatabase.h": "tests/test_file_player_database_open_workflow_boundary.py",
     "src/RandomPlayback.h": "tests/test_macos_preset_mode.py",
+    "src/UcsCsvImport.h": "tests/test_alert_dialog_contract.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

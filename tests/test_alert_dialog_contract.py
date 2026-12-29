@@ -200,6 +200,7 @@ def test_every_dialog_kind_uses_the_shared_surface():
             "L(ModuleUI_SavePreset)",
         ),
         "src/SimilarSoundsWindow.cpp": ("L(Similar_AnalysisReport)",),
+        "src/UcsCsvImport.cpp": ("L(UcsCsv_ImportTitle)", "L(UcsCsv_ResultTitle)"),
         "src/WwiseTransferPanel.cpp": ("presetNameModal", "presetDeleteConfirm"),
         "src/RelinkWorkflow.cpp": ("kRelinkPromptId",),
         "src/SettingsAvatarTools.inl": ("L(AvatarCropTitle)", "L(Set_AvatarPickerTitleZh)"),
