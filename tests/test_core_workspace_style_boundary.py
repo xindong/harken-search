@@ -1255,3 +1255,15 @@ def test_pitch_mode_toggle_reserves_its_full_bottom_tail():
     assert "float pwHeight = pitchWheelHeight;" in pitch_column
     assert "const float segY = pwY + pwHeight + pitchModeTopOffset;" in pitch_column
     assert "const float segH = pitchModeHeight;" in pitch_column
+
+
+def test_album_grid_keeps_the_artist_inside_each_card():
+    main = MAIN_CPP.read_text(encoding="utf-8")
+    title = main.index("ImGui::TextUnformatted(titleText_);")
+    artist = main.index("ImGui::TextUnformatted(alb_.albumArtist.empty()", title)
+    assert "ImGui::SetCursorPosX(cx_);" in main[title:artist]
+    assert "ImGui::PopClipRect();" not in main[title:artist]
+    header = main[main.index("const char* sortLabels[]"):title]
+    assert "aura::ui::FitAlbumGrid(" in header
+    for field in ("headerHeight", "sortWidth", "infoHeight"):
+        assert f"albumLayout.{field}" in header
