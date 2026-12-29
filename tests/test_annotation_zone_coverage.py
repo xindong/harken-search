@@ -10,6 +10,7 @@ MOVED_UI = "".join(
         "MagicEqBar.cpp",
         "WorkspaceSplitters.cpp",
         "MainWaveformView.cpp",
+        "InfoMetadataEdit.cpp",
     )
 )
 

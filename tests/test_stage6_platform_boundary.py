@@ -6398,7 +6398,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn('#include "platform/filesystem.h"', source)
-        metadata = source.split("static bool SaveInfoMetadataDraft(", 1)[1].split(
+        info_edit = (ROOT / "src" / "InfoMetadataEdit.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "platform/filesystem.h"', info_edit)
+        metadata = info_edit.split("static bool SaveInfoMetadataDraft(", 1)[1].split(
             "void RenderInfoMetadataLeavePrompt(", 1
         )[0]
         self.assertIn("Platform::FileSystem::Exists(original.filePath)", metadata)

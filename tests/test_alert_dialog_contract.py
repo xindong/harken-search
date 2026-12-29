@@ -88,9 +88,9 @@ def test_alert_helper_draws_title_inside_a_rounded_surface():
 def test_dialogs_that_must_be_answered_hide_the_close_button():
     header = read(ROOT / "src" / "HarkenSearchWidgets.h")
     assert "bool showClose = true" in header
-    main = read(ROOT / "src" / "main.cpp")
+    prompt = read(ROOT / "src" / "InfoMetadataEdit.cpp")
     marker = "aura::ui::BeginAlertDialog(title,title,ImGuiWindowFlags_AlwaysAutoResize,false)"
-    assert marker in main, "the save-before-leaving prompt must stay un-dismissable"
+    assert marker in prompt, "the save-before-leaving prompt must stay un-dismissable"
 
 
 def test_small_confirm_and_input_dialogs_share_the_alert_surface():
@@ -188,6 +188,8 @@ def test_every_dialog_kind_uses_the_shared_surface():
             '"##MetaEditDlg"',
             '"##ConfirmLoadPreset"',
             "kPopupTitle",
+        ),
+        "src/InfoMetadataEdit.cpp": (
             "aura::ui::BeginAlertDialog(title,title,ImGuiWindowFlags_AlwaysAutoResize,false)",
         ),
         "src/ModuleUI.cpp": (

@@ -81,9 +81,8 @@ class MacosHostAsyncCompletionContract(unittest.TestCase):
         self.assertLess(mac.index(steps[-1]), mac.index("ImGui::Render();"))
 
     def test_metadata_leave_finishes_the_dialog_after_async_save(self):
-        source = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        prompt = source.split("void RenderInfoMetadataLeavePrompt(", 1)[1].split(
-            "void RenderFileInfoPanelTabContents(", 1)[0]
+        source = (ROOT / "src/InfoMetadataEdit.cpp").read_text(encoding="utf-8")
+        prompt = source.split("void RenderInfoMetadataLeavePrompt(", 1)[1].split("\n}\n", 1)[0]
         closing = prompt.split("if (!state.infoEditSession.awaitingChoice) {", 1)[1].split("}", 1)[0]
         self.assertLess(closing.index("ImGui::Dummy("), closing.index("ImGui::CloseCurrentPopup();"))
         cancel = source.split("static void CancelInfoMetadataLeave(", 1)[1].split("\n}", 1)[0]
