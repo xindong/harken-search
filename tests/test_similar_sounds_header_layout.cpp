@@ -48,24 +48,20 @@ struct Fixture {
             const auto start = ImGui::GetCursorScreenPos();
             const float available = ImGui::GetContentRegionAvail().x;
             frame.available = ImRect(start, ImVec2(start.x + available, start.y + 420.0f));
-            const auto buttonSize = [&](const char* label) {
-                const auto text = ImGui::CalcTextSize(label);
-                const auto padding = ImGui::GetStyle().FramePadding;
-                return ImVec2(text.x + 2.0f * padding.x, text.y + 2.0f * padding.y);
-            };
-            const auto searchSize = buttonSize("Find similar");
-            const auto moreSize = buttonSize("More");
-            panel::DrawHeader(available, 160 * scale, searchSize.x, moreSize.x,
+            const auto sizes = panel::MeasureHeaderActions(available, false, "Find similar", "Find");
+            panel::DrawHeader(available, 160 * scale, sizes.actionSize.x, sizes.settingsSize.x,
                 [&](float referenceWidth) {
-                    ImGui::Dummy(ImVec2(referenceWidth, searchSize.y));
+                    ImGui::Dummy(ImVec2(referenceWidth, sizes.settingsSize.y));
                     frame.reference = LastItemRect();
                 },
                 [&] {
-                    ImGui::Button("Find similar", searchSize);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, sizes.padding);
+                    ImGui::Button(sizes.caption.c_str(), sizes.actionSize);
                     frame.search = LastItemRect();
+                    ImGui::PopStyleVar();
                 },
                 [&] {
-                    panel::DrawSettingsDisclosure(expanded, "Similar Sounds Settings", moreSize,
+                    panel::DrawSettingsDisclosure(expanded, "Similar Sounds Settings", sizes.settingsSize,
                         [](const char* label, const ImVec2& size, bool) { return ImGui::Button(label, size); });
                     frame.more = LastItemRect();
                 });
@@ -128,27 +124,31 @@ bool CheckLayout(float width, float scale, bool expectOneRow) {
     return !fixture.expanded && reopened.columns == 3;
 }
 // Match the 220 x 180 QA viewport, its 200% font and both outer insets.
-bool CheckFirstPage(const char* sourceName, const char* action, const char* more, bool docked) {
-    Fixture fixture(220, 2, 16.0f);
+bool CheckFirstPage(const char* sourceName, const char* action, const char* shortAction,
+                    const char* settings, bool docked, float scale) {
+    Fixture fixture(220, scale, 16.0f);
     int actionClicks = 0;
+    bool captionFits = false;
     auto draw = [&] {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(220, 180), ImGuiCond_Always);
         ImGui::Begin("220 x 180 Similar Sounds", nullptr, ImGuiWindowFlags_NoScrollbar);
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (docked ? 24.0f : 20.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 3.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
         const ImVec2 start = ImGui::GetCursorScreenPos();
         const ImVec2 extent = ImGui::GetContentRegionAvail();
-        Frame frame;
-        frame.available = ImRect(start, ImVec2(start.x + extent.x, start.y + extent.y));
-        const auto sizeFor = [](const char* label) {
-            return ImVec2(ImGui::CalcTextSize(label).x + 4.0f, ImGui::GetFrameHeight());
-        };
         const bool compact = panel::NeedsCompactHeader(extent, ImGui::GetFontSize(),
                                                         ImGui::GetFrameHeight());
-        panel::DrawHeader(extent.x, 160 * 2.0f, sizeFor(action).x, 36.0f,
+        if (compact) ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
+        const auto sizes = panel::MeasureHeaderActions(extent.x, compact, action, shortAction);
+        const auto text = ImGui::CalcTextSize(sizes.caption.c_str(), nullptr, true);
+        captionFits = text.x + 2 * sizes.padding.x <= sizes.actionSize.x + 0.5f &&
+            text.y + 2 * sizes.padding.y <= sizes.actionSize.y + 0.5f;
+        if (scale == 1.0f) captionFits = captionFits && !sizes.shortened &&
+            sizes.actionSize.x >= 96 && sizes.actionSize.y >= 36 && sizes.padding.x >= 16;
+        Frame frame;
+        frame.available = ImRect(start, ImVec2(start.x + extent.x, start.y + extent.y));
+        panel::DrawHeader(extent.x, 160 * scale, sizes.actionSize.x, sizes.settingsSize.x,
             [&](float width) {
                 ImGui::TextUnformatted(sourceName);
                 ImGui::SameLine(0, 0);
@@ -158,15 +158,17 @@ bool CheckFirstPage(const char* sourceName, const char* action, const char* more
                                                         start.y + ImGui::GetTextLineHeight()));
             },
             [&] {
-                actionClicks += ImGui::Button(action, sizeFor(action));
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, sizes.padding);
+                actionClicks += ImGui::Button(sizes.caption.c_str(), sizes.actionSize);
                 frame.search = LastItemRect();
+                ImGui::PopStyleVar();
             },
             [&] {
-                panel::DrawSettingsDisclosure(fixture.expanded, more, ImVec2(36, 36),
+                panel::DrawSettingsDisclosure(fixture.expanded, settings, sizes.settingsSize,
                     [](const char* label, const ImVec2& size, bool) { return ImGui::Button(label, size); });
                 frame.more = LastItemRect();
             }, compact);
-        ImGui::PopStyleVar(2);
+        if (compact) ImGui::PopStyleVar();
         ImGui::End();
         ImGui::Render();
         return frame;
@@ -177,7 +179,7 @@ bool CheckFirstPage(const char* sourceName, const char* action, const char* more
         return InsideHorizontally(rect, first.available) && rect.GetHeight() > 0 &&
                rect.Min.y >= first.available.Min.y - 1.0f && rect.Max.y <= first.available.Max.y + 1.0f;
     };
-    if (!inside(first.reference) || first.reference.GetWidth() < 140 || !inside(first.search) ||
+    if (!captionFits || !inside(first.reference) || first.reference.GetWidth() < 100 || !inside(first.search) ||
         !inside(first.more) || first.reference.Overlaps(first.search) ||
         first.reference.Overlaps(first.more) || first.search.Overlaps(first.more))
         return false;
@@ -205,22 +207,24 @@ int main() {
             return 1;
         }
     }
-    constexpr std::array<std::array<const char*, 5>, 3> labels{{
-        {{"雨声.wav", "查找", "换一批", "取消", "相似音效设置"}},
-        {{"Rain.wav", "Find", "Next", "Cancel", "Similar Sounds Settings"}},
-        {{"雨音.wav", "検索", "次へ", "中止", "類似サウンドの設定"}},
+    constexpr std::array<std::array<const char*, 8>, 3> labels{{
+        {{"雨声.wav", "相似音效设置", "查找相似", "换一批", "取消", "查找", "换一批", "取消"}},
+        {{"Rain.wav", "Similar Sounds Settings", "Find similar", "Next batch", "Cancel", "Find", "Next", "Cancel"}},
+        {{"雨音.wav", "類似サウンドの設定", "類似を検索", "次の候補", "キャンセル", "検索", "次へ", "中止"}},
     }};
     for (const auto& language : labels) {
         for (const bool docked : {true, false}) {
-            for (int i = 1; i <= 3; ++i) {
-                if (!CheckFirstPage(language[0], language[i], language[4], docked)) {
-                    std::fprintf(stderr, "220x180/200%% first page: %s, %s, docked=%d\n",
-                                 language[0], language[i], docked);
-                    return 1;
+            for (const float scale : {1.0f, 2.0f}) {
+                for (int i = 2; i <= 4; ++i) {
+                    if (!CheckFirstPage(language[0], language[i], language[i+3], language[1], docked, scale)) {
+                        std::fprintf(stderr, "220x180/%.0f%% first page: %s, %s, docked=%d\n",
+                                     scale*100, language[0], language[i], docked);
+                        return 1;
+                    }
                 }
             }
         }
     }
-    std::puts("Similar Sounds: columns/disclosure and 18 short-panel header geometry and click cases passed");
+    std::puts("Similar Sounds: disclosure and 36 shared-metrics geometry and click cases passed");
     return 0;
 }

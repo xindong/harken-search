@@ -75,25 +75,7 @@ static bool TriggerSimilarSoundsAction(
     bool searching);
 
 std::string WrapSimilarSoundsLabel(const char* text, float width) {
-    const float wrapWidth = std::max(1.0f, std::floor(width));
-    if (ImGui::CalcTextSize(text).x <= wrapWidth) return text;
-    std::string wrapped;
-    const char* end = text + std::strlen(text);
-    while (text < end) {
-        const char* next = ImGui::GetFont()->CalcWordWrapPosition(
-            ImGui::GetFontSize(), text, end, wrapWidth);
-        if (next <= text) next = text + 1;
-        while (next < end && (*next & 0xc0) == 0x80) ++next;
-        if (!wrapped.empty()) wrapped += '\n';
-        wrapped.append(text, next);
-        while (next < end && (*next == ' ' || *next == '\t')) ++next;
-        text = next;
-    }
-    return wrapped;
-}
-
-static std::string SimilarButtonCaption(const char* label, float available) {
-    return WrapSimilarSoundsLabel(label, available - 2.0f * ImGui::GetStyle().FramePadding.x);
+    return similar::WrapLabel(text, width);
 }
 
 static void DrawSimilarReference(const HarkenSearch::SimilarityWorkflowSnapshot& snapshot,
@@ -135,29 +117,12 @@ static bool DrawSimilarSoundsActionRow(
     const bool hasReference = snapshot.status != HarkenSearch::SimilarityWorkflowStatus::NoSelection;
     const char* actionLabel = searching ? L(Cancel) :
         (snapshot.batchNumber > 0 ? L(Similar_NextBatch) : L(Similar_Find));
-    const auto inheritedPadding = ImGui::GetStyle().FramePadding;
     if (compact) ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
-
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const float available = std::max(1.0f, ImGui::GetContentRegionAvail().x);
-    const float padY = compact ? 2.0f : inheritedPadding.y;
-    const float height = std::max(similar::kPrimaryMinHeight, ImGui::GetFontSize() + 2.0f * padY);
-    const ImVec2 settingsSize(height, height);
-    const float actionRoom = compact ? std::max(1.0f, available - settingsSize.x - spacing) : available;
     const char* shortAction = searching ? L(Similar_CancelShort) :
         (snapshot.batchNumber > 0 ? L(Similar_NextBatchShort) : L(Similar_FindShort));
-    const bool compactAction = compact &&
-        ImGui::CalcTextSize(actionLabel).x + 2.0f * similar::kPrimaryHorizontalPadding > actionRoom;
-    const auto* caption = compactAction ? shortAction : actionLabel;
-    const float padX = compact
-        ? std::clamp((actionRoom - ImGui::CalcTextSize(caption).x) * 0.5f, 2.0f,
-                     similar::kPrimaryHorizontalPadding)
-        : std::max(similar::kPrimaryHorizontalPadding, inheritedPadding.x);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padX, padY));
-    std::string action = SimilarButtonCaption(caption, actionRoom);
-    const ImVec2 actionSize = aura::ui::FittedActionButtonSize(action.c_str(),
-        ImVec2(std::min(similar::kPrimaryMinWidth, actionRoom), height));
-    ImGui::PopStyleVar();
+    const auto control = similar::MeasureHeaderActions(available, compact, actionLabel, shortAction);
     const float referenceMin = ImGui::CalcTextSize(L(Similar_CurrentAudio)).x +
         spacing + 6.0f * ImGui::GetFontSize();
 
@@ -171,12 +136,12 @@ static bool DrawSimilarSoundsActionRow(
         const auto drawReference = [&](float width) {
             ImGui::PushStyleColor(ImGuiCol_Text,
                 TransportContrast::ForSurface(theme.metadataPanelText, actionSurface, 4.7));
-            DrawSimilarReference(snapshot, width, compact ? ImGui::GetTextLineHeight() : height);
+            DrawSimilarReference(snapshot, width, compact ? ImGui::GetTextLineHeight() : control.settingsSize.y);
             ImGui::PopStyleColor();
         };
         const auto drawSettings = [&] {
             const char* name = L(Similar_Settings);
-            similar::DrawSettingsDisclosure(state.similarSoundsMoreExpanded, name, settingsSize,
+            similar::DrawSettingsDisclosure(state.similarSoundsMoreExpanded, name, control.settingsSize,
                 [](const char* label, const ImVec2& size, bool expanded) {
                     const auto variant = expanded ? ButtonVariant::Selected : ButtonVariant::Quiet;
                     const ActionButtonStyle::Scope style(ActionButtonStyle::Make(
@@ -201,22 +166,22 @@ static bool DrawSimilarSoundsActionRow(
                 HarkenSearch::SetTooltipUngated("%s", name);
         };
         const auto drawSearch = [&] {
-            action += "###SimilarSearchAction";
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padX, padY));
+            const std::string action = control.caption + "###SimilarSearchAction";
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, control.padding);
             const bool disabled = !searching && (indexing || !hasReference);
             ImGui::BeginDisabled(disabled);
             const auto variant = searching ? aura::ui::ButtonVariant::Quiet :
                 disabled ? aura::ui::ButtonVariant::DisabledSearch : aura::ui::ButtonVariant::PrimarySearch;
-            if (aura::ui::ActionButton(action.c_str(), actionSize, variant)) {
+            if (aura::ui::ActionButton(action.c_str(), control.actionSize, variant)) {
                 searchChanged = TriggerSimilarSoundsAction(state, workflow, searching);
             }
             ImGui::EndDisabled();
             ThemeInspector::RegisterLastItem("similar.action");
             ImGui::PopStyleVar();
-            if (compactAction && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            if (control.shortened && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 aura::ui::Tooltip(actionLabel);
         };
-        similar::DrawHeader(available, referenceMin, actionSize.x, settingsSize.x,
+        similar::DrawHeader(available, referenceMin, control.actionSize.x, control.settingsSize.x,
                             drawReference, drawSearch, drawSettings, compact);
     }
     ImGui::EndChild();

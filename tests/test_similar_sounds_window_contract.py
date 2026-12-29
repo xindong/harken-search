@@ -438,11 +438,11 @@ def test_independent_similar_layout_is_separate_from_theme_colors():
 
 def test_action_row_wraps_search_cancel_and_disclosure():
     assert "searching ? L(Cancel)" in action_impl
-    assert "similar::DrawHeader(available, referenceMin, actionSize.x, settingsSize.x," in action_impl
+    assert "similar::DrawHeader(available, referenceMin, control.actionSize.x, control.settingsSize.x," in action_impl
     assert "similar::DrawSettingsDisclosure(state.similarSoundsMoreExpanded" in action_impl
     assert "TriggerSimilarSoundsAction(state, workflow, searching)" in action_impl
     assert "ImGui::BeginDisabled(disabled)" in action_impl
-    assert 'action += "###SimilarSearchAction"' in action_impl
+    assert 'control.caption + "###SimilarSearchAction"' in action_impl
 
 
 def test_default_panel_hides_details_and_preserves_results_interactions():
@@ -468,10 +468,6 @@ def test_default_panel_hides_details_and_preserves_results_interactions():
         row = next(item for item in ledger["entries"] if item["id"] == label)
         assert all(row[language] for language in ("zh", "en", "ja"))
 
-
-if __name__ == "__main__":
-    test_action_row_wraps_search_cancel_and_disclosure()
-    test_default_panel_hides_details_and_preserves_results_interactions()
 
 # Finder can start the app with cwd=/, so every CLAP consumer must use
 # the same application-relative path.
@@ -508,5 +504,13 @@ def test_settings_gear_and_headline_free_results():
     assert body.index("L(Similar_ResultCountFmt)") < body.index(
         "DrawSimilarSoundsResultsTable(state, snapshot, windowFocused, independentLayout)"
     )
-    for minimum in ("kPrimaryMinWidth", "kPrimaryMinHeight", "kPrimaryHorizontalPadding"):
-        assert minimum in action_impl
+    assert "similar::MeasureHeaderActions(available, compact, actionLabel, shortAction)" in action_impl
+
+
+if __name__ == "__main__":
+    test_independent_similar_dock_and_float_share_one_content_viewport()
+    test_independent_similar_layout_is_separate_from_theme_colors()
+    test_action_row_wraps_search_cancel_and_disclosure()
+    test_default_panel_hides_details_and_preserves_results_interactions()
+    test_short_panel_keeps_reference_and_actions_outside_results_scroll()
+    test_settings_gear_and_headline_free_results()
