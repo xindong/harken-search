@@ -65,6 +65,9 @@ MacReaperClipDropInstall InstallMacReaperClipDrop();
 // 在弹窗内部调用：没在输入文字时，按 Esc 关闭当前弹窗。实现在 main.cpp
 bool EscClosePopup();
 
+// 在软件内开始拖动时调用：设置里开了“拖动时暂停”就暂停播放，一次拖动只暂停一次。实现在 main.cpp
+void MaybePausePlaybackOnInScopeDragStart();
+
 // File Operations (implemented in main.cpp)
 
 // Rename file on disk and update database

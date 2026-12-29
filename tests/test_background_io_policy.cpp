@@ -1419,9 +1419,11 @@ void TestCoverWallResetEntrypointsSeparateDatabaseInvalidationContract() {
           showAllBody.find("ForceCoverWallReload(state);") == std::string::npos,
           "BDD: Show All / clear filters refreshes the displayed wall without database-content invalidation");
 
-    const size_t folderClick = source.find("state.uiState.pendingFolderPath = folder.path;");
-    const size_t folderForce = source.find("ForceCoverWallReload(state);", folderClick);
-    const size_t folderDisplay = source.find(
+    // The folder tree node lives in FolderTreeNode.cpp, split out of main.cpp.
+    const std::string treeNodeSource = ReadTextFile(root / "src" / "FolderTreeNode.cpp");
+    const size_t folderClick = treeNodeSource.find("state.uiState.pendingFolderPath = folder.path;");
+    const size_t folderForce = treeNodeSource.find("ForceCoverWallReload(state);", folderClick);
+    const size_t folderDisplay = treeNodeSource.find(
         "aura::cover_wall::RequestDisplayRefresh(state);", folderClick);
     Check(folderClick != std::string::npos &&
           folderDisplay != std::string::npos &&

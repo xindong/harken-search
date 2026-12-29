@@ -58,6 +58,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "RandomPlayback.cpp",
     ROOT / "src" / "UcsCsvImport.cpp",
     ROOT / "src" / "FolderRenameExecution.cpp",
+    ROOT / "src" / "FolderTreeNode.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

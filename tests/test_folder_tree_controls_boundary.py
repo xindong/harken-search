@@ -5,6 +5,7 @@ import re
 SRC = Path(__file__).resolve().parents[1] / "src"
 MAIN = (SRC / "main.cpp").read_text(encoding="utf-8")
 BROWSER_TREE = (SRC / "BrowserFolderTree.cpp").read_text(encoding="utf-8")
+TREE_NODE = (SRC / "FolderTreeNode.cpp").read_text(encoding="utf-8")
 
 
 def section(begin, end, source=MAIN):
@@ -29,8 +30,8 @@ def test_database_locate_requires_a_selected_file_in_the_current_tree():
 
 
 def test_database_scroll_only_flashes_a_requested_row():
-    tree = section("static void RenderFolderTreeNode(",
-                   "void FilterResultsByFileType(")
+    # The renderer is the last function of FolderTreeNode.cpp.
+    tree = TREE_NODE.split("void RenderFolderTreeNode(", 1)[1]
     scroll = tree.split("ImGui::SetScrollHereY(0.5f);", 1)[1]
     assert "MarkScrolled(folder.path" in scroll
     assert "folderTreeHighlightUntilMs" not in tree

@@ -23,7 +23,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src" / "main.cpp"
 # The folder navigation and the folder tree are split out of main.cpp.
-FOLDER_TREE = [ROOT / "src" / name for name in ("BrowserNavigation.cpp", "BrowserFolderTree.cpp")]
+FOLDER_TREE = [ROOT / "src" / name for name in ("BrowserNavigation.cpp", "BrowserFolderTree.cpp", "FolderTreeNode.cpp")]
 POLICY = ROOT / "src" / "BrowserSystemFolderSearchPolicy.cpp"
 RUNTIME = ROOT / "src" / "BrowserSystemFolderSearchRuntime.cpp"
 CONTRACT = ROOT / "docs" / "behavior" / "modules" / "folder-browser.md"
@@ -96,7 +96,7 @@ def main() -> int:
     )
     db_folder_node = extract_function(
         source,
-        "static void RenderFolderTreeNode(AppState& state,",
+        "void RenderFolderTreeNode(AppState& state,",
     )
     search_task = extract_function(
         runtime,

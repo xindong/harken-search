@@ -365,9 +365,11 @@ int main() {
           "clearing realtime search refreshes the selected playlist rather than leaving stale results");
     check(countOccurrences(mainSource, "else if (IsPlaylistSystemView(state.viewMode))") >= 2,
           "refresh shortcuts include concrete playlist views, not only the playlist library");
-    check(mainSource.find("enum class FolderTreeSelectionMode") != std::string::npos,
+    const std::string treeNode = readTextFile(sourceRoot / "src" / "FolderTreeNode.h") +
+        readTextFile(sourceRoot / "src" / "FolderTreeNode.cpp");
+    check(treeNode.find("enum class FolderTreeSelectionMode") != std::string::npos,
           "folder tree renderer exposes one explicit database-vs-playlist activation mode");
-    check(mainSource.find("static void RenderPlaylistFolderTreeNode(") == std::string::npos,
+    check((mainSource + treeNode).find("static void RenderPlaylistFolderTreeNode(") == std::string::npos,
           "playlist folder tree no longer diverges behind a dedicated renderer");
     const std::string sidebarRenderer = sliceAround(
         mainSource, "RenderFolderTreeNode(state, folder, folderSearch,", 0, 480);

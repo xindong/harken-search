@@ -60,6 +60,7 @@ REVIEWED_CONTRACTS = {
     "src/RandomPlayback.h": "tests/test_macos_preset_mode.py",
     "src/UcsCsvImport.h": "tests/test_alert_dialog_contract.py",
     "src/FolderRenameExecution.h": "tests/test_alert_dialog_contract.py",
+    "src/FolderTreeNode.h": "tests/test_folder_tree_controls_boundary.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
 QUICK_SCAN_MENUS = "\n".join(
     (ROOT / "src" / name).read_text(encoding="utf-8")
-    for name in ("main.cpp", "BrowserFolderTree.cpp")
+    for name in ("main.cpp", "BrowserFolderTree.cpp", "FolderTreeNode.cpp")
 )
 WINDOWS_MAIN = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
 HELPER = (ROOT / "src/FolderTreeContextActions.h").read_text(encoding="utf-8")

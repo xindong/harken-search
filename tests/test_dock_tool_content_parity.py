@@ -4,6 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
 BROWSER_TREE = (ROOT / "src/BrowserFolderTree.cpp").read_text(encoding="utf-8")
+TREE_NODE = (ROOT / "src/FolderTreeNode.cpp").read_text(encoding="utf-8")
 RAIL = (ROOT / "src/SidebarActivityBar.cpp").read_text(encoding="utf-8")
 
 
@@ -41,7 +42,8 @@ def test_short_filter_rail_leaves_all_sections_and_the_menu_reachable():
 
 
 def test_folder_expansion_storage_does_not_depend_on_the_host_window():
-    node = section(MAIN, "static void RenderFolderTreeNode", "// Helper: apply all active filters")
+    # The renderer is the last function of FolderTreeNode.cpp.
+    node = TREE_NODE.split("void RenderFolderTreeNode", 1)[1]
     tree = section(MAIN, "// Section 1: 文件夹树", "// Section 4: 标签云")
     assert "ImGui::SetNextItemStorageID(ImHashStr(folder.path.c_str(), 0, expansionSeed))" in node
     assert "true, locate, expansionSeed)" in node

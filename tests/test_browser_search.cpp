@@ -136,7 +136,7 @@ int main() {
     CHECK(!browserFileList.empty(), "source contract can read BrowserFileList.cpp");
     // The folder navigation and folder tree files come first: their code sat above the UI code in main.cpp.
     const std::string mainCpp = readTextFile("src/BrowserNavigation.cpp") +
-        readTextFile("src/BrowserFolderTree.cpp") +
+        readTextFile("src/BrowserFolderTree.cpp") + readTextFile("src/FolderTreeNode.cpp") +
         readTextFile("src/main.cpp") + readTextFile("src/AppSettingsStore.cpp") +
         browserFileList;
     const std::string appStateHeader = readTextFile("src/AppState.h");
