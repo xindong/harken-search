@@ -15,6 +15,7 @@
 #include "Localization.h"
 #include "MainPathText.h"
 #include "MetadataWriter.h"
+#include "MissingRecordsCleanup.h"
 #include "OriginalAudioWriteConfirmGate.h"
 #include "WindowsMain.h"
 #include "platform/filesystem.h"

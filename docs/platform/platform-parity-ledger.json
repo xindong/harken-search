@@ -984,7 +984,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|state.needsDatabaseRefresh = true;|1",
+   "key": "src/MissingRecordsCleanup.cpp|state.needsDatabaseRefresh = true;|1",
    "status": "aligned",
    "feature": "扫描结束后刷新列表",
    "mac": "Mac 走同处 __APPLE__ 分支的 macMissingRecordsRefreshGeneration 刷新"

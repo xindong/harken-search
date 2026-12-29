@@ -193,6 +193,7 @@ def test_every_dialog_kind_uses_the_shared_surface():
         "src/InfoMetadataEdit.cpp": (
             "aura::ui::BeginAlertDialog(title,title,ImGuiWindowFlags_AlwaysAutoResize,false)",
         ),
+        "src/MissingRecordsCleanup.cpp": ("L(Misc_CleanGlobalMissingConfirmTitle)",),
         "src/ModuleUI.cpp": (
             "L(ModuleUI_WorkflowPreviewTitle)",
             "L(ModuleUI_UcsWriteTitle)",

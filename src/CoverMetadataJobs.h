@@ -21,8 +21,3 @@ void ClearPendingOriginalAudioWrite(AppState& state);
 void PumpEmbedMetadataBatch(AppState& state);
 
 void PumpCoverRebuild(AppState& state);
-
-#ifdef __APPLE__
-// 仍定义在 main.cpp：正在清理缺失记录时不能重建封面
-bool IsMissingRecordsCleanupActive(const AppState& state);
-#endif

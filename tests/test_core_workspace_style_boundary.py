@@ -50,6 +50,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "BrowserFolderTree.cpp",
     ROOT / "src" / "FolderRemoval.cpp",
     ROOT / "src" / "PlaylistActions.cpp",
+    ROOT / "src" / "MissingRecordsCleanup.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
