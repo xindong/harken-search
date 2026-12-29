@@ -3470,6 +3470,7 @@ struct AppState {
     aura::ui::StandaloneWindowState similarSoundsWindow;
     SimilarityPreset similarSoundsPreset = SimilarityPreset::Balanced;
     bool similarSoundsDeep = false;
+    bool similarSoundsMoreExpanded = false;  // Current panel only, never serialized.
     int similarSoundsSelectedRow = -1;
     int64_t similarSoundsObservedSelectionId = -1;
     std::optional<HarkenSearch::SimilarityReference> similarSoundsLocalReference;

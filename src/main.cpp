@@ -32861,6 +32861,49 @@ static std::string FormatSimilarityCheckingProgress(const HarkenSearch::BatchFea
     return detail;
 }
 
+void DrawSimilarityIndexProgress(AppState& state) {
+    const bool sharedSimilarStyle = state.settings.theme != AppTheme::Custom &&
+        !state.settings.useCustomColors && !ThemeColors::customized();
+    ImGui::BeginDisabled(state.dbSwitchInProgress);
+    const auto batchProgress = state.batchFeatureResults.Snapshot();
+    const int progress = batchProgress.VisibleProgress();
+    const int total = std::max(batchProgress.total, 1);
+    const int reused = state.batchFeatureSkipped.load();
+    const int saved = state.batchFeatureSaved.load();
+    const float fraction = std::clamp(static_cast<float>(progress) / total, 0.0f, 1.0f);
+    char progressLabel[48];
+    snprintf(progressLabel, sizeof(progressLabel), "%d / %d", progress, total);
+    if (batchProgress.IsChecking()) {
+        ImGui::TextWrapped("%s", FormatSimilarityCheckingProgress(batchProgress).c_str());
+    } else {
+        ImGui::TextWrapped(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
+    }
+    DrawUnifiedProgressBar(fraction, ImVec2(-1, 18), progressLabel, true);
+    if (state.manualSimilarityTask && ImGui::IsItemVisible())
+        state.manualSimilarityProgressVisibleFrame = ImGui::GetFrameCount();
+    ThemeInspector::RegisterLastItem("similar.index.progress");
+    if (sharedSimilarStyle) {
+        const auto& colors = ThemeColors::current();
+        const ThemeModuleColors modules = ResolveThemeModuleColors(colors);
+        ImGui::PushStyleColor(ImGuiCol_Button, modules.surface.toolbar);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+            ImLerp(modules.surface.toolbar, modules.metadata.text, 0.10f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+            ImLerp(modules.surface.toolbar, modules.metadata.text, 0.14f));
+        ImGui::PushStyleColor(ImGuiCol_Border, modules.surface.border);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    }
+    if (aura::ui::ActionButton(L(Cancel), ImVec2(-1, 30), aura::ui::ButtonVariant::Quiet)) {
+        state.batchFeatureCancelRequested.store(true);
+    }
+    if (sharedSimilarStyle) {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(4);
+    }
+    ThemeInspector::RegisterLastItem("similar.index.cancel");
+    ImGui::EndDisabled();
+}
+
 void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     const bool sharedSimilarStyle = state.settings.theme != AppTheme::Custom &&
         !state.settings.useCustomColors && !ThemeColors::customized();
@@ -32911,56 +32954,19 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
     if (showSeparators) ImGui::Separator();
     ImGui::BeginDisabled(state.dbSwitchInProgress);
     if (state.dbSwitchInProgress) {
-        ImGui::TextUnformatted(L(Similar_StatsSwitching));
+        ImGui::TextWrapped("%s", L(Similar_StatsSwitching));
     } else if (!state.database.isOpen()) {
-        ImGui::TextUnformatted(L(Similar_StatsNoDatabase));
+        ImGui::TextWrapped("%s", L(Similar_StatsNoDatabase));
     } else if (count.phase() == SimilarityIndexCountState::Phase::Loading) {
-        ImGui::TextUnformatted(L(Similar_StatsLoading));
+        ImGui::TextWrapped("%s", L(Similar_StatsLoading));
     } else if (count.phase() == SimilarityIndexCountState::Phase::Failed) {
-        ImGui::TextUnformatted(L(Similar_StatsFailed));
+        ImGui::TextWrapped("%s", L(Similar_StatsFailed));
     } else {
-        ImGui::Text(L(Main_IndexedProgressFmt), count.indexed(), count.total());
-        ImGui::Text(L(Similar_SemanticCoverageFmt), count.semanticIndexed(), count.total());
+        ImGui::TextWrapped(L(Main_IndexedProgressFmt), count.indexed(), count.total());
+        ImGui::TextWrapped(L(Similar_SemanticCoverageFmt), count.semanticIndexed(), count.total());
     }
     ThemeInspector::RegisterLastItem("similar.index.count");
-    if (extracting) {
-        const auto batchProgress = state.batchFeatureResults.Snapshot();
-        const int progress = batchProgress.VisibleProgress();
-        const int total = std::max(batchProgress.total, 1);
-        const int reused = state.batchFeatureSkipped.load();
-        const int saved = state.batchFeatureSaved.load();
-        const float fraction = std::clamp(static_cast<float>(progress) / total, 0.0f, 1.0f);
-        char progressLabel[48];
-        snprintf(progressLabel, sizeof(progressLabel), "%d / %d", progress, total);
-        if (batchProgress.IsChecking()) {
-            ImGui::TextUnformatted(FormatSimilarityCheckingProgress(batchProgress).c_str());
-        } else {
-            ImGui::Text(L(Main_SimIndexBuildingFmt), progress, total, reused, saved);
-        }
-        DrawUnifiedProgressBar(fraction, ImVec2(-1, 18), progressLabel, true);
-        if (state.manualSimilarityTask && ImGui::IsItemVisible())
-            state.manualSimilarityProgressVisibleFrame = ImGui::GetFrameCount();
-        ThemeInspector::RegisterLastItem("similar.index.progress");
-        if (sharedSimilarStyle) {
-            const auto& colors = ThemeColors::current();
-            const ThemeModuleColors modules = ResolveThemeModuleColors(colors);
-            ImGui::PushStyleColor(ImGuiCol_Button, modules.surface.toolbar);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                ImLerp(modules.surface.toolbar, modules.metadata.text, 0.10f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive,
-                ImLerp(modules.surface.toolbar, modules.metadata.text, 0.14f));
-            ImGui::PushStyleColor(ImGuiCol_Border, modules.surface.border);
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-        }
-        if (aura::ui::ActionButton(L(Cancel), ImVec2(-1, 30), aura::ui::ButtonVariant::Quiet)) {
-            state.batchFeatureCancelRequested.store(true);
-        }
-        if (sharedSimilarStyle) {
-            ImGui::PopStyleVar();
-            ImGui::PopStyleColor(4);
-        }
-        ThemeInspector::RegisterLastItem("similar.index.cancel");
-    } else {
+    if (!extracting) {
         const auto drawIndexStatusAction = [](const char* label) {
             const ImGuiStyle& style = ImGui::GetStyle();
             const float availableWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x);
@@ -32971,15 +32977,16 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
                 ImGui::SameLine();
             }
             ImGui::SetCursorPosX(buttonX);
-            return aura::ui::ActionButton(label,
-                ImVec2(buttonWidth, std::max(28.0f, ImGui::GetFrameHeight())),
-                aura::ui::ButtonVariant::Secondary);
+            const auto caption = aura::ui::WrapSimilarSoundsLabel(label, buttonWidth - 2.0f * style.FramePadding.x);
+            const float height = std::max(28.0f, ImGui::CalcTextSize(caption.c_str()).y + 2.0f * style.FramePadding.y);
+            return aura::ui::ActionButton(caption.c_str(), ImVec2(buttonWidth, height),
+                                          aura::ui::ButtonVariant::Secondary);
         };
         const int pending = count.pending();
         if (count.CanStart(state.dbSwitchInProgress, state.database.isOpen())) {
             ImGui::Spacing();
             ImGui::AlignTextToFramePadding();
-            ImGui::Text(L(Similar_PendingCountFmt), pending);
+            ImGui::TextWrapped(L(Similar_PendingCountFmt), pending);
             if (drawIndexStatusAction(L(Similar_Recheck))) {
                 StartBatchFeatureExtraction(state, true);
                 wasExtracting = true;
@@ -32998,7 +33005,7 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
             ImGui::EndDisabled();
         } else if (count.phase() == SimilarityIndexCountState::Phase::Ready &&
                    count.total() == 0) {
-            ImGui::TextUnformatted(L(Similar_StatsEmpty));
+            ImGui::TextWrapped("%s", L(Similar_StatsEmpty));
         }
         if (count.phase() == SimilarityIndexCountState::Phase::Ready &&
             count.total() > 0 && state.batchFeatureCompletionNotice.load() &&
@@ -33015,7 +33022,11 @@ void DrawSimilarityIndexPanel(AppState& state, bool independentLayout) {
         std::lock_guard<std::mutex> reportLock(state.batchFeatureResultMutex);
         const auto& report = state.batchFeatureResult;
         if (report.cancelled || report.progress.failed > 0 || !report.error.empty() || !report.modelError.empty()) {
-            if (aura::ui::ActionButton(L(Similar_AnalysisReport), ImVec2(-1, 28), aura::ui::ButtonVariant::Quiet)) {
+            const auto caption = aura::ui::WrapSimilarSoundsLabel(L(Similar_AnalysisReport),
+                ImGui::GetContentRegionAvail().x - 2.0f * ImGui::GetStyle().FramePadding.x);
+            const float height = std::max(28.0f,
+                ImGui::CalcTextSize(caption.c_str()).y + 2.0f * ImGui::GetStyle().FramePadding.y);
+            if (aura::ui::ActionButton(caption.c_str(), ImVec2(-1, height), aura::ui::ButtonVariant::Quiet)) {
                 state.showSimilarAnalysisReport = true;
             }
             ThemeInspector::RegisterLastItem("similar.index.report");

@@ -221,7 +221,7 @@ def test_similarity_reports_actual_saved_and_failed_results():
 
 def test_similarity_checking_progress_reaches_each_existing_surface():
     publish = MAIN.split("static void PublishBatchSimilarityOutcome", 1)[1].split("void StartBatchFeatureExtraction", 1)[0]
-    panel = MAIN.split("void DrawSimilarityIndexPanel(AppState& state, bool independentLayout)", 1)[1].split("static void DrawScanSimilarityDialogs", 1)[0]
+    panel = MAIN.split("void DrawSimilarityIndexProgress(AppState& state)", 1)[1].split("void DrawSimilarityIndexPanel", 1)[0]
     dialog = MAIN.split("static void DrawScanSimilarityDialogs", 1)[1].split("static std::vector<LibraryTaskRow> BuildLibraryTaskRows", 1)[0]
     background = MAIN.split("if (state.manualSimilarityNotice.Update", 1)[1].split("const auto pushDerivedRow", 1)[0]
     scan_footer = MAIN.rsplit("else if (state.scanSimilarityOwned)", 1)[1]
