@@ -28,6 +28,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "MainWaveformView.cpp",
     ROOT / "src" / "LoudnessMeter.cpp",
     ROOT / "src" / "InfoMetadataEdit.cpp",
+    ROOT / "src" / "WaveformRegionInteraction.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
