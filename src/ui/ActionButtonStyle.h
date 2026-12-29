@@ -1,6 +1,9 @@
 #pragma once
 
 #include "../HarkenSearchWidgets.h"
+#ifdef HARKEN_UI_CLIP_CHECK
+#include "../../tools/ui_clip_check/Probe.h"
+#endif
 #include "../BuildConfig.h"
 #include "EmptyStatePalette.h"
 #define AURA_ACTION_BUTTON_STYLE_IN_PROGRESS
@@ -176,6 +179,9 @@ inline bool Draw(const char* label, const ImVec2& requested, bool loading = fals
         const bool clicked = ImGui::Button(label, size);
         ImGui::PopStyleColor();
         TextInk::PaintLastItem(label, textColor);
+#ifdef HARKEN_UI_CLIP_CHECK
+        ui_clip::Action(label);
+#endif
         Record(label);
         return clicked;
     }

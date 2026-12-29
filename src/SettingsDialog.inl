@@ -306,6 +306,9 @@
         const float settingsTitlePx=settingsBodyPx*(4.f/3.f);
         ImGui::PushFont(GetUIFontRegular(),settingsBodyPx);
         const auto winPos=ImGui::GetWindowPos(),winSize=ImGui::GetWindowSize();
+#ifdef HARKEN_UI_CLIP_CHECK
+        ui_clip::Dialog(static_cast<int>(editor.page));
+#endif
         state.settings.settingsDialogWidth=winSize.x; state.settings.settingsDialogHeight=winSize.y;
         float navTextW=0;for(int i=0;i<=8;++i)navTextW=std::max(navTextW,ImGui::CalcTextSize(su::PageLabel((su::Page)i)).x);
         const float navW=std::min(winSize.x*.34f,std::max(212.f,navTextW+60.f));
@@ -418,6 +421,9 @@
             const ImVec4 labelClip(labelPos.x,rowMin.y,rowMax.x-labelInsetRight,rowMax.y);
             navDraw->AddText(labelFont,fontSize,labelPos,ImGui::GetColorU32(preview.interfaceText),label,nullptr,labelWrapWidth,&labelClip);
             su::ObserveText(("nav-text-"+std::to_string(i)).c_str(),label,labelPos,labelClip,labelExtent);
+#ifdef HARKEN_UI_CLIP_CHECK
+            ui_clip::Navigation(i, label, labelPos, labelExtent, labelClip);
+#endif
             ImGui::PopID();
         }
         ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);ImGui::EndChild();
@@ -498,6 +504,9 @@
             const float avail=right-left;
             ImVec2 size=ImGui::CalcTextSize(text);
             const ImVec2 pos(left,min.y+padY);
+#ifdef HARKEN_UI_CLIP_CHECK
+            ui_clip::Combo(text, pos, size, right);
+#endif
             ImGui::PushClipRect(ImVec2(left,min.y),ImVec2(right,max.y),true);
             if(size.x>avail)ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),pos,ImVec2(right,pos.y+size.y),right,text,nullptr,&size);
             else ImGui::GetWindowDrawList()->AddText(ImVec2(pos.x+(avail-size.x)*.5f,pos.y),ImGui::GetColorU32(ImGuiCol_Text),text);
@@ -627,6 +636,9 @@
             ImGui::AlignTextToFramePadding();
             aura::ui::BeginSettingsSearchHighlight(editor.highlightId==id?editor.highlightQuery.c_str():"",entryLabel,entry.keywords.c_str());
             ImGui::PushTextWrapPos(controlX-20);aura::ui::DrawSettingsSearchableLabel(entryLabel);ImGui::PopTextWrapPos();
+#ifdef HARKEN_UI_CLIP_CHECK
+            ui_clip::FieldLabel(id, entryLabel, controlX-20);
+#endif
             if(id=="systemFont")su::Observe("system-font-preview");
             {
                 const auto labelMin=ImGui::GetItemRectMin();
@@ -818,7 +830,12 @@
             su::Observe("apply");
         } else {
             ImGui::SetCursorPos(ImVec2(footerActionX(footerPrimarySize.x), actionsY));
+#ifdef HARKEN_UI_CLIP_CHECK
+            const char* doneLabel = ui_clip::DoneLabel(L(Done));
+            if (aura::ui::ActionButton(doneLabel, footerPrimarySize)) requestClose();
+#else
             if (aura::ui::ActionButton(L(Done), footerPrimarySize)) requestClose();
+#endif
             su::Observe("done");
         }
         if(editor.closePrompt)ImGui::OpenPopup("###SettingsUnsaved");

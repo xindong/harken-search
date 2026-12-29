@@ -9,6 +9,9 @@
 #include "PreferenceDraft.h"
 #include "PreferencePreview.h"
 #include "SettingsCatalog.h"
+#ifdef HARKEN_UI_CLIP_CHECK
+#include "../tools/ui_clip_check/Probe.h"
+#endif
 #include "ShowManagerHotkeyInput.h"
 #include "SettingsDawTargets.h"
 #include "SettingsLayout.h"
@@ -280,14 +283,20 @@ inline void ObserveText(const char* id,const char* text,ImVec2 pos,ImVec4 clip,I
 inline void ObserveText(const char* id,const char* text,ImVec2 pos,ImVec4 clip,ImFont* font,float size) {
     ObserveText(id,text,pos,clip,font->CalcTextSizeA(size,FLT_MAX,0.f,text));
 }
-inline void Observe(const char* id) {
+inline void ObserveWidget(const char* id) {
     const auto a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
     const auto ca=ImGui::GetWindowDrawList()->GetClipRectMin(),cb=ImGui::GetWindowDrawList()->GetClipRectMax();
     observation.items.push_back({id,{a.x,a.y,b.x,b.y},{ca.x,ca.y,cb.x,cb.y},(ImGui::GetCurrentContext()->CurrentItemFlags&ImGuiItemFlags_Disabled)!=0,ImGui::GetFontSize()});
 }
 #else
-inline void Observe(const char*) {}
+inline void ObserveWidget(const char*) {}
 inline void ObserveText(const char*,const char*,ImVec2,ImVec4,ImVec2) {}
 inline void ObserveText(const char*,const char*,ImVec2,ImVec4,ImFont*,float) {}
 #endif
+inline void Observe(const char* id) {
+    ObserveWidget(id);
+#ifdef HARKEN_UI_CLIP_CHECK
+    ui_clip::Item(id);
+#endif
+}
 }

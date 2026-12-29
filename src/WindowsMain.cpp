@@ -3,6 +3,9 @@
 // Platform code extracted from main.cpp.
 
 #include "WindowsMain.h"
+#ifdef HARKEN_UI_CLIP_CHECK
+#include "../tools/ui_clip_check/Probe.h"
+#endif
 #include "AppFrameLoop.h"
 #include "FramePacing.h"
 #include "clippackage/ClipPackageFormat.h"
@@ -12749,6 +12752,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     };
 #endif
 
+#ifdef HARKEN_UI_CLIP_CHECK
+    ui_clip::PrepareWindow(hwnd);
+    bool clipCaptureFinished = false;
+#endif
     static ULONGLONG s_lastLoopLogTick = 0;
     AppendDiagLogLine(L"主循环：启动");
 
@@ -12782,6 +12789,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         bool updateExitRequested=aris::update::ConsumeHarkenSearchUpdateGracefulExitRequest();
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
         updateExitRequested=s_qaUpdateExitRequested.exchange(false,std::memory_order_acq_rel) || updateExitRequested;
+#endif
+#ifdef HARKEN_UI_CLIP_CHECK
+        if (clipCaptureFinished && running) {
+            clipCaptureFinished = false;
+            RequestHarkenSearchExit(hwnd, L"ui-clip-check");
+            if (!Platform::WindowIsValid(hwnd)) running = false;
+        }
 #endif
         if (updateExitRequested) {
             RequestHarkenSearchExit(hwnd, L"update-bootstrap-accepted");
@@ -13094,6 +13108,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             glClearColor(clearBg.x, clearBg.y, clearBg.z, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+#ifdef HARKEN_UI_CLIP_CHECK
+            clipCaptureFinished = ui_clip::Presented(rect.right - rect.left, rect.bottom - rect.top);
+#endif
 #if 1
             // Capture the actual rendered client frame. Isolation builds and a
             // button-audit session both use this; the path is only set by those

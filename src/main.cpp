@@ -169,6 +169,9 @@
 #include "AppState.h"
 #include "SidebarMetadataPicker.h"
 #include "SettingsDialogState.h"
+#ifdef HARKEN_UI_CLIP_CHECK
+#include "../tools/ui_clip_check/Probe.h"
+#endif
 #include "ReaperSetupPolicy.h"
 #include "SettingsFileWriter.h"
 #include "SettingsMigration.h"
@@ -31328,6 +31331,9 @@ static void PumpFrameResults(AppState& state);
 static void PumpFrameScanCompletion(AppState& state);
 
 void RenderUI(AppState& state) {
+#ifdef HARKEN_UI_CLIP_CHECK
+    ui_clip::Begin(state);
+#endif
 #ifdef __APPLE__
     state.visibleFilePaths.clear();
     if (!state.isScanning.load(std::memory_order_acquire)) {
@@ -43429,6 +43435,9 @@ void RenderUI(AppState& state) {
         // empty-results surface was removed at the user's request, so the
         // results table keeps its full height even with zero rows.
         ImRect resultsFeedbackBounds{};
+#ifdef HARKEN_UI_CLIP_CHECK
+        ui_clip::Results(rowMetrics.rowHeight, state.searchResults.size());
+#endif
         if (BeginTransientScrollbarTable(resultsTableName, totalColumns, tableFlags, ImVec2(0.0f, 0.0f), resultsTableInnerWidth)) {
             const ImGuiTable* const resultsTable = ImGui::GetCurrentTable();
             const bool heatColumnVisible = showAuditionHeat &&
@@ -43675,7 +43684,13 @@ void RenderUI(AppState& state) {
                 if (strcmp(colName, u8"LUFS") == 0) { ImGui::PushStyleColor(ImGuiCol_Text, kThemeSuccessText); needsPop = true; }
                 else if (strcmp(colName, u8"RMS") == 0) { ImGui::PushStyleColor(ImGuiCol_Text, kThemeInfoText); needsPop = true; }
                 else if (strcmp(colName, u8"TruePeak") == 0) { ImGui::PushStyleColor(ImGuiCol_Text, kThemeWarningText); needsPop = true; }
+#ifdef HARKEN_UI_CLIP_CHECK
+                const auto headerLabelPos = ImGui::GetCursorScreenPos();
+#endif
                 ImGui::TableHeader(colName);
+#ifdef HARKEN_UI_CLIP_CHECK
+                ui_clip::Column(col, colName, headerLabelPos);
+#endif
 #if ARIS_PREVIEW_ISOLATION
                 {
                     const ImGuiTableColumnFlags qaFlags = ImGui::TableGetColumnFlags(col);
@@ -44992,6 +45007,9 @@ void RenderUI(AppState& state) {
                     bool wasPlayed = (state.playedFiles.find(record.filePath) != state.playedFiles.end());
                     ImVec2 rowTopLeft = ImGui::GetCursorScreenPos();
                     ImVec2 rowVisualTopLeft = ImVec2(rowTopLeft.x, rowTopLeft.y - listCellPadY);
+#ifdef HARKEN_UI_CLIP_CHECK
+                    if (i == 0) ui_clip::FirstRow(rowVisualTopLeft.y, actualRowHeight);
+#endif
                     const float rowVisualHeight = fixedRowHeight + listCellPadY * 2.0f;
                     ImVec2 m = ImGui::GetIO().MousePos;
                     float rowMinX = ImGui::GetWindowPos().x;
@@ -45119,6 +45137,10 @@ void RenderUI(AppState& state) {
                         if (useIdlePlayedColor) {
                             ImGui::PopStyleColor();
                         }
+#ifdef HARKEN_UI_CLIP_CHECK
+                        if (i == 0) ui_clip::FileName(dynamicDisplayName.c_str(), nameTextOrigin, nameColAvailW,
+                                                     wrapFileName ? actualRowHeight : fixedRowHeight, wrapFileName);
+#endif
 #if ARIS_PREVIEW_ISOLATION
                         // Observe the font bound at the actual filename draw site.
                         if (state.qaRegions.listTextFrame != ImGui::GetFrameCount()) {
@@ -46772,6 +46794,9 @@ void RenderUI(AppState& state) {
             // inner item's rect.
             ImRect librarySwitchBounds = ImGui::GetCurrentTable()->InnerClipRect;
             librarySwitchBounds.Min.y = std::max(librarySwitchBounds.Min.y, librarySwitchBodyTop);
+#ifdef HARKEN_UI_CLIP_CHECK
+            ui_clip::TableBody(librarySwitchBounds);
+#endif
             resultsFeedbackBounds = ImGui::GetCurrentTable()->InnerClipRect;
 #if defined(_WIN32) || defined(__APPLE__) // parity: shared
             NotePluginList(state, librarySwitchBounds);
