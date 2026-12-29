@@ -323,9 +323,12 @@ assert results_table.index("if (waveVisible) state.visibleFilePaths.insert(row.f
     results_table.index("if (!waveVisible || cacheIt == state.waveformCache.end())")
 assert "if (waveVisible) state.addPendingWaveform(row.filePath, true)" in results_table
 assert "state.memoryBudget->updateUsage(MemoryBudget::CacheType::Waveform, row.filePath)" in results_table
-for filename in ("AppFrameLoop.cpp", "main.cpp", "AsyncSearchRefreshMemoryStateAdapter.cpp"):
+for filename in ("AppFrameLoop.cpp", "AsyncSearchRefreshMemoryStateAdapter.cpp"):
     consumer = (ROOT / "src" / filename).read_text(encoding="utf-8")
     assert "EvictFallbackMiniWaveform(state)" in consumer
+assert "harken::frame::StoreMiniWaveform(state, res)" in main
+assert "StoreMiniWaveform(state, result)" in (
+    ROOT / "src" / "AppFrameLoop.cpp").read_text(encoding="utf-8")
 
 # Decode completion uses the frame's cross-window visibility set. Checking
 # only central searchResults would discard successful Similar Sounds decodes.

@@ -13,6 +13,23 @@ MemoryBudget::~MemoryBudget() {
     m_coverEntries.clear();
 }
 
+std::unique_ptr<MemoryBudget> MemoryBudget::CreateForDesktop() {
+    constexpr std::uint64_t mib = 1024ULL * 1024;
+    auto budget = std::make_unique<MemoryBudget>();
+    budget->setBudgetConfig({500 * mib, 500 * mib, 1024 * mib, 2048 * mib});
+    return budget;
+}
+
+void MemoryBudget::clearEntries(CacheType type) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    getEntries(type).clear();
+    getUsage(type) = 0;
+    m_pendingEvicted.erase(
+        std::remove_if(m_pendingEvicted.begin(), m_pendingEvicted.end(),
+            [type](const auto& entry) { return entry.first == type; }),
+        m_pendingEvicted.end());
+}
+
 void MemoryBudget::setBudgetConfig(const BudgetConfig& config) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_config = config;
