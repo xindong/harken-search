@@ -275,10 +275,15 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("std::ifstream", body)
 
     def test_database_statistics_db_size_uses_regular_file_probe_pal(self) -> None:
-        # The unused statistics query was removed, so the guard covers the whole file.
+        # The unused statistics query was removed. The repair center helper is the
+        # remaining database-size probe, so the same checks now read its body.
         database = (ROOT / "src" / "Database.cpp").read_text(encoding="utf-8")
-        self.assertIn("Platform::FileSystem::ProbeRegularFile", database)
-        self.assertIn("sizeAvailable", database)
+        body = database.split(
+            "uint64_t FileSizeIfExistsForRepair(const fs::path& p) {", 1
+        )[1].split("\n}", 1)[0]
+        self.assertIn("Platform::FileSystem::ProbeRegularFile", body)
+        self.assertIn("sizeAvailable", body)
+        self.assertIn("info.sizeBytes", body)
         self.assertNotIn("fs::file_size", database)
 
     def test_database_folder_cover_mtime_uses_filesystem_pal(self) -> None:
