@@ -15,6 +15,7 @@ SETTINGS_STORE_CPP = ROOT / "src" / "AppSettingsStore.cpp"
 SPLITTERS_CPP = ROOT / "src" / "WorkspaceSplitters.cpp"
 SPLITTERS_HEADER = ROOT / "src" / "WorkspaceSplitters.h"
 PRESET_DIAL_CPP = ROOT / "src" / "ProductModePresetDial.cpp"
+MINI_WAVE_CACHE_CPP = ROOT / "src" / "MiniWaveTextureCache.cpp"
 # UI code split out of main.cpp stays under the same scrollbar rules.
 MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "LibraryTaskProgressUi.cpp",
@@ -39,6 +40,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "BrowserFileList.cpp",
     ROOT / "src" / "ProductModePresetDial.cpp",
     ROOT / "src" / "ResultsTableColumns.cpp",
+    ROOT / "src" / "MiniWaveTextureCache.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
@@ -1141,11 +1143,11 @@ def test_browser_cover_column_width_keeps_localized_header_visible():
 
 
 def test_browser_mini_waveform_texture_keeps_cpu_pixel_clarity():
-    main = read(MAIN_CPP)
+    cache = read(MINI_WAVE_CACHE_CPP)
     texture_upload = between(
-        main,
-        "static bool EnsureMiniWaveTextureLoaded(",
-        "static void ProcessPendingMiniWaveTextures(",
+        cache,
+        "bool EnsureMiniWaveTextureLoaded(",
+        "void ProcessPendingMiniWaveTextures(",
     )
 
     assert "GL_TEXTURE_MIN_FILTER, GL_NEAREST" in texture_upload
@@ -1155,11 +1157,11 @@ def test_browser_mini_waveform_texture_keeps_cpu_pixel_clarity():
 
 
 def test_browser_mini_waveform_texture_replacement_keeps_old_frame_visible():
-    main = read(MAIN_CPP)
+    cache = read(MINI_WAVE_CACHE_CPP)
     texture_upload = between(
-        main,
-        "static bool EnsureMiniWaveTextureLoaded(",
-        "static void ProcessPendingMiniWaveTextures(",
+        cache,
+        "bool EnsureMiniWaveTextureLoaded(",
+        "void ProcessPendingMiniWaveTextures(",
     )
 
     mismatch = between(

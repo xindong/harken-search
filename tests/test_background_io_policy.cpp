@@ -543,10 +543,13 @@ void TestCoverWallRejectsNonCoverKeysAndWaveformTextureReuseContract() {
     const std::string sanitizeBody = ExtractFunctionBody(
         cachedKeyBuilderSource, "void SanitizeCoverWallItemsForCache(std::vector<CoverModule::CoverItem>& items)");
     const std::string collisionCullBody = textureMirrorPolicySource;
+    const std::string miniWaveCacheSource = ReadTextFile(root / "src" / "MiniWaveTextureCache.cpp");
+    Check(!miniWaveCacheSource.empty(),
+          "BDD: Given cover-only wall contract validation runs, MiniWaveTextureCache.cpp can be opened");
     const std::string deleteMiniTextureBody = ExtractFunctionBody(
-        mainSource, "void DeleteMiniWaveTexture(GLuint& textureId)");
+        miniWaveCacheSource, "void DeleteMiniWaveTexture(GLuint& textureId)");
     const std::string ensureMiniBody = ExtractFunctionBody(
-        mainSource, "static bool EnsureMiniWaveTextureLoaded");
+        miniWaveCacheSource, "bool EnsureMiniWaveTextureLoaded");
     const std::string renderBody = ExtractFunctionBody(
         mainSource, "void RenderFileInfoPanelTabContents(");
 
@@ -575,10 +578,10 @@ void TestCoverWallRejectsNonCoverKeysAndWaveformTextureReuseContract() {
           ensureMiniBody.find("MarkCoverWallTextureMirrorsStaleFromNonCoverTexture();\n    }\n    glBindTexture") == std::string::npos,
           "BDD: Loading a missing mini-wave texture does not invalidate the whole cover wall");
     const size_t miniResultTextureDelete =
-        mainSource.find("DeleteMiniWaveTexture(texIt->second.textureId);");
+        miniWaveCacheSource.find("DeleteMiniWaveTexture(texIt->second.textureId);");
     Check(miniResultTextureDelete != std::string::npos &&
-          mainSource.find("CullTextureMirrorsMatchingNonCoverTexture(",
-                          miniResultTextureDelete) != std::string::npos,
+          (miniWaveCacheSource + mainSource).find("CullTextureMirrorsMatchingNonCoverTexture(",
+                                                  miniResultTextureDelete) != std::string::npos,
           "BDD: Replacing a mini-wave texture after clicking a file culls only matching cover mirrors, not the whole cover wall epoch");
     Check(appStateSource.find("uint64_t nonCoverTextureEpoch = 0;") != std::string::npos,
           "BDD: Cover wall texture mirrors carry a non-cover texture epoch guard");
@@ -2526,10 +2529,10 @@ void TestGlobalCoverWallCacheStoresOnlyCompletePagedWallContract() {
 }
 
 void TestStartupSettlePausesListMiniWaveSchedulingContract() {
-    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "main.cpp";
+    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "MiniWaveTextureCache.cpp";
     std::ifstream input(sourcePath);
     Check(input.good(),
-          "BDD: Given startup mini-wave scheduling contract validation runs, main.cpp can be opened");
+          "BDD: Given startup mini-wave scheduling contract validation runs, MiniWaveTextureCache.cpp can be opened");
     if (!input.good()) {
         return;
     }
@@ -2538,7 +2541,7 @@ void TestStartupSettlePausesListMiniWaveSchedulingContract() {
     buffer << input.rdbuf();
     const std::string source = buffer.str();
     const std::string scheduleBody = ExtractFunctionBody(
-        source, "static void ScheduleMiniWaveformRequestsForRange(AppState& state, int displayStart, int displayEnd)");
+        source, "void ScheduleMiniWaveformRequestsForRange(AppState& state, int displayStart, int displayEnd)");
 
     Check(!scheduleBody.empty(),
           "BDD: Mini-wave visible-range scheduling helper is inspectable");
@@ -3078,17 +3081,17 @@ void TestFrameSpikeDiagnosticsPreservePreviousFramePhaseContract() {
 }
 
 void TestPlaybackThrottlesMainThreadMiniAndCoverUploadsContract() {
-    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "main.cpp";
+    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "MiniWaveTextureCache.cpp";
     std::ifstream input(sourcePath);
     Check(input.good(),
-          "BDD: Given playback upload throttling contract validation runs, main.cpp can be opened");
+          "BDD: Given playback upload throttling contract validation runs, MiniWaveTextureCache.cpp can be opened");
     if (!input.good()) return;
 
     std::ostringstream buffer;
     buffer << input.rdbuf();
     const std::string source = buffer.str();
     const std::string miniUploadBody = ExtractFunctionBody(
-        source, "static void ProcessPendingMiniWaveTextures(AppState& state)");
+        source, "void ProcessPendingMiniWaveTextures(AppState& state)");
     const auto coverPrimePath =
         std::filesystem::path(__FILE__).parent_path().parent_path() /
         "src" / "AsyncSearchCoverPrimingRuntimeAdapter.cpp";

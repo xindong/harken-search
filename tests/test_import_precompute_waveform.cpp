@@ -1304,7 +1304,12 @@ static void checkMeterColumnFreezeContract() {
           "BDD: Meter-column visibility gate includes LUFS, RMS, and TruePeak");
     check(source.find("state.database.clearWaveformCache()) {\n                            state.waveformCache.clear();") == std::string::npos,
           "BDD: Enabling meter columns does not clear the whole-library waveform cache");
-    check(source.find("if (!g_resultsMiniWaveColumnVisible && !g_resultsMeterColumnsVisible) return;") != std::string::npos,
+    const std::string miniWaveCache = readFirstExistingTextFile({
+        "src/MiniWaveTextureCache.cpp",
+        "../src/MiniWaveTextureCache.cpp",
+        "../../src/MiniWaveTextureCache.cpp",
+    });
+    check(miniWaveCache.find("if (!g_resultsMiniWaveColumnVisible && !g_resultsMeterColumnsVisible) return;") != std::string::npos,
           "BDD: Visible-row scheduling runs for meter columns even when the mini-wave column is hidden");
     check(source.find("const bool shouldScheduleMeters = g_resultsMeterColumnsVisible;") != std::string::npos,
           "BDD: Browser rows participate in the same bounded meter backfill scheduling");
