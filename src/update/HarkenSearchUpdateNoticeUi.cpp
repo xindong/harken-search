@@ -42,14 +42,6 @@ constexpr float kActionButtonWidth = 160.0f;
 constexpr float kActionButtonHeight = 36.0f;
 constexpr const char* kReleaseDateLabel = u8"发布日期";
 
-ImVec4 MixColor(const ImVec4& from, const ImVec4& to, float amount) {
-    return ImVec4(
-        from.x + (to.x - from.x) * amount,
-        from.y + (to.y - from.y) * amount,
-        from.z + (to.z - from.z) * amount,
-        from.w + (to.w - from.w) * amount);
-}
-
 ImVec2 ScreenPoint(float x, float y) {
     const ImVec2 window = ImGui::GetWindowPos();
     return ImVec2(window.x + x, window.y + y);

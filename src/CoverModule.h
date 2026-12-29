@@ -176,11 +176,6 @@ void SetMemoryBudget(MemoryBudget* budget);
 
 
 
-// Sets the UTF-8 library root. Parent-folder lookup never climbs above it; empty means unrestricted.
-void SetLibraryRoot(const std::string& libraryRootUtf8);
-
-
-
 struct TextureHandle {
 
     uint32_t textureId = 0; // OpenGL GLuint
@@ -238,13 +233,9 @@ public:
 
     void SetSource(const std::vector<std::string>& filePathsUtf8, uint64_t signature);
 
-    void StepDiscover(int maxStepsPerFrame);
-
     void Reset();
 
 
-
-    bool IsDone() const { return m_done; }
 
     size_t Cursor() const { return m_cursor; }
 
@@ -524,26 +515,6 @@ void GetCoverWallSnapshot(std::vector<CoverItem>& outItems, CoverWallStatus& out
 // inoutRevision is caller-owned and starts at zero.
 // Returns true when outItems and outStatus were refreshed.
 
-bool GetCoverWallSnapshotIfChanged(uint64_t* inoutRevision,
-
-                                   std::vector<CoverItem>& outItems,
-
-                                   CoverWallStatus& outStatus);
-
-
-
-// Returns all files in this batch that match coverKey.
-// The UI can filter by path membership without decoding every file artwork.
-bool GetMatchingFilesForCoverKey(uint64_t signature,
-
-                                 const std::string& coverKey,
-
-                                 std::vector<std::string>& outFilePaths,
-
-                                 CoverWallStatus* outStatus = nullptr);
-
-
-
 // Fast folder-cover key:
 
 // Reads only the in-memory CoverModule cache; never touches disk.
@@ -577,8 +548,6 @@ void PumpCoverTextureUploads(int maxUploadsPerFrame, int budgetMicroseconds = 0)
 
 // Reports queued decodes or textures awaiting upload.
 // Used by the splash screen to wait for cover work to settle.
-
-bool HasPendingCoverWork();
 
 struct CoverWorkQueueStats {
 
@@ -674,40 +643,6 @@ inline bool IsLegacyFolderCoverKey(const std::string& key) {
            key.rfind("F|H|", 0) != 0 &&
 
            key.rfind("F|PATH|", 0) != 0;
-
-}
-
-
-
-// UI-safe key normalization: memory only, with no disk I/O.
-// Converts F|<path> to F|PATH|<lowercase_path>; canonical keys pass through.
-// Intended for UI deduplication; use the full background version for cross-machine identity.
-inline std::string NormalizeCoverKeyLightweight(const std::string& key) {
-
-    if (key.empty()) return key;
-
-    if (key.rfind("F|H|", 0) == 0 || key.rfind("F|PATH|", 0) == 0 || key.rfind("E|", 0) == 0)
-
-        return key; // Already canonical
-
-    if (key.rfind("F|", 0) == 0) {
-
-        std::string path = key.substr(2);
-
-        // Normalize case and separators in memory.
-        for (auto& c : path) {
-
-            if (c == '/') c = '\\';
-
-            if (c >= 'A' && c <= 'Z') c = c + ('a' - 'A');
-
-        }
-
-        return std::string("F|PATH|") + path;
-
-    }
-
-    return key;
 
 }
 

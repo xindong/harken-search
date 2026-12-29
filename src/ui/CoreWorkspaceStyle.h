@@ -224,13 +224,6 @@ ImVec4 ResolveSplitterColor(
     const CoreWorkspacePalette& palette,
     SplitterInteraction interaction) noexcept;
 
-void DrawWorkspaceSplitter(
-    ImDrawList* drawList,
-    const ImVec2& start,
-    const ImVec2& end,
-    const CoreWorkspacePalette& palette,
-    SplitterInteraction interaction = SplitterInteraction::Idle);
-
 // Draws the shared three-dot resize affordance along the supplied axis. The
 // axis is normally {0, 1} for vertical seams or {1, 0} for horizontal seams;
 // diagonal axes are allowed for floating-shell corner affordances.

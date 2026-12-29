@@ -432,12 +432,6 @@ inline void RecordSubmittedMainWaveformDetailRequest(
     tracker.pendingPeaks = 0;
 }
 
-inline void ClearMainWaveformDetailRequestTracker(
-    MainWaveformDetailRequestTracker& tracker)
-{
-    tracker = MainWaveformDetailRequestTracker{};
-}
-
 inline int MainWaveformMinProgressivePreviewPeaks(int targetPeaks)
 {
     if (targetPeaks <= 0) return 0;

@@ -295,10 +295,6 @@ static std::string GetHarkenSearchRuntimePathUtf8(const char* fileName) {
     return GetHarkenSearchRuntimeRootUtf8() + "\\" + fileName;
 }
 
-static std::string GetDevModeDefaultDbPathUtf8() {
-    return BuildDatabasePackageMainPathUtf8(GetHarkenSearchRuntimeRootUtf8() + "\\database\\Aris_Dev.db");
-}
-
 static bool GetHarkenSearchEnvFlag(const char* name) {
     char* raw = nullptr;
     size_t len = 0;
@@ -907,7 +903,6 @@ static std::mutex g_coverTaskMutex;
 static std::condition_variable g_coverTaskCv;
 static std::deque<CoverPhysicalTask> g_coverTaskQueue;
 static std::unordered_map<int64_t, CoverPhysicalTaskStatus> g_coverTaskStatus;
-static std::atomic<int64_t> g_coverTaskNextId{ 1 };
 static std::atomic<bool> g_coverTaskStop{ false };
 static std::thread g_coverTaskThread;
 
@@ -960,23 +955,6 @@ static void EnsureCoverTaskWorkerStarted() {
             }
         }
     });
-}
-
-static int64_t EnqueueCoverPhysicalTask(CoverPhysicalTask&& task) {
-    if (task.filePaths.empty()) return 0;
-    EnsureCoverTaskWorkerStarted();
-    const int64_t jobId = g_coverTaskNextId.fetch_add(1);
-    task.jobId = jobId;
-    {
-        std::lock_guard<std::mutex> lk(g_coverTaskMutex);
-        CoverPhysicalTaskStatus st;
-        st.total = (int)task.filePaths.size();
-        st.label = (task.type == CoverPhysicalTaskType::AssignEmbed) ? "assign" : "remove";
-        g_coverTaskStatus[task.jobId] = st;
-        g_coverTaskQueue.push_back(std::move(task));
-    }
-    g_coverTaskCv.notify_one();
-    return jobId;
 }
 
 // Crash handler - 崩溃时自动清理托盘图标，防止幽灵图标
@@ -9808,23 +9786,6 @@ static void ApplyThemeAndScaleForSettings(const AppState& state, float scale) {
     ApplyThemeForSettings(state, scale);
 }
 
-static ImVec4 GetHybridSeamClearColor() {
-    const ThemeColorScheme& scheme = ThemeColors::current();
-    auto mixColor = [](const ImVec4& a, const ImVec4& b, float t) -> ImVec4 {
-        return ImVec4(
-            a.x + (b.x - a.x) * t,
-            a.y + (b.y - a.y) * t,
-            a.z + (b.z - a.z) * t,
-            a.w + (b.w - a.w) * t);
-    };
-    ImVec4 clearBg = mixColor(
-        scheme.waveformSplitterBG,
-        scheme.waveformBG,
-        ThemeColors::isLightChromeTheme(scheme) ? 0.34f : 0.18f);
-    clearBg.w = 1.0f;
-    return clearBg;
-}
-
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION && !AURA_INTERNAL_BETA
 static float PreviewUiDpiScale() {
     static const float previewScale = [] {
@@ -10497,127 +10458,6 @@ namespace HarkenSearchSplash {
         }
     }
 
-    // Draw the fluid Harken Search mark.
-    static void DrawLogo(ImDrawList* dl, float cx, float cy, float scale = 0.5f) {
-        float lw = 10.0f * scale;
-        auto lp = [&](float sx, float sy) -> ImVec2 {
-            return ImVec2(cx + (sx - 50.0f) * scale, cy + (sy - 50.0f) * scale);
-        };
-
-        // Layered low-alpha glow.
-        for (int g = 0; g < 3; g++) {
-            float gs = scale + g * 0.02f;
-            float glw = lw + g * 4.0f;
-            int ga = 15 - g * 4;
-            auto glp = [&](float sx, float sy) -> ImVec2 {
-                return ImVec2(cx + (sx - 50.0f) * gs, cy + (sy - 50.0f) * gs);
-            };
-            dl->AddLine(glp(30,75), glp(30,35), IM_COL32(255,154,158,ga), glw);
-            dl->AddBezierQuadratic(glp(30,35), glp(30,20), glp(45,35), IM_COL32(250,208,196,ga), glw);
-            dl->AddLine(glp(45,35), glp(55,65), IM_COL32(161,140,209,ga), glw);
-            dl->AddBezierQuadratic(glp(55,65), glp(70,80), glp(70,65), IM_COL32(132,250,176,ga), glw);
-            dl->AddLine(glp(70,65), glp(70,25), IM_COL32(143,211,244,ga), glw);
-        }
-
-        // Logo path (gradient by segments)
-        dl->AddLine(lp(30,75), lp(30,35), IM_COL32(255,154,158,240), lw);
-        dl->AddBezierQuadratic(lp(30,35), lp(30,20), lp(45,35), IM_COL32(250,208,196,240), lw);
-        dl->AddLine(lp(45,35), lp(55,65), IM_COL32(161,140,209,240), lw);
-        dl->AddBezierQuadratic(lp(55,65), lp(70,80), lp(70,65), IM_COL32(132,250,176,240), lw);
-        dl->AddLine(lp(70,65), lp(70,25), IM_COL32(143,211,244,240), lw);
-
-        // 端点圆角
-        dl->AddCircleFilled(lp(30,75), lw * 0.5f, IM_COL32(255,154,158,240));
-        dl->AddCircleFilled(lp(70,25), lw * 0.5f, IM_COL32(143,211,244,240));
-    }
-
-    // Draw the ARIS wordmark glow.
-    static void DrawLogoText(ImDrawList* dl, float cx, float cy, ImFont* font) {
-        const char* text = "ARIS";
-        ImVec2 ts = ImGui::CalcTextSize(text);
-        float tx = cx - ts.x * 0.5f + 18.0f; // Logo 右侧留空
-        float ty = cy - ts.y * 0.5f;
-
-        // Rainbow-ish text glow
-        struct GlowColor { ImU32 col; float ox, oy; };
-        GlowColor glows[] = {
-            { IM_COL32(255,154,158,20), -2, 0 }, { IM_COL32(161,140,209,20), 2, 0 },
-            { IM_COL32(143,211,244,15), 0, -2 }, { IM_COL32(132,250,176,15), 0, 2 },
-        };
-        for (auto& g : glows) {
-            dl->AddText(ImVec2(tx + g.ox, ty + g.oy), g.col, text);
-        }
-        dl->AddText(ImVec2(tx, ty), IM_COL32(255, 255, 255, 230), text);
-    }
-
-    // Draw glass card
-    static void DrawGlassCard(ImDrawList* dl, float x, float y, float w, float h, float rounding = 24.0f) {
-        // 卡片背景
-        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h),
-                          IM_COL32(15, 15, 20, 153), rounding);
-        // Inner border glow
-        dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h),
-                    IM_COL32(255, 255, 255, 13), rounding, 0, 1.0f);
-
-        // Draw the gradient border as four color segments.
-        // Top: pink to cyan.
-        float step = 4.0f;
-        for (float px = x + rounding; px < x + w - rounding; px += step) {
-            float t = (px - x) / w;
-            int r = (int)(236 + (34 - 236) * t);
-            int g = (int)(72 + (211 - 72) * t);
-            int b = (int)(153 + (238 - 153) * t);
-            dl->AddLine(ImVec2(px, y), ImVec2(px + step, y), IM_COL32(r, g, b, 100), 1.5f);
-        }
-        // Right: cyan to lime.
-        for (float py = y + rounding; py < y + h - rounding; py += step) {
-            float t = (py - y) / h;
-            int r = (int)(34 + (163 - 34) * t);
-            int g = (int)(211 + (230 - 211) * t);
-            int b = (int)(238 + (53 - 238) * t);
-            dl->AddLine(ImVec2(x + w, py), ImVec2(x + w, py + step), IM_COL32(r, g, b, 80), 1.5f);
-        }
-        // Bottom: lime to purple.
-        for (float px = x + w - rounding; px > x + rounding; px -= step) {
-            float t = (x + w - px) / w;
-            int r = (int)(163 + (167 - 163) * t);
-            int g = (int)(230 + (139 - 230) * t);
-            int b = (int)(53 + (250 - 53) * t);
-            dl->AddLine(ImVec2(px, y + h), ImVec2(px - step, y + h), IM_COL32(r, g, b, 80), 1.5f);
-        }
-        // Left: purple to pink.
-        for (float py = y + h - rounding; py > y + rounding; py -= step) {
-            float t = (y + h - py) / h;
-            int r = (int)(167 + (236 - 167) * t);
-            int g = (int)(139 + (72 - 139) * t);
-            int b = (int)(250 + (153 - 250) * t);
-            dl->AddLine(ImVec2(x, py), ImVec2(x, py - step), IM_COL32(r, g, b, 80), 1.5f);
-        }
-    }
-
-    // Draw spinner
-    static void DrawSpinner(ImDrawList* dl, float cx, float cy, float radius, float thickness) {
-        float startAngle = time * 4.0f;
-        float arcLength = 3.14159f * 1.2f;
-        int segments = 30;
-        for (int i = 0; i < segments; i++) {
-            float t1 = startAngle + arcLength * (float)i / segments;
-            float t2 = startAngle + arcLength * (float)(i + 1) / segments;
-            float progress = (float)i / segments;
-            // Pink-to-cyan gradient.
-            int r = (int)(236 + (34 - 236) * progress);
-            int g = (int)(72 + (211 - 72) * progress);
-            int b = (int)(153 + (238 - 153) * progress);
-            int a = (int)(220 * (0.3f + 0.7f * progress));
-            ImVec2 p1(cx + cosf(t1) * radius, cy + sinf(t1) * radius);
-            ImVec2 p2(cx + cosf(t2) * radius, cy + sinf(t2) * radius);
-            dl->AddLine(p1, p2, IM_COL32(r, g, b, a), thickness);
-        }
-        // 辉光尾部
-        float tailAngle = startAngle + arcLength;
-        ImVec2 tailPos(cx + cosf(tailAngle) * radius, cy + sinf(tailAngle) * radius);
-        dl->AddCircleFilled(tailPos, thickness * 2.0f, IM_COL32(112, 153, 194, 26));
-    }
 } // namespace HarkenSearchSplash
 
 #if SM_HAS_WEBVIEW2
@@ -10683,59 +10523,6 @@ static std::string UrlDecodeSimple(const std::string& s) {
             }
         } else {
             out.push_back(c);
-        }
-    }
-    return out;
-}
-
-static std::string UrlEncodeSimple(const std::string& s) {
-    static const char hex[] = "0123456789ABCDEF";
-    std::string out;
-    out.reserve(s.size() * 3);
-    for (unsigned char c : s) {
-        if ((c >= 'a' && c <= 'z') ||
-            (c >= 'A' && c <= 'Z') ||
-            (c >= '0' && c <= '9') ||
-            c == '-' || c == '_' || c == '.' || c == '~') {
-            out.push_back((char)c);
-        } else if (c == ' ') {
-            out.push_back('+');
-        } else {
-            out.push_back('%');
-            out.push_back(hex[(c >> 4) & 0xF]);
-            out.push_back(hex[c & 0xF]);
-        }
-    }
-    return out;
-}
-
-// Base64 (encode) - for sending binary blobs over JSON-RPC
-
-static std::string Base64Encode(const uint8_t* data, size_t len) {
-    static const char* kTbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    out.reserve(((len + 2) / 3) * 4);
-    size_t i = 0;
-    while (i + 2 < len) {
-        uint32_t v = (uint32_t(data[i]) << 16) | (uint32_t(data[i + 1]) << 8) | uint32_t(data[i + 2]);
-        out.push_back(kTbl[(v >> 18) & 63]);
-        out.push_back(kTbl[(v >> 12) & 63]);
-        out.push_back(kTbl[(v >> 6) & 63]);
-        out.push_back(kTbl[v & 63]);
-        i += 3;
-    }
-    if (i < len) {
-        uint32_t v = uint32_t(data[i]) << 16;
-        out.push_back(kTbl[(v >> 18) & 63]);
-        if (i + 1 < len) {
-            v |= uint32_t(data[i + 1]) << 8;
-            out.push_back(kTbl[(v >> 12) & 63]);
-            out.push_back(kTbl[(v >> 6) & 63]);
-            out.push_back('=');
-        } else {
-            out.push_back(kTbl[(v >> 12) & 63]);
-            out.push_back('=');
-            out.push_back('=');
         }
     }
     return out;
@@ -10948,61 +10735,6 @@ static std::unordered_map<std::string, std::string> ParseQueryLikePayload(const 
     return kv;
 }
 
-static std::vector<std::string> SplitByPipe(const std::string& s, size_t maxParts = 0) {
-    std::vector<std::string> parts;
-    size_t start = 0;
-    while (start <= s.size()) {
-        if (maxParts > 0 && parts.size() + 1 >= maxParts) {
-            parts.push_back(s.substr(start));
-            break;
-        }
-        size_t p = s.find('|', start);
-        if (p == std::string::npos) {
-            parts.push_back(s.substr(start));
-            break;
-        }
-        parts.push_back(s.substr(start, p - start));
-        start = p + 1;
-    }
-    return parts;
-}
-
-static std::string BuildSearchItemsJson(const std::vector<AudioRecord>& rows) {
-    std::string out = "[";
-    for (size_t i = 0; i < rows.size(); ++i) {
-        const auto& r = rows[i];
-        if (i) out += ",";
-        out += "{";
-        out += "\"id\":\"" + std::to_string(r.id) + "\",";
-        out += "\"name\":\"" + JsonEscape(r.fileName) + "\",";
-        out += "\"duration\":\"" + std::to_string((int)std::round(r.durationSeconds)) + "\",";
-        out += "\"format\":\"" + JsonEscape(!r.format.empty() ? r.format : r.extension) + "\",";
-        out += "\"size\":\"" + std::to_string((unsigned long long)r.fileSize) + "\",";
-        out += "\"sampleRate\":\"" + std::to_string(r.sampleRate) + "\",";
-        out += "\"category\":\"" + JsonEscape(r.category) + "\",";
-        out += "\"description\":\"" + JsonEscape(r.description) + "\"";
-        out += "}";
-    }
-    out += "]";
-    return out;
-}
-
-static std::string BuildItemDetailJson(const AudioRecord& r) {
-    std::string out = "{";
-    out += "\"id\":\"" + std::to_string(r.id) + "\",";
-    out += "\"name\":\"" + JsonEscape(r.fileName) + "\",";
-    out += "\"duration\":\"" + std::to_string((int)std::round(r.durationSeconds)) + "\",";
-    out += "\"format\":\"" + JsonEscape(!r.format.empty() ? r.format : r.extension) + "\",";
-    out += "\"size\":\"" + std::to_string((unsigned long long)r.fileSize) + "\",";
-    out += "\"sampleRate\":\"" + std::to_string(r.sampleRate) + "\",";
-    out += "\"category\":\"" + JsonEscape(r.category) + "\",";
-    out += "\"description\":\"" + JsonEscape(r.description) + "\",";
-    out += "\"artist\":\"" + JsonEscape(r.artist) + "\",";
-    out += "\"album\":\"" + JsonEscape(r.album) + "\"";
-    out += "}";
-    return out;
-}
-
 static bool JsonReadStringField(const std::string& json, const std::string& key, std::string& out) {
     std::string needle = "\"" + key + "\"";
     size_t pos = json.find(needle);
@@ -11024,254 +10756,15 @@ static bool JsonReadStringField(const std::string& json, const std::string& key,
     return true;
 }
 
-static int JsonReadIntField(const std::string& json, const std::string& key, int defVal) {
-    std::string needle = "\"" + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return defVal;
-    pos += needle.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == '\r' || json[pos] == ':')) pos++;
-    if (pos >= json.size()) return defVal;
-    size_t start = pos;
-    if (json[pos] == '-') pos++;
-    while (pos < json.size() && json[pos] >= '0' && json[pos] <= '9') pos++;
-    if (start == pos) return defVal;
-    try {
-        return std::stoi(json.substr(start, pos - start));
-    } catch (...) {
-        return defVal;
-    }
-}
-
-static double JsonReadDoubleField(const std::string& json, const std::string& key, double defVal) {
-    std::string needle = "\"" + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return defVal;
-    pos += needle.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == '\r' || json[pos] == ':')) pos++;
-    if (pos >= json.size()) return defVal;
-    size_t start = pos;
-    if (json[pos] == '-') pos++;
-    while (pos < json.size() && (json[pos] >= '0' && json[pos] <= '9')) pos++;
-    if (pos < json.size() && json[pos] == '.') { pos++; while (pos < json.size() && json[pos] >= '0' && json[pos] <= '9') pos++; }
-    if (start == pos) return defVal;
-    try { return std::stod(json.substr(start, pos - start)); } catch (...) { return defVal; }
-}
-
-static bool JsonReadBoolField(const std::string& json, const std::string& key, bool defVal, bool* present = nullptr) {
-    if (present) *present = false;
-    std::string needle = "\"" + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return defVal;
-    pos += needle.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == '\r' || json[pos] == ':')) pos++;
-    if (pos >= json.size()) return defVal;
-    if (json.compare(pos, 4, "true") == 0) { if (present) *present = true; return true; }
-    if (json.compare(pos, 5, "false") == 0) { if (present) *present = true; return false; }
-    return defVal;
-}
-
-static std::string JsonReadObjectField(const std::string& json, const std::string& key) {
-    std::string needle = "\"" + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return "{}";
-    pos += needle.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == '\r' || json[pos] == ':')) pos++;
-    if (pos >= json.size() || json[pos] != '{') return "{}";
-    size_t start = pos;
-    int depth = 0;
-    bool inString = false;
-    for (; pos < json.size(); ++pos) {
-        char c = json[pos];
-        if (inString) {
-            if (c == '\\') ++pos;
-            else if (c == '"') inString = false;
-            continue;
-        }
-        if (c == '"') inString = true;
-        else if (c == '{') depth++;
-        else if (c == '}') {
-            depth--;
-            if (depth == 0) return json.substr(start, pos - start + 1);
-        }
-    }
-    return "{}";
-}
-
 static std::string ToLowerAscii(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     return s;
-}
-
-static std::vector<int> ParseIdsFromParams(const std::string& paramsJson) {
-    std::vector<int> ids;
-    int singleId = JsonReadIntField(paramsJson, "id", -1);
-    if (singleId > 0) ids.push_back(singleId);
-    std::string idsRaw;
-    JsonReadStringField(paramsJson, "ids", idsRaw);
-    if (!idsRaw.empty()) {
-        std::stringstream ss(idsRaw);
-        std::string tok;
-        while (std::getline(ss, tok, ',')) {
-            try {
-                int id = std::stoi(tok);
-                if (id > 0) ids.push_back(id);
-            } catch (...) {}
-        }
-    }
-    std::sort(ids.begin(), ids.end());
-    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
-    return ids;
-}
-
-static std::vector<AudioRecord> ResolveRecordsByIds(AppState& state, const std::vector<int>& ids) {
-    std::vector<AudioRecord> rows;
-    rows.reserve(ids.size());
-    for (int id : ids) {
-        AudioRecord r = state.database.getFileById((int64_t)id);
-        if (r.id > 0 && !r.filePath.empty()) {
-            rows.push_back(std::move(r));
-        }
-    }
-    return rows;
 }
 
 static int64_t FileTimeToUnixSeconds(const std::filesystem::file_time_type& ftime) {
     using namespace std::chrono;
     auto sctp = time_point_cast<seconds>(ftime - std::filesystem::file_time_type::clock::now() + system_clock::now());
     return (int64_t)sctp.time_since_epoch().count();
-}
-
-static std::string BuildWebAudioRecordJson(const AudioRecord& r) {
-    std::string out = "{";
-    out += "\"id\":" + std::to_string(r.id) + ",";
-    out += "\"fileName\":\"" + JsonEscape(r.fileName) + "\",";
-    out += "\"filePath\":\"" + JsonEscape(r.filePath) + "\",";
-    out += "\"folderPath\":\"" + JsonEscape(r.folderPath) + "\",";
-    out += "\"duration\":" + std::to_string(r.durationSeconds) + ",";
-    out += "\"durationSeconds\":" + std::to_string(r.durationSeconds) + ",";
-    out += "\"format\":\"" + JsonEscape(!r.format.empty() ? r.format : r.extension) + "\",";
-    out += "\"extension\":\"" + JsonEscape(r.extension) + "\",";
-    out += "\"sampleRate\":" + std::to_string(r.sampleRate) + ",";
-    out += "\"channels\":" + std::to_string(r.channels) + ",";
-    out += "\"bitDepth\":0,";
-    out += "\"fileSize\":" + std::to_string((unsigned long long)r.fileSize) + ",";
-    out += "\"description\":\"" + JsonEscape(r.description) + "\",";
-    out += "\"keywords\":\"" + JsonEscape(r.keywords) + "\",";
-    out += "\"category\":\"" + JsonEscape(r.category) + "\",";
-    out += "\"artist\":\"" + JsonEscape(r.artist) + "\",";
-    out += "\"album\":\"" + JsonEscape(r.album) + "\",";
-    out += "\"loudnessLUFS\":0,";
-    out += "\"rmsDb\":0,";
-    out += "\"truePeakDbTP\":0,";
-    out += "\"hasCover\":" + std::string(r.hasCover ? "true" : "false") + ",";
-    // Expose coverKey so WebUI can reuse cached thumbnails across rows without per-row RPC.
-    // Prefer embedded cover key, fallback to folder cover key.
-    {
-        const std::string& key = !r.embeddedCoverKey.empty() ? r.embeddedCoverKey : r.folderCoverKey;
-        out += "\"coverKey\":\"" + JsonEscape(key) + "\",";
-    }
-    out += "\"coverRev\":\"" + JsonEscape(
-        std::to_string((long long)r.embeddedCoverKeyMtime) + "|" +
-        std::to_string((long long)r.folderCoverSrcMtime) + "|" +
-        std::to_string((long long)r.fileMtime) + "|" +
-        (r.coverSuppressed ? "1" : "0")
-    ) + "\",";
-    out += "\"dateAdded\":\"" + JsonEscape(FormatDateTimeLocal(r.dateAdded)) + "\"";
-    out += "}";
-    return out;
-}
-
-static std::string BuildWebFileInfoJson(const AudioRecord& r) {
-    std::string out = "{";
-    out += "\"id\":" + std::to_string(r.id) + ",";
-    out += "\"fileName\":\"" + JsonEscape(r.fileName) + "\",";
-    out += "\"filePath\":\"" + JsonEscape(r.filePath) + "\",";
-    out += "\"folderPath\":\"" + JsonEscape(r.folderPath) + "\",";
-    out += "\"duration\":" + std::to_string(r.durationSeconds) + ",";
-    out += "\"format\":\"" + JsonEscape(!r.format.empty() ? r.format : r.extension) + "\",";
-    out += "\"sampleRate\":" + std::to_string(r.sampleRate) + ",";
-    out += "\"channels\":" + std::to_string(r.channels) + ",";
-    out += "\"bitDepth\":0,";
-    out += "\"fileSize\":" + std::to_string((unsigned long long)r.fileSize) + ",";
-    out += "\"description\":\"" + JsonEscape(r.description) + "\",";
-    out += "\"keywords\":\"" + JsonEscape(r.keywords) + "\",";
-    out += "\"category\":\"" + JsonEscape(r.category) + "\",";
-    out += "\"artist\":\"" + JsonEscape(r.artist) + "\",";
-    out += "\"album\":\"" + JsonEscape(r.album) + "\",";
-    out += "\"hasCover\":" + std::string(r.hasCover ? "true" : "false") + ",";
-    out += "\"dateAdded\":\"" + JsonEscape(FormatDateTimeLocal(r.dateAdded)) + "\",";
-    out += "\"fileMtime\":\"" + JsonEscape(FormatDateTimeLocal(r.fileMtime)) + "\",";
-    out += "\"lastIndexed\":\"" + JsonEscape(FormatDateTimeLocal(r.lastIndexed)) + "\",";
-    out += "\"totalFrames\":" + std::to_string((unsigned long long)r.totalFrames);
-    out += "}";
-    return out;
-}
-
-static std::string BuildWebAudioRecordArrayJson(const std::vector<AudioRecord>& rows) {
-    std::string out = "[";
-    for (size_t i = 0; i < rows.size(); ++i) {
-        if (i) out += ",";
-        out += BuildWebAudioRecordJson(rows[i]);
-    }
-    out += "]";
-    return out;
-}
-
-static SortColumn ParseSortColumnForWeb(const std::string& sortColumn) {
-    const std::string s = ToLowerAscii(sortColumn);
-    if (s == "filename" || s == "name") return SortColumn::FileName;
-    if (s == "duration") return SortColumn::Duration;
-    if (s == "format") return SortColumn::Format;
-    if (s == "size") return SortColumn::Size;
-    if (s == "samplerate") return SortColumn::SampleRate;
-    if (s == "description") return SortColumn::Description;
-    if (s == "artist") return SortColumn::Artist;
-    if (s == "album") return SortColumn::Album;
-    if (s == "bpm") return SortColumn::BPM;
-    if (s == "musicalkey" || s == "key") return SortColumn::MusicalKey;
-    if (s == "mood") return SortColumn::Mood;
-    if (s == "dateadded") return SortColumn::DateAdded;
-    if (s == "loudness" || s == "loudnesslufs") return SortColumn::Loudness;
-    if (s == "rms" || s == "rmsdb") return SortColumn::RMS;
-    if (s == "truepeak" || s == "truepeakdbtp") return SortColumn::TruePeak;
-    if (s == "cover") return SortColumn::Cover;
-    return SortColumn::FileName;
-}
-
-static void SortAudioRecordsForWeb(std::vector<AudioRecord>& rows, SortColumn column, bool asc) {
-    auto cmp = [column, asc](const AudioRecord& a, const AudioRecord& b) {
-        auto cmpStr = [asc](const std::string& x, const std::string& y) {
-            return asc ? x < y : x > y;
-        };
-        auto cmpNum = [asc](auto x, auto y) {
-            return asc ? x < y : x > y;
-        };
-        switch (column) {
-        case SortColumn::FileName: return cmpStr(a.fileName, b.fileName);
-        case SortColumn::Duration: return cmpNum(a.durationSeconds, b.durationSeconds);
-        case SortColumn::Format: return cmpStr(!a.format.empty() ? a.format : a.extension, !b.format.empty() ? b.format : b.extension);
-        case SortColumn::Size: return cmpNum(a.fileSize, b.fileSize);
-        case SortColumn::SampleRate: return cmpNum(a.sampleRate, b.sampleRate);
-        case SortColumn::Description: return cmpStr(a.description, b.description);
-        case SortColumn::Channels: return cmpNum(a.channels, b.channels);
-        case SortColumn::Category: return cmpStr(a.category, b.category);
-        case SortColumn::Artist: return cmpStr(a.artist, b.artist);
-        case SortColumn::Album: return cmpStr(a.album, b.album);
-        case SortColumn::BPM: {
-            auto parseBpm = [](const std::string& s) {
-                if (s.empty()) return -1.0;
-                try { return std::stod(s); } catch (...) { return -1.0; }
-            };
-            return cmpNum(parseBpm(a.getMeta("bpm")), parseBpm(b.getMeta("bpm")));
-        }
-        case SortColumn::MusicalKey: return cmpStr(a.getMeta("musical_key"), b.getMeta("musical_key"));
-        case SortColumn::Mood: return cmpStr(a.getMeta("mood"), b.getMeta("mood"));
-        case SortColumn::DateAdded: return cmpNum(a.dateAdded, b.dateAdded);
-        case SortColumn::Cover: return cmpNum((int)a.hasCover, (int)b.hasCover);
-        default: return cmpStr(a.fileName, b.fileName);
-        }
-    };
-    std::sort(rows.begin(), rows.end(), cmp);
 }
 
 static std::string BuildFolderTreeJson(const FolderInfo& n) {
@@ -12074,23 +11567,6 @@ static bool DrawStartupEntryOverlay(const AppSettings& settings, float elapsedMs
     const float lineX = W * 0.5f - lineW * 0.5f;
     dl->AddRectFilled(ImVec2(lineX, lineY), ImVec2(lineX + lineW, lineY + 3.0f),
                       ImGui::GetColorU32(withAlpha(mix(accentA, accentB, 0.42f), 0.78f * overlay)), 2.0f);
-    return true;
-}
-
-// WebUI 专用：只画暗色遮罩淡出（平滑 WebView2→主界面过渡），不画文字卡片
-static bool DrawStartupEntryScrimOnly(float elapsedMs, float durationMs) {
-    const float t = GetStartupEntryTransitionT(elapsedMs, durationMs);
-    const float eased = EaseStartupEntry(t);
-    const float overlay = 1.0f - eased;
-    if (overlay <= 0.001f) return false;
-
-    ImGuiIO& io = ImGui::GetIO();
-    const float W = io.DisplaySize.x, H = io.DisplaySize.y;
-    if (W <= 1.0f || H <= 1.0f) return false;
-
-    ImVec4 bg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
-    ImVec4 scrim = ImVec4(bg.x * 0.82f, bg.y * 0.82f, bg.z * 0.82f, overlay);
-    ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), ImGui::GetColorU32(scrim));
     return true;
 }
 

@@ -130,7 +130,6 @@ public:
 
     // 工作线程抛异常时，Poll 返回的结果是默认值；界面必须看这个标记。
     bool Failed() const { return failed_; }
-    std::string FailureText() const { return errorText_ ? *errorText_ : std::string(); }
 
     void Join() { if (future_.valid()) future_.wait(); }
 

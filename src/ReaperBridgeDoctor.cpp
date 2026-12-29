@@ -470,16 +470,6 @@ const char* ReaperBridgeTargetResolutionKey(ReaperBridgeTargetResolution resolut
     }
 }
 
-const char* ReaperBridgeDoctorActionKey(ReaperBridgeDoctorAction action) {
-    switch (action) {
-    case ReaperBridgeDoctorAction::Diagnose: return "diagnose";
-    case ReaperBridgeDoctorAction::Repair: return "repair";
-    case ReaperBridgeDoctorAction::Update: return "update";
-    case ReaperBridgeDoctorAction::Verify: return "verify";
-    default: return "diagnose";
-    }
-}
-
 std::string AutoDetectReaperRootPath() {
     const std::wstring running = FindRunningReaperExecutable();
 #ifdef __APPLE__

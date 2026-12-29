@@ -218,26 +218,6 @@ void EndFrame() {
     }
 }
 
-const char* GetHoveredTokenKey() {
-    return g_hasHovered ? g_hoveredKey : nullptr;
-}
-
-const char* GetHoveredDisplayName() {
-    return g_hasHovered ? g_hoveredDisplay : nullptr;
-}
-
-ImVec2 GetHoveredZoneMin() {
-    return g_hoveredMin;
-}
-
-ImVec2 GetHoveredZoneMax() {
-    return g_hoveredMax;
-}
-
-bool HasHoveredZone() {
-    return g_hasHovered;
-}
-
 const char* ConsumeScrollRequest() {
     if (g_scrollPending.empty())
         return nullptr;

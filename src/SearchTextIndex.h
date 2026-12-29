@@ -122,11 +122,6 @@ inline char Gb2312FallbackInitialFor(uint32_t cp) {
     return Platform::SearchText::Gb2312InitialForCodepoint(cp);
 }
 
-inline char InitialFor(uint32_t cp) {
-    if (const char* py = PinyinFor(cp)) return py[0];
-    return Gb2312FallbackInitialFor(cp);
-}
-
 inline std::string LowerAscii(const std::string& text) {
     std::string lowered;
     lowered.reserve(text.size());

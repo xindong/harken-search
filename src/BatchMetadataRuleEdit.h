@@ -71,7 +71,6 @@ struct RuleEditPreview {
     int blockedCount = 0;
     int errorCount = 0;
 
-    bool HasChanges() const { return changeCount > 0; }
     bool CanApply() const {
         return !rows.empty() && blockedCount == 0 && errorCount == 0 && changeCount > 0;
     }

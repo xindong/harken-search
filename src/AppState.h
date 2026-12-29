@@ -449,7 +449,6 @@ struct KeyBinding {
     bool shift = false;
     bool alt = false;
     
-    bool isPressed() const;
     std::string toString() const;
 };
 
@@ -471,7 +470,6 @@ struct ShortcutEntry {
 extern ShortcutEntry g_shortcuts[];
 extern const int SHORTCUT_COUNT;
 
-bool IsShortcutPressed(ShortcutAction action);
 std::string GetShortcutString(ShortcutAction action);
 
 // F-027: Shortcut Presets
@@ -1968,7 +1966,6 @@ struct AppState {
     int  saveTabPresetFromCurrent(const std::string& name);  // returns new idx, -1 on fail
     bool loadTabPreset(int presetIdx);                       // replace all tabs
     bool deleteTabPreset(int presetIdx);
-    bool renameTabPreset(int presetIdx, const std::string& newName);
 
     // Saved searches - named single-search snapshots.
     std::vector<SavedSearchEntry> savedSearches;
@@ -2799,9 +2796,6 @@ struct AppState {
     };
     std::unordered_map<std::string, HoverPrefetchEntry> hoverPrefetchMap;  // filePath -> hover entry
     std::mutex hoverPrefetchMutex;
-    static const int HOVER_PREFETCH_DELAY_MS = 200;  // 200ms悬停后触发预读
-    static const size_t MAX_HOVER_PREFETCH_MAP_SIZE = 1000;
-    static const int HOVER_PREFETCH_EXPIRE_SEC = 30;
     
     // Background waveform caching
     std::atomic<bool> bgCacheRunning{false};
@@ -3408,11 +3402,6 @@ struct AppState {
     // Send-to-DAW widget state
     int selectedDAWIndex = 0;  // default: first dawTargets entry (REAPER — Named Pipe)
 
-// 异步预读机制函数声明
-    void recordHoverStart(const std::string& filePath);
-    void recordHoverEnd(const std::string& filePath);
-    void processHoverPrefetch();
-    
 // 异步工作线程
     WaveformWorker waveformWorker;
     SearchWorker searchWorker;

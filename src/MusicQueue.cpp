@@ -138,80 +138,6 @@ void MusicQueue::insertAt(int64_t fileId, int position) {
 // ---------------------------------------------------------------------------
 // Navigation
 // ---------------------------------------------------------------------------
-int64_t MusicQueue::getCurrent() const {
-    return fileIdAt(m_currentIndex);
-}
-
-int64_t MusicQueue::getNext() {
-    int s = size();
-    if (s == 0) return -1;
-
-    if (m_mode == QueueMode::RepeatOne) {
-        return getCurrent();
-    }
-
-    if (m_mode == QueueMode::Shuffle) {
-        if (m_shuffleOrder.empty()) {
-            rebuildShuffleOrder();
-        }
-        int sSize = static_cast<int>(m_shuffleOrder.size());
-        if (sSize == 0) return -1;
-
-        // Shuffle always cycles (wrap-around)
-        m_shuffleIndex = (m_shuffleIndex + 1) % sSize;
-        // Sync m_currentIndex to match
-        int64_t fid = m_shuffleOrder[m_shuffleIndex];
-        m_currentIndex = positionOf(fid);
-        return fid;
-    }
-
-    // Sequential or RepeatAll
-    m_currentIndex++;
-    if (m_currentIndex >= s) {
-        if (m_mode == QueueMode::RepeatAll) {
-            m_currentIndex = 0;
-        } else {
-            m_currentIndex = s - 1;
-            return -1;
-        }
-    }
-    return fileIdAt(m_currentIndex);
-}
-
-int64_t MusicQueue::getPrev() {
-    int s = size();
-    if (s == 0) return -1;
-
-    if (m_mode == QueueMode::RepeatOne) {
-        return getCurrent();
-    }
-
-    if (m_mode == QueueMode::Shuffle) {
-        if (m_shuffleOrder.empty()) {
-            rebuildShuffleOrder();
-        }
-        int sSize = static_cast<int>(m_shuffleOrder.size());
-        if (sSize == 0) return -1;
-
-        // Shuffle always cycles (wrap-around backwards)
-        m_shuffleIndex = (m_shuffleIndex - 1 + sSize) % sSize;
-        int64_t fid = m_shuffleOrder[m_shuffleIndex];
-        m_currentIndex = positionOf(fid);
-        return fid;
-    }
-
-    // Sequential or RepeatAll
-    m_currentIndex--;
-    if (m_currentIndex < 0) {
-        if (m_mode == QueueMode::RepeatAll) {
-            m_currentIndex = s - 1;
-        } else {
-            m_currentIndex = 0;
-            return -1;
-        }
-    }
-    return fileIdAt(m_currentIndex);
-}
 
 bool MusicQueue::moveTo(int64_t fileId) {
     int idx = positionOf(fileId);
@@ -271,41 +197,6 @@ std::vector<int64_t> MusicQueue::toVector() const {
 // ---------------------------------------------------------------------------
 // Persist / restore
 // ---------------------------------------------------------------------------
-void MusicQueue::saveState() {
-    if (!m_db) return;
-
-    const char* modeStr = "sequential";
-    switch (m_mode) {
-        case QueueMode::RepeatAll: modeStr = "repeat_all"; break;
-        case QueueMode::RepeatOne: modeStr = "repeat_one"; break;
-        case QueueMode::Shuffle:   modeStr = "shuffle";    break;
-        default:                   modeStr = "sequential"; break;
-    }
-
-    std::string idxStr = std::to_string(m_currentIndex);
-
-    sqlite3_stmt* stmt = nullptr;
-    // queue_mode
-    if (sqlite3_prepare_v2(m_db,
-        "INSERT INTO play_queue_meta(key, value) VALUES(?,?)"
-        " ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
-        -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, "queue_mode", -1, SQLITE_STATIC);
-        sqlite3_bind_text(stmt, 2, modeStr, -1, SQLITE_STATIC);
-        sqlite3_step(stmt);
-        sqlite3_finalize(stmt);
-    }
-    // current_index
-    if (sqlite3_prepare_v2(m_db,
-        "INSERT INTO play_queue_meta(key, value) VALUES(?,?)"
-        " ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
-        -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, "current_index", -1, SQLITE_STATIC);
-        sqlite3_bind_text(stmt, 2, idxStr.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_step(stmt);
-        sqlite3_finalize(stmt);
-    }
-}
 
 void MusicQueue::loadState() {
     if (!m_db) return;

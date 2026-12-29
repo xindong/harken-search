@@ -606,10 +606,6 @@ SteinbergHostKind DetectSteinbergHostKind(const DawTarget& target) {
     return DetectHostKindFromStrings(target.name, target.processName, target.exePath);
 }
 
-bool IsCubaseLaunchTarget(const DawTarget& target) {
-    return DetectSteinbergHostKind(target) == SteinbergHostKind::Cubase;
-}
-
 bool IsNuendoLaunchTarget(const DawTarget& target) {
     return DetectSteinbergHostKind(target) == SteinbergHostKind::Nuendo;
 }
