@@ -1353,3 +1353,15 @@ add_test(NAME clip_layout COMMAND layout WORKING_DIRECTORY "${root}")
     subprocess.run(["cmake", "--build", "build", "--config", "Debug", "--parallel", "4"],
                    cwd=tmp_path, check=True)
     subprocess.run(["ctest", "-C", "Debug", "-V", "--no-tests=error"], cwd=tmp_path / "build", check=True)
+
+
+def test_album_grid_keeps_the_artist_inside_each_card():
+    main = MAIN_CPP.read_text(encoding="utf-8")
+    title = main.index("ImGui::TextUnformatted(titleText_);")
+    artist = main.index("ImGui::TextUnformatted(alb_.albumArtist.empty()", title)
+    assert "ImGui::SetCursorPosX(cx_);" in main[title:artist]
+    assert "ImGui::PopClipRect();" not in main[title:artist]
+    header = main[main.index("const char* sortLabels[]"):title]
+    assert "aura::ui::FitAlbumGrid(" in header
+    for field in ("headerHeight", "sortWidth", "infoHeight"):
+        assert f"albumLayout.{field}" in header

@@ -46,8 +46,14 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
         self.assertRegex(recovery, r"if \(!restored\) \{\s*state\.database\.close\(\);\s*"
                          r"RequireStartupDatabaseSetup\(state\);")
         self.assertLess(recovery.index("if (!restored)"), recovery.index("if (!oldPath.empty() && state.database.isOpen())"))
-        player = main.split("if (!state.settings.defaultPlayerPrompted &&", 1)[1].split("!IsRegisteredAsDefault()", 1)[0]
-        self.assertIn("!state.startupNeedsDatabaseSetup", player)
+        # The Windows-only prompt must never compete with Mac library setup.
+        player = main.split("// F-034: one-time", 1)
+        self.assertTrue(player[0].rstrip().endswith("#ifdef _WIN32"))
+        block = player[1].split("#endif", 1)[0]
+        self.assertIn("if (!state.settings.defaultPlayerPrompted &&", block)
+        self.assertIn("!IsRegisteredAsDefault()", block)
+        self.assertIn("SetAsDefaultPlayer();", block)
+        self.assertIn("aura::ui::EndAlertDialog();", block)
         scan = main.split("// Scan folder dialog", 1)[1].split("ImGui::OpenPopup(scanView", 1)[0]
         self.assertRegex(scan, r"if \(state\.showScanDialog && state\.startupNeedsDatabaseSetup\) \{\s*"
                          r"state\.showScanDialog = false;\s*state\.scanDialogAutoStart = false;")

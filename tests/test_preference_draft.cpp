@@ -66,6 +66,16 @@ int main() {
     const auto available = Search("theme", true, false, false);
     assert(!available.empty());
     const auto& entries = Catalog();
+#ifdef _WIN32
+    constexpr bool supportsShell = true;
+#else
+    constexpr bool supportsShell = false;
+#endif
+    assert(std::any_of(entries.begin(), entries.end(), [](const auto& e) { return e.id == "shell"; }) == supportsShell);
+    for (auto language : {AppLanguage::Chinese, AppLanguage::English, AppLanguage::Japanese}) {
+        const auto hits = Search(GetLocalizedString(LStr::Set_ShellIntegration, language), false);
+        assert(std::any_of(hits.begin(), hits.end(), [](const auto* e) { return e->id == "shell"; }) == supportsShell);
+    }
     const auto theme = std::find_if(entries.begin(), entries.end(), [](const auto& e) { return e.id == "theme"; });
     const auto automatic = std::find_if(entries.begin(), entries.end(), [](const auto& e) { return e.id == "automatic"; });
     assert(theme != entries.end() && automatic != entries.end());

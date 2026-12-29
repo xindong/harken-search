@@ -226,7 +226,9 @@ else if(id=="hideDrag")ImGui::Checkbox("##value",&draft.hideWindowOnDrag);
 else if(id=="dragDelay") {ImGui::BeginDisabled(!draft.hideWindowOnDrag);ImGui::SliderInt("##value",&draft.hideWindowOnDragDelayMs,100,2000,"%d ms",ImGuiSliderFlags_AlwaysClamp);ImGui::EndDisabled();}
 else if(id=="pauseDrag")ImGui::Checkbox("##value",&draft.pausePlaybackOnDragStart);
 else if(id=="treePath") {int n=(int)draft.folderTreePathMode;if(combo(n,{L(Set_FolderTreePathAbsolute),L(Set_FolderTreePathPilot)}))draft.folderTreePathMode=(aura::folder_tree::PathMode)n;}
+#ifdef _WIN32
 else if(id=="shell")actionButton(L(Set_ShellIntegration),"shell");
+#endif
 else if(id=="username")stringInput(draft.userName);
 else if(id=="avatar") {
     DrawCurrentSettingsAvatar(48.f);
