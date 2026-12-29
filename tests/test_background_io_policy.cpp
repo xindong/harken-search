@@ -1929,8 +1929,11 @@ void TestFilteredCoverWallRetirementNarrowsLegacySearchFallbackContract() {
           databaseHeaderSource.find("getFileIdsForCoverTileMembership") != std::string::npos &&
           databaseHeaderSource.find("not display truth or texture recovery") != std::string::npos,
           "BDD: DB cover-key compatibility bridge names are retired while replacement tile membership remains explicit");
+    // Dropping artwork on a playlist lives in PlaylistActions.cpp, split out of main.cpp.
+    const std::string playlistActionsSource = ReadTextFile(mainPath.parent_path() / "PlaylistActions.cpp");
     Check(source.find("getFileIdsForCoverPlaylistCompatibilityBridge") == std::string::npos &&
-          source.find("getFileIdsForCoverTileMembership(tileIdentityKey)") != std::string::npos &&
+          playlistActionsSource.find("getFileIdsForCoverPlaylistCompatibilityBridge") == std::string::npos &&
+          playlistActionsSource.find("getFileIdsForCoverTileMembership(tileIdentityKey)") != std::string::npos &&
           coverModuleSource.find("getFilePathsForCoverCompatibilityBridge(") == std::string::npos,
           "BDD: Production artwork drag/drop uses replacement tile membership; embedded recovery no longer uses file-path bridge");
     const std::string tileMembershipBody =

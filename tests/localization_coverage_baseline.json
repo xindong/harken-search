@@ -1084,6 +1084,12 @@
       1
     ],
     [
+      "src/PlaylistActions.cpp",
+      "assignment:label",
+      "Add to playlist",
+      1
+    ],
+    [
       "src/PlaylistFolderTree.h",
       "displayName",
       "Playlist",
@@ -1159,12 +1165,6 @@
       "src/main.cpp",
       "AddText[2]",
       "Running",
-      1
-    ],
-    [
-      "src/main.cpp",
-      "assignment:label",
-      "Add to playlist",
       1
     ],
     [
