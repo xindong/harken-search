@@ -2785,7 +2785,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src/RecordRemovalWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "SelectedRecordActions.cpp")
+        )
 
         self.assertIn("FileDeletionOutcome DeleteFilesFromSystem(", header)
         for token in ("AppState", "imgui", "WindowsMain", "main.cpp"):
@@ -2795,7 +2798,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertIn("Platform::FileSystem::RemoveFile", source)
         self.assertIn("audioEngine.unload()", source)
         self.assertNotIn("beginTransaction()", main.split(
-            "static void RemoveRecordsFromDatabase(", 1
+            "void RemoveRecordsFromDatabase(", 1
         )[1].split("// Rename file on disk", 1)[0])
         self.assertEqual(
             1,
@@ -2814,10 +2817,12 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src/RecordRenameWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        wrapper = main.split("bool RenameFileOnDisk(AppState& state,", 1)[1].split(
-            "// Batch Rename Helper Functions", 1
-        )[0]
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "SelectedRecordActions.cpp")
+        )
+        # RenameFileOnDisk is the last function of SelectedRecordActions.cpp.
+        wrapper = main.split("bool RenameFileOnDisk(AppState& state,", 1)[1]
 
         self.assertIn("RecordRenameOutcome RenameFileAndDatabase(", header)
         for token in ("AppState", "imgui", "WindowsMain", "main.cpp"):
@@ -6416,7 +6421,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::exists", relink_source)
         self.assertIn("state.metadataBatchMode ? MetadataUndoKind::BatchEdit : MetadataUndoKind::Edit", metadata)
         self.assertIn("for(const auto& original:state.infoEditRecords)", metadata)
-        rescan_adapter = source.split(
+        actions = (ROOT / "src" / "SelectedRecordActions.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "platform/filesystem.h"', actions)
+        rescan_adapter = actions.split(
             "class AppSelectedRecordRescanOperationPort", 1
         )[1].split("#ifdef _WIN32", 1)[0]
         self.assertIn("Platform::FileSystem::ProbeRegularFile(filePath)", rescan_adapter)
@@ -6482,7 +6489,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::last_write_time", body)
 
     def test_main_rescan_file_stats_use_filesystem_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "SelectedRecordActions.cpp").read_text(encoding="utf-8")
         body = source.split("class AppSelectedRecordRescanOperationPort", 1)[1].split(
             "#ifdef _WIN32", 1
         )[0]
@@ -7689,7 +7696,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_selected_record_rescan_workflow_owns_domain_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "SelectedRecordActions.cpp")
+        )
         header = (ROOT / "src/SelectedRecordRescanWorkflow.h").read_text(
             encoding="utf-8"
         )
@@ -7698,7 +7708,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         )
         batch = self._function_body(
             main,
-            "static void RescanSelectedFiles(AppState& state, "
+            "void RescanSelectedFiles(AppState& state, "
             "const std::vector<AudioRecord>& records)",
         )
 

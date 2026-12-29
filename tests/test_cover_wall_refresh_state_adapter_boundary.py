@@ -3,6 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+RECORD_ACTIONS = (ROOT / "src" / "SelectedRecordActions.cpp").read_text(encoding="utf-8")
 FACTORY = (ROOT / "src" / "AsyncSearchResultEffectFactory.cpp").read_text(encoding="utf-8")
 HEADER_PATH = ROOT / "src" / "CoverWallRefreshStateAdapter.h"
 SOURCE_PATH = ROOT / "src" / "CoverWallRefreshStateAdapter.cpp"
@@ -51,9 +52,9 @@ def test_cover_wall_refresh_state_adapter_owns_refresh_semantics():
 
 def test_root_delegates_cover_wall_refresh_without_owning_state_machine():
     assert '#include "CoverWallRefreshStateAdapter.h"' in MAIN
-    assert "static void RequestCoverWallDisplayRefresh(" not in MAIN
+    assert "static void RequestCoverWallDisplayRefresh(" not in MAIN + RECORD_ACTIONS
     assert "static void RequestCoverWallDisplayRefreshForExplicitRetry(" not in MAIN
-    assert "static void RequestCoverWallDatabaseInvalidation(" not in MAIN
+    assert "static void RequestCoverWallDatabaseInvalidation(" not in MAIN + RECORD_ACTIONS
     assert "\nvoid ForceCoverWallReload(AppState& state) {" not in MAIN
 
     assert "aura::cover_wall::RequestDisplayRefresh," in FACTORY
@@ -61,7 +62,7 @@ def test_root_delegates_cover_wall_refresh_without_owning_state_machine():
     assert (
         "aura::cover_wall::RequestDatabaseRefreshForExplicitRetry(state);" in MAIN
     )
-    assert "aura::cover_wall::RequestDatabaseInvalidation(state);" in MAIN
+    assert "aura::cover_wall::RequestDatabaseInvalidation(state);" in RECORD_ACTIONS
 
 
 def test_cover_wall_refresh_state_adapter_is_built_tested_and_governed():

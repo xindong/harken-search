@@ -47,6 +47,7 @@ REVIEWED_CONTRACTS = {
     "src/ResultsTableColumns.h": "tests/test_audition_heat_contract.py",
     "src/CoverMetadataJobs.h": "tests/test_original_audio_write_confirm_gate_boundary.py",
     "src/WaveformRebuildJobs.h": "tests/test_selected_waveform_rebuild_workflow_boundary.py",
+    "src/SelectedRecordActions.h": "tests/test_selected_record_rescan_workflow_boundary.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

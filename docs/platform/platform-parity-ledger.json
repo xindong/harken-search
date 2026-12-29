@@ -991,7 +991,14 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|static int ProcessSelectedRecordRescanSEH(|1",
+   "key": "src/SelectedRecordActions.cpp|#include <excpt.h>|1",
+   "status": "mac-not-needed",
+   "feature": "重扫选中记录的崩溃保护",
+   "reason": "Windows 结构化异常（SEH），Mac 没有对应语法"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SelectedRecordActions.cpp|static int ProcessSelectedRecordRescanSEH(|1",
    "status": "mac-not-needed",
    "feature": "重扫选中记录的崩溃保护",
    "reason": "Windows 结构化异常（SEH），Mac 没有对应语法"

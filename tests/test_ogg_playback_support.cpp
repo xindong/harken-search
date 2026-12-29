@@ -33,6 +33,7 @@ int main() {
     const std::string database = readTextFile("src/Database.cpp");
     const std::string databaseProbeBackend = readTextFile("src/platform/database_audio_probe_miniaudio.cpp");
     const std::string mainUi = readTextFile("src/main.cpp");
+    const std::string recordActions = readTextFile("src/SelectedRecordActions.cpp");
     const std::string windowsMain = readTextFile("src/WindowsMain.cpp");
 
     check(!audio.empty(), "AudioEngine.cpp is readable");
@@ -40,6 +41,7 @@ int main() {
     check(!database.empty(), "Database.cpp is readable");
     check(!databaseProbeBackend.empty(), "database audio probe backend is readable");
     check(!mainUi.empty(), "main.cpp is readable");
+    check(!recordActions.empty(), "SelectedRecordActions.cpp is readable");
     check(!windowsMain.empty(), "WindowsMain.cpp is readable");
 
     check(audio.find("STB_VORBIS_HEADER_ONLY") < audio.find("MINIAUDIO_IMPLEMENTATION"),
@@ -64,7 +66,7 @@ int main() {
           "TDD-OGG-010: database probe backend preserves zero-length sequential decode fallback");
     check(mainUi.find("\"OGG\"") != std::string::npos,
           "TDD-OGG-004: UI format filter still exposes OGG");
-    check(mainUi.find("return state_.database.probeAudioFileInfo(") != std::string::npos,
+    check(recordActions.find("return state_.database.probeAudioFileInfo(") != std::string::npos,
           "TDD-OGG-011: rescan path reuses the shared fallback-safe audio file-info probe");
     check(windowsMain.find("g_appState->database.probeAudioFileInfo(filePath") != std::string::npos,
           "TDD-OGG-012: Windows import path reuses the shared fallback-safe audio file-info probe");
