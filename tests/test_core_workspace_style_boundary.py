@@ -24,6 +24,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "AppSettingsStore.cpp",
     ROOT / "src" / "MagicEqBar.cpp",
     ROOT / "src" / "WorkspaceSplitters.cpp",
+    ROOT / "src" / "TransportWidgets.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

@@ -74,6 +74,7 @@ SHARED_UI = (
     Path("src/AppSettingsStore.cpp"),
     Path("src/MagicEqBar.cpp"),
     Path("src/WorkspaceSplitters.cpp"),
+    Path("src/TransportWidgets.cpp"),
 )
 # Shared code both hosts call each frame (src/AppFrameLoop.h). A call there
 # runs on macOS as well, so it counts as a Mac call like one in main.cpp.

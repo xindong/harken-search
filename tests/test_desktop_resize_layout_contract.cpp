@@ -123,9 +123,10 @@ int main() {
 
 #endif
 
-    // Settings load/save lives in AppSettingsStore.cpp.
+    // Settings load/save lives in AppSettingsStore.cpp, the channel solo capsule in TransportWidgets.cpp.
     const std::string mainCpp = readText(root / "src" / "main.cpp") +
-        readText(root / "src" / "AppSettingsStore.cpp");
+        readText(root / "src" / "AppSettingsStore.cpp") +
+        readText(root / "src" / "TransportWidgets.cpp");
 
     const std::string appStateH = readText(root / "src" / "AppState.h");
 
