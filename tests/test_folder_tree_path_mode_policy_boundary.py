@@ -5,6 +5,7 @@ import json
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
 BROWSER_TREE = (ROOT / "src" / "BrowserFolderTree.cpp").read_text(encoding="utf-8")
+FOLDER_REMOVAL = (ROOT / "src" / "FolderRemoval.cpp").read_text(encoding="utf-8")
 SETTINGS_STORE = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
 WINDOWS_MAIN = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
 APP_STATE = (ROOT / "src" / "AppState.h").read_text(encoding="utf-8")
@@ -57,7 +58,7 @@ def test_database_tree_builders_use_path_mode_policy():
     assert "getFolderHierarchyFromIndex(" in BOOTSTRAP
     assert "folderTreePathMode" in BOOTSTRAP or "PathMode" in BOOTSTRAP
     assert "getFolderHierarchy(" in MODULE_UI
-    assert "folderTreePathMode" in MAIN
+    assert "folderTreePathMode" in FOLDER_REMOVAL
 
 
 def test_playlist_and_browser_trees_keep_current_structure():

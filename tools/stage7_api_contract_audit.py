@@ -51,6 +51,7 @@ REVIEWED_CONTRACTS = {
     "src/BrowserNavigation.h": "tests/test_browser_search.cpp",
     "src/FolderTreeRow.h": "tests/test_theme_colors.cpp",
     "src/BrowserFolderTree.h": "tests/test_browser_system_folder_search_runtime_boundary.py",
+    "src/FolderRemoval.h": "tests/test_import_precompute_waveform.cpp",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

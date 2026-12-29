@@ -2920,7 +2920,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         )
         main = "\n".join(
             (ROOT / "src" / name).read_text(encoding="utf-8")
-            for name in ("main.cpp", "BrowserFolderTree.cpp")
+            for name in ("main.cpp", "BrowserFolderTree.cpp", "FolderRemoval.cpp")
         )
 
         for token in (

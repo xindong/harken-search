@@ -189,6 +189,7 @@ def test_every_dialog_kind_uses_the_shared_surface():
             '"##ConfirmLoadPreset"',
             "kPopupTitle",
         ),
+        "src/FolderRemoval.cpp": ("kPopupTitle",),
         "src/InfoMetadataEdit.cpp": (
             "aura::ui::BeginAlertDialog(title,title,ImGuiWindowFlags_AlwaysAutoResize,false)",
         ),

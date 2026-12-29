@@ -62,6 +62,9 @@ enum class MacReaperClipDropInstall { Installed, ReaperRunning, Failed };
 MacReaperClipDropInstall InstallMacReaperClipDrop();
 #endif
 
+// 在弹窗内部调用：没在输入文字时，按 Esc 关闭当前弹窗。实现在 main.cpp
+bool EscClosePopup();
+
 // File Operations (implemented in main.cpp)
 
 // Rename file on disk and update database

@@ -1098,6 +1098,13 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
         "../../src/main.cpp",
     });
     check(!source.empty(), "main.cpp source is readable for folder remove-path contract");
+    // The removal worker, its confirmation and its finalizer live in FolderRemoval.cpp.
+    const std::string removalSource = readFirstExistingTextFile({
+        "src/FolderRemoval.cpp",
+        "../src/FolderRemoval.cpp",
+        "../../src/FolderRemoval.cpp",
+    });
+    check(!removalSource.empty(), "FolderRemoval.cpp source is readable for folder remove-path contract");
 
     const size_t popup = source.find("##clrcache");
     const size_t nextDialog = popup == std::string::npos
@@ -1109,12 +1116,12 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
             : source.substr(popup, nextDialog - popup);
 
     check(!clearCacheBlock.empty(), "folder remove-path confirmation block is discoverable");
-    const std::string removalWorker = extractFunctionBody(source, "static void StartFolderSubtreeRemoval(");
+    const std::string removalWorker = extractFunctionBody(removalSource, "void StartFolderSubtreeRemoval(");
     check(clearCacheBlock.find("StartFolderSubtreeRemoval(state, targetPath, g_pendingClearCacheDbGeneration);") != std::string::npos &&
               removalWorker.find("state.folderRemoval.Start(generation, path,") != std::string::npos &&
               removalWorker.find("database->removeFolderSubtreeFromLibraryOnWorker(target)") != std::string::npos,
           "BDD: Folder-tree confirmation starts background database removal for the selected subtree");
-    const std::string removalPump = extractFunctionBody(source, "void PumpFolderSubtreeRemoval(");
+    const std::string removalPump = extractFunctionBody(removalSource, "void PumpFolderSubtreeRemoval(");
     const std::string macHost = readFirstExistingTextFile({"src/platform/macos_app_host.mm"});
     const std::string windowsHost = readFirstExistingTextFile({"src/WindowsMain.cpp"});
     const std::string libraryWork = extractFunctionBody(
@@ -1132,7 +1139,7 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
           "BDD: Folder-tree remove path toast does not describe the action as waveform-only");
 
     const std::string removeDbPopupBody =
-        extractFunctionBody(source, "static void RenderRemoveFolderDbConfirmPopup");
+        extractFunctionBody(removalSource, "void RenderRemoveFolderDbConfirmPopup");
     check(!removeDbPopupBody.empty(), "folder remove-path secondary confirmation body can be inspected");
     check(removeDbPopupBody.find("StartFolderSubtreeRemoval(state, targetPath, state.pendingRemoveFolderDbGeneration);") != std::string::npos,
           "BDD: Secondary folder confirmation starts the same subtree removal worker");
@@ -1149,9 +1156,9 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
           "BDD: Secondary folder remove path entry keeps the on-disk files warning");
 
     std::string finalizerBody =
-        extractFunctionBody(source, "static void FinalizeFolderSubtreeDbRemoval");
+        extractFunctionBody(removalSource, "static void FinalizeFolderSubtreeDbRemoval");
     if (finalizerBody.empty()) {
-        finalizerBody = extractFunctionBody(source, "void FinalizeFolderSubtreeDbRemoval");
+        finalizerBody = extractFunctionBody(removalSource, "void FinalizeFolderSubtreeDbRemoval");
     }
     check(!finalizerBody.empty(), "folder removal finalizer body can be inspected");
     const size_t windowsCacheBranch = finalizerBody.find("#ifdef _WIN32\n    const std::string folderPrefix");
@@ -1165,7 +1172,7 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
           "BDD: Mac folder removal sends committed row paths to waveform cache cleanup in the completion frame");
     check(finalizerBody.find("state.audioEngine.clearCurrentWaveformVisual()") != std::string::npos,
           "BDD: Folder removal clears the currently rendered waveform visual");
-    const std::string treeRefresh = extractFunctionBody(source, "static void RefreshFolderTreeAfterDbRemoval(");
+    const std::string treeRefresh = extractFunctionBody(removalSource, "static void RefreshFolderTreeAfterDbRemoval(");
     check(finalizerBody.find("RefreshFolderTreeAfterDbRemoval(state, canonTarget)") != std::string::npos &&
               treeRefresh.find("state.database.getFolderHierarchyFromIndex(") != std::string::npos &&
               treeRefresh.find("state.setFolderHierarchy(std::move(refreshedTree), state.currentDbPathUtf8)") != std::string::npos,

@@ -1428,8 +1428,10 @@ void TestCoverWallResetEntrypointsSeparateDatabaseInvalidationContract() {
           (folderForce == std::string::npos || folderDisplay < folderForce),
           "BDD: Folder filter click uses display refresh instead of resetting the full-library cover wall");
 
-    Check(source.find("FinalizeFolderSubtreeDbRemoval") != std::string::npos &&
-          source.find("ForceCoverWallReload(state);", source.find("FinalizeFolderSubtreeDbRemoval")) != std::string::npos,
+    // Folder removal lives in FolderRemoval.cpp, split out of main.cpp.
+    const std::string removalSource = ReadTextFile(root / "src" / "FolderRemoval.cpp");
+    Check(removalSource.find("FinalizeFolderSubtreeDbRemoval") != std::string::npos &&
+          removalSource.find("ForceCoverWallReload(state);", removalSource.find("FinalizeFolderSubtreeDbRemoval")) != std::string::npos,
           "BDD: Removing records from the database still invalidates the cover wall as database content changed");
     const size_t rebuildButton = settingsMaintenanceSource.find("aura::ui::ActionButton(L(Set_RebuildCoverIndex)");
     const size_t rebuildForce = settingsMaintenanceSource.find("ForceCoverWallReload(state);", rebuildButton);
