@@ -184,5 +184,28 @@ class MacosHostAsyncCompletionContract(unittest.TestCase):
         )
 
 
+def test_normal_mac_startup_owns_and_registers_the_desktop_memory_budget():
+    host = MAC_HOST.read_text(encoding="utf-8")
+    startup = host.split("- (void)applicationDidFinishLaunching:", 1)[1]
+    startup = startup.split("- (void)applicationWillTerminate:", 1)[0]
+    steps = [
+        "_appState = std::make_unique<AppState>()",
+        "_desktopMemoryBudget = MemoryBudget::CreateForDesktop()",
+        "_appState->memoryBudget = _desktopMemoryBudget.get()",
+        "CoverModule::SetMemoryBudget(_appState->memoryBudget)",
+        "LoadAudioSettingsEarly",
+    ]
+    assert ordered_positions(startup, steps) == sorted(ordered_positions(startup, steps))
+    shutdown = host.split("- (void)applicationWillTerminate:", 1)[1]
+    steps = [
+        "ShutdownLibraryAndAudio",
+        "CoverModule::SetMemoryBudget(nullptr)",
+        "_appState.reset()",
+        "_desktopMemoryBudget.reset()",
+    ]
+    assert ordered_positions(shutdown, steps) == sorted(ordered_positions(shutdown, steps))
+    assert "MemoryBudget::CreateForDesktop().release()" in WINDOWS_MAIN.read_text(encoding="utf-8")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2672,6 +2672,7 @@ void ClearAllCoverCaches() {
 
     for (auto& kv : g_embeddedCoverCache) DeleteTextureIfAny(kv.second.textureId);
     g_embeddedCoverCache.clear();
+    if (s_memoryBudget) s_memoryBudget->clearEntries(MemoryBudget::CacheType::Cover);
 
     {
         std::lock_guard<std::mutex> lk(g_wallMutex);

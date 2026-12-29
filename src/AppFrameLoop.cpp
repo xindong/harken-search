@@ -13,6 +13,7 @@
 #include "RelinkWorkflow.h"
 #include "CoverKeyCachePersistenceWorkflow.h"
 #include "WaveformCachePolicy.h"
+#include "WaveformCacheRemoval.h"
 #include "WaveformPrewarmPolicy.h"
 #include "WorkerThreadPolicy.h"
 #include "platform/audio_data_source.h"
@@ -825,6 +826,7 @@ void FinishCoverRefresh(AppState& state, const CoverRefreshSignals& signals) {
 }
 
 void BeginUiFrame(AppState& state) {
+    state.previousVisibleFilePaths.swap(state.visibleFilePaths);
     state.visibleFilePaths.clear();
 
     // 启动暖机：前 3 帧轻量绘制，避免首帧 6s+ 卡顿（列表/封面墙分帧加载）
@@ -851,6 +853,44 @@ bool MarkScanForegroundMiniTerminalForJob(AppState& state,
         reason);
 }
 
+bool StoreMiniWaveform(AppState& state, WaveformResult& result) {
+    const auto& path = result.filePath;
+    if (state.memoryBudget) {
+        auto& budget = *state.memoryBudget;
+        using CacheType = MemoryBudget::CacheType;
+        const auto size = sizeof(WaveformData) + sizeof(float) *
+            (result.waveform.peaks.capacity() + result.waveform.minPeaks.capacity() +
+             result.waveform.rms.capacity());
+        const auto limits = budget.getBudgetConfig();
+        if (size > (std::min)(limits.waveformBudget, limits.totalBudget)) return false;
+
+        // Account for replacements once. Both result pumps share this path;
+        // otherwise enabling the budget would leave early results unbounded.
+        budget.unregisterEntry(CacheType::Waveform, path);
+        if (!budget.canAdd(CacheType::Waveform, size)) {
+            const auto usage = budget.getCurrentUsage(CacheType::Waveform);
+            for (const auto& entry : budget.evictLRU(CacheType::Waveform,
+                                                     usage + size - limits.waveformBudget)) {
+                ReleaseWaveformEvictedEntry(state, entry.key,
+                    MiniWaveformPresentation::Removal::BudgetEviction);
+            }
+        }
+        if (!budget.registerEntry(CacheType::Waveform, path, size)) {
+            ReleaseWaveformEvictedEntry(state, path, MiniWaveformPresentation::Removal::BudgetEviction);
+            return false;
+        }
+        budget.updateUsage(CacheType::Waveform, path);
+    } else if (!state.waveformCache.count(path) &&
+               state.waveformCache.size() >= AppState::MAX_WAVEFORM_CACHE_SIZE) {
+        DIAG_ACTION_FMT("MiniWave", "dataCacheTrim size=%zu limit=%d",
+                        state.waveformCache.size(), AppState::MAX_WAVEFORM_CACHE_SIZE);
+        aura::waveform::EvictFallbackMiniWaveform(state);
+    }
+    InvalidateMiniWaveTextureAfterFrame(path);
+    state.waveformCache[path] = std::move(result.waveform);
+    return true;
+}
+
 bool MergeWaveformMeterResult(AppState& state, WaveformResult& res) {
     if (!res.metersOnlyMerge) return false;
     if (res.success) {
@@ -868,8 +908,7 @@ bool MergeWaveformMeterResult(AppState& state, WaveformResult& res) {
                 cacheIt->second.hasLoudnessData = true;
             }
             state.waveformFailed.erase(res.filePath);
-        } else if (!res.waveform.peaks.empty()) {
-            state.waveformCache[res.filePath] = std::move(res.waveform);
+        } else if (!res.waveform.peaks.empty() && StoreMiniWaveform(state, res)) {
             state.waveformFailed.erase(res.filePath);
         }
     }
@@ -1148,36 +1187,7 @@ static void PumpFrameWaveforms(AppState& state, bool isMouseIdle, WaveformFrameP
             s_waveformRetryCount.erase(result.filePath);
             state.waveformFailed.erase(result.filePath);
             state.waveformMiniCacheMiss.erase(result.filePath);
-            // 使用字节预算管理（如果可用）
-            if (state.memoryBudget) {
-                uint64_t waveformSizeBytes = result.waveform.peaks.size() * sizeof(float) +
-                                             result.waveform.rms.size() * sizeof(float);
-
-                if (!state.memoryBudget->canAdd(MemoryBudget::CacheType::Waveform, waveformSizeBytes)) {
-                    uint64_t currentUsage = state.memoryBudget->getCurrentUsage(MemoryBudget::CacheType::Waveform);
-                    uint64_t budget = state.memoryBudget->getBudgetConfig().waveformBudget;
-                    if (currentUsage + waveformSizeBytes > budget) {
-                        uint64_t requiredBytes = (currentUsage + waveformSizeBytes) - budget;
-                        auto evicted = state.memoryBudget->evictLRU(MemoryBudget::CacheType::Waveform, requiredBytes);
-                        for (const auto& evictEntry : evicted)
-                            ReleaseWaveformEvictedEntry(state, evictEntry.key,
-                                MiniWaveformPresentation::Removal::BudgetEviction);
-                    }
-                }
-
-                state.memoryBudget->registerEntry(MemoryBudget::CacheType::Waveform, result.filePath, waveformSizeBytes);
-                state.memoryBudget->updateUsage(MemoryBudget::CacheType::Waveform, result.filePath);
-            } else {
-                if (state.waveformCache.find(result.filePath) == state.waveformCache.end() &&
-                    state.waveformCache.size() >= AppState::MAX_WAVEFORM_CACHE_SIZE) {
-                    DIAG_ACTION_FMT("MiniWave", "dataCacheTrim size=%zu limit=%d",
-                                    state.waveformCache.size(),
-                                    AppState::MAX_WAVEFORM_CACHE_SIZE);
-                    state.waveformCache.erase(state.waveformCache.begin());
-                }
-            }
-            InvalidateMiniWaveTextureAfterFrame(result.filePath);
-            state.waveformCache[result.filePath] = std::move(result.waveform);
+            if (!StoreMiniWaveform(state, result)) continue;
             QueueWaveformMeterFollowup(state, result);
         } else {
             int attempt = 1;

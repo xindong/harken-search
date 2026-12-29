@@ -3,6 +3,7 @@
 #include "AppState.h"
 #include "DiagnosticsLogger.h"
 #include "MemoryBudget.h"
+#include "WaveformCacheRemoval.h"
 
 #include <utility>
 
@@ -37,7 +38,7 @@ AsyncSearchRefreshMemoryAdapter::AsyncSearchRefreshMemoryAdapter(
               release(state, key);
           },
           [&state] { return state.waveformCache.size(); },
-          [&state] { state.waveformCache.erase(state.waveformCache.begin()); },
+          [&state] { aura::waveform::EvictFallbackMiniWaveform(state); },
           [](std::size_t size, std::size_t limit) {
               DIAG_ACTION_FMT("MiniWave", "dataCacheTrim size=%zu limit=%zu",
                               size, limit);

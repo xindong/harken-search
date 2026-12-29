@@ -93,6 +93,7 @@ void EnqueueAudioDecoderPrewarmWindow(AppState& state, int anchorIndex, int look
 bool MarkScanForegroundMiniTerminalForJob(AppState& state,
                                          const aura::BackfillJob& job,
                                          bool success, const std::string& reason);
+bool StoreMiniWaveform(AppState& state, WaveformResult& result);
 bool MergeWaveformMeterResult(AppState& state, WaveformResult& result);
 void QueueWaveformMeterFollowup(AppState& state, const WaveformResult& result);
 

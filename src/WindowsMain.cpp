@@ -12897,13 +12897,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
 // 初始化内存预算管理器
                 if (!state.memoryBudget) {
-                    state.memoryBudget = new MemoryBudget();
-                    MemoryBudget::BudgetConfig config;
-                    config.metadataBudget = 500ULL * 1024 * 1024;  // 500MB
-                    config.waveformBudget = 500ULL * 1024 * 1024; // 500MB
-                    config.coverBudget = 1024ULL * 1024 * 1024;   // 1GB
-                    config.totalBudget = 2ULL * 1024 * 1024 * 1024; // 2GB
-                    state.memoryBudget->setBudgetConfig(config);
+                    state.memoryBudget = MemoryBudget::CreateForDesktop().release();
 
                     // 设置到CoverModule
                     CoverModule::SetMemoryBudget(state.memoryBudget);

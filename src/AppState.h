@@ -2767,6 +2767,8 @@ struct AppState {
     std::set<std::string> waveformFailed;
     std::set<std::string> waveformMiniCacheMiss;
     std::set<std::string> visibleFilePaths;
+    // The early result pump runs before floating panels register this frame.
+    std::set<std::string> previousVisibleFilePaths;
     // Search rows should paint before visible mini-wave decode catch-up fills the new viewport.
     int postSearchMiniWaveThrottleFrames = 0;
 
