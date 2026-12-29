@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+NAVIGATION = (ROOT / "src/BrowserNavigation.cpp").read_text(encoding="utf-8")
 TASK_UI = (ROOT / "src/LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
 WINDOWS_MAIN = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
 # Frame steps both hosts call, moved out of WinMain (src/AppFrameLoop.h).
@@ -31,7 +32,7 @@ class ScanQuickStartContract(unittest.TestCase):
         self.assertIn("QueueBrowserFolderScan(state, folderTarget)", MAIN)
         self.assertNotIn("PrepareQuickScanDialogForPath(state, folder.path, true)", MAIN)
         self.assertNotIn("PrepareQuickScanDialogForPath(state, folderPath, true)", MAIN)
-        self.assertIn("PrepareQuickScanDialogForPath(state, folderPath);", MAIN)
+        self.assertIn("PrepareQuickScanDialogForPath(state, folderPath);", NAVIGATION)
 
     def test_quick_start_closes_modal_and_starts_once(self):
         self.assertIn("bool scanDialogAutoStart = false", APP)

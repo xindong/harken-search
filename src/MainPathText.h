@@ -12,6 +12,9 @@
 std::filesystem::path Utf8ToPathMain(const std::string& str);
 std::string PathToUtf8Main(const std::filesystem::path& p);
 
+// 路径最后一段（文件名或文件夹名）
+std::string BaseNameFromUtf8Path(const std::string& pathUtf8);
+
 // 去掉长路径前缀并统一斜杠；Windows 上还会转小写。只用来比较，不要拿去打开文件
 std::string NormalizePathForWaveformCompare(std::string path);
 

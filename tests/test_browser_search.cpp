@@ -134,7 +134,9 @@ int main() {
     // Settings load/save lives in AppSettingsStore.cpp, the browser list helpers in BrowserFileList.cpp.
     const std::string browserFileList = readTextFile("src/BrowserFileList.cpp");
     CHECK(!browserFileList.empty(), "source contract can read BrowserFileList.cpp");
-    const std::string mainCpp = readTextFile("src/main.cpp") + readTextFile("src/AppSettingsStore.cpp") +
+    // The folder navigation and folder tree files come first: their code sat above the UI code in main.cpp.
+    const std::string mainCpp = readTextFile("src/BrowserNavigation.cpp") +
+        readTextFile("src/main.cpp") + readTextFile("src/AppSettingsStore.cpp") +
         browserFileList;
     const std::string appStateHeader = readTextFile("src/AppState.h");
     const std::string browserPolicy = readTextFile("src/BrowserSystemFolderSearchPolicy.cpp");
@@ -259,7 +261,7 @@ int main() {
               mainCpp.find("BeginBrowserPathAudition(state, selectedFile, state.settings.autoplayOnSelect)") == std::string::npos,
               "browser system folder tree clicks never audition a selected path inline; the center file list owns inline audition");
         CHECK(mainCpp.find("RequestBrowserFolderClickAutoplay(state);") != std::string::npos &&
-              mainCpp.find("static void MaybeAutoplayFirstBrowserAudio(AppState& state,") != std::string::npos,
+              mainCpp.find("void MaybeAutoplayFirstBrowserAudio(AppState& state,") != std::string::npos,
               "browser folder clicks defer first-audio audition to the shared folder-autoplay wait slot");
         CHECK(mainCpp.find("state.folderAutoplayPending.Accept(aura::folder_autoplay::View::Browser,") != std::string::npos &&
               mainCpp.find("const auto& filteredRows = *filteredRowsPtr;") != std::string::npos &&
@@ -718,10 +720,10 @@ int main() {
                     : std::string();
             CHECK(dbArrowBody.find("state.viewMode != ViewMode::Browser") != std::string::npos,
                   "database list still owns the existing up/down selection path");
-            const size_t browserArrow = mainCpp.find("static void MoveBrowserAudioListSelectionByArrow");
+            const size_t browserArrow = mainCpp.find("void MoveBrowserAudioListSelectionByArrow");
             CHECK(browserArrow != std::string::npos,
                   "browser audio list has a dedicated up/down selection helper instead of remaining mouse-only");
-            const size_t browserArrowEnd = mainCpp.find("\nstatic ", browserArrow + 1);
+            const size_t browserArrowEnd = mainCpp.find("\n}", browserArrow);
             const std::string browserArrowBody =
                 (browserArrow != std::string::npos && browserArrowEnd != std::string::npos)
                     ? mainCpp.substr(browserArrow, browserArrowEnd - browserArrow)
@@ -776,8 +778,8 @@ int main() {
                   "Ctrl+Alt+C copy-path is available in Browser, not only Database/Favorites/Playlist");
             CHECK(copyShortcutBody.find("BuildBrowserSelectedAudioPaths") != std::string::npos,
                   "Browser Ctrl+Alt+C copies selected browser audio paths instead of database searchResults");
-            const size_t helper = mainCpp.find("static std::string BuildBrowserSelectedAudioPaths(AppState& state) {");
-            const size_t helperEnd = mainCpp.find("\nstatic ", helper + 1);
+            const size_t helper = mainCpp.find("std::string BuildBrowserSelectedAudioPaths(AppState& state) {");
+            const size_t helperEnd = mainCpp.find("\n}", helper);
             const std::string helperBody =
                 (helper != std::string::npos && helperEnd != std::string::npos)
                     ? mainCpp.substr(helper, helperEnd - helper)
