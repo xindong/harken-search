@@ -749,7 +749,7 @@ static void TestProToolsStartupAutoResetSurfaceContract() {
 
 static void TestSendToDawProcessingSuffixPreferenceContract() {
     TEST("Auro output processing suffix preference contract");
-    const std::string mainSource = LoadMainSourceForContract();
+    const std::string mainSource = LoadMainSourceForContract() + LoadSourceFile("src/AudioTransferExport.cpp");
     const std::string appStateHeader = LoadSourceFile("src/AppState.h");
     const std::string hostSendModel = LoadSourceFile("src/HostSendModel.cpp");
     if (mainSource.empty() || appStateHeader.empty() || hostSendModel.empty()) {

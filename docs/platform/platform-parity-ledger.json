@@ -1314,7 +1314,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\\\');|1",
+   "key": "src/AudioTransferExport.cpp|std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\\\');|1",
    "status": "mac-not-needed",
    "feature": "拖出/发送的路径写法",
    "reason": "BuildTransferPayloadForPaths 只在 Windows 把 / 换成反斜杠；macOS 用原生 / 路径，换了反而指向不存在的文件（BUG-20261221-MAC-LIST-DRAG-OUT）"

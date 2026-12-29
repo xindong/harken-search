@@ -920,7 +920,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
 
     def test_main_temp_drag_alias_lifecycle_uses_filesystem_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        cleanup = source.split("static void TrackTempDragFile", 1)[1].split("namespace drag_export", 1)[0]
+        source += (ROOT / "src" / "AudioTransferExport.cpp").read_text(encoding="utf-8")
+        cleanup = source.split("\nvoid TrackTempDragFile", 1)[1].split("namespace drag_export", 1)[0]
         self.assertIn("Platform::FileSystem::RemoveFile(g_tempDragFiles.front().path);", cleanup)
         self.assertIn("if (!g_tempDragFiles.front().owner)", cleanup)
         self.assertNotIn("DeleteFileW", cleanup)
@@ -1037,8 +1038,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_main_last_error_reads_use_system_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
         self.assertIn("Platform::LastSystemError()", source)
+        source += (ROOT / "src" / "AudioTransferExport.cpp").read_text(encoding="utf-8")
         unique_drag_body = source.split("static std::string MakeUniqueDragName", 1)[1].split(
-            "static void TrackTempDragFile", 1
+            "\nvoid TrackTempDragFile", 1
         )[0]
         self.assertNotIn("GetLastError()", source.replace(unique_drag_body, ""))
 
@@ -3862,9 +3864,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         header = (ROOT / "src" / "platform" / "system.h").read_text(encoding="utf-8")
         win32 = (ROOT / "src" / "platform" / "system_win32.cpp").read_text(encoding="utf-8")
         macos = (ROOT / "src" / "platform" / "system_macos.mm").read_text(encoding="utf-8")
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "AudioTransferExport.cpp").read_text(encoding="utf-8")
         body = source.split("static std::string MakeUniqueDragName", 1)[1].split(
-            "static void TrackTempDragFile", 1
+            "\nvoid TrackTempDragFile", 1
         )[0]
 
         self.assertIn("bool CanOpenExclusiveWritePath(", header)
@@ -4973,9 +4975,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
 
     def test_main_unique_drag_name_preserves_exclusive_probe_semantics(self) -> None:
         win32 = (ROOT / "src" / "platform" / "system_win32.cpp").read_text(encoding="utf-8")
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "AudioTransferExport.cpp").read_text(encoding="utf-8")
         body = source.split("static std::string MakeUniqueDragName", 1)[1].split(
-            "static void TrackTempDragFile", 1
+            "\nvoid TrackTempDragFile", 1
         )[0]
         pal_body = win32.split("bool CanOpenExclusiveWritePath", 1)[1].split(
             "namespace {", 1

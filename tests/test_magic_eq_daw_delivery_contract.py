@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src" / "main.cpp"
+TRANSFER = ROOT / "src" / "AudioTransferExport.cpp"
 ENGINE_H = ROOT / "src" / "AudioEngine.h"
 ENGINE_CPP = ROOT / "src" / "AudioEngine.cpp"
 
@@ -34,24 +35,25 @@ class MagicEqDawDeliveryContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.main = MAIN.read_text(encoding="utf-8")
+        cls.transfer = TRANSFER.read_text(encoding="utf-8")
         cls.engine_h = ENGINE_H.read_text(encoding="utf-8")
         cls.engine_cpp = ENGINE_CPP.read_text(encoding="utf-8")
 
     def test_enabled_magic_eq_makes_the_daw_payload_a_processed_copy(self) -> None:
         processing = region(
-            self.main,
+            self.transfer,
             "static bool TransferHasProcessing(const AudioEngine::TransferProcessingSnapshot& snapshot)",
             "static bool TransferHasRegion(",
         )
-        prepare = definition_after_prototype(
-            self.main,
-            "static bool PrepareCurrentAudioForTransfer(AudioEngine& engine,\n                                           std::vector<std::string>& outFiles,",
+        prepare = region(
+            self.transfer,
+            "bool PrepareCurrentAudioForTransfer(AudioEngine& engine,\n                                           std::vector<std::string>& outFiles,",
             "static bool TransferHasProcessing(",
         )
         build = region(
-            self.main,
-            "static bool BuildTransferPayloadForPaths(",
-            "static std::vector<std::string> BuildBrowserTransferSourcePaths(",
+            self.transfer,
+            "bool BuildTransferPayloadForPaths(",
+            "std::vector<std::string> BuildBrowserTransferSourcePaths(",
         )
         require_text(self, processing, "snapshot.magicEQ.enabled",
                      "enabled Magic EQ is not part of the processed-copy decision")
@@ -94,14 +96,14 @@ class MagicEqDawDeliveryContractTests(unittest.TestCase):
 
     def test_one_snapshot_flows_through_render_before_any_path_is_dispatched(self) -> None:
         render_helper = region(
-            self.main,
+            self.transfer,
             "static bool ExportFileWithCurrentTransferProcessing(",
-            "static bool BuildTransferPayloadForPaths(",
+            "bool BuildTransferPayloadForPaths(",
         )
         build_payload = region(
-            self.main,
-            "static bool BuildTransferPayloadForPaths(",
-            "static std::vector<std::string> BuildBrowserTransferSourcePaths(",
+            self.transfer,
+            "bool BuildTransferPayloadForPaths(",
+            "std::vector<std::string> BuildBrowserTransferSourcePaths(",
         )
         send = region(
             self.main,
@@ -122,9 +124,9 @@ class MagicEqDawDeliveryContractTests(unittest.TestCase):
                         send.index("DispatchPreparedSendToDAW"))
 
     def test_current_file_drag_uses_the_same_magic_eq_preparation_gate(self) -> None:
-        prepare = definition_after_prototype(
-            self.main,
-            "static bool PrepareCurrentAudioForTransfer(AudioEngine& engine,\n                                           std::vector<std::string>& outFiles,",
+        prepare = region(
+            self.transfer,
+            "bool PrepareCurrentAudioForTransfer(AudioEngine& engine,\n                                           std::vector<std::string>& outFiles,",
             "static bool TransferHasProcessing(",
         )
         require_text(self, prepare, "engine.exportRegion(",
