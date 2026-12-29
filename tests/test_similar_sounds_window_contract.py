@@ -316,20 +316,21 @@ for required in (
 assert "const bool loadedThis = state.audioEngine.isLoaded()" in space_handler
 assert "if (!loadedThis)" in space_handler
 
-# Similar-result cache misses participate in the same visible-work contract as
-# central-list rows. Registration must happen before enqueueing, otherwise the
-# post-render submission pump drops the urgent request as stale.
-cache_miss = results_table[
-    results_table.index("if (cacheIt == state.waveformCache.end())"):
-    results_table.index("} else {", results_table.index("if (cacheIt == state.waveformCache.end())"))
-]
-assert "state.visibleFilePaths.insert(row.filePath)" in cache_miss
-assert cache_miss.index("state.visibleFilePaths.insert(row.filePath)") < \
-    cache_miss.index("state.addPendingWaveform(row.filePath, true)")
+# Mark the actual visible cell before either the cache-hit or miss branch.
+# The set is shared by the result pumps and count-limited eviction.
+assert "ImGui::IsRectVisible(ImVec2(waveWidth, waveHeight))" in results_table
+assert results_table.index("if (waveVisible) state.visibleFilePaths.insert(row.filePath)") < \
+    results_table.index("if (!waveVisible || cacheIt == state.waveformCache.end())")
+assert "if (waveVisible) state.addPendingWaveform(row.filePath, true)" in results_table
+assert "state.memoryBudget->updateUsage(MemoryBudget::CacheType::Waveform, row.filePath)" in results_table
+for filename in ("AppFrameLoop.cpp", "main.cpp", "AsyncSearchRefreshMemoryStateAdapter.cpp"):
+    consumer = (ROOT / "src" / filename).read_text(encoding="utf-8")
+    assert "EvictFallbackMiniWaveform(state)" in consumer
 
 # Decode completion uses the frame's cross-window visibility set. Checking
 # only central searchResults would discard successful Similar Sounds decodes.
 frame_loop = (ROOT / "src" / "AppFrameLoop.cpp").read_text(encoding="utf-8")
+assert "state.previousVisibleFilePaths.swap(state.visibleFilePaths)" in frame_loop
 visibility_start = frame_loop.index("bool isStillVisiblePageItem")
 visibility_end = frame_loop.index("const bool isLoadedFileResult", visibility_start)
 completion_visibility = frame_loop[visibility_start:visibility_end]

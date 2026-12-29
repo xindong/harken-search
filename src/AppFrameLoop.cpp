@@ -13,6 +13,7 @@
 #include "RelinkWorkflow.h"
 #include "CoverKeyCachePersistenceWorkflow.h"
 #include "WaveformCachePolicy.h"
+#include "WaveformCacheRemoval.h"
 #include "WaveformPrewarmPolicy.h"
 #include "WorkerThreadPolicy.h"
 #include "platform/audio_data_source.h"
@@ -825,6 +826,7 @@ void FinishCoverRefresh(AppState& state, const CoverRefreshSignals& signals) {
 }
 
 void BeginUiFrame(AppState& state) {
+    state.previousVisibleFilePaths.swap(state.visibleFilePaths);
     state.visibleFilePaths.clear();
 
     // 启动暖机：前 3 帧轻量绘制，避免首帧 6s+ 卡顿（列表/封面墙分帧加载）
@@ -1173,7 +1175,7 @@ static void PumpFrameWaveforms(AppState& state, bool isMouseIdle, WaveformFrameP
                     DIAG_ACTION_FMT("MiniWave", "dataCacheTrim size=%zu limit=%d",
                                     state.waveformCache.size(),
                                     AppState::MAX_WAVEFORM_CACHE_SIZE);
-                    state.waveformCache.erase(state.waveformCache.begin());
+                    aura::waveform::EvictFallbackMiniWaveform(state);
                 }
             }
             InvalidateMiniWaveTextureAfterFrame(result.filePath);

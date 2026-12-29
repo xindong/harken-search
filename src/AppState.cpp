@@ -1421,6 +1421,7 @@ void AppState::clearPendingWaveforms(bool cancelWorker) {
     waveformNormalPending.clear();
     waveformPendingSet.clear();
     visibleFilePaths.clear();
+    previousVisibleFilePaths.clear();
     // Drop the meter follow-up dedup set: any in-flight meterOnly request is
     // about to be cancelled below, so a stale entry would prevent the next
     // visible-mini result from re-enqueueing meter computation indefinitely.

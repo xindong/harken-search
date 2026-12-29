@@ -56542,7 +56542,7 @@ static void PumpFrameResults(AppState& state) {
                     DIAG_ACTION_FMT("MiniWave", "dataCacheTrim size=%zu limit=%d",
                                     state.waveformCache.size(),
                                     AppState::MAX_WAVEFORM_CACHE_SIZE);
-                    state.waveformCache.erase(state.waveformCache.begin());
+                    aura::waveform::EvictFallbackMiniWaveform(state);
                 }
                 // Invalidate stale GPU texture so it regenerates from new data
                 InvalidateMiniWaveTextureAfterFrame(res.filePath);
