@@ -10,10 +10,10 @@ assert SOURCE_PATH.is_file(), f"missing source: {SOURCE_PATH}"
 
 HEADER = HEADER_PATH.read_text(encoding="utf-8")
 SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
-# The rebuild entry points live in WaveformRebuildControl.cpp, split out of main.cpp.
+# The rebuild lives in WaveformRebuildControl.cpp and WaveformRebuildJobs.cpp, split out of main.cpp.
 MAIN = "\n".join(
     (ROOT / "src" / name).read_text(encoding="utf-8")
-    for name in ("main.cpp", "WaveformRebuildControl.cpp")
+    for name in ("main.cpp", "WaveformRebuildControl.cpp", "WaveformRebuildJobs.cpp")
 )
 RECOVERY_ADAPTER = (
     ROOT / "src/WaveformRebuildCancellationRecoveryStateAdapter.cpp"

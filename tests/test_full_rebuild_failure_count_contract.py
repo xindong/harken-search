@@ -20,7 +20,7 @@ def test_worker_marks_full_rebuild_results():
 def test_failed_full_rebuild_result_reaches_the_completion_notice():
     main = "\n".join(
         (ROOT / "src" / name).read_text(encoding="utf-8")
-        for name in ("main.cpp", "WaveformRebuildControl.cpp")
+        for name in ("main.cpp", "WaveformRebuildControl.cpp", "WaveformRebuildJobs.cpp")
     )
     task_ui = (ROOT / "src/LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
     frame = (ROOT / "src/AppFrameLoop.cpp").read_text(encoding="utf-8")
@@ -41,11 +41,11 @@ def test_rebuild_does_not_close_before_the_last_result_is_read():
     # The frame reads worker results before it pumps the rebuild. A file that
     # finished in between used to let the rebuild close with its result unread,
     # so the last failure never reached the count.
-    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    jobs = (ROOT / "src/WaveformRebuildJobs.cpp").read_text(encoding="utf-8")
     assert (
         "(size_t)state.waveformWorker.pendingCount() +\n"
         "            (size_t)state.waveformWorker.undeliveredResultCount();"
-    ) in main
+    ) in jobs
     source = (ROOT / "src/AsyncWorker.cpp").read_text(encoding="utf-8")
     body = source.split("int WaveformWorker::undeliveredResultCount() const {", 1)[1].split("\n}", 1)[0]
     assert "m_resultQueue.size()" in body

@@ -623,7 +623,9 @@ int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
     // The native drain wait and the completion state live in ScanCompletionStatus.cpp; the scan thread stays in main.cpp.
     const std::string completionStatusSource = readSourceFile("src/ScanCompletionStatus.cpp");
     check(!completionStatusSource.empty(), "native scan completion source is readable", failures);
-    const std::string nativeSource = readSourceFile("src/main.cpp") + completionStatusSource;
+    // The scan drain pump lives in WaveformRebuildJobs.cpp, split out of main.cpp.
+    const std::string nativeSource = readSourceFile("src/main.cpp") + completionStatusSource +
+                                     readSourceFile("src/WaveformRebuildJobs.cpp");
     const std::string qaSource = readSourceFile("src/WindowsMain.cpp");
     const std::string frameLoopSource = readSourceFile("src/AppFrameLoop.cpp");
     const std::string scanPresentationSource = readSourceFile("src/ScanDialogPresentation.h");

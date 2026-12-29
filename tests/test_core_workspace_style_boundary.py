@@ -42,6 +42,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "ResultsTableColumns.cpp",
     ROOT / "src" / "MiniWaveTextureCache.cpp",
     ROOT / "src" / "CoverMetadataJobs.cpp",
+    ROOT / "src" / "WaveformRebuildJobs.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

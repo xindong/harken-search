@@ -2,7 +2,7 @@
 
 // 补波形的控制逻辑：开始全量或增量重建、空闲时自动补素材、小波形格式升级。
 // 全部只在 UI 线程调用，不保存传入的 AppState。
-// 两个状态变量定义在 main.cpp，逐帧推进（PumpWaveformRebuild 等）也还在那里。
+// 两个状态变量定义在 WaveformRebuildJobs.cpp，逐帧推进（PumpWaveformRebuild 等）也在那里。
 
 #include "SelectedWaveformRebuildWorkflow.h"
 #include "WaveformRebuildRuntimeState.h"

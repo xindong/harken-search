@@ -39,12 +39,15 @@ def test_cancellation_recovery_files_and_registration_exist():
 
 
 def test_cancellation_recovery_owns_the_ordered_cancel_transaction():
-    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    main = "\n".join(
+        (ROOT / "src" / name).read_text(encoding="utf-8")
+        for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+    )
     adapter = required(
         ROOT / "src/WaveformRebuildCancellationRecoveryStateAdapter.cpp",
         "state adapter source",
     )
-    pump = braced_block(main, "static void PumpWaveformRebuild(AppState& state)")
+    pump = braced_block(main, "void PumpWaveformRebuild(AppState& state)")
     cancel = braced_block(pump, "if (state.waveformRebuildCancel)")
 
     assert pump.index("if (!state.waveformRebuildActive) return") < pump.index(

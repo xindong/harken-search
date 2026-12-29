@@ -7069,7 +7069,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_waveform_rebuild_runtime_state_owns_reset_and_private_modes(self) -> None:
         main = "\n".join(
             (ROOT / "src" / name).read_text(encoding="utf-8")
-            for name in ("main.cpp", "WaveformRebuildControl.cpp")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp", "WaveformRebuildJobs.cpp")
         )
         header = (ROOT / "src/WaveformRebuildRuntimeState.h").read_text(
             encoding="utf-8"
@@ -7102,7 +7102,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_batch_selector_owns_database_query_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildBatchSelector.h").read_text(
             encoding="utf-8"
         )
@@ -7113,7 +7116,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         pump = self._function_body(
-            main, "static void PumpWaveformRebuild(AppState& state)"
+            main, "void PumpWaveformRebuild(AppState& state)"
         )
 
         self.assertEqual(main.count("SelectWaveformRebuildBatch("), 0)
@@ -7146,7 +7149,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_failure_persistence_owns_previous_failure_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildFailurePersistence.h").read_text(
             encoding="utf-8"
         )
@@ -7157,7 +7163,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         pump = self._function_body(
-            main, "static void PumpWaveformRebuild(AppState& state)"
+            main, "void PumpWaveformRebuild(AppState& state)"
         )
 
         self.assertEqual(main.count("PersistPreviousWaveformRebuildFailure("), 0)
@@ -7190,7 +7196,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_request_submission_owns_worker_routing(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildRequestSubmission.h").read_text(
             encoding="utf-8"
         )
@@ -7204,10 +7213,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             ROOT / "src/SelectedWaveformRebuildWorkflow.cpp"
         ).read_text(encoding="utf-8")
         full_pump = self._function_body(
-            main, "static void PumpWaveformRebuild(AppState& state)"
+            main, "void PumpWaveformRebuild(AppState& state)"
         )
         selected_pump = self._function_body(
-            main, "static void PumpSelectedWaveformRebuild(AppState& state)"
+            main, "void PumpSelectedWaveformRebuild(AppState& state)"
         )
 
         self.assertEqual(main.count("SubmitWaveformRebuildRequest("), 0)
@@ -7242,7 +7251,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_adaptive_mini_format_finalization_owns_terminal_transitions(self) -> None:
         main = "\n".join(
             (ROOT / "src" / name).read_text(encoding="utf-8")
-            for name in ("main.cpp", "WaveformRebuildControl.cpp")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp", "WaveformRebuildJobs.cpp")
         )
         header = (ROOT / "src/AdaptiveMiniWaveformFormatFinalization.h").read_text(
             encoding="utf-8"
@@ -7260,7 +7269,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             main, "void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
         )
         pump = self._function_body(
-            main, "static void PumpWaveformRebuild(AppState& state)"
+            main, "void PumpWaveformRebuild(AppState& state)"
         )
 
         self.assertEqual(main.count("FinalizeAdaptiveMiniWaveformFormat("), 1)
@@ -7380,10 +7389,13 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_pump_gate_owns_admission_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildPumpGate.h").read_text(encoding="utf-8")
         source = (ROOT / "src/WaveformRebuildPumpGate.cpp").read_text(encoding="utf-8")
-        pump = self._function_body(main, "static void PumpWaveformRebuild(AppState& state)")
+        pump = self._function_body(main, "void PumpWaveformRebuild(AppState& state)")
 
         self.assertEqual(main.count("EvaluateWaveformRebuildCapacityGate("), 1)
         self.assertEqual(main.count("ShouldSampleWaveformRebuildDrain("), 1)
@@ -7420,14 +7432,17 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_record_workflow_owns_record_transition(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildRecordWorkflow.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/WaveformRebuildRecordWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        pump = self._function_body(main, "static void PumpWaveformRebuild(AppState& state)")
+        pump = self._function_body(main, "void PumpWaveformRebuild(AppState& state)")
 
         self.assertEqual(pump.count("ProcessNextWaveformRebuildRecord("), 1)
         for removed in (
@@ -7464,14 +7479,17 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_batch_lifecycle_owns_load_transaction(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildBatchLifecycle.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/WaveformRebuildBatchLifecycle.cpp").read_text(
             encoding="utf-8"
         )
-        pump = self._function_body(main, "static void PumpWaveformRebuild(AppState& state)")
+        pump = self._function_body(main, "void PumpWaveformRebuild(AppState& state)")
 
         self.assertEqual(pump.count("LoadWaveformRebuildBatchLifecycle("), 1)
         for removed in (
@@ -7502,7 +7520,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_cancellation_recovery_owns_cancel_transaction(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (
             ROOT / "src/WaveformRebuildCancellationRecovery.h"
         ).read_text(encoding="utf-8")
@@ -7512,7 +7533,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         adapter = (
             ROOT / "src/WaveformRebuildCancellationRecoveryStateAdapter.cpp"
         ).read_text(encoding="utf-8")
-        pump = self._function_body(main, "static void PumpWaveformRebuild(AppState& state)")
+        pump = self._function_body(main, "void PumpWaveformRebuild(AppState& state)")
         cancel = pump.split("if (state.waveformRebuildCancel)", 1)[1].split(
             "const int capacityWorkerPending", 1
         )[0]
@@ -7551,7 +7572,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_scan_waveform_backfill_drain_owns_state_machine(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/ScanWaveformBackfillDrainWorkflow.h").read_text(
             encoding="utf-8"
         )
@@ -7559,7 +7583,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         pump = self._function_body(
-            main, "static void PumpScanWaveformBackfillQueue(AppState& state)"
+            main, "void PumpScanWaveformBackfillQueue(AppState& state)"
         )
 
         self.assertEqual(pump.count("DrainScanWaveformBackfillQueue("), 1)
@@ -7599,7 +7623,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_selected_waveform_rebuild_workflow_owns_state_machine(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/SelectedWaveformRebuildWorkflow.h").read_text(
             encoding="utf-8"
         )
@@ -7607,7 +7634,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         pump = self._function_body(
-            main, "static void PumpSelectedWaveformRebuild(AppState& state)"
+            main, "void PumpSelectedWaveformRebuild(AppState& state)"
         )
 
         self.assertEqual(

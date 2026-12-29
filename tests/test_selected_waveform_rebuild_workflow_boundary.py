@@ -10,10 +10,10 @@ assert SOURCE_PATH.is_file(), f"missing source: {SOURCE_PATH}"
 
 HEADER = HEADER_PATH.read_text(encoding="utf-8")
 SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
-# The rebuild entry points live in WaveformRebuildControl.cpp, split out of main.cpp.
+# The rebuild lives in WaveformRebuildControl.cpp and WaveformRebuildJobs.cpp, split out of main.cpp.
 MAIN = "\n".join(
     (ROOT / "src" / name).read_text(encoding="utf-8")
-    for name in ("main.cpp", "WaveformRebuildControl.cpp")
+    for name in ("main.cpp", "WaveformRebuildControl.cpp", "WaveformRebuildJobs.cpp")
 )
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
@@ -71,16 +71,16 @@ for forbidden in (
     assert forbidden not in HEADER, forbidden
     assert forbidden not in SOURCE, forbidden
 
-pump = function_body(MAIN, "static void PumpSelectedWaveformRebuild(AppState& state)")
+pump = function_body(MAIN, "void PumpSelectedWaveformRebuild(AppState& state)")
 start = function_body(
     MAIN,
-    "static void RebuildWaveformsForSelected(AppState& state, const std::vector<AudioRecord>& records)",
+    "void RebuildWaveformsForSelected(AppState& state, const std::vector<AudioRecord>& records)",
 )
 explicit = function_body(
     MAIN,
     "static bool StartWaveformRebuild(AppState& state,",
 )
-current = function_body(MAIN, "static void RebuildCurrentFileMainWaveform(AppState& state)")
+current = function_body(MAIN, "void RebuildCurrentFileMainWaveform(AppState& state)")
 WINMAIN = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
 
 assert MAIN.count("g_selectedWaveformRebuildWorkflow") >= 4

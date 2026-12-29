@@ -199,7 +199,13 @@ static void checkScanDialogPrecomputeControlContract() {
     check(!scanPresentation.empty(), "scan dialog projection is readable");
     check(source.find("ImGui::Checkbox(L(Scan_PrecomputeCheckbox), &state.settings.cacheWaveformsOnScan)") == std::string::npos,
           "Scan dialog no longer lets scan-time UI change library waveform policy");
-    check(source.find("getWaveformCacheMode()") != std::string::npos,
+    // The cache-mode reads live with the rebuild code in WaveformRebuildJobs.cpp.
+    const std::string rebuildJobs = readFirstExistingTextFile({
+        "src/WaveformRebuildJobs.cpp",
+        "../src/WaveformRebuildJobs.cpp",
+        "../../src/WaveformRebuildJobs.cpp",
+    });
+    check((source + rebuildJobs).find("getWaveformCacheMode()") != std::string::npos,
           "Scan dialog reads current library waveform cache policy");
     check(source.find("const bool precomputeWaveforms = state.settings.cacheWaveformsOnScan;") != std::string::npos,
           "BDD: Native scan thread now respects the scan strategy toggle for mini waveform precompute");
@@ -793,8 +799,14 @@ static void checkIncrementalWaveformMenuFillsMiniOnlyContract() {
     check(startBody.find("Waveform mini-only rebuild started") != std::string::npos,
           "BDD: Fill missing waveforms diagnostics use mini-only wording instead of generic incremental wording");
 
+    const std::string jobs = readFirstExistingTextFile({
+        "src/WaveformRebuildJobs.cpp",
+        "../src/WaveformRebuildJobs.cpp",
+        "../../src/WaveformRebuildJobs.cpp",
+    });
+    check(!jobs.empty(), "WaveformRebuildJobs.cpp source is readable for incremental waveform menu contract");
     const std::string pumpBody =
-        extractFunctionBody(source, "static void PumpWaveformRebuild(AppState& state)");
+        extractFunctionBody(jobs, "void PumpWaveformRebuild(AppState& state)");
     check(!pumpBody.empty(), "PumpWaveformRebuild body can be inspected");
     const std::string batchLifecycle = readFirstExistingTextFile({
         "src/WaveformRebuildBatchLifecycle.cpp",
@@ -858,17 +870,23 @@ static void checkManualWaveformRebuildClickPathContract() {
     check(!selectedWorkflow.empty(),
           "SelectedWaveformRebuildWorkflow.cpp source is readable for frame-budget contract");
 
+    const std::string jobs = readFirstExistingTextFile({
+        "src/WaveformRebuildJobs.cpp",
+        "../src/WaveformRebuildJobs.cpp",
+        "../../src/WaveformRebuildJobs.cpp",
+    });
+    check(!jobs.empty(), "WaveformRebuildJobs.cpp source is readable for manual waveform rebuild click-path contract");
     const std::string currentBody =
-        extractFunctionBody(source, "static void RebuildCurrentFileMainWaveform(AppState& state)");
+        extractFunctionBody(jobs, "void RebuildCurrentFileMainWaveform(AppState& state)");
     check(!currentBody.empty(), "RebuildCurrentFileMainWaveform body can be inspected");
     check(currentBody.find("state.audioEngine.stop()") == std::string::npos,
           "BDD: menu-bar current-file waveform rebuild must not stop playback on the UI click path");
     check(currentBody.find("g_selectedWaveformRebuildWorkflow.queueCurrentFile(") != std::string::npos &&
               selectedWorkflow.find("SubmitWaveformRebuildRequest(") != std::string::npos &&
-              source.find("g_selectedWaveformRebuildWorkflow.pump(") != std::string::npos,
+              jobs.find("g_selectedWaveformRebuildWorkflow.pump(") != std::string::npos,
           "BDD: current-file waveform rebuild queues policy-aware worker work asynchronously");
     check(selectedWorkflow.find("effects.forceLoadedItem(item)") != std::string::npos &&
-              source.find("state_.audioEngine.forceRegenerateWaveform(") != std::string::npos,
+              jobs.find("state_.audioEngine.forceRegenerateWaveform(") != std::string::npos,
           "BDD: current-file waveform rebuild refreshes the visible main waveform asynchronously");
 
     const size_t menuPos = source.find("if (ImGui::MenuItem(L(Misc_RebuildCurrentWave)))");
@@ -884,7 +902,7 @@ static void checkManualWaveformRebuildClickPathContract() {
           "BDD: menu-bar current waveform rebuild click path does not synchronously stop AudioEngine");
 
     const std::string selectedPump =
-        extractFunctionBody(source, "static void PumpSelectedWaveformRebuild(AppState& state)");
+        extractFunctionBody(jobs, "void PumpSelectedWaveformRebuild(AppState& state)");
     check(selectedWorkflow.find("constexpr std::size_t kPerFrame = 4;") != std::string::npos &&
               selectedWorkflow.find("queue_.pump(kPerFrame") != std::string::npos &&
               selectedPump.find("g_selectedWaveformRebuildWorkflow.pump(") != std::string::npos,
