@@ -6285,11 +6285,46 @@
       "ja": "現在のサウンド"
     },
     {
+      "id": "Similar_More",
+      "type": "ui",
+      "zh": "更多 ▾",
+      "en": "More ▾",
+      "ja": "詳細 ▾"
+    },
+    {
+      "id": "Similar_Less",
+      "type": "ui",
+      "zh": "更多 ▴",
+      "en": "More ▴",
+      "ja": "詳細 ▴"
+    },
+    {
       "id": "Similar_Find",
       "type": "ui",
-      "zh": "查找相似音效",
-      "en": "Find similar sounds",
-      "ja": "類似サウンドを検索"
+      "zh": "查找相似",
+      "en": "Find similar",
+      "ja": "類似を検索"
+    },
+    {
+      "id": "Similar_FindShort",
+      "type": "ui",
+      "zh": "查找",
+      "en": "Find",
+      "ja": "検索"
+    },
+    {
+      "id": "Similar_NextBatchShort",
+      "type": "ui",
+      "zh": "换一批",
+      "en": "Next",
+      "ja": "次へ"
+    },
+    {
+      "id": "Similar_CancelShort",
+      "type": "ui",
+      "zh": "取消",
+      "en": "Cancel",
+      "ja": "中止"
     },
     {
       "id": "Similar_Indexing",
