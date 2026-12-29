@@ -8,6 +8,7 @@ MOVED_UI = "".join(
     for name in (
         "LibraryTaskProgressUi.cpp",
         "MagicEqBar.cpp",
+        "WorkspaceSplitters.cpp",
     )
 )
 
@@ -73,7 +74,7 @@ def test_transport_and_waveform_controls_publish_granular_annotation_zones():
         "splitter.waveform",
         "sidebar.filter",
     ):
-        assert f'"{key}"' in main
+        assert f'"{key}"' in main + MOVED_UI
 
     assert '"file.row.browser."' in main
     assert '"file.row.database."' in main

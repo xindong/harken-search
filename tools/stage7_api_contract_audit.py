@@ -30,6 +30,7 @@ REVIEWED_CONTRACTS = {
     "src/AudioTransferExport.h": "tests/test_magic_eq_daw_delivery_contract.py",
     "src/AppSettingsStore.h": "tests/test_settings_migration_boundary.py",
     "src/MagicEqBar.h": "tests/test_magic_eq_ui_contract.py",
+    "src/WorkspaceSplitters.h": "tests/test_waveform_splitter_contract.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

@@ -12,6 +12,8 @@ CMAKE = ROOT / "CMakeLists.txt"
 BEHAVIOR = ROOT / "cmake" / "harken_search_behavior_tests.cmake"
 MAIN_CPP = ROOT / "src" / "main.cpp"
 SETTINGS_STORE_CPP = ROOT / "src" / "AppSettingsStore.cpp"
+SPLITTERS_CPP = ROOT / "src" / "WorkspaceSplitters.cpp"
+SPLITTERS_HEADER = ROOT / "src" / "WorkspaceSplitters.h"
 # UI code split out of main.cpp stays under the same scrollbar rules.
 MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "LibraryTaskProgressUi.cpp",
@@ -21,6 +23,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "AudioTransferExport.cpp",
     ROOT / "src" / "AppSettingsStore.cpp",
     ROOT / "src" / "MagicEqBar.cpp",
+    ROOT / "src" / "WorkspaceSplitters.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
@@ -42,6 +45,18 @@ def between(text: str, start: str, end: str) -> str:
     start_index = text.index(start)
     end_index = text.index(end, start_index)
     return text[start_index:end_index]
+
+
+def vertical_splitter_source() -> str:
+    return between(read(SPLITTERS_CPP), "bool VerticalSplitter(", "// Draw a horizontal splitter")
+
+
+def horizontal_splitter_source() -> str:
+    """HorizontalSplitter ends WorkspaceSplitters.cpp; the dock code that used to follow it stays in main.cpp."""
+    splitters = read(SPLITTERS_CPP)
+    return splitters[splitters.index("bool HorizontalSplitter("):] + between(
+        read(MAIN_CPP), "aura::ui::dock::DockLayout g_dockLayout;", "// Begin a dockable panel"
+    )
 
 
 def test_native_workspace_units_exist_and_are_registered_once():
@@ -404,10 +419,8 @@ def test_all_resize_handles_share_the_three_dot_grip_logic():
     assert "DrawThreeDotSplitterGrip" in shell_source
     assert "drawList->AddLine" not in between(shell_source, "void ModuleWindowShellScope::drawResizeAffordance()", "ModuleWindowShellScope::~ModuleWindowShellScope")
     assert "DrawThreeDotSplitterGrip" in main
-    vertical = between(main, "bool VerticalSplitter(", "// Draw a horizontal splitter")
-    horizontal_start = main.rindex("bool HorizontalSplitter(")
-    horizontal_end = main.index("// Begin a dockable panel", horizontal_start)
-    horizontal = main[horizontal_start:horizontal_end]
+    vertical = vertical_splitter_source()
+    horizontal = horizontal_splitter_source()
     assert "DrawThreeDotSplitterGrip" in vertical
     assert "DrawThreeDotSplitterGrip" in horizontal
     assert "ResolveThreeDotSplitterColor" in vertical
@@ -428,14 +441,13 @@ def test_sidebar_rail_and_active_content_keep_the_original_internal_spacing():
 def test_docked_workspace_seams_share_the_reference_gap_without_shrinking_resize_targets():
     main = read(MAIN_CPP)
     shell = between(main, "auto drawDockModuleShell", "const ImVec2 laneEnd")
-    vertical = between(main, "bool VerticalSplitter(", "// Draw a horizontal splitter")
+    vertical = vertical_splitter_source()
     assert "const float splitterWidth = WorkspacePanelGapPx() * 0.5f;" in main
     assert "layout.insetL = splitterWidth;" in shell
     assert "layout.insetR = splitterWidth;" in shell
-    assert "kWorkspaceColumnSplitterHitWidth = 12.0f" in main
+    assert "kWorkspaceColumnSplitterHitWidth = 12.0f" in read(SPLITTERS_HEADER)
     assert 'InvisibleButton("##ResizeHit", ImVec2(kWorkspaceColumnSplitterHitWidth, height))' in vertical
-    horizontal_start = main.rindex("bool HorizontalSplitter(")
-    horizontal = main[horizontal_start:main.index("// Begin a dockable panel", horizontal_start)]
+    horizontal = horizontal_splitter_source()
     assert "if (!waveformSplitter &&" in horizontal
 
     meter = between(main, "// Meter resize handle", "// AUDITION_NATIVE_EXCEPTION: waveform-derived-meter")
@@ -447,14 +459,13 @@ def test_docked_workspace_seams_share_the_reference_gap_without_shrinking_resize
 
 def test_workspace_splitter_dots_use_their_window_layer_below_covering_tools():
     main = read(MAIN_CPP)
-    vertical = between(main, "bool VerticalSplitter(", "// Draw a horizontal splitter")
-    horizontal_start = main.rindex("bool HorizontalSplitter(")
-    horizontal = main[horizontal_start:main.index("// Begin a dockable panel", horizontal_start)]
+    vertical = vertical_splitter_source()
+    horizontal = horizontal_splitter_source()
     fallback = between(main, "for (int column = 0; column < 2; ++column)", "if (g_dockTestBandHintsVisible)")
     for splitter in (vertical, horizontal, fallback):
         assert "GetWindowDrawList()" in splitter
         assert "GetForegroundDrawList" not in splitter
-    overlay_order = between(main, "static void LayerWorkspaceSplitterOverlays(", "// Draw a vertical splitter")
+    overlay_order = between(read(SPLITTERS_CPP), "void LayerWorkspaceSplitterOverlays(", "// Draw a vertical splitter")
     assert "ImGui::BringWindowToDisplayBehind(overlay, occluder)" in overlay_order
     assert "window->OuterRectClipped.Overlaps(overlay->OuterRectClipped)" in overlay_order
     assert "ImGuiWindowFlags_Popup" in overlay_order
@@ -541,7 +552,7 @@ def test_lapis_blue_chrome_avoids_white_search_and_black_transport_seams():
     assert "s.transportBarBG         = H(0xff000000)" not in builtin
     assert "const ImVec2 tableMin(winPos.x, ImGui::GetCursorScreenPos().y);" in main
     assert "ImGui::GetWindowPos().x + ImGui::GetWindowSize().x" in main
-    assert "splitterLaneSurface" not in between(main, "bool VerticalSplitter(", "// Draw a horizontal splitter")
+    assert "splitterLaneSurface" not in vertical_splitter_source()
     for theme in ("Dark", "Ocean", "RoseCedar", "JadeMist"):
         assert f"case AppTheme::{theme}:" in main
 
@@ -1088,11 +1099,7 @@ def test_native_scrollbars_use_independent_region_visibility_gates():
     assert "BeginTransientScrollbarTable(resultsTableName," in main
     assert "reportInteraction(ImGui::GetTime())" not in main
 
-    vertical_splitter = between(
-        main,
-        "bool VerticalSplitter(",
-        "// Draw a horizontal splitter and handle dragging to resize",
-    )
+    vertical_splitter = vertical_splitter_source()
     assert "TransientScrollbarController" not in vertical_splitter
     assert "reportInteraction" not in vertical_splitter
     assert "DrawThreeDotSplitterGrip" in vertical_splitter
