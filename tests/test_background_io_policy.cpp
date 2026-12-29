@@ -460,6 +460,7 @@ void TestCoverWallLocalCooldownOnlyTracksConfirmedFailuresContract() {
     const auto mainPath = root / "src" / "main.cpp";
     const auto windowsMainPath = root / "src" / "WindowsMain.cpp";
     const auto failurePolicyPath = root / "src" / "CoverWallFailureCooldownPolicy.cpp";
+    const auto completionStatusPath = root / "src" / "ScanCompletionStatus.cpp";
 
     const auto facetsAdapterPath = std::filesystem::path(__FILE__).parent_path().parent_path() /
                                    "src" / "AsyncSearchRefreshFacetsAdapter.cpp";
@@ -470,11 +471,14 @@ void TestCoverWallLocalCooldownOnlyTracksConfirmedFailuresContract() {
     std::ifstream stateAdapterInput(stateAdapterPath);
     std::ifstream windowsMainInput(windowsMainPath);
     std::ifstream failurePolicyInput(failurePolicyPath);
+    std::ifstream completionStatusInput(completionStatusPath);
     Check(mainInput.good(),
           "BDD: Given cover-wall cooldown contract validation runs, main.cpp can be opened");
+    Check(completionStatusInput.good(),
+          "BDD: Given cover-wall cooldown contract validation runs, ScanCompletionStatus.cpp can be opened");
     Check(windowsMainInput.good(),
           "BDD: Given cover-wall cooldown contract validation runs, WindowsMain.cpp can be opened");
-    if (!mainInput.good() || !windowsMainInput.good()) {
+    if (!mainInput.good() || !completionStatusInput.good() || !windowsMainInput.good()) {
         return;
     }
 
@@ -484,6 +488,8 @@ void TestCoverWallLocalCooldownOnlyTracksConfirmedFailuresContract() {
     mainBuffer << mainInput.rdbuf();
     windowsMainBuffer << windowsMainInput.rdbuf();
     failurePolicyBuffer << failurePolicyInput.rdbuf();
+    // The first-screen cover pump lives in ScanCompletionStatus.cpp, the visible cells in main.cpp.
+    mainBuffer << completionStatusInput.rdbuf();
     const std::string mainSource = mainBuffer.str();
     const std::string windowsMainSource = windowsMainBuffer.str();
     const std::string failurePolicySource = failurePolicyBuffer.str();

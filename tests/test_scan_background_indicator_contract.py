@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+COMPLETION = (ROOT / "src/ScanCompletionStatus.cpp").read_text(encoding="utf-8")
 TASK_UI = (ROOT / "src/LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
 APP_STATE = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
 CMAKE = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
@@ -13,15 +14,15 @@ class ScanBackgroundIndicatorContract(unittest.TestCase):
     def test_indicator_is_registered_and_observes_existing_scan_truth(self):
         self.assertIn("TestScanBackgroundIndicatorContract", CMAKE)
         self.assertIn("tests/test_scan_background_indicator_contract.py", CMAKE)
-        self.assertIn("static bool ScanActivityIndicatorVisible", MAIN)
-        self.assertIn("state.isScanning.load", MAIN)
-        self.assertIn("state.scanCompletionPending.load", MAIN)
-        self.assertIn("ScanReadyToWorkPendingAny(state)", MAIN)
+        self.assertIn("bool ScanActivityIndicatorVisible", COMPLETION)
+        self.assertIn("state.isScanning.load", COMPLETION)
+        self.assertIn("state.scanCompletionPending.load", COMPLETION)
+        self.assertIn("ScanReadyToWorkPendingAny(state)", COMPLETION)
 
     def test_fast_scan_background_queue_keeps_indicator_visible_until_drained(self):
-        start = MAIN.index("static bool ScanActivityIndicatorVisible")
-        end = MAIN.index("static void DrawScanActivityIndicator", start)
-        visibility = MAIN[start:end]
+        start = COMPLETION.index("bool ScanActivityIndicatorVisible")
+        end = COMPLETION.index("static void DrawScanActivityIndicator", start)
+        visibility = COMPLETION[start:end]
         self.assertIn(
             "state.scanMiniWaveformsContinueInBackground.load",
             visibility,
@@ -39,9 +40,9 @@ class ScanBackgroundIndicatorContract(unittest.TestCase):
         self.assertNotIn(".store(", visibility)
 
     def test_pause_suppresses_indicator_before_active_or_durable_checks(self):
-        start = MAIN.index("static bool ScanActivityIndicatorVisible")
-        end = MAIN.index("static void DrawScanActivityIndicator", start)
-        visibility = MAIN[start:end]
+        start = COMPLETION.index("bool ScanActivityIndicatorVisible")
+        end = COMPLETION.index("static void DrawScanActivityIndicator", start)
+        visibility = COMPLETION[start:end]
         self.assertIn("HarkenSearch::IsScanPause", visibility)
         self.assertIn("state.scanStopDisposition.load", visibility)
         self.assertLess(
@@ -79,9 +80,9 @@ class ScanBackgroundIndicatorContract(unittest.TestCase):
         )
 
     def test_indicator_is_render_only_and_uses_frame_time(self):
-        start = MAIN.index("static void DrawScanActivityIndicator")
-        end = MAIN.index("static bool ScanCompletionPendingAny", start)
-        indicator = MAIN[start:end]
+        start = COMPLETION.index("static void DrawScanActivityIndicator")
+        end = COMPLETION.index("bool ScanCompletionPendingAny", start)
+        indicator = COMPLETION[start:end]
         self.assertIn("ImGui::GetWindowDrawList", indicator)
         self.assertIn("ImGui::GetTime", indicator)
         self.assertIn("AddLine", indicator)
@@ -130,7 +131,7 @@ class ScanBackgroundIndicatorContract(unittest.TestCase):
 
     def test_existing_completion_and_pause_lifetimes_remain_present(self):
         self.assertIn("BuildScanCompletionPendingLabel", MAIN)
-        self.assertIn("BuildScanReadyToWorkPendingLabel", MAIN)
+        self.assertIn("BuildScanReadyToWorkPendingLabel", COMPLETION)
         self.assertIn("state.scanCompletionPending.load", MAIN)
         self.assertIn("state.scanSummaryToastUntil", MAIN)
         self.assertIn("state.requestPauseScanTask()", MAIN)

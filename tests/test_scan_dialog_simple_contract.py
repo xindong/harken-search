@@ -19,9 +19,10 @@ def test_completion_refresh_publishes_final_mini_count_before_releasing_gate():
     # The final backfill can finish between the Windows and RenderUI reads.
     # Either reader may release the gate, after which neither refresh runs.
     windows = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
+    completion = (ROOT / "src/ScanCompletionStatus.cpp").read_text(encoding="utf-8")
     for source, signature, next_function in (
-        (MAIN, "static void RefreshScanCompletionState(AppState& state)",
-         "static void DrawSpectrogramReadoutOverlay"),
+        # The last function of the file ends at its own closing brace.
+        (completion, "void RefreshScanCompletionState(AppState& state)", "\n}\n"),
         (windows, "static void RefreshScanCompletionStateForQa(AppState& state)",
          "static bool BeginFolderScan"),
     ):

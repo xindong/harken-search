@@ -40,6 +40,7 @@ REVIEWED_CONTRACTS = {
     "src/MiniWaveTextureCache.h": "tests/test_builtin_theme_scheme_boundary.py",
     "src/SearchResultText.h": "tests/test_result_row_filename_contract.py",
     "src/SpectrogramView.h": "tests/test_magic_eq_spectrum_contract.py",
+    "src/ScanCompletionStatus.h": "tests/test_scan_background_indicator_contract.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

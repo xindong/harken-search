@@ -1,9 +1,10 @@
 #pragma once
 
-// 结果列表小波形的纹理缓存。定义在 main.cpp；换主题后波形颜色变了，要清掉旧纹理。
-// 只在 UI 线程、OpenGL 上下文有效时使用。
+// 结果列表小波形的纹理缓存和待上传队列。定义在 main.cpp；换主题时要清掉旧颜色的纹理，
+// 扫描收尾时要确认首屏的小波形都已就绪。只在 UI 线程、OpenGL 上下文有效时使用。
 
 #include "AppState.h"
+#include "MiniWaveformScheduler.h"
 
 #include <cstdint>
 #include <string>
@@ -19,5 +20,11 @@ struct MiniWaveTextureEntry {
 
 extern std::unordered_map<std::string, MiniWaveTextureEntry> g_miniWaveTextureCache; // filePath -> texture
 
+extern MiniWaveformScheduler g_pendingMiniWaveTextureScheduler;
+static const size_t kMaxPendingMiniWaveTextures = 500;
+
 // 删掉纹理并把 textureId 清零；封面墙里引用同一纹理的镜像也会一起剔除
 void DeleteMiniWaveTexture(GLuint& textureId);
+
+// 是否已有尺寸相近（宽高各差 4 像素以内）的纹理；命中时顺带更新它的最近使用帧
+bool HasCompatibleMiniWaveTexture(const std::string& path, int targetW, int targetH, uint64_t frame);

@@ -620,7 +620,10 @@ int testWorkerPoolDoesNotClearForegroundPendingWhenTerminalMarkIsBlocked() {
 
 int testScanDrainDoesNotClearFailedPermanentWithoutForegroundTerminal() {
     int failures = 0;
-    const std::string nativeSource = readSourceFile("src/main.cpp");
+    // The native drain wait and the completion state live in ScanCompletionStatus.cpp; the scan thread stays in main.cpp.
+    const std::string completionStatusSource = readSourceFile("src/ScanCompletionStatus.cpp");
+    check(!completionStatusSource.empty(), "native scan completion source is readable", failures);
+    const std::string nativeSource = readSourceFile("src/main.cpp") + completionStatusSource;
     const std::string qaSource = readSourceFile("src/WindowsMain.cpp");
     const std::string frameLoopSource = readSourceFile("src/AppFrameLoop.cpp");
     const std::string scanPresentationSource = readSourceFile("src/ScanDialogPresentation.h");

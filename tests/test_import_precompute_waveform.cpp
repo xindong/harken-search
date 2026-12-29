@@ -166,12 +166,20 @@ static void waitDiagDrain() {
 }
 
 static void checkScanDialogPrecomputeControlContract() {
-    const std::string source = readFirstExistingTextFile({
+    const std::string mainSource = readFirstExistingTextFile({
         "src/main.cpp",
         "../src/main.cpp",
         "../../src/main.cpp",
     });
-    check(!source.empty(), "main.cpp source is readable for scan dialog contract");
+    check(!mainSource.empty(), "main.cpp source is readable for scan dialog contract");
+    const std::string completionStatus = readFirstExistingTextFile({
+        "src/ScanCompletionStatus.cpp",
+        "../src/ScanCompletionStatus.cpp",
+        "../../src/ScanCompletionStatus.cpp",
+    });
+    check(!completionStatus.empty(), "ScanCompletionStatus.cpp source is readable for scan dialog contract");
+    // The scan thread and the dialogs stay in main.cpp; ready-to-work and completion state moved.
+    const std::string source = mainSource + completionStatus;
     const std::string taskProgressUi = readFirstExistingTextFile({
         "src/LibraryTaskProgressUi.cpp",
         "../src/LibraryTaskProgressUi.cpp",
@@ -343,7 +351,7 @@ static void checkScanDialogPrecomputeControlContract() {
           "BDD: Status bar only promotes to the completed import toast after foreground completion debt fully settles");
     const std::string appState = readFirstExistingTextFile({"src/AppState.h"});
     const std::string beginScan = extractFunctionBody(appState, "void beginScanWorkflow(");
-    const std::string activity = extractFunctionBody(source, "static bool ScanActivityIndicatorVisible(");
+    const std::string activity = extractFunctionBody(completionStatus, "bool ScanActivityIndicatorVisible(");
     const size_t backgroundFlag = activity.find("if (!state.scanMiniWaveformsContinueInBackground.load(");
     const size_t queueCheck = activity.find("state.backfillQueue.snapshot()", backgroundFlag);
     check(source.find("state.beginScanWorkflow(state.settings.cacheWaveformsOnScan);") != std::string::npos &&
