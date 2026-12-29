@@ -186,7 +186,11 @@ static bool DrawSimilarSoundsActionRow(
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
                     const bool clicked = ImGui::Button(label, size);
                     ImGui::PopStyleColor();
-                    TextInk::PaintLastItem(ICON_LC_SETTINGS, ink);
+                    if (ImGui::IsItemVisible()) {
+                        TextInk::Paint(ICON_LC_SETTINGS, ink,
+                            ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()),
+                            ImVec2(0.5f, 0.5f), ImVec2(0.0f, 0.0f));
+                    }
                     DrawFocusRing();
                     return clicked;
                 });

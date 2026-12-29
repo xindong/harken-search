@@ -498,7 +498,7 @@ def test_short_panel_keeps_reference_and_actions_outside_results_scroll():
 def test_settings_gear_and_headline_free_results():
     assert "L(Similar_Results)" not in window
     assert "L(Similar_More)" not in window and "L(Similar_Less)" not in window
-    assert "ICON_LC_SETTINGS" in action_impl
+    assert "TextInk::Paint(ICON_LC_SETTINGS, ink," in action_impl
     assert "expanded ? ButtonVariant::Selected : ButtonVariant::Quiet" in action_impl
     assert 'RegisterLastItem("similar.settings", name)' in action_impl
     assert "ImGui::IsItemFocused() && ImGui::GetIO().NavVisible" in action_impl
