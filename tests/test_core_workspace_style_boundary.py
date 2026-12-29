@@ -38,6 +38,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "LeadingSilenceSkip.cpp",
     ROOT / "src" / "BrowserFileList.cpp",
     ROOT / "src" / "ProductModePresetDial.cpp",
+    ROOT / "src" / "ResultsTableColumns.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

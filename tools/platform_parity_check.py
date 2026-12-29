@@ -87,6 +87,7 @@ SHARED_UI = (
     Path("src/LeadingSilenceSkip.cpp"),
     Path("src/BrowserFileList.cpp"),
     Path("src/ProductModePresetDial.cpp"),
+    Path("src/ResultsTableColumns.cpp"),
 )
 # Shared code both hosts call each frame (src/AppFrameLoop.h). A call there
 # runs on macOS as well, so it counts as a Mac call like one in main.cpp.

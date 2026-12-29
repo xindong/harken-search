@@ -44,6 +44,7 @@ REVIEWED_CONTRACTS = {
     "src/NamingRules.h": "tests/test_stage6_platform_boundary.py",
     "src/BrowserFileList.h": "tests/test_browser_metadata_sync_boundary.py",
     "src/ProductModePresetDial.h": "tests/test_macos_preset_mode.py",
+    "src/ResultsTableColumns.h": "tests/test_audition_heat_contract.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

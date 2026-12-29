@@ -926,6 +926,7 @@ if(WIN32)
         src/LeadingSilenceSkip.cpp
         src/BrowserFileList.cpp
         src/ProductModePresetDial.cpp
+        src/ResultsTableColumns.cpp
         src/WindowsMain.cpp
         src/platform/audio_drag_card.cpp
         src/platform/suppress_drag_image_win32.cpp
@@ -976,6 +977,7 @@ elseif(APPLE)
         src/LeadingSilenceSkip.cpp
         src/BrowserFileList.cpp
         src/ProductModePresetDial.cpp
+        src/ResultsTableColumns.cpp
         src/platform/image_codec_macos.mm
         src/platform/animation_preferences_macos.mm
         src/platform/platform_macos.mm

@@ -3690,8 +3690,11 @@ void TestNaturalFilenameSortUsesSharedComparatorContract() {
     std::ifstream dbInput(dbSourcePath, std::ios::binary);
     std::ifstream mainInput(mainSourcePath, std::ios::binary);
     std::ifstream browserListInput(browserListPath, std::ios::binary);
+    std::ifstream resultsColumnsInput(browserListPath.parent_path() / "ResultsTableColumns.cpp", std::ios::binary);
     Check(browserListInput.good(),
           "BDD: Given natural filename sort contract validation runs, BrowserFileList.cpp can be opened");
+    Check(resultsColumnsInput.good(),
+          "BDD: Given natural filename sort contract validation runs, ResultsTableColumns.cpp can be opened");
 
     std::stringstream utilsHeaderBuffer;
     std::stringstream utilsSourceBuffer;
@@ -3701,8 +3704,9 @@ void TestNaturalFilenameSortUsesSharedComparatorContract() {
     utilsSourceBuffer << utilsSourceInput.rdbuf();
     dbBuffer << dbInput.rdbuf();
     mainBuffer << mainInput.rdbuf();
-    // The browser entry comparator lives in BrowserFileList.cpp.
+    // The browser entry comparator lives in BrowserFileList.cpp, the results sort in ResultsTableColumns.cpp.
     mainBuffer << browserListInput.rdbuf();
+    mainBuffer << resultsColumnsInput.rdbuf();
 
     const std::string utilsHeader = utilsHeaderBuffer.str();
     const std::string utilsSource = utilsSourceBuffer.str();
