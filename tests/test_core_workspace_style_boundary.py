@@ -45,6 +45,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "WaveformRebuildJobs.cpp",
     ROOT / "src" / "SelectedRecordActions.cpp",
     ROOT / "src" / "BrowserNavigation.cpp",
+    ROOT / "src" / "FolderTreeRow.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

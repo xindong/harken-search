@@ -49,6 +49,7 @@ REVIEWED_CONTRACTS = {
     "src/WaveformRebuildJobs.h": "tests/test_selected_waveform_rebuild_workflow_boundary.py",
     "src/SelectedRecordActions.h": "tests/test_selected_record_rescan_workflow_boundary.py",
     "src/BrowserNavigation.h": "tests/test_browser_search.cpp",
+    "src/FolderTreeRow.h": "tests/test_theme_colors.cpp",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

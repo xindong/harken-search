@@ -774,7 +774,9 @@ int main(int argc, char** argv) {
     }
 
     {
-        std::string source = readRepoSourceFile("src/main.cpp");
+        // Folder row colors live in FolderTreeRow.cpp, split out of main.cpp.
+        std::string source = readRepoSourceFile("src/main.cpp") +
+            readRepoSourceFile("src/FolderTreeRow.cpp");
         source.erase(std::remove(source.begin(), source.end(), '\r'), source.end());
         const std::string themeSource = readRepoSourceFile("src/Theme.cpp");
         const std::string themeHeader = readRepoSourceFile("src/Theme.h");
