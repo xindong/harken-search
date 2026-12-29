@@ -131,6 +131,8 @@ int main() {
         readText(root / "src" / "MainWaveformView.cpp") +
         readText(root / "src" / "WorkspaceSplitters.h") +
         readText(root / "src" / "WorkspaceSplitters.cpp");
+    // The related-paths pane and its splitter id live in BrowserFolderTree.cpp.
+    const std::string folderTreeCpp = readText(root / "src" / "BrowserFolderTree.cpp");
 
     const std::string appStateH = readText(root / "src" / "AppState.h");
 
@@ -438,11 +440,11 @@ int main() {
 
 
 
-    ok &= requireContains(mainCpp, "sidebarRelatedPathsHeight",
+    ok &= requireContains(folderTreeCpp, "sidebarRelatedPathsHeight",
 
                           "sidebar related-path pane height is persisted instead of fixed");
 
-    ok &= requireContains(mainCpp, "##RelatedPathsTreeSplitter",
+    ok &= requireContains(folderTreeCpp, "##RelatedPathsTreeSplitter",
 
                           "related paths and folder tree have a draggable splitter");
 
@@ -510,7 +512,7 @@ int main() {
 
                           "folder-tree search/refresh/locate toolbar has a movable render call");
 
-    ok &= requireOrder(mainCpp, "##RelatedPathsTreeSplitter", "renderFolderTreeToolbar();",
+    ok &= requireOrder(folderTreeCpp + mainCpp, "##RelatedPathsTreeSplitter", "renderFolderTreeToolbar();",
 
                        "folder-tree toolbar renders below the related-paths splitter and above the folder tree");
 

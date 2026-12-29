@@ -3,6 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src" / "main.cpp"
+FOLDER_TREE = ROOT / "src" / "BrowserFolderTree.cpp"
 SIDEBAR_INPUTS = ROOT / "src" / "SidebarFilterInputs.cpp"
 WIDGETS_H = ROOT / "src" / "HarkenSearchWidgets.h"
 WIDGETS_CPP = ROOT / "src" / "HarkenSearchWidgets.cpp"
@@ -27,7 +28,7 @@ def test_secondary_search_fields_still_use_the_shared_aris_text_input_contract()
         "// Keep these three inputs on the sidebar palette",
     )
     assert "aura::ui::TextInput" in search_input
-    assert '"##FolderSearch"' in main
+    assert '"##FolderSearch"' in FOLDER_TREE.read_text(encoding="utf-8")
 
     assert "ImGuiInputTextFlags inputFlags" in widgets_h
     assert "opts.inputFlags" in widgets_cpp

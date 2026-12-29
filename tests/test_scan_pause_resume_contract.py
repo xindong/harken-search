@@ -5,6 +5,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+QUICK_SCAN_MENUS = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "BrowserFolderTree.cpp")
+)
 WINDOWS_MAIN = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
 HELPER = (ROOT / "src/FolderTreeContextActions.h").read_text(encoding="utf-8")
 APP = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
@@ -19,7 +23,7 @@ LOCALIZED = {
 
 class ScanPauseResumeContract(unittest.TestCase):
     def test_four_quick_menu_sites_converge_on_quick_intent(self):
-        self.assertEqual(MAIN.count("MenuItem(L(Scan_QuickScan))"), 4)
+        self.assertEqual(QUICK_SCAN_MENUS.count("MenuItem(L(Scan_QuickScan))"), 4)
         self.assertIn("bool autoStart = false", HELPER)
         self.assertIn("state.scanDialogAutoStart = autoStart", HELPER)
         self.assertNotIn("PrepareQuickScanDialogForPath(state, folder.path, true)", MAIN)

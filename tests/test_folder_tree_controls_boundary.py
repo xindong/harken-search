@@ -2,18 +2,17 @@ from pathlib import Path
 import re
 
 
-MAIN = (Path(__file__).resolve().parents[1] / "src" / "main.cpp").read_text(
-    encoding="utf-8"
-)
+SRC = Path(__file__).resolve().parents[1] / "src"
+MAIN = (SRC / "main.cpp").read_text(encoding="utf-8")
+BROWSER_TREE = (SRC / "BrowserFolderTree.cpp").read_text(encoding="utf-8")
 
 
-def section(begin, end):
-    return MAIN.split(begin, 1)[1].split(end, 1)[0]
+def section(begin, end, source=MAIN):
+    return source.split(begin, 1)[1].split(end, 1)[0]
 
 
 def test_toolbar_uses_the_shared_widget_for_both_lucide_icons():
-    toolbar = section("static void RenderFolderTreeExplorerToolbar(",
-                      "static void RenderFolderTreeExplorerList(")
+    toolbar = section("void RenderFolderTreeExplorerToolbar(", "\n}\n")
     assert toolbar.count("folder_tree::controls::DrawButton(") == 2
     assert "ICON_LC_REFRESH" in toolbar
     assert "ICON_LC_FOLDER_OPEN" in toolbar
@@ -39,11 +38,11 @@ def test_database_scroll_only_flashes_a_requested_row():
 
 def test_browser_auto_scroll_does_not_start_a_flash():
     search = section("static void RenderBrowserSystemFolderSearchNode(",
-                     "static void RenderBrowserSystemFolderSearchTree(")
+                     "static void RenderBrowserSystemFolderSearchTree(", BROWSER_TREE)
     normal = section("static void RenderBrowserSystemFolderNode(",
-                     "static void RenderBrowserSystemFolderTree(")
-    navigation = section("static void LocateBrowserSystemFolderPath(",
-                         "static void RenderBrowserSystemFolderContextMenu(")
+                     "static void RenderBrowserSystemFolderTree(", BROWSER_TREE)
+    navigation = section("void LocateBrowserSystemFolderPath(",
+                         "static void RenderBrowserSystemFolderContextMenu(", BROWSER_TREE)
     assert "MarkScrolled(canonicalFolder" in normal
     assert "ImGui::ScrollToItem()" in search
     assert "MarkScrolled(" not in search
@@ -51,8 +50,8 @@ def test_browser_auto_scroll_does_not_start_a_flash():
 
 
 def test_browser_locate_disables_paths_outside_the_system_tree():
-    panel = section("static void RenderBrowserFolderTreeSidebarPanel(",
-                    "static void ClearSpecificCoverKeyFilter(")
+    # The panel is the last function of BrowserFolderTree.cpp.
+    panel = BROWSER_TREE.split("void RenderBrowserFolderTreeSidebarPanel(", 1)[1]
     assert "BrowserSystemFolderRoots()" in panel
     assert "ContainsPath(" in panel
 

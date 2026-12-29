@@ -2918,7 +2918,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         runtime_source = (ROOT / "src/BrowserSystemFolderSearchRuntime.cpp").read_text(
             encoding="utf-8"
         )
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "BrowserFolderTree.cpp")
+        )
 
         for token in (
             "AppState",
@@ -2957,7 +2960,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src/BrowserSystemFolderSearchRuntime.cpp").read_text(
             encoding="utf-8"
         )
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "BrowserFolderTree.cpp")
+        )
 
         for token in (
             "AppState",
@@ -6233,11 +6239,11 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("MultiByteToWideChar", source)
 
     def test_main_browser_folder_queries_use_directory_iterator_pal(self) -> None:
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        tree = (ROOT / "src" / "BrowserFolderTree.cpp").read_text(encoding="utf-8")
         runtime = (ROOT / "src/BrowserSystemFolderSearchRuntime.cpp").read_text(
             encoding="utf-8"
         )
-        body = main.split("static BrowserSystemFolderCacheEntry& GetBrowserSystemFolderChildren", 1)[1].split(
+        body = tree.split("static BrowserSystemFolderCacheEntry& GetBrowserSystemFolderChildren", 1)[1].split(
             "static std::vector<aura::browser::SystemFolderSearchRoot> BrowserSystemFolderSearchRoots", 1
         )[0]
         self.assertIn("Platform::FileSystem::DirectoryIterator", body + runtime)

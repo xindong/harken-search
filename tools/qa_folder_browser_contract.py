@@ -22,6 +22,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src" / "main.cpp"
+# The folder navigation and the folder tree are split out of main.cpp.
+FOLDER_TREE = [ROOT / "src" / name for name in ("BrowserNavigation.cpp", "BrowserFolderTree.cpp")]
 POLICY = ROOT / "src" / "BrowserSystemFolderSearchPolicy.cpp"
 RUNTIME = ROOT / "src" / "BrowserSystemFolderSearchRuntime.cpp"
 CONTRACT = ROOT / "docs" / "behavior" / "modules" / "folder-browser.md"
@@ -66,7 +68,7 @@ def extract_function(source: str, signature: str) -> str:
 
 
 def main() -> int:
-    source = read(MAIN)
+    source = "\n".join(read(path) for path in (*FOLDER_TREE, MAIN))
     policy = read(POLICY)
     runtime = read(RUNTIME)
     contract = read(CONTRACT)
@@ -76,7 +78,7 @@ def main() -> int:
     check(bool(contract), "folder-browser behavior contract is readable")
 
     render_panel = extract_function(
-        source, "static void RenderBrowserFolderTreeSidebarPanel("
+        source, "void RenderBrowserFolderTreeSidebarPanel("
     )
     toolbar = render_panel.partition("RenderFolderTreeExplorerToolbar(")[2]
     refresh_action = extract_function(toolbar, "[&controls]() {")
@@ -117,7 +119,7 @@ def main() -> int:
     check(bool(build_search_tree), "Browser search tree builder is inspectable")
     check(bool(render_search_tree), "Browser search tree render function is inspectable")
 
-    related_pane = extract_function(source, "static void RenderRelatedPathsExplorerPane(")
+    related_pane = extract_function(source, "void RenderRelatedPathsExplorerPane(")
     related_body = extract_function(
         render_panel, "for (const auto& child : relatedChildren.children)"
     )
@@ -307,7 +309,7 @@ def main() -> int:
         and 0 <= toolbar.find(refresh_action) < toolbar.find(locate_action),
         "Refresh button mirrors DB refresh: clear search/scope, collapse tree, and do not locate current path",
     )
-    tree_list = extract_function(source, "static void RenderFolderTreeExplorerList(")
+    tree_list = extract_function(source, "void RenderFolderTreeExplorerList(")
     check(
         "RenderFolderTreeExplorerList(" in render_panel
         and "g_browserSystemFolderTreeCollapseAll," in render_panel
@@ -370,9 +372,9 @@ def main() -> int:
     # ExplorerSource supplies stable Browser IDs to the shared pane and tree.
     # Both sidebars use the same bounded, resizable pane.
     check(
-        '"##BrowserFolderSearch"' in extract_function(source, "static ExplorerSource BrowserExplorerSource()")
-        and '"##BrowserSystemFolderTree"' in extract_function(source, "static ExplorerSource BrowserExplorerSource()")
-        and '"##BrowserRelatedPathsTreeSplitter"' in extract_function(source, "static ExplorerSource BrowserExplorerSource()")
+        '"##BrowserFolderSearch"' in extract_function(source, "ExplorerSource BrowserExplorerSource()")
+        and '"##BrowserSystemFolderTree"' in extract_function(source, "ExplorerSource BrowserExplorerSource()")
+        and '"##BrowserRelatedPathsTreeSplitter"' in extract_function(source, "ExplorerSource BrowserExplorerSource()")
         and "ExplorerShellCapabilities{true}" in extract_function(source, "static ExplorerShellCapabilities BrowserExplorerCapabilities()")
         and "RenderRelatedPathsExplorerPane(" in render_panel
         and "if (capabilities.canResizeRelatedPaths)" in related_pane

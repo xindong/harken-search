@@ -136,12 +136,15 @@ int main() {
     CHECK(!browserFileList.empty(), "source contract can read BrowserFileList.cpp");
     // The folder navigation and folder tree files come first: their code sat above the UI code in main.cpp.
     const std::string mainCpp = readTextFile("src/BrowserNavigation.cpp") +
+        readTextFile("src/BrowserFolderTree.cpp") +
         readTextFile("src/main.cpp") + readTextFile("src/AppSettingsStore.cpp") +
         browserFileList;
     const std::string appStateHeader = readTextFile("src/AppState.h");
     const std::string browserPolicy = readTextFile("src/BrowserSystemFolderSearchPolicy.cpp");
     const std::string browserRuntime = readTextFile("src/BrowserSystemFolderSearchRuntime.cpp");
     CHECK(!mainCpp.empty(), "source contract can read main.cpp");
+    const std::string folderTreeHeader = readTextFile("src/BrowserFolderTree.h");
+    CHECK(!folderTreeHeader.empty(), "source contract can read BrowserFolderTree.h");
     CHECK(appStateHeader.find("bool autoplayFolderOnClick = false;") != std::string::npos &&
           appStateHeader.find("aura::folder_autoplay::WaitSlot folderAutoplayPending;") != std::string::npos,
           "click-folder autoplay defaults to off and both views share one wait slot");
@@ -311,7 +314,7 @@ int main() {
               mainCpp.find("return roots;") != std::string::npos,
               "browser folder search limits roots to the clicked focus path instead of falling back to all drives");
         {
-            const size_t paneFn = mainCpp.find("static void RenderRelatedPathsExplorerPane(");
+            const size_t paneFn = mainCpp.find("void RenderRelatedPathsExplorerPane(");
             const size_t browserCall = mainCpp.find("\"##BrowserRelatedPathsBox\"");
             const size_t treeList = mainCpp.find("\"##BrowserSystemFolderTree\"");
             const size_t relatedChildren = mainCpp.find("GetBrowserSystemFolderChildren(g_browserSystemFolderRelatedPath)");
@@ -380,7 +383,7 @@ int main() {
         CHECK(mainCpp.find("BeginTransientScrollbarChild(\"##SidebarContent\"") != std::string::npos &&
               mainCpp.find("ImGuiWindowFlags_NoScrollbar") != std::string::npos,
               "sidebar content does not keep an extra outer scrollbar over the folder Filter");
-        CHECK(mainCpp.find("static void RenderFolderTreeExplorerToolbar(") != std::string::npos,
+        CHECK(mainCpp.find("void RenderFolderTreeExplorerToolbar(") != std::string::npos,
               "folder-tree search/refresh/locate chrome lives in one shared toolbar helper");
         CHECK(mainCpp.find("RenderFolderTreeExplorerToolbar(") != std::string::npos &&
               mainCpp.find("\"##BrowserFolderSearch\"") != std::string::npos &&
@@ -392,7 +395,7 @@ int main() {
               mainCpp.find("\"##SidebarRefreshBtn\"") != std::string::npos &&
               mainCpp.find("\"##LocateBtn\"") != std::string::npos,
               "database folder-tree toolbar uses the same shared helper with its own search/refresh/locate ids");
-        CHECK(mainCpp.find("static void RenderFolderTreeExplorerList(") != std::string::npos,
+        CHECK(mainCpp.find("void RenderFolderTreeExplorerList(") != std::string::npos,
               "folder-tree list chrome lives in one shared explorer list helper");
         CHECK(mainCpp.find("RenderFolderTreeExplorerList(") != std::string::npos &&
               mainCpp.find("\"##BrowserSystemFolderTree\"") != std::string::npos &&
@@ -402,15 +405,15 @@ int main() {
         CHECK(mainCpp.find("RenderFolderTreeExplorerList(") != std::string::npos &&
               mainCpp.find("\"FolderTree\"") != std::string::npos,
               "database folder tree uses the same shared list helper with its own child id");
-        CHECK(mainCpp.find("static void RenderExplorerShell(") != std::string::npos,
+        CHECK(mainCpp.find("void RenderExplorerShell(") != std::string::npos,
               "folder explorer chrome is composed through one Explorer Shell entry");
         CHECK(mainCpp.find("RenderExplorerShell(") != std::string::npos &&
-              mainCpp.find("static void RenderRelatedPathsExplorerPane(") != std::string::npos &&
-              mainCpp.find("static void RenderFolderTreeExplorerToolbar(") != std::string::npos &&
-              mainCpp.find("static void RenderFolderTreeExplorerList(") != std::string::npos,
+              mainCpp.find("void RenderRelatedPathsExplorerPane(") != std::string::npos &&
+              mainCpp.find("void RenderFolderTreeExplorerToolbar(") != std::string::npos &&
+              mainCpp.find("void RenderFolderTreeExplorerList(") != std::string::npos,
               "Explorer Shell keeps the related-paths, toolbar, and tree-list helpers");
-        CHECK(mainCpp.find("struct ExplorerShellCapabilities") != std::string::npos &&
-              mainCpp.find("bool canResizeRelatedPaths") != std::string::npos,
+        CHECK(folderTreeHeader.find("struct ExplorerShellCapabilities") != std::string::npos &&
+              folderTreeHeader.find("bool canResizeRelatedPaths") != std::string::npos,
               "Explorer Shell exposes a capability flag for Related Paths resizing");
         CHECK(mainCpp.find("BrowserExplorerCapabilities(") != std::string::npos &&
               mainCpp.find("DatabaseExplorerCapabilities(") != std::string::npos,
@@ -421,7 +424,7 @@ int main() {
         {
             const size_t browserCapsFn = mainCpp.find("static ExplorerShellCapabilities BrowserExplorerCapabilities(");
             const size_t databaseCapsFn = mainCpp.find("static ExplorerShellCapabilities DatabaseExplorerCapabilities(");
-            const size_t browserSrc = mainCpp.find("static ExplorerSource BrowserExplorerSource(");
+            const size_t browserSrc = mainCpp.find("ExplorerSource BrowserExplorerSource(");
             const std::string browserCapsBody =
                 browserCapsFn == std::string::npos || databaseCapsFn == std::string::npos || databaseCapsFn <= browserCapsFn
                     ? std::string{}
@@ -453,11 +456,11 @@ int main() {
                   databaseShellBody.find("databaseCaps,") != std::string::npos,
                   "database Related Paths pane receives DatabaseExplorerCapabilities instead of a discarded flag");
         }
-        CHECK(mainCpp.find("struct ExplorerSource") != std::string::npos &&
-              mainCpp.find("ExplorerShellCapabilities capabilities") != std::string::npos,
+        CHECK(folderTreeHeader.find("struct ExplorerSource") != std::string::npos &&
+              folderTreeHeader.find("ExplorerShellCapabilities capabilities") != std::string::npos,
               "Explorer data entry wraps existing capabilities without a full adapter");
-        CHECK(mainCpp.find("static ExplorerSource BrowserExplorerSource(") != std::string::npos &&
-              mainCpp.find("static ExplorerSource DatabaseExplorerSource(") != std::string::npos &&
+        CHECK(mainCpp.find("ExplorerSource BrowserExplorerSource(") != std::string::npos &&
+              mainCpp.find("ExplorerSource DatabaseExplorerSource(") != std::string::npos &&
               mainCpp.find("static ExplorerSource FavoritesExplorerSource(") == std::string::npos,
               "Browser and Database each expose a minimal Explorer data entry; Favorites is retired");
         CHECK(mainCpp.find("IExplorerAdapter") == std::string::npos,
@@ -485,13 +488,13 @@ int main() {
               mainCpp.find("LocateBrowserSystemFolderPath(currentBrowserPath)") != std::string::npos &&
               mainCpp.find("RenderBrowserSystemFolderTree(state, controls.locate)") != std::string::npos,
               "File Browser still uses disk Related Paths, disk locate, and the system folder tree");
-        CHECK(mainCpp.find("const char* relatedPathsChildId") != std::string::npos &&
-              mainCpp.find("const char* relatedPathsSplitterId") != std::string::npos,
+        CHECK(folderTreeHeader.find("const char* relatedPathsChildId") != std::string::npos &&
+              folderTreeHeader.find("const char* relatedPathsSplitterId") != std::string::npos,
               "Explorer data entry carries Related Paths child and splitter ids");
         {
-            const size_t browserSrc = mainCpp.find("static ExplorerSource BrowserExplorerSource(");
-            const size_t databaseSrc = mainCpp.find("static ExplorerSource DatabaseExplorerSource(");
-            const size_t paneFn = mainCpp.find("static void RenderRelatedPathsExplorerPane(");
+            const size_t browserSrc = mainCpp.find("ExplorerSource BrowserExplorerSource(");
+            const size_t databaseSrc = mainCpp.find("ExplorerSource DatabaseExplorerSource(");
+            const size_t paneFn = mainCpp.find("void RenderRelatedPathsExplorerPane(");
             const std::string browserSrcBody =
                 browserSrc == std::string::npos || databaseSrc == std::string::npos || databaseSrc <= browserSrc
                     ? std::string{}
@@ -513,14 +516,14 @@ int main() {
         CHECK(mainCpp.find("databaseSource.relatedPathsChildId") != std::string::npos &&
               mainCpp.find("databaseSource.relatedPathsSplitterId") != std::string::npos,
               "database Related Paths pane uses child and splitter ids from the Explorer source");
-        CHECK(mainCpp.find("const char* searchId") != std::string::npos &&
-              mainCpp.find("const char* refreshId") != std::string::npos &&
-              mainCpp.find("const char* locateId") != std::string::npos,
+        CHECK(folderTreeHeader.find("const char* searchId") != std::string::npos &&
+              folderTreeHeader.find("const char* refreshId") != std::string::npos &&
+              folderTreeHeader.find("const char* locateId") != std::string::npos,
               "Explorer data entry carries search, refresh, and locate ids");
         {
-            const size_t browserSrc = mainCpp.find("static ExplorerSource BrowserExplorerSource(");
-            const size_t databaseSrc = mainCpp.find("static ExplorerSource DatabaseExplorerSource(");
-            const size_t paneFn = mainCpp.find("static void RenderRelatedPathsExplorerPane(");
+            const size_t browserSrc = mainCpp.find("ExplorerSource BrowserExplorerSource(");
+            const size_t databaseSrc = mainCpp.find("ExplorerSource DatabaseExplorerSource(");
+            const size_t paneFn = mainCpp.find("void RenderRelatedPathsExplorerPane(");
             const std::string browserSrcBody =
                 browserSrc == std::string::npos || databaseSrc == std::string::npos || databaseSrc <= browserSrc
                     ? std::string{}
@@ -546,12 +549,12 @@ int main() {
               mainCpp.find("databaseSource.refreshId") != std::string::npos &&
               mainCpp.find("databaseSource.locateId") != std::string::npos,
               "database folder-tree toolbar uses search/refresh/locate ids from the Explorer source");
-        CHECK(mainCpp.find("const char* treeListChildId") != std::string::npos,
+        CHECK(folderTreeHeader.find("const char* treeListChildId") != std::string::npos,
               "Explorer data entry carries the folder-tree list child id");
         {
-            const size_t browserSrc = mainCpp.find("static ExplorerSource BrowserExplorerSource(");
-            const size_t databaseSrc = mainCpp.find("static ExplorerSource DatabaseExplorerSource(");
-            const size_t paneFn = mainCpp.find("static void RenderRelatedPathsExplorerPane(");
+            const size_t browserSrc = mainCpp.find("ExplorerSource BrowserExplorerSource(");
+            const size_t databaseSrc = mainCpp.find("ExplorerSource DatabaseExplorerSource(");
+            const size_t paneFn = mainCpp.find("void RenderRelatedPathsExplorerPane(");
             const std::string browserSrcBody =
                 browserSrc == std::string::npos || databaseSrc == std::string::npos || databaseSrc <= browserSrc
                     ? std::string{}
@@ -580,8 +583,8 @@ int main() {
               mainCpp.find("state.currentPathFacets") != std::string::npos,
               "Browser Related Paths still lists child folders while Database still lists facet counts");
         {
-            const size_t paneFn = mainCpp.find("static void RenderRelatedPathsExplorerPane(");
-            const size_t nextFn = mainCpp.find("static void RenderFolderTreeExplorerToolbar(", paneFn);
+            const size_t paneFn = mainCpp.find("void RenderRelatedPathsExplorerPane(");
+            const size_t nextFn = mainCpp.find("void RenderFolderTreeExplorerList(", paneFn);
             const std::string paneBody =
                 paneFn == std::string::npos || nextFn == std::string::npos || nextFn <= paneFn
                     ? std::string{}
@@ -603,7 +606,7 @@ int main() {
               "Browser and Database pass explorer capabilities into the Related Paths pane instead of discarding them");
         CHECK(mainCpp.find("##BrowserRelatedPathsTreeSplitter") != std::string::npos,
               "browser Related Paths and the system folder tree share a draggable splitter");
-        CHECK(mainCpp.find("static void RenderRelatedPathsExplorerPane(") != std::string::npos,
+        CHECK(mainCpp.find("void RenderRelatedPathsExplorerPane(") != std::string::npos,
               "Related Paths chrome lives in one shared explorer pane helper");
         CHECK(mainCpp.find("RenderRelatedPathsExplorerPane(") != std::string::npos &&
               mainCpp.find("\"##BrowserRelatedPathsBox\"") != std::string::npos &&
@@ -682,7 +685,7 @@ int main() {
               mainCpp.find("g_browserSystemFolderRelatedPath = folderPath;") != std::string::npos,
               "browser Related Paths pane shows child folders for the selected/opened system or search-tree folder");
         {
-            const size_t paneFn = mainCpp.find("static void RenderRelatedPathsExplorerPane(");
+            const size_t paneFn = mainCpp.find("void RenderRelatedPathsExplorerPane(");
             const size_t browserCall = mainCpp.find("\"##BrowserRelatedPathsBox\"");
             const size_t relatedChildren = mainCpp.find("GetBrowserSystemFolderChildren(g_browserSystemFolderRelatedPath)");
             CHECK(paneFn != std::string::npos &&

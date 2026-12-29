@@ -11,6 +11,7 @@ CPP_TEST = ROOT / "tests" / "test_core_workspace_style.cpp"
 CMAKE = ROOT / "CMakeLists.txt"
 BEHAVIOR = ROOT / "cmake" / "harken_search_behavior_tests.cmake"
 MAIN_CPP = ROOT / "src" / "main.cpp"
+FOLDER_TREE_CPP = ROOT / "src" / "BrowserFolderTree.cpp"
 SETTINGS_STORE_CPP = ROOT / "src" / "AppSettingsStore.cpp"
 SPLITTERS_CPP = ROOT / "src" / "WorkspaceSplitters.cpp"
 SPLITTERS_HEADER = ROOT / "src" / "WorkspaceSplitters.h"
@@ -46,6 +47,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "SelectedRecordActions.cpp",
     ROOT / "src" / "BrowserNavigation.cpp",
     ROOT / "src" / "FolderTreeRow.cpp",
+    ROOT / "src" / "BrowserFolderTree.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
@@ -729,12 +731,12 @@ def test_default_docked_results_match_the_side_shell_vertical_insets():
 
 def test_folder_search_inherits_sidebar_semantic_colors_in_both_views():
     main = read(MAIN_CPP)
-    toolbar = between(main, "static void RenderFolderTreeExplorerToolbar", "static void RenderFolderTreeExplorerList")
+    toolbar = between(main, "void RenderFolderTreeExplorerToolbar", "\n}\n")
     assert "ResolveSearchPalette(ThemeColors::current()," in toolbar
     for color in ("ChildBg", "FrameBg", "Text"):
         assert f"ImGui::GetStyleColorVec4(ImGuiCol_{color})" in toolbar
     assert "harken::toolbar::DrawSearchField(" in toolbar
-    assert "browserSource.searchId,\n                L(Filter_SearchFolder)" in main
+    assert "browserSource.searchId,\n                L(Filter_SearchFolder)" in read(FOLDER_TREE_CPP)
     assert "databaseSource.searchId,\n                L(Filter_SearchFolder)" in main
     assert "ImGuiCol_FrameBg,              leftPanelInput" in main
     assert "ImGuiCol_Border,               leftPanelOutline" in main
@@ -743,8 +745,9 @@ def test_folder_search_inherits_sidebar_semantic_colors_in_both_views():
 
 def test_folder_tree_search_preserves_refresh_and_locate_action_width():
     main = read(MAIN_CPP)
-    toolbar = between(main, "static void RenderFolderTreeExplorerToolbar", "static void RenderFolderTreeExplorerList")
-    sources = between(main, "static ExplorerSource BrowserExplorerSource", "static void RenderRelatedPathsExplorerPane")
+    folder_tree = read(FOLDER_TREE_CPP)
+    toolbar = between(main, "void RenderFolderTreeExplorerToolbar", "\n}\n")
+    sources = between(folder_tree, "ExplorerSource BrowserExplorerSource", "void RenderRelatedPathsExplorerPane")
 
     assert "2.0f * (kButtonGap + aura::folder_tree::controls::kButtonSize) + 2.0f" in toolbar
     assert "ImGui::GetContentRegionAvail().x - searchReserve" in toolbar
@@ -753,7 +756,7 @@ def test_folder_tree_search_preserves_refresh_and_locate_action_width():
     assert "DrawButton(refreshId, ICON_LC_REFRESH, true," in toolbar
     assert "DrawButton(locateId, ICON_LC_FOLDER_OPEN, canLocate," in toolbar
     assert "&refreshMotion, refreshBusy)" in toolbar
-    assert "browserSource.locateId,\n                canLocateCurrent,\n                controls.refresh," in main
+    assert "browserSource.locateId,\n                canLocateCurrent,\n                controls.refresh," in folder_tree
     assert "databaseSource.locateId,\n                locateTarget != nullptr,\n                controls.refresh," in main
     assert "ImGui::SetNextItemWidth(-searchReserve)" not in toolbar
     for action_id in (
@@ -761,7 +764,7 @@ def test_folder_tree_search_preserves_refresh_and_locate_action_width():
         "##FolderSearch", "##SidebarRefreshBtn", "##LocateBtn",
     ):
         assert action_id in sources
-    assert main.count("RenderFolderTreeExplorerToolbar(") == 3
+    assert (main + folder_tree).count("RenderFolderTreeExplorerToolbar(") == 3
 
 
 def test_three_metadata_pickers_use_the_sidebar_input_surface_in_every_theme():
@@ -1115,9 +1118,9 @@ def test_native_scrollbars_use_independent_region_visibility_gates():
     )
     assert "src/ui/CoreWorkspaceStyle.cpp" in theme_test
 
-    assert '"##BrowserRelatedPathsBox"' in between(main, 'static ExplorerSource BrowserExplorerSource()', 'static ExplorerSource DatabaseExplorerSource()')
-    assert '"##RelatedPathsBox"' in between(main, 'static ExplorerSource DatabaseExplorerSource()', 'static void RenderRelatedPathsExplorerPane(')
-    related_pane = between(main, 'static void RenderRelatedPathsExplorerPane(', 'renderRows();')
+    assert '"##BrowserRelatedPathsBox"' in between(main, 'ExplorerSource BrowserExplorerSource()', 'ExplorerSource DatabaseExplorerSource()')
+    assert '"##RelatedPathsBox"' in between(main, 'ExplorerSource DatabaseExplorerSource()', 'void RenderRelatedPathsExplorerPane(')
+    related_pane = between(main, 'void RenderRelatedPathsExplorerPane(', 'renderRows();')
     assert re.search(r'BeginTransientScrollbarChild\(\s*childId,', related_pane)
     assert "BeginTransientScrollbarTable(resultsTableName," in main
     assert "reportInteraction(ImGui::GetTime())" not in main
