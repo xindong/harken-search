@@ -1,6 +1,8 @@
 from pathlib import Path
 import re
 
+from main_cpp_split_files import MAIN_CPP_SPLIT_FILES
+
 
 ROOT = Path(__file__).resolve().parents[1]
 STYLE_HEADER = ROOT / "src" / "ui" / "CoreWorkspaceStyle.h"
@@ -18,48 +20,7 @@ SPLITTERS_HEADER = ROOT / "src" / "WorkspaceSplitters.h"
 PRESET_DIAL_CPP = ROOT / "src" / "ProductModePresetDial.cpp"
 MINI_WAVE_CACHE_CPP = ROOT / "src" / "MiniWaveTextureCache.cpp"
 # UI code split out of main.cpp stays under the same scrollbar rules.
-MAIN_SPLIT_SOURCES = (
-    ROOT / "src" / "LibraryTaskProgressUi.cpp",
-    ROOT / "src" / "WaveformRebuildControl.cpp",
-    ROOT / "src" / "BatchEditPanel.cpp",
-    ROOT / "src" / "SidebarFilterInputs.cpp",
-    ROOT / "src" / "AudioTransferExport.cpp",
-    ROOT / "src" / "AppSettingsStore.cpp",
-    ROOT / "src" / "MagicEqBar.cpp",
-    ROOT / "src" / "WorkspaceSplitters.cpp",
-    ROOT / "src" / "TransportWidgets.cpp",
-    ROOT / "src" / "MainWaveformView.cpp",
-    ROOT / "src" / "LoudnessMeter.cpp",
-    ROOT / "src" / "InfoMetadataEdit.cpp",
-    ROOT / "src" / "WaveformRegionInteraction.cpp",
-    ROOT / "src" / "AppThemeApply.cpp",
-    ROOT / "src" / "SearchResultText.cpp",
-    ROOT / "src" / "SpectrogramView.cpp",
-    ROOT / "src" / "ScanCompletionStatus.cpp",
-    ROOT / "src" / "NamingRules.cpp",
-    ROOT / "src" / "LeadingSilenceSkip.cpp",
-    ROOT / "src" / "BrowserFileList.cpp",
-    ROOT / "src" / "ProductModePresetDial.cpp",
-    ROOT / "src" / "ResultsTableColumns.cpp",
-    ROOT / "src" / "MiniWaveTextureCache.cpp",
-    ROOT / "src" / "CoverMetadataJobs.cpp",
-    ROOT / "src" / "WaveformRebuildJobs.cpp",
-    ROOT / "src" / "SelectedRecordActions.cpp",
-    ROOT / "src" / "BrowserNavigation.cpp",
-    ROOT / "src" / "FolderTreeRow.cpp",
-    ROOT / "src" / "BrowserFolderTree.cpp",
-    ROOT / "src" / "FolderRemoval.cpp",
-    ROOT / "src" / "PlaylistActions.cpp",
-    ROOT / "src" / "MissingRecordsCleanup.cpp",
-    ROOT / "src" / "DatabaseSwitch.cpp",
-    ROOT / "src" / "AppStateMemoryGc.cpp",
-    ROOT / "src" / "ThesaurusStore.cpp",
-    ROOT / "src" / "FilePlayerDatabase.cpp",
-    ROOT / "src" / "RandomPlayback.cpp",
-    ROOT / "src" / "UcsCsvImport.cpp",
-    ROOT / "src" / "FolderRenameExecution.cpp",
-    ROOT / "src" / "FolderTreeNode.cpp",
-)
+MAIN_SPLIT_SOURCES = tuple(ROOT / name for name in MAIN_CPP_SPLIT_FILES if name.endswith(".cpp"))
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
 FILE_INFO_CPP = ROOT / "src" / "FileInfoPanel.cpp"

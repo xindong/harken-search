@@ -39,6 +39,7 @@ TESTS = (
     "tests/test_macos_focus_ring.py",
     "tests/test_macos_preset_mode.py",
     "tests/test_macos_plugin_host.py",
+    "tests/test_main_cpp_split_guards.py",
     "tests/test_behavior_regression_suite.py",
 )
 
