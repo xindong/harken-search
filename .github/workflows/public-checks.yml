@@ -225,7 +225,9 @@ jobs:
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           --output-junit core-tests.xml
-          -R "^(TestSettingsMigration|TestPlatformFilesystem|TestSearchQueryTrigram|TestSimilarSoundsHeaderLayout)$"
+          -R "^(TestSettingsMigration|TestPlatformFilesystem|TestSearchQueryTrigram)$"
+      - name: Run Similar Sounds header interaction tests
+        run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^TestSimilarSoundsHeaderLayout$"
       - name: Run update history and bundled release notes regressions
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure --output-junit update-tests.xml
