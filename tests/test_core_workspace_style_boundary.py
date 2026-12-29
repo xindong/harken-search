@@ -11,6 +11,7 @@ CPP_TEST = ROOT / "tests" / "test_core_workspace_style.cpp"
 CMAKE = ROOT / "CMakeLists.txt"
 BEHAVIOR = ROOT / "cmake" / "harken_search_behavior_tests.cmake"
 MAIN_CPP = ROOT / "src" / "main.cpp"
+SETTINGS_STORE_CPP = ROOT / "src" / "AppSettingsStore.cpp"
 # UI code split out of main.cpp stays under the same scrollbar rules.
 MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "LibraryTaskProgressUi.cpp",
@@ -18,6 +19,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "BatchEditPanel.cpp",
     ROOT / "src" / "SidebarFilterInputs.cpp",
     ROOT / "src" / "AudioTransferExport.cpp",
+    ROOT / "src" / "AppSettingsStore.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
@@ -362,8 +364,9 @@ def test_top_toolbar_search_respects_reserved_width_for_navigation():
 def test_results_content_edge_is_compact_and_tab_labels_reject_settings_payloads():
     main = read(MAIN_CPP)
     center = between(main, "// Center Panel - File List", "// Right Column - File Info")
-    load_settings = between(main, "void LoadAppSettings", "// Tab presets (F-033)")
-    save_settings = between(main, "bool TrySaveAppSettings", "// Panel states (new unified system)")
+    settings_store = read(SETTINGS_STORE_CPP)
+    load_settings = between(settings_store, "void LoadAppSettings", "// Tab presets (F-033)")
+    save_settings = between(settings_store, "bool TrySaveAppSettings", "// Panel states (new unified system)")
 
     # Tabs, breadcrumb/path, table header and rows share one compact content
     # origin instead of the previous 20 px left moat.
@@ -377,9 +380,9 @@ def test_results_content_edge_is_compact_and_tab_labels_reject_settings_payloads
     # `tab0_name=<mojibake>tab0_viewMode=1` must never reach visible UI or be
     # persisted again. Visible prefixes stay valid UTF-8 independently of the
     # source file's legacy encoding history.
-    assert "SanitizeTabNameFromSettings" in main
-    assert "FindEmbeddedTabSettingsKey" in main
-    assert '"_viewMode="' in main
+    assert "SanitizeTabNameFromSettings" in settings_store
+    assert "FindEmbeddedTabSettingsKey" in settings_store
+    assert '"_viewMode="' in settings_store
     assert "SanitizeTabNameFromSettings(itName->second" in load_settings
     assert "SanitizeTabNameFromSettings(tab.name" in save_settings
     assert "visibleTabName" in center
@@ -387,7 +390,7 @@ def test_results_content_edge_is_compact_and_tab_labels_reject_settings_payloads
     assert "L(TabPrefixFilter)" in center
     assert "L(TabPrefixSearch)" in center
     assert "###Tab%d" in center
-    assert "Utf8ToWidePermissive" in main
+    assert "Utf8ToWidePermissive" in settings_store
     assert "Misc_AllFiles" in center
 
 
@@ -789,7 +792,7 @@ def test_system_menu_font_keeps_161_proportional_mapping():
 
 def test_list_font_upper_bound_survives_load_and_editing():
     settings = read(ROOT / "src" / "AppState.h")
-    main = read(MAIN_CPP)
+    main = read(SETTINGS_STORE_CPP)
     fields = read(ROOT / "src" / "SettingsFields.inl")
     assert "kMaxListFontPx = 36;" in settings
     assert "std::clamp(ParseInt(itList->second, kDefaultListFontPx), 10, kMaxListFontPx)" in main
@@ -859,7 +862,7 @@ def test_open_source_preset_dial_is_not_edition_gated():
 
 
 def test_open_source_preset_dial_seeds_defaults_before_settings_early_returns():
-    main = read(MAIN_CPP)
+    main = read(SETTINGS_STORE_CPP)
     load_settings = between(main, "void LoadAppSettings", "// Tab presets (F-033)")
     seed = load_settings.index("InitDefaultColumnPresets(state)")
     empty_path_return = load_settings.index("if (g_appSettingsPathUtf8.empty()) return;")

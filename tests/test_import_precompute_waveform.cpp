@@ -199,7 +199,12 @@ static void checkScanDialogPrecomputeControlContract() {
           "BDD: Native scan no longer hardcodes scan-time mini waveform precompute");
     check(source.find("skipWaveformBackfillOnScan") == std::string::npos,
           "Scan dialog no longer exposes inverted skip-cache semantics");
-    check(source.find("cacheWaveformsOnScanSchema") != std::string::npos,
+    const std::string settingsStore = readFirstExistingTextFile({
+        "src/AppSettingsStore.cpp",
+        "../src/AppSettingsStore.cpp",
+        "../../src/AppSettingsStore.cpp",
+    });
+    check(settingsStore.find("cacheWaveformsOnScanSchema") != std::string::npos,
           "Saved scan cache settings migrate to the current positive checkbox semantics");
 
     check(source.find("ImGui::RadioButton(L(Main_FastScanMode), fastScanMode)") != std::string::npos &&
@@ -922,10 +927,16 @@ static void checkIdleAssetBackfillContract() {
         "../src/WaveformRebuildControl.cpp",
         "../../src/WaveformRebuildControl.cpp",
     });
-    check(!mainSource.empty() && !control.empty(),
-          "main.cpp and WaveformRebuildControl.cpp are readable for idle asset backfill contract");
-    // The idle backfill moved to WaveformRebuildControl.cpp; its frame call stays in main.cpp.
-    const std::string source = mainSource + control;
+    const std::string settingsStore = readFirstExistingTextFile({
+        "src/AppSettingsStore.cpp",
+        "../src/AppSettingsStore.cpp",
+        "../../src/AppSettingsStore.cpp",
+    });
+    check(!mainSource.empty() && !control.empty() && !settingsStore.empty(),
+          "main.cpp, WaveformRebuildControl.cpp and AppSettingsStore.cpp are readable for idle asset backfill contract");
+    // The idle backfill moved to WaveformRebuildControl.cpp and its settings to AppSettingsStore.cpp;
+    // its frame call stays in main.cpp.
+    const std::string source = mainSource + control + settingsStore;
     const std::string settingsCatalog = readFirstExistingTextFile({"src/SettingsCatalog.h"});
     const std::string settingsFields = readFirstExistingTextFile({"src/SettingsFields.inl"});
     check(source.find("idleAssetBackfillEnabled") != std::string::npos &&

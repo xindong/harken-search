@@ -4155,7 +4155,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertLess(body.index("writer.Open("), body.index("GenerateThesaurusJson("))
 
     def test_main_key_value_load_reads_text_through_filesystem_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
         body = source.split(
             "static std::unordered_map<std::string, std::string> LoadKeyValueFile", 1
         )[1].split("static bool SaveAppSettingsKeyValueFile", 1)[0]
@@ -4446,9 +4446,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertIn("catch (...)", body)
 
     def test_main_key_value_save_uses_binary_stream_pal_without_format_change(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
         body = source.split("static bool SaveAppSettingsKeyValueFile", 1)[1].split(
-            "// Helper:", 1
+            "\nvoid PushRecentDbPath(", 1
         )[0]
 
         self.assertIn("harken::settings::SaveKeyValueFile(pathUtf8,items)", body)

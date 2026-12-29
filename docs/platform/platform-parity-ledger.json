@@ -851,7 +851,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|add(\"Pro Tools\", \"ProTools.exe\", DawSendMode::LaunchExe);|1",
+   "key": "src/AppSettingsStore.cpp|add(\"Pro Tools\", \"ProTools.exe\", DawSendMode::LaunchExe);|1",
    "status": "mac-not-needed",
    "feature": "多宿主默认目标",
    "reason": "第一版不带，用户 2026-12-28 定；三款宿主发送另由 Hold 卡 REQ-20261228-MAC-DAW-PROTOOLS-CUBASE-NUENDO 跟踪"
@@ -879,7 +879,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|static bool ParseBool(const std::string& v, bool defVal) {|1",
+   "key": "src/AppSettingsStore.cpp|static bool ParseBool(const std::string& v, bool defVal) {|1",
    "status": "aligned",
    "feature": "读设置文件的工具函数",
    "mac": "Mac 用 Utils.cpp 的同名共享实现"
@@ -893,7 +893,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::string& pathUtf8) {|1",
+   "key": "src/AppSettingsStore.cpp|static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::string& pathUtf8) {|1",
    "status": "aligned",
    "feature": "读设置文件的工具函数",
    "mac": "Mac 用 Utils.cpp 的同名共享实现"

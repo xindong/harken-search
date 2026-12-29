@@ -131,7 +131,8 @@ int main() {
     CHECK(BrowserEntryMatchesQuery("kick_01.wav", "drums/hard", SplitBrowserQuery("drums kick")), "terms across name+relPath");
     CHECK(BrowserEntryMatchesQuery("kick_01.wav", "", SplitBrowserQuery("kick  01")), "double space between terms");
 
-    const std::string mainCpp = readTextFile("src/main.cpp");
+    // Settings load/save lives in AppSettingsStore.cpp.
+    const std::string mainCpp = readTextFile("src/main.cpp") + readTextFile("src/AppSettingsStore.cpp");
     const std::string appStateHeader = readTextFile("src/AppState.h");
     const std::string browserPolicy = readTextFile("src/BrowserSystemFolderSearchPolicy.cpp");
     const std::string browserRuntime = readTextFile("src/BrowserSystemFolderSearchRuntime.cpp");

@@ -28,6 +28,7 @@ REVIEWED_CONTRACTS = {
     "src/MainPathText.h": "tests/test_main_path_helper_declaration_contract.py",
     "src/SidebarFilterInputs.h": "tests/test_aris_core_flow_components.py",
     "src/AudioTransferExport.h": "tests/test_magic_eq_daw_delivery_contract.py",
+    "src/AppSettingsStore.h": "tests/test_settings_migration_boundary.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

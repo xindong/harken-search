@@ -34,6 +34,7 @@ def test_four_function_windows_have_embeddable_content_entrypoints():
 def test_function_window_states_are_persisted_and_have_dock_ids():
     app_state = read("src/AppState.h")
     main = read("src/main.cpp")
+    settings_store = read("src/AppSettingsStore.cpp")
     windows_main = read("src/WindowsMain.cpp")
     layout = read("src/DockLayout.h")
     for field in (
@@ -43,8 +44,8 @@ def test_function_window_states_are_persisted_and_have_dock_ids():
         "panelTransfer",
     ):
         assert field in app_state
-        assert f'loadPanel("{field}"' in main
-        assert f'savePanel("{field}"' in main
+        assert f'loadPanel("{field}"' in settings_store
+        assert f'savePanel("{field}"' in settings_store
     for module_id in (
         "mod-ucs-browser",
         "mod-tag-browser",
@@ -61,6 +62,7 @@ def test_clip_track_window_uses_the_function_window_shell():
     header = read("src/clippackage/TrackView.h")
     app_state = read("src/AppState.h")
     main = read("src/main.cpp")
+    settings_store = read("src/AppSettingsStore.cpp")
     windows_main = read("src/WindowsMain.cpp")
     tab_groups = read("src/DockTabGroups.h")
     assert "void RenderTrackWindowContent(AppState& state)" in track_view
@@ -71,8 +73,8 @@ def test_clip_track_window_uses_the_function_window_shell():
     # Event waveforms are drawn by the renderer the result lists use.
     assert "DrawMiniWaveform(" in track_view
     assert "panelClipTracks" in app_state
-    assert 'loadPanel("panelClipTracks"' in main
-    assert 'savePanel("panelClipTracks"' in main
+    assert 'loadPanel("panelClipTracks"' in settings_store
+    assert 'savePanel("panelClipTracks"' in settings_store
     assert 'renderFunctionDockedModule(leaf, "mod-clip-tracks"' in main
     assert 'renderFunctionFloatingWindow("mod-clip-tracks"' in main
     assert 'id == "mod-clip-tracks"' in tab_groups

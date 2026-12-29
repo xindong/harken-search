@@ -605,6 +605,11 @@ void TestTabCoverFilterStateDoesNotLeakAcrossTabsContract() {
     appStateBuffer << appStateInput.rdbuf();
     appStateImplBuffer << appStateImplInput.rdbuf();
     mainBuffer << mainInput.rdbuf();
+    // Tab persistence lives in AppSettingsStore.cpp.
+    std::ifstream settingsInput(
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "AppSettingsStore.cpp",
+        std::ios::binary);
+    mainBuffer << settingsInput.rdbuf();
     const std::string appStateSource = appStateBuffer.str();
     const std::string appStateImplSource = appStateImplBuffer.str();
     const std::string mainSource = mainBuffer.str();

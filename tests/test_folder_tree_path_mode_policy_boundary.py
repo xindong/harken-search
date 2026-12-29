@@ -4,6 +4,7 @@ import json
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+SETTINGS_STORE = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
 WINDOWS_MAIN = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
 APP_STATE = (ROOT / "src" / "AppState.h").read_text(encoding="utf-8")
 LOCALIZED = {
@@ -32,8 +33,8 @@ def test_preference_defaults_to_absolute_and_persists():
     assert "folderTreePathMode = FolderTreePathMode::Absolute" in APP_STATE or (
         "folderTreePathMode = aura::folder_tree::PathMode::Absolute" in APP_STATE
     )
-    assert 'kv["folderTreePathMode"]' in MAIN
-    assert 'items.push_back({"folderTreePathMode"' in MAIN
+    assert 'kv["folderTreePathMode"]' in SETTINGS_STORE
+    assert 'items.push_back({"folderTreePathMode"' in SETTINGS_STORE
     assert "Set_FolderTreePathMode" in LOCALIZED
     assert LOCALIZED["Set_FolderTreePathAbsolute"]["zh"] == "绝对路径"
     assert LOCALIZED["Set_FolderTreePathPilot"]["zh"] == "领航路径"
@@ -83,9 +84,9 @@ def test_personal_preference_saves_and_rebuilds_database_tree():
     assert 'TrySaveAppSettings(state' in SETTINGS_DIALOG
     assert 'if (oldSettings.folderTreePathMode!=state.settings.folderTreePathMode) StartDeferredSidebarBootstrap(state,true,false);' in SETTINGS_DIALOG
 
-    assert 'items.push_back({"folderTreePathMode"' in MAIN
-    assert 'kv["folderTreePathMode"]' in MAIN
-    load = MAIN[MAIN.index('kv["folderTreePathMode"]') :]
+    assert 'items.push_back({"folderTreePathMode"' in SETTINGS_STORE
+    assert 'kv["folderTreePathMode"]' in SETTINGS_STORE
+    load = SETTINGS_STORE[SETTINGS_STORE.index('kv["folderTreePathMode"]') :]
     load = load[:500]
     assert "rawMode == 1" in load
     assert "PathMode::Pilot" in load

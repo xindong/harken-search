@@ -406,7 +406,7 @@ static std::string LoadSourceFile(const char* relativePath) {
 
 static void TestSteinbergLaunchTargetsHaveDirectHandoffContract() {
     TEST("Cubase/Nuendo LaunchExe guardrail contract");
-    std::string source = LoadMainSourceForContract();
+    std::string source = LoadMainSourceForContract() + LoadSourceFile("src/AppSettingsStore.cpp");
     if (source.empty()) {
         FAIL("Could not load src/main.cpp");
         return;
@@ -749,7 +749,8 @@ static void TestProToolsStartupAutoResetSurfaceContract() {
 
 static void TestSendToDawProcessingSuffixPreferenceContract() {
     TEST("Auro output processing suffix preference contract");
-    const std::string mainSource = LoadMainSourceForContract() + LoadSourceFile("src/AudioTransferExport.cpp");
+    const std::string mainSource = LoadMainSourceForContract() + LoadSourceFile("src/AudioTransferExport.cpp") +
+        LoadSourceFile("src/AppSettingsStore.cpp");
     const std::string appStateHeader = LoadSourceFile("src/AppState.h");
     const std::string hostSendModel = LoadSourceFile("src/HostSendModel.cpp");
     if (mainSource.empty() || appStateHeader.empty() || hostSendModel.empty()) {

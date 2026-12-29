@@ -50,8 +50,9 @@ def test_reaper_install_is_an_explicit_opt_in_on_the_daw_page():
 def test_startup_uses_snapshot_probe_and_existing_settings_persistence():
     main = read("src/main.cpp")
     dialog = read("src/SettingsDialog.inl")
-    assert 'kv["reaperSetupNoticeDismissed"]' in main
-    assert '{"reaperSetupNoticeDismissed",' in main
+    settings_store = read("src/AppSettingsStore.cpp")
+    assert 'kv["reaperSetupNoticeDismissed"]' in settings_store
+    assert '{"reaperSetupNoticeDismissed",' in settings_store
     assert "next.reaperSetupNoticeDismissed=oldSettings.reaperSetupNoticeDismissed;" in dialog
     assert "ProbeReaperSetupSnapshot(" in main.split("static void UpdateDAWRunningState", 1)[0]
     assert "DrawReaperSetupNotice(state);" in main
