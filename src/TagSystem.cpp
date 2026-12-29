@@ -414,68 +414,6 @@ std::string TagSystemManager::joinTags(const std::vector<std::string>& tags, con
     return result;
 }
 
-std::vector<AutoTagResult> TagSystemManager::autoGenerateTags(const std::unordered_map<std::string, std::string>& metadata) {
-    std::vector<AutoTagResult> results;
-    
-    // Auto-generate Tempo from BPM
-    auto bpmIt = metadata.find("BPM");
-    if (bpmIt != metadata.end() && !bpmIt->second.empty()) {
-        std::string tempo = autoTempoFromBPM(bpmIt->second);
-        if (!tempo.empty()) {
-            results.push_back({"_TagsTempo", tempo});
-        }
-        std::string bpmRange = autoBPMRangeTag(bpmIt->second);
-        if (!bpmRange.empty()) {
-            results.push_back({"_TagsBPM", bpmRange});
-        }
-    }
-    
-    // Auto-generate Duration tag
-    auto durIt = metadata.find("DurationSeconds");
-    if (durIt != metadata.end()) {
-        try {
-            float dur = std::stof(durIt->second);
-            std::string durTag = autoDurationTag(dur);
-            if (!durTag.empty()) {
-                results.push_back({"_TagsTime", durTag});
-            }
-        } catch (...) {}
-    }
-    
-    // Process comma-separated fields into tags
-    const char* tagFields[] = {"Mood", "Microphone", "RecMedium", "Usage", "FeaturedInstrument"};
-    for (const char* field : tagFields) {
-        auto it = metadata.find(field);
-        if (it != metadata.end() && !it->second.empty()) {
-            // Check if tags already exist
-            std::string tagKey = std::string("_Tags") + field;
-            auto existIt = metadata.find(tagKey);
-            if (existIt == metadata.end() || existIt->second.empty()) {
-                // Split and rejoin with tag separator
-                auto parts = splitTags(it->second);
-                if (!parts.empty()) {
-                    results.push_back({tagKey, joinTags(parts, " > ")});
-                }
-            }
-        }
-    }
-    
-    // Stuff fields (copy as-is to tag)
-    const char* stuffFields[] = {"Manufacturer", "Library", "Version"};
-    for (const char* field : stuffFields) {
-        auto it = metadata.find(field);
-        if (it != metadata.end() && !it->second.empty()) {
-            std::string tagKey = std::string("_Tags") + field;
-            auto existIt = metadata.find(tagKey);
-            if (existIt == metadata.end() || existIt->second.empty()) {
-                results.push_back({tagKey, it->second});
-            }
-        }
-    }
-    
-    return results;
-}
-
 std::vector<const TagEntry*> TagSystemManager::searchTags(const std::string& query, int maxResults) {
     std::vector<const TagEntry*> results;
     if (query.empty()) return results;

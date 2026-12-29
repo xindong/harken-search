@@ -152,12 +152,6 @@ void SetCoverCacheDir(const std::string& cacheDirUtf8) {
 
 void SetMemoryBudget(::MemoryBudget* budget) { s_memoryBudget = budget; }
 
-void SetLibraryRoot(const std::string& libraryRootUtf8) {
-    s_libraryRootUtf8 = libraryRootUtf8;
-    while (!s_libraryRootUtf8.empty() && (s_libraryRootUtf8.back() == '/' || s_libraryRootUtf8.back() == '\\'))
-        s_libraryRootUtf8.pop_back();
-}
-
 // Maps visual identities to shared canonical cover keys.
 static std::mutex g_visualDedupMutex;
 static std::unordered_map<std::string, std::string> g_visualDedupMap;
@@ -2834,40 +2828,6 @@ void GetCoverWallSnapshot(std::vector<CoverItem>& outItems, CoverWallStatus& out
     outStatus = g_wallStatus;
 }
 
-bool GetCoverWallSnapshotIfChanged(uint64_t* inoutRevision,
-                                   std::vector<CoverItem>& outItems,
-                                   CoverWallStatus& outStatus) {
-    uint64_t cur = g_wallRevision.load(std::memory_order_relaxed);
-    if (inoutRevision && *inoutRevision == cur) return false;
-    GetCoverWallSnapshot(outItems, outStatus);
-    if (inoutRevision) *inoutRevision = cur;
-    return true;
-}
-
-bool GetMatchingFilesForCoverKey(uint64_t signature,
-                                 const std::string& coverKey,
-                                 std::vector<std::string>& outFilePaths,
-                                 CoverWallStatus* outStatus) {
-    outFilePaths.clear();
-    if (coverKey.empty()) return false;
-
-    if (outStatus) {
-        CoverWallStatus st;
-        {
-            std::lock_guard<std::mutex> lk(g_wallMutex);
-            st = g_wallStatus;
-        }
-        *outStatus = st;
-    }
-
-    std::lock_guard<std::mutex> lk(g_wallIndexMutex);
-    if (signature != 0 && g_wallIndexSig != signature) return false;
-    auto it = g_wallIndex.find(coverKey);
-    if (it == g_wallIndex.end()) return true; 
-    outFilePaths = it->second;
-    return true;
-}
-
 void PumpCoverTextureUploads(int maxUploadsPerFrame, int budgetMicroseconds) {
     // 帧时间感知限流：每次 GL 上传后检查已耗时，超过预算提前停止，
     // 避免封面队列积压时一次性上传数百张导致帧尖峰。
@@ -2979,19 +2939,6 @@ void PumpCoverTextureUploads(int maxUploadsPerFrame, int budgetMicroseconds) {
         }
 #endif
     }
-}
-
-bool HasPendingCoverWork() {
-    {
-        std::lock_guard<std::mutex> lk(g_asyncMutex);
-        if (!g_asyncPendingKeys.empty()) return true;
-        if (!g_asyncQueue.empty()) return true;
-    }
-    {
-        std::lock_guard<std::mutex> lk(g_uploadMutex);
-        if (!g_uploadQueue.empty()) return true;
-    }
-    return false;
 }
 
 CoverWorkQueueStats GetPendingCoverWorkStats() {
@@ -3164,26 +3111,6 @@ void CoverWall::SetSource(const std::vector<std::string>& filePathsUtf8, uint64_
             }
             return {gen, std::move(items)};
         });
-}
-
-void CoverWall::StepDiscover(int /*maxStepsPerFrame*/) {
-    // Poll the discovery future; filesystem work stays on its worker thread.
-    if (m_done) return;
-    if (!m_discoveryFuture.valid()) { m_done = true; return; }
-    if (m_discoveryFuture.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-        return; // still in flight
-    }
-
-    auto [gen, items] = m_discoveryFuture.get();
-    // Ignore results from a superseded SetSource generation.
-    if (gen == m_discoveryGen) {
-        m_items = std::move(items);
-        m_cursor = m_filePaths.size();
-        m_done = true;
-    } else {
-        // A generation mismatch completes this superseded request.
-        m_done = true;
-    }
 }
 
 void ResetFailedCache() {

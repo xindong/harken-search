@@ -58,10 +58,6 @@ public:
     using StopPathHook = std::function<void()>;
     void SetStopPathHook(StopPathHook hook);
 
-    // Takes the same mutex the worker waits on and wakes every waiter. Used to
-    // release a worker that is known to be blocked so the test can join it.
-    void NotifyWaitersForTesting();
-
     // Publishes the stop and wakes every waiter from under the same
     // mutex, bypassing RequestStop. Used only to reclaim threads after a
     // failed handshake, so a rescue can never be mistaken for the

@@ -391,11 +391,6 @@ bool WaapiClient::ping(std::string& wwiseVersionOut,
     return true;
 }
 
-void WaapiClient::setOnDisconnect(DisconnectCallback cb) {
-    std::lock_guard<std::mutex> lk(impl_->generalMu);
-    impl_->onDisconnect = std::move(cb);
-}
-
 std::string WaapiClient::traceLogPath() const {
     std::lock_guard<std::mutex> lk(impl_->traceMu);
     return impl_->tracePath;

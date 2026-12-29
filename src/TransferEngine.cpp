@@ -334,14 +334,6 @@ std::vector<std::pair<FolderNamingStrategy, std::string>> TransferEngine::getFol
     };
 }
 
-std::string TransferEngine::getFolderStrategyName(FolderNamingStrategy strategy) {
-    auto list = getFolderStrategyList();
-    for (const auto& p : list) {
-        if (p.first == strategy) return p.second;
-    }
-    return "Unknown";
-}
-
 // Format Choices
 
 std::vector<std::pair<std::string, uint32_t>> TransferEngine::getSampleRateChoices() {
@@ -358,18 +350,6 @@ std::vector<std::pair<std::string, int>> TransferEngine::getBitDepthChoices() {
     return {
         {"16 bit", 16},
         {"24 bit", 24}
-    };
-}
-
-std::vector<std::pair<std::string, int>> TransferEngine::getBitRateChoices() {
-    return {
-        {"112 kbps", 112},
-        {"128 kbps", 128},
-        {"160 kbps", 160},
-        {"192 kbps", 192},
-        {"224 kbps", 224},
-        {"256 kbps", 256},
-        {"320 kbps", 320}
     };
 }
 
@@ -392,159 +372,8 @@ std::vector<std::pair<std::string, ExistingFileBehavior>> TransferEngine::getExi
     };
 }
 
-// Validation
-
-bool TransferEngine::validatePrefs(const TransferPrefs& prefs, std::string& errorMessage) {
-    if (prefs.filenameLimit < 8 || prefs.filenameLimit > 255) {
-        errorMessage = "Filename limit must be between 8 and 255";
-        return false;
-    }
-    if (prefs.cpuCount < 1 || prefs.cpuCount > 32) {
-        errorMessage = "CPU count must be between 1 and 32";
-        return false;
-    }
-    
-    if (!prefs.useSourceRateDepth) {
-        std::string fmtErr;
-        if (!checkFormatCompatibility(prefs.fileType, prefs.sampleRate, prefs.bitDepth, fmtErr)) {
-            errorMessage = fmtErr;
-            return false;
-        }
-    }
-    
-    return true;
-}
-
-bool TransferEngine::checkFormatCompatibility(TransferFileType fileType,
-                                               uint32_t sampleRate,
-                                               int bitDepth,
-                                               std::string& errorMessage) {
-    if (fileType == TransferFileType::FLAC) {
-        if (bitDepth != 16 && bitDepth != 24) {
-            errorMessage = "FLAC only supports 16 or 24 bit files";
-            return false;
-        }
-    }
-    if (fileType == TransferFileType::MP3) {
-        if (sampleRate > 48000) {
-            errorMessage = "MP3 files have a maximum sample rate of 48kHz";
-            return false;
-        }
-    }
-    return true;
-}
-
 // Default Prefs
 
 TransferPrefs TransferEngine::getDefaultPrefs() {
     return TransferPrefs(); // Use struct defaults
-}
-
-// Metadata Integrity Validation
-
-TransferEngine::MetadataValidationResult TransferEngine::validateMetadataAfterTransfer(
-    const std::string& srcPath,
-    const std::string& dstPath,
-    uint32_t srcSampleRate,
-    uint32_t dstSampleRate) {
-
-    MetadataValidationResult result;
-
-    AudioMetadata srcMeta, dstMeta;
-    bool srcOk = MetadataReader::readMetadata(srcPath, srcMeta);
-    bool dstOk = MetadataReader::readMetadata(dstPath, dstMeta);
-
-    if (!srcOk) {
-        result.warnings.push_back("Could not read source metadata");
-        return result;
-    }
-    if (!dstOk) {
-        result.passed = false;
-        result.missingFields.push_back("(entire destination metadata unreadable)");
-        return result;
-    }
-
-    // Helper: compare string fields
-    auto checkField = [&](const char* name, const std::string& src, const std::string& dst, bool critical) {
-        if (!src.empty() && dst.empty()) {
-            result.missingFields.push_back(name);
-            if (critical) result.passed = false;
-        } else if (!src.empty() && src != dst) {
-            result.warnings.push_back(std::string(name) + ": value changed");
-        }
-    };
-
-    // Basic tags
-    checkField("title", srcMeta.title, dstMeta.title, false);
-    checkField("artist", srcMeta.artist, dstMeta.artist, false);
-    checkField("description", srcMeta.description, dstMeta.description, true);
-    checkField("keywords", srcMeta.keywords, dstMeta.keywords, true);
-    checkField("category", srcMeta.category, dstMeta.category, true);
-    if (!srcMeta.description.empty() && dstMeta.description.empty())
-        result.basicTagsPreserved = false;
-
-    // BWF fields
-    checkField("bw_description", srcMeta.bwDescription, dstMeta.bwDescription, true);
-    checkField("bw_originator", srcMeta.originator, dstMeta.originator, true);
-    checkField("bw_originator_ref", srcMeta.originatorRef, dstMeta.originatorRef, false);
-    checkField("bw_date", srcMeta.originationDate, dstMeta.originationDate, true);
-    checkField("bw_time", srcMeta.originationTime, dstMeta.originationTime, false);
-    checkField("bw_umid", srcMeta.umid, dstMeta.umid, true);
-    checkField("bw_coding_history", srcMeta.codingHistory, dstMeta.codingHistory, false);
-
-    // Check if any BWF field was lost
-    if (!srcMeta.bwDescription.empty() && dstMeta.bwDescription.empty())
-        result.bwfPreserved = false;
-    if (!srcMeta.originator.empty() && dstMeta.originator.empty())
-        result.bwfPreserved = false;
-    if (!srcMeta.umid.empty() && dstMeta.umid.empty())
-        result.bwfPreserved = false;
-
-    // BWF TimeReference validation (adjusted for sample rate change)
-    if (srcMeta.bwTimeStamp > 0) {
-        if (dstMeta.bwTimeStamp == 0) {
-            result.timeReferenceValid = false;
-            result.missingFields.push_back("bw_timestamp");
-            result.passed = false;
-        } else if (srcSampleRate > 0 && dstSampleRate > 0 && srcSampleRate != dstSampleRate) {
-            // Recalculate expected timestamp for new sample rate
-            double expectedTimestamp = (double)srcMeta.bwTimeStamp * (double)dstSampleRate / (double)srcSampleRate;
-            double actualTimestamp = (double)dstMeta.bwTimeStamp;
-            // Allow 1 sample tolerance for rounding
-            if (std::abs(expectedTimestamp - actualTimestamp) > 1.5) {
-                result.timeReferenceValid = false;
-                result.warnings.push_back("BWF TimeReference not correctly recalculated for new sample rate");
-            }
-        } else if (srcMeta.bwTimeStamp != dstMeta.bwTimeStamp) {
-            result.timeReferenceValid = false;
-            result.warnings.push_back("BWF TimeReference changed unexpectedly");
-        }
-    }
-
-    // iXML fields
-    checkField("ixml_project", srcMeta.project, dstMeta.project, true);
-    checkField("ixml_scene", srcMeta.scene, dstMeta.scene, false);
-    checkField("ixml_take", srcMeta.take, dstMeta.take, false);
-    checkField("ixml_tape", srcMeta.tape, dstMeta.tape, false);
-    checkField("ixml_file_uid", srcMeta.fileUID, dstMeta.fileUID, true);
-    checkField("ixml_track_list", srcMeta.trackList, dstMeta.trackList, true);
-
-    if (!srcMeta.project.empty() && dstMeta.project.empty())
-        result.iXMLPreserved = false;
-    if (!srcMeta.fileUID.empty() && dstMeta.fileUID.empty())
-        result.iXMLPreserved = false;
-    if (!srcMeta.trackList.empty() && dstMeta.trackList.empty())
-        result.iXMLPreserved = false;
-
-    // Album art
-    if (srcMeta.albumArt.hasData() && !dstMeta.albumArt.hasData()) {
-        result.albumArtPreserved = false;
-        result.warnings.push_back("Album art not transferred");
-    }
-
-    // Set overall pass/fail
-    if (!result.bwfPreserved || !result.iXMLPreserved || !result.timeReferenceValid)
-        result.passed = false;
-
-    return result;
 }

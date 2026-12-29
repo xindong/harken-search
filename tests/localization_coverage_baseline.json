@@ -34,36 +34,6 @@
       1
     ],
     [
-      "src/HarkenSearchIcons.cpp",
-      "assignment:label",
-      "New",
-      1
-    ],
-    [
-      "src/HarkenSearchIcons.cpp",
-      "assignment:label",
-      "NoChange",
-      1
-    ],
-    [
-      "src/HarkenSearchIcons.cpp",
-      "assignment:label",
-      "Replaced",
-      1
-    ],
-    [
-      "src/HarkenSearchIcons.cpp",
-      "assignment:label",
-      "Unresolved",
-      1
-    ],
-    [
-      "src/HarkenSearchThemeManager.cpp",
-      "assignment:text",
-      "未加载音频",
-      1
-    ],
-    [
       "src/HarkenSearchWidgets.cpp",
       "ImGui::TextUnformatted[0]",
       "Recovery",
@@ -1126,12 +1096,6 @@
       2
     ],
     [
-      "src/WindowsMain.cpp",
-      "assignment:text",
-      "ARIS",
-      1
-    ],
-    [
       "src/bootstrap/WindowsBootstrapProgress.cpp",
       "CreateWindowExW[2]",
       "Harken Search 更新",
@@ -1147,12 +1111,6 @@
       "src/bootstrap/WindowsBootstrapRuntimeWin32.cpp",
       "assignment:caption",
       "Harken Search 需要重新安装",
-      1
-    ],
-    [
-      "src/main.cpp",
-      "AddText[2]",
-      "Grid: zoom in to see beats",
       1
     ],
     [

@@ -275,13 +275,16 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("std::ifstream", body)
 
     def test_database_statistics_db_size_uses_regular_file_probe_pal(self) -> None:
+        # The unused statistics query was removed. The repair center helper is the
+        # remaining database-size probe, so the same checks now read its body.
         database = (ROOT / "src" / "Database.cpp").read_text(encoding="utf-8")
-        body = database.split("// DB file size", 1)[1].split(
-            "// Last scan timestamp", 1
-        )[0]
+        body = database.split(
+            "uint64_t FileSizeIfExistsForRepair(const fs::path& p) {", 1
+        )[1].split("\n}", 1)[0]
         self.assertIn("Platform::FileSystem::ProbeRegularFile", body)
         self.assertIn("sizeAvailable", body)
-        self.assertNotIn("fs::file_size", body)
+        self.assertIn("info.sizeBytes", body)
+        self.assertNotIn("fs::file_size", database)
 
     def test_database_folder_cover_mtime_uses_filesystem_pal(self) -> None:
         database = (ROOT / "src" / "Database.cpp").read_text(encoding="utf-8")
@@ -3796,8 +3799,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertIn("bool CopyFile(", header)
         self.assertIn('#include "platform/filesystem.h"', source)
         self.assertIn("Platform::FileSystem::IsDirectory", source)
-        self.assertGreaterEqual(source.count("Platform::FileSystem::CreateDirectories"), 2)
-        self.assertGreaterEqual(source.count("Platform::FileSystem::CopyFile"), 2)
+        # Only copyWavUtf8 copies files now; the unused copyWav twin was removed.
+        self.assertIn("Platform::FileSystem::CreateDirectories", source)
+        self.assertIn("Platform::FileSystem::CopyFile", source)
         for direct_io in ("fs::is_directory", "fs::create_directories", "fs::copy_file"):
             self.assertNotIn(direct_io, source)
 
@@ -4227,7 +4231,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_main_wav_bit_depth_uses_incremental_stream_reader_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
         body = source.split("static int GetWavBitDepthUtf8", 1)[1].split(
-            "// Custom ImGui Pitch Wheel Widget", 1
+            "// \u56fe\u7247\u89e3\u7801/\u5c01\u9762\u8bfb\u53d6/\u7eb9\u7406\u7f13\u5b58\u5df2\u8fc1\u79fb\u5230", 1
         )[0]
 
         self.assertIn("Platform::FileSystem::StreamReader file;", body)
@@ -6525,20 +6529,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::is_regular_file", body)
 
     def test_main_waveform_diagnostic_totals_use_standard_uint64(self) -> None:
+        # The unused waveform diagnostics were removed, so the guard covers the whole file.
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split("const int wfCh = wfPtr ?", 1)[1].split(
-            "#endif", 1
-        )[0]
-        self.assertIn("const uint64_t wfImpliedTotal", body)
-        self.assertIn("uint64_t cursorFrames", body)
-        self.assertIn("static_cast<uint64_t>(wfSpp)", body)
-        self.assertIn("static_cast<uint64_t>(wfFrames)", body)
-        self.assertIn("static_cast<uint64_t>(playPos * (float)fileInfo.totalFrames)", body)
-        self.assertNotIn("ma_uint64 wfImpliedTotal", body)
-        self.assertNotIn("ma_uint64 cursorFrames", body)
-        self.assertNotIn("(ma_uint64)wfSpp", body)
-        self.assertNotIn("(ma_uint64)wfFrames", body)
-        self.assertNotIn("(ma_uint64)(playPos", body)
+        self.assertNotIn("ma_uint64", source)
 
     def test_main_leading_silence_loop_indices_use_standard_types(self) -> None:
         source = (ROOT / "src" / "LeadingSilenceSkip.cpp").read_text(encoding="utf-8")
@@ -6756,15 +6749,6 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             "const ma_uint32 reqEngineSR = state.audioEngine.getEngineSampleRate();",
             body,
         )
-
-    def test_main_waveform_alignment_diagnostic_uses_standard_width_arithmetic(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split('"ALIGN: totalF=', 1)[1].split("#endif", 1)[0]
-        self.assertIn(
-            "(uint64_t)dSpp * (uint64_t)dPeaks",
-            body,
-        )
-        self.assertNotIn("(ma_uint64)dSpp * (ma_uint64)dPeaks", body)
 
     def test_windows_main_spectrogram_cache_uses_standard_frame_count(self) -> None:
         source = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")

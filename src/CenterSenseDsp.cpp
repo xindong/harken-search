@@ -290,46 +290,6 @@ float clampMagicEqHalfWidth(float value) {
     return std::clamp(std::isfinite(value) ? value : 10.0f, kMagicEqMinHalfWidth, kMagicEqMaxHalfWidth);
 }
 
-void setIdentity(MagicEQState::Biquad& b) {
-    b.b0 = 1.0f; b.b1 = b.b2 = b.a1 = b.a2 = 0.0f;
-}
-
-void setLowPass(MagicEQState::Biquad& b, float frequency, int sampleRate, float q) {
-    const float w0 = 2.0f * static_cast<float>(M_PI) * frequency / static_cast<float>(sampleRate);
-    const float cosine = std::cos(w0);
-    const float alpha = std::sin(w0) / (2.0f * q);
-    const float a0 = 1.0f + alpha;
-    b.b0 = (1.0f - cosine) * 0.5f / a0;
-    b.b1 = (1.0f - cosine) / a0;
-    b.b2 = b.b0;
-    b.a1 = -2.0f * cosine / a0;
-    b.a2 = (1.0f - alpha) / a0;
-}
-
-void setHighPass(MagicEQState::Biquad& b, float frequency, int sampleRate, float q) {
-    const float w0 = 2.0f * static_cast<float>(M_PI) * frequency / static_cast<float>(sampleRate);
-    const float cosine = std::cos(w0);
-    const float alpha = std::sin(w0) / (2.0f * q);
-    const float a0 = 1.0f + alpha;
-    b.b0 = (1.0f + cosine) * 0.5f / a0;
-    b.b1 = -(1.0f + cosine) / a0;
-    b.b2 = b.b0;
-    b.a1 = -2.0f * cosine / a0;
-    b.a2 = (1.0f - alpha) / a0;
-}
-
-void setNotch(MagicEQState::Biquad& b, float frequency, int sampleRate, float q) {
-    const float w0 = 2.0f * static_cast<float>(M_PI) * frequency / static_cast<float>(sampleRate);
-    const float cosine = std::cos(w0);
-    const float alpha = std::sin(w0) / (2.0f * q);
-    const float a0 = 1.0f + alpha;
-    b.b0 = 1.0f / a0;
-    b.b1 = -2.0f * cosine / a0;
-    b.b2 = b.b0;
-    b.a1 = b.b1;
-    b.a2 = (1.0f - alpha) / a0;
-}
-
 double processBiquad(MagicEQState::Biquad& b, double input, bool right) {
     double& z1 = right ? b.z1R : b.z1;
     double& z2 = right ? b.z2R : b.z2;

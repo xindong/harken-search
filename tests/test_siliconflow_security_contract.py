@@ -64,7 +64,11 @@ def test_cover_generation_must_not_post_to_siliconflow():
         "std::vector<int> AIEngine::BatchTranscribe",
     )
     assert "SendHttpPost" not in generate
-    execute_cover = AI_ENGINE.split("case AITaskType::CoverGeneration", 1)[1].split("break;", 1)[0]
+    execute_cover = _load_block(
+        AI_ENGINE,
+        "case AITaskType::CoverGeneration: {",
+        "task.progress = 1.0f;",
+    )
     assert "SendHttpPost" not in execute_cover
     assert "images/generations" not in execute_cover
 

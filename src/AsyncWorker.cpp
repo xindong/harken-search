@@ -488,10 +488,6 @@ bool WaveformWorker::submitRequestInternal(const std::string& filePath,
     return true;
 }
 
-bool WaveformWorker::submitRequest(const std::string& filePath) {
-    return submitRequestInternal(filePath, 0, false, 1, true);
-}
-
 bool WaveformWorker::submitVisibleRequest(const std::string& filePath) {
     return submitRequestInternal(filePath, 0, false, 2, true);
 }

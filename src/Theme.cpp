@@ -93,10 +93,6 @@ static ImVec4 OpaqueThemeColor(const ImVec4& c) {
     return out;
 }
 
-static ImVec4 ThemeGray(float v) {
-    return ImVec4(v, v, v, 1.0f);
-}
-
 static ImVec4 ToThemeColor(const aris::design::Rgba& token) {
     return ImVec4(token.r, token.g, token.b, token.a);
 }
@@ -367,10 +363,6 @@ void ThemeColors::resolveDerivedColors(ThemeColorScheme& scheme) {
         scheme.resultsGradientStart = gradientStart;
         scheme.resultsGradientEnd = gradientEnd;
     }
-}
-
-bool ThemeColors::colorMixingEnabled() {
-    return s_currentScheme.colorMixing;
 }
 
 bool& ThemeColors::customized() {
@@ -834,14 +826,6 @@ void ThemeColors::markPendingUiChromeResync() {
 
 bool ThemeColors::hasPendingUiChromeResync() {
     return s_pendingUiChromeResync;
-}
-
-bool ThemeColors::consumePendingUiChromeResync() {
-    if (!s_pendingUiChromeResync) {
-        return false;
-    }
-    s_pendingUiChromeResync = false;
-    return true;
 }
 
 void ThemeColors::discardPendingUiChromeResync() {
@@ -2307,10 +2291,6 @@ bool ThemeColors::loadThemeFromFile(const std::string& pathUtf8, ThemeColorSchem
     std::string json;
     if (!Platform::FileSystem::ReadFileText(pathUtf8, json)) return false;
     return importFromJSON(json, outScheme);
-}
-
-bool ThemeColors::isSystemDarkMode() {
-    return Platform::IsSystemDarkMode();
 }
 
 const ImVec4& ThemeColors::peerPanelBG(const ThemeColorScheme& scheme) {

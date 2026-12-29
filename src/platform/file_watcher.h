@@ -58,13 +58,9 @@ public:
     /// 设置事件合并窗口（毫秒）。同一路径在窗口内的多次 Modified 合并为一次。
     /// 默认 0 = 不合并。推荐值：100-200ms。
     void setCoalesceWindowMs(int ms) { m_coalesceWindowMs = ms; }
-    int  getCoalesceWindowMs() const { return m_coalesceWindowMs; }
 
     // 添加要监听的目录（支持多个根目录）
     bool addWatchDirectory(const std::string& directoryPath);
-
-    // 移除监听目录
-    bool removeWatchDirectory(const std::string& directoryPath);
 
     // 设置事件回调函数
     void setEventCallback(EventCallback callback);

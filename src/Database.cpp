@@ -869,8 +869,6 @@ static bool EnsureCoverTileMembershipForKeys(sqlite3* db,
 static void RebuildCoverTileMembershipIndex(sqlite3* db);
 static bool TryExtractTemporaryFolderIdentityPath(const std::string& coverKey,
                                                   std::string* outCanonicalFolderPath);
-static bool TryExtractCanonicalFolderCoverSourcePath(const std::string& coverKey,
-                                                     std::string* outCanonicalSourcePath);
 
 static std::string TemporaryCoverFolderSql(const std::string& column) {
 #ifdef _WIN32
@@ -1312,13 +1310,6 @@ static const uint64_t kMinAudioFileSize = HarkenSearch::kScanMinimumAudioBytes;
 
 static int64_t getCurrentTimestamp() {
     return static_cast<int64_t>(std::time(nullptr));
-}
-
-static int64_t fileTimeToUnixSeconds(const fs::file_time_type& ftime) {
-    // Convert file_clock to system_clock under C++17.
-    using namespace std::chrono;
-    auto sctp = time_point_cast<seconds>(ftime - fs::file_time_type::clock::now() + system_clock::now());
-    return (int64_t)sctp.time_since_epoch().count();
 }
 
 static std::string buildTableInfoPragmaSql(const char* table) {
@@ -4633,64 +4624,6 @@ bool Database::materializeFolderCoverFacetScope(const std::string& scopePath, in
     return true;
 }
 
-bool Database::tryGetMaterializedFolderCoverFacets(const SearchFilter& filter,
-                                                   int limit,
-                                                   std::vector<CoverFacetEntry>& results) {
-    results.clear();
-    if (!m_db || limit <= 0) return false;
-    if (!IsPureFolderFacetFilter(filter)) return false;
-
-    const std::string scopePath = filter.folderPath;
-    const int scopeDepth = scopePath.empty() ? 0 : GetFolderPathDepth(scopePath);
-    if (scopeDepth > kFolderCoverFacetMaxDepth) return false;
-
-    bool scopeReady = false;
-    sqlite3_stmt* stmtState = nullptr;
-    const char* sqlState =
-        "SELECT row_count FROM folder_cover_facet_scope_state WHERE scope_path = ? LIMIT 1;";
-    if (sqlite3_prepare_v2(m_db, sqlState, -1, &stmtState, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmtState, 1, scopePath.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(stmtState) == SQLITE_ROW) {
-            scopeReady = true;
-        }
-    }
-    if (stmtState) sqlite3_finalize(stmtState);
-
-    if (!scopeReady) {
-        if (!materializeFolderCoverFacetScope(scopePath, scopeDepth)) {
-            return false;
-        }
-    }
-
-    sqlite3_stmt* stmt = nullptr;
-    const char* sql =
-        "SELECT cover_key, rep_path, is_embedded, hit_count "
-        "FROM folder_cover_facet_index "
-        "WHERE scope_path = ? AND scope_depth = ? "
-        "ORDER BY hit_count DESC, cover_key "
-        "LIMIT ?;";
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-        m_lastError = sqlite3_errmsg(m_db);
-        return false;
-    }
-    sqlite3_bind_text(stmt, 1, scopePath.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 2, scopeDepth);
-    sqlite3_bind_int(stmt, 3, limit);
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        CoverFacetEntry e;
-        e.key = safeGetText(stmt, 0);
-        e.path = safeGetText(stmt, 1);
-        e.isEmbedded = sqlite3_column_int(stmt, 2) != 0;
-        e.count = sqlite3_column_int64(stmt, 3);
-        results.push_back(std::move(e));
-    }
-    sqlite3_finalize(stmt);
-    DIAG_ACTION_FMT("Search",
-                    "FolderCoverFacetIndexHit: scope=%s depth=%d rows=%d",
-                    scopePath.c_str(), scopeDepth, (int)results.size());
-    return true;
-}
-
 bool Database::tryGetMaterializedFolderPathFacets(const SearchFilter& filter,
                                                   int limit,
                                                   std::vector<PathFacetEntry>& results) {
@@ -6016,21 +5949,6 @@ bool Database::applyMetadataPatch(int64_t fileId, const MetadataEditPatch& patch
     return res.success == 1;
 }
 
-bool Database::updateMetadata(int64_t fileId, const std::string& description,
-                              const std::string& keywords, const std::string& category) {
-    MetadataEditPatch patch;
-    patch.setDescription(description);
-    patch.setKeywords(keywords);
-    patch.setCategory(category);
-    return applyMetadataPatch(fileId, patch);
-}
-
-bool Database::updateDescription(int64_t fileId, const std::string& description) {
-    MetadataEditPatch patch;
-    patch.setDescription(description);
-    return applyMetadataPatch(fileId, patch);
-}
-
 // Music analysis setters (F-033)
 
 bool Database::setMusicKey(int64_t fileId, const std::string& key,
@@ -6085,20 +6003,6 @@ bool Database::setMusicMood(int64_t fileId, float valence, float arousal,
 }
 
 // F-033 Music Mode: library type helpers
-std::string Database::getLibraryType() const {
-    if (!m_db) return "SFX";
-    const char* sql = "SELECT value FROM app_meta WHERE key = 'library_type' LIMIT 1;";
-    sqlite3_stmt* stmt = nullptr;
-    std::string result = "SFX";
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            const unsigned char* text = sqlite3_column_text(stmt, 0);
-            if (text) result = reinterpret_cast<const char*>(text);
-        }
-        sqlite3_finalize(stmt);
-    }
-    return result;
-}
 
 bool Database::setLibraryType(const std::string& type) {
     if (type != "SFX" && type != "MUSIC") return false;
@@ -7974,16 +7878,6 @@ static void BindSearchQuery(sqlite3_stmt* stmt, const Database::BuiltSearchQuery
     }
 }
 
-static void BindSearchQueryRepeated(sqlite3_stmt* stmt, const Database::BuiltSearchQuery& bq, int repeats) {
-    if (repeats <= 0) return;
-    int bindIndex = 1;
-    for (int r = 0; r < repeats; ++r) {
-        for (const auto& value : bq.bindValues) {
-            sqlite3_bind_text(stmt, bindIndex++, value.c_str(), -1, SQLITE_TRANSIENT);
-        }
-    }
-}
-
 static void BindCoverSearchQuery(sqlite3_stmt* stmt, const Database::BuiltSearchQuery& bq) {
     BindSearchQuery(stmt, bq);
     int nextBind = (int)bq.bindValues.size() + 1;
@@ -8829,25 +8723,6 @@ std::vector<AudioRecord> Database::getAllFiles(int limit, int offset) {
     return searchFiles(filter, limit, offset);
 }
 
-std::vector<AudioRecord> Database::getRecentFiles(int limit) {
-    std::vector<AudioRecord> results;
-    if (!m_db) return results;
-
-    std::string sql = std::string("SELECT ") + kRecordColumns + " FROM audio_files ORDER BY date_added DESC LIMIT " + std::to_string(limit);
-    sqlite3_stmt* stmt;
-
-    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-        return results;
-    }
-
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        results.push_back(recordFromStatement(stmt));
-    }
-
-    sqlite3_finalize(stmt);
-    return results;
-}
-
 int64_t Database::getFolderFileCount(const std::string& folderPath) {
     if (!m_db) return 0;
 
@@ -8966,66 +8841,6 @@ int64_t Database::getFileCount() {
     m_cachedFileCountRevision = currentRevision;
     m_cachedFileCountTime = now;
     return count;
-}
-
-// F-029 database statistics
-Database::DatabaseStats Database::getDatabaseStats() {
-    DatabaseStats stats;
-    if (!m_db) return stats;
-
-    stats.fileCount = getFileCount();
-
-    // Total file sizes
-    {
-        const char* sql = "SELECT COALESCE(SUM(file_size), 0) FROM audio_files";
-        sqlite3_stmt* stmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-            if (sqlite3_step(stmt) == SQLITE_ROW) {
-                stats.totalSizeBytes = sqlite3_column_int64(stmt, 0);
-            }
-        }
-        if (stmt) sqlite3_finalize(stmt);
-    }
-    // Folder count
-    {
-        const char* sql = "SELECT COUNT(DISTINCT folder_path) FROM audio_files WHERE folder_path IS NOT NULL AND folder_path != ''";
-        sqlite3_stmt* stmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-            if (sqlite3_step(stmt) == SQLITE_ROW) {
-                stats.folderCount = sqlite3_column_int64(stmt, 0);
-            }
-        }
-        if (stmt) sqlite3_finalize(stmt);
-    }
-    // DB file size
-    {
-        const auto info = Platform::FileSystem::ProbeRegularFile(m_mainDbPath);
-        if (info.isRegularFile && info.sizeAvailable) {
-            stats.dbFileSizeBytes = static_cast<int64_t>(info.sizeBytes);
-        }
-    }
-    // Last scan timestamp
-    {
-        const char* sql = "SELECT MAX(date_added) FROM audio_files";
-        sqlite3_stmt* stmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-            if (sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_type(stmt, 0) != SQLITE_NULL) {
-                int64_t ts = sqlite3_column_int64(stmt, 0);
-                time_t t = (time_t)ts;
-                char buf[32];
-                struct tm tm_buf;
-#ifdef _WIN32
-                localtime_s(&tm_buf, &t);
-#else
-                localtime_r(&t, &tm_buf);
-#endif
-                strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm_buf);
-                stats.lastScanTime = buf;
-            }
-        }
-        if (stmt) sqlite3_finalize(stmt);
-    }
-    return stats;
 }
 
 // F-029 backup and restore
@@ -9244,35 +9059,6 @@ RepairCenterSnapshot Database::getRepairCenterSnapshot(uint64_t walWarningBytes)
     return snapshot;
 }
 
-int Database::purgeResourceForkFiles() {
-    if (!m_db) return 0;
-
-    // Remove macOS AppleDouble resource-fork records.
-    // 1. Names beginning with ._ are standard resource forks.
-    // 2. Renamed forms such as "[tag] ._name" are also removed.
-    const char* sql =
-        "DELETE FROM audio_files WHERE "
-        "file_name LIKE '._%%' OR "                  // ._xxx.wav
-        "file_name LIKE '%% ._%%'";                  // [标签] ._xxx.wav
-
-    char* errMsg = nullptr;
-    int rc = sqlite3_exec(m_db, sql, nullptr, nullptr, &errMsg);
-    if (rc != SQLITE_OK) {
-        if (errMsg) {
-            m_lastError = errMsg;
-            sqlite3_free(errMsg);
-        }
-        return 0;
-    }
-    const int removed = sqlite3_changes(m_db);
-    if (removed > 0) {
-        pruneOrphanCoverCaches();
-        invalidateFacetQueryCache();
-        bumpDataRevision();
-    }
-    return removed;
-}
-
 int Database::purgeLowResWaveformDetail(int minFloatCount) {
     if (!m_db) return 0;
 
@@ -9297,31 +9083,6 @@ int Database::purgeLowResWaveformDetail(int minFloatCount) {
         return 0;
     }
     return sqlite3_changes(m_db);
-}
-
-void Database::propagateFolderCovers() {
-    if (!m_db) return;
-    // Use INSTR instead of LIKE so wildcard characters in paths remain literal.
-    // INSTR(folder_path, parent_path) = 1 能够 100% 精准识别父子继承关系
-    const char* sql = R"SQL(
-        UPDATE audio_files
-        SET folder_cover_key = (
-            SELECT folder_cover_key FROM audio_files AS parent
-            WHERE INSTR(audio_files.folder_path, parent.folder_path) = 1
-              AND parent.folder_cover_key IS NOT NULL
-              AND parent.folder_cover_key <> ''
-            ORDER BY LENGTH(parent.folder_path) DESC
-            LIMIT 1
-        ),
-        has_cover = 1
-        WHERE (folder_cover_key IS NULL OR folder_cover_key = '')
-          AND (embedded_cover_key IS NULL OR embedded_cover_key = '')
-          AND IFNULL(cover_suppressed, 0) = 0;
-    )SQL";
-
-    beginTransaction();
-    executeSQL(sql);
-    commitTransaction();
 }
 
 int Database::propagateUniqueFolderCovers(int maxFolders) {
@@ -11157,19 +10918,6 @@ static bool TryExtractTemporaryFolderIdentityPath(const std::string& coverKey,
     return true;
 }
 
-static bool TryExtractCanonicalFolderCoverSourcePath(const std::string& coverKey,
-                                                     std::string* outCanonicalSourcePath) {
-    if (outCanonicalSourcePath) outCanonicalSourcePath->clear();
-    if (coverKey.rfind("F|PATH|", 0) != 0) return false;
-    std::string rest = coverKey.substr(7);
-    if (rest.empty()) return false;
-    size_t pipe = rest.find('|');
-    std::string pathPart = (pipe != std::string::npos) ? rest.substr(0, pipe) : rest;
-    if (pathPart.empty()) return false;
-    if (outCanonicalSourcePath) *outCanonicalSourcePath = pathPart;
-    return true;
-}
-
 static bool IsBetterCoverRepresentative(const CoverFacetCandidate& candidate,
                                         const CoverFacetCandidate& current) {
     if (current.key.empty()) return true;
@@ -11488,55 +11236,6 @@ void Database::upsertCoverRegistry(const std::string& coverKey, const std::strin
         sqlite3_finalize(stmt);
     }
     SyncCoverTileMembershipForKeys(m_db, std::vector<std::string>{coverKey});
-}
-
-// Remove registry rows no longer referenced by audio_files.
-void Database::removeCoverRegistryIfOrphan(const std::string& coverKey) {
-    if (!m_db || coverKey.empty()) return;
-
-    const char* sql = R"SQL(
-DELETE FROM cover_cache_registry
-WHERE cover_key = ?
-  AND ? NOT IN (
-      SELECT embedded_cover_key FROM audio_files
-      WHERE embedded_cover_key = ?
-      LIMIT 1
-  )
-  AND ? NOT IN (
-      SELECT folder_cover_key FROM audio_files
-      WHERE folder_cover_key = ?
-      LIMIT 1
-  );
-)SQL";
-
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, coverKey.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 2, coverKey.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 3, coverKey.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 4, coverKey.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 5, coverKey.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_step(stmt);
-        sqlite3_finalize(stmt);
-    }
-    const char* membershipSql = R"SQL(
-DELETE FROM cover_tile_membership
-WHERE tile_key = ?
-  AND NOT EXISTS (
-      SELECT 1 FROM audio_files WHERE embedded_cover_key = ? LIMIT 1
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM audio_files WHERE folder_cover_key = ? LIMIT 1
-  );
-)SQL";
-    sqlite3_stmt* membershipStmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, membershipSql, -1, &membershipStmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(membershipStmt, 1, coverKey.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(membershipStmt, 2, coverKey.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(membershipStmt, 3, coverKey.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_step(membershipStmt);
-        sqlite3_finalize(membershipStmt);
-    }
 }
 
 void Database::backfillCoverPhash() {
@@ -12377,72 +12076,6 @@ void Database::backfillNormalizedKey() {
         (int)legacyKeys.size(), updated);
 }
 
-// Snooze hides files from search results until the timeout expires.
-
-bool Database::snoozeFilesById(const std::vector<int64_t>& ids, int64_t untilTimestamp) {
-    if (!m_db || ids.empty()) return false;
-    const char* sql = "UPDATE audio_files SET snoozed_until = ? WHERE id = ?";
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
-    bool ok = true;
-    for (int64_t id : ids) {
-        sqlite3_bind_int64(stmt, 1, untilTimestamp);
-        sqlite3_bind_int64(stmt, 2, id);
-        if (sqlite3_step(stmt) != SQLITE_DONE) ok = false;
-        sqlite3_reset(stmt);
-    }
-    sqlite3_finalize(stmt);
-    return ok;
-}
-
-bool Database::snoozeFilesByFolderPath(const std::string& folderPath, int64_t untilTimestamp) {
-    if (!m_db || folderPath.empty()) return false;
-    // Match files whose folder_path starts with the given path (subtree snooze)
-    const char* sql = "UPDATE audio_files SET snoozed_until = ? WHERE folder_path = ? OR folder_path LIKE ?";
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
-    std::string likePattern = folderPath + "%";
-    sqlite3_bind_int64(stmt, 1, untilTimestamp);
-    sqlite3_bind_text(stmt, 2, folderPath.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 3, likePattern.c_str(), -1, SQLITE_TRANSIENT);
-    bool ok = sqlite3_step(stmt) == SQLITE_DONE;
-    sqlite3_finalize(stmt);
-    return ok;
-}
-
-bool Database::unsnoozeFilesById(const std::vector<int64_t>& ids) {
-    if (!m_db || ids.empty()) return false;
-    const char* sql = "UPDATE audio_files SET snoozed_until = 0 WHERE id = ?";
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
-    bool ok = true;
-    for (int64_t id : ids) {
-        sqlite3_bind_int64(stmt, 1, id);
-        if (sqlite3_step(stmt) != SQLITE_DONE) ok = false;
-        sqlite3_reset(stmt);
-    }
-    sqlite3_finalize(stmt);
-    return ok;
-}
-
-bool Database::unsnoozeAll() {
-    if (!m_db) return false;
-    return executeSQL("UPDATE audio_files SET snoozed_until = 0 WHERE snoozed_until != 0");
-}
-
-int Database::getSnoozedCount() {
-    if (!m_db) return 0;
-    int64_t nowTs = (int64_t)time(nullptr);
-    std::string sql = "SELECT COUNT(*) FROM audio_files WHERE snoozed_until > " + std::to_string(nowTs);
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return 0;
-    int count = 0;
-    if (sqlite3_step(stmt) == SQLITE_ROW)
-        count = sqlite3_column_int(stmt, 0);
-    sqlite3_finalize(stmt);
-    return count;
-}
-
 // Waveform cache methods
 
 static bool BindFloatVectorBlob(sqlite3_stmt* stmt, int column, const std::vector<float>& values) {
@@ -12957,67 +12590,6 @@ std::vector<float> Database::getRmsDataByPath(const std::string& filePath) {
     return result;
 }
 
-// Spectral band data storage for SpectralPeaks waveform display
-bool Database::saveSpectralDataByPath(const std::string& filePath, const std::vector<float>& spectralData) {
-    if (!m_db || spectralData.empty()) return false;
-
-    const char* idSql = "SELECT id FROM audio_files WHERE file_path = ? LIMIT 1;";
-    sqlite3_stmt* idStmt;
-    int64_t fileId = -1;
-    if (sqlite3_prepare_v2(m_db, idSql, -1, &idStmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(idStmt, 1, filePath.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(idStmt) == SQLITE_ROW)
-            fileId = sqlite3_column_int64(idStmt, 0);
-        sqlite3_finalize(idStmt);
-    }
-    if (fileId <= 0) return false;
-
-    const char* ensureSql = "INSERT OR IGNORE INTO waveforms_db.waveforms (file_id) VALUES (?)";
-    sqlite3_stmt* ensureStmt;
-    if (sqlite3_prepare_v2(m_db, ensureSql, -1, &ensureStmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(ensureStmt, 1, fileId);
-        sqlite3_step(ensureStmt);
-        sqlite3_finalize(ensureStmt);
-    }
-
-    const char* sql = "UPDATE waveforms_db.waveforms SET spectral_data = ? WHERE file_id = ?";
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
-
-    size_t byteSize = spectralData.size() * sizeof(float);
-    int blobSize = SafeSqliteBlobSize(byteSize);
-    if (blobSize < 0) { sqlite3_finalize(stmt); return false; }
-    sqlite3_bind_blob(stmt, 1, spectralData.data(), blobSize, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(stmt, 2, fileId);
-    bool success = sqlite3_step(stmt) == SQLITE_DONE;
-    sqlite3_finalize(stmt);
-    return success;
-}
-
-std::vector<float> Database::getSpectralDataByPath(const std::string& filePath) {
-    std::vector<float> result;
-    if (!m_db) return result;
-
-    const char* sql = "SELECT w.spectral_data FROM waveforms_db.waveforms w "
-                      "JOIN audio_files af ON w.file_id = af.id "
-                      "WHERE af.file_path = ? LIMIT 1";
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, filePath.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            const void* blob = sqlite3_column_blob(stmt, 0);
-            int blobSize = sqlite3_column_bytes(stmt, 0);
-            if (blob && blobSize > 0) {
-                int floatCount = blobSize / (int)sizeof(float);
-                result.resize(floatCount);
-                memcpy(result.data(), blob, blobSize);
-            }
-        }
-        sqlite3_finalize(stmt);
-    }
-    return result;
-}
-
 // Loudness data storage (ITU-R BS.1770-4)
 bool Database::saveLoudnessByPath(const std::string& filePath, float integrated, float momentary, float shortTerm, float truePeak) {
     if (!m_db) return false;
@@ -13067,17 +12639,6 @@ bool Database::getLoudnessByPath(const std::string& filePath, float& integrated,
     return found;
 }
 
-// Legacy compatibility
-bool Database::saveLufsByPath(const std::string& filePath, float lufs) {
-    return saveLoudnessByPath(filePath, lufs, -70.0f, -70.0f, -70.0f);
-}
-
-float Database::getLufsByPath(const std::string& filePath) {
-    float integrated = -70.0f, momentary = -70.0f, shortTerm = -70.0f, truePeak = -70.0f;
-    getLoudnessByPath(filePath, integrated, momentary, shortTerm, truePeak);
-    return integrated;
-}
-
 // Audio similarity features (F-028)
 
 bool Database::saveAudioFeaturesByPath(const std::string& filePath, const AudioFeatureVector& vec) {
@@ -13090,22 +12651,6 @@ bool Database::saveAudioFeaturesByPath(const std::string& filePath, const AudioF
     sqlite3_bind_int(stmt, 2, AudioFeatureVector::VERSION);
     sqlite3_bind_text(stmt, 3, filePath.c_str(), -1, SQLITE_TRANSIENT);
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
-    sqlite3_finalize(stmt);
-    return ok;
-}
-
-bool Database::getAudioFeaturesByPath(const std::string& filePath, AudioFeatureVector& out) {
-    if (!m_db) return false;
-    const char* sql = "SELECT audio_features FROM audio_files WHERE file_path = ? AND audio_features IS NOT NULL";
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
-    sqlite3_bind_text(stmt, 1, filePath.c_str(), -1, SQLITE_TRANSIENT);
-    bool ok = false;
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-        const void* blob = sqlite3_column_blob(stmt, 0);
-        int blobSize = sqlite3_column_bytes(stmt, 0);
-        ok = AudioFeatureVector::deserialize(blob, blobSize, out);
-    }
     sqlite3_finalize(stmt);
     return ok;
 }
@@ -13239,34 +12784,6 @@ int Database::countFilesWithFeatures() {
     int count = 0;
     (void)tryCountFilesWithFeatures(count);
     return count;
-}
-
-int Database::countFilesWithoutFeatures(int limit) {
-    if (!m_db) return 0;
-    std::string sql = "SELECT COUNT(*) FROM audio_files WHERE audio_features IS NULL OR features_version < 1";
-    if (limit > 0) sql = "SELECT COUNT(*) FROM (SELECT 1 FROM audio_files WHERE audio_features IS NULL OR features_version < 1 LIMIT " + std::to_string(limit) + ")";
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return 0;
-    int count = 0;
-    if (sqlite3_step(stmt) == SQLITE_ROW)
-        count = sqlite3_column_int(stmt, 0);
-    sqlite3_finalize(stmt);
-    return count;
-}
-
-std::vector<std::string> Database::getFilesWithoutFeatures(int limit) {
-    std::vector<std::string> result;
-    if (!m_db) return result;
-    std::string sql = "SELECT file_path FROM audio_files WHERE audio_features IS NULL OR features_version < 1";
-    if (limit > 0) sql += " LIMIT " + std::to_string(limit);
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return result;
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        const char* p = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-        if (p) result.emplace_back(p);
-    }
-    sqlite3_finalize(stmt);
-    return result;
 }
 
 // Write-side helper that resolves only the database ID.
@@ -13425,50 +12942,6 @@ bool Database::saveWaveformDetailByPath(const std::string& filePath,
     const bool ok = sqlite3_step(stmt) == SQLITE_DONE;
     sqlite3_finalize(stmt);
     return ok;
-}
-
-bool Database::clearWaveformDetailByPath(const std::string& filePath) {
-    if (!m_db || filePath.empty()) return false;
-
-    const char* sql = R"(
-        UPDATE waveforms_db.waveforms
-        SET waveform_detail = NULL,
-            waveform_min_detail = NULL,
-            detail_num_channels = 0
-        WHERE file_id = (
-            SELECT id
-            FROM main.audio_files INDEXED BY idx_files_path
-            WHERE file_path = ?
-            LIMIT 1
-        )
-    )";
-
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-        return false;
-    }
-
-    sqlite3_bind_text(stmt, 1, filePath.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
-    bool changed = sqlite3_changes(m_db) > 0;
-
-    const char* externalSql = R"(
-        UPDATE waveforms_db.external_waveforms
-        SET waveform_detail = NULL,
-            waveform_min_detail = NULL,
-            detail_num_channels = 0
-        WHERE file_path = ?
-    )";
-    stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, externalSql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, filePath.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_step(stmt);
-        changed = changed || sqlite3_changes(m_db) > 0;
-        sqlite3_finalize(stmt);
-    }
-
-    return changed;
 }
 
 bool Database::clearWaveformCacheByPath(const std::string& filePath) {
@@ -14104,18 +13577,6 @@ int Database::fixCompletedPendingWaveformStates() {
     const bool ok = sqlite3_step(stmt) == SQLITE_DONE;
     sqlite3_finalize(stmt);
     return ok ? sqlite3_changes(m_db) : 0;
-}
-
-bool Database::pruneWaveformCacheRows(int maxRows) {
-    if (!m_db) return false;
-    if (maxRows < 1000) maxRows = 1000;
-    std::string sql = "DELETE FROM waveforms_db.waveforms "
-                      "WHERE file_id IN ("
-                      "  SELECT file_id FROM waveforms_db.waveforms "
-                      "  ORDER BY updated_at ASC LIMIT "
-                      "  (SELECT MAX(COUNT(*) - " + std::to_string(maxRows) + ", 0) FROM waveforms_db.waveforms)"
-                      ")";
-    return executeSQL(sql);
 }
 
 bool Database::clearWaveformCache() {
@@ -16984,12 +16445,6 @@ bool Database::commitTransaction() {
 
 bool Database::rollbackTransaction() {
     return executeSQL("ROLLBACK");
-}
-
-int Database::scanDirectory(const std::string& dirPath, bool recursive, ScanProgressCallback callback) {
-    // Backward-compatible wrapper (old behavior: only add new files)
-    ScanStats stats = scanDirectoryEx(dirPath, recursive, /*updateExisting*/false, /*removeMissing*/false, callback, nullptr, 0);
-    return stats.added;
 }
 
 void Database::beginScanRollbackSession() {
@@ -19938,29 +19393,6 @@ std::vector<AudioRecord> Database::getFilesByPaths(const std::vector<std::string
     return results;
 }
 
-std::vector<std::string> Database::getUniqueFolders() {
-    std::vector<std::string> folders;
-    if (!m_db) return folders;
-
-    // 直接使用 folder_path 列（已有索引），避免遍历全部 file_path 再做路径解析
-    const char* sql = "SELECT DISTINCT folder_path FROM audio_files "
-                      "WHERE folder_path IS NOT NULL AND folder_path <> '' "
-                      "ORDER BY folder_path";
-    sqlite3_stmt* stmt;
-
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-        return folders;
-    }
-
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        std::string folderPath = safeGetText(stmt, 0);
-        if (!folderPath.empty()) folders.push_back(std::move(folderPath));
-    }
-
-    sqlite3_finalize(stmt);
-    return folders;
-}
-
 static std::vector<std::string> getDistinctNonEmptyText(sqlite3* db, const char* colName, int limit) {
     std::vector<std::string> out;
     if (!db || !colName || limit <= 0) return out;
@@ -21857,11 +21289,6 @@ FolderSubtreeRemovalResult Database::removeFolderSubtreeFromDbImpl(const std::st
     m_lastError.clear();
     std::sort(candidatePaths.begin(), candidatePaths.end());
     return {FolderSubtreeRemovalStatus::Removed, removed, unregisterRoot, {}, std::move(candidatePaths)};
-}
-
-void Database::detachConnectionForSwitch() {
-    DIAG_SYSTEM("Database", "detachConnectionForSwitch_STUB_called");
-    // no-op: 真实实现应释放 m_db connection 让别的进程/连接接管
 }
 
 std::vector<Database::WaveformRebuildTask>
@@ -25051,196 +24478,6 @@ std::vector<std::string> Database::getSearchSuggestions(const std::string& query
     return results;
 }
 
-// Build a multiresolution waveform pyramid.
-Database::WaveformMipmap Database::generateWaveformMipmap(const std::vector<float>& rawSamples, uint32_t sampleRate) {
-    (void)sampleRate; // Reserved for future level or duration policies.
-    WaveformMipmap mipmap;
-    mipmap.totalSamples = rawSamples.size();
-    if (rawSamples.empty()) return mipmap;
-
-    // 定义金字塔层级步进：256, 1024, 4096, 16384
-    // 每一层代表该像素点包含的采样帧数
-    const std::vector<int> steps = { 256, 1024, 4096, 16384 };
-    const size_t totalSamples = rawSamples.size();
-
-    for (int step : steps) {
-        WaveformMipmapLevel level;
-        level.level = step;
-        level.samplesPerPoint = step;
-
-        int numPoints = (int)(totalSamples / step);
-        if (numPoints < 1) continue;
-
-        level.peaks.reserve(numPoints * 2); // Stores Min/Max pairs.
-        level.rms.reserve(numPoints);
-
-        for (int i = 0; i < numPoints; ++i) {
-            float maxVal = -1.0f;
-            float minVal = 1.0f;
-            double sumSquares = 0.0;
-
-            size_t startIdx = (size_t)i * (size_t)step;
-            size_t chunkSize = (size_t)step;
-            if (startIdx + chunkSize > totalSamples)
-                chunkSize = totalSamples - startIdx;
-            if (chunkSize == 0) continue;
-
-            for (size_t j = 0; j < chunkSize; ++j) {
-                float s = rawSamples[startIdx + j];
-                if (s > maxVal) maxVal = s;
-                if (s < minVal) minVal = s;
-                sumSquares += (double)s * s;
-            }
-
-            // Store the minimum and maximum pair.
-            level.peaks.push_back(minVal);
-            level.peaks.push_back(maxVal);
-
-            // Calculate root-mean-square amplitude.
-            // $RMS = \sqrt{\frac{1}{n} \sum x_i^2}$
-            level.rms.push_back((float)std::sqrt(sumSquares / (double)chunkSize));
-        }
-        mipmap.levels.push_back(std::move(level));
-    }
-    return mipmap;
-}
-
-// Serialize and store the waveform mipmap.
-bool Database::saveWaveformMipmapByPath(const std::string& filePath, const WaveformMipmap& mipmap) {
-    if (!m_db || mipmap.levels.empty()) return false;
-
-    // Ensure waveforms_db already has a row for this file ID.
-    const char* ensureSql = R"(
-        INSERT OR IGNORE INTO waveforms_db.waveforms (file_id)
-        SELECT id FROM main.audio_files WHERE file_path = ? LIMIT 1
-    )";
-    sqlite3_stmt* ensureStmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, ensureSql, -1, &ensureStmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(ensureStmt, 1, filePath.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_step(ensureStmt);
-        sqlite3_finalize(ensureStmt);
-    }
-
-    // Pack every level into one binary BLOB.
-    std::vector<uint8_t> payload;
-    uint32_t numLevels = (uint32_t)mipmap.levels.size();
-    AppendPod(payload, numLevels);
-    AppendPod(payload, mipmap.totalSamples);
-
-    for (const auto& lvl : mipmap.levels) {
-        AppendPod(payload, (uint32_t)lvl.samplesPerPoint);
-        uint32_t peakSize = (uint32_t)lvl.peaks.size();
-        AppendPod(payload, peakSize);
-        payload.insert(payload.end(), reinterpret_cast<const uint8_t*>(lvl.peaks.data()),
-                      reinterpret_cast<const uint8_t*>(lvl.peaks.data() + peakSize));
-
-        uint32_t rmsSize = (uint32_t)lvl.rms.size();
-        AppendPod(payload, rmsSize);
-        payload.insert(payload.end(), reinterpret_cast<const uint8_t*>(lvl.rms.data()),
-                      reinterpret_cast<const uint8_t*>(lvl.rms.data() + rmsSize));
-    }
-
-    const char* sql = R"(
-        UPDATE waveforms_db.waveforms
-        SET mipmap_data = ?, updated_at = ?
-        WHERE file_id = (SELECT id FROM main.audio_files WHERE file_path = ? LIMIT 1)
-    )";
-
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
-
-    sqlite3_bind_blob(stmt, 1, payload.data(), (int)payload.size(), SQLITE_TRANSIENT);
-    sqlite3_bind_int64(stmt, 2, (int64_t)std::time(nullptr));
-    sqlite3_bind_text(stmt, 3, filePath.c_str(), -1, SQLITE_TRANSIENT);
-
-    bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
-    sqlite3_finalize(stmt);
-    return ok;
-}
-
-// Read and deserialize a waveform mipmap.
-bool Database::getWaveformMipmapByPath(const std::string& filePath, WaveformMipmap& mipmap) {
-    mipmap.levels.clear();
-    mipmap.totalSamples = 0;
-    if (!m_db || filePath.empty()) return false;
-
-    const char* sql = "SELECT mipmap_data FROM waveforms_db.waveforms "
-                      "WHERE file_id = (SELECT id FROM main.audio_files WHERE file_path = ? LIMIT 1)";
-
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
-    sqlite3_bind_text(stmt, 1, filePath.c_str(), -1, SQLITE_TRANSIENT);
-
-    bool found = false;
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-        const void* blob = sqlite3_column_blob(stmt, 0);
-        int size = sqlite3_column_bytes(stmt, 0);
-        if (blob && size > 0) {
-            const uint8_t* ptr = static_cast<const uint8_t*>(blob);
-            std::vector<uint8_t> payload(ptr, ptr + size);
-            size_t offset = 0;
-            uint32_t numLevels = 0;
-            if (ReadPod(payload, offset, numLevels) && ReadPod(payload, offset, mipmap.totalSamples)) {
-                for (uint32_t i = 0; i < numLevels; ++i) {
-                    WaveformMipmapLevel lvl;
-                    uint32_t step = 0, pSize = 0, rSize = 0;
-                    if (!ReadPod(payload, offset, step)) break;
-                    lvl.level = (int)step;
-                    lvl.samplesPerPoint = (int)step;
-
-                    if (!ReadPod(payload, offset, pSize)) break;
-                    size_t peakBytes = (size_t)pSize * sizeof(float);
-                    if (offset + peakBytes > payload.size()) break;
-                    lvl.peaks.resize(pSize);
-                    std::memcpy(lvl.peaks.data(), payload.data() + offset, peakBytes);
-                    offset += peakBytes;
-
-                    if (!ReadPod(payload, offset, rSize)) break;
-                    size_t rmsBytes = (size_t)rSize * sizeof(float);
-                    if (offset + rmsBytes > payload.size()) break;
-                    lvl.rms.resize(rSize);
-                    std::memcpy(lvl.rms.data(), payload.data() + offset, rmsBytes);
-                    offset += rmsBytes;
-
-                    mipmap.levels.push_back(std::move(lvl));
-                }
-                found = !mipmap.levels.empty();
-            }
-        }
-    }
-    sqlite3_finalize(stmt);
-    return found;
-}
-
-// Select the mipmap level closest to the current pixel density.
-std::vector<float> Database::getWaveformForZoom(const std::string& filePath, float zoomLevel, int displayWidth) {
-    WaveformMipmap mipmap;
-    if (!getWaveformMipmapByPath(filePath, mipmap)) return {};
-
-    if (mipmap.totalSamples == 0 || displayWidth <= 0 || zoomLevel <= 0.0f) return {};
-
-    // 核心公式：计算当前每像素代表多少个原始采样点
-    // samplesPerPixel = total samples / (display width * zoom).
-    float samplesPerPixel = (float)mipmap.totalSamples / ((float)displayWidth * zoomLevel);
-
-    // Choose the nearest level no coarser than samplesPerPixel.
-    const WaveformMipmapLevel* bestLevel = nullptr;
-    for (const auto& lvl : mipmap.levels) {
-        // A level at or below samplesPerPixel retains enough detail.
-        if ((float)lvl.samplesPerPoint <= samplesPerPixel) {
-            bestLevel = &lvl;
-        } else {
-            // 后续层级步进更大（更粗糙），停止搜索
-            break;
-        }
-    }
-
-    // If every level is too coarse, fall back to the finest level.
-    if (!bestLevel && !mipmap.levels.empty()) bestLevel = &mipmap.levels.front();
-
-    return bestLevel ? bestLevel->peaks : std::vector<float>();
-}
-
 // Returns playlist file count through the indexed membership table.
 int64_t Database::getPlaylistFileCount(int64_t playlistId) {
     if (!m_db) return 0;
@@ -25448,58 +24685,6 @@ std::vector<std::string> Database::getFileTags(int64_t fileId) {
         sqlite3_finalize(stmt);
     }
     return results;
-}
-
-int Database::rebuildAllTagsFromKeywords(std::function<void(int, int)> progressCallback) {
-    if (!m_db) return 0;
-
-    int64_t totalFiles = getFileCount();
-    int processed = 0;
-    int tagsCreated = 0;
-    const int batchSize = 10000;
-
-    for (int64_t offset = 0; offset < totalFiles; offset += batchSize) {
-        std::string sql = "SELECT id, keywords FROM audio_files "
-                          "WHERE keywords IS NOT NULL AND keywords <> '' "
-                          "LIMIT " + std::to_string(batchSize) + " OFFSET " + std::to_string(offset);
-        SqlResult res = executeRawQuery(sql);
-        if (!res.success) continue;
-        if (res.rows.empty()) break;
-
-        if (!beginTransaction()) continue;
-        for (const auto& row : res.rows) {
-            if (row.size() < 2) continue;
-            int64_t fileId = 0;
-            try {
-                fileId = std::stoll(row[0]);
-            } catch (...) {
-                continue;
-            }
-            std::string kw = row[1];
-            std::vector<std::string> tags;
-            const char* sep = ",; \t\n\r";
-            for (size_t i = 0; i < kw.size(); ) {
-                size_t j = kw.find_first_of(sep, i);
-                if (j == i) { ++i; continue; }
-                if (j == std::string::npos) {
-                    if (i < kw.size()) tags.push_back(kw.substr(i));
-                    break;
-                }
-                if (j > i) tags.push_back(kw.substr(i, j - i));
-                i = j + 1;
-            }
-            if (!tags.empty()) {
-                setFileTagsInTransaction(fileId, tags);
-                tagsCreated += (int)tags.size();
-            }
-            processed++;
-        }
-        commitTransaction();
-        if (progressCallback) progressCallback(processed, (int)totalFiles);
-    }
-
-    executeSQL("DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM file_tags)");
-    return tagsCreated;
 }
 
 static std::string TrimTopTagToken(std::string token) {
@@ -25733,31 +24918,9 @@ bool Database::setColorMarkBatch(const std::vector<int64_t>& fileIds, const std:
     return result.failed == 0;
 }
 
-std::string Database::getColorMark(int64_t fileId) {
-    if (!m_db || fileId <= 0) return {};
-    const char* sql = "SELECT track_colour FROM audio_files WHERE id = ?";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return {};
-    sqlite3_bind_int64(stmt, 1, fileId);
-    std::string result;
-    if (sqlite3_step(stmt) == SQLITE_ROW) result = safeGetText(stmt, 0);
-    sqlite3_finalize(stmt);
-    return result;
-}
-
 // Performance-mode accessors.
 void Database::setSettings(AppSettings* settings) {
     m_settings = settings;
-}
-
-int Database::getMemoryProfile() const {
-    if (!m_settings) return 1; // 默认 Balanced
-    return m_settings->memoryProfile;
-}
-
-int Database::getThumbnailMaxResolution() const {
-    if (!m_settings) return 512; // 默认 512px
-    return m_settings->thumbnailMaxResolution;
 }
 
 // SQLite prepared-statement pool.

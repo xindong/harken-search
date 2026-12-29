@@ -420,21 +420,6 @@ ImVec4 ResolveSplitterColor(
     return palette.splitter;
 }
 
-void DrawWorkspaceSplitter(
-    ImDrawList* drawList,
-    const ImVec2& start,
-    const ImVec2& end,
-    const CoreWorkspacePalette& palette,
-    SplitterInteraction interaction) {
-    if (!drawList) return;
-    drawList->AddLine(
-        start,
-        end,
-        ImGui::ColorConvertFloat4ToU32(
-        ResolveSplitterColor(palette, interaction)),
-        kCoreWorkspaceMetrics.splitterWidth);
-}
-
 void DrawThreeDotSplitterGrip(
     ImDrawList* drawList,
     const ImVec2& center,

@@ -19,8 +19,6 @@ enum class BrandWordmark { MenuWhite, MenuBlack, MenuOrange };
 
 // Populated in Tasks 4-6.
 void MergeLucideFont(ImFontAtlas* atlas, float fontPixelSize);
-void LoadBrandIconsOnce();
-void DrawBrandIcon(BrandIcon icon, float size);
 void LoadBrandWordmarksOnce();
 // Loads (and caches) a PNG shipped relative to the executable, e.g.
 // "assets/icons/brand/cindy.png". Returns glId==0 when the file or
@@ -40,8 +38,5 @@ PackagedAssetTex LoadPackagedAsset(const char* relativePath);
 // callers that must shift the following items; returns x0 when nothing fits.
 float DrawMenuBarBrandWordmark(float x0, float y0, float x1, float y1,
                                ImFont* fallbackFont, const char* fallbackText);
-void StatusDot(bool connected, float size = 8.0f);
-void DiffBadge(DiffStatus s);
-void LoadingSpinner(float size = 16.0f);
 
 }

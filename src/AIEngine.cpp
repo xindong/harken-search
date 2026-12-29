@@ -81,30 +81,6 @@ static std::string ConvertTraditionalChineseToSimplified(const std::string& text
 #endif
 }
 
-// Extract "message" from API error JSON like {"error":{"message":"..."}}
-// Handles escaped quotes within the message value.
-static std::string ExtractApiErrorMessage(const std::string& response) {
-    size_t msgPos = response.find("\"message\"");
-    if (msgPos == std::string::npos) return "";
-    size_t colonPos = response.find(":", msgPos + 9);
-    if (colonPos == std::string::npos) return "";
-    size_t startQuote = response.find("\"", colonPos);
-    if (startQuote == std::string::npos) return "";
-    // Walk forward, skipping escaped quotes
-    std::string result;
-    for (size_t i = startQuote + 1; i < response.size(); i++) {
-        if (response[i] == '\\' && i + 1 < response.size()) {
-            result += response[i + 1]; // unescape
-            i++;
-        } else if (response[i] == '"') {
-            break; // end of string value
-        } else {
-            result += response[i];
-        }
-    }
-    return result;
-}
-
 // HTTPS POST 请求工具 (WinINet 实现，零第三方依赖)
 
 static std::string SendHttpPost(const std::string& url, const std::string& headers, const std::string& postData, int* outHttpStatus = nullptr) {

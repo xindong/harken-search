@@ -9532,13 +9532,6 @@
       "ja": "[%s]"
     },
     {
-      "id": "Main_PitchDragTooltip",
-      "type": "ui",
-      "zh": "音高: %+.1f 半音\n左右拖拽 | 滚轮微调 | 双击输入 | 右键重置",
-      "en": "Pitch: %+.1f semitones\nDrag left/right | wheel fine-tune | double-click to input | right-click reset",
-      "ja": "ピッチ: %+.1f 半音\n左右ドラッグ | ホイール微調整 | ダブルクリックで入力 | 右クリックでリセット"
-    },
-    {
       "id": "Main_SaveSmallBtn",
       "type": "ui",
       "zh": "Save",
@@ -9628,13 +9621,6 @@
       "zh": "取消",
       "en": "Cancel",
       "ja": "キャンセル"
-    },
-    {
-      "id": "Main_ParenStatusFmt",
-      "type": "ui",
-      "zh": "(%s)",
-      "en": "(%s)",
-      "ja": "(%s)"
     },
     {
       "id": "Main_IndentNameFmt",
@@ -9861,20 +9847,6 @@
       "ja": "L: Peak %.1f dB / RMS %.1f dB\nR: Peak %.1f dB / RMS %.1f dB"
     },
     {
-      "id": "Main_LightSpectrumCheck",
-      "type": "ui",
-      "zh": "彩色波形",
-      "en": "Colored waveform",
-      "ja": "カラー波形"
-    },
-    {
-      "id": "Main_FreqColorModeTip",
-      "type": "ui",
-      "zh": "右键调色",
-      "en": "Right-click to adjust colors",
-      "ja": "右クリックで色を調整"
-    },
-    {
       "id": "Waveform_PaletteToggleTip",
       "type": "ui",
       "zh": "%s · 右键调色",
@@ -9916,63 +9888,7 @@
       "en": "Reset",
       "ja": "リセット"
     },
-    {
-      "id": "Main_SpectrumCheck",
-      "type": "ui",
-      "zh": "频谱",
-      "en": "Spectrum",
-      "ja": "スペクトル"
-    },
-    {
-      "id": "Main_BlendRatioTip",
-      "type": "ui",
-      "zh": "频谱/波形混合比例\nShift+滚轮可在波形上调整",
-      "en": "Spectrum/waveform blend ratio\nShift+wheel adjusts on the waveform",
-      "ja": "スペクトル/波形ブレンド比率\nShift+ホイールで波形上で調整"
-    },
-    {
-      "id": "Main_SplitCheck",
-      "type": "ui",
-      "zh": "分离",
-      "en": "Split",
-      "ja": "分離"
-    },
     {"id":"ModuleUI_UcsWriteTitle","type":"ui","zh":"写入 UCS 分类","en":"Write UCS categories","ja":"UCS カテゴリを書き込む"},
-    {
-      "id": "Main_WaveDebugFullTip",
-      "type": "ui",
-      "zh": "DEBUG:\nMainMax: %.4f\nMiniMax: %.4f\nPeaks: %d\nChannels: %d\nDrawStyle: %d\nhasMinPeaks: %d\nminPeaksSize: %d\n--- Alignment ---\nfileInfo.totalFrames: %llu\nfileInfo.sampleRate: %u\nfileInfo.durationSec: %.4f\nwf.samplesPerPeak: %d\nwf.peakFrames: %d\nwf implied total: %llu\nplayPos (norm): %.6f\ncursor (frames): %llu",
-      "en": "DEBUG:\nMainMax: %.4f\nMiniMax: %.4f\nPeaks: %d\nChannels: %d\nDrawStyle: %d\nhasMinPeaks: %d\nminPeaksSize: %d\n--- Alignment ---\nfileInfo.totalFrames: %llu\nfileInfo.sampleRate: %u\nfileInfo.durationSec: %.4f\nwf.samplesPerPeak: %d\nwf.peakFrames: %d\nwf implied total: %llu\nplayPos (norm): %.6f\ncursor (frames): %llu",
-      "ja": "DEBUG:\nMainMax: %.4f\nMiniMax: %.4f\nPeaks: %d\nChannels: %d\nDrawStyle: %d\nhasMinPeaks: %d\nminPeaksSize: %d\n--- Alignment ---\nfileInfo.totalFrames: %llu\nfileInfo.sampleRate: %u\nfileInfo.durationSec: %.4f\nwf.samplesPerPeak: %d\nwf.peakFrames: %d\nwf implied total: %llu\nplayPos (norm): %.6f\ncursor (frames): %llu"
-    },
-    {
-      "id": "Main_DragTopDawLine",
-      "type": "ui",
-      "zh": "顶部 15%: 拖入 DAW / 单击跳播",
-      "en": "Top 15%: drag to DAW / click to seek",
-      "ja": "上部15%: DAW へドラッグ / クリックでシーク"
-    },
-    {
-      "id": "Main_CtrlZoomLine",
-      "type": "ui",
-      "zh": "Ctrl+滚轮缩放, Ctrl+双击重置",
-      "en": "Ctrl+wheel to zoom, Ctrl+double-click to reset",
-      "ja": "Ctrl+ホイールでズーム、Ctrl+ダブルクリックでリセット"
-    },
-    {
-      "id": "Main_MainAreaSelectLine",
-      "type": "ui",
-      "zh": "主波形区: 拖拽框选选区",
-      "en": "Main area: drag to select region",
-      "ja": "メイン領域: ドラッグで範囲選択"
-    },
-    {
-      "id": "Main_FadeHandlesLine",
-      "type": "ui",
-      "zh": "上半区: 淡变手柄 · 下半区: 入/出端点",
-      "en": "Upper half: Fade handles · Lower half: IN/OUT endpoints",
-      "ja": "上半分: フェードハンドル · 下半分: イン/アウト端点"
-    },
     {
       "id": "ModuleUI_UcsPendingCatCount",
       "type": "ui",
@@ -10107,13 +10023,6 @@
       "ja": "更新を準備しています。しばらくお待ちください…"
     },
     {
-      "id": "Main_PitchInputHint",
-      "type": "ui",
-      "zh": "输入音高值 (半音):",
-      "en": "Enter pitch value (semitones):",
-      "ja": "ピッチ値を入力（半音）:"
-    },
-    {
       "id": "Main_MoveToFmt",
       "type": "ui",
       "zh": "移动: %s",
@@ -10140,13 +10049,6 @@
       "zh": "归类此封面的所有音效: %s",
       "en": "Categorize all sounds under this cover: %s",
       "ja": "このカバージャケット配下の全サウンドを分類: %s"
-    },
-    {
-      "id": "Main_OkBadge",
-      "type": "ui",
-      "zh": "[OK]",
-      "en": "[OK]",
-      "ja": "[OK]"
     },
     {
       "id": "Main_RemoveRecordsAsk",
@@ -12663,13 +12565,6 @@
       "zh": "未发现需要处理的问题",
       "en": "No issues found",
       "ja": "問題は見つかりませんでした"
-    },
-    {
-      "id": "Nav_PlaylistFolderTree",
-      "type": "ui",
-      "zh": "当前播放列表文件夹树",
-      "en": "Current playlist folder tree",
-      "ja": "現在のプレイリストフォルダーツリー"
     },
     {
       "id": "State_On",
@@ -15521,15 +15416,7 @@
       "id": "Dock_UxDropBottom", "type": "ui",
       "zh": "松手放到下方 · Esc 取消", "en": "Release to dock below · Esc cancels", "ja": "離すと下に配置 · Esc でキャンセル"
     },
-    {
-      "id": "ThemeSchedule_Hint", "type": "ui",
-      "zh": "08:00 使用白天 · 16:00 使用黑夜",
-      "en": "Day at 08:00 · Night at 16:00",
-      "ja": "08:00 に昼 · 16:00 に夜"
-    },
     {"id": "ThemeSchedule_Automatic", "type": "ui", "zh": "开启日夜切换主题模式", "en": "Enable automatic day/night themes", "ja": "昼夜テーマの自動切り替えを有効にする"},
-    {"id": "ThemeSchedule_DayThemeFmt", "type": "ui", "zh": "白天：%s", "en": "Day: %s", "ja": "昼：%s"},
-    {"id": "ThemeSchedule_NightThemeFmt", "type": "ui", "zh": "黑夜：%s", "en": "Night: %s", "ja": "夜：%s"},
     {"id": "ThemeSchedule_EditPalette", "type": "ui", "zh": "编辑配色", "en": "Edit palette", "ja": "配色を編集"},
     {"id": "ThemeSchedule_EditDay", "type": "ui", "zh": "编辑白天配色", "en": "Edit day palette", "ja": "昼の配色を編集"},
     {"id": "ThemeSchedule_EditNight", "type": "ui", "zh": "编辑夜间配色", "en": "Edit night palette", "ja": "夜の配色を編集"},
@@ -15543,18 +15430,6 @@
     },
     {"id": "ThemeSchedule_DayEditorHint", "type": "ui", "zh": "白天 · 08:00–16:00", "en": "Day · 08:00–16:00", "ja": "昼 · 08:00–16:00"},
     {"id": "ThemeSchedule_NightEditorHint", "type": "ui", "zh": "夜间 · 16:00–08:00", "en": "Night · 16:00–08:00", "ja": "夜 · 16:00–08:00"},
-    {
-      "id": "ThemeSchedule_DayFallback", "type": "ui",
-      "zh": "白天配色未能读取，暂用柔雾粉。重新编辑并保存可修复。",
-      "en": "Day palette could not be read; using Rose Cedar. Edit and save it to repair.",
-      "ja": "昼の配色を読めないため Rose Cedar を使用中です。再編集して保存してください。"
-    },
-    {
-      "id": "ThemeSchedule_NightFallback", "type": "ui",
-      "zh": "夜间配色未能读取，暂用经典深色。重新编辑并保存可修复。",
-      "en": "Night palette could not be read; using Dark. Edit and save it to repair.",
-      "ja": "夜の配色を読めないため Dark を使用中です。再編集して保存してください。"
-    },
     {"id": "ThemeSchedule_SaveFailed", "type": "ui", "zh": "配色未保存，请检查保存位置后重试。原配色保持不变。", "en": "Palette was not saved. Check the save location and retry. The previous palette is unchanged.", "ja": "配色を保存できません。保存先を確認して再試行してください。以前の配色は保持されています。"},
     {"id":"Similar_DeepThink","type":"ui","zh":"深度思考","en":"Deep analysis","ja":"深く分析"},
     {"id":"Similar_DeepHint","type":"ui","zh":"关闭时快速比较少量候选；开启后扩大范围，细比起落和声音顺序，耗时更长。","en":"Off: quickly compare fewer candidates. On: search more widely and compare dynamics and event order; takes longer.","ja":"オフは少数の候補を素早く比較。オンは範囲を広げ、強弱と音の順序を詳しく比較するため時間がかかります。"},

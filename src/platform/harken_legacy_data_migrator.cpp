@@ -43,11 +43,6 @@ std::uintmax_t FileSize(const fs::path& path) {
     return ec ? 0 : size;
 }
 
-bool Openable(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return in.good();
-}
-
 bool UsableThesaurusFile(const fs::path& path) {
     if (!IsFile(path) || FileSize(path) == 0) return false;
     std::ifstream in(path, std::ios::binary);

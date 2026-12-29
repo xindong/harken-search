@@ -237,10 +237,6 @@ bool MatchesTarget(const ExternalAiLinkTarget& stored, const ExternalAiLinkTarge
 
 }  // namespace
 
-const char* ExternalAiClientKey(ExternalAiClient client) {
-    return client == ExternalAiClient::Cindy ? "cindy" : "codex";
-}
-
 std::string ExternalAiClientCommandLine(const ExternalAiLinkTarget& target) {
     std::string out = "\"" + target.executablePath + "\"";
     const std::pair<const char*, std::string> pairs[] = {

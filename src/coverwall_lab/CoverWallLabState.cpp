@@ -150,11 +150,6 @@ void CoverWallLabState::selectCover(std::string coverKey) {
     rebuildResults();
 }
 
-void CoverWallLabState::clearKeyword() {
-    filters_.keyword.clear();
-    rebuildResults();
-}
-
 void CoverWallLabState::clearPath() {
     filters_.selectedPath.clear();
     rebuildResults();

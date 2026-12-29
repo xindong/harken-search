@@ -32,23 +32,6 @@ struct BrandTex {
     int    h = 0;
 };
 
-// Keyed by (BrandIcon << 1) | hiDpi
-std::unordered_map<int, BrandTex> g_brandTex;
-bool g_brandLoaded = false;
-
-const char* BrandFilename(BrandIcon i, bool hiDpi) {
-    switch (i) {
-        case BrandIcon::Wwise:    return hiDpi ? "wwise@2x.png"    : "wwise.png";
-        case BrandIcon::ProTools: return hiDpi ? "protools@2x.png" : "protools.png";
-        case BrandIcon::Reaper:   return hiDpi ? "reaper@2x.png"   : "reaper.png";
-        case BrandIcon::Ableton:  return hiDpi ? "ableton@2x.png"  : "ableton.png";
-        case BrandIcon::Logic:    return hiDpi ? "logic@2x.png"    : "logic.png";
-        case BrandIcon::Cubase:   return hiDpi ? "cubase@2x.png"   : "cubase.png";
-        case BrandIcon::HarkenSearchLogo: return hiDpi ? "auro@2x.png"     : "auro.png";
-    }
-    return nullptr;
-}
-
 BrandTex LoadOne(const std::string& path) {
     BrandTex t;
     int n = 0;
@@ -62,18 +45,6 @@ BrandTex LoadOne(const std::string& path) {
                  GL_RGBA, GL_UNSIGNED_BYTE, data);
     stbi_image_free(data);
     return t;
-}
-
-// Try exe-adjacent assets/ first (install layout), then repo-relative.
-std::string ResolveBrandPath(const char* filename) {
-#ifdef _WIN32
-    std::string base = Platform::GetExeDir() + "\\assets\\icons\\brand\\";
-    std::string p1 = base + filename;
-    if (Platform::FileSystem::CanOpenFileForRead(p1)) return p1;
-#endif
-    std::string p2 = std::string("assets/icons/brand/") + filename;
-    if (Platform::FileSystem::CanOpenFileForRead(p2)) return p2;
-    return {};
 }
 
 // Official Harken Search menu wordmark (assets/logos/brand/).
@@ -194,108 +165,6 @@ float DrawMenuBarBrandWordmark(float x0, float y0, float x1, float y1,
                  ImVec2(x0, y0 + (barH - artH) * 0.5f),
                  ImVec2(x0 + artW, y0 + (barH + artH) * 0.5f));
     return x0 + artW;
-}
-
-void LoadBrandIconsOnce() {
-    if (g_brandLoaded) return;
-    for (int i = 0; i <= (int)BrandIcon::HarkenSearchLogo; ++i) {
-        const BrandIcon ic = (BrandIcon)i;
-        for (int hd = 0; hd < 2; ++hd) {
-            const char* fn = BrandFilename(ic, hd == 1);
-            if (!fn) continue;
-            std::string p = ResolveBrandPath(fn);
-            if (!p.empty()) g_brandTex[i * 2 + hd] = LoadOne(p);
-        }
-    }
-    g_brandLoaded = true;
-}
-
-void DrawBrandIcon(BrandIcon icon, float size) {
-    if (!g_brandLoaded) LoadBrandIconsOnce();
-    const float dpi = ImGui::GetIO().DisplayFramebufferScale.x;
-    const bool  hi  = dpi >= 1.5f;
-    const int   key = ((int)icon) * 2 + (hi ? 1 : 0);
-    auto it = g_brandTex.find(key);
-    if (it == g_brandTex.end() || it->second.glId == 0) {
-        // Fall back to @1x if @2x missing, and vice versa.
-        const int altKey = ((int)icon) * 2 + (hi ? 0 : 1);
-        it = g_brandTex.find(altKey);
-    }
-    if (it == g_brandTex.end() || it->second.glId == 0) {
-        // Placeholder - a dim square the size of the request.
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        dl->AddRect(p, ImVec2(p.x + size, p.y + size),
-                    IM_COL32(140, 140, 140, 160));
-        ImGui::Dummy(ImVec2(size, size));
-        return;
-    }
-    ImGui::Image((ImTextureID)(intptr_t)it->second.glId, ImVec2(size, size));
-}
-
-// Task 6 - ImDrawList geometry helpers
-
-void StatusDot(bool connected, float size) {
-    const ThemeColorScheme& th = ThemeColors::current();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    const float r = size * 0.5f;
-    const ImVec2 center(p.x + r, p.y + r);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (connected) {
-        const ImU32 col = ImGui::ColorConvertFloat4ToU32(th.controlAccent);
-        dl->AddCircleFilled(center, r, col, 20);
-    } else {
-        ImVec4 dim = th.interfaceText; dim.w *= 0.5f;
-        const ImU32 col = ImGui::ColorConvertFloat4ToU32(dim);
-        dl->AddCircle(center, r - 0.5f, col, 20, 1.5f);
-    }
-    ImGui::Dummy(ImVec2(size, size));
-}
-
-void DiffBadge(DiffStatus s) {
-    const ThemeColorScheme& th = ThemeColors::current();
-    ImU32 col; const char* label;
-    switch (s) {
-        case DiffStatus::NoChange:
-            col   = ImGui::ColorConvertFloat4ToU32(ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
-            label = "NoChange";   break;
-        case DiffStatus::New:
-            col   = ImGui::ColorConvertFloat4ToU32(th.controlAccent);
-            label = "New";        break;
-        case DiffStatus::Replaced:
-            col   = ImGui::ColorConvertFloat4ToU32(th.resultsSelection);
-            label = "Replaced";   break;
-        case DiffStatus::Unresolved:
-            col   = ImGui::ColorConvertFloat4ToU32(th.volumeClipColor);
-            label = "Unresolved"; break;
-        default:
-            col   = ImGui::ColorConvertFloat4ToU32(ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
-            label = "?";          break;
-    }
-    using namespace aura::ui::metrics;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const ImVec2 txt = ImGui::CalcTextSize(label);
-    const ImVec2 end(p.x + txt.x + kPadXSm * 2, p.y + txt.y + kPadYSm * 2);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, end, col, kRadiusTight);
-    dl->AddText(ImVec2(p.x + kPadXSm, p.y + kPadYSm), IM_COL32_WHITE, label);
-    ImGui::Dummy(ImVec2(end.x - p.x, end.y - p.y));
-}
-
-void LoadingSpinner(float size) {
-    const ThemeColorScheme& th = ThemeColors::current();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float  r = size * 0.45f;
-    const ImVec2 center(p.x + size * 0.5f, p.y + size * 0.5f);
-    const float  t  = (float)ImGui::GetTime();
-    const float  a0 = t * 2.0f;
-    const float  a1 = a0 + 4.0f;
-    const ImU32  col = ImGui::ColorConvertFloat4ToU32(th.controlAccent);
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->PathArcTo(center, r, a0, a1, 32);
-    dl->PathStroke(col, 0, 2.0f);
-    ImGui::Dummy(ImVec2(size, size));
 }
 
 }

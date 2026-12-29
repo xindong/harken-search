@@ -21,7 +21,7 @@ def main() -> int:
     wav = function_body(
         source,
         "static int GetWavBitDepthUtf8",
-        "// Custom ImGui Pitch Wheel Widget",
+        "// \u56fe\u7247\u89e3\u7801/\u5c01\u9762\u8bfb\u53d6/\u7eb9\u7406\u7f13\u5b58\u5df2\u8fc1\u79fb\u5230",
     )
     naming = function_body(
         naming_rules,

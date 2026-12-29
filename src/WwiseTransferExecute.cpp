@@ -112,21 +112,6 @@ fs::path originalsSfxRoot(const std::string& projectPath) {
     return p / "Originals" / "SFX";
 }
 
-// Copy `src` to `dst`, creating parent directories as needed. Returns empty
-// string on success; otherwise the OS error message. overwrite=true for
-// Replace policy, false otherwise (UseExisting / CreateNew both leave the
-// existing WAV alone — Wwise will reuse it or auto-suffix a new import).
-std::string copyWav(const fs::path& src, const fs::path& dst, bool overwrite) {
-    const std::string srcUtf8 = pathToUtf8(src);
-    const std::string dstUtf8 = pathToUtf8(dst);
-    Platform::FileSystem::CreateDirectories(pathToUtf8(dst.parent_path()));
-    std::string error;
-    if (!Platform::FileSystem::CopyFile(srcUtf8, dstUtf8, overwrite, &error)) {
-        return "copy " + srcUtf8 + " → " + dstUtf8 + ": " + error;
-    }
-    return {};
-}
-
 std::string copyWavUtf8(const std::string& srcUtf8, const fs::path& dst, bool overwrite) {
     const std::string dstUtf8 = pathToUtf8(dst);
     Platform::FileSystem::CreateDirectories(pathToUtf8(dst.parent_path()));
@@ -135,17 +120,6 @@ std::string copyWavUtf8(const std::string& srcUtf8, const fs::path& dst, bool ov
         return "copy " + srcUtf8 + " -> " + dstUtf8 + ": " + error;
     }
     return {};
-}
-
-std::string normalizeOriginalRelativePath(std::string value) {
-    for (char& ch : value) {
-        if (ch == '/') {
-            ch = '\\';
-        } else {
-            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        }
-    }
-    return value;
 }
 
 } // namespace
@@ -162,48 +136,6 @@ const char* toString(ItemStatus s) {
         case ItemStatus::FailedTemplate:  return "FailedTemplate";
     }
     return "";
-}
-
-bool parseAudioImportResultPaths(const std::string& resultJson,
-                                 ImportedObjectPathMap& out,
-                                 std::string* errorOut) {
-    out.clear();
-    try {
-        const json root = json::parse(resultJson);
-        if (!root.is_object()) {
-            if (errorOut) *errorOut = "audio.import result root is not an object";
-            return false;
-        }
-        auto objectsIt = root.find("objects");
-        if (objectsIt == root.end() || !objectsIt->is_array()) {
-            if (errorOut) *errorOut = "audio.import result missing objects array";
-            return false;
-        }
-        for (const auto& item : *objectsIt) {
-            if (!item.is_object()) {
-                continue;
-            }
-            const auto pathIt = item.find("path");
-            const auto relIt = item.find("originalRelativeFilePath");
-            if (pathIt == item.end() || relIt == item.end() ||
-                !pathIt->is_string() || !relIt->is_string()) {
-                continue;
-            }
-            const std::string normalizedRel = normalizeOriginalRelativePath(relIt->get<std::string>());
-            const std::string objectPath = pathIt->get<std::string>();
-            if (normalizedRel.empty() || objectPath.empty()) {
-                continue;
-            }
-            auto existing = out.find(normalizedRel);
-            if (existing == out.end() || objectPath.size() < existing->second.size()) {
-                out[normalizedRel] = objectPath;
-            }
-        }
-        return true;
-    } catch (const std::exception& e) {
-        if (errorOut) *errorOut = e.what();
-        return false;
-    }
 }
 
 TransferResult executeTransfer(

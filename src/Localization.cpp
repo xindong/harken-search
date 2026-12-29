@@ -125,9 +125,6 @@ std::wstring GetLocalizedStringW(LStr id) {
     }
     return out;
 }
-int GetTotalStringCount() {
-    return (int)LStr::_Count;
-}
 
 int CheckTranslationCompleteness(AppLanguage lang) {
     int total = (int)LStr::_Count;

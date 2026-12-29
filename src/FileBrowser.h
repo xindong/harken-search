@@ -33,7 +33,6 @@ public:
     ~FileBrowser();
 
     // Navigation
-    void setRootPath(const std::string& path);
     void navigateTo(const std::string& path);
     void navigateUp();
     void refresh();
@@ -72,7 +71,6 @@ public:
     // Selection
     void setSelectedIndex(int index);
     int getSelectedIndex() const { return m_selectedIndex; }
-    const FileEntry* getSelectedEntry() const;
     // Find entry by full path, select it, return its index (-1 if not found)
     int selectByPath(const std::string& fullPath);
 
@@ -86,10 +84,6 @@ public:
 
     void setOnFileSelected(FileSelectedCallback cb) { m_onFileSelected = cb; }
     void setOnDirectoryChanged(DirectoryChangedCallback cb) { m_onDirectoryChanged = cb; }
-
-    // Actions
-    void selectCurrent();
-    void activateCurrent();  // Double-click behavior
 
     // Utility
     static bool isAudioFile(const std::string& extension);
