@@ -15,6 +15,8 @@
 #include "ThemeInspector.h"
 #include "UIRenderer.h"
 #include "ui/TextInk.h"
+#include "ui/ActionButtonStyle.h"
+#include "lucide/IconsLucide.h"
 #include "ui/TransportContrast.h"
 
 #include <algorithm>
@@ -22,7 +24,6 @@
 #include <cstring>
 #include <memory>
 #include <optional>
-#include <string_view>
 #include <utility>
 
 namespace aura::ui {
@@ -74,25 +75,7 @@ static bool TriggerSimilarSoundsAction(
     bool searching);
 
 std::string WrapSimilarSoundsLabel(const char* text, float width) {
-    const float wrapWidth = std::max(1.0f, std::floor(width));
-    if (ImGui::CalcTextSize(text).x <= wrapWidth) return text;
-    std::string wrapped;
-    const char* end = text + std::strlen(text);
-    while (text < end) {
-        const char* next = ImGui::GetFont()->CalcWordWrapPosition(
-            ImGui::GetFontSize(), text, end, wrapWidth);
-        if (next <= text) next = text + 1;
-        while (next < end && (*next & 0xc0) == 0x80) ++next;
-        if (!wrapped.empty()) wrapped += '\n';
-        wrapped.append(text, next);
-        while (next < end && (*next == ' ' || *next == '\t')) ++next;
-        text = next;
-    }
-    return wrapped;
-}
-
-static std::string SimilarButtonCaption(const char* label, float available) {
-    return WrapSimilarSoundsLabel(label, available - 2.0f * ImGui::GetStyle().FramePadding.x);
+    return similar::WrapLabel(text, width);
 }
 
 static void DrawSimilarReference(const HarkenSearch::SimilarityWorkflowSnapshot& snapshot,
@@ -134,45 +117,12 @@ static bool DrawSimilarSoundsActionRow(
     const bool hasReference = snapshot.status != HarkenSearch::SimilarityWorkflowStatus::NoSelection;
     const char* actionLabel = searching ? L(Cancel) :
         (snapshot.batchNumber > 0 ? L(Similar_NextBatch) : L(Similar_Find));
-    if (compact) {
-        // Preserve the requested font size while using the available space for labels.
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 2.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
-    }
-    const float height = std::max(ImGui::GetFrameHeight(), aura::ui::metrics::kHeightMd);
-    const float available = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+    if (compact) ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const bool compactAction = compact || ImGui::CalcTextSize(actionLabel).x +
-        2.0f * ImGui::GetStyle().FramePadding.x > available;
+    const float available = std::max(1.0f, ImGui::GetContentRegionAvail().x);
     const char* shortAction = searching ? L(Similar_CancelShort) :
         (snapshot.batchNumber > 0 ? L(Similar_NextBatchShort) : L(Similar_FindShort));
-    std::string action = SimilarButtonCaption(compactAction ? shortAction : actionLabel, available);
-    std::string more = SimilarButtonCaption(L(Similar_More), available);
-    std::string less = SimilarButtonCaption(L(Similar_Less), available);
-    const ImVec2 actionSize = aura::ui::FittedActionButtonSize(action.c_str(), ImVec2(0.0f, height));
-    const auto disclosureSize = [&] {
-        const auto expandedSize = aura::ui::FittedActionButtonSize(less.c_str(), ImVec2(0.0f, height));
-        const auto collapsedSize = aura::ui::FittedActionButtonSize(more.c_str(), ImVec2(0.0f, height));
-        return ImVec2(std::max(expandedSize.x, collapsedSize.x), std::max(expandedSize.y, collapsedSize.y));
-    };
-    ImVec2 moreSize = disclosureSize();
-    if (compact && actionSize.x + spacing + moreSize.x > available) {
-        // Put the disclosure caption first when there is no room for its arrow.
-        const auto withoutArrow = [](const char* label) {
-            std::string caption(label);
-            for (const std::string_view marker : {" ▾", " ▴"}) {
-                if (caption.size() >= marker.size() &&
-                    caption.compare(caption.size() - marker.size(), marker.size(), marker) == 0) {
-                    caption.resize(caption.size() - marker.size());
-                    break;
-                }
-            }
-            return caption;
-        };
-        more = withoutArrow(L(Similar_More));
-        less = withoutArrow(L(Similar_Less));
-        moreSize = disclosureSize();
-    }
+    const auto control = similar::MeasureHeaderActions(available, compact, actionLabel, shortAction);
     const float referenceMin = ImGui::CalcTextSize(L(Similar_CurrentAudio)).x +
         spacing + 6.0f * ImGui::GetFontSize();
 
@@ -186,36 +136,57 @@ static bool DrawSimilarSoundsActionRow(
         const auto drawReference = [&](float width) {
             ImGui::PushStyleColor(ImGuiCol_Text,
                 TransportContrast::ForSurface(theme.metadataPanelText, actionSurface, 4.7));
-            DrawSimilarReference(snapshot, width, compact ? ImGui::GetTextLineHeight() : height);
+            DrawSimilarReference(snapshot, width, compact ? ImGui::GetTextLineHeight() : control.settingsSize.y);
             ImGui::PopStyleColor();
         };
-        const auto drawMore = [&] {
-            similar::DrawDisclosure(state.similarSoundsMoreExpanded, more, less, moreSize,
-                [](const char* label, const ImVec2& size) {
-                    return aura::ui::ActionButton(label, size, aura::ui::ButtonVariant::Quiet);
+        const auto drawSettings = [&] {
+            const char* name = L(Similar_Settings);
+            similar::DrawSettingsDisclosure(state.similarSoundsMoreExpanded, name, control.settingsSize,
+                [](const char* label, const ImVec2& size, bool expanded) {
+                    const auto variant = expanded ? ButtonVariant::Selected : ButtonVariant::Quiet;
+                    const ActionButtonStyle::Scope style(ActionButtonStyle::Make(
+                        ThemeColors::current(), ActionButtonStyle::CurrentSurface(), variant));
+                    const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
+                    // Keep the localized label on the real, keyboard-focusable item.
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+                    const bool clicked = ImGui::Button(label, size);
+                    ImGui::PopStyleColor();
+                    if (ImGui::IsItemVisible()) {
+                        TextInk::Paint(ICON_LC_SETTINGS, ink,
+                            ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()),
+                            ImVec2(0.5f, 0.5f), ImVec2(0.0f, 0.0f));
+                    }
+                    DrawFocusRing();
+                    return clicked;
                 });
-            ThemeInspector::RegisterLastItem("similar.more");
+            ThemeInspector::RegisterLastItem("similar.settings", name);
+            if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible)
+                ImGui::SetTooltip("%s", name);
+            else if (ImGui::IsItemHovered())
+                HarkenSearch::SetTooltipUngated("%s", name);
         };
         const auto drawSearch = [&] {
-            action += "###SimilarSearchAction";
+            const std::string action = control.caption + "###SimilarSearchAction";
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, control.padding);
             const bool disabled = !searching && (indexing || !hasReference);
             ImGui::BeginDisabled(disabled);
             const auto variant = searching ? aura::ui::ButtonVariant::Quiet :
                 disabled ? aura::ui::ButtonVariant::DisabledSearch : aura::ui::ButtonVariant::PrimarySearch;
-            if (aura::ui::ActionButton(action.c_str(), actionSize, variant)) {
+            if (aura::ui::ActionButton(action.c_str(), control.actionSize, variant)) {
                 searchChanged = TriggerSimilarSoundsAction(state, workflow, searching);
             }
             ImGui::EndDisabled();
             ThemeInspector::RegisterLastItem("similar.action");
-            if (compactAction && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::PopStyleVar();
+            if (control.shortened && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 aura::ui::Tooltip(actionLabel);
         };
-        similar::DrawHeader(available, referenceMin, actionSize.x, moreSize.x,
-                            drawReference, drawSearch, drawMore, compact);
+        similar::DrawHeader(available, referenceMin, control.actionSize.x, control.settingsSize.x,
+                            drawReference, drawSearch, drawSettings, compact);
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
-    if (compact) ImGui::PopStyleVar(2);
+    if (compact) ImGui::PopStyleVar();
     return searchChanged;
 }
 
@@ -761,37 +732,20 @@ static void DrawSimilarSoundsBody(AppState& state, bool windowFocused, bool inde
                                       ImGuiChildFlags_AutoResizeY)) {
                     DrawSimilarSoundsOptions(state, workflow);
                     DrawSimilarityIndexPanel(state, independentLayout);
+                    const auto current = workflow.Snapshot();
+                    ImGui::PushStyleColor(ImGuiCol_Text, SimilarSecondaryText(state));
+                    ImGui::TextWrapped(L(Similar_ResultCountFmt), static_cast<int>(current.rows.size()));
+                    if (current.totalFiles > 0 && current.indexed < current.totalFiles) {
+                        ImGui::TextWrapped(L(Similar_CoverageFmt),
+                            static_cast<int>(current.indexed), static_cast<int>(current.totalFiles));
+                        ThemeInspector::RegisterLastItem("similar.results.coverage");
+                    }
+                    ImGui::PopStyleColor();
                 }
                 ImGui::EndChild();
             }
             // Starting analysis or changing its inputs can invalidate the results.
             snapshot = workflow.Snapshot();
-            if (snapshot.status == HarkenSearch::SimilarityWorkflowStatus::ResultsReady ||
-                state.similarSoundsMoreExpanded) {
-                if (sharedPanelLayout) {
-                    ImVec4 divider = ThemeColors::infoPanelDockEdge(ThemeColors::current());
-                    divider.w = 0.32f;
-                    ImGui::PushStyleColor(ImGuiCol_Separator, divider);
-                    ImGui::Separator();
-                    ImGui::PopStyleColor();
-                }
-                ImGui::TextUnformatted(L(Similar_Results));
-                if (state.similarSoundsMoreExpanded) {
-                    const auto& theme = ThemeColors::current();
-                    const ImVec4 headingSurface = TransportContrast::Over(
-                        ImGui::GetStyleColorVec4(ImGuiCol_ChildBg), ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
-                    ImGui::PushStyleColor(ImGuiCol_Text, sharedPanelStyle ? SimilarSecondaryText(state) :
-                        TransportContrast::ForSurface(theme.resultsSecondaryText, headingSurface, 4.7));
-                    ImGui::SameLine();
-                    ImGui::Text("%d", static_cast<int>(snapshot.rows.size()));
-                    if (snapshot.totalFiles > 0 && snapshot.indexed < snapshot.totalFiles) {
-                        ImGui::TextWrapped(L(Similar_CoverageFmt),
-                            static_cast<int>(snapshot.indexed), static_cast<int>(snapshot.totalFiles));
-                        ThemeInspector::RegisterLastItem("similar.results.coverage");
-                    }
-                    ImGui::PopStyleColor();
-                }
-            }
             DrawSimilarSoundsResultsTable(state, snapshot, windowFocused, independentLayout);
             DrawSimilarAnalysisReport(state);
         }

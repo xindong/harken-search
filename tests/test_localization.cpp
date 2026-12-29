@@ -15,8 +15,7 @@ int main() {
         const char* expectedTitle = language == AppLanguage::Chinese ? u8"相似音效" : "Similar Sounds";
         const char* expectedFind = language == AppLanguage::Chinese ? u8"查找相似" : "Find similar";
         const char* expectedIndexing = language == AppLanguage::Chinese ? u8"正在分析特征…" : "Analyzing features...";
-        const char* expectedMore = language == AppLanguage::Chinese ? u8"更多 ▾" : u8"More ▾";
-        const char* expectedLess = language == AppLanguage::Chinese ? u8"更多 ▴" : u8"More ▴";
+        const char* expectedSettings = language == AppLanguage::Chinese ? u8"相似音效设置" : "Similar Sounds Settings";
         const char* expectedScore = language == AppLanguage::Chinese ? u8"匹配分" : "Match score";
 
         std::cout << languageName << ": completeness_missing=" << missing
@@ -36,8 +35,7 @@ int main() {
             !find || std::strcmp(find, expectedFind) != 0 ||
             !indexing || std::strcmp(indexing, expectedIndexing) != 0 ||
             !score || std::strcmp(score, expectedScore) != 0 ||
-            std::strcmp(L(Similar_More), expectedMore) != 0 ||
-            std::strcmp(L(Similar_Less), expectedLess) != 0) {
+            std::strcmp(L(Similar_Settings), expectedSettings) != 0) {
             std::cerr << "FAIL: similarity localization mapping for "
                       << languageName << '\n';
             ++failures;
@@ -69,8 +67,7 @@ int main() {
         }
         if (!title || std::strcmp(title, u8"類似サウンド") != 0 ||
             std::strcmp(L(Similar_Find), u8"類似を検索") != 0 ||
-            std::strcmp(L(Similar_More), u8"詳細 ▾") != 0 ||
-            std::strcmp(L(Similar_Less), u8"詳細 ▴") != 0) {
+            std::strcmp(L(Similar_Settings), u8"類似サウンドの設定") != 0) {
             std::cerr << "FAIL: Japanese copy should show the ledger ja value\n";
             ++failures;
         }
