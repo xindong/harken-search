@@ -16938,7 +16938,11 @@ static void RenderFolderTreeExplorerToolbar(
     constexpr float searchReserve = 2.0f * (kButtonGap + aura::folder_tree::controls::kButtonSize) + 2.0f;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 3.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 2.0f));
-    const float searchWidth = std::max(80.0f, ImGui::GetContentRegionAvail().x - searchReserve);
+    // A scrollable pane can report more content width than its visible section.
+    const float visibleWidth = std::min(ImGui::GetContentRegionAvail().x,
+        ImGui::GetCurrentWindow()->ClipRect.Max.x - ImGui::GetCursorScreenPos().x);
+    const bool wrapActions = visibleWidth < 80.0f + searchReserve;
+    const float searchWidth = wrapActions ? visibleWidth : visibleWidth - searchReserve;
     const auto palette = harken::toolbar::ResolveSearchPalette(ThemeColors::current(),
         ImGui::GetStyleColorVec4(ImGuiCol_ChildBg),
         ImGui::GetStyleColorVec4(ImGuiCol_FrameBg),
@@ -16967,7 +16971,7 @@ static void RenderFolderTreeExplorerToolbar(
     const ImVec4 glyphColor = modules.filterBrowser.treeText;
     ImVec4 hoverFill = modules.filterBrowser.treeSelection;
     hoverFill.w = 0.26f;
-    ImGui::SameLine(0, kButtonGap);
+    if (!wrapActions) ImGui::SameLine(0, kButtonGap);
     if (aura::folder_tree::controls::DrawButton(refreshId, ICON_LC_REFRESH, true,
                                                glyphColor, hoverFill, &refreshMotion, refreshBusy)) {
         onRefresh();
@@ -35390,22 +35394,30 @@ void RenderUI(AppState& state) {
 
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(aiInfoColor, L(Main_WhisperModelFmt), state.aiModelName.c_str());
-            ImGui::SameLine();
-            if (state.aiModelDownloading.load()) {
-                ImGui::TextColored(aiWarnColor, "%s", L(Main_DownloadingText));
-            } else if (selectedModelLoaded) {
-                ImGui::TextColored(aiOkColor, "%s", L(Main_AsrReady));
-            } else if (selectedModelExists) {
-                ImGui::TextColored(aiInfoColor, "%s", L(Main_AsrLocalDownloaded));
-            } else {
-                ImGui::TextColored(aiWarnColor, "%s", L(Main_AsrNeedsDownload));
-            }
-            ImGui::SameLine();
+            const bool downloading = state.aiModelDownloading.load();
+            const char* status = downloading ? L(Main_DownloadingText) : selectedModelLoaded ? L(Main_AsrReady)
+                : selectedModelExists ? L(Main_AsrLocalDownloaded) : L(Main_AsrNeedsDownload);
+            ScanDialogNextAction(ImGui::CalcTextSize(status).x);
+            ImGui::TextColored(downloading ? aiWarnColor : selectedModelLoaded ? aiOkColor
+                : selectedModelExists ? aiInfoColor : aiWarnColor, "%s", status);
 
-            ImGui::BeginDisabled(state.aiModelDownloading.load());
-            // 模型行固定单行：下拉宽度吃掉剩余空间，给后面的主操作和「模型目录」留位置。
-            const float modelRowWidth = ImGui::GetContentRegionAvail().x;
-            const float modelComboWidth = std::clamp(modelRowWidth - 300.0f, 110.0f, 190.0f);
+            // Keep the compact row when it fits. Never omit the directory action.
+            const float linkWidth = aura::ui::FittedActionButtonSize(L(AI_ModelDirLink)).x;
+            // Retain the original right inset at normal size. At high zoom the
+            // button padding can exceed it, so align to the actual button width.
+            const float linkInset = std::max(ImGui::CalcTextSize(L(AI_ModelDirLink)).x + 14.0f,
+                linkWidth - 2.0f);
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            const float rowWidth = ImGui::GetContentRegionAvail().x;
+            const float remaining = ImGui::GetCursorScreenPos().x + rowWidth - ImGui::GetItemRectMax().x - gap;
+            const float compactWidth = std::clamp(remaining - 300.0f, 110.0f, 190.0f);
+            const float actionWidth = aura::ui::FittedActionButtonSize(
+                selectedModelExists ? L(AI_LoadLocal) : L(AI_DownloadLoad)).x;
+            const float modelComboWidth = compactWidth + actionWidth + linkWidth + 2 * gap <= remaining
+                ? compactWidth : std::min(rowWidth,
+                    aura::ui::FittedActionButtonSize(modelItems[modelIdx]).x + ImGui::GetFrameHeight());
+            ScanDialogNextAction(modelComboWidth);
+            ImGui::BeginDisabled(downloading);
             ImGui::SetNextItemWidth(modelComboWidth);
             if (ImGui::Combo("##AIModelSelect", &modelIdx, modelItems, IM_ARRAYSIZE(modelItems))) {
                 state.aiModelName = modelNames[modelIdx];
@@ -35416,10 +35428,10 @@ void RenderUI(AppState& state) {
             ImGui::EndDisabled();
 
             if (!state.aiEngineInitialized.load()) {
-                ImGui::SameLine();
+                ScanDialogNextAction(ImGui::CalcTextSize(L(AI_EngineNotInit)).x);
                 ImGui::TextColored(aiErrColor, "%s", L(AI_EngineNotInit));
             } else if (state.aiModelDownloading.load()) {
-                ImGui::SameLine();
+                ScanDialogNextAction(48.0f);
                 const float downloadProgress = state.aiModelDownloadProgress.load();
                 char pctBuf[16];
                 snprintf(pctBuf, sizeof(pctBuf), u8"%.0f%%", downloadProgress * 100.0f);
@@ -35437,7 +35449,7 @@ void RenderUI(AppState& state) {
                 char modelButtonLabel[128];
                 snprintf(modelButtonLabel, sizeof(modelButtonLabel), "%s",
                     selectedModelExists ? L(AI_LoadLocal) : L(AI_DownloadLoad));
-                ImGui::SameLine();
+                ScanDialogNextAction(actionWidth);
                 if (aura::ui::ActionButton(modelButtonLabel)) {
                     state.aiModelDownloading.store(true);
                     state.aiModelDownloadProgress.store(0.0f);
@@ -35471,20 +35483,11 @@ void RenderUI(AppState& state) {
                 }
             }
 
-            // 行尾低频入口：模型目录
-            ImGui::SameLine();
-            {
-                const float linkWidth = ImGui::CalcTextSize(L(AI_ModelDirLink)).x + 14.0f;
-                const float remainingWidth = ImGui::GetContentRegionAvail().x;
-                if (remainingWidth < linkWidth) {
-                    // 面板被拖窄时宁可不画，也不把入口压在裁剪区里。
-                } else {
-                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + remainingWidth - linkWidth);
-                    if (aura::ui::SmallActionButton(L(AI_ModelDirLink), aura::ui::ButtonVariant::Quiet)) {
-                        const std::string modelDir = GetDefaultModelDir();
-                        Platform::OpenInFileManager(modelDir);
-                    }
-                }
+            ScanDialogNextAction(linkWidth);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - linkInset));
+            if (aura::ui::SmallActionButton(L(AI_ModelDirLink), aura::ui::ButtonVariant::Quiet)) {
+                const std::string modelDir = GetDefaultModelDir();
+                Platform::OpenInFileManager(modelDir);
             }
 
             ImGui::Separator();
@@ -39051,25 +39054,38 @@ void RenderUI(AppState& state) {
         recordingShortcutIndex = -1;  // Reset recording state
     }
     if (s_shortcutsWindowOpen) {
-        ImGui::SetNextWindowSize(ImVec2(540, 520), ImGuiCond_FirstUseEver);
+        // Leave the description column usable at large font sizes, including saved windows.
+        const float shortcutWidth = std::clamp(ImGui::GetFontSize() * 30.0f, 540.0f,
+            std::max(540.0f, ImGui::GetMainViewport()->WorkSize.x - 80.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(shortcutWidth, 0), ImVec2(FLT_MAX, FLT_MAX));
+        ImGui::SetNextWindowSize(ImVec2(shortcutWidth, 520), ImGuiCond_FirstUseEver);
         BeginTransientScrollbarWindow(L(Shortcut_Title), &s_shortcutsWindowOpen, ImGuiWindowFlags_NoCollapse); {
         // ESC 关闭（录制快捷键时跳过，由下方录制逻辑处理）
         if (recordingShortcutIndex < 0 && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
             s_shortcutsWindowOpen = false;
         }
-        ImGui::Text(L(Main_ShortcutsHint));
+        ImGui::TextWrapped("%s", L(Main_ShortcutsHint));
 
         // F-027: Preset scheme selector
         {
             static int currentPreset = 0; // 0=ProTools
             const char* presetNames[] = { L(ShortcutPreset_ProTools), L(ShortcutPreset_ClassicLibrary), L(ShortcutPreset_Minimal) };
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x - 280);
-            ImGui::SetNextItemWidth(140);
+            float comboWidth = 140.0f;
+            for (const char* name : presetNames)
+                comboWidth = std::max(comboWidth, aura::ui::FittedActionButtonSize(name).x + ImGui::GetFrameHeight());
+            const float labelWidth = ImGui::CalcTextSize(L(Main_PresetSchemeCombo)).x + ImGui::GetStyle().ItemInnerSpacing.x;
+            const float restoreWidth = aura::ui::FittedActionButtonSize(L(Main_RestorePresetBtn)).x;
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            const float actionsWidth = comboWidth + labelWidth + gap + restoreWidth;
+            const float actionX = ImGui::GetContentRegionAvail().x - std::max(280.0f, actionsWidth);
+            if (ImGui::GetWindowPos().x + actionX >= ImGui::GetItemRectMax().x + gap)
+                ImGui::SameLine(actionX);
+            ImGui::SetNextItemWidth(comboWidth);
             if (ImGui::Combo(L(Main_PresetSchemeCombo), &currentPreset, presetNames, 3)) {
                 ApplyShortcutPreset((ShortcutPreset)currentPreset);
                 SaveAppSettings(state);
             }
-            ImGui::SameLine();
+            ScanDialogNextAction(restoreWidth);
             if (aura::ui::ActionButton(L(Main_RestorePresetBtn))) {
                 ApplyShortcutPreset(ShortcutPreset::ProTools);
                 currentPreset = 0;
@@ -39222,7 +39238,7 @@ void RenderUI(AppState& state) {
         };
 
         ImGui::Checkbox(L(Main_ShortcutEditMode), &shortcutsEditable);
-        ImGui::SameLine();
+        ScanDialogNextAction(ImGui::CalcTextSize(L(Main_ShortcutViewOnlyHint)).x);
         ImGui::TextDisabled(L(Main_ShortcutViewOnlyHint));
         ImGui::Spacing();
 
@@ -41114,6 +41130,7 @@ void RenderUI(AppState& state) {
         ImGui::SameLine(0, 15);
 
         ImVec2 searchRectMin(0.0f, 0.0f), searchRectMax(0.0f, 0.0f);
+        const char* kCmdMenuPopupId = "##SearchCmdMenuPopup";
         bool searchFocused = false;
         bool forceApply = false;
         bool inputReturn = false;
@@ -41169,7 +41186,7 @@ void RenderUI(AppState& state) {
             }
 
             if (HoveredForHelp()) {
-                if (HarkenSearch::BeginTooltip()) {
+                if (!ImGui::IsPopupOpen(kCmdMenuPopupId) && HarkenSearch::BeginTooltip()) {
                 ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40.0f);
 
                 // 段 1 — 基础
@@ -42058,14 +42075,27 @@ void RenderUI(AppState& state) {
         }
 
 // CMD_MENU popup
-        const char* kCmdMenuPopupId = "##SearchCmdMenuPopup";
         bool showCmdMenu = inCmdMenu && !cmdMatches.empty();  // reuse per-frame cached result
 
         if (showCmdMenu) {
             ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                                      ImGuiWindowFlags_NoFocusOnAppearing;
-            ImGui::SetNextWindowPos(ImVec2(searchRectMin.x, searchRectMax.y + 2.0f));
+            float nameW = 120.0f, descW = 120.0f, hintW = 110.0f;
+            const auto commandWidth = [](std::string_view text) {
+                return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
+            };
+            const float slashWidth = ImGui::CalcTextSize("/").x;
+            for (const auto* cmd : cmdMatches) {
+                nameW = std::max(nameW, slashWidth + commandWidth(cmd->name) + 12.0f);
+                descW = std::max(descW, commandWidth(cmd->description) + 12.0f);
+                hintW = std::max(hintW, commandWidth(cmd->syntaxHint) + 8.0f);
+            }
+            const float rowH = std::max(22.0f, ImGui::GetTextLineHeight() + 4.0f);
+            const ImGuiViewport* view = ImGui::GetWindowViewport();
+            const float rightmost = view->WorkPos.x + view->WorkSize.x - nameW - descW - hintW - 8.0f;
+            const float menuX = std::clamp(searchRectMin.x, view->WorkPos.x, std::max(view->WorkPos.x, rightmost));
+            ImGui::SetNextWindowPos(ImVec2(menuX, searchRectMax.y + 2.0f));
             ImGui::SetNextWindowBgAlpha(0.95f);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 4));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
@@ -42077,10 +42107,6 @@ void RenderUI(AppState& state) {
 
             if (BeginTransientScrollbarPopup(kCmdMenuPopupId, flags)) {
                 const auto& matches = cmdMatches;  // reuse per-frame cached result
-                float nameW  = 120.0f;
-                float descW  = 120.0f;
-                float hintW  = 110.0f;
-                float rowH   = 22.0f;
                 for (int i = 0; i < (int)matches.size(); ++i) {
                     const auto* cmd = matches[i];
                     bool selected = (i == state.searchSuggestSelected);
@@ -51797,7 +51823,18 @@ void RenderUI(AppState& state) {
         #undef TB_CENTER_Y
 
 // PITCH WHEEL (left side of waveform, Premium MIDI style)
-        float pitchWheelWidth = 52.0f;  // Wider for more comfortable interaction
+        const float unitWidth = std::max(ImGui::CalcTextSize("ST").x, ImGui::CalcTextSize("Hz").x);
+        // Reserve a stable width for the full range, even while dragging across zero.
+        // AUDITION_BOUNDARY_INTENT: pitch-frequency-mode
+        const bool freqShiftMode =
+            auditionSnapshot.pitchMode == aris::frontend::AuditionPitchMode::FrequencyShift;
+        char widestReadout[32];
+        if (freqShiftMode)
+            snprintf(widestReadout, sizeof(widestReadout), "%+.0fHz", auditionSnapshot.frequencyShiftMaximum);
+        else
+            snprintf(widestReadout, sizeof(widestReadout), "%+.1f", auditionSnapshot.pitchMaximum);
+        const float readoutWidth = ImGui::CalcTextSize(widestReadout).x;
+        const float pitchWheelWidth = std::max({52.0f, 2.0f * unitWidth + 12.0f, readoutWidth + 8.0f});
         float pitchWheelPadding = 6.0f; // Reduced padding to reclaim vertical space
         const float pitchColumnInsetX = 2.0f;
         const float pitchColumnWidth = pitchWheelWidth + pitchWheelPadding * 2.0f;
@@ -51827,8 +51864,8 @@ void RenderUI(AppState& state) {
         };
         const float waveFooterTextHeight = std::ceil(ImGui::GetTextLineHeight());
         float waveFileNameBarHeight = std::max(26.0f, waveFooterTextHeight + 8.0f); // 跟随字体/DPI，避免底部状态文字被裁切
-        const float pitchModeTopOffset = 22.0f;
-        const float pitchModeHeight = 14.0f;
+        const float pitchModeHeight = std::max(14.0f, waveFooterTextHeight);
+        const float pitchModeTopOffset = pitchModeHeight + 8.0f;
         const float pitchColumnTailHeight = pitchModeTopOffset + pitchModeHeight;
         const float waveFooterGap = 1.0f;
         const float waveFooterEdge = 2.0f;
@@ -51889,9 +51926,6 @@ void RenderUI(AppState& state) {
             float pwY = pitchWheelPos.y;
 
             // Get current pitch / freq-shift value
-            // AUDITION_BOUNDARY_INTENT: pitch-frequency-mode
-            const bool freqShiftMode =
-                auditionSnapshot.pitchMode == aris::frontend::AuditionPitchMode::FrequencyShift;
             float pitch = freqShiftMode ? 0.0f : auditionSnapshot.pitchControlValue;
             float pitchRange = auditionSnapshot.pitchMaximum;
             float freqShiftHz = freqShiftMode
@@ -52164,7 +52198,7 @@ void RenderUI(AppState& state) {
             // Text background
             pwDl->AddRectFilled(
                 ImVec2(pwX + 2, pwY + pwHeight + 4),
-                ImVec2(pwX + pitchWheelWidth - 2, pwY + pwHeight + 18),
+                ImVec2(pwX + pitchWheelWidth - 2, pwY + pwHeight + 4 + pitchModeHeight),
                 pitchValueBg, 2.0f);
             pwDl->AddText(ImVec2(pwX + (pitchWheelWidth - textSize.x) / 2, pwY + pwHeight + 5), textCol, pitchText);
 
@@ -52197,7 +52231,7 @@ void RenderUI(AppState& state) {
 
 // INTERACTION
             ImGui::SetCursorScreenPos(pitchWheelPos);
-            ImGui::InvisibleButton("##PitchWheel", ImVec2(pitchWheelWidth, pwHeight + 20));
+            ImGui::InvisibleButton("##PitchWheel", ImVec2(pitchWheelWidth, pwHeight + pitchModeTopOffset - 2.0f));
             ThemeInspector::RegisterLastItem(
                 "waveform.pitch", "Pitch", "src/main.cpp:52391");
             bool pwHovered = ImGui::IsItemHovered();
