@@ -36,6 +36,8 @@ REVIEWED_CONTRACTS = {
     "src/LoudnessMeter.h": "tests/test_multichannel_meter.cpp",
     "src/InfoMetadataEdit.h": "tests/test_macos_host_async_completion_contract.py",
     "src/WaveformRegionInteraction.h": "tests/test_macos_list_drag_out_contract.py",
+    "src/AppThemeApply.h": "tests/test_builtin_theme_scheme_boundary.py",
+    "src/MiniWaveTextureCache.h": "tests/test_builtin_theme_scheme_boundary.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

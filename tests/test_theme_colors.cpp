@@ -695,7 +695,8 @@ int main(int argc, char** argv) {
     std::cout << "=== Theme Color Contract Tests ===\n\n";
 
     {
-        const std::string mainSource = readRepoSourceFile("src/main.cpp");
+        const std::string mainSource = readRepoSourceFile("src/main.cpp") +
+            readRepoSourceFile("src/AppThemeApply.cpp");
         const std::string schemeSource = readRepoSourceFile("src/BuiltinThemeScheme.cpp");
         CHECK(mainSource.find("static ThemeColorScheme MakeBuiltinScheme") == std::string::npos,
               "legacy main.cpp static MakeBuiltinScheme marker is gone after extraction");

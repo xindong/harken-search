@@ -4433,8 +4433,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("std::error_code", body)
 
     def test_main_theme_trace_uses_filesystem_append_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split("static void AppendThemeTraceLineMain", 1)[1].split(
+        source = (ROOT / "src" / "AppThemeApply.cpp").read_text(encoding="utf-8")
+        body = source.split("void AppendThemeTraceLineMain", 1)[1].split(
             "static void LogThemeStockSwitchSnapshot", 1
         )[0]
 

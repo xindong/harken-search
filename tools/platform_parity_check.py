@@ -79,6 +79,7 @@ SHARED_UI = (
     Path("src/LoudnessMeter.cpp"),
     Path("src/InfoMetadataEdit.cpp"),
     Path("src/WaveformRegionInteraction.cpp"),
+    Path("src/AppThemeApply.cpp"),
 )
 # Shared code both hosts call each frame (src/AppFrameLoop.h). A call there
 # runs on macOS as well, so it counts as a Mac call like one in main.cpp.

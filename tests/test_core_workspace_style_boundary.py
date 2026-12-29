@@ -29,6 +29,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "LoudnessMeter.cpp",
     ROOT / "src" / "InfoMetadataEdit.cpp",
     ROOT / "src" / "WaveformRegionInteraction.cpp",
+    ROOT / "src" / "AppThemeApply.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
@@ -558,8 +559,9 @@ def test_lapis_blue_chrome_avoids_white_search_and_black_transport_seams():
     assert "const ImVec2 tableMin(winPos.x, ImGui::GetCursorScreenPos().y);" in main
     assert "ImGui::GetWindowPos().x + ImGui::GetWindowSize().x" in main
     assert "splitterLaneSurface" not in vertical_splitter_source()
+    theme_apply = read(ROOT / "src" / "AppThemeApply.cpp")
     for theme in ("Dark", "Ocean", "RoseCedar", "JadeMist"):
-        assert f"case AppTheme::{theme}:" in main
+        assert f"case AppTheme::{theme}:" in theme_apply
 
 
 def test_browser_path_hover_uses_results_semantics_without_a_new_border():
@@ -789,8 +791,7 @@ def test_toolbar_has_one_theme_derived_top_highlight_owner():
 
 
 def test_lapis_secondary_results_text_stays_readable_on_navy_surface():
-    main = read(MAIN_CPP)
-    assert "case AppTheme::LapisBlue:" in main
+    assert "case AppTheme::LapisBlue:" in read(ROOT / "src" / "AppThemeApply.cpp")
     assert "s.resultsSecondaryText   = H(0xffd7e3ef);" in read(BUILTIN_THEME_CPP)
 
 
