@@ -22,6 +22,7 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace aura::ui {
@@ -126,16 +127,22 @@ static void DrawSimilarReference(const HarkenSearch::SimilarityWorkflowSnapshot&
 static bool DrawSimilarSoundsActionRow(
     AppState& state,
     HarkenSearch::SimilarityWorkflow& workflow,
-    const HarkenSearch::SimilarityWorkflowSnapshot& snapshot) {
+    const HarkenSearch::SimilarityWorkflowSnapshot& snapshot,
+    bool compact) {
     const bool searching = snapshot.status == HarkenSearch::SimilarityWorkflowStatus::Searching;
     const bool indexing = state.batchFeatureExtracting.load();
     const bool hasReference = snapshot.status != HarkenSearch::SimilarityWorkflowStatus::NoSelection;
     const char* actionLabel = searching ? L(Cancel) :
         (snapshot.batchNumber > 0 ? L(Similar_NextBatch) : L(Similar_Find));
+    if (compact) {
+        // Preserve the requested font size while using the available space for labels.
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
+    }
     const float height = std::max(ImGui::GetFrameHeight(), aura::ui::metrics::kHeightMd);
     const float available = std::max(1.0f, ImGui::GetContentRegionAvail().x);
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const bool compactAction = ImGui::CalcTextSize(actionLabel).x +
+    const bool compactAction = compact || ImGui::CalcTextSize(actionLabel).x +
         2.0f * ImGui::GetStyle().FramePadding.x > available;
     const char* shortAction = searching ? L(Similar_CancelShort) :
         (snapshot.batchNumber > 0 ? L(Similar_NextBatchShort) : L(Similar_FindShort));
@@ -143,10 +150,29 @@ static bool DrawSimilarSoundsActionRow(
     std::string more = SimilarButtonCaption(L(Similar_More), available);
     std::string less = SimilarButtonCaption(L(Similar_Less), available);
     const ImVec2 actionSize = aura::ui::FittedActionButtonSize(action.c_str(), ImVec2(0.0f, height));
-    ImVec2 moreSize = aura::ui::FittedActionButtonSize(more.c_str(), ImVec2(0.0f, height));
-    const ImVec2 lessSize = aura::ui::FittedActionButtonSize(less.c_str(), ImVec2(0.0f, height));
-    moreSize.x = std::max(moreSize.x, lessSize.x);
-    moreSize.y = std::max(moreSize.y, lessSize.y);
+    const auto disclosureSize = [&] {
+        const auto expandedSize = aura::ui::FittedActionButtonSize(less.c_str(), ImVec2(0.0f, height));
+        const auto collapsedSize = aura::ui::FittedActionButtonSize(more.c_str(), ImVec2(0.0f, height));
+        return ImVec2(std::max(expandedSize.x, collapsedSize.x), std::max(expandedSize.y, collapsedSize.y));
+    };
+    ImVec2 moreSize = disclosureSize();
+    if (compact && actionSize.x + spacing + moreSize.x > available) {
+        // Put the disclosure caption first when there is no room for its arrow.
+        const auto withoutArrow = [](const char* label) {
+            std::string caption(label);
+            for (const std::string_view marker : {" ▾", " ▴"}) {
+                if (caption.size() >= marker.size() &&
+                    caption.compare(caption.size() - marker.size(), marker.size(), marker) == 0) {
+                    caption.resize(caption.size() - marker.size());
+                    break;
+                }
+            }
+            return caption;
+        };
+        more = withoutArrow(L(Similar_More));
+        less = withoutArrow(L(Similar_Less));
+        moreSize = disclosureSize();
+    }
     const float referenceMin = ImGui::CalcTextSize(L(Similar_CurrentAudio)).x +
         spacing + 6.0f * ImGui::GetFontSize();
 
@@ -160,7 +186,7 @@ static bool DrawSimilarSoundsActionRow(
         const auto drawReference = [&](float width) {
             ImGui::PushStyleColor(ImGuiCol_Text,
                 TransportContrast::ForSurface(theme.metadataPanelText, actionSurface, 4.7));
-            DrawSimilarReference(snapshot, width, height);
+            DrawSimilarReference(snapshot, width, compact ? ImGui::GetTextLineHeight() : height);
             ImGui::PopStyleColor();
         };
         const auto drawMore = [&] {
@@ -185,10 +211,11 @@ static bool DrawSimilarSoundsActionRow(
                 aura::ui::Tooltip(actionLabel);
         };
         similar::DrawHeader(available, referenceMin, actionSize.x, moreSize.x,
-                            drawReference, drawSearch, drawMore);
+                            drawReference, drawSearch, drawMore, compact);
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
+    if (compact) ImGui::PopStyleVar(2);
     return searchChanged;
 }
 
@@ -685,6 +712,8 @@ static void DrawSimilarSoundsBody(AppState& state, bool windowFocused, bool inde
     const bool sharedPanelStyle = state.settings.theme != AppTheme::Custom &&
         !state.settings.useCustomColors && !ThemeColors::customized();
     const bool sharedPanelLayout = sharedPanelStyle && !independentLayout;
+    const bool compact = similar::NeedsCompactHeader(ImGui::GetContentRegionAvail(),
+        ImGui::GetFontSize(), ImGui::GetFrameHeight());
     if (sharedPanelStyle) {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ThemeColors::current().metadataPanelBG);
         ImGui::PushStyleColor(ImGuiCol_Text, ThemeColors::current().metadataPanelText);
@@ -693,72 +722,80 @@ static void DrawSimilarSoundsBody(AppState& state, bool windowFocused, bool inde
         // The host owns the single perimeter. Inset the content inside it,
         // so controls and the scrollable table never sit on that line.
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-            ImVec2(kContentPadding, kContentPadding));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(kItemGap, kItemGap));
+            compact ? ImVec2(0.0f, 0.0f) : ImVec2(kContentPadding, kContentPadding));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+            compact ? ImVec2(4.0f, 4.0f) : ImVec2(kItemGap, kItemGap));
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
     }
     const ImGuiChildFlags childFlags = sharedPanelLayout ? ImGuiChildFlags_AlwaysUseWindowPadding : 0;
-    if (ImGui::BeginChild("##SimilarContent", ImVec2(0, 0), childFlags)) {
-        if (DrawSimilarSoundsActionRow(state, workflow, snapshot)) {
+    const ImGuiWindowFlags bodyFlags = compact ?
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0;
+    if (ImGui::BeginChild("##SimilarContent", ImVec2(0, 0), childFlags, bodyFlags)) {
+        if (DrawSimilarSoundsActionRow(state, workflow, snapshot, compact)) {
             snapshot = workflow.Snapshot();
         }
 
-        const bool indexing = state.batchFeatureExtracting.load();
-        const char* status = snapshot.status == HarkenSearch::SimilarityWorkflowStatus::Searching
-            ? L(Similar_Searching) : SimilarSoundsBodyMessage(snapshot, indexing);
-        if (status) {
-            ImGui::PushStyleColor(ImGuiCol_Text, SimilarSecondaryText(state));
-            ImGui::TextWrapped("%s", status);
-            ImGui::PopStyleColor();
-            ThemeInspector::RegisterLastItem("similar.status");
-        }
-        if (indexing) DrawSimilarityIndexProgress(state);
+        // A short panel keeps the reference and primary controls in place while
+        // results, advanced options, and longer status text scroll below.
+        if (!compact || ImGui::BeginChild("##SimilarScrollableContent", ImVec2(0, 0))) {
+            const bool indexing = state.batchFeatureExtracting.load();
+            const char* status = snapshot.status == HarkenSearch::SimilarityWorkflowStatus::Searching
+                ? L(Similar_Searching) : SimilarSoundsBodyMessage(snapshot, indexing);
+            if (status) {
+                ImGui::PushStyleColor(ImGuiCol_Text, SimilarSecondaryText(state));
+                ImGui::TextWrapped("%s", status);
+                ImGui::PopStyleColor();
+                ThemeInspector::RegisterLastItem("similar.status");
+            }
+            if (indexing) DrawSimilarityIndexProgress(state);
 
-        if (state.similarSoundsMoreExpanded) {
-            // Reserve room for results, with scrolling inside More on short panels.
-            const float availableHeight = ImGui::GetContentRegionAvail().y;
-            const float minimum = 2.0f * ImGui::GetTextLineHeightWithSpacing();
-            const float reserved = std::max(24.0f, static_cast<float>(state.settings.rowHeight)) +
-                3.0f * ImGui::GetFrameHeightWithSpacing();
-            const float moreHeight = std::max(minimum, availableHeight - reserved);
-            ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, moreHeight));
-            if (ImGui::BeginChild("##SimilarMoreContent", ImVec2(0.0f, 0.0f),
-                                  ImGuiChildFlags_AutoResizeY)) {
-                DrawSimilarSoundsOptions(state, workflow);
-                DrawSimilarityIndexPanel(state, independentLayout);
-            }
-            ImGui::EndChild();
-        }
-        // Starting analysis or changing its inputs can invalidate the results.
-        snapshot = workflow.Snapshot();
-        if (snapshot.status == HarkenSearch::SimilarityWorkflowStatus::ResultsReady ||
-            state.similarSoundsMoreExpanded) {
-            if (sharedPanelLayout) {
-                ImVec4 divider = ThemeColors::infoPanelDockEdge(ThemeColors::current());
-                divider.w = 0.32f;
-                ImGui::PushStyleColor(ImGuiCol_Separator, divider);
-                ImGui::Separator();
-                ImGui::PopStyleColor();
-            }
-            ImGui::TextUnformatted(L(Similar_Results));
             if (state.similarSoundsMoreExpanded) {
-                const auto& theme = ThemeColors::current();
-                const ImVec4 headingSurface = TransportContrast::Over(
-                    ImGui::GetStyleColorVec4(ImGuiCol_ChildBg), ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
-                ImGui::PushStyleColor(ImGuiCol_Text, sharedPanelStyle ? SimilarSecondaryText(state) :
-                    TransportContrast::ForSurface(theme.resultsSecondaryText, headingSurface, 4.7));
-                ImGui::SameLine();
-                ImGui::Text("%d", static_cast<int>(snapshot.rows.size()));
-                if (snapshot.totalFiles > 0 && snapshot.indexed < snapshot.totalFiles) {
-                    ImGui::TextWrapped(L(Similar_CoverageFmt),
-                        static_cast<int>(snapshot.indexed), static_cast<int>(snapshot.totalFiles));
-                    ThemeInspector::RegisterLastItem("similar.results.coverage");
+                // Reserve room for results, with scrolling inside More on short panels.
+                const float availableHeight = ImGui::GetContentRegionAvail().y;
+                const float minimum = 2.0f * ImGui::GetTextLineHeightWithSpacing();
+                const float reserved = std::max(24.0f, static_cast<float>(state.settings.rowHeight)) +
+                    3.0f * ImGui::GetFrameHeightWithSpacing();
+                const float moreHeight = std::max(minimum, availableHeight - reserved);
+                ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, moreHeight));
+                if (ImGui::BeginChild("##SimilarMoreContent", ImVec2(0.0f, 0.0f),
+                                      ImGuiChildFlags_AutoResizeY)) {
+                    DrawSimilarSoundsOptions(state, workflow);
+                    DrawSimilarityIndexPanel(state, independentLayout);
                 }
-                ImGui::PopStyleColor();
+                ImGui::EndChild();
             }
+            // Starting analysis or changing its inputs can invalidate the results.
+            snapshot = workflow.Snapshot();
+            if (snapshot.status == HarkenSearch::SimilarityWorkflowStatus::ResultsReady ||
+                state.similarSoundsMoreExpanded) {
+                if (sharedPanelLayout) {
+                    ImVec4 divider = ThemeColors::infoPanelDockEdge(ThemeColors::current());
+                    divider.w = 0.32f;
+                    ImGui::PushStyleColor(ImGuiCol_Separator, divider);
+                    ImGui::Separator();
+                    ImGui::PopStyleColor();
+                }
+                ImGui::TextUnformatted(L(Similar_Results));
+                if (state.similarSoundsMoreExpanded) {
+                    const auto& theme = ThemeColors::current();
+                    const ImVec4 headingSurface = TransportContrast::Over(
+                        ImGui::GetStyleColorVec4(ImGuiCol_ChildBg), ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
+                    ImGui::PushStyleColor(ImGuiCol_Text, sharedPanelStyle ? SimilarSecondaryText(state) :
+                        TransportContrast::ForSurface(theme.resultsSecondaryText, headingSurface, 4.7));
+                    ImGui::SameLine();
+                    ImGui::Text("%d", static_cast<int>(snapshot.rows.size()));
+                    if (snapshot.totalFiles > 0 && snapshot.indexed < snapshot.totalFiles) {
+                        ImGui::TextWrapped(L(Similar_CoverageFmt),
+                            static_cast<int>(snapshot.indexed), static_cast<int>(snapshot.totalFiles));
+                        ThemeInspector::RegisterLastItem("similar.results.coverage");
+                    }
+                    ImGui::PopStyleColor();
+                }
+            }
+            DrawSimilarSoundsResultsTable(state, snapshot, windowFocused, independentLayout);
+            DrawSimilarAnalysisReport(state);
         }
-        DrawSimilarSoundsResultsTable(state, snapshot, windowFocused, independentLayout);
-        DrawSimilarAnalysisReport(state);
+        if (compact) ImGui::EndChild();
     }
     ImGui::EndChild();
     if (sharedPanelLayout) ImGui::PopStyleVar(3);

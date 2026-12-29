@@ -7,11 +7,22 @@
 
 namespace aura::ui::similar {
 
+inline bool NeedsCompactHeader(const ImVec2& available, float fontSize, float frameHeight) {
+    return available.x < 10.0f * fontSize && available.y < 3.0f * frameHeight;
+}
+
 template <typename Reference, typename Search, typename More>
 void DrawHeader(float available, float referenceMin, float actionWidth, float moreWidth,
-                Reference drawReference, Search drawSearch, More drawMore) {
+                Reference drawReference, Search drawSearch, More drawMore, bool compact = false) {
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const float controlsWidth = actionWidth + spacing + moreWidth;
+    if (compact && controlsWidth <= available) {
+        drawReference(available);
+        drawSearch();
+        ImGui::SameLine();
+        drawMore();
+        return;
+    }
     const bool oneRow = referenceMin + spacing + controlsWidth <= available;
     const float referenceWidth = oneRow ? available - controlsWidth - spacing :
         std::max(1.0f, available - moreWidth - spacing);

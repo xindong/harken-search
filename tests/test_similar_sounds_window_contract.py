@@ -239,7 +239,7 @@ invalidate_body = window[window.index("void InvalidateSimilarSoundsWindow"):
 assert "similarSoundsWorkflow->Invalidate()" in invalidate_body
 assert "state.similarSoundsLocalReference.reset()" in window
 
-assert "DrawSimilarSoundsActionRow(state, workflow, snapshot)" in body
+assert "DrawSimilarSoundsActionRow(state, workflow, snapshot, compact)" in body
 assert "DrawSimilarSoundsBody(state," in window[window.index("void RenderSimilarSoundsContent"):
                                                  window.index("void RenderSimilarSoundsWindow")]
 assert "StandaloneWindowFooter" not in window
@@ -481,3 +481,14 @@ assert "#ifdef __APPLE__" in model_path
 assert 'Platform::GetExeDir() + "/models/clap"' in model_path
 assert main.count("GetSimilarityModelDirUtf8()") == 2
 assert window.count("GetSimilarityModelDirUtf8()") == 2
+
+
+def test_short_panel_keeps_reference_and_actions_outside_results_scroll():
+    assert "similar::NeedsCompactHeader" in body
+    assert body.index("DrawSimilarSoundsActionRow(state, workflow, snapshot, compact)") < body.index(
+        'ImGui::BeginChild("##SimilarScrollableContent"'
+    )
+    assert "ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse" in body
+    assert body.index('ImGui::BeginChild("##SimilarScrollableContent"') < body.index(
+        "DrawSimilarSoundsResultsTable(state, snapshot, windowFocused, independentLayout)"
+    )
