@@ -538,7 +538,7 @@ void TestCoverWallRejectsNonCoverKeysAndWaveformTextureReuseContract() {
         cachedKeyBuilderSource, "void SanitizeCoverWallItemsForCache(std::vector<CoverModule::CoverItem>& items)");
     const std::string collisionCullBody = textureMirrorPolicySource;
     const std::string deleteMiniTextureBody = ExtractFunctionBody(
-        mainSource, "static void DeleteMiniWaveTexture(GLuint& textureId)");
+        mainSource, "void DeleteMiniWaveTexture(GLuint& textureId)");
     const std::string ensureMiniBody = ExtractFunctionBody(
         mainSource, "static bool EnsureMiniWaveTextureLoaded");
     const std::string renderBody = ExtractFunctionBody(
