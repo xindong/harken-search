@@ -14,6 +14,7 @@ MAIN_CPP = ROOT / "src" / "main.cpp"
 SETTINGS_STORE_CPP = ROOT / "src" / "AppSettingsStore.cpp"
 SPLITTERS_CPP = ROOT / "src" / "WorkspaceSplitters.cpp"
 SPLITTERS_HEADER = ROOT / "src" / "WorkspaceSplitters.h"
+PRESET_DIAL_CPP = ROOT / "src" / "ProductModePresetDial.cpp"
 # UI code split out of main.cpp stays under the same scrollbar rules.
 MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "LibraryTaskProgressUi.cpp",
@@ -36,6 +37,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "NamingRules.cpp",
     ROOT / "src" / "LeadingSilenceSkip.cpp",
     ROOT / "src" / "BrowserFileList.cpp",
+    ROOT / "src" / "ProductModePresetDial.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
@@ -882,6 +884,7 @@ def test_open_source_preset_dial_is_not_edition_gated():
     )
 
     assert 'ProductEdition::hasFeature("column_preset_dial")' not in preset_surface
+    assert 'ProductEdition::hasFeature("column_preset_dial")' not in read(PRESET_DIAL_CPP)
     assert "RenderPresetDial(state);" in preset_surface
 
 
@@ -970,8 +973,8 @@ def test_primary_search_uses_the_scoped_toolbar_input_material():
 
 
 def test_preset_dial_has_shadow_without_a_perimeter_card():
-    main = read(MAIN_CPP)
-    preset = between(main, "static bool RenderPresetDial", "static void ApplyDefaultTransferSettingsToDialog")
+    # RenderPresetDial is the last function of the file.
+    preset = read(PRESET_DIAL_CPP).split("bool RenderPresetDial", 1)[1]
 
     assert "dialShadow" in preset
     assert "AddRectFilledMultiColor" in preset

@@ -27,8 +27,8 @@ def test_hosts_consume_preset_target_once_between_settings_and_playback():
 
 
 def test_wheel_and_drag_queue_the_shared_mapping_without_switching_mid_frame():
-    main = code("main.cpp")
-    dial = main.split("static bool RenderPresetDial(AppState& state) {", 1)[1].split("\n}", 1)[0]
+    main = code("ProductModePresetDial.cpp")
+    dial = main.split("bool RenderPresetDial(AppState& state) {", 1)[1].split("\n}", 1)[0]
     assert "selectPreset(snapIdx);" in dial
     assert "selectPreset(newIdx);" in dial
     assert "QueueProductModeSyncForPreset(state, index);" in dial
@@ -46,7 +46,7 @@ def test_album_grid_does_not_restore_a_cursor_beyond_the_last_item():
 
 
 def test_mode_change_keeps_drawn_waveforms_alive_until_all_windows_render():
-    change = code("main.cpp").split("static void ApplyDeferredProductModeChange(", 1)[1].split("\n}", 1)[0]
+    change = code("ProductModePresetDial.cpp").split("void ApplyDeferredProductModeChange(", 1)[1].split("\n}", 1)[0]
     assert "DeleteMiniWaveTexture(" not in change
     assert change.index("g_deferredMiniWaveTextureDeletes.Queue(") < change.index("g_miniWaveTextureCache.clear()")
     for path in ("platform/macos_app_host.mm", "WindowsMain.cpp"):

@@ -30,7 +30,6 @@ void InitDefaultColumnPresets(AppState& state);
 // 以下仍定义在 main.cpp，设置读写要用
 extern bool g_miniWaveformRmsBodyStyle;
 extern std::string g_siliconFlowApiKeyStorageError;
-bool CanUseMusicMode();
 bool IsLegacyAuroOwnedDatabasePathUtf8(const std::string& pathUtf8);
 std::string ResolveCanonicalHarkenSearchDatabasePathUtf8(const std::string& pathUtf8);
 namespace harken::settings { bool ShouldOpenHarkenSearchGalleryFromEnv(); }

@@ -20,6 +20,7 @@
 #include "PathUtils.h"
 #include "ProToolsBridge.h"
 #include "ProductEdition.h"
+#include "ProductModePresetDial.h"
 #include "SettingsDialogState.h"
 #include "SettingsFileWriter.h"
 #include "SettingsMigration.h"

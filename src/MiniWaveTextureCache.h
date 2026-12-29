@@ -4,6 +4,7 @@
 // 扫描收尾时要确认首屏的小波形都已就绪。只在 UI 线程、OpenGL 上下文有效时使用。
 
 #include "AppState.h"
+#include "MiniWaveformPresentation.h"
 #include "MiniWaveformScheduler.h"
 
 #include <cstdint>
@@ -19,6 +20,9 @@ struct MiniWaveTextureEntry {
 };
 
 extern std::unordered_map<std::string, MiniWaveTextureEntry> g_miniWaveTextureCache; // filePath -> texture
+
+// 换模式时旧纹理先排进这里，等这一帧画完再删，避免本帧的绘制命令引用已删的纹理
+extern MiniWaveformPresentation::DeferredTextureDeletes g_deferredMiniWaveTextureDeletes;
 
 extern MiniWaveformScheduler g_pendingMiniWaveTextureScheduler;
 static const size_t kMaxPendingMiniWaveTextures = 500;
