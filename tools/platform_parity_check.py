@@ -69,6 +69,7 @@ SHARED_UI = (
     Path("src/LibraryTaskProgressUi.cpp"),
     Path("src/WaveformRebuildControl.cpp"),
     Path("src/BatchEditPanel.cpp"),
+    Path("src/SidebarFilterInputs.cpp"),
 )
 # Shared code both hosts call each frame (src/AppFrameLoop.h). A call there
 # runs on macOS as well, so it counts as a Mac call like one in main.cpp.

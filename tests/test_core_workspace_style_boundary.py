@@ -16,6 +16,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "LibraryTaskProgressUi.cpp",
     ROOT / "src" / "WaveformRebuildControl.cpp",
     ROOT / "src" / "BatchEditPanel.cpp",
+    ROOT / "src" / "SidebarFilterInputs.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

@@ -3,6 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src" / "main.cpp"
+SIDEBAR_INPUTS = ROOT / "src" / "SidebarFilterInputs.cpp"
 WIDGETS_H = ROOT / "src" / "HarkenSearchWidgets.h"
 WIDGETS_CPP = ROOT / "src" / "HarkenSearchWidgets.cpp"
 TOOLBAR = ROOT / "src" / "ui" / "ToolbarSearchControls.h"
@@ -21,9 +22,9 @@ def test_secondary_search_fields_still_use_the_shared_aris_text_input_contract()
 
     assert '#include "HarkenSearchWidgets.h"' in main
     search_input = _function_body(
-        main,
-        "static bool DrawUnifiedSearchInput(",
-        "// Renders [optional search field]",
+        SIDEBAR_INPUTS.read_text(encoding="utf-8"),
+        "bool DrawUnifiedSearchInput(",
+        "// Keep these three inputs on the sidebar palette",
     )
     assert "aura::ui::TextInput" in search_input
     assert '"##FolderSearch"' in main
@@ -38,9 +39,9 @@ def test_search_component_preserves_enter_to_submit_behavior():
     toolbar = TOOLBAR.read_text(encoding="utf-8")
 
     search_input = _function_body(
-        main,
-        "static bool DrawUnifiedSearchInput(",
-        "// Renders [optional search field]",
+        SIDEBAR_INPUTS.read_text(encoding="utf-8"),
+        "bool DrawUnifiedSearchInput(",
+        "// Keep these three inputs on the sidebar palette",
     )
     assert "flags" in search_input
     assert "inputFlags" in search_input
