@@ -42263,15 +42263,6 @@ void RenderUI(AppState& state) {
     // MAIN CONTENT AREA (with resizable panels)
 
     const float workspaceHeaderHeight = toolbarBottomY - viewport->WorkPos.y;
-    const ImFont* layoutStatusFont = GetUIFontRegular();
-    const ImFont* layoutStatusMonoFont = GetUIFontMono();
-    const float layoutFontScale = std::max(0.75f, ImGui::GetIO().FontGlobalScale);
-    const float layoutStatusTextH = std::ceil(std::max(
-        layoutStatusFont ? layoutStatusFont->LegacySize * layoutFontScale : ImGui::GetTextLineHeight(),
-        layoutStatusMonoFont ? layoutStatusMonoFont->LegacySize * layoutFontScale : ImGui::GetTextLineHeight()));
-    float statusBarHeight = std::ceil(std::max(
-        kIsRoseCedarTheme ? 36.0f : 28.0f,
-        layoutStatusTextH + (kIsRoseCedarTheme ? 14.0f : 10.0f)));
     // Budget the fixed bands before sharing height between Results and Waveform.
     // Keep this in lock-step with the actual widgets rendered below. The old
     // magic +25 was too small at high DPI / startup transitions, so the status
@@ -42313,6 +42304,10 @@ void RenderUI(AppState& state) {
     const auto libraryTaskRows = BuildLibraryTaskRows(state, scanView, scanIsCleanup, scanOriginalVisible);
     // 任务进度改为右下角浮层，不再在底栏预留一行高度。
     const float reservedTaskRowsHeight = 0.0f;
+    const auto statusLayout = showDockedWaveform
+        ? aura::ui::workspace::StatusBarLayout{}
+        : aura::ui::workspace::MeasureStatusBar(GetUIFontRegular(), GetUIFontMono(), kIsRoseCedarTheme);
+    const float statusBarHeight = statusLayout.height;
     const float reservedStatusBarHeight = (showDockedWaveform ? 0.0f : statusBarHeight) +
         reservedTaskRowsHeight;
     const float statusBottomLayoutReserve =
@@ -55985,17 +55980,8 @@ void RenderUI(AppState& state) {
                 statusDl->AddLine(ImVec2(sbMin.x, sbMin.y + 0.5f), ImVec2(sbMax.x, sbMin.y + 0.5f), sbTopLine, 1.0f);
             }
         }
-        const ImFont* statusMonoFont = GetUIFontMono();
-        const float statusRegularTextH = ImGui::GetTextLineHeight();
-        const float statusMonoTextH = statusMonoFont ? statusMonoFont->LegacySize : statusRegularTextH;
-        const float statusTextH = std::max(statusRegularTextH, statusMonoTextH);
-        const float statusTopPad = kIsRoseCedarTheme ? 5.0f : 3.0f;
-        const float statusBottomSafePad = kIsRoseCedarTheme ? 6.0f : 4.0f;
-        const float statusTextYMax = std::max(statusTopPad, statusBarHeight - statusTextH - statusBottomSafePad);
-        const float statusTextY = std::floor(std::clamp((statusBarHeight - statusTextH) * 0.5f,
-                                                        statusTopPad,
-                                                        statusTextYMax));
-        ImGui::SetCursorPos(ImVec2(mergeWaveformAndStatusShell ? 14.0f : 10.0f, statusTextY));
+        ImGui::SetCursorPos(ImVec2(mergeWaveformAndStatusShell ? 14.0f : 10.0f, statusLayout.textY));
+        const float statusTextH = statusLayout.lineHeight;
         const bool statusBarScanningNow = bottomStatusScanningNow;
         if (scanIsCleanup || scanView.surface != HarkenSearch::ScanDialogSurface::Progress)
             DrawScanActivityIndicator(state, statusTextH);
