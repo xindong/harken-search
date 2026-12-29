@@ -1,6 +1,6 @@
 // tests/test_browser_search.cpp
 // Tests the multi-word browser filename filter algorithm.
-// Logic is defined inline here — keep in sync with BrowserEntryMatchesQuery in main.cpp.
+// Logic is defined inline here — keep in sync with BrowserEntryMatchesQuery in BrowserFileList.cpp.
 #include <string>
 #include <vector>
 #include <atomic>
@@ -131,8 +131,11 @@ int main() {
     CHECK(BrowserEntryMatchesQuery("kick_01.wav", "drums/hard", SplitBrowserQuery("drums kick")), "terms across name+relPath");
     CHECK(BrowserEntryMatchesQuery("kick_01.wav", "", SplitBrowserQuery("kick  01")), "double space between terms");
 
-    // Settings load/save lives in AppSettingsStore.cpp.
-    const std::string mainCpp = readTextFile("src/main.cpp") + readTextFile("src/AppSettingsStore.cpp");
+    // Settings load/save lives in AppSettingsStore.cpp, the browser list helpers in BrowserFileList.cpp.
+    const std::string browserFileList = readTextFile("src/BrowserFileList.cpp");
+    CHECK(!browserFileList.empty(), "source contract can read BrowserFileList.cpp");
+    const std::string mainCpp = readTextFile("src/main.cpp") + readTextFile("src/AppSettingsStore.cpp") +
+        browserFileList;
     const std::string appStateHeader = readTextFile("src/AppState.h");
     const std::string browserPolicy = readTextFile("src/BrowserSystemFolderSearchPolicy.cpp");
     const std::string browserRuntime = readTextFile("src/BrowserSystemFolderSearchRuntime.cpp");

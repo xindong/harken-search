@@ -42,6 +42,7 @@ REVIEWED_CONTRACTS = {
     "src/SpectrogramView.h": "tests/test_magic_eq_spectrum_contract.py",
     "src/ScanCompletionStatus.h": "tests/test_scan_background_indicator_contract.py",
     "src/NamingRules.h": "tests/test_stage6_platform_boundary.py",
+    "src/BrowserFileList.h": "tests/test_browser_metadata_sync_boundary.py",
     "src/ThemeSchedule.h": "tools/qa_theme_schedule.py",
     "src/ThemeScheduleClock.h": "tests/test_theme_schedule_clock.cpp",
     "src/ThemeSchedulePaletteCodec.h": "tests/test_theme_schedule_palette_codec.cpp",

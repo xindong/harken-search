@@ -3683,11 +3683,15 @@ void TestNaturalFilenameSortUsesSharedComparatorContract() {
     const auto utilsSourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "Utils.cpp";
     const auto dbSourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "Database.cpp";
     const auto mainSourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "main.cpp";
+    const auto browserListPath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "BrowserFileList.cpp";
 
     std::ifstream utilsHeaderInput(utilsHeaderPath, std::ios::binary);
     std::ifstream utilsSourceInput(utilsSourcePath, std::ios::binary);
     std::ifstream dbInput(dbSourcePath, std::ios::binary);
     std::ifstream mainInput(mainSourcePath, std::ios::binary);
+    std::ifstream browserListInput(browserListPath, std::ios::binary);
+    Check(browserListInput.good(),
+          "BDD: Given natural filename sort contract validation runs, BrowserFileList.cpp can be opened");
 
     std::stringstream utilsHeaderBuffer;
     std::stringstream utilsSourceBuffer;
@@ -3697,6 +3701,8 @@ void TestNaturalFilenameSortUsesSharedComparatorContract() {
     utilsSourceBuffer << utilsSourceInput.rdbuf();
     dbBuffer << dbInput.rdbuf();
     mainBuffer << mainInput.rdbuf();
+    // The browser entry comparator lives in BrowserFileList.cpp.
+    mainBuffer << browserListInput.rdbuf();
 
     const std::string utilsHeader = utilsHeaderBuffer.str();
     const std::string utilsSource = utilsSourceBuffer.str();

@@ -35,6 +35,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "ScanCompletionStatus.cpp",
     ROOT / "src" / "NamingRules.cpp",
     ROOT / "src" / "LeadingSilenceSkip.cpp",
+    ROOT / "src" / "BrowserFileList.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
