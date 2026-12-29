@@ -33,6 +33,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "SearchResultText.cpp",
     ROOT / "src" / "SpectrogramView.cpp",
     ROOT / "src" / "ScanCompletionStatus.cpp",
+    ROOT / "src" / "NamingRules.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

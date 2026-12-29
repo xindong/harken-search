@@ -4230,10 +4230,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("Utf8ToPathMain", body)
 
     def test_main_folder_name_guess_uses_directory_iterator_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "NamingRules.cpp").read_text(encoding="utf-8")
         body = source.split("static std::string GuessFolderNameByNamingTag", 1)[
             1
-        ].split("static void BuildFolderRenamePreview", 1)[0]
+        ].split("\nvoid BuildFolderRenamePreview", 1)[0]
 
         self.assertIn("Platform::FileSystem::DirectoryIterator iterator;", body)
         self.assertIn(
@@ -4251,8 +4251,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::recursive_directory_iterator", body)
 
     def test_main_folder_rename_preview_scan_uses_filesystem_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split("static void BuildFolderRenamePreview", 1)[1].split(
+        source = (ROOT / "src" / "NamingRules.cpp").read_text(encoding="utf-8")
+        body = source.split("\nvoid BuildFolderRenamePreview", 1)[1].split(
             "// Helper: Remove file extension", 1
         )[0]
         scan_body = body.split("// conflict detection", 1)[0]
@@ -4284,7 +4284,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_rename_conflict_checks_use_filesystem_pal_at_their_owners(self) -> None:
         main = "\n".join(
             (ROOT / "src" / name).read_text(encoding="utf-8")
-            for name in ("main.cpp", "BatchEditPanel.cpp")
+            for name in ("main.cpp", "BatchEditPanel.cpp", "NamingRules.cpp")
         )
         policy = (ROOT / "src/BatchRenamePolicy.cpp").read_text(encoding="utf-8")
         workflow = (ROOT / "src/RecordRenameWorkflow.cpp").read_text(

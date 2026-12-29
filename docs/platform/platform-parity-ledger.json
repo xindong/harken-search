@@ -914,7 +914,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|static std::string SanitizeWindowsName(std::string name) {|1",
+   "key": "src/NamingRules.cpp|static std::string SanitizeWindowsName(std::string name) {|1",
    "status": "mac-not-needed",
    "feature": "Windows 文件名清洗",
    "reason": "去掉 Windows 文件名非法字符 <>:\"/\\|?*，调用点都在 Windows 分支"

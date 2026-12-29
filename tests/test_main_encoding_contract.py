@@ -16,6 +16,7 @@ def main() -> int:
     source = source_path.read_text(encoding="utf-8")
     # The settings file helpers live in AppSettingsStore.cpp.
     settings_store = Path("src/AppSettingsStore.cpp").read_text(encoding="utf-8")
+    naming_rules = Path("src/NamingRules.cpp").read_text(encoding="utf-8")
 
     wav = function_body(
         source,
@@ -23,7 +24,7 @@ def main() -> int:
         "// Custom ImGui Pitch Wheel Widget",
     )
     naming = function_body(
-        source,
+        naming_rules,
         "NamingInfo ValidateNamingConvention(",
         "static std::string GuessFolderNameByNamingTag(",
     )
