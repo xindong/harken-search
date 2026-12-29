@@ -198,13 +198,14 @@ int main() {
               "naming dialog exposes Chinese preset actions");
     }
     {
+        // The batch edit panel lives in BatchEditPanel.cpp, split out of main.cpp.
         const std::string mainSource = ReadFirstExistingFile({
-            "../src/main.cpp",
-            "../../src/main.cpp",
-            "../../../src/main.cpp",
-            "src/main.cpp"
+            "../src/BatchEditPanel.cpp",
+            "../../src/BatchEditPanel.cpp",
+            "../../../src/BatchEditPanel.cpp",
+            "src/BatchEditPanel.cpp"
         });
-        CHECK(!mainSource.empty(), "source contract can read main.cpp");
+        CHECK(!mainSource.empty(), "source contract can read BatchEditPanel.cpp");
         CHECK(mainSource.find("DeleteFromMatchedTextToEnd") != std::string::npos,
               "batch rename exposes the delete-from-match-to-end rule");
         CHECK(mainSource.find("result.rfind(rule.searchText)") != std::string::npos,

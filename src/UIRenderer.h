@@ -64,6 +64,12 @@ MacReaperClipDropInstall InstallMacReaperClipDrop();
 
 // File Operations (implemented in main.cpp)
 
+// Rename file on disk and update database
+bool RenameFileOnDisk(AppState& state,
+                      int64_t recordId,
+                      const std::string& oldPath,
+                      const std::string& newFileName);
+
 // Sort search results
 void SortResults(std::vector<AudioRecord>& results, SortColumn column, bool ascending);
 

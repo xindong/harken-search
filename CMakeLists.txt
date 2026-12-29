@@ -907,6 +907,7 @@ if(WIN32)
         src/main.cpp
         src/LibraryTaskProgressUi.cpp
         src/WaveformRebuildControl.cpp
+        src/BatchEditPanel.cpp
         src/WindowsMain.cpp
         src/platform/audio_drag_card.cpp
         src/platform/suppress_drag_image_win32.cpp
@@ -938,6 +939,7 @@ elseif(APPLE)
         src/main.cpp
         src/LibraryTaskProgressUi.cpp
         src/WaveformRebuildControl.cpp
+        src/BatchEditPanel.cpp
         src/platform/image_codec_macos.mm
         src/platform/animation_preferences_macos.mm
         src/platform/platform_macos.mm

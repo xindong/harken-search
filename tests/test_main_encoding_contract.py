@@ -33,12 +33,12 @@ def main() -> int:
     save_settings = function_body(
         source,
         "static bool SaveAppSettingsKeyValueFile",
-        "static fs::path Utf8ToPathMain",
+        "\nfs::path Utf8ToPathMain",
     )
     settings_repair = function_body(
         source,
         "static std::string RepairUtf8AsAnsiMojibakeForSettings",
-        "static fs::path Utf8ToPathMain",
+        "\nfs::path Utf8ToPathMain",
     )
     cover_import = function_body(
         source,

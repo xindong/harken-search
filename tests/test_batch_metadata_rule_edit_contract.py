@@ -19,9 +19,14 @@ def read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
 
+# The dialog lives in BatchEditPanel.cpp; its menu entry and dock host stay in main.cpp.
+def read_app_ui() -> str:
+    return read("src/main.cpp") + "\n" + read("src/BatchEditPanel.cpp")
+
+
 class BatchDialogContract(unittest.TestCase):
     def setUp(self) -> None:
-        self.main = read("src/main.cpp")
+        self.main = read_app_ui()
 
     def test_old_tabs_are_gone(self) -> None:
         self.assertNotIn("##BatchOperationTabs", self.main)
@@ -55,7 +60,7 @@ class BatchDialogContract(unittest.TestCase):
         self.assertIn("BatchEditQueueHeight(ImGui::GetFrameHeightWithSpacing())), queueChildFlags);", queue)
 
     def test_macos_editor_identifies_the_only_column_to_change(self) -> None:
-        start = self.main.index("static void DrawBatchEditPanel(AppState& state) {")
+        start = self.main.index("void DrawBatchEditPanel(AppState& state) {")
         panel = self.main[start:self.main.index("ValidateBatchEditPreview(state);", start)]
         self.assertRegex(
             panel,
@@ -116,7 +121,7 @@ class GuardedWriteContract(unittest.TestCase):
 
 class EditorContract(unittest.TestCase):
     def setUp(self) -> None:
-        self.main = read("src/main.cpp")
+        self.main = read_app_ui()
 
     def test_editor_submits_only_changed_rows_of_the_chosen_column(self) -> None:
         start = self.main.find("bool ApplyBatchRuleEdit(AppState& state)")
@@ -205,7 +210,8 @@ class UndoLabelsContract(unittest.TestCase):
                     rf"RenderUndoMenuLabel\(LStr::Undo_{action}Btn, LStr::Undo_{action}ActionFmt,\s*"
                     rf"state\.undoStack\.{action.lower()}Description\(\)\)",
                 )
-        batch_apply = main[main.index("bool ApplyBatchRuleEdit("):main.index("undoOp->entries.reserve")]
+        panel = read("src/BatchEditPanel.cpp")
+        batch_apply = panel[panel.index("bool ApplyBatchRuleEdit("):panel.index("undoOp->entries.reserve")]
         self.assertNotIn('operationName = "Batch edit metadata"', batch_apply)
         self.assertIn("undoOp->targetColumn = column", batch_apply)
 

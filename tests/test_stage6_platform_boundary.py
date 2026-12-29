@@ -2834,7 +2834,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         header = (ROOT / "src/BatchRenamePolicy.h").read_text(encoding="utf-8")
         source = (ROOT / "src/BatchRenamePolicy.cpp").read_text(encoding="utf-8")
         app_state = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src/BatchEditPanel.cpp").read_text(encoding="utf-8")
         preview_start = main.find("static void GenerateBatchRenamePreview(AppState& state")
         preview_end = main.find("// Execute batch rename", preview_start)
         self.assertNotEqual(-1, preview_start)
@@ -2871,10 +2871,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src/BatchRenameExecutionWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        wrapper = main.split(
-            "static void ExecuteBatchRename(AppState& state)", 1
-        )[1].split("// Helper: check if folder name matches search", 1)[0]
+        panel = (ROOT / "src/BatchEditPanel.cpp").read_text(encoding="utf-8")
+        wrapper = panel.split("static void ExecuteBatchRename(AppState& state)", 1)[1]
 
         self.assertIn("std::vector<CompletedBatchRename> ExecuteEligibleRenames(", header)
         for token in (
@@ -4280,7 +4278,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(direct_io, scan_body)
 
     def test_rename_conflict_checks_use_filesystem_pal_at_their_owners(self) -> None:
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "BatchEditPanel.cpp")
+        )
         policy = (ROOT / "src/BatchRenamePolicy.cpp").read_text(encoding="utf-8")
         workflow = (ROOT / "src/RecordRenameWorkflow.cpp").read_text(
             encoding="utf-8"
