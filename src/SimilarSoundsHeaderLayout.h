@@ -7,6 +7,10 @@
 
 namespace aura::ui::similar {
 
+inline constexpr float kPrimaryMinWidth = 96.0f;
+inline constexpr float kPrimaryMinHeight = 36.0f;
+inline constexpr float kPrimaryHorizontalPadding = 16.0f;
+
 inline bool NeedsCompactHeader(const ImVec2& available, float fontSize, float frameHeight) {
     return available.x < 10.0f * fontSize && available.y < 3.0f * frameHeight;
 }
@@ -39,10 +43,10 @@ void DrawHeader(float available, float referenceMin, float actionWidth, float mo
 }
 
 template <typename Button>
-void DrawDisclosure(bool& expanded, const std::string& more, const std::string& less,
-                    const ImVec2& size, Button drawButton) {
-    const std::string caption = (expanded ? less : more) + "###SimilarMore";
-    if (drawButton(caption.c_str(), size)) expanded = !expanded;
+void DrawSettingsDisclosure(bool& expanded, const char* name, const ImVec2& size,
+                            Button drawButton) {
+    const std::string label = std::string(name) + "###SimilarSearchSettings";
+    if (drawButton(label.c_str(), size, expanded)) expanded = !expanded;
 }
 
 inline void ResetDisclosureOnClose(bool visible, bool& expanded) {

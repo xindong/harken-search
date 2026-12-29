@@ -302,7 +302,7 @@ space_end = window.index("ImGui::PopStyleColor(3)", space_start)
 space_handler = window[space_start:space_end]
 
 for required in (
-    "Similar_CurrentAudio", "Similar_Find", "Similar_Results",
+    "Similar_CurrentAudio", "Similar_Find", "Similar_Settings",
     "Similar_ColumnFileName", "Similar_ColumnWaveform",
     "Similar_ColumnDuration", "Similar_ColumnFormat", "Similar_ColumnScore",
     "similarSoundsSelectedRow", "DrawMiniWaveform", "addPendingWaveform",
@@ -438,8 +438,8 @@ def test_independent_similar_layout_is_separate_from_theme_colors():
 
 def test_action_row_wraps_search_cancel_and_disclosure():
     assert "searching ? L(Cancel)" in action_impl
-    assert "similar::DrawHeader(available, referenceMin, actionSize.x, moreSize.x," in action_impl
-    assert "similar::DrawDisclosure(state.similarSoundsMoreExpanded" in action_impl
+    assert "similar::DrawHeader(available, referenceMin, actionSize.x, settingsSize.x," in action_impl
+    assert "similar::DrawSettingsDisclosure(state.similarSoundsMoreExpanded" in action_impl
     assert "TriggerSimilarSoundsAction(state, workflow, searching)" in action_impl
     assert "ImGui::BeginDisabled(disabled)" in action_impl
     assert 'action += "###SimilarSearchAction"' in action_impl
@@ -463,7 +463,7 @@ def test_default_panel_hides_details_and_preserves_results_interactions():
     assert "similar::ResetDisclosureOnClose(" in window.split(
         "void OpenSimilarSoundsWindow", 1)[1].split("void InvalidateSimilarSoundsWindow", 1)[0]
     assert "similarSoundsMoreExpanded" not in main
-    for label in ("Similar_More", "Similar_Less", "Similar_FindShort",
+    for label in ("Similar_Settings", "Similar_ResultCountFmt", "Similar_FindShort",
                   "Similar_NextBatchShort", "Similar_CancelShort"):
         row = next(item for item in ledger["entries"] if item["id"] == label)
         assert all(row[language] for language in ("zh", "en", "ja"))
@@ -492,3 +492,20 @@ def test_short_panel_keeps_reference_and_actions_outside_results_scroll():
     assert body.index('ImGui::BeginChild("##SimilarScrollableContent"') < body.index(
         "DrawSimilarSoundsResultsTable(state, snapshot, windowFocused, independentLayout)"
     )
+
+
+
+def test_settings_gear_and_headline_free_results():
+    assert "L(Similar_Results)" not in window
+    assert "L(Similar_More)" not in window and "L(Similar_Less)" not in window
+    assert "ICON_LC_SETTINGS" in action_impl
+    assert "expanded ? ButtonVariant::Selected : ButtonVariant::Quiet" in action_impl
+    assert 'RegisterLastItem("similar.settings", name)' in action_impl
+    assert "ImGui::IsItemFocused() && ImGui::GetIO().NavVisible" in action_impl
+    assert 'SetTooltipUngated("%s", name)' in action_impl
+    assert body.index('BeginChild("##SimilarMoreContent"') < body.index("L(Similar_ResultCountFmt)")
+    assert body.index("L(Similar_ResultCountFmt)") < body.index(
+        "DrawSimilarSoundsResultsTable(state, snapshot, windowFocused, independentLayout)"
+    )
+    for minimum in ("kPrimaryMinWidth", "kPrimaryMinHeight", "kPrimaryHorizontalPadding"):
+        assert minimum in action_impl

@@ -6285,18 +6285,11 @@
       "ja": "現在のサウンド"
     },
     {
-      "id": "Similar_More",
+      "id": "Similar_Settings",
       "type": "ui",
-      "zh": "更多 ▾",
-      "en": "More ▾",
-      "ja": "詳細 ▾"
-    },
-    {
-      "id": "Similar_Less",
-      "type": "ui",
-      "zh": "更多 ▴",
-      "en": "More ▴",
-      "ja": "詳細 ▴"
+      "zh": "相似音效设置",
+      "en": "Similar Sounds Settings",
+      "ja": "類似サウンドの設定"
     },
     {
       "id": "Similar_Find",
@@ -6341,11 +6334,11 @@
       "ja": "検索中…"
     },
     {
-      "id": "Similar_Results",
+      "id": "Similar_ResultCountFmt",
       "type": "ui",
-      "zh": "相似结果",
-      "en": "Similar results",
-      "ja": "類似結果"
+      "zh": "%d 条匹配",
+      "en": "Matches: %d",
+      "ja": "一致件数: %d"
     },
     {
       "id": "Similar_NoSelection",

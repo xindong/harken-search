@@ -65,7 +65,8 @@ struct Fixture {
                     frame.search = LastItemRect();
                 },
                 [&] {
-                    panel::DrawDisclosure(expanded, "More", "More", moreSize, ImGui::Button);
+                    panel::DrawSettingsDisclosure(expanded, "Similar Sounds Settings", moreSize,
+                        [](const char* label, const ImVec2& size, bool) { return ImGui::Button(label, size); });
                     frame.more = LastItemRect();
                 });
             if (ImGui::BeginTable("Results", panel::ResultColumnCount(expanded))) {
@@ -147,7 +148,7 @@ bool CheckFirstPage(const char* sourceName, const char* action, const char* more
         };
         const bool compact = panel::NeedsCompactHeader(extent, ImGui::GetFontSize(),
                                                         ImGui::GetFrameHeight());
-        panel::DrawHeader(extent.x, 160 * 2.0f, sizeFor(action).x, sizeFor(more).x,
+        panel::DrawHeader(extent.x, 160 * 2.0f, sizeFor(action).x, 36.0f,
             [&](float width) {
                 ImGui::TextUnformatted(sourceName);
                 ImGui::SameLine(0, 0);
@@ -161,7 +162,8 @@ bool CheckFirstPage(const char* sourceName, const char* action, const char* more
                 frame.search = LastItemRect();
             },
             [&] {
-                panel::DrawDisclosure(fixture.expanded, more, more, sizeFor(more), ImGui::Button);
+                panel::DrawSettingsDisclosure(fixture.expanded, more, ImVec2(36, 36),
+                    [](const char* label, const ImVec2& size, bool) { return ImGui::Button(label, size); });
                 frame.more = LastItemRect();
             }, compact);
         ImGui::PopStyleVar(2);
@@ -204,9 +206,9 @@ int main() {
         }
     }
     constexpr std::array<std::array<const char*, 5>, 3> labels{{
-        {{"雨声.wav", "查找", "换一批", "取消", "更多"}},
-        {{"Rain.wav", "Find", "Next", "Cancel", "More"}},
-        {{"雨音.wav", "検索", "次へ", "中止", "詳細"}},
+        {{"雨声.wav", "查找", "换一批", "取消", "相似音效设置"}},
+        {{"Rain.wav", "Find", "Next", "Cancel", "Similar Sounds Settings"}},
+        {{"雨音.wav", "検索", "次へ", "中止", "類似サウンドの設定"}},
     }};
     for (const auto& language : labels) {
         for (const bool docked : {true, false}) {
