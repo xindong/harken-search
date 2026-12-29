@@ -1,4 +1,4 @@
-"""Contract test for main.cpp's shared UTF-8 PAL call sites."""
+"""Contract test for the shared UTF-8 PAL call sites of main.cpp and the files split from it."""
 
 from pathlib import Path
 import os
@@ -14,6 +14,8 @@ def function_body(source: str, signature: str, next_signature: str) -> str:
 def main() -> int:
     source_path = Path(os.environ.get("ARIS_MAIN_CPP", "src/main.cpp"))
     source = source_path.read_text(encoding="utf-8")
+    # The settings file helpers live in AppSettingsStore.cpp.
+    settings_store = Path("src/AppSettingsStore.cpp").read_text(encoding="utf-8")
 
     wav = function_body(
         source,
@@ -26,19 +28,19 @@ def main() -> int:
         "static std::string GuessFolderNameByNamingTag(",
     )
     load_settings = function_body(
-        source,
+        settings_store,
         "static std::unordered_map<std::string, std::string> LoadKeyValueFile",
         "static bool SaveAppSettingsKeyValueFile",
     )
     save_settings = function_body(
-        source,
+        settings_store,
         "static bool SaveAppSettingsKeyValueFile",
-        "\nfs::path Utf8ToPathMain",
+        "\nvoid LoadAppSettings(",
     )
     settings_repair = function_body(
-        source,
+        settings_store,
         "static std::string RepairUtf8AsAnsiMojibakeForSettings",
-        "\nfs::path Utf8ToPathMain",
+        "\nvoid LoadAppSettings(",
     )
     cover_import = function_body(
         source,
