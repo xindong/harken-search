@@ -11,6 +11,7 @@ COVER_IMPORT_START = "// COVER IMPORT DIALOG"
 COVER_IMPORT_END = "// AI 封面生成弹窗"
 
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+JOBS = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
 APPSTATE = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
@@ -72,7 +73,7 @@ assert "pendingIds" not in APPSTATE.split("showCoverRemoveConfirm", 1)[-1][
     :1200
 ]
 
-apply_body = function_body(MAIN, "static void ApplyPendingOriginalAudioWriteUnlocked")
+apply_body = function_body(JOBS, "static void ApplyPendingOriginalAudioWriteUnlocked")
 assert "MetadataWriter::writeAlbumArt" in apply_body
 assert "StartEmbedMetadataBatch(" in apply_body
 assert "pendingOriginalAudioWriteRecords" in apply_body
@@ -90,13 +91,13 @@ assert empty_idx < assign_idx
 assert "InvalidateFileCoverCaches(succeeded)" in apply_body
 assert "ClearPendingOriginalAudioWrite(state)" in apply_body
 
-gated_apply = function_body(MAIN, "static void ApplyPendingOriginalAudioWrite(")
+gated_apply = function_body(JOBS, "void ApplyPendingOriginalAudioWrite(")
 assert "TryInvokeOriginalAudioWrite(" in gated_apply
 assert "EvaluateOriginalAudioWriteConfirm(" in gated_apply
 assert "hasCover" not in gated_apply
 assert "writeAlbumArt" not in gated_apply
 
-prompt_body = function_body(MAIN, "static void RequestOriginalAudioWriteConfirm")
+prompt_body = function_body(JOBS, "void RequestOriginalAudioWriteConfirm")
 assert "EvaluateOriginalAudioWriteConfirm(" in prompt_body
 assert "state.settings.suppressConfirmDialogs" in prompt_body
 assert "TryInvokeOriginalAudioWrite(" in prompt_body
@@ -126,7 +127,7 @@ assert switch_body.find("IsNetworkPath") < switch_body.find(
     "ClearPendingOriginalAudioWrite"
 ) < switch_body.find("state.batchFeatureCancelRequested.store")
 
-clear_body = function_body(MAIN, "static void ClearPendingOriginalAudioWrite(AppState& state) {")
+clear_body = function_body(JOBS, "void ClearPendingOriginalAudioWrite(AppState& state) {")
 assert "coverImportIds.clear()" in clear_body
 assert "ImportCover" in clear_body
 assert "pendingOriginalAudioWriteKind" in clear_body

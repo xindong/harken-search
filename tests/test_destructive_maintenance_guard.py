@@ -142,7 +142,7 @@ def test_macos_cleanup_and_cover_rebuild_cannot_start_over_each_other():
     cleanup_start = text.split("static bool StartGlobalMissingRecordsCleanup", 1)[1]
     cleanup_guard = cleanup_start.split("state.audioEngine.stop()", 1)[0]
     assert "(fromMaintenance && state.coverRebuildActive)" in cleanup_guard
-    cover_start = text.split("void StartCoverRebuild(AppState& state) {", 1)[1]
+    cover_start = read("CoverMetadataJobs.cpp").split("void StartCoverRebuild(AppState& state) {", 1)[1]
     assert "IsMissingRecordsCleanupActive(state)" in cover_start.split("state.coverRebuildTotal", 1)[0]
     page = read("SettingsMaintenanceTools.inl").split("heading(L(Set_GroupCoverIndex))", 1)[1]
     before_cover_action = page.split("ActionButton(L(Set_RebuildCoverIndex)", 1)[0]

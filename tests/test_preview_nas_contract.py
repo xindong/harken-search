@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HEADER = (ROOT / "src/platform/filesystem.h").read_text(encoding="utf-8")
 DATABASE = (ROOT / "src/Database.cpp").read_text(encoding="utf-8")
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+COVER_JOBS = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
 WINDOWS_MAIN = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
 METADATA = (ROOT / "src/MetadataWriter.cpp").read_text(encoding="utf-8")
 AI_ENGINE = (ROOT / "src/AIEngine.cpp").read_text(encoding="utf-8")
@@ -145,8 +146,8 @@ class NetworkPathContract(unittest.TestCase):
             self.assertIn("setScanFileKey", cb, label)
 
     def test_embed_ports_do_not_capture_this_or_blocked_network(self) -> None:
-        body = MAIN.split("class AppEmbedMetadataBatchPorts", 1)[1]
-        body = body.split("static void PumpEmbedMetadataBatch", 1)[0]
+        body = COVER_JOBS.split("class AppEmbedMetadataBatchPorts", 1)[1]
+        body = body.split("void PumpEmbedMetadataBatch", 1)[0]
         launch = body.split("std::future<bool> launch", 1)[1]
         finish = body.split("void finish()", 1)[1].split("std::future<bool> launch", 1)[0]
         self.assertNotIn("blockedNetwork_", body)

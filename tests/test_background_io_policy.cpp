@@ -1439,11 +1439,14 @@ void TestCoverWallResetEntrypointsSeparateDatabaseInvalidationContract() {
           rebuildStart != std::string::npos &&
           rebuildForce < rebuildStart,
           "BDD: Explicit cover index rebuild remains a database-content invalidation path");
-    const size_t rebuildDone = source.find("if (state.coverRebuildBatch.empty()) {");
+    // The cover rebuild lives in CoverMetadataJobs.cpp, split out of main.cpp.
+    const std::string rebuildSource =
+        ReadTextFile(std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "CoverMetadataJobs.cpp") + source;
+    const size_t rebuildDone = rebuildSource.find("if (state.coverRebuildBatch.empty()) {");
     Check(rebuildDone != std::string::npos &&
-          source.find("state.currentCoverFacets.clear();", rebuildDone) != std::string::npos &&
-          source.find("state.currentPathFacets.clear();", rebuildDone) != std::string::npos &&
-          source.find("RefreshSearchResults(state, true);", rebuildDone) != std::string::npos,
+          rebuildSource.find("state.currentCoverFacets.clear();", rebuildDone) != std::string::npos &&
+          rebuildSource.find("state.currentPathFacets.clear();", rebuildDone) != std::string::npos &&
+          rebuildSource.find("RefreshSearchResults(state, true);", rebuildDone) != std::string::npos,
           "BDD: Cover rebuild completion clears stale facet truth and performs a full refresh so the wall cannot stay empty on old pagination state");
 }
 

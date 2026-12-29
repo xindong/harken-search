@@ -41,6 +41,7 @@ MAIN_SPLIT_SOURCES = (
     ROOT / "src" / "ProductModePresetDial.cpp",
     ROOT / "src" / "ResultsTableColumns.cpp",
     ROOT / "src" / "MiniWaveTextureCache.cpp",
+    ROOT / "src" / "CoverMetadataJobs.cpp",
 )
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"

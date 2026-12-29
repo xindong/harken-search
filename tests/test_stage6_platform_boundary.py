@@ -4187,7 +4187,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
         body = source.split("static bool PublishCurrentDevConfigToUserDefaults", 1)[
             1
-        ].split("static int64_t PathMtimeUnixSecondsMain", 1)[0]
+        ].split("// GetDatabaseDisplayNameUtf8", 1)[0]
 
         create_call = (
             "Platform::FileSystem::CreateDirectories("
@@ -6473,9 +6473,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("std::filesystem::recursive_directory_iterator", body)
 
     def test_main_path_mtime_uses_filesystem_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         body = source.split("static int64_t PathMtimeUnixSecondsMain", 1)[1].split(
-            "// GetDatabaseDisplayNameUtf8", 1
+            "void StartCoverBatchPaste(", 1
         )[0]
         self.assertIn("Platform::FileSystem::LastWriteTimeUnixSeconds(PathToUtf8Main(p))", body)
         self.assertNotIn("fs::exists", body)
@@ -6494,10 +6494,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::last_write_time", body)
 
     def test_cover_rebuild_mtime_uses_pal_fallback_without_preflight(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         body = source.split(
             "class AppCoverRebuildFolderLookupPort", 1
-        )[1].split("static void PumpCoverRebuild", 1)[0]
+        )[1].split("void PumpCoverRebuild", 1)[0]
         self.assertIn("PathMtimeUnixSecondsMain(Utf8ToPathMain(folderSrcPath))", body)
         self.assertNotIn("fs::exists", body)
 
@@ -7910,14 +7910,14 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_cover_batch_operation_workflow_owns_transaction_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/CoverBatchOperationWorkflow.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/CoverBatchOperationWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        pump = main.split("static void PumpCoverBatchOperation(AppState& state)", 1)[
+        pump = jobs.split("void PumpCoverBatchOperation(AppState& state)", 1)[
             1
         ].split("// Explicit physical embedding", 1)[0]
 
@@ -7957,14 +7957,14 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_embed_metadata_batch_runtime_owns_future_lifecycle(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/EmbedMetadataBatchRuntime.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/EmbedMetadataBatchRuntime.cpp").read_text(
             encoding="utf-8"
         )
-        pump = main.split("static void PumpEmbedMetadataBatch(AppState& state)", 1)[
+        pump = jobs.split("void PumpEmbedMetadataBatch(AppState& state)", 1)[
             1
         ].split("// ", 1)[0]
 
@@ -7991,16 +7991,15 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_cover_rebuild_record_processor_owns_record_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/CoverRebuildRecordProcessor.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/CoverRebuildRecordProcessor.cpp").read_text(
             encoding="utf-8"
         )
-        pump = main.split("static void PumpCoverRebuild(AppState& state)", 1)[
-            1
-        ].split("// --- Rebuild all waveform caches", 1)[0]
+        # PumpCoverRebuild is the last function of CoverMetadataJobs.cpp.
+        pump = jobs.split("void PumpCoverRebuild(AppState& state)", 1)[1]
         self.assertEqual(
             pump.count("aura::cover_rebuild::ProcessCoverRebuildRecord("), 1
         )
@@ -8018,16 +8017,15 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_cover_rebuild_lifecycle_workflow_owns_terminal_order(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/CoverRebuildLifecycleWorkflow.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/CoverRebuildLifecycleWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        pump = main.split("static void PumpCoverRebuild(AppState& state)", 1)[
-            1
-        ].split("// --- Rebuild all waveform caches", 1)[0]
+        # PumpCoverRebuild is the last function of CoverMetadataJobs.cpp.
+        pump = jobs.split("void PumpCoverRebuild(AppState& state)", 1)[1]
         self.assertEqual(
             pump.count("aura::cover_rebuild::ResolveCoverRebuildLifecycle("), 2
         )
@@ -8057,16 +8055,15 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("SetThreadPriority(", probe_body)
 
     def test_cover_rebuild_batch_commit_owns_database_batch_order(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/CoverRebuildBatchCommitWorkflow.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/CoverRebuildBatchCommitWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        pump = main.split("static void PumpCoverRebuild(AppState& state)", 1)[
-            1
-        ].split("// --- Rebuild all waveform caches", 1)[0]
+        # PumpCoverRebuild is the last function of CoverMetadataJobs.cpp.
+        pump = jobs.split("void PumpCoverRebuild(AppState& state)", 1)[1]
         self.assertEqual(
             pump.count("aura::cover_rebuild::CommitCoverRebuildBatch("), 1
         )
