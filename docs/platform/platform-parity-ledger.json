@@ -741,10 +741,24 @@
   },
   {
    "kind": "windows-only-block",
+   "key": "src/SettingsCatalog.h|{u8\"shell\",Page::Interaction,6,LStr::Set_ShellIntegration,u8\"默认 播放器 Windows 关联\"},|1",
+   "status": "mac-not-needed",
+   "feature": "默认播放器设置目录和搜索",
+   "reason": "Mac 第一版不支持 Windows 文件关联，设置目录和搜索都不列出空的外壳集成入口。"
+  },
+  {
+   "kind": "windows-only-block",
    "key": "src/SettingsDawFields.inl|folderPath ? Platform::BrowseFolderDialogModern(g_hwnd,L(Main_ReaperRootDir)) :|1",
    "status": "aligned",
    "feature": "REAPER 程序选择",
    "mac": "NSOpenPanel 选择 REAPER.app，按应用包定位可执行文件。"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SettingsFields.inl|else if(id==\"shell\")actionButton(L(Set_ShellIntegration),\"shell\");|1",
+   "status": "mac-not-needed",
+   "feature": "外壳集成按钮",
+   "reason": "Mac 无可用的默认播放器关联操作，不展示打开空弹窗的按钮。"
   },
   {
    "kind": "windows-only-block",
@@ -883,6 +897,13 @@
    "status": "mac-not-needed",
    "feature": "多宿主发送分派",
    "reason": "第一版不带，用户 2026-12-28 定；三款宿主发送另由 Hold 卡 REQ-20261228-MAC-DAW-PROTOOLS-CUBASE-NUENDO 跟踪"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/main.cpp|if (!state.settings.defaultPlayerPrompted &&|1",
+   "status": "mac-not-needed",
+   "feature": "首次启动默认播放器提示",
+   "reason": "提示指向 Windows 默认应用设置，Mac 第一版不提供该操作，跳过提示和提示标记写入。"
   },
   {
    "kind": "windows-only-block",

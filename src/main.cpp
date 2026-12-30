@@ -135,6 +135,7 @@
 #include "ui/ActionButtonStyle.h"
 #include "ui/TextInk.h"
 #include "ui/DatabaseSetupButtonLayout.h"
+#include "ui/AlbumGridLayout.h"
 #include "ui/EmptyStateVisualAudit.h"
 #include "ui/TransportBlendSlider.h"
 #include "HarkenSearchThemeManager.h"   // 次世代视觉管理器
@@ -14917,12 +14918,9 @@ void RenderUI(AppState& state) {
         StartFilePlayerDeferredDbWarmup(state);
     }
 
+#ifdef _WIN32
     // F-034: one-time prompt to set Aris as default audio player (shown once after warmup)
     if (!state.settings.defaultPlayerPrompted &&
-#ifdef __APPLE__
-        // Keep the first-library choice on top until its asynchronous open completes.
-        !state.startupNeedsDatabaseSetup && !ImGui::IsPopupOpen(L(Dlg_NewDB)) &&
-#endif
         !state.filePlayerFastPathActive &&
         state.warmupFramesRemaining == 0 &&
         !IsRegisteredAsDefault()) {
@@ -14947,6 +14945,7 @@ void RenderUI(AppState& state) {
         }
         aura::ui::EndAlertDialog();
     }
+#endif
 
     // Scan folder dialog
     // A queued shortcut or menu request must not open a second modal ahead of setup.
@@ -23054,18 +23053,40 @@ void RenderUI(AppState& state) {
                             state.albumGrid.needsReload = false;
                         }
 
-                        // Stats row (fixed height child)
+                        const char* sortLabels[] = {"A-Z", "Z-A", "Year", "Tracks"};
+                        aura::ui::AlbumGridLayout albumLayout;
+                        // Album counts and sorting actions
                         {
                             int albumCount = (int)state.albumGrid.albums.size();
                             int trackTotal = 0;
                             for (auto& a : state.albumGrid.albums) trackTotal += a.trackCount;
 
                             ImGui::PushStyleColor(ImGuiCol_ChildBg, kCurrentModules.results.background);
-                            BeginTransientScrollbarChild("##AlbumStats", ImVec2(0.f, 48.f), false);
+#ifdef __APPLE__
+                            const auto& style = ImGui::GetStyle();
+                            float buttonText = 0.f;
+                            for (auto label : sortLabels) buttonText += ImGui::CalcTextSize(label).x;
+                            const float countWidth = ImGui::CalcTextSize(std::to_string(albumCount).c_str()).x;
+                            const float trackWidth = ImGui::CalcTextSize(std::to_string(trackTotal).c_str()).x;
+                            ImGui::SetWindowFontScale(0.75f);
+                            const float statsWidth = style.ItemSpacing.x + 12.f +
+                                std::max(countWidth, ImGui::CalcTextSize("ALBUMS").x) +
+                                std::max(trackWidth, ImGui::CalcTextSize("TRACKS").x);
+                            const float sortWidth = ImGui::CalcTextSize(L(Main_SortHeaderLabel)).x;
+                            const float smallLine = ImGui::GetTextLineHeight();
+                            ImGui::SetWindowFontScale(1.f);
+                            albumLayout = aura::ui::FitAlbumGrid(ImGui::GetContentRegionAvail().x,
+                                statsWidth, sortWidth, buttonText, ImGui::GetTextLineHeight(), smallLine,
+                                style.ItemSpacing.x, style.ItemSpacing.y, style.CellPadding.y,
+                                style.FramePadding.x, style.FramePadding.y);
+#endif
+                            const bool stacked = albumLayout.stacked;
+                            BeginTransientScrollbarChild("##AlbumStats", ImVec2(0.f, albumLayout.headerHeight), false);
 
                             auto StatBlock = [&](const char* num, const char* label) {
                                 ImGui::BeginGroup();
                                 ImGui::TextUnformatted(num);
+                                if (stacked) ImGui::SameLine(0.f, 4.f);
                                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
                                 ImGui::SetWindowFontScale(0.75f);
                                 ImGui::TextUnformatted(label);
@@ -23075,12 +23096,13 @@ void RenderUI(AppState& state) {
                             };
 
                             char statBuf[32];
-                            if (BeginTransientScrollbarTable("##AlbumStatsTable", 2,
+                            if (BeginTransientScrollbarTable("##AlbumStatsTable", stacked ? 1 : 2,
                                                   ImGuiTableFlags_SizingStretchProp |
                                                   ImGuiTableFlags_NoPadOuterX |
                                                   ImGuiTableFlags_NoPadInnerX)) {
                                 ImGui::TableSetupColumn("##AlbumStatsLeft", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-                                ImGui::TableSetupColumn("##AlbumStatsRight", ImGuiTableColumnFlags_WidthFixed, 220.0f);
+                                if (!stacked)
+                                    ImGui::TableSetupColumn("##AlbumStatsRight", ImGuiTableColumnFlags_WidthFixed, albumLayout.sortWidth);
                                 ImGui::TableNextRow();
 
                                 ImGui::TableSetColumnIndex(0);
@@ -23094,19 +23116,24 @@ void RenderUI(AppState& state) {
                                 StatBlock(statBuf, "TRACKS");
                                 ImGui::Unindent(12.0f);
 
-                                ImGui::TableSetColumnIndex(1);
-                                ImGui::Dummy(ImVec2(0.0f, 5.0f));
-                                ImGui::SameLine();
+                                if (stacked) {
+                                    ImGui::SameLine(0.f, 12.f);
+                                } else {
+                                    ImGui::TableSetColumnIndex(1);
+                                    ImGui::Dummy(ImVec2(0.0f, 5.0f));
+                                    ImGui::SameLine();
+                                }
                                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.4f,0.4f,0.45f,1.f));
                                 ImGui::SetWindowFontScale(0.75f);
                                 ImGui::TextUnformatted(L(Main_SortHeaderLabel));
                                 ImGui::SetWindowFontScale(1.0f);
                                 ImGui::PopStyleColor();
-                                ImGui::SameLine(0.f, 6.f);
-
-                                const char* sortLabels[] = {
-                                    "A-Z", "Z-A", "Year", "Tracks"
-                                };
+                                if (stacked) {
+                                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                        ImVec2(albumLayout.buttonPadX, albumLayout.buttonPadY));
+                                } else {
+                                    ImGui::SameLine(0.f, 6.f);
+                                }
                                 for (int si = 0; si < 4; si++) {
                                     bool isActive = (state.albumGrid.sortMode == si);
                                     if (isActive) ImGui::PushStyleColor(ImGuiCol_Button,
@@ -23118,8 +23145,9 @@ void RenderUI(AppState& state) {
                                         }
                                     }
                                     if (isActive) ImGui::PopStyleColor();
-                                    if (si < 3) ImGui::SameLine(0.f, 4.f);
+                                    if (si < 3) ImGui::SameLine(0.f, albumLayout.buttonGap);
                                 }
+                                if (stacked) ImGui::PopStyleVar();
 
                                 ImGui::EndTable();
                             }
@@ -23131,7 +23159,7 @@ void RenderUI(AppState& state) {
 // Cover grid with manual row clipping
                         const float CARD_MIN_W = 140.f;
                         const float CARD_GAP   = 14.f;
-                        const float INFO_H     = 58.f;
+                        const float INFO_H     = albumLayout.infoHeight;
                         const float GRID_PAD_X = 14.f;  // left & right inset
                         const float GRID_PAD_Y = 10.f;  // top inset
 
@@ -23288,6 +23316,10 @@ void RenderUI(AppState& state) {
                                     const char* titleText_ = alb_.album.empty()
                                         ? alb_.albumArtist.c_str() : alb_.album.c_str();
                                     ImGui::TextUnformatted(titleText_);
+#ifdef __APPLE__
+                                    // Text advances to the child margin, outside this card's clip rect.
+                                    ImGui::SetCursorPosX(cx_);
+#endif
                                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f,0.45f,0.5f,1.f));
                                     ImGui::TextUnformatted(alb_.albumArtist.empty()
                                         ? "Various Artists" : alb_.albumArtist.c_str());
@@ -23296,7 +23328,7 @@ void RenderUI(AppState& state) {
                                 }
 
                                 // Meta pills — pin to bottom of info area
-                                ImGui::SetCursorPos(ImVec2(cx_, cy_ + cardW_ + INFO_H - 18.f));
+                                ImGui::SetCursorPos(ImVec2(cx_, cy_ + cardW_ + INFO_H - albumLayout.badgeOffset));
                                 ImGui::SetWindowFontScale(0.78f);
                                 ImGui::PushStyleColor(ImGuiCol_Button,
                                     ImVec4(0.118f,0.118f,0.165f,1.f));
