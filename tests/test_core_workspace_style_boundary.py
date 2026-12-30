@@ -1339,7 +1339,8 @@ def test_clip_controls_in_real_imgui_frames(tmp_path):
     def emit(name, body):
         (tmp_path / f"{name}.inc").write_text(body, encoding="utf-8")
 
-    emit("helpers", between(source, "static void ScanDialogNextAction(float width) {", "\n}") + "\n}\n" +
+    progress_ui = read(ROOT / "src" / "LibraryTaskProgressUi.cpp")
+    emit("helpers", between(progress_ui, "void ScanDialogNextAction(float width) {", "\n}") + "\n}\n" +
          between(source, "static const char* GetAIModelSizeLabel(", "\n}") + "\n}\n")
     emit("model", between(model, "ImGui::AlignTextToFramePadding();", "const bool downloading =") +
          'Item("model title");\n' +
