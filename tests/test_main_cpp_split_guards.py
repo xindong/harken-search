@@ -16,7 +16,7 @@ from main_cpp_split_files import MAIN_CPP_SPLIT_FILES
 ROOT = Path(__file__).resolve().parents[1]
 DATA = json.loads((ROOT / "tests" / "main_cpp_split_guards.json").read_text(encoding="utf-8"))
 CHECKS = DATA["checks"]
-ALLOWED = DATA["allowed_lines"]
+ALLOWED = DATA["allowed_declarations"]
 COMPARE = {
     "==": lambda count, limit: count == limit,
     "<=": lambda count, limit: count <= limit,
@@ -39,6 +39,10 @@ def needle(term):
     return "".join(term.get("text", term.get("regex", "")))
 
 
+def whole_declaration(item):
+    return re.compile(f"^{re.escape(item['text'])}$", flags=re.MULTILINE)
+
+
 def spans(name, term):
     """Matches of one check in one file, as (line number, line). Files are never joined."""
     text = read(name)
@@ -51,14 +55,12 @@ def spans(name, term):
             text = text.lower()
         else:
             raise AssertionError(f"unknown step {step}")
-    allowed = [item["line"] for item in ALLOWED if item["file"] == name and item["check"] == needle(term)]
-    lines = text.split("\n")
-    for index, line in enumerate(lines):
-        if line.strip() in allowed:
-            allowed.remove(line.strip())  # one entry lets one line through, a repeated line counts
-            lines[index] = ""
-    text = "\n".join(lines)
+    for item in ALLOWED:
+        if item["file"] == name and item["check"] == needle(term):
+            # One entry lets one whole declaration through. A repeated or changed one counts.
+            text = whole_declaration(item).sub(lambda match: "\n" * match[0].count("\n"), text, count=1)
     pattern = needle(term) if "regex" in term else re.escape(needle(term))
+    lines = text.split("\n")
     found = []
     for match in re.finditer(pattern, text, flags=term.get("flags", 0)):
         number = text.count("\n", 0, match.start()) + 1
@@ -145,10 +147,15 @@ def test_named_style_pushes_have_matching_pops():
     assert not wrong, "\n" + "\n".join(wrong)
 
 
-def test_allowed_lines_are_still_needed():
+def test_allowed_declarations_are_there_exactly_once():
     known = {needle(term) for check in CHECKS for term in check.get("terms", [check])}
     for item in ALLOWED:
         assert item["reason"].strip(), item
         assert item["check"] in known, f"no such check any more: {item}"
-        lines = [line.strip() for line in read(item["file"]).split("\n")]
-        assert lines.count(item["line"]) == 1, f"expected exactly once, found {lines.count(item['line'])}: {item}"
+        assert item["text"].count(item["check"]) == 1, f"lets more than one use through: {item}"
+        found = len(whole_declaration(item).findall(read(item["file"])))
+        assert found == 1, f"expected the whole declaration exactly once, found {found}: {item}"
+        # Any other spelling of the same name, such as a space before the bracket, would slip past the counts.
+        symbol = re.search(r"\w+", item["check"])[0]
+        used = len(re.findall(rf"\b{symbol}\b", read(item["file"])))
+        assert used == 1, f"{symbol} belongs in this file only in that declaration, found {used} times: {item}"

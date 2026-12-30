@@ -1,9 +1,9 @@
 {
- "about": "Checks other tests run on the whole of src/main.cpp. test_main_cpp_split_guards.py applies them to the files split out of it. allowed_lines lists single lines that repeat a counted text without adding a second use, each with its own reason.",
+ "about": "Checks other tests run on the whole of src/main.cpp. test_main_cpp_split_guards.py applies them to the files split out of it. allowed_declarations lists whole declarations that repeat a counted text without adding a second use, each with its own reason.",
  "baseline": "d2c42d49cc771f71d43f78b585af519a1a5a9269",
- "allowed_lines": [
-  {"file": "src/WaveformRebuildControl.h", "line": "extern aura::waveform_rebuild::WaveformRebuildRuntimeState g_waveformRebuildRuntimeState;", "check": "g_waveformRebuildRuntimeState;", "reason": "The check wants a single definition. That is in WaveformRebuildJobs.cpp, this extern line only makes it visible to other files."},
-  {"file": "src/BrowserFolderTree.h", "line": "void RenderFolderTreeExplorerToolbar(", "check": "RenderFolderTreeExplorerToolbar(", "reason": "The check wants one definition and two calls. This is the declaration BrowserFolderTree.cpp needs for its call, the definition is still in main.cpp."}
+ "allowed_declarations": [
+  {"file": "src/WaveformRebuildControl.h", "text": "extern aura::waveform_rebuild::WaveformRebuildRuntimeState g_waveformRebuildRuntimeState;", "check": "g_waveformRebuildRuntimeState;", "reason": "The check wants a single definition. That is in WaveformRebuildJobs.cpp, this extern declaration only makes it visible to other files."},
+  {"file": "src/BrowserFolderTree.h", "text": "void RenderFolderTreeExplorerToolbar(\n    const char* searchId,\n    const char* searchHint,\n    char* searchBuf,\n    size_t searchBufSize,\n    const char* refreshId,\n    bool refreshBusy,\n    const char* locateId,\n    bool canLocate,\n    aura::folder_tree::controls::RefreshMotion& refreshMotion,\n    const std::function<void()>& onSearchEscape,\n    const std::function<void()>& onRefresh,\n    const std::function<void()>& onLocate,\n    const char* locateTooltip,\n    AppState* qaState);", "check": "RenderFolderTreeExplorerToolbar(", "reason": "The check wants one definition and two calls. This is the declaration BrowserFolderTree.cpp needs for its call, the definition is still in main.cpp."}
  ],
  "checks": [
   {"kind": "absent", "regex": "\\bMain_OpenUpdateCenterBtn\\b", "from": [["tests/test_about_window_legal_credits.py", 188]]},

@@ -111,7 +111,7 @@ assert 'ImGuiListClipper clipper' in render
 assert 'if (choice >= 0) changes.push_back({record, paths[choice].path});' in source
 assert 'changes = tool.lastBatch;' in source
 assert 'state.database.updateFilePath(' not in source
-assert 'aura::ui::IsRelinkAudition(state)' in MAIN
+assert 'aura::ui::IsRelinkAudition(state)' in (ROOT / "src/RandomPlayback.cpp").read_text(encoding="utf-8")
 assert 'aura::ui::IsRelinkAudition(state)' in (ROOT / "src/LeadingSilenceSkip.cpp").read_text(encoding="utf-8")
 assert 'aura::ui::IsRelinkAudition(state)' in WINDOWS_MAIN
 
