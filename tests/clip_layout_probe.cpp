@@ -295,6 +295,102 @@ void FolderToolbar(bool browser) {
                 browser ? "browser" : "database", zoom, widths.size(), minEditorWidth);
 }
 
+void BrowserFolderSearchScroll() {
+    auto& io = ImGui::GetIO();
+    for (int available = 65; available <= 80; ++available) {
+        width = available;
+        constexpr float railWidth = 52.0f;
+        const float shellWidth = railWidth + available;
+        const std::string windowName = "Browser search scroll " + std::to_string(available);
+        char query[32]{};
+        aura::folder_tree::controls::RefreshMotion motion;
+        bool pendingSearchHit = true;
+        bool treeHitVisible = false;
+        float shellScroll = 0.0f;
+        float shellScrollMax = 0.0f;
+        float treeScroll = 0.0f;
+        const auto draw = [&] {
+            controls.clear();
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40, 40));
+            ImGui::SetNextWindowSize(ImVec2(shellWidth, 260));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::Begin(windowName.c_str(), nullptr, ImGuiWindowFlags_NoTitleBar |
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
+            // A docked shell below its content minimum can scroll horizontally.
+            ImGui::SetNextWindowContentSize(ImVec2(shellWidth + 27.0f, 0.0f));
+            ImGui::BeginChild("SidebarShellContent", ImVec2(shellWidth, 240), ImGuiChildFlags_None,
+                ImGuiWindowFlags_HorizontalScrollbar);
+            shellScroll = ImGui::GetScrollX();
+            shellScrollMax = ImGui::GetScrollMaxX();
+            ImGui::BeginChild("##SidebarRail", ImVec2(railWidth, 180));
+            ImGui::EndChild();
+            ImGui::SameLine(0, 0);
+            ImGui::BeginChild("##SidebarContent", ImVec2(0, 180), ImGuiChildFlags_None,
+                ImGuiWindowFlags_NoScrollbar);
+            RenderFolderTreeExplorerToolbar("##BrowserFolderSearch", "Search folders", query, sizeof(query),
+                "##BrowserSidebarRefreshBtn", false, "##BrowserLocateCurrentFolderBtn", true, motion,
+                [&] { query[0] = '\0'; }, [] {}, [] {}, "Locate", nullptr);
+            ImGui::BeginChild("##BrowserSystemFolderTree", ImVec2(-1, 80.0f));
+            treeScroll = ImGui::GetScrollY();
+            for (int row = 0; row < 12; ++row)
+                ImGui::Text("Folder %d", row);
+            // A deep result can extend past the shell on both axes.
+            ImGui::Indent(21.0f);
+            ImGui::Selectable("First matching folder", false, 0, ImVec2(float(available), 0.0f));
+            treeHitVisible = ImGui::IsItemVisible();
+            if (pendingSearchHit && query[0] != '\0') {
+                #include "browser_search_reveal.inc"
+                pendingSearchHit = false;
+            }
+            ImGui::Unindent(21.0f);
+            ImGui::EndChild();
+            ImGui::EndChild();
+            ImGui::EndChild();
+            ImGui::End();
+            ImGui::PopStyleVar(2);
+            ImGui::Render();
+        };
+        const auto click = [&](ImVec2 pos) {
+            io.AddMousePosEvent(pos.x, pos.y);
+            draw();
+            io.AddMouseButtonEvent(0, true);
+            draw();
+            io.AddMouseButtonEvent(0, false);
+            draw();
+        };
+        draw();
+        draw();
+        const ImRect idle = controls.front();
+        Check(shellScrollMax > 0.0f && !treeHitVisible, "browser search probe must start with scrollable content");
+        Check(idle.GetWidth() == available, "browser search probe idle width");
+        click(ImVec2(idle.Min.x + 32.0f, idle.GetCenter().y));
+        io.AddInputCharactersUTF8("QA");
+        draw();
+        draw();
+        draw();
+        const ImRect focused = controls.front();
+        const float scrollAfterSearch = shellScroll;
+        Check(std::strcmp(query, "QA") == 0, "browser folder query did not reach the search field");
+        Check(!pendingSearchHit && treeScroll > 0.0f && treeHitVisible,
+              "browser search did not reveal the matching tree row");
+        click(ImVec2(idle.Min.x + 11.0f, idle.GetCenter().y));
+        click(ImVec2(idle.Max.x - 13.0f, idle.GetCenter().y));
+        const bool expectedQuery = std::strcmp(query, available < 80 ? "QA" : "") == 0;
+        const bool sameRect = focused.Min.x == idle.Min.x && focused.Max.x == idle.Max.x &&
+            focused.Min.y == idle.Min.y && focused.Max.y == idle.Max.y;
+        if (scrollAfterSearch != 0.0f || !sameRect || !expectedQuery) {
+            std::fprintf(stderr, "shell scroll %.1f, search [%.1f, %.1f] -> [%.1f, %.1f], query after icon-zone clicks '%s'\n",
+                scrollAfterSearch, idle.Min.x, idle.Max.x, focused.Min.x, focused.Max.x, query);
+        }
+        Check(scrollAfterSearch == 0.0f && sameRect && expectedQuery,
+              "browser search must keep its position and icon behavior when revealing a result");
+        ImGui::ClearActiveID();
+    }
+    std::printf("browser search %d%%: 65–80 points, stable sidebar and editor, matching row scrolled into view\n", zoom);
+}
+
 void Commands() {
     const auto cmdMatches = SearchCommands::MatchCommandsByPrefix("");
     Check(!cmdMatches.empty(), "slash command registry");
@@ -358,6 +454,7 @@ int main() {
         Commands();
         FolderToolbar(false);
         FolderToolbar(true);
+        BrowserFolderSearchScroll();
         ImGui::DestroyContext();
     }
 }

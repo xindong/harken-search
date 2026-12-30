@@ -1340,6 +1340,12 @@ def test_clip_controls_in_real_imgui_frames(tmp_path):
         folder_toolbar = folder_toolbar.replace(marker, probe + "\n" + marker)
     emit("folder_toolbar", folder_toolbar)
 
+    browser_search_node = between(
+        read(FOLDER_TREE_CPP), "static void RenderBrowserSystemFolderSearchNode(",
+        "static void RenderBrowserSystemFolderSearchTree(")
+    emit("browser_search_reveal", between(
+        browser_search_node, "ImGui::ScrollToItem(", ";") + ";\n")
+
     progress_ui = read(ROOT / "src" / "LibraryTaskProgressUi.cpp")
     emit("helpers", between(progress_ui, "void ScanDialogNextAction(float width) {", "\n}") + "\n}\n" +
          between(source, "static const char* GetAIModelSizeLabel(", "\n}") + "\n}\n")
