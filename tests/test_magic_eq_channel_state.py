@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).parents[1]
 CPP = ROOT / "src/AudioEngine.cpp"
-MAIN = ROOT / "src/main.cpp"
+SETTINGS_STORE = ROOT / "src/AppSettingsStore.cpp"
 
 
 def _prefix(source: str, signature: str, next_statement: str) -> str:
@@ -111,6 +111,6 @@ int main() {{
 
 
 def test_settings_save_reads_requested_eq_state():
-    main = MAIN.read_text(encoding="utf-8")
-    save = main.split("bool TrySaveAppSettings(", 1)[1].split("magicEqEnabled", 1)[0]
+    store = SETTINGS_STORE.read_text(encoding="utf-8")
+    save = store.split("bool TrySaveAppSettings(", 1)[1].split("magicEqEnabled", 1)[0]
     assert "state.audioEngine.getMagicEQUserSettings()" in save

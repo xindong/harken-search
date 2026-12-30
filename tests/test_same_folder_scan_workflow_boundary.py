@@ -61,5 +61,7 @@ def test_same_folder_menu_has_no_unreachable_async_product_pipeline() -> None:
     ):
         assert reset not in menu
 
-    assert "aura::same_folder::SameFolderScanRuntime g_sameFolderScanner" in main
-    assert "g_sameFolderScanner," in main
+    # The scanner now belongs to the library switch in DatabaseSwitch.cpp.
+    switch = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
+    assert "aura::same_folder::SameFolderScanRuntime g_sameFolderScanner" in switch
+    assert "g_sameFolderScanner," in switch

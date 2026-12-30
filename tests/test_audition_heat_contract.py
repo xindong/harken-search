@@ -51,10 +51,11 @@ class AuditionHeatContract(unittest.TestCase):
             "Col_FilePath", "Col_Cover", "LUFS", "RMS", "TruePeak", "Col_Rating", "Col_Composer", "Col_Year",
             "Col_AuditionHeat",
         ])
-        self.assertIn("kResultsCoverColumnIndex = 17;", main)
-        self.assertIn("kResultsLegacyColumnCount = kResultsCoverColumnIndex + 4;", main)
-        self.assertIn("kResultsNewMetadataColumnCount = 2;", main)
-        self.assertIn("kResultsHeatColumnCount = 1;", main)
+        columns_header = read("src/ResultsTableColumns.h")
+        self.assertIn("kResultsCoverColumnIndex = 17;", columns_header)
+        self.assertIn("kResultsLegacyColumnCount = kResultsCoverColumnIndex + 4;", columns_header)
+        self.assertIn("kResultsNewMetadataColumnCount = 2;", columns_header)
+        self.assertIn("kResultsHeatColumnCount = 1;", columns_header)
         self.assertIn("const int coverColumnCount = state.settings.showCoverColumn ? 1 : 0;", setup)
         self.assertIn("const int legacyColumnCount = kResultsLegacyColumnCount + coverColumnCount;", setup)
         self.assertEqual(re.findall(r"const int totalColumns = ([^;]+);", setup), [
@@ -107,10 +108,11 @@ class AuditionHeatContract(unittest.TestCase):
         self.assertIn('return browser ? "BrowserFileTableV1" : "FileTableV6";', layout)
         main = read("src/main.cpp")
         self.assertIn("ImportLegacyResultsColumnSettings(resultsTableId, totalColumns, coverColumnCount);", main)
-        self.assertIn("ImGui::GetID(harken::results::LegacyTableName(false))", main)
-        self.assertIn("const int targetIndex = index < kResultsCoverColumnIndex + savedCoverCount", main)
+        columns = read("src/ResultsTableColumns.cpp")
+        self.assertIn("ImGui::GetID(harken::results::LegacyTableName(false))", columns)
+        self.assertIn("const int targetIndex = index < kResultsCoverColumnIndex + savedCoverCount", columns)
         # New trailing columns take their own defaults, never a stale saved slot.
-        self.assertIn("columns[index].IsEnabled = index >= totalColumns - kResultsHeatColumnCount ? 1 : 0;", main)
+        self.assertIn("columns[index].IsEnabled = index >= totalColumns - kResultsHeatColumnCount ? 1 : 0;", columns)
 
     def test_explicit_table_width_does_not_track_scrollbar_animation(self):
         main = read("src/main.cpp")

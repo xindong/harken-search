@@ -16,7 +16,11 @@ WORKFLOW = (ROOT / "src/WaveformRebuildRecordWorkflow.cpp").read_text(
 SELECTED_WORKFLOW = (
     ROOT / "src/SelectedWaveformRebuildWorkflow.cpp"
 ).read_text(encoding="utf-8")
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+# The rebuild pump lives in WaveformRebuildJobs.cpp, split out of main.cpp.
+MAIN = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+)
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 
@@ -53,9 +57,9 @@ for owned in (
 ):
     assert owned in SOURCE, owned
 
-full_pump = function_body(MAIN, "static void PumpWaveformRebuild(AppState& state)")
+full_pump = function_body(MAIN, "void PumpWaveformRebuild(AppState& state)")
 selected_pump = function_body(
-    MAIN, "static void PumpSelectedWaveformRebuild(AppState& state)"
+    MAIN, "void PumpSelectedWaveformRebuild(AppState& state)"
 )
 assert MAIN.count("SubmitWaveformRebuildRequest(") == 0
 assert WORKFLOW.count("SubmitWaveformRebuildRequest(") == 1

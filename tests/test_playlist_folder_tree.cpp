@@ -293,20 +293,23 @@ int main() {
 
     const auto sourceRoot = std::filesystem::path(__FILE__).parent_path().parent_path();
     const std::string mainSource = readTextFile(sourceRoot / "src" / "main.cpp");
+    // Playlist loading and the quick drag live in PlaylistActions.cpp, split out of main.cpp.
+    const std::string playlistActions = readTextFile(sourceRoot / "src" / "PlaylistActions.cpp");
     const std::string quickBarSource = readTextFile(sourceRoot / "src" / "PlaylistQuickBar.cpp");
     check(!mainSource.empty(), "main.cpp source is readable for playlist sidebar interaction contract");
+    check(!playlistActions.empty(), "PlaylistActions.cpp source is readable for playlist sidebar interaction contract");
     check(!quickBarSource.empty(), "PlaylistQuickBar.cpp source is readable for playlist sidebar interaction contract");
-    check(mainSource.find("bool preserveExpandedPlaylistFolder = false") == std::string::npos,
+    check((mainSource + playlistActions).find("bool preserveExpandedPlaylistFolder = false") == std::string::npos,
           "playlist reload helper no longer exposes an auto-collapse option");
-    check(mainSource.find("if (!preserveExpandedPlaylistFolder)") == std::string::npos,
+    check((mainSource + playlistActions).find("if (!preserveExpandedPlaylistFolder)") == std::string::npos,
           "playlist reload never collapses the sidebar folder");
-    check(mainSource.find("LoadPlaylistFiltered(state, playlistId, resetFolderFilter);\n    state.expandedPlaylistFolderTreePlaylistId = expandedFolderId;") == std::string::npos,
+    check((mainSource + playlistActions).find("LoadPlaylistFiltered(state, playlistId, resetFolderFilter);\n    state.expandedPlaylistFolderTreePlaylistId = expandedFolderId;") == std::string::npos,
           "playlist navigation does not collapse by writing the default -1 expanded id");
-    check(mainSource.find("if (expandedFolderId > 0) {") != std::string::npos &&
-          mainSource.find("state.expandedPlaylistFolderTreePlaylistId = expandedFolderId;") != std::string::npos,
+    check(playlistActions.find("if (expandedFolderId > 0) {") != std::string::npos &&
+          playlistActions.find("state.expandedPlaylistFolderTreePlaylistId = expandedFolderId;") != std::string::npos,
           "playlist navigation can still explicitly open the relevant parent folder");
     const std::string clearNeedle = "state.expandedPlaylistFolderTreePlaylistId = -1;";
-    check(countOccurrences(mainSource, clearNeedle) == 1,
+    check(countOccurrences(mainSource + playlistActions, clearNeedle) == 1,
           "main.cpp clears playlist folder expansion at exactly one site");
     const std::string mainClearSlice = sliceAround(mainSource, clearNeedle, 500, 220);
     check(mainClearSlice.find("if (triClicked)") != std::string::npos &&
@@ -362,9 +365,11 @@ int main() {
           "clearing realtime search refreshes the selected playlist rather than leaving stale results");
     check(countOccurrences(mainSource, "else if (IsPlaylistSystemView(state.viewMode))") >= 2,
           "refresh shortcuts include concrete playlist views, not only the playlist library");
-    check(mainSource.find("enum class FolderTreeSelectionMode") != std::string::npos,
+    const std::string treeNode = readTextFile(sourceRoot / "src" / "FolderTreeNode.h") +
+        readTextFile(sourceRoot / "src" / "FolderTreeNode.cpp");
+    check(treeNode.find("enum class FolderTreeSelectionMode") != std::string::npos,
           "folder tree renderer exposes one explicit database-vs-playlist activation mode");
-    check(mainSource.find("static void RenderPlaylistFolderTreeNode(") == std::string::npos,
+    check((mainSource + treeNode).find("static void RenderPlaylistFolderTreeNode(") == std::string::npos,
           "playlist folder tree no longer diverges behind a dedicated renderer");
     const std::string sidebarRenderer = sliceAround(
         mainSource, "RenderFolderTreeNode(state, folder, folderSearch,", 0, 480);

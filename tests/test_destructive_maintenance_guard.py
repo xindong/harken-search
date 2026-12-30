@@ -105,15 +105,17 @@ def test_library_manager_cleanup_is_confirmed_and_shows_the_count():
 
     manager_dialog = text[text.index("if (state.showCleanMissingConfirmDialog)"):]
     assert "RenderCleanMissingConfirmDialog(state);" in manager_dialog.split("ImGui::SetCursorPosY", 1)[0]
-    dialog = text.split("static void RenderCleanMissingConfirmDialog", 1)[1].split(
+    # The dialog and its count thread live in MissingRecordsCleanup.cpp.
+    cleanup = read("MissingRecordsCleanup.cpp")
+    dialog = cleanup.split("void RenderCleanMissingConfirmDialog", 1)[1].split(
         "aura::ui::EndAlertDialog();", 1)[0]
     assert "Misc_CleanGlobalMissingConfirmFmt" in dialog, "the dialog must show the affected row count"
     assert "Main_ConfirmBtn" in dialog and "L(Cancel)" in dialog
     assert "StartGlobalMissingRecordsCleanup(state, fromMaintenance);" in dialog
     assert "StopCleanMissingCountProbe(state);" in dialog, "the count thread must be joined on close"
 
-    start = text.index("void StopCleanMissingCountProbe(AppState& state) {")
-    probe = text[start:start + 1400]
+    start = cleanup.index("void StopCleanMissingCountProbe(AppState& state) {")
+    probe = cleanup[start:start + 1400]
     assert "countMissingFilesOnDisk(" in probe
     assert ".join()" in probe, "the count thread must be joinable"
     assert ".detach()" not in probe
@@ -138,11 +140,10 @@ def test_macos_settings_cleanup_reuses_the_confirm_dialog_and_scan_cancellation(
 
 
 def test_macos_cleanup_and_cover_rebuild_cannot_start_over_each_other():
-    text = read("main.cpp")
-    cleanup_start = text.split("static bool StartGlobalMissingRecordsCleanup", 1)[1]
+    cleanup_start = read("MissingRecordsCleanup.cpp").split("bool StartGlobalMissingRecordsCleanup", 1)[1]
     cleanup_guard = cleanup_start.split("state.audioEngine.stop()", 1)[0]
     assert "(fromMaintenance && state.coverRebuildActive)" in cleanup_guard
-    cover_start = text.split("void StartCoverRebuild(AppState& state) {", 1)[1]
+    cover_start = read("CoverMetadataJobs.cpp").split("void StartCoverRebuild(AppState& state) {", 1)[1]
     assert "IsMissingRecordsCleanupActive(state)" in cover_start.split("state.coverRebuildTotal", 1)[0]
     page = read("SettingsMaintenanceTools.inl").split("heading(L(Set_GroupCoverIndex))", 1)[1]
     before_cover_action = page.split("ActionButton(L(Set_RebuildCoverIndex)", 1)[0]
@@ -151,8 +152,9 @@ def test_macos_cleanup_and_cover_rebuild_cannot_start_over_each_other():
 
 def test_mac_cleanup_requeries_once_after_committed_removals():
     text = read("main.cpp")
-    start = text.index("static bool StartGlobalMissingRecordsCleanup")
-    cleanup = text[start:text.index("void StopCleanMissingCountProbe(AppState& state) {", start)]
+    source = read("MissingRecordsCleanup.cpp")
+    start = source.index("bool StartGlobalMissingRecordsCleanup")
+    cleanup = source[start:source.index("void StopCleanMissingCountProbe(AppState& state) {", start)]
     publish = cleanup.find("macMissingRecordsRefreshGeneration.store(scanGeneration, std::memory_order_release)")
     assert publish >= 0, "committed cleanup has no Mac refresh notification"
     assert cleanup.rfind("if (removed > 0)", 0, publish) >= 0

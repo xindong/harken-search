@@ -7,10 +7,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 class ResultRowFilenameWrapContractTests(unittest.TestCase):
     def test_row_filename_painter_draws_bounded_complete_lines(self):
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        start = main.index("static void DrawResultRowFilename(")
-        end = main.index("static const char* GetSearchMatchSourceLabel", start)
-        draw = main[start:end]
+        painter = (ROOT / "src" / "SearchResultText.cpp").read_text(encoding="utf-8")
+        start = painter.index("void DrawResultRowFilename(")
+        end = painter.index("static const char* GetSearchMatchSourceLabel", start)
+        draw = painter[start:end]
         self.assertIn("ResolveWrappedFilenameLineCount", draw)
         self.assertIn("drawableHeight", draw)
         self.assertIn("ellipsis", draw)

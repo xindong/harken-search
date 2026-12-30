@@ -3,6 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src/main.cpp"
+DATABASE_SWITCH = ROOT / "src/DatabaseSwitch.cpp"
 WINDOWS_MAIN = ROOT / "src/WindowsMain.cpp"
 HEADER = ROOT / "src/CoverKeyCachePersistenceWorkflow.h"
 SOURCE = ROOT / "src/CoverKeyCachePersistenceWorkflow.cpp"
@@ -72,8 +73,8 @@ def test_cover_key_writer_drains_bounded_batches_and_reuses_database_update():
 
 
 def test_database_switch_retires_writer_before_any_database_close_or_replacement():
-    main = MAIN.read_text(encoding="utf-8")
-    switch = main.split("g_databaseSwitchWorkerRuntime.Start(", 1)[1]
+    source = DATABASE_SWITCH.read_text(encoding="utf-8")
+    switch = source.split("g_databaseSwitchWorkerRuntime.Start(", 1)[1]
     worker = switch.split("RunBlockingDatabaseSwitchOperation(", 1)[0]
     assert "aura::cover_cache::StopPersistence();" in worker
 

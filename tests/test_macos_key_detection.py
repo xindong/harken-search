@@ -24,5 +24,5 @@ def test_key_results_do_not_use_the_bpm_bubble_or_cross_libraries():
     port = main.split("class AppSingleMusicAnalysisResultPort", 1)[1].split("private:", 1)[0]
     assert port.index("state_.keyOnlyGeneration == state_.bpmGeneration") < port.index("if (update.applyBpm)")
     assert "++state_.musicKeyRevision;" in port
-    switch = main.split("SwitchDatabaseStart: from=", 1)[1].split("state.clearPendingWaveforms();", 1)[0]
+    switch = (SRC / "DatabaseSwitch.cpp").read_text(encoding="utf8").split("SwitchDatabaseStart: from=", 1)[1].split("state.clearPendingWaveforms();", 1)[0]
     assert "++state.bpmGeneration;" in switch and "state.musicAnalyzer.cancelAll();" in switch

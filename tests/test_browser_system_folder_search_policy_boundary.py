@@ -13,7 +13,11 @@ SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
 RUNTIME = (ROOT / "src/BrowserSystemFolderSearchRuntime.cpp").read_text(
     encoding="utf-8"
 )
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+# The browser folder tree lives in BrowserFolderTree.cpp, split out of main.cpp.
+MAIN = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "BrowserFolderTree.cpp")
+)
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 RULES = (ROOT / "docs/architecture/stage-4-dependency-rules.json").read_text(

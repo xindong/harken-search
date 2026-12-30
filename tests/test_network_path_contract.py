@@ -14,6 +14,8 @@ HEADER = (ROOT / "src/platform/filesystem.h").read_text(encoding="utf-8")
 DATABASE_H = (ROOT / "src/Database.h").read_text(encoding="utf-8")
 DATABASE = (ROOT / "src/Database.cpp").read_text(encoding="utf-8")
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+COVER_JOBS = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
+INFO_EDIT = (ROOT / "src/InfoMetadataEdit.cpp").read_text(encoding="utf-8")
 WINDOWS_MAIN = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
 METADATA = (ROOT / "src/MetadataWriter.cpp").read_text(encoding="utf-8")
 AI_ENGINE = (ROOT / "src/AIEngine.cpp").read_text(encoding="utf-8")
@@ -136,15 +138,15 @@ class NetworkPathContract(unittest.TestCase):
         self.assertIn("Db_RejectNetworkPath", new_db)
 
     def test_cover_writeback_callers_surface_blocked_copy(self) -> None:
-        apply_pending = MAIN.split(
+        apply_pending = COVER_JOBS.split(
             "static void ApplyPendingOriginalAudioWriteUnlocked", 1
-        )[1].split("static void ApplyPendingOriginalAudioWrite(", 1)[0]
+        )[1].split("void ApplyPendingOriginalAudioWrite(", 1)[0]
         self.assertIn("Platform::FileSystem::IsNetworkPath(path)", apply_pending)
         self.assertIn("state.loadErrorToast = L(Write_BlockedNetworkLibrary)", apply_pending)
         self.assertIn("state.loadErrorToastUntil = ImGui::GetTime()", apply_pending)
         self.assertLess(apply_pending.index("IsNetworkPath(path)"),
                         apply_pending.index("MetadataWriter::writeAlbumArt("))
-        embed_launch = MAIN.split(
+        embed_launch = COVER_JOBS.split(
             "std::future<bool> launch(aura::metadata::EmbedMetadataTask task)", 1
         )[1].split("private:", 1)[0]
         self.assertIn("Write_BlockedNetworkLibrary", embed_launch)
@@ -195,15 +197,13 @@ class NetworkPathContract(unittest.TestCase):
         )[0]
         self.assertIn("IsNetworkPath", set_tags)
         self.assertIn("Write_BlockedNetworkLibrary", set_tags)
-        inline = MAIN.split("static bool SaveInfoMetadataDraft(", 1)[1].split(
+        inline = INFO_EDIT.split("static bool SaveInfoMetadataDraft(", 1)[1].split(
             "void RenderInfoMetadataLeavePrompt(", 1
         )[0]
         self.assertIn("Write_BlockedNetworkLibrary", inline)
         self.assertLess(inline.index("IsNetworkPath(original.filePath)"),
                         inline.index("Platform::FileSystem::Exists(original.filePath)"))
-        prompt = MAIN.split("void RenderInfoMetadataLeavePrompt(", 1)[1].split(
-            "void RenderFileInfoPanelTabContents(", 1
-        )[0]
+        prompt = INFO_EDIT.split("void RenderInfoMetadataLeavePrompt(", 1)[1].split("\n}\n", 1)[0]
         # 写入已改为后台会话：失败时的兜底文案仍在这里报，保存中不允许重复点。
         self.assertIn("if (state.infoEditError.empty()) state.infoEditError=L(Info_SaveFailedKeepEditing);", prompt)
         self.assertIn("const bool saving = state.metadataBatch.Active();", prompt)

@@ -1,6 +1,8 @@
 from pathlib import Path
 import re
 
+from main_cpp_split_files import MAIN_CPP_SPLIT_FILES
+
 
 ROOT = Path(__file__).resolve().parents[1]
 STYLE_HEADER = ROOT / "src" / "ui" / "CoreWorkspaceStyle.h"
@@ -11,6 +13,14 @@ CPP_TEST = ROOT / "tests" / "test_core_workspace_style.cpp"
 CMAKE = ROOT / "CMakeLists.txt"
 BEHAVIOR = ROOT / "cmake" / "harken_search_behavior_tests.cmake"
 MAIN_CPP = ROOT / "src" / "main.cpp"
+FOLDER_TREE_CPP = ROOT / "src" / "BrowserFolderTree.cpp"
+SETTINGS_STORE_CPP = ROOT / "src" / "AppSettingsStore.cpp"
+SPLITTERS_CPP = ROOT / "src" / "WorkspaceSplitters.cpp"
+SPLITTERS_HEADER = ROOT / "src" / "WorkspaceSplitters.h"
+PRESET_DIAL_CPP = ROOT / "src" / "ProductModePresetDial.cpp"
+MINI_WAVE_CACHE_CPP = ROOT / "src" / "MiniWaveTextureCache.cpp"
+# UI code split out of main.cpp stays under the same scrollbar rules.
+MAIN_SPLIT_SOURCES = tuple(ROOT / name for name in MAIN_CPP_SPLIT_FILES if name.endswith(".cpp"))
 THEME_CPP = ROOT / "src" / "Theme.cpp"
 BUILTIN_THEME_CPP = ROOT / "src" / "BuiltinThemeScheme.cpp"
 FILE_INFO_CPP = ROOT / "src" / "FileInfoPanel.cpp"
@@ -31,6 +41,18 @@ def between(text: str, start: str, end: str) -> str:
     start_index = text.index(start)
     end_index = text.index(end, start_index)
     return text[start_index:end_index]
+
+
+def vertical_splitter_source() -> str:
+    return between(read(SPLITTERS_CPP), "bool VerticalSplitter(", "// Draw a horizontal splitter")
+
+
+def horizontal_splitter_source() -> str:
+    """HorizontalSplitter ends WorkspaceSplitters.cpp; the dock code that used to follow it stays in main.cpp."""
+    splitters = read(SPLITTERS_CPP)
+    return splitters[splitters.index("bool HorizontalSplitter("):] + between(
+        read(MAIN_CPP), "aura::ui::dock::DockLayout g_dockLayout;", "// Begin a dockable panel"
+    )
 
 
 def test_native_workspace_units_exist_and_are_registered_once():
@@ -354,8 +376,9 @@ def test_top_toolbar_search_respects_reserved_width_for_navigation():
 def test_results_content_edge_is_compact_and_tab_labels_reject_settings_payloads():
     main = read(MAIN_CPP)
     center = between(main, "// Center Panel - File List", "// Right Column - File Info")
-    load_settings = between(main, "void LoadAppSettings", "// Tab presets (F-033)")
-    save_settings = between(main, "bool TrySaveAppSettings", "// Panel states (new unified system)")
+    settings_store = read(SETTINGS_STORE_CPP)
+    load_settings = between(settings_store, "void LoadAppSettings", "// Tab presets (F-033)")
+    save_settings = between(settings_store, "bool TrySaveAppSettings", "// Panel states (new unified system)")
 
     # Tabs, breadcrumb/path, table header and rows share one compact content
     # origin instead of the previous 20 px left moat.
@@ -369,9 +392,9 @@ def test_results_content_edge_is_compact_and_tab_labels_reject_settings_payloads
     # `tab0_name=<mojibake>tab0_viewMode=1` must never reach visible UI or be
     # persisted again. Visible prefixes stay valid UTF-8 independently of the
     # source file's legacy encoding history.
-    assert "SanitizeTabNameFromSettings" in main
-    assert "FindEmbeddedTabSettingsKey" in main
-    assert '"_viewMode="' in main
+    assert "SanitizeTabNameFromSettings" in settings_store
+    assert "FindEmbeddedTabSettingsKey" in settings_store
+    assert '"_viewMode="' in settings_store
     assert "SanitizeTabNameFromSettings(itName->second" in load_settings
     assert "SanitizeTabNameFromSettings(tab.name" in save_settings
     assert "visibleTabName" in center
@@ -379,7 +402,7 @@ def test_results_content_edge_is_compact_and_tab_labels_reject_settings_payloads
     assert "L(TabPrefixFilter)" in center
     assert "L(TabPrefixSearch)" in center
     assert "###Tab%d" in center
-    assert "Utf8ToWidePermissive" in main
+    assert "Utf8ToWidePermissive" in settings_store
     assert "Misc_AllFiles" in center
 
 
@@ -392,10 +415,8 @@ def test_all_resize_handles_share_the_three_dot_grip_logic():
     assert "DrawThreeDotSplitterGrip" in shell_source
     assert "drawList->AddLine" not in between(shell_source, "void ModuleWindowShellScope::drawResizeAffordance()", "ModuleWindowShellScope::~ModuleWindowShellScope")
     assert "DrawThreeDotSplitterGrip" in main
-    vertical = between(main, "bool VerticalSplitter(", "// Draw a horizontal splitter")
-    horizontal_start = main.rindex("bool HorizontalSplitter(")
-    horizontal_end = main.index("// Begin a dockable panel", horizontal_start)
-    horizontal = main[horizontal_start:horizontal_end]
+    vertical = vertical_splitter_source()
+    horizontal = horizontal_splitter_source()
     assert "DrawThreeDotSplitterGrip" in vertical
     assert "DrawThreeDotSplitterGrip" in horizontal
     assert "ResolveThreeDotSplitterColor" in vertical
@@ -416,14 +437,13 @@ def test_sidebar_rail_and_active_content_keep_the_original_internal_spacing():
 def test_docked_workspace_seams_share_the_reference_gap_without_shrinking_resize_targets():
     main = read(MAIN_CPP)
     shell = between(main, "auto drawDockModuleShell", "const ImVec2 laneEnd")
-    vertical = between(main, "bool VerticalSplitter(", "// Draw a horizontal splitter")
+    vertical = vertical_splitter_source()
     assert "const float splitterWidth = WorkspacePanelGapPx() * 0.5f;" in main
     assert "layout.insetL = splitterWidth;" in shell
     assert "layout.insetR = splitterWidth;" in shell
-    assert "kWorkspaceColumnSplitterHitWidth = 12.0f" in main
+    assert "kWorkspaceColumnSplitterHitWidth = 12.0f" in read(SPLITTERS_HEADER)
     assert 'InvisibleButton("##ResizeHit", ImVec2(kWorkspaceColumnSplitterHitWidth, height))' in vertical
-    horizontal_start = main.rindex("bool HorizontalSplitter(")
-    horizontal = main[horizontal_start:main.index("// Begin a dockable panel", horizontal_start)]
+    horizontal = horizontal_splitter_source()
     assert "if (!waveformSplitter &&" in horizontal
 
     meter = between(main, "// Meter resize handle", "// AUDITION_NATIVE_EXCEPTION: waveform-derived-meter")
@@ -435,14 +455,13 @@ def test_docked_workspace_seams_share_the_reference_gap_without_shrinking_resize
 
 def test_workspace_splitter_dots_use_their_window_layer_below_covering_tools():
     main = read(MAIN_CPP)
-    vertical = between(main, "bool VerticalSplitter(", "// Draw a horizontal splitter")
-    horizontal_start = main.rindex("bool HorizontalSplitter(")
-    horizontal = main[horizontal_start:main.index("// Begin a dockable panel", horizontal_start)]
+    vertical = vertical_splitter_source()
+    horizontal = horizontal_splitter_source()
     fallback = between(main, "for (int column = 0; column < 2; ++column)", "if (g_dockTestBandHintsVisible)")
     for splitter in (vertical, horizontal, fallback):
         assert "GetWindowDrawList()" in splitter
         assert "GetForegroundDrawList" not in splitter
-    overlay_order = between(main, "static void LayerWorkspaceSplitterOverlays(", "// Draw a vertical splitter")
+    overlay_order = between(read(SPLITTERS_CPP), "void LayerWorkspaceSplitterOverlays(", "// Draw a vertical splitter")
     assert "ImGui::BringWindowToDisplayBehind(overlay, occluder)" in overlay_order
     assert "window->OuterRectClipped.Overlaps(overlay->OuterRectClipped)" in overlay_order
     assert "ImGuiWindowFlags_Popup" in overlay_order
@@ -529,9 +548,10 @@ def test_lapis_blue_chrome_avoids_white_search_and_black_transport_seams():
     assert "s.transportBarBG         = H(0xff000000)" not in builtin
     assert "const ImVec2 tableMin(winPos.x, ImGui::GetCursorScreenPos().y);" in main
     assert "ImGui::GetWindowPos().x + ImGui::GetWindowSize().x" in main
-    assert "splitterLaneSurface" not in between(main, "bool VerticalSplitter(", "// Draw a horizontal splitter")
+    assert "splitterLaneSurface" not in vertical_splitter_source()
+    theme_apply = read(ROOT / "src" / "AppThemeApply.cpp")
     for theme in ("Dark", "Ocean", "RoseCedar", "JadeMist"):
-        assert f"case AppTheme::{theme}:" in main
+        assert f"case AppTheme::{theme}:" in theme_apply
 
 
 def test_browser_path_hover_uses_results_semantics_without_a_new_border():
@@ -683,12 +703,12 @@ def test_default_docked_results_match_the_side_shell_vertical_insets():
 
 def test_folder_search_inherits_sidebar_semantic_colors_in_both_views():
     main = read(MAIN_CPP)
-    toolbar = between(main, "static void RenderFolderTreeExplorerToolbar", "static void RenderFolderTreeExplorerList")
+    toolbar = between(main, "void RenderFolderTreeExplorerToolbar", "\n}\n")
     assert "ResolveSearchPalette(ThemeColors::current()," in toolbar
     for color in ("ChildBg", "FrameBg", "Text"):
         assert f"ImGui::GetStyleColorVec4(ImGuiCol_{color})" in toolbar
     assert "harken::toolbar::DrawSearchField(" in toolbar
-    assert "browserSource.searchId,\n                L(Filter_SearchFolder)" in main
+    assert "browserSource.searchId,\n                L(Filter_SearchFolder)" in read(FOLDER_TREE_CPP)
     assert "databaseSource.searchId,\n                L(Filter_SearchFolder)" in main
     assert "ImGuiCol_FrameBg,              leftPanelInput" in main
     assert "ImGuiCol_Border,               leftPanelOutline" in main
@@ -697,8 +717,9 @@ def test_folder_search_inherits_sidebar_semantic_colors_in_both_views():
 
 def test_folder_tree_search_preserves_refresh_and_locate_action_width():
     main = read(MAIN_CPP)
-    toolbar = between(main, "static void RenderFolderTreeExplorerToolbar", "static void RenderFolderTreeExplorerList")
-    sources = between(main, "static ExplorerSource BrowserExplorerSource", "static void RenderRelatedPathsExplorerPane")
+    folder_tree = read(FOLDER_TREE_CPP)
+    toolbar = between(main, "void RenderFolderTreeExplorerToolbar", "\n}\n")
+    sources = between(folder_tree, "ExplorerSource BrowserExplorerSource", "void RenderRelatedPathsExplorerPane")
 
     assert "2.0f * (kButtonGap + aura::folder_tree::controls::kButtonSize) + 2.0f" in toolbar
     assert "ImGui::GetContentRegionAvail().x - searchReserve" in toolbar
@@ -707,7 +728,7 @@ def test_folder_tree_search_preserves_refresh_and_locate_action_width():
     assert "DrawButton(refreshId, ICON_LC_REFRESH, true," in toolbar
     assert "DrawButton(locateId, ICON_LC_FOLDER_OPEN, canLocate," in toolbar
     assert "&refreshMotion, refreshBusy)" in toolbar
-    assert "browserSource.locateId,\n                canLocateCurrent,\n                controls.refresh," in main
+    assert "browserSource.locateId,\n                canLocateCurrent,\n                controls.refresh," in folder_tree
     assert "databaseSource.locateId,\n                locateTarget != nullptr,\n                controls.refresh," in main
     assert "ImGui::SetNextItemWidth(-searchReserve)" not in toolbar
     for action_id in (
@@ -715,7 +736,7 @@ def test_folder_tree_search_preserves_refresh_and_locate_action_width():
         "##FolderSearch", "##SidebarRefreshBtn", "##LocateBtn",
     ):
         assert action_id in sources
-    assert main.count("RenderFolderTreeExplorerToolbar(") == 3
+    assert (main + folder_tree).count("RenderFolderTreeExplorerToolbar(") == 3
 
 
 def test_three_metadata_pickers_use_the_sidebar_input_surface_in_every_theme():
@@ -761,8 +782,7 @@ def test_toolbar_has_one_theme_derived_top_highlight_owner():
 
 
 def test_lapis_secondary_results_text_stays_readable_on_navy_surface():
-    main = read(MAIN_CPP)
-    assert "case AppTheme::LapisBlue:" in main
+    assert "case AppTheme::LapisBlue:" in read(ROOT / "src" / "AppThemeApply.cpp")
     assert "s.resultsSecondaryText   = H(0xffd7e3ef);" in read(BUILTIN_THEME_CPP)
 
 
@@ -781,7 +801,7 @@ def test_system_menu_font_keeps_161_proportional_mapping():
 
 def test_list_font_upper_bound_survives_load_and_editing():
     settings = read(ROOT / "src" / "AppState.h")
-    main = read(MAIN_CPP)
+    main = read(SETTINGS_STORE_CPP)
     fields = read(ROOT / "src" / "SettingsFields.inl")
     assert "kMaxListFontPx = 36;" in settings
     assert "std::clamp(ParseInt(itList->second, kDefaultListFontPx), 10, kMaxListFontPx)" in main
@@ -847,11 +867,12 @@ def test_open_source_preset_dial_is_not_edition_gated():
     )
 
     assert 'ProductEdition::hasFeature("column_preset_dial")' not in preset_surface
+    assert 'ProductEdition::hasFeature("column_preset_dial")' not in read(PRESET_DIAL_CPP)
     assert "RenderPresetDial(state);" in preset_surface
 
 
 def test_open_source_preset_dial_seeds_defaults_before_settings_early_returns():
-    main = read(MAIN_CPP)
+    main = read(SETTINGS_STORE_CPP)
     load_settings = between(main, "void LoadAppSettings", "// Tab presets (F-033)")
     seed = load_settings.index("InitDefaultColumnPresets(state)")
     empty_path_return = load_settings.index("if (g_appSettingsPathUtf8.empty()) return;")
@@ -935,8 +956,8 @@ def test_primary_search_uses_the_scoped_toolbar_input_material():
 
 
 def test_preset_dial_has_shadow_without_a_perimeter_card():
-    main = read(MAIN_CPP)
-    preset = between(main, "static bool RenderPresetDial", "static void ApplyDefaultTransferSettingsToDialog")
+    # RenderPresetDial is the last function of the file.
+    preset = read(PRESET_DIAL_CPP).split("bool RenderPresetDial", 1)[1]
 
     assert "dialShadow" in preset
     assert "AddRectFilledMultiColor" in preset
@@ -1020,7 +1041,7 @@ def test_outer_dock_band_splitters_share_the_layout_floor():
 def test_native_scrollbars_use_independent_region_visibility_gates():
     header = read(STYLE_HEADER)
     source = read(STYLE_SOURCE)
-    main = read(MAIN_CPP)
+    main = "\n".join(read(path) for path in (MAIN_CPP, *MAIN_SPLIT_SOURCES))
     theme = read(THEME_CPP)
     behavior = read(BEHAVIOR)
 
@@ -1069,18 +1090,14 @@ def test_native_scrollbars_use_independent_region_visibility_gates():
     )
     assert "src/ui/CoreWorkspaceStyle.cpp" in theme_test
 
-    assert '"##BrowserRelatedPathsBox"' in between(main, 'static ExplorerSource BrowserExplorerSource()', 'static ExplorerSource DatabaseExplorerSource()')
-    assert '"##RelatedPathsBox"' in between(main, 'static ExplorerSource DatabaseExplorerSource()', 'static void RenderRelatedPathsExplorerPane(')
-    related_pane = between(main, 'static void RenderRelatedPathsExplorerPane(', 'renderRows();')
+    assert '"##BrowserRelatedPathsBox"' in between(main, 'ExplorerSource BrowserExplorerSource()', 'ExplorerSource DatabaseExplorerSource()')
+    assert '"##RelatedPathsBox"' in between(main, 'ExplorerSource DatabaseExplorerSource()', 'void RenderRelatedPathsExplorerPane(')
+    related_pane = between(main, 'void RenderRelatedPathsExplorerPane(', 'renderRows();')
     assert re.search(r'BeginTransientScrollbarChild\(\s*childId,', related_pane)
     assert "BeginTransientScrollbarTable(resultsTableName," in main
     assert "reportInteraction(ImGui::GetTime())" not in main
 
-    vertical_splitter = between(
-        main,
-        "bool VerticalSplitter(",
-        "// Draw a horizontal splitter and handle dragging to resize",
-    )
+    vertical_splitter = vertical_splitter_source()
     assert "TransientScrollbarController" not in vertical_splitter
     assert "reportInteraction" not in vertical_splitter
     assert "DrawThreeDotSplitterGrip" in vertical_splitter
@@ -1106,11 +1123,11 @@ def test_browser_cover_column_width_keeps_localized_header_visible():
 
 
 def test_browser_mini_waveform_texture_keeps_cpu_pixel_clarity():
-    main = read(MAIN_CPP)
+    cache = read(MINI_WAVE_CACHE_CPP)
     texture_upload = between(
-        main,
-        "static bool EnsureMiniWaveTextureLoaded(",
-        "static void ProcessPendingMiniWaveTextures(",
+        cache,
+        "bool EnsureMiniWaveTextureLoaded(",
+        "void ProcessPendingMiniWaveTextures(",
     )
 
     assert "GL_TEXTURE_MIN_FILTER, GL_NEAREST" in texture_upload
@@ -1120,11 +1137,11 @@ def test_browser_mini_waveform_texture_keeps_cpu_pixel_clarity():
 
 
 def test_browser_mini_waveform_texture_replacement_keeps_old_frame_visible():
-    main = read(MAIN_CPP)
+    cache = read(MINI_WAVE_CACHE_CPP)
     texture_upload = between(
-        main,
-        "static bool EnsureMiniWaveTextureLoaded(",
-        "static void ProcessPendingMiniWaveTextures(",
+        cache,
+        "bool EnsureMiniWaveTextureLoaded(",
+        "void ProcessPendingMiniWaveTextures(",
     )
 
     mismatch = between(

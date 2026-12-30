@@ -18,6 +18,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src/main.cpp"
+TRANSFER = ROOT / "src/AudioTransferExport.cpp"
 MAC_HOST = ROOT / "src/platform/macos_app_host.mm"
 SIMILAR = ROOT / "src/SimilarSoundsWindow.cpp"
 
@@ -58,7 +59,7 @@ def preprocessor_guard_for(text, needle):
 def start_file_drag_body():
     return between(main_source(),
                    "bool StartFileDrag(const std::vector<std::string>& files, const DragCardOrigin* origin",
-                   "\n// Drag temp files")
+                   "\n// 主波形区域在屏幕上的位置")
 
 
 def apple_branch_of_start_file_drag():
@@ -90,7 +91,8 @@ class ExternalDragGate(unittest.TestCase):
         text = main_source()
         # The second, unused waveform renderer was removed, so only one place is left.
         self.assertEqual(text.count("dawTopZone = kWaveformTopZoneDragAvailable && isTop15;"), 1)
-        self.assertNotIn("dawTopZone = kExternalFileDragAvailable", text)
+        region = (ROOT / "src" / "WaveformRegionInteraction.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("dawTopZone = kExternalFileDragAvailable", text + region)
         on = "static constexpr bool kWaveformTopZoneDragAvailable = true;"
         self.assertEqual(preprocessor_guard_for(text, on), "#ifdef _WIN32")
 
@@ -177,8 +179,9 @@ class SharedTransferPaths(unittest.TestCase):
     def test_backslash_paths_are_windows_only(self):
         # The shared payload builder fed "\\Users\\..." paths to AppKit, so every
         # macOS drag (and Send to DAW) pointed at a file that does not exist.
-        builder = between(main_source(), "static bool BuildTransferPayloadForPaths(AudioEngine& engine,",
-                          "\nvoid StartAudioFileDrag")
+        builder = between(TRANSFER.read_text(encoding="utf-8"),
+                          "bool BuildTransferPayloadForPaths(AudioEngine& engine,",
+                          "\nstd::vector<std::string> BuildBrowserTransferSourcePaths")
         swap = "std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\\\');"
         self.assertIn(swap, builder)
         self.assertEqual(preprocessor_guard_for(builder, swap), "#ifdef _WIN32")

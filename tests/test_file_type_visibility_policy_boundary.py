@@ -36,7 +36,8 @@ def test_wv_filter_ui_and_persistence_are_wired() -> None:
     assert main.count("state.showWv = false;") >= 1
     assert "{state.showWv, \"WV\"}" in main
     # Settings persistence plus per-tab and per-preset copies.
-    assert '"showWV"' in main
+    settings_store = (ROOT / "src/AppSettingsStore.cpp").read_text(encoding="utf-8")
+    assert '"showWV"' in settings_store
     assert app_state_h.count("showWv = true;") == 3
     assert "showWv = tab.showWv;" in app_state_cpp
     assert "tab.showWv = showWv;" in app_state_cpp

@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+PLAYLIST_ACTIONS = (ROOT / "src" / "PlaylistActions.cpp").read_text(encoding="utf-8")
 HEADER_PATH = ROOT / "src" / "PlaylistQuickBar.h"
 SOURCE_PATH = ROOT / "src" / "PlaylistQuickBar.cpp"
 SCROLL_HEADER = ROOT / "src" / "TransientScrollbarHost.h"
@@ -53,8 +54,8 @@ def test_root_delegates_playlist_quick_bar_without_owning_drawing():
     assert "static void RenderPlaylistQuickBarRestoreStrip(AppState& state, float height)" not in MAIN
     assert "static bool BeginTransientScrollbarChild(" not in MAIN
     assert "RenderPlaylistQuickBar(state, waveQuickBarH);" in MAIN
-    assert "int64_t CopyPlaylistFromUi(AppState& state, const Playlist& playlist)" in MAIN
-    assert "bool OpenPlaylistRenameDialog(AppState& state, const Playlist& playlist)" in MAIN
+    assert "int64_t CopyPlaylistFromUi(AppState& state, const Playlist& playlist)" in PLAYLIST_ACTIONS
+    assert "bool OpenPlaylistRenameDialog(AppState& state, const Playlist& playlist)" in PLAYLIST_ACTIONS
     assert "void RenderPlaylistQuickBar(AppState& state, float height)" not in MAIN
 
 

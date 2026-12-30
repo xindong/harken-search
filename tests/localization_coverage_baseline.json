@@ -76,6 +76,12 @@
       1
     ],
     [
+      "src/MagicEqBar.cpp",
+      "AddText[4]",
+      "EQ",
+      1
+    ],
+    [
       "src/MetadataFields.cpp",
       "registerField[1]",
       "Arranger",
@@ -1048,6 +1054,12 @@
       1
     ],
     [
+      "src/PlaylistActions.cpp",
+      "assignment:label",
+      "Add to playlist",
+      1
+    ],
+    [
       "src/PlaylistFolderTree.h",
       "displayName",
       "Playlist",
@@ -1111,18 +1123,6 @@
       "src/main.cpp",
       "AddText[2]",
       "Running",
-      1
-    ],
-    [
-      "src/main.cpp",
-      "AddText[4]",
-      "EQ",
-      1
-    ],
-    [
-      "src/main.cpp",
-      "assignment:label",
-      "Add to playlist",
       1
     ],
     [
