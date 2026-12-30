@@ -1,1 +1,2 @@
 tests/release_contract/fixtures/*.bin binary
+tests/fixtures/hub_install_manifest/*.json text eol=lf
