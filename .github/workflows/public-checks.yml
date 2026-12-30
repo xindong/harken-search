@@ -99,6 +99,7 @@ jobs:
           TestUpdateCheckHttpsTransport TestUpdaterBaseVolume TestBootstrapExitExplanation
           TestUpdateFailureExplanation TestUpdateStaleError TestDetachedViewportInput TestSidebarMetadataPicker
           TestLibraryStatisticsWorker TestActionButtonStyle TestPreferenceDraft TestOutputDeviceComboItem TestSettingsFileAtomicSave TestAppSettingsDefaults
+          TestAlbumGridLayout
           TestScanFailureDiagnostics TestUnreadableAudioFile
           TestFullRebuildSpeed TestWavPackDecode TestWaveformRebuildRecordWorkflow
           TestMiniWaveformWhileBusy
@@ -115,8 +116,8 @@ jobs:
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
           -R "^Test(Update(Manifest|CheckService|ApplicationService|Coordinator|Runtime|DownloadManager|StateStore|HttpTransport|PersistencePort|CheckHttpsTransport|FailureExplanation|StaleError)|HarkenSearchBootstrapPlan|UpdaterBaseVolume|BootstrapExitExplanation)(Platform|Boundary)?$|^DetachedViewportInput$|^SidebarMetadataPicker$|^LibraryStatisticsWorker$|^Test(DatabaseSwitchWorkerRuntimeBoundary|DatabaseSwitchBlockingOperationBoundary|SimilarSoundsWindowContract|SimilarSoundsHeaderLayout|ActionButtonStyle)$|^ToolbarSearchControls$"
           --output-junit test-results.xml
-      - name: Run settings draft and device identity tests
-        run: ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure -R "^(PreferenceDraft|TestOutputDeviceComboItem|SettingsFileAtomicSave|TestAppSettingsDefaults)$"
+      - name: Run settings draft, album layout and device identity tests
+        run: ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure -R "^(PreferenceDraft|AlbumGridLayout|TestOutputDeviceComboItem|SettingsFileAtomicSave|TestAppSettingsDefaults)$"
       - name: Run scan failure diagnostics tests
         run: >-
           ctest --test-dir build/public -C Debug --no-tests=error --output-on-failure
@@ -181,6 +182,7 @@ jobs:
           TestSettingsMigration
           TestPlatformFilesystem
           TestSearchQueryTrigram
+          TestAlbumGridLayout
           TestHarkenUserDataLayoutMac
           TestPlatformMacSettingsShim
           TestPlatformMacPinnedTaskbarIconRefresh
@@ -221,11 +223,11 @@ jobs:
           TestUpdateNoticePresentation
           TestUpdateNoticeContent
           TestUpdateNoticeBundledHistory
-      - name: Run core search, settings and filesystem tests
+      - name: Run core search, settings, album layout and filesystem tests
         run: >-
           ctest --test-dir build/macos --no-tests=error --output-on-failure
           --output-junit core-tests.xml
-          -R "^(TestSettingsMigration|TestPlatformFilesystem|TestSearchQueryTrigram)$"
+          -R "^(TestSettingsMigration|TestPlatformFilesystem|TestSearchQueryTrigram|AlbumGridLayout)$"
       - name: Run Similar Sounds header interaction tests
         run: ctest --test-dir build/macos --no-tests=error --output-on-failure -R "^TestSimilarSoundsHeaderLayout$"
       - name: Run update history and bundled release notes regressions
