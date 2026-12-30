@@ -9,6 +9,7 @@ assert SOURCE.is_file(), f"missing source: {SOURCE}"
 header = HEADER.read_text(encoding="utf-8")
 source = SOURCE.read_text(encoding="utf-8")
 main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
 cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 behavior = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 
@@ -28,7 +29,7 @@ for forbidden in (
 ):
     assert forbidden not in header and forbidden not in source, forbidden
 
-pump = main.split("static void PumpCoverBatchOperation(AppState& state)", 1)[1].split(
+pump = jobs.split("void PumpCoverBatchOperation(AppState& state)", 1)[1].split(
     "// Explicit physical embedding", 1
 )[0]
 assert pump.count("aura::cover_batch::PumpCoverBatchOperation(") == 1
@@ -40,8 +41,8 @@ for moved in (
     "coverBatchActive = false", "coverBatchTargets.clear()",
 ):
     assert moved not in pump, moved
-assert "static std::string GuessImageMime(" not in main
-assert main.count("aura::cover_batch::ResolveCoverImageMime(") == 2
+assert "static std::string GuessImageMime(" not in main + jobs
+assert (main + jobs).count("aura::cover_batch::ResolveCoverImageMime(") == 2
 assert cmake.count("src/CoverBatchOperationWorkflow.cpp") == 1
 assert behavior.count("src/CoverBatchOperationWorkflow.cpp") == 1
 assert "TestCoverBatchOperationWorkflow" in behavior

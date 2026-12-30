@@ -5,7 +5,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = (ROOT / "src" / "CenterSenseDsp.h").read_text(encoding="utf-8")
 ENGINE = (ROOT / "src" / "AudioEngine.cpp").read_text(encoding="utf-8")
-MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+SETTINGS_STORE = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
 
 
 class MagicEqDefaultWidthContractTests(unittest.TestCase):
@@ -17,8 +17,8 @@ class MagicEqDefaultWidthContractTests(unittest.TestCase):
         self.assertIn("next.widgetWidth = CenterSenseDsp::kDefaultMagicEQWidgetWidth;", ENGINE)
 
     def test_saved_width_still_overrides_the_default(self):
-        self.assertIn('magicEQ.widgetWidth = ParseFloat(kv["magicEqWidgetWidth"], magicEQ.widgetWidth);', MAIN)
-        self.assertIn('items.push_back({"magicEqWidgetWidth", std::to_string(magicEQ.widgetWidth)});', MAIN)
+        self.assertIn('magicEQ.widgetWidth = ParseFloat(kv["magicEqWidgetWidth"], magicEQ.widgetWidth);', SETTINGS_STORE)
+        self.assertIn('items.push_back({"magicEqWidgetWidth", std::to_string(magicEQ.widgetWidth)});', SETTINGS_STORE)
 
 
 if __name__ == "__main__":

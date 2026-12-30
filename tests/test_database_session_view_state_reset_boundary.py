@@ -10,7 +10,11 @@ assert SOURCE_PATH.is_file(), f"missing source: {SOURCE_PATH}"
 
 HEADER = HEADER_PATH.read_text(encoding="utf-8")
 SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+# Opening and switching libraries lives in DatabaseSwitch.cpp, split out of main.cpp.
+MAIN = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "DatabaseSwitch.cpp")
+)
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 RULES = (ROOT / "docs/architecture/stage-4-dependency-rules.json").read_text(

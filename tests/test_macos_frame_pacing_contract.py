@@ -58,7 +58,7 @@ class MacFramePacingContract(unittest.TestCase):
 
     def test_current_pixels_are_staged_before_transfer_and_binding_is_restored(self):
         upload = MAIN.split("static bool StageSpectrogramPixels(", 1)[1].split(
-            "static void PumpSpectrogramAsync(", 1)[0]
+            "inline void DrawLoudnessMeter(", 1)[0]
         positions = [upload.index(token) for token in (
             "glBufferData(GL_PIXEL_UNPACK_BUFFER", "glMapBuffer(GL_PIXEL_UNPACK_BUFFER",
             "std::memcpy(mapped, pixels, bytes)", "if (!glUnmapBuffer(",

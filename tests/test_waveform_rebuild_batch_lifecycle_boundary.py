@@ -13,9 +13,9 @@ def required(path: Path, label: str) -> str:
 
 
 def pump_body() -> str:
-    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    main = (ROOT / "src/WaveformRebuildJobs.cpp").read_text(encoding="utf-8")
     match = re.search(
-        r"static void PumpWaveformRebuild\(AppState& state\)\s*\{(.*?)\n\}",
+        r"void PumpWaveformRebuild\(AppState& state\)\s*\{(.*?)\n\}",
         main,
         re.S,
     )

@@ -599,16 +599,6 @@ int MetadataWriter::writeAlbumArtBatch(const std::vector<std::string>& audioPath
     return successCount;
 }
 
-int MetadataWriter::removeAlbumArtBatch(const std::vector<std::string>& audioPaths) {
-    int successCount = 0;
-    for (const auto& path : audioPaths) {
-        if (removeAlbumArt(path)) {
-            successCount++;
-        }
-    }
-    return successCount;
-}
-
 // ID3v2 Album Art Writer (for MP3 files)
 
 static void writeUint32BE(std::vector<uint8_t>& data, uint32_t value) {

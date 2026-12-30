@@ -41,6 +41,16 @@ def source_file(relative):
     return (ROOT / relative).read_text(encoding="utf-8")
 
 
+def native_refresh_source():
+    # Baselines older than ScanCompletionStatus.cpp still keep these functions in main.cpp.
+    baseline = os.environ.get("HARKEN_SCAN_REFRESH_BASELINE")
+    relative = "src/ScanCompletionStatus.cpp"
+    if baseline and subprocess.run(["git", "cat-file", "-e", f"{baseline}:{relative}"],
+                                   cwd=ROOT, capture_output=True).returncode != 0:
+        relative = "src/main.cpp"
+    return source_file(relative)
+
+
 @pytest.fixture(scope="module")
 def refresh_probe():
     parent = ROOT / "build" / "scan-refresh-tests"
@@ -56,17 +66,17 @@ def refresh_probe():
     )]
     functions = []
     cover_refresh = "void PumpScanCoverResultsRefresh(AppState& state, bool coverBackfillUpdated)"
-    for relative, suffix in (("src/main.cpp", ""), ("src/WindowsMain.cpp", "ForQa")):
-        source = source_file(relative)
-        if not suffix:
-            functions.append(definition(source, cover_refresh) if cover_refresh in source else
-                             "void PumpScanCoverResultsRefresh(AppState&, bool) {}")
+    main = source_file("src/main.cpp")
+    functions.append(definition(main, cover_refresh) if cover_refresh in main else
+                     "void PumpScanCoverResultsRefresh(AppState&, bool) {}")
+    for source, suffix in ((native_refresh_source(), ""),
+                           (source_file("src/WindowsMain.cpp"), "ForQa")):
         for name, result, argument in (
             ("ScanCompletionPendingAny", "bool", "const AppState& state"),
             ("CommitScanCompletionState", "void", "AppState& state"),
             ("RefreshScanCompletionState", "void", "AppState& state"),
         ):
-            functions.append(definition(source, f"static {result} {name}{suffix}({argument})"))
+            functions.append(definition(source, f"{result} {name}{suffix}({argument})"))
     counts = definition(source_file("src/Database.h"), "struct ScanForegroundCompletionCounts")
     (folder / "ledger_counts.inc").write_text(counts + ";\n", encoding="utf-8")
     (folder / "app_members.inc").write_text("\n".join(members), encoding="utf-8")

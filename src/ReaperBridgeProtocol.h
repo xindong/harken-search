@@ -357,15 +357,4 @@ inline bool BuildInsertRequest(
     return BuildInsertBatchRequest({std::string(filePath)}, message, error);
 }
 
-inline bool ParseInsertRequest(
-    std::string_view raw,
-    std::string& filePath,
-    std::string& error)
-{
-    std::vector<std::string> paths;
-    if (!ParseInsertBatchRequest(raw, paths, error) || paths.size() != 1) return false;
-    filePath = std::move(paths.front());
-    return true;
-}
-
 } // namespace HarkenSearch::ReaperBridge

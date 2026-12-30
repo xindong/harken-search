@@ -30,7 +30,9 @@ int main() {
     const auto repoRoot = std::filesystem::path(__FILE__).parent_path().parent_path();
     const std::string betaFlags = ReadText(repoRoot / "src" / "BetaFeatureFlags.h");
     const std::string appState = ReadText(repoRoot / "src" / "AppState.h");
-    const std::string mainSource = ReadText(repoRoot / "src" / "main.cpp");
+    // Settings load/save lives in AppSettingsStore.cpp.
+    const std::string mainSource = ReadText(repoRoot / "src" / "main.cpp") +
+        ReadText(repoRoot / "src" / "AppSettingsStore.cpp");
     const std::string browsePreviewRefresh = ReadText(
         repoRoot / "src" / "AsyncSearchBrowsePreviewRefreshWorkflow.cpp");
     const std::string browsePreviewRefreshAdapter = ReadText(

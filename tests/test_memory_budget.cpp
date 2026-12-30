@@ -36,6 +36,22 @@ int main() {
         CHECK(mb.getCurrentUsage(CT::Cover) == 0, "default cover usage = 0");
     }
 
+    {
+        auto budget = MemoryBudget::CreateForDesktop();
+        const auto limits = budget->getBudgetConfig();
+        CHECK(limits.metadataBudget == 500 * MB && limits.waveformBudget == 500 * MB &&
+              limits.coverBudget == 1024 * MB && limits.totalBudget == 2048 * MB,
+              "desktop budget matches the shared startup limits");
+        CHECK(budget->registerEntry(CT::Waveform, "visible-mini", 2 * MB) &&
+              budget->registerEntry(CT::Cover, "cover-texture", MB),
+              "desktop budget accounts for waveform and cover caches");
+        budget->clearEntries(CT::Waveform);
+        const auto stats = budget->getStatistics();
+        CHECK(stats.waveformCount == 0 && stats.waveformUsage == 0 &&
+              stats.coverCount == 1 && stats.coverUsage == MB && stats.totalUsage == MB,
+              "resetting waveforms leaves cover accounting intact");
+    }
+
     // ── setBudgetConfig / getBudgetConfig ──
     std::printf("\n--- setBudgetConfig / getBudgetConfig ---\n");
     {
@@ -144,9 +160,11 @@ int main() {
         MemoryBudget mb;
         mb.setCurrentFrame(100);
         mb.registerEntry(CT::Waveform, "w1", 1024);
+        mb.updateUsage(CT::Waveform, "w1");
 
         mb.setCurrentFrame(200);
         mb.registerEntry(CT::Waveform, "w2", 1024);
+        mb.updateUsage(CT::Waveform, "w2");
 
         mb.setCurrentFrame(300);
         mb.updateUsage(CT::Waveform, "w1");
@@ -166,10 +184,13 @@ int main() {
         MemoryBudget mb;
         mb.setCurrentFrame(10);
         mb.registerEntry(CT::Metadata, "oldest", 1000);
+        mb.updateUsage(CT::Metadata, "oldest");
         mb.setCurrentFrame(20);
         mb.registerEntry(CT::Metadata, "middle", 1000);
+        mb.updateUsage(CT::Metadata, "middle");
         mb.setCurrentFrame(30);
         mb.registerEntry(CT::Metadata, "newest", 1000);
+        mb.updateUsage(CT::Metadata, "newest");
 
         auto evicted = mb.evictLRU(CT::Metadata, 1500);
         CHECK(evicted.size() == 2, "evict 2 entries to free 1500 bytes");
@@ -193,8 +214,10 @@ int main() {
 
         mb.setCurrentFrame(1);
         mb.registerEntry(CT::Metadata, "m1", 1000);
+        mb.updateUsage(CT::Metadata, "m1");
         mb.setCurrentFrame(2);
         mb.registerEntry(CT::Metadata, "m2", 800);
+        mb.updateUsage(CT::Metadata, "m2");
 
         // Budget is 2000, used is 1800. Adding 500 would be 2300 > 2000.
         // Should auto-evict m1 (oldest) to make room.

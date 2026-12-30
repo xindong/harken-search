@@ -13,7 +13,11 @@ SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
 WORKFLOW = (ROOT / "src/WaveformRebuildRecordWorkflow.cpp").read_text(
     encoding="utf-8"
 )
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+# The rebuild pump lives in WaveformRebuildJobs.cpp, split out of main.cpp.
+MAIN = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+)
 WINDOWS_MAIN = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
 WORKER = (ROOT / "src/AsyncWorker.cpp").read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -53,7 +57,7 @@ for owned in (
 ):
     assert owned in SOURCE, owned
 
-pump = function_body(MAIN, "static void PumpWaveformRebuild(AppState& state)")
+pump = function_body(MAIN, "void PumpWaveformRebuild(AppState& state)")
 assert MAIN.count("PersistPreviousWaveformRebuildFailure(") == 0
 assert WORKFLOW.count("PersistPreviousWaveformRebuildFailure(") == 1
 assert "DatabaseWaveformRebuildFailureSink failureSink(" in pump
@@ -137,7 +141,10 @@ assert binding.index("m_acceptFailureWrites ||") < binding.index("m_failureBindi
 submit = function_body(WORKER, "bool WaveformWorker::submitRequestInternal(")
 assert "req.failureBinding = m_failureBinding.load(" in submit
 assert "result.failureBinding = req.failureBinding" in producer
-mount = function_body(MAIN, "static bool MountFilePlayerDatabaseForInteractiveRefresh(")
+mount = function_body(
+    (ROOT / "src/FilePlayerDatabase.cpp").read_text(encoding="utf-8"),
+    "bool MountFilePlayerDatabaseForInteractiveRefresh(",
+)
 assert "state.waveformWorker.start(&state.database," in mount
 
 stop = function_body(WORKER, "void WaveformWorker::stop(")

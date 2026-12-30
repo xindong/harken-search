@@ -41,15 +41,6 @@ AppState* g_appState = nullptr;
 
 // Shortcut System Implementation
 
-bool KeyBinding::isPressed() const {
-    if (key == ImGuiKey_None) return false;
-    bool keyPressed = ImGui::IsKeyPressed(key);
-    bool modMatch = (ImGui::GetIO().KeyCtrl == ctrl) && 
-                    (ImGui::GetIO().KeyShift == shift) &&
-                    (ImGui::GetIO().KeyAlt == alt);
-    return keyPressed && modMatch;
-}
-
 std::string KeyBinding::toString() const {
     if (key == ImGuiKey_None) return L(Sc_KeyUnset);
     std::string s;
@@ -124,18 +115,6 @@ ShortcutEntry g_shortcuts[] = {
 };
 
 const int SHORTCUT_COUNT = sizeof(g_shortcuts) / sizeof(g_shortcuts[0]);
-
-bool IsShortcutPressed(ShortcutAction action) {
-    for (int i = 0; i < SHORTCUT_COUNT; i++) {
-        if (g_shortcuts[i].action == action) {
-            const KeyBinding& kb = (g_shortcuts[i].customKey.key != ImGuiKey_None) 
-                                   ? g_shortcuts[i].customKey 
-                                   : g_shortcuts[i].defaultKey;
-            return kb.isPressed();
-        }
-    }
-    return false;
-}
 
 std::string GetShortcutString(ShortcutAction action) {
     for (int i = 0; i < SHORTCUT_COUNT; i++) {
@@ -468,13 +447,6 @@ bool AppState::loadTabPreset(int presetIdx) {
 bool AppState::deleteTabPreset(int presetIdx) {
     if (presetIdx < 0 || presetIdx >= (int)tabPresets.size()) return false;
     tabPresets.erase(tabPresets.begin() + presetIdx);
-    return true;
-}
-
-bool AppState::renameTabPreset(int presetIdx, const std::string& newName) {
-    if (presetIdx < 0 || presetIdx >= (int)tabPresets.size()) return false;
-    if (newName.empty()) return false;
-    tabPresets[(size_t)presetIdx].name = newName;
     return true;
 }
 
@@ -1421,6 +1393,7 @@ void AppState::clearPendingWaveforms(bool cancelWorker) {
     waveformNormalPending.clear();
     waveformPendingSet.clear();
     visibleFilePaths.clear();
+    previousVisibleFilePaths.clear();
     // Drop the meter follow-up dedup set: any in-flight meterOnly request is
     // about to be cancelled below, so a stale entry would prevent the next
     // visible-mini result from re-enqueueing meter computation indefinitely.
@@ -1457,86 +1430,6 @@ void AppState::removePendingWaveform(const std::string& path) {
     if (itU != waveformUrgentPending.end()) waveformUrgentPending.erase(itU);
     auto itN = std::find(waveformNormalPending.begin(), waveformNormalPending.end(), path);
     if (itN != waveformNormalPending.end()) waveformNormalPending.erase(itN);
-}
-
-// 异步预读机制（鼠标悬停200ms后预读）
-
-void AppState::recordHoverStart(const std::string& filePath) {
-    if (filePath.empty()) return;
-
-    std::lock_guard<std::mutex> lock(hoverPrefetchMutex);
-    if (hoverPrefetchMap.count(filePath)) return;
-
-    // Evict oldest entries if at capacity
-    while (hoverPrefetchMap.size() >= MAX_HOVER_PREFETCH_MAP_SIZE) {
-        auto oldest = hoverPrefetchMap.begin();
-        for (auto it = hoverPrefetchMap.begin(); it != hoverPrefetchMap.end(); ++it) {
-            if (it->second.hoverStartTime < oldest->second.hoverStartTime)
-                oldest = it;
-        }
-        hoverPrefetchMap.erase(oldest);
-    }
-
-    HoverPrefetchEntry entry;
-    entry.filePath = filePath;
-    entry.hoverStartTime = std::chrono::steady_clock::now();
-    entry.prefetchRequested = false;
-    hoverPrefetchMap[filePath] = entry;
-}
-
-void AppState::recordHoverEnd(const std::string& filePath) {
-    if (filePath.empty()) return;
-    
-    std::lock_guard<std::mutex> lock(hoverPrefetchMutex);
-    hoverPrefetchMap.erase(filePath);
-}
-
-void AppState::processHoverPrefetch() {
-    auto now = std::chrono::steady_clock::now();
-    std::vector<std::string> toPrefetch;
-
-    {
-        std::lock_guard<std::mutex> lock(hoverPrefetchMutex);
-        // Purge expired entries (older than HOVER_PREFETCH_EXPIRE_SEC)
-        for (auto it = hoverPrefetchMap.begin(); it != hoverPrefetchMap.end(); ) {
-            auto ageSec = std::chrono::duration_cast<std::chrono::seconds>(
-                now - it->second.hoverStartTime).count();
-            if (ageSec > HOVER_PREFETCH_EXPIRE_SEC)
-                it = hoverPrefetchMap.erase(it);
-            else
-                ++it;
-        }
-        for (auto& [filePath, entry] : hoverPrefetchMap) {
-            if (entry.prefetchRequested) continue;
-            
-            auto hoverDuration = std::chrono::duration_cast<std::chrono::milliseconds>(
-                now - entry.hoverStartTime).count();
-            
-            if (hoverDuration >= HOVER_PREFETCH_DELAY_MS) {
-                // 检查是否已经在缓存中或正在处理
-                if (waveformCache.count(filePath) > 0) {
-                    hoverPrefetchMap.erase(filePath);
-                    continue;
-                }
-                if (waveformPendingSet.count(filePath) > 0) {
-                    hoverPrefetchMap.erase(filePath);
-                    continue;
-                }
-                if (waveformFailed.count(filePath) > 0) {
-                    hoverPrefetchMap.erase(filePath);
-                    continue;
-                }
-                
-                entry.prefetchRequested = true;
-                toPrefetch.push_back(filePath);
-            }
-        }
-    }
-    
-    // 将需要预读的文件加入队列（高优先级，插入到前面）
-    for (const auto& filePath : toPrefetch) {
-        addPendingWaveform(filePath, true);  // isVisible=true 表示高优先级
-    }
 }
 
 std::vector<AudioRecord> AppState::getSelectedRecords() const {

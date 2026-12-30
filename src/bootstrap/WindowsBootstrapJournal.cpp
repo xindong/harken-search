@@ -495,14 +495,6 @@ bool safeAbsoluteRoot(const std::string& value) {
     return true;
 }
 
-bool safeHealthToken(const std::string& value) {
-    if (value.size() != 64U) return false;
-    return std::all_of(value.begin(), value.end(), [](const unsigned char character) {
-        return std::isdigit(character) != 0 ||
-               (character >= 'a' && character <= 'f');
-    });
-}
-
 bool safeDigestOrEmpty(const std::string& value) {
     if (value.empty()) return true;
     if (value.size() != 64U) return false;

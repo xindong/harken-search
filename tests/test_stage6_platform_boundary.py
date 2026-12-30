@@ -275,13 +275,16 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("std::ifstream", body)
 
     def test_database_statistics_db_size_uses_regular_file_probe_pal(self) -> None:
+        # The unused statistics query was removed. The repair center helper is the
+        # remaining database-size probe, so the same checks now read its body.
         database = (ROOT / "src" / "Database.cpp").read_text(encoding="utf-8")
-        body = database.split("// DB file size", 1)[1].split(
-            "// Last scan timestamp", 1
-        )[0]
+        body = database.split(
+            "uint64_t FileSizeIfExistsForRepair(const fs::path& p) {", 1
+        )[1].split("\n}", 1)[0]
         self.assertIn("Platform::FileSystem::ProbeRegularFile", body)
         self.assertIn("sizeAvailable", body)
-        self.assertNotIn("fs::file_size", body)
+        self.assertIn("info.sizeBytes", body)
+        self.assertNotIn("fs::file_size", database)
 
     def test_database_folder_cover_mtime_uses_filesystem_pal(self) -> None:
         database = (ROOT / "src" / "Database.cpp").read_text(encoding="utf-8")
@@ -912,15 +915,18 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("GetTickCount64()", body)
 
     def test_main_ui_timers_use_monotonic_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-
-        self.assertIn('#include "platform/system.h"', source)
+        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        spectrogram_view = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "platform/system.h"', main)
+        self.assertIn('#include "platform/system.h"', spectrogram_view)
+        source = main + spectrogram_view
         self.assertEqual(2, source.count("Platform::MonotonicMilliseconds()"))
         self.assertNotIn("GetTickCount64()", source)
 
     def test_main_temp_drag_alias_lifecycle_uses_filesystem_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        cleanup = source.split("static void TrackTempDragFile", 1)[1].split("namespace drag_export", 1)[0]
+        source += (ROOT / "src" / "AudioTransferExport.cpp").read_text(encoding="utf-8")
+        cleanup = source.split("\nvoid TrackTempDragFile", 1)[1].split("namespace drag_export", 1)[0]
         self.assertIn("Platform::FileSystem::RemoveFile(g_tempDragFiles.front().path);", cleanup)
         self.assertIn("if (!g_tempDragFiles.front().owner)", cleanup)
         self.assertNotIn("DeleteFileW", cleanup)
@@ -1037,8 +1043,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_main_last_error_reads_use_system_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
         self.assertIn("Platform::LastSystemError()", source)
+        source += (ROOT / "src" / "AudioTransferExport.cpp").read_text(encoding="utf-8")
         unique_drag_body = source.split("static std::string MakeUniqueDragName", 1)[1].split(
-            "static void TrackTempDragFile", 1
+            "\nvoid TrackTempDragFile", 1
         )[0]
         self.assertNotIn("GetLastError()", source.replace(unique_drag_body, ""))
 
@@ -2781,7 +2788,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src/RecordRemovalWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "SelectedRecordActions.cpp")
+        )
 
         self.assertIn("FileDeletionOutcome DeleteFilesFromSystem(", header)
         for token in ("AppState", "imgui", "WindowsMain", "main.cpp"):
@@ -2791,7 +2801,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertIn("Platform::FileSystem::RemoveFile", source)
         self.assertIn("audioEngine.unload()", source)
         self.assertNotIn("beginTransaction()", main.split(
-            "static void RemoveRecordsFromDatabase(", 1
+            "void RemoveRecordsFromDatabase(", 1
         )[1].split("// Rename file on disk", 1)[0])
         self.assertEqual(
             1,
@@ -2810,10 +2820,12 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src/RecordRenameWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        wrapper = main.split("bool RenameFileOnDisk(AppState& state,", 1)[1].split(
-            "// Batch Rename Helper Functions", 1
-        )[0]
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "SelectedRecordActions.cpp")
+        )
+        # RenameFileOnDisk is the last function of SelectedRecordActions.cpp.
+        wrapper = main.split("bool RenameFileOnDisk(AppState& state,", 1)[1]
 
         self.assertIn("RecordRenameOutcome RenameFileAndDatabase(", header)
         for token in ("AppState", "imgui", "WindowsMain", "main.cpp"):
@@ -2834,7 +2846,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         header = (ROOT / "src/BatchRenamePolicy.h").read_text(encoding="utf-8")
         source = (ROOT / "src/BatchRenamePolicy.cpp").read_text(encoding="utf-8")
         app_state = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src/BatchEditPanel.cpp").read_text(encoding="utf-8")
         preview_start = main.find("static void GenerateBatchRenamePreview(AppState& state")
         preview_end = main.find("// Execute batch rename", preview_start)
         self.assertNotEqual(-1, preview_start)
@@ -2871,10 +2883,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src/BatchRenameExecutionWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        wrapper = main.split(
-            "static void ExecuteBatchRename(AppState& state)", 1
-        )[1].split("// Helper: check if folder name matches search", 1)[0]
+        panel = (ROOT / "src/BatchEditPanel.cpp").read_text(encoding="utf-8")
+        wrapper = panel.split("static void ExecuteBatchRename(AppState& state)", 1)[1]
 
         self.assertIn("std::vector<CompletedBatchRename> ExecuteEligibleRenames(", header)
         for token in (
@@ -2911,7 +2921,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         runtime_source = (ROOT / "src/BrowserSystemFolderSearchRuntime.cpp").read_text(
             encoding="utf-8"
         )
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "BrowserFolderTree.cpp", "FolderRemoval.cpp", "FolderTreeNode.cpp")
+        )
 
         for token in (
             "AppState",
@@ -2950,7 +2963,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src/BrowserSystemFolderSearchRuntime.cpp").read_text(
             encoding="utf-8"
         )
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "BrowserFolderTree.cpp")
+        )
 
         for token in (
             "AppState",
@@ -3783,8 +3799,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertIn("bool CopyFile(", header)
         self.assertIn('#include "platform/filesystem.h"', source)
         self.assertIn("Platform::FileSystem::IsDirectory", source)
-        self.assertGreaterEqual(source.count("Platform::FileSystem::CreateDirectories"), 2)
-        self.assertGreaterEqual(source.count("Platform::FileSystem::CopyFile"), 2)
+        # Only copyWavUtf8 copies files now; the unused copyWav twin was removed.
+        self.assertIn("Platform::FileSystem::CreateDirectories", source)
+        self.assertIn("Platform::FileSystem::CopyFile", source)
         for direct_io in ("fs::is_directory", "fs::create_directories", "fs::copy_file"):
             self.assertNotIn(direct_io, source)
 
@@ -3864,9 +3881,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         header = (ROOT / "src" / "platform" / "system.h").read_text(encoding="utf-8")
         win32 = (ROOT / "src" / "platform" / "system_win32.cpp").read_text(encoding="utf-8")
         macos = (ROOT / "src" / "platform" / "system_macos.mm").read_text(encoding="utf-8")
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "AudioTransferExport.cpp").read_text(encoding="utf-8")
         body = source.split("static std::string MakeUniqueDragName", 1)[1].split(
-            "static void TrackTempDragFile", 1
+            "\nvoid TrackTempDragFile", 1
         )[0]
 
         self.assertIn("bool CanOpenExclusiveWritePath(", header)
@@ -4140,9 +4157,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         )
 
     def test_main_thesaurus_save_preserves_binary_stream_semantics_through_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split("static void SaveThesaurusJson()", 1)[1].split(
-            "static void LoadThesaurusJson()", 1
+        source = (ROOT / "src" / "ThesaurusStore.cpp").read_text(encoding="utf-8")
+        body = source.split("void SaveThesaurusJson()", 1)[1].split(
+            "void LoadThesaurusJson()", 1
         )[0]
 
         self.assertIn("if (thes.readOnly) return;", body)
@@ -4155,7 +4172,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertLess(body.index("writer.Open("), body.index("GenerateThesaurusJson("))
 
     def test_main_key_value_load_reads_text_through_filesystem_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
         body = source.split(
             "static std::unordered_map<std::string, std::string> LoadKeyValueFile", 1
         )[1].split("static bool SaveAppSettingsKeyValueFile", 1)[0]
@@ -4185,7 +4202,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
         body = source.split("static bool PublishCurrentDevConfigToUserDefaults", 1)[
             1
-        ].split("static int64_t PathMtimeUnixSecondsMain", 1)[0]
+        ].split("// GetDatabaseDisplayNameUtf8", 1)[0]
 
         create_call = (
             "Platform::FileSystem::CreateDirectories("
@@ -4214,7 +4231,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_main_wav_bit_depth_uses_incremental_stream_reader_pal(self) -> None:
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
         body = source.split("static int GetWavBitDepthUtf8", 1)[1].split(
-            "// Custom ImGui Pitch Wheel Widget", 1
+            "// \u56fe\u7247\u89e3\u7801/\u5c01\u9762\u8bfb\u53d6/\u7eb9\u7406\u7f13\u5b58\u5df2\u8fc1\u79fb\u5230", 1
         )[0]
 
         self.assertIn("Platform::FileSystem::StreamReader file;", body)
@@ -4228,10 +4245,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("Utf8ToPathMain", body)
 
     def test_main_folder_name_guess_uses_directory_iterator_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "NamingRules.cpp").read_text(encoding="utf-8")
         body = source.split("static std::string GuessFolderNameByNamingTag", 1)[
             1
-        ].split("static void BuildFolderRenamePreview", 1)[0]
+        ].split("\nvoid BuildFolderRenamePreview", 1)[0]
 
         self.assertIn("Platform::FileSystem::DirectoryIterator iterator;", body)
         self.assertIn(
@@ -4249,8 +4266,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::recursive_directory_iterator", body)
 
     def test_main_folder_rename_preview_scan_uses_filesystem_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split("static void BuildFolderRenamePreview", 1)[1].split(
+        source = (ROOT / "src" / "NamingRules.cpp").read_text(encoding="utf-8")
+        body = source.split("\nvoid BuildFolderRenamePreview", 1)[1].split(
             "// Helper: Remove file extension", 1
         )[0]
         scan_body = body.split("// conflict detection", 1)[0]
@@ -4280,7 +4297,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(direct_io, scan_body)
 
     def test_rename_conflict_checks_use_filesystem_pal_at_their_owners(self) -> None:
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "BatchEditPanel.cpp", "NamingRules.cpp")
+        )
         policy = (ROOT / "src/BatchRenamePolicy.cpp").read_text(encoding="utf-8")
         workflow = (ROOT / "src/RecordRenameWorkflow.cpp").read_text(
             encoding="utf-8"
@@ -4345,9 +4365,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::file_size", body)
 
     def test_main_thesaurus_load_uses_filesystem_pal_with_legacy_fallback(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split("static void LoadThesaurusJson() {", 1)[1].split(
-            "static std::vector<std::string> SplitThesaurusWords", 1
+        source = (ROOT / "src" / "ThesaurusStore.cpp").read_text(encoding="utf-8")
+        body = source.split("void LoadThesaurusJson() {", 1)[1].split(
+            "std::vector<std::string> SplitThesaurusWords", 1
         )[0]
 
         ensure_call = "Platform::HarkenUserData::EnsureThesaurusFileUtf8(GetExeDirUtf8())"
@@ -4430,8 +4450,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("std::error_code", body)
 
     def test_main_theme_trace_uses_filesystem_append_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split("static void AppendThemeTraceLineMain", 1)[1].split(
+        source = (ROOT / "src" / "AppThemeApply.cpp").read_text(encoding="utf-8")
+        body = source.split("void AppendThemeTraceLineMain", 1)[1].split(
             "static void LogThemeStockSwitchSnapshot", 1
         )[0]
 
@@ -4443,9 +4463,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertIn("catch (...)", body)
 
     def test_main_key_value_save_uses_binary_stream_pal_without_format_change(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
         body = source.split("static bool SaveAppSettingsKeyValueFile", 1)[1].split(
-            "// Helper:", 1
+            "\nvoid PushRecentDbPath(", 1
         )[0]
 
         self.assertIn("harken::settings::SaveKeyValueFile(pathUtf8,items)", body)
@@ -4972,9 +4992,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
 
     def test_main_unique_drag_name_preserves_exclusive_probe_semantics(self) -> None:
         win32 = (ROOT / "src" / "platform" / "system_win32.cpp").read_text(encoding="utf-8")
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "AudioTransferExport.cpp").read_text(encoding="utf-8")
         body = source.split("static std::string MakeUniqueDragName", 1)[1].split(
-            "static void TrackTempDragFile", 1
+            "\nvoid TrackTempDragFile", 1
         )[0]
         pal_body = win32.split("bool CanOpenExclusiveWritePath", 1)[1].split(
             "namespace {", 1
@@ -6223,11 +6243,11 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("MultiByteToWideChar", source)
 
     def test_main_browser_folder_queries_use_directory_iterator_pal(self) -> None:
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        tree = (ROOT / "src" / "BrowserFolderTree.cpp").read_text(encoding="utf-8")
         runtime = (ROOT / "src/BrowserSystemFolderSearchRuntime.cpp").read_text(
             encoding="utf-8"
         )
-        body = main.split("static BrowserSystemFolderCacheEntry& GetBrowserSystemFolderChildren", 1)[1].split(
+        body = tree.split("static BrowserSystemFolderCacheEntry& GetBrowserSystemFolderChildren", 1)[1].split(
             "static std::vector<aura::browser::SystemFolderSearchRoot> BrowserSystemFolderSearchRoots", 1
         )[0]
         self.assertIn("Platform::FileSystem::DirectoryIterator", body + runtime)
@@ -6395,7 +6415,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn('#include "platform/filesystem.h"', source)
-        metadata = source.split("static bool SaveInfoMetadataDraft(", 1)[1].split(
+        info_edit = (ROOT / "src" / "InfoMetadataEdit.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "platform/filesystem.h"', info_edit)
+        metadata = info_edit.split("static bool SaveInfoMetadataDraft(", 1)[1].split(
             "void RenderInfoMetadataLeavePrompt(", 1
         )[0]
         self.assertIn("Platform::FileSystem::Exists(original.filePath)", metadata)
@@ -6409,7 +6431,9 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::exists", relink_source)
         self.assertIn("state.metadataBatchMode ? MetadataUndoKind::BatchEdit : MetadataUndoKind::Edit", metadata)
         self.assertIn("for(const auto& original:state.infoEditRecords)", metadata)
-        rescan_adapter = source.split(
+        actions = (ROOT / "src" / "SelectedRecordActions.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "platform/filesystem.h"', actions)
+        rescan_adapter = actions.split(
             "class AppSelectedRecordRescanOperationPort", 1
         )[1].split("#ifdef _WIN32", 1)[0]
         self.assertIn("Platform::FileSystem::ProbeRegularFile(filePath)", rescan_adapter)
@@ -6466,16 +6490,16 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("std::filesystem::recursive_directory_iterator", body)
 
     def test_main_path_mtime_uses_filesystem_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         body = source.split("static int64_t PathMtimeUnixSecondsMain", 1)[1].split(
-            "// GetDatabaseDisplayNameUtf8", 1
+            "void StartCoverBatchPaste(", 1
         )[0]
         self.assertIn("Platform::FileSystem::LastWriteTimeUnixSeconds(PathToUtf8Main(p))", body)
         self.assertNotIn("fs::exists", body)
         self.assertNotIn("fs::last_write_time", body)
 
     def test_main_rescan_file_stats_use_filesystem_pal(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "SelectedRecordActions.cpp").read_text(encoding="utf-8")
         body = source.split("class AppSelectedRecordRescanOperationPort", 1)[1].split(
             "#ifdef _WIN32", 1
         )[0]
@@ -6487,10 +6511,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::last_write_time", body)
 
     def test_cover_rebuild_mtime_uses_pal_fallback_without_preflight(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         body = source.split(
             "class AppCoverRebuildFolderLookupPort", 1
-        )[1].split("static void PumpCoverRebuild", 1)[0]
+        )[1].split("void PumpCoverRebuild", 1)[0]
         self.assertIn("PathMtimeUnixSecondsMain(Utf8ToPathMain(folderSrcPath))", body)
         self.assertNotIn("fs::exists", body)
 
@@ -6505,23 +6529,12 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("fs::is_regular_file", body)
 
     def test_main_waveform_diagnostic_totals_use_standard_uint64(self) -> None:
+        # The unused waveform diagnostics were removed, so the guard covers the whole file.
         source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split("const int wfCh = wfPtr ?", 1)[1].split(
-            "#endif", 1
-        )[0]
-        self.assertIn("const uint64_t wfImpliedTotal", body)
-        self.assertIn("uint64_t cursorFrames", body)
-        self.assertIn("static_cast<uint64_t>(wfSpp)", body)
-        self.assertIn("static_cast<uint64_t>(wfFrames)", body)
-        self.assertIn("static_cast<uint64_t>(playPos * (float)fileInfo.totalFrames)", body)
-        self.assertNotIn("ma_uint64 wfImpliedTotal", body)
-        self.assertNotIn("ma_uint64 cursorFrames", body)
-        self.assertNotIn("(ma_uint64)wfSpp", body)
-        self.assertNotIn("(ma_uint64)wfFrames", body)
-        self.assertNotIn("(ma_uint64)(playPos", body)
+        self.assertNotIn("ma_uint64", source)
 
     def test_main_leading_silence_loop_indices_use_standard_types(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "LeadingSilenceSkip.cpp").read_text(encoding="utf-8")
         body = source.split("static bool DetectLeadingSilenceFromSourceFile", 1)[1].split(
             "void MaybeSkipLeadingSilence", 1
         )[0]
@@ -6555,11 +6568,12 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("for (ma_uint32 ch = 0;", body)
 
     def test_main_decoder_scalar_types_use_standard_uint32(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "LeadingSilenceSkip.cpp").read_text(encoding="utf-8")
         silence_body = source.split("static bool DetectLeadingSilenceFromSourceFile", 1)[1].split(
             "void MaybeSkipLeadingSilence", 1
         )[0]
-        spectrogram_body = source.split("static bool GenerateSpectrogramPixels", 1)[1].split(
+        spectrogram_view = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
+        spectrogram_body = spectrogram_view.split("static bool GenerateSpectrogramPixels", 1)[1].split(
             "if (outDecodedFrames)", 1
         )[0]
 
@@ -6573,7 +6587,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("const ma_uint32 decodeSR", spectrogram_body)
 
     def test_main_spectrogram_downmix_indices_use_standard_types(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
         body = source.split("static bool GenerateSpectrogramPixels", 1)[1].split(
             "if (outDecodedFrames)", 1
         )[0]
@@ -6583,7 +6597,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("for (ma_uint32 c = 0;", body)
 
     def test_main_spectrogram_channel_count_uses_standard_type(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
         body = source.split("static bool GenerateSpectrogramPixels", 1)[1].split(
             "if (outDecodedFrames)", 1
         )[0]
@@ -6599,7 +6613,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_main_spectrogram_decoder_reads_use_data_source_boundary(self) -> None:
         header = (ROOT / "src" / "platform" / "audio_data_source.h").read_text(encoding="utf-8")
         backend = (ROOT / "src" / "platform" / "audio_data_source_miniaudio.cpp").read_text(encoding="utf-8")
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
         body = source.split("static bool GenerateSpectrogramPixels", 1)[1].split(
             "if (outDecodedFrames)", 1
         )[0]
@@ -6625,9 +6639,14 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
     def test_main_decoder_cleanup_uses_data_source_boundary(self) -> None:
         header = (ROOT / "src" / "platform" / "audio_data_source.h").read_text(encoding="utf-8")
         backend = (ROOT / "src" / "platform" / "audio_data_source_miniaudio.cpp").read_text(encoding="utf-8")
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        spectrogram_view = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "platform/audio_data_source.h"', main)
+        leading_silence = (ROOT / "src" / "LeadingSilenceSkip.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "platform/audio_data_source.h"', spectrogram_view)
+        self.assertIn('#include "platform/audio_data_source.h"', leading_silence)
+        source = main + spectrogram_view + leading_silence
 
-        self.assertIn('#include "platform/audio_data_source.h"', source)
         self.assertIn("void UninitializeDecoder(BorrowedDecoder decoder) noexcept;", header)
         self.assertIn("OperationResult InitializeDecoderFromFileWithFormat(", header)
         self.assertIn("OperationResult InitializeDecoderFromFileWithFormat(", backend)
@@ -6718,7 +6737,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("ma_decoder_init_file(", body)
 
     def test_main_spectrogram_engine_rate_snapshot_uses_standard_type(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        source = (ROOT / "src" / "SpectrogramView.cpp").read_text(encoding="utf-8")
         body = source.split("const std::string reqPath = s_requestedPath", 1)[1].split(
             "s_future = std::async", 1
         )[0]
@@ -6730,15 +6749,6 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             "const ma_uint32 reqEngineSR = state.audioEngine.getEngineSampleRate();",
             body,
         )
-
-    def test_main_waveform_alignment_diagnostic_uses_standard_width_arithmetic(self) -> None:
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        body = source.split('"ALIGN: totalF=', 1)[1].split("#endif", 1)[0]
-        self.assertIn(
-            "(uint64_t)dSpp * (uint64_t)dPeaks",
-            body,
-        )
-        self.assertNotIn("(ma_uint64)dSpp * (ma_uint64)dPeaks", body)
 
     def test_windows_main_spectrogram_cache_uses_standard_frame_count(self) -> None:
         source = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
@@ -6812,7 +6822,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("SetThreadPriority(", registry_body)
 
     def test_file_player_deferred_db_warmup_runtime_owns_async_session(self) -> None:
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src" / "FilePlayerDatabase.cpp").read_text(encoding="utf-8")
         runtime = (ROOT / "src/FilePlayerDeferredDbWarmupRuntime.cpp").read_text(
             encoding="utf-8"
         )
@@ -6820,8 +6830,8 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         warmup_body = main.split(
-            "static void StartFilePlayerDeferredDbWarmup", 1
-        )[1].split("static bool MountFilePlayerDatabaseForInteractiveRefresh", 1)[0]
+            "void StartFilePlayerDeferredDbWarmup", 1
+        )[1].split("bool MountFilePlayerDatabaseForInteractiveRefresh", 1)[0]
 
         self.assertEqual(1, operation.count("Platform::SetThreadBackgroundPriority()"))
         self.assertNotIn("SetThreadPriority(", operation)
@@ -6840,16 +6850,17 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(removed, warmup_body)
 
     def test_file_player_database_open_workflow_owns_fallback_policy(self) -> None:
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src" / "FilePlayerDatabase.cpp").read_text(encoding="utf-8")
         core = (ROOT / "src/FilePlayerDatabaseOpenWorkflow.cpp").read_text(
             encoding="utf-8"
         )
         adapter = (ROOT / "src/FilePlayerDatabaseOpenAdapter.cpp").read_text(
             encoding="utf-8"
         )
+        # The mount is the last function of FilePlayerDatabase.cpp.
         mount_body = main.split(
-            "static bool MountFilePlayerDatabaseForInteractiveRefresh", 1
-        )[1].split("void RefreshSearchResults", 1)[0]
+            "bool MountFilePlayerDatabaseForInteractiveRefresh", 1
+        )[1]
 
         self.assertIn("fallbackPathUtf8 == result.activePathUtf8", core)
         self.assertIn("result.fallbackAttempted = true", core)
@@ -6870,7 +6881,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertIn(retained, mount_body)
 
     def test_database_switch_worker_runtime_owns_thread_publication(self) -> None:
-        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "DatabaseSwitch.cpp")
+        )
         runtime = (ROOT / "src/DatabaseSwitchWorkerRuntime.cpp").read_text(
             encoding="utf-8"
         )
@@ -6902,7 +6916,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertIn(delegated, switch_body)
 
     def test_database_switch_blocking_operation_owns_order(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "DatabaseSwitch.cpp")
+        )
         operation = (ROOT / "src/DatabaseSwitchBlockingOperation.cpp").read_text(
             encoding="utf-8"
         )
@@ -6930,7 +6947,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("state.database.open(state.pendingDbPath, true)", main)
 
     def test_database_session_view_state_reset_owns_pure_ui_state(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
         source = (ROOT / "src/DatabaseSessionViewStateReset.cpp").read_text(
             encoding="utf-8"
         )
@@ -6969,7 +6986,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_database_session_scan_state_reset_owns_scan_presentation_state(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
         source = (ROOT / "src/DatabaseSessionScanStateReset.cpp").read_text(
             encoding="utf-8"
         )
@@ -7011,7 +7028,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_database_session_media_cache_reset_owns_session_media_invalidation(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
         source = (ROOT / "src/DatabaseSessionMediaCacheReset.cpp").read_text(
             encoding="utf-8"
         )
@@ -7054,7 +7071,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_runtime_state_owns_reset_and_private_modes(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp", "WaveformRebuildJobs.cpp", "DatabaseSwitch.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildRuntimeState.h").read_text(
             encoding="utf-8"
         )
@@ -7086,7 +7106,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_batch_selector_owns_database_query_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildBatchSelector.h").read_text(
             encoding="utf-8"
         )
@@ -7097,7 +7120,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         pump = self._function_body(
-            main, "static void PumpWaveformRebuild(AppState& state)"
+            main, "void PumpWaveformRebuild(AppState& state)"
         )
 
         self.assertEqual(main.count("SelectWaveformRebuildBatch("), 0)
@@ -7130,7 +7153,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_failure_persistence_owns_previous_failure_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildFailurePersistence.h").read_text(
             encoding="utf-8"
         )
@@ -7141,7 +7167,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         pump = self._function_body(
-            main, "static void PumpWaveformRebuild(AppState& state)"
+            main, "void PumpWaveformRebuild(AppState& state)"
         )
 
         self.assertEqual(main.count("PersistPreviousWaveformRebuildFailure("), 0)
@@ -7174,7 +7200,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_request_submission_owns_worker_routing(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildRequestSubmission.h").read_text(
             encoding="utf-8"
         )
@@ -7188,10 +7217,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             ROOT / "src/SelectedWaveformRebuildWorkflow.cpp"
         ).read_text(encoding="utf-8")
         full_pump = self._function_body(
-            main, "static void PumpWaveformRebuild(AppState& state)"
+            main, "void PumpWaveformRebuild(AppState& state)"
         )
         selected_pump = self._function_body(
-            main, "static void PumpSelectedWaveformRebuild(AppState& state)"
+            main, "void PumpSelectedWaveformRebuild(AppState& state)"
         )
 
         self.assertEqual(main.count("SubmitWaveformRebuildRequest("), 0)
@@ -7224,7 +7253,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_adaptive_mini_format_finalization_owns_terminal_transitions(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/AdaptiveMiniWaveformFormatFinalization.h").read_text(
             encoding="utf-8"
         )
@@ -7238,10 +7270,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             ROOT / "src/WaveformRebuildCancellationRecovery.cpp"
         ).read_text(encoding="utf-8")
         start = self._function_body(
-            main, "static void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
+            main, "void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
         )
         pump = self._function_body(
-            main, "static void PumpWaveformRebuild(AppState& state)"
+            main, "void PumpWaveformRebuild(AppState& state)"
         )
 
         self.assertEqual(main.count("FinalizeAdaptiveMiniWaveformFormat("), 1)
@@ -7274,7 +7306,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_adaptive_mini_format_preparation_owns_database_decision(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp")
+        )
         header = (ROOT / "src/AdaptiveMiniWaveformFormatPreparation.h").read_text(
             encoding="utf-8"
         )
@@ -7282,7 +7317,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         start = self._function_body(
-            main, "static void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
+            main, "void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
         )
 
         self.assertEqual(main.count("PrepareAdaptiveMiniWaveformFormat("), 1)
@@ -7313,7 +7348,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_adaptive_mini_rebuild_activation_owns_success_transition(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildControl.cpp")
+        )
         header = (ROOT / "src/AdaptiveMiniWaveformRebuildActivation.h").read_text(
             encoding="utf-8"
         )
@@ -7321,7 +7359,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         start = self._function_body(
-            main, "static void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
+            main, "void MaybeStartAdaptiveMiniWaveformFormatUpgrade(AppState& state)"
         )
 
         self.assertEqual(main.count("ActivateAdaptiveMiniWaveformRebuild("), 1)
@@ -7355,10 +7393,13 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_pump_gate_owns_admission_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildPumpGate.h").read_text(encoding="utf-8")
         source = (ROOT / "src/WaveformRebuildPumpGate.cpp").read_text(encoding="utf-8")
-        pump = self._function_body(main, "static void PumpWaveformRebuild(AppState& state)")
+        pump = self._function_body(main, "void PumpWaveformRebuild(AppState& state)")
 
         self.assertEqual(main.count("EvaluateWaveformRebuildCapacityGate("), 1)
         self.assertEqual(main.count("ShouldSampleWaveformRebuildDrain("), 1)
@@ -7395,14 +7436,17 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_record_workflow_owns_record_transition(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildRecordWorkflow.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/WaveformRebuildRecordWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        pump = self._function_body(main, "static void PumpWaveformRebuild(AppState& state)")
+        pump = self._function_body(main, "void PumpWaveformRebuild(AppState& state)")
 
         self.assertEqual(pump.count("ProcessNextWaveformRebuildRecord("), 1)
         for removed in (
@@ -7439,14 +7483,17 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_batch_lifecycle_owns_load_transaction(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/WaveformRebuildBatchLifecycle.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/WaveformRebuildBatchLifecycle.cpp").read_text(
             encoding="utf-8"
         )
-        pump = self._function_body(main, "static void PumpWaveformRebuild(AppState& state)")
+        pump = self._function_body(main, "void PumpWaveformRebuild(AppState& state)")
 
         self.assertEqual(pump.count("LoadWaveformRebuildBatchLifecycle("), 1)
         for removed in (
@@ -7477,7 +7524,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_waveform_rebuild_cancellation_recovery_owns_cancel_transaction(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (
             ROOT / "src/WaveformRebuildCancellationRecovery.h"
         ).read_text(encoding="utf-8")
@@ -7487,7 +7537,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         adapter = (
             ROOT / "src/WaveformRebuildCancellationRecoveryStateAdapter.cpp"
         ).read_text(encoding="utf-8")
-        pump = self._function_body(main, "static void PumpWaveformRebuild(AppState& state)")
+        pump = self._function_body(main, "void PumpWaveformRebuild(AppState& state)")
         cancel = pump.split("if (state.waveformRebuildCancel)", 1)[1].split(
             "const int capacityWorkerPending", 1
         )[0]
@@ -7526,7 +7576,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_scan_waveform_backfill_drain_owns_state_machine(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/ScanWaveformBackfillDrainWorkflow.h").read_text(
             encoding="utf-8"
         )
@@ -7534,7 +7587,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         pump = self._function_body(
-            main, "static void PumpScanWaveformBackfillQueue(AppState& state)"
+            main, "void PumpScanWaveformBackfillQueue(AppState& state)"
         )
 
         self.assertEqual(pump.count("DrainScanWaveformBackfillQueue("), 1)
@@ -7574,7 +7627,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_selected_waveform_rebuild_workflow_owns_state_machine(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+        )
         header = (ROOT / "src/SelectedWaveformRebuildWorkflow.h").read_text(
             encoding="utf-8"
         )
@@ -7582,7 +7638,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             encoding="utf-8"
         )
         pump = self._function_body(
-            main, "static void PumpSelectedWaveformRebuild(AppState& state)"
+            main, "void PumpSelectedWaveformRebuild(AppState& state)"
         )
 
         self.assertEqual(
@@ -7637,7 +7693,10 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_selected_record_rescan_workflow_owns_domain_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = "\n".join(
+            (ROOT / "src" / name).read_text(encoding="utf-8")
+            for name in ("main.cpp", "SelectedRecordActions.cpp")
+        )
         header = (ROOT / "src/SelectedRecordRescanWorkflow.h").read_text(
             encoding="utf-8"
         )
@@ -7646,7 +7705,7 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         )
         batch = self._function_body(
             main,
-            "static void RescanSelectedFiles(AppState& state, "
+            "void RescanSelectedFiles(AppState& state, "
             "const std::vector<AudioRecord>& records)",
         )
 
@@ -7885,14 +7944,14 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_cover_batch_operation_workflow_owns_transaction_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/CoverBatchOperationWorkflow.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/CoverBatchOperationWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        pump = main.split("static void PumpCoverBatchOperation(AppState& state)", 1)[
+        pump = jobs.split("void PumpCoverBatchOperation(AppState& state)", 1)[
             1
         ].split("// Explicit physical embedding", 1)[0]
 
@@ -7932,14 +7991,14 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_embed_metadata_batch_runtime_owns_future_lifecycle(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/EmbedMetadataBatchRuntime.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/EmbedMetadataBatchRuntime.cpp").read_text(
             encoding="utf-8"
         )
-        pump = main.split("static void PumpEmbedMetadataBatch(AppState& state)", 1)[
+        pump = jobs.split("void PumpEmbedMetadataBatch(AppState& state)", 1)[
             1
         ].split("// ", 1)[0]
 
@@ -7966,16 +8025,15 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_cover_rebuild_record_processor_owns_record_policy(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/CoverRebuildRecordProcessor.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/CoverRebuildRecordProcessor.cpp").read_text(
             encoding="utf-8"
         )
-        pump = main.split("static void PumpCoverRebuild(AppState& state)", 1)[
-            1
-        ].split("// --- Rebuild all waveform caches", 1)[0]
+        # PumpCoverRebuild is the last function of CoverMetadataJobs.cpp.
+        pump = jobs.split("void PumpCoverRebuild(AppState& state)", 1)[1]
         self.assertEqual(
             pump.count("aura::cover_rebuild::ProcessCoverRebuildRecord("), 1
         )
@@ -7993,16 +8051,15 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_cover_rebuild_lifecycle_workflow_owns_terminal_order(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/CoverRebuildLifecycleWorkflow.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/CoverRebuildLifecycleWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        pump = main.split("static void PumpCoverRebuild(AppState& state)", 1)[
-            1
-        ].split("// --- Rebuild all waveform caches", 1)[0]
+        # PumpCoverRebuild is the last function of CoverMetadataJobs.cpp.
+        pump = jobs.split("void PumpCoverRebuild(AppState& state)", 1)[1]
         self.assertEqual(
             pump.count("aura::cover_rebuild::ResolveCoverRebuildLifecycle("), 2
         )
@@ -8032,16 +8089,15 @@ class Stage6PlatformBoundaryContract(unittest.TestCase):
         self.assertNotIn("SetThreadPriority(", probe_body)
 
     def test_cover_rebuild_batch_commit_owns_database_batch_order(self) -> None:
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        jobs = (ROOT / "src/CoverMetadataJobs.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/CoverRebuildBatchCommitWorkflow.h").read_text(
             encoding="utf-8"
         )
         source = (ROOT / "src/CoverRebuildBatchCommitWorkflow.cpp").read_text(
             encoding="utf-8"
         )
-        pump = main.split("static void PumpCoverRebuild(AppState& state)", 1)[
-            1
-        ].split("// --- Rebuild all waveform caches", 1)[0]
+        # PumpCoverRebuild is the last function of CoverMetadataJobs.cpp.
+        pump = jobs.split("void PumpCoverRebuild(AppState& state)", 1)[1]
         self.assertEqual(
             pump.count("aura::cover_rebuild::CommitCoverRebuildBatch("), 1
         )

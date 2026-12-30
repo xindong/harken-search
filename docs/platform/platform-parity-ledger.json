@@ -491,6 +491,34 @@
   },
   {
    "kind": "windows-only-block",
+   "key": "src/MiniWaveTextureCache.cpp|#ifndef WINGDIAPI|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/MiniWaveTextureCache.cpp|#ifdef ARIS_DEFINED_APIENTRY|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/DatabaseSwitch.cpp|#ifndef WINGDIAPI|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/DatabaseSwitch.cpp|#ifdef ARIS_DEFINED_APIENTRY|1",
+   "status": "mac-not-needed",
+   "feature": "头文件宏",
+   "reason": "Windows 头文件宏处理（NOMINMAX/WIN32_LEAN_AND_MEAN/取消冲突宏/引入 windows.h），Mac 不需要"
+  },
+  {
+   "kind": "windows-only-block",
    "key": "src/CubaseAdapter.cpp|Platform::SleepMilliseconds(static_cast<uint32_t>(pollIntervalMs));|1",
    "status": "mac-not-needed",
    "feature": "发送到 Cubase 时等待对方响应",
@@ -619,13 +647,6 @@
    "status": "mac-not-needed",
    "feature": "显示用反斜杠",
    "reason": "Windows 路径写法（盘符、反斜杠、\\\\?\\ 长路径、UNC），Mac 路径没有这些形式"
-  },
-  {
-   "kind": "windows-only-block",
-   "key": "src/HarkenSearchIcons.cpp|std::string base = Platform::GetExeDir() + \"\\\\assets\\\\icons\\\\brand\\\\\";|1",
-   "status": "mac-not-needed",
-   "feature": "品牌图标路径",
-   "reason": "DrawBrandIcon 两端都没有调用者（死代码）；Mac 的字标走 ResolveLogoPath"
   },
   {
    "kind": "windows-only-block",
@@ -851,7 +872,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|add(\"Pro Tools\", \"ProTools.exe\", DawSendMode::LaunchExe);|1",
+   "key": "src/AppSettingsStore.cpp|add(\"Pro Tools\", \"ProTools.exe\", DawSendMode::LaunchExe);|1",
    "status": "mac-not-needed",
    "feature": "多宿主默认目标",
    "reason": "第一版不带，用户 2026-12-28 定；三款宿主发送另由 Hold 卡 REQ-20261228-MAC-DAW-PROTOOLS-CUBASE-NUENDO 跟踪"
@@ -879,7 +900,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|static bool ParseBool(const std::string& v, bool defVal) {|1",
+   "key": "src/AppSettingsStore.cpp|static bool ParseBool(const std::string& v, bool defVal) {|1",
    "status": "aligned",
    "feature": "读设置文件的工具函数",
    "mac": "Mac 用 Utils.cpp 的同名共享实现"
@@ -893,7 +914,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::string& pathUtf8) {|1",
+   "key": "src/AppSettingsStore.cpp|static std::unordered_map<std::string, std::string> LoadKeyValueFile(const std::string& pathUtf8) {|1",
    "status": "aligned",
    "feature": "读设置文件的工具函数",
    "mac": "Mac 用 Utils.cpp 的同名共享实现"
@@ -914,7 +935,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|static std::string SanitizeWindowsName(std::string name) {|1",
+   "key": "src/NamingRules.cpp|static std::string SanitizeWindowsName(std::string name) {|1",
    "status": "mac-not-needed",
    "feature": "Windows 文件名清洗",
    "reason": "去掉 Windows 文件名非法字符 <>:\"/\\|?*，调用点都在 Windows 分支"
@@ -970,14 +991,21 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|state.needsDatabaseRefresh = true;|1",
+   "key": "src/MissingRecordsCleanup.cpp|state.needsDatabaseRefresh = true;|1",
    "status": "aligned",
    "feature": "扫描结束后刷新列表",
    "mac": "Mac 走同处 __APPLE__ 分支的 macMissingRecordsRefreshGeneration 刷新"
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|static int ProcessSelectedRecordRescanSEH(|1",
+   "key": "src/SelectedRecordActions.cpp|#include <excpt.h>|1",
+   "status": "mac-not-needed",
+   "feature": "重扫选中记录的崩溃保护",
+   "reason": "Windows 结构化异常（SEH），Mac 没有对应语法"
+  },
+  {
+   "kind": "windows-only-block",
+   "key": "src/SelectedRecordActions.cpp|static int ProcessSelectedRecordRescanSEH(|1",
    "status": "mac-not-needed",
    "feature": "重扫选中记录的崩溃保护",
    "reason": "Windows 结构化异常（SEH），Mac 没有对应语法"
@@ -1314,7 +1342,7 @@
   },
   {
    "kind": "windows-only-block",
-   "key": "src/main.cpp|std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\\\');|1",
+   "key": "src/AudioTransferExport.cpp|std::replace(normalizedPath.begin(), normalizedPath.end(), '/', '\\\\');|1",
    "status": "mac-not-needed",
    "feature": "拖出/发送的路径写法",
    "reason": "BuildTransferPayloadForPaths 只在 Windows 把 / 换成反斜杠；macOS 用原生 / 路径，换了反而指向不存在的文件（BUG-20261221-MAC-LIST-DRAG-OUT）"
@@ -1442,14 +1470,6 @@
   {
    "kind": "shared-block",
    "key": "src/main.cpp|NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});|1",
-   "status": "aligned",
-   "feature": "插件拖出的声音落到列表、播放列表和波形",
-   "card": "REQ-20261227-MAC-PLUGIN-HOST",
-   "mac": "src/main.cpp 的共用插件宿主代码，Mac 和 Windows 同时编译"
-  },
-  {
-   "kind": "shared-block",
-   "key": "src/main.cpp|NotePluginPlace(HK_DROP_PLAYER, {waveformPos, ImVec2(waveformPos.x + waveformWidth, waveformPos.y + waveformHeight)});|2",
    "status": "aligned",
    "feature": "插件拖出的声音落到列表、播放列表和波形",
    "card": "REQ-20261227-MAC-PLUGIN-HOST",

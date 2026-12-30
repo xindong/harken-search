@@ -5990,6 +5990,17 @@ endif()
 add_test(NAME TestSimilarAnalysisReportLayout COMMAND TestSimilarAnalysisReportLayout)
 aura_set_test_labels(TestSimilarAnalysisReportLayout ui)
 
+add_executable(TestSimilarSoundsHeaderLayout EXCLUDE_FROM_ALL
+    tests/test_similar_sounds_header_layout.cpp
+    ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp)
+target_include_directories(TestSimilarSoundsHeaderLayout PRIVATE src ${IMGUI_DIR})
+if(MSVC)
+    target_compile_options(TestSimilarSoundsHeaderLayout PRIVATE /utf-8)
+endif()
+add_test(NAME TestSimilarSoundsHeaderLayout COMMAND TestSimilarSoundsHeaderLayout)
+aura_set_test_labels(TestSimilarSoundsHeaderLayout ui)
+
 add_executable(TestConsentManager EXCLUDE_FROM_ALL
     tests/test_consent_manager.cpp
     src/ConsentManager.cpp
@@ -7177,6 +7188,15 @@ set_tests_properties(TestCoreWorkspaceStyleBoundary PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 aura_set_test_labels(TestCoreWorkspaceStyleBoundary core)
+add_test(
+    NAME TestMainCppSplitGuards
+    COMMAND ${Python3_EXECUTABLE} -m pytest -q
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_main_cpp_split_guards.py
+)
+set_tests_properties(TestMainCppSplitGuards PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+aura_set_test_labels(TestMainCppSplitGuards core)
 
 add_executable(TestAuditionFrontendController EXCLUDE_FROM_ALL
     tests/test_audition_frontend_controller.cpp

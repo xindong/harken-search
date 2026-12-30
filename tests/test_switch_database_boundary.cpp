@@ -62,11 +62,13 @@ static bool occursBefore(const std::string& body,
 int main() {
 #ifdef AURA_SOURCE_DIR
     const char* mainCpp = AURA_SOURCE_DIR "/src/main.cpp";
+    const char* databaseSwitchCpp = AURA_SOURCE_DIR "/src/DatabaseSwitch.cpp";
     const char* audioEngineCpp = AURA_SOURCE_DIR "/src/AudioEngine.cpp";
     const char* macHost = AURA_SOURCE_DIR "/src/platform/macos_app_host.mm";
     const char* frameLoop = AURA_SOURCE_DIR "/src/AppFrameLoop.cpp";
 #else
     const char* mainCpp = "src/main.cpp";
+    const char* databaseSwitchCpp = "src/DatabaseSwitch.cpp";
     const char* audioEngineCpp = "src/AudioEngine.cpp";
     const char* macHost = "src/platform/macos_app_host.mm";
     const char* frameLoop = "src/AppFrameLoop.cpp";
@@ -113,13 +115,15 @@ int main() {
     check(mainSource.find("SwitchDatabase(state, p);") != std::string::npos,
           "SEMANTIC: Ctrl+O/menu open-database paths use the in-process switch flow");
 
+    const std::string switchSource = readTextFile(databaseSwitchCpp);
+    check(!switchSource.empty(), "DatabaseSwitch.cpp source is readable");
     const std::string switchBody = extractFunctionBody(
-        mainSource,
-        "static bool SwitchDatabase(AppState& state,");
+        switchSource,
+        "bool SwitchDatabase(AppState& state,");
     check(!switchBody.empty(), "SwitchDatabase body can be inspected");
 
     const std::string pumpBody = extractFunctionBody(
-        mainSource,
+        switchSource,
         "void PumpDatabaseSwitchIfPending(AppState& state)");
     check(!pumpBody.empty(), "PumpDatabaseSwitchIfPending body can be inspected");
 

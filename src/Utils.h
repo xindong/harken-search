@@ -61,10 +61,6 @@ std::string SanitizeWindowsName(std::string name);
 // Returns <0 when lhs<rhs, 0 when equal, >0 when lhs>rhs.
 int CompareNaturalUtf8(std::string_view lhs, std::string_view rhs);
 
-inline bool NaturalLessUtf8(std::string_view lhs, std::string_view rhs) {
-    return CompareNaturalUtf8(lhs, rhs) < 0;
-}
-
 // Path Utilities
 
 // 检查路径是否存在

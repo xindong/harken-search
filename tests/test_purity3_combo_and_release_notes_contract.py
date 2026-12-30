@@ -5,12 +5,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+BATCH_EDIT = (ROOT / "src" / "BatchEditPanel.cpp").read_text(encoding="utf-8")
 
 
 class Purity3ComboAndReleaseNotesContract(unittest.TestCase):
     def test_occurrence_combo_keeps_explicit_nul_separators(self):
-        start = MAIN.index('if (needsOccurrenceSelector)')
-        block = MAIN[start:MAIN.index("ImGui::Combo(\"##RenameDeleteToEndOccurrence\"", start) + 80]
+        start = BATCH_EDIT.index('if (needsOccurrenceSelector)')
+        block = BATCH_EDIT[start:BATCH_EDIT.index("ImGui::Combo(\"##RenameDeleteToEndOccurrence\"", start) + 80]
         self.assertNotRegex(
             block,
             r'\+\s*"\\0"',

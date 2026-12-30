@@ -27,7 +27,6 @@ enum class ReaperBridgeTargetResolution {
 const char* ReaperBridgeTargetResolutionKey(ReaperBridgeTargetResolution resolution);
 
 enum class ReaperBridgeDoctorAction { Diagnose, Repair, Update, Verify };
-const char* ReaperBridgeDoctorActionKey(ReaperBridgeDoctorAction action);
 
 enum class ReaperBridgeInstallCheckpoint {
     Staged,

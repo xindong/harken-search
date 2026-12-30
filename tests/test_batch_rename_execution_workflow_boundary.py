@@ -10,7 +10,7 @@ assert SOURCE_PATH.is_file()
 
 HEADER = HEADER_PATH.read_text(encoding="utf-8")
 SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+PANEL = (ROOT / "src/BatchEditPanel.cpp").read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 RULES = (ROOT / "docs/architecture/stage-4-dependency-rules.json").read_text(
@@ -54,9 +54,7 @@ assert "renameOperation(" in SOURCE
 assert "catch (const std::exception&)" in SOURCE
 assert "catch (...)" in SOURCE
 
-wrapper = MAIN.split("static void ExecuteBatchRename(AppState& state)", 1)[1].split(
-    "// Helper: check if folder name matches search", 1
-)[0]
+wrapper = PANEL.split("static void ExecuteBatchRename(AppState& state)", 1)[1]
 assert wrapper.count("aura::rename::ExecuteEligibleRenames(") == 1
 assert "RenameFileOnDisk(state, recordId, oldPath, newName)" in wrapper
 assert "std::make_unique<FileRenameOp>()" in wrapper

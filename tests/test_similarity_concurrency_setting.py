@@ -4,6 +4,7 @@ import json
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+SETTINGS_STORE = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
 APP_STATE = (ROOT / "src" / "AppState.h").read_text(encoding="utf-8")
 DIALOG_STATE = (ROOT / "src" / "SettingsDialogState.h").read_text(encoding="utf-8")
 SETTINGS_CATALOG = (ROOT / "src" / "SettingsCatalog.h").read_text(encoding="utf-8")
@@ -21,9 +22,9 @@ LOCALIZED = {
 def test_default_matches_engine_default_and_is_persisted():
     assert "inline constexpr int kDefaultSimilarityConcurrency = 4;" in INDEXER
     assert "int similarityAnalysisConcurrency = 4;" in APP_STATE
-    assert 'kv["similarityAnalysisConcurrency"]' in MAIN
-    assert 'items.push_back({"similarityAnalysisConcurrency"' in MAIN
-    assert "kMaxSimilarityConcurrency" in MAIN
+    assert 'kv["similarityAnalysisConcurrency"]' in SETTINGS_STORE
+    assert 'items.push_back({"similarityAnalysisConcurrency"' in SETTINGS_STORE
+    assert "kMaxSimilarityConcurrency" in SETTINGS_STORE
     assert "PREF(similarityAnalysisConcurrency)" in DIALOG_STATE
 
 

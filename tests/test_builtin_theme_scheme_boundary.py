@@ -3,6 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+THEME_APPLY = (ROOT / "src" / "AppThemeApply.cpp").read_text(encoding="utf-8")
 HEADER_PATH = ROOT / "src" / "BuiltinThemeScheme.h"
 SOURCE_PATH = ROOT / "src" / "BuiltinThemeScheme.cpp"
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -43,11 +44,12 @@ def test_builtin_theme_scheme_files_own_preset_table():
 
 def test_root_delegates_builtin_scheme_without_owning_table():
     assert '#include "BuiltinThemeScheme.h"' in MAIN
-    assert "static ThemeColorScheme MakeBuiltinScheme(AppTheme t)" not in MAIN
-    assert "ThemeColors::current() = MakeBuiltinScheme(theme);" in MAIN
-    assert "void ApplyTheme(AppTheme theme)" in MAIN
-    assert "s.mainWindowBG           = H(0xff0f141b);" not in MAIN
-    assert "s.wwiseLeafBadge         = H(0xff2e7c68);" not in MAIN
+    assert '#include "BuiltinThemeScheme.h"' in THEME_APPLY
+    assert "static ThemeColorScheme MakeBuiltinScheme(AppTheme t)" not in MAIN + THEME_APPLY
+    assert "ThemeColors::current() = MakeBuiltinScheme(theme);" in THEME_APPLY
+    assert "void ApplyTheme(AppTheme theme)" in THEME_APPLY
+    assert "s.mainWindowBG           = H(0xff0f141b);" not in MAIN + THEME_APPLY
+    assert "s.wwiseLeafBadge         = H(0xff2e7c68);" not in MAIN + THEME_APPLY
 
 
 def test_builtin_theme_scheme_is_built_tested_and_governed():

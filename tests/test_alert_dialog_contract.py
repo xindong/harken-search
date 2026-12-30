@@ -88,9 +88,9 @@ def test_alert_helper_draws_title_inside_a_rounded_surface():
 def test_dialogs_that_must_be_answered_hide_the_close_button():
     header = read(ROOT / "src" / "HarkenSearchWidgets.h")
     assert "bool showClose = true" in header
-    main = read(ROOT / "src" / "main.cpp")
+    prompt = read(ROOT / "src" / "InfoMetadataEdit.cpp")
     marker = "aura::ui::BeginAlertDialog(title,title,ImGuiWindowFlags_AlwaysAutoResize,false)"
-    assert marker in main, "the save-before-leaving prompt must stay un-dismissable"
+    assert marker in prompt, "the save-before-leaving prompt must stay un-dismissable"
 
 
 def test_small_confirm_and_input_dialogs_share_the_alert_surface():
@@ -147,7 +147,7 @@ def test_old_themed_dialog_helper_is_gone():
 
 
 def test_custom_chrome_dialogs_still_ask_for_no_title_bar():
-    main = read(ROOT / "src" / "main.cpp")
+    main = read(ROOT / "src" / "main.cpp") + read(ROOT / "src" / "LibraryTaskProgressUi.cpp")
     for marker in CUSTOM_CHROME_CALLS:
         assert marker in main, f"custom-chrome dialog marker drifted: {marker}"
     assert "ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings;" in main
@@ -188,14 +188,19 @@ def test_every_dialog_kind_uses_the_shared_surface():
             '"##MetaEditDlg"',
             '"##ConfirmLoadPreset"',
             "kPopupTitle",
+        ),
+        "src/FolderRemoval.cpp": ("kPopupTitle",),
+        "src/InfoMetadataEdit.cpp": (
             "aura::ui::BeginAlertDialog(title,title,ImGuiWindowFlags_AlwaysAutoResize,false)",
         ),
+        "src/MissingRecordsCleanup.cpp": ("L(Misc_CleanGlobalMissingConfirmTitle)",),
         "src/ModuleUI.cpp": (
             "L(ModuleUI_WorkflowPreviewTitle)",
             "L(ModuleUI_UcsWriteTitle)",
             "L(ModuleUI_SavePreset)",
         ),
         "src/SimilarSoundsWindow.cpp": ("L(Similar_AnalysisReport)",),
+        "src/UcsCsvImport.cpp": ("L(UcsCsv_ImportTitle)", "L(UcsCsv_ResultTitle)"),
         "src/WwiseTransferPanel.cpp": ("presetNameModal", "presetDeleteConfirm"),
         "src/RelinkWorkflow.cpp": ("kRelinkPromptId",),
         "src/SettingsAvatarTools.inl": ("L(AvatarCropTitle)", "L(Set_AvatarPickerTitleZh)"),
@@ -299,11 +304,11 @@ def test_standalone_caption_buttons_share_lucide_ink():
 
 
 def test_database_switch_closes_folder_rename_preview():
-    main = read(ROOT / "src" / "main.cpp")
+    switch = read(ROOT / "src" / "DatabaseSwitch.cpp")
     windows_main = read(ROOT / "src" / "WindowsMain.cpp")
 
-    start = main.index("static bool SwitchDatabase(AppState& state")
-    switch_block = main[start:main.index("bool BeginSwitchDatabase", start)]
+    start = switch.index("bool SwitchDatabase(AppState& state")
+    switch_block = switch[start:switch.index("bool BeginSwitchDatabase", start)]
     assert "state.folderRenamePreview.clear();" in switch_block
     assert "state.folderRenameLog.clear();" in switch_block
     assert "aura::ui::CloseStandaloneWindow(&state.folderAutoRenameWindow);" in switch_block

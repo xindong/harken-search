@@ -88,10 +88,10 @@ def test_font_families_use_three_shared_appearance_rows():
 
 def test_font_families_use_the_existing_appearance_preview_and_save_path():
     editor = (ROOT / "src" / "SettingsDialogState.h").read_text(encoding="utf-8")
-    main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8-sig")
+    settings_store = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8-sig")
     assert "Field(&AppSettings::uiFontFamilies)" in editor
     assert "PREF(uiFontFamilies)" in editor
-    assert "persistedAppearance.uiFontFamilies" in main
+    assert "persistedAppearance.uiFontFamilies" in settings_store
 
 def test_regular_preference_rows_cannot_write_live_settings():
     assert "SaveAppSettings(" not in FIELDS

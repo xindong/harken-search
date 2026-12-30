@@ -695,7 +695,8 @@ int main(int argc, char** argv) {
     std::cout << "=== Theme Color Contract Tests ===\n\n";
 
     {
-        const std::string mainSource = readRepoSourceFile("src/main.cpp");
+        const std::string mainSource = readRepoSourceFile("src/main.cpp") +
+            readRepoSourceFile("src/AppThemeApply.cpp");
         const std::string schemeSource = readRepoSourceFile("src/BuiltinThemeScheme.cpp");
         CHECK(mainSource.find("static ThemeColorScheme MakeBuiltinScheme") == std::string::npos,
               "legacy main.cpp static MakeBuiltinScheme marker is gone after extraction");
@@ -773,7 +774,10 @@ int main(int argc, char** argv) {
     }
 
     {
-        std::string source = readRepoSourceFile("src/main.cpp");
+        // Folder row colors and the folder tree panes live in their own files, split out of main.cpp.
+        std::string source = readRepoSourceFile("src/main.cpp") +
+            readRepoSourceFile("src/FolderTreeRow.cpp") +
+            readRepoSourceFile("src/BrowserFolderTree.cpp");
         source.erase(std::remove(source.begin(), source.end(), '\r'), source.end());
         const std::string themeSource = readRepoSourceFile("src/Theme.cpp");
         const std::string themeHeader = readRepoSourceFile("src/Theme.h");
@@ -782,7 +786,7 @@ int main(int argc, char** argv) {
               "RoseCedar no longer relies on an ad-hoc overlay stroke outside the shared layout system");
         CHECK(source.find("ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,   1.0f);") != std::string::npos,
               "sidebar keeps visible 1px input framing for structural filter controls in every theme");
-        CHECK(source.find("static ExplorerSource DatabaseExplorerSource()") != std::string::npos &&
+        CHECK(source.find("ExplorerSource DatabaseExplorerSource()") != std::string::npos &&
               source.find("\"##RelatedPathsBox\"") != std::string::npos &&
               source.find("RenderRelatedPathsExplorerPane(") != std::string::npos &&
               source.find("BeginTransientScrollbarChild(\n        childId,\n        ImVec2(0, state.settings.sidebarRelatedPathsHeight)") != std::string::npos,

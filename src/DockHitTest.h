@@ -1744,23 +1744,6 @@ inline bool HasMovedFromDockOrigin(
         std::fabs(current.y - origin.y) > threshold;
 }
 
-// Keep the central results surface as a deliberate landing pad instead of
-// making every point inside the main window an automatic dock target. The
-// outer edge strips remain available for explicit left/right/top/bottom drops.
-inline DockRect InsetDockCenterDropRect(
-    const DockRect& surface, float insetX, float insetY) {
-    if (surface.width <= 1.0f || surface.height <= 1.0f) return {};
-    const float safeX = std::isfinite(insetX) ? std::max(0.0f, insetX) : 0.0f;
-    const float safeY = std::isfinite(insetY) ? std::max(0.0f, insetY) : 0.0f;
-    const float maxX = std::max(0.0f, (surface.width - 1.0f) * 0.5f);
-    const float maxY = std::max(0.0f, (surface.height - 1.0f) * 0.5f);
-    const float x = std::min(safeX, maxX);
-    const float y = std::min(safeY, maxY);
-    return {surface.x + x, surface.y + y,
-            std::max(1.0f, surface.width - x * 2.0f),
-            std::max(1.0f, surface.height - y * 2.0f)};
-}
-
 inline bool FindCommittedDockModuleRect(
     const DockLayout& layout,
     std::string_view moduleId,

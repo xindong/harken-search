@@ -48,6 +48,7 @@ void* MacPluginWindowAt(int x,int y) {
 #include "ConsentManager.h"
 #include "CoverCachedKeyItemBuilder.h"
 #include "CoverModule.h"
+#include "MemoryBudget.h"
 #include "DatabaseWindowTitle.h"
 #include "FileBrowser.h"
 #include "FileInfoPanel.h"
@@ -735,6 +736,7 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
 
 @interface HarkenAppDelegate : NSObject
     <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler> {
+    std::unique_ptr<MemoryBudget> _desktopMemoryBudget;
     std::unique_ptr<AppState> _appState;
     StartupProgress _startup;
     int64_t _deferredUcsStartupGeneration;
@@ -994,6 +996,9 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     ImGui_ImplOpenGL3_Init("#version 150");
 
     _appState = std::make_unique<AppState>();
+    _desktopMemoryBudget = MemoryBudget::CreateForDesktop();
+    _appState->memoryBudget = _desktopMemoryBudget.get();
+    CoverModule::SetMemoryBudget(_appState->memoryBudget);
     g_appState = _appState.get();
     _appState->panelSimilarSounds.visible = false;
     LoadAudioSettingsEarly(*_appState);
@@ -1434,8 +1439,10 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplOSX_Shutdown();
     ImGui::DestroyContext();
+    CoverModule::SetMemoryBudget(nullptr);
     g_appState = nullptr;
     _appState.reset();
+    _desktopMemoryBudget.reset();
     Platform::SetDiskIdlePrevention(false);
 }
 

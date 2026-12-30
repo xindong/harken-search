@@ -4,6 +4,7 @@
 #include <string>
 #include <unordered_map>
 #include <mutex>
+#include <memory>
 #include <chrono>
 #include <vector>
 
@@ -40,6 +41,9 @@ public:
     MemoryBudget();
     ~MemoryBudget();
 
+    // The desktop hosts and direct-file player use the same cache limits.
+    static std::unique_ptr<MemoryBudget> CreateForDesktop();
+
     // 设置预算配置
     void setBudgetConfig(const BudgetConfig& config);
     BudgetConfig getBudgetConfig() const { return m_config; }
@@ -54,6 +58,7 @@ public:
     
     // 注销缓存条目
     void unregisterEntry(CacheType type, const std::string& key);
+    void clearEntries(CacheType type);
     
     // 检查是否可以添加新条目（不超出预算）
     bool canAdd(CacheType type, uint64_t sizeBytes) const;

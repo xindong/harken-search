@@ -254,9 +254,6 @@ void PlayRandomFile(AppState& state);
 void LoadAllFilesFiltered(AppState& state, int limit = 1000);
 void FilterResultsByFileType(AppState& state);
 
-// Splash pre-upload: batch upload waveform textures to GPU (bypasses per-frame budget)
-void PreUploadWaveformTextures(AppState& state, int count);
-
 // 切库后完整状态清理（defined in main.cpp）
 void ResetDatabaseState(AppState& state);
 // 后台刷新文件夹树/播放列表（defined in main.cpp）

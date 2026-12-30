@@ -11,7 +11,7 @@ def read(name):
 def test_settings_and_default_targets_are_reaper_only_on_mac():
     for text, keep, hide in (
         (read("SettingsCatalog.h"), '"daw-reaper-install"', ('"daw-pro-tools"', '"daw-cubase"', '"daw-nuendo"')),
-        (read("main.cpp"), 'add("REAPER"', ('add("Pro Tools"', 'add("Cubase"', 'add("Nuendo"')),
+        (read("main.cpp") + read("AppSettingsStore.cpp"), 'add("REAPER"', ('add("Pro Tools"', 'add("Cubase"', 'add("Nuendo"')),
     ):
         tail = text.split(keep, 1)[1]
         windows = tail.split("#ifndef __APPLE__", 1)[1].split("#endif", 1)[0]

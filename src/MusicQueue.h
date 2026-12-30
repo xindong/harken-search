@@ -33,9 +33,6 @@ public:
     void insertAt(int64_t fileId, int position); // Insert at specific position
 
     // Navigation
-    int64_t getCurrent() const;  // file_id of current track (-1 if empty)
-    int64_t getNext();           // Advance + return next file_id (-1 if end with no repeat)
-    int64_t getPrev();           // Go back + return previous file_id (-1 if at start)
     bool    moveTo(int64_t fileId); // Set current to specific file_id (for user click)
 
     // State
@@ -49,7 +46,6 @@ public:
     std::vector<int64_t> toVector() const;
 
     // Persist/restore state from play_queue_meta
-    void saveState();
     void loadState();
 
 private:

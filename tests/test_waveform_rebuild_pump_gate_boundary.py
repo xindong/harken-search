@@ -10,7 +10,11 @@ assert SOURCE_PATH.is_file(), f"missing source: {SOURCE_PATH}"
 
 HEADER = HEADER_PATH.read_text(encoding="utf-8")
 SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+# The rebuild pump lives in WaveformRebuildJobs.cpp, split out of main.cpp.
+MAIN = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+)
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 
@@ -51,7 +55,7 @@ for owned in (
 ):
     assert owned in SOURCE, owned
 
-body = function_body(MAIN, "static void PumpWaveformRebuild(AppState& state)")
+body = function_body(MAIN, "void PumpWaveformRebuild(AppState& state)")
 assert MAIN.count("EvaluateWaveformRebuildCapacityGate(") == 1
 assert MAIN.count("ShouldSampleWaveformRebuildDrain(") == 1
 assert MAIN.count("EvaluateWaveformRebuildBatchGate(") == 1

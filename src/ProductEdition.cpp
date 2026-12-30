@@ -264,15 +264,6 @@ bool isTrialActive(const LicenseState& state) {
     return elapsed < trialSeconds;
 }
 
-int getTrialDaysRemaining(const LicenseState& state) {
-    if (state.trialStartTime <= 0) return -1; // Not started
-    int64_t elapsed = currentUnixTime() - state.trialStartTime;
-    int64_t trialSeconds = static_cast<int64_t>(state.trialDays) * 86400;
-    int64_t remaining = trialSeconds - elapsed;
-    if (remaining <= 0) return 0;
-    return static_cast<int>((remaining + 86399) / 86400); // Ceil
-}
-
 // Shadow integrity check — forward declarations (defined in Runtime Queries section)
 
 static uint32_t computeEditionHash(Edition ed);
@@ -341,41 +332,6 @@ void initializeLicense(LicenseState& state) {
     }
 
     // Resolve effective edition + update shadow
-    state.effectiveEdition = resolveEdition(state);
-    updateEditionShadow(state.effectiveEdition);
-}
-
-bool activateLicense(LicenseState& state, const std::string& key) {
-    state.lastError.clear();
-    state.machineId = getMachineId();
-
-    Edition granted = Edition::Base;
-    std::string err;
-    if (!validateLicenseKey(key, state.machineId, granted, err)) {
-        state.lastError = err;
-        return false;
-    }
-
-    state.licenseKey = key;
-    state.keyValid = true;
-    state.grantedEdition = granted;
-    state.activationTime = currentUnixTime();
-    state.effectiveEdition = resolveEdition(state);
-    updateEditionShadow(state.effectiveEdition);
-    return true;
-}
-
-void deactivateLicense(LicenseState& state) {
-    state.licenseKey.clear();
-    state.keyValid = false;
-    state.grantedEdition = Edition::Base;
-    state.activationTime = 0;
-    state.lastError.clear();
-
-    // Re-check trial
-    if (state.trialStartTime > 0 && !isTrialActive(state)) {
-        state.trialExpired = true;
-    }
     state.effectiveEdition = resolveEdition(state);
     updateEditionShadow(state.effectiveEdition);
 }
@@ -491,45 +447,6 @@ const char* editionName(Edition ed) {
         case Edition::Ultimate: return "Ultimate";
     }
     return "Unknown";
-}
-
-// Data Compatibility — Upgrade/Downgrade
-
-CompatibilityReport checkEditionChange(Edition from, Edition to) {
-    CompatibilityReport report;
-    report.compatible = true; // Always compatible — data is preserved
-
-    if (static_cast<int>(to) >= static_cast<int>(from)) {
-        // Upgrade or same — no issues
-        return report;
-    }
-
-    // Downgrade: list features that become locked
-    if (static_cast<int>(from) >= static_cast<int>(Edition::Ultimate) &&
-        static_cast<int>(to) < static_cast<int>(Edition::Ultimate)) {
-        report.lockedFeatures.push_back("reverse_playback");
-        report.lockedFeatures.push_back("cover_wall");
-        report.lockedFeatures.push_back("advanced_filter");
-        report.lockedFeatures.push_back("multi_tab");
-        report.lockedFeatures.push_back("custom_shortcuts");
-        report.lockedFeatures.push_back("workflow_engine");
-        report.warnings.push_back("Playlists created with Ultimate features will be read-only");
-        report.warnings.push_back("Custom shortcuts will be preserved but inactive");
-        report.warnings.push_back("Workflow presets will be preserved but not executable");
-    }
-
-    if (static_cast<int>(from) >= static_cast<int>(Edition::Pro) &&
-        static_cast<int>(to) < static_cast<int>(Edition::Pro)) {
-        report.lockedFeatures.push_back("batch_export");
-        report.lockedFeatures.push_back("multi_library");
-        report.lockedFeatures.push_back("spectrum_analyzer");
-        report.lockedFeatures.push_back("drag_to_daw");
-        report.lockedFeatures.push_back("batch_rename");
-        report.warnings.push_back("Batch export settings will be preserved but unavailable");
-        report.warnings.push_back("Additional libraries will be accessible in read-only mode");
-    }
-
-    return report;
 }
 
 } // namespace ProductEdition

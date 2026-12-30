@@ -41,15 +41,6 @@ inline bool TooltipRegionHoverDwelled(const void* regionKey) {
     return (now - s_hoveredSince) >= static_cast<double>(kTooltipHoverDelaySeconds);
 }
 
-inline void SetTooltipImmediate(const char* fmt, ...) IM_FMTARGS(1);
-inline void SetTooltipImmediate(const char* fmt, ...) {
-    if (!g_showGuidedTooltips) return;
-    va_list args;
-    va_start(args, fmt);
-    ImGui::SetTooltipV(fmt, args);
-    va_end(args);
-}
-
 // Call sites that always show their hint even with Guided Mode off.
 inline void SetTooltipUngated(const char* fmt, ...) IM_FMTARGS(1);
 inline void SetTooltipUngated(const char* fmt, ...) {
