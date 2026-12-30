@@ -8584,6 +8584,10 @@ void RenderFileInfoPanelTabContents(
                         s_infoCacheOrder.erase(s_infoCacheOrder.begin());
                         s_infoCache.erase(oldPath);
                     }
+#if AURA_BUILD_DIAGNOSTICS
+                    // Publish the new total after insertion and any capacity evictions.
+                    state.infoMetadataCacheBytes = s_infoCache.bytes();
+#endif
                 }
             }
 
@@ -8606,12 +8610,12 @@ void RenderFileInfoPanelTabContents(
                     cacheHit = true;
                 } else {
                     s_infoCache.erase(cacheIt);
+#if AURA_BUILD_DIAGNOSTICS
+                    state.infoMetadataCacheBytes = s_infoCache.bytes();
+#endif
                 }
             }
 
-#if AURA_BUILD_DIAGNOSTICS
-            state.infoMetadataCacheBytes = s_infoCache.bytes();
-#endif
             if (!cacheHit && !info.filePath.empty()) {
                 infoLoading = true;
                 if (!s_infoInFlight || s_infoInFlightPath != info.filePath) {

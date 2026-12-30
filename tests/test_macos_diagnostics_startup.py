@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 
@@ -27,3 +28,20 @@ def test_mac_diagnostics_tick_in_normal_frames_and_pause_if_hidden():
     )
     assert "DevTools_LogFrameFps(DiagnosticsLogger::instance().currentFps());" in frame
     assert "Platform::QueryCurrentProcessMemoryUsage();" in frame
+
+
+def test_info_metadata_cache_bytes_are_published_only_after_mutation():
+    source = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    assignment = r"state\.infoMetadataCacheBytes\s*=\s*s_infoCache\.bytes\(\);"
+    assert len(re.findall(r"state\.infoMetadataCacheBytes\s*=", source)) == 2
+    guarded = r"#if AURA_BUILD_DIAGNOSTICS\s+(?://[^\n]*\n\s*)?" + assignment + r"\s+#endif"
+    # Publish once after inserting the entry and finishing any capacity evictions.
+    assert re.search(
+        r"s_infoCache\.erase\(oldPath\);\s*}\s*" + guarded + r"\s*}",
+        source,
+    )
+    # Publish when an expired entry is erased, never on the cache-hit branch.
+    assert re.search(
+        r"else\s*{\s*s_infoCache\.erase\(cacheIt\);\s*" + guarded + r"\s*}",
+        source,
+    )
