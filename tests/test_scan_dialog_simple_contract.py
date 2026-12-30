@@ -266,7 +266,7 @@ def test_scan_qa_bridge_is_isolated_and_clicks_only_observed_scan_controls():
 def test_reading_font_scopes_end_before_their_scan_windows():
     region = (
         TASK_UI.split("void DrawScanSimilarityDialogs", 1)[1]
-        + MAIN.split("void RenderUI(AppState& state)", 1)[1].split("// New playlist dialog", 1)[0]
+        + MAIN.split("static void DrawLibrarySwitchBackground(", 1)[1].split("// New playlist dialog", 1)[0]
     )
     for match in re.finditer(r"ReadingTextScope (readingScan|readingResult|readingBusy|readingDrop|reading);", region):
         suffix = region[match.end():]
