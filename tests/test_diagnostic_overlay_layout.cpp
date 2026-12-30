@@ -1,4 +1,6 @@
 #include "ui/DiagnosticOverlayLayout.h"
+#include "ui/DiagnosticCacheUsage.h"
+#include "MetadataCache.h"
 
 #include <cstdio>
 
@@ -12,6 +14,49 @@ void Check(bool ok, const char* message) {
     if (ok) return;
     ++failures;
     std::printf("FAIL %s\n", message);
+}
+
+void TestMetadataCacheAccountingAndDisplay() {
+    struct Record {
+        std::string path;
+        std::unordered_map<std::string, std::string> tags;
+    };
+    struct DynamicStorage {
+        std::size_t operator()(const Record& record) const {
+            return harken::CachedStringStorage(record.path) + harken::CachedTagStorage(record.tags);
+        }
+    };
+    harken::MetadataCache<Record, DynamicStorage> cache;
+    Check(cache.bytes() == 0, "the cache starts empty");
+    Record first{std::string(120, 'a'), {{"genre", "field recording"}}};
+    const auto firstKey = first.path;
+    cache.insert_or_assign(first.path, std::move(first));
+    const auto one = cache.bytes();
+    Check(one > 0 && cache.count(firstKey) == 1, "a cached record owns bytes and validates its aliased path");
+    cache.insert_or_assign(firstKey, Record{firstKey, {{"genre", std::string(4096, 'b')}}});
+    const auto grown = cache.bytes();
+    Check(grown > one && cache.count(firstKey) == 1, "a replacement counts the new footprint just once");
+    cache.insert_or_assign("take2", Record{"take2", {}});
+    Check(cache.bytes() > grown, "adding a result contributes more bytes");
+    cache.erase("does not exist");
+    cache.erase(cache.find("take2"));
+    Check(cache.bytes() == grown, "expiration rolls back only the removed entry");
+    cache.erase(firstKey);
+    Check(cache.bytes() == 0, "eviction releases the remaining footprint");
+    cache.insert_or_assign("take3", Record{"take3", {}});
+    cache.clear();
+    Check(cache.bytes() == 0 && cache.count("take3") == 0, "a folder reset clears stale metadata");
+    const auto formatted = [](std::uint64_t used) {
+        char text[56] = {};
+        harken::diagnostic_overlay::FormatCacheUsage(text, sizeof(text), used, 500U * 1024 * 1024);
+        return std::string(text);
+    };
+    Check(formatted(0) == "0.0 / 500 MB", "true zero remains zero");
+    Check(formatted(660) == "660 B / 500 MB", "a single cached record is visible below one KiB");
+    Check(formatted(2799) == "2.7 KiB / 500 MB", "small nonzero usage does not round down to zero");
+    Check(formatted(52428).find("KiB") != std::string::npos && formatted(52429) == "0.1 / 500 MB",
+          "the MB boundary never renders nonzero as zero");
+    Check(formatted(1024U * 1024U) == "1.0 / 500 MB", "larger values keep the existing MB layout");
 }
 
 void TestDefaultAndDpi() {
@@ -78,6 +123,7 @@ void TestTypographyGrowsInStepsWithRoomOnBothAxes() {
 
 int main() {
     TestDefaultAndDpi();
+    TestMetadataCacheAccountingAndDisplay();
     TestSmallHostPreservesPreferredSize();
     TestAnchoredResizeLimits();
     TestResizeRemembersOnlyChangedAxes();

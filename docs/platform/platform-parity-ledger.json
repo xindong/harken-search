@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "about": "Windows/macOS 平台差异清单。tools/platform_parity_check.py 在两端 CI 上逐项核对；说明见 docs/platform/platform-parity.md。",
+ "about": "Windows/macOS 平台差异清单。tools/platform_parity_check.py 在两端 CI 上逐项核对；说明见 docs/platform/platform-parity.md。诊断浮层的隐藏暂停与进程内存取样已在两端对齐（BUG-20261229-MAC-PERF-MONITOR）。",
  "items": [
   {
    "kind": "frame-loop-call",
@@ -161,13 +161,6 @@
    "key": "PumpScanReadyToWorkFirstScreenCoversForQa",
    "status": "mac-not-needed",
    "feature": "扫描完成首屏封面 QA 计时",
-   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "QueryCurrentProcessMemoryUsage",
-   "status": "mac-not-needed",
-   "feature": "诊断日志里的内存占用",
    "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
   },
   {
@@ -383,20 +376,6 @@
    "status": "mac-not-needed",
    "feature": "帧预算诊断",
    "reason": "帧预算诊断（FrameBudgetDiagnostics），内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.diagnosticOverlayMonitor.IsOpen",
-   "status": "mac-not-needed",
-   "feature": "诊断覆盖层",
-   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
-  },
-  {
-   "kind": "frame-loop-call",
-   "key": "state.diagnosticOverlayMonitor.Pause",
-   "status": "mac-not-needed",
-   "feature": "诊断覆盖层",
-   "reason": "内部诊断/自动化测试工具，只在诊断构建里出现，不是用户功能；Mac 验收用自己的 HARKEN_* 探针"
   },
   {
    "kind": "windows-only-block",

@@ -4284,7 +4284,7 @@ static void PumpBrowserMetadataResult(AppState& state, const std::string& cacheK
     g_browserMetadataInFlight = false;
     if (result.cacheKey != cacheKey || result.filePath.empty()) return;
     if (result.available) {
-        state.browserMetaCache[result.filePath] = std::move(result.record);
+        state.browserMetaCache.insert_or_assign(result.filePath, std::move(result.record));
         state.browserMetaLoadStates[result.filePath] = AppState::BrowserMetadataLoadState::Available;
     } else {
         state.browserMetaLoadStates[result.filePath] = AppState::BrowserMetadataLoadState::Unavailable;
@@ -8522,7 +8522,33 @@ void RenderFileInfoPanelTabContents(
                 int bitDepth = 0;
                 uint64_t cachedFrame = 0;
             };
-            static std::unordered_map<std::string, InfoPanelCacheEntry> s_infoCache;
+            struct InfoMetadataStorage {
+                std::size_t operator()(const InfoPanelCacheEntry& entry) const {
+                    using harken::CachedStringStorage;
+                    const auto& meta = entry.meta;
+                    return CachedStringStorage(meta.title) + CachedStringStorage(meta.artist) +
+                           CachedStringStorage(meta.album) + CachedStringStorage(meta.description) +
+                           CachedStringStorage(meta.genre) + CachedStringStorage(meta.comment) +
+                           CachedStringStorage(meta.albumArtist) + CachedStringStorage(meta.composer) +
+                           CachedStringStorage(meta.bpm) + CachedStringStorage(meta.musicalKey) +
+                           CachedStringStorage(meta.bwDescription) + CachedStringStorage(meta.originator) +
+                           CachedStringStorage(meta.originatorRef) + CachedStringStorage(meta.originationDate) +
+                           CachedStringStorage(meta.originationTime) + CachedStringStorage(meta.codingHistory) +
+                           CachedStringStorage(meta.umid) + CachedStringStorage(meta.category) +
+                           CachedStringStorage(meta.subcategory) + CachedStringStorage(meta.keywords) +
+                           CachedStringStorage(meta.library) + CachedStringStorage(meta.designer) +
+                           CachedStringStorage(meta.manufacturer) + CachedStringStorage(meta.notes) +
+                           CachedStringStorage(meta.url) + CachedStringStorage(meta.copyright) +
+                           CachedStringStorage(meta.software) + CachedStringStorage(meta.project) +
+                           CachedStringStorage(meta.scene) + CachedStringStorage(meta.take) +
+                           CachedStringStorage(meta.tape) + CachedStringStorage(meta.circled) +
+                           CachedStringStorage(meta.fileUID) + CachedStringStorage(meta.userBits) +
+                           CachedStringStorage(meta.trackList) + CachedStringStorage(meta.instruments) +
+                           harken::CachedTagStorage(meta.customTextTags) +
+                           meta.albumArt.data.capacity() + CachedStringStorage(meta.albumArt.mimeType);
+                }
+            };
+            static harken::MetadataCache<InfoPanelCacheEntry, InfoMetadataStorage> s_infoCache;
             static std::vector<std::string> s_infoCacheOrder;
             static std::future<InfoPanelAsyncPayload> s_infoFuture;
             static std::vector<std::future<InfoPanelAsyncPayload>> s_infoFutureGarbageBin;
@@ -8557,7 +8583,7 @@ void RenderFileInfoPanelTabContents(
                     entry.modUnix = result.modUnix;
                     entry.bitDepth = result.bitDepth;
                     entry.cachedFrame = nowFrame;
-                    s_infoCache[result.filePath] = std::move(entry);
+                    s_infoCache.insert_or_assign(result.filePath, std::move(entry));
 
                     s_infoCacheOrder.erase(
                         std::remove(s_infoCacheOrder.begin(), s_infoCacheOrder.end(), result.filePath),
@@ -8568,6 +8594,10 @@ void RenderFileInfoPanelTabContents(
                         s_infoCacheOrder.erase(s_infoCacheOrder.begin());
                         s_infoCache.erase(oldPath);
                     }
+#if AURA_BUILD_DIAGNOSTICS
+                    // Publish the new total after insertion and any capacity evictions.
+                    state.infoMetadataCacheBytes = s_infoCache.bytes();
+#endif
                 }
             }
 
@@ -8590,6 +8620,9 @@ void RenderFileInfoPanelTabContents(
                     cacheHit = true;
                 } else {
                     s_infoCache.erase(cacheIt);
+#if AURA_BUILD_DIAGNOSTICS
+                    state.infoMetadataCacheBytes = s_infoCache.bytes();
+#endif
                 }
             }
 
@@ -25723,7 +25756,7 @@ void RenderUI(AppState& state) {
                             for (auto& r : recs) {
                                 state.browserMetaLoadStates[r.filePath] =
                                     AppState::BrowserMetadataLoadState::Available;
-                                state.browserMetaCache[r.filePath] = std::move(r);
+                                state.browserMetaCache.insert_or_assign(r.filePath, std::move(r));
                             }
                             state.browserMetaCacheDir = browserMetaCacheKey;
                         }
@@ -35536,7 +35569,9 @@ void RenderUI(AppState& state) {
     const bool justOpened = showOverlay && !diagnosticOverlay.IsOpen();
     diagnosticOverlay.SetOpen(showOverlay);
     if (showOverlay && !harken::diagnostic_overlay::DrawWindow(diagnosticOverlay, state.memoryBudget, justOpened,
-                                                               GetUIFontRegular(), GetUIFontEmphasis())) {
+                                                               GetUIFontRegular(), GetUIFontEmphasis(),
+                                                               state.browserMetaCache.bytes() +
+                                                                   state.infoMetadataCacheBytes)) {
         diagnosticOverlay.SetOpen(false);
         state.settings.showDiagnosticOverlay = false;
         SaveAppSettings(state);

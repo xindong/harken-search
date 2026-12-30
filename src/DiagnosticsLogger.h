@@ -113,6 +113,11 @@ public:
 #endif
 
     // ---- 帧率追踪（主线程每帧调用一次）----
+    // Call on the frame thread before resuming an interrupted FPS sample.
+    void   resetFrameTracking() {
+        m_fpsBaselineSet = false;
+        m_currentFps = 0.0f;
+    }
     void   tickFrame();
 #if AURA_BUILD_DIAGNOSTICS
     float  currentFps() const { return m_currentFps; }

@@ -46,6 +46,12 @@ struct DiagnosticsRetentionTestAccess {
     static int64_t physicalTimestamp(const DiagnosticsLogger& log, size_t slot) {
         return log.m_ring[slot].timestampMs;
     }
+    static void seedInterruptedFpsSample(DiagnosticsLogger& log) {
+        log.m_fpsBaselineSet = true;
+        log.m_lastFpsTick = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+        log.m_frameCounter = 20;
+        log.m_currentFps = 120.0f;
+    }
 };
 
 #define ASSERT(cond, msg) do { \
@@ -212,5 +218,10 @@ int main() {
            compacted.find("seed-49-end") < compacted.find("wrapped-writer-barrier"),
            "wrapped out-of-order expiry preserves all survivors and enqueue order");
     log.clear();
+    DiagnosticsRetentionTestAccess::seedInterruptedFpsSample(log);
+    log.resetFrameTracking();
+    ASSERT(log.currentFps() == 0.0f, "resuming FPS sampling drops the stale value");
+    log.tickFrame();
+    ASSERT(log.currentFps() == 0.0f, "the first resumed FPS frame excludes time spent disabled");
     return g_failed == 0 ? 0 : 1;
 }

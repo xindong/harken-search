@@ -50,6 +50,8 @@ void* MacPluginWindowAt(int x,int y) {
 #include "CoverModule.h"
 #include "MemoryBudget.h"
 #include "DatabaseWindowTitle.h"
+#include "DevToolsModule.h"
+#include "DiagnosticsLogger.h"
 #include "FileBrowser.h"
 #include "FileInfoPanel.h"
 #include "FramePacing.h"
@@ -738,6 +740,10 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler> {
     std::unique_ptr<MemoryBudget> _desktopMemoryBudget;
     std::unique_ptr<AppState> _appState;
+#if AURA_BUILD_DIAGNOSTICS
+    bool _diagnosticModeApplied;
+    unsigned _diagnosticsFrames;
+#endif
     StartupProgress _startup;
     int64_t _deferredUcsStartupGeneration;
     StartupProgress::Clock::time_point _startupDeadline;
@@ -1006,6 +1012,11 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         AppendDiagLogLine(L"STARTUP: audioEngine.initialize failed; continuing without playback");
     }
     LoadAppSettings(*_appState);
+#if AURA_BUILD_DIAGNOSTICS
+    DevTools_SetEnabled(_appState->settings.diagnosticMode);
+    SetDiagnosticFileEnabled(_appState->settings.diagnosticMode);
+    _diagnosticModeApplied = _appState->settings.diagnosticMode;
+#endif
     StartDesktopMusicAnalysis(_appState->musicAnalyzer);
     AIEngineConfig aiConfig;
     aiConfig.modelPath = GetDefaultModelDir();
@@ -1176,6 +1187,10 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
     const bool focused = visible && NSApp.active;
     const bool starting = _startup.active() || _loadingWebView;
     AppState& app = *_appState;
+#if AURA_BUILD_DIAGNOSTICS
+    if (!visible && app.diagnosticOverlayMonitor.IsOpen())
+        app.diagnosticOverlayMonitor.Pause();
+#endif
     const bool playing = app.audioEngine.isPlaying();
     const auto pacing = harken::frame::Decide(focused, visible, playing,
         app.scanCompletionPending.load(std::memory_order_acquire),
@@ -1241,6 +1256,27 @@ static std::vector<CoverModule::CoverItem> CollectStartupCovers(const AppState& 
         }
     } else if (_appState) {
         AppState& state = *_appState;
+#if AURA_BUILD_DIAGNOSTICS
+        const bool diagnosticMode = state.settings.diagnosticMode;
+        // Settings imports can change the flag without applying the dialog draft.
+        if (_diagnosticModeApplied != diagnosticMode) {
+            _diagnosticModeApplied = diagnosticMode;
+            DevTools_SetEnabled(diagnosticMode);
+            SetDiagnosticFileEnabled(diagnosticMode);
+            if (diagnosticMode) DiagnosticsLogger::instance().resetFrameTracking();
+        }
+        if (diagnosticMode) {
+            auto& logger = DiagnosticsLogger::instance();
+            logger.tickFrame();
+            // Use the same sampling cadence and log entries as Windows.
+            if (++_diagnosticsFrames % 300 == 0) {
+                DevTools_LogFrameFps(logger.currentFps());
+                const auto processMemory = Platform::QueryCurrentProcessMemoryUsage();
+                if (processMemory.status == Platform::ProcessMemoryUsageStatus::Success)
+                    DevTools_LogMemoryMb(processMemory.privateUsageBytes / (1024.0 * 1024.0));
+            }
+        }
+#endif
         // The frame's business steps are shared with WinMain, in its order:
         // src/AppFrameLoop.h. Only the Finder drop import is macOS's own.
         if (state.dbSwitchNeedsRefresh) UpdateDatabaseWindowTitle(self.window, state);
