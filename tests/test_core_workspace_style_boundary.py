@@ -490,18 +490,31 @@ def test_standalone_status_bar_anchors_to_the_full_dock_column_bottom():
 def test_docked_results_budget_uses_the_real_table_and_the_splitter_limit():
     main = read(MAIN_CPP)
     budget = between(main, "const ImGuiID resultsHeightId =", "const float waveBandHeight =")
-    assert "minContentHeight = std::max(requiredResultsH," in budget
+    assert "minContentHeight = std::max(requiredResultsH, baseContentHeight);" in budget
+    # A hidden waveform also hides the quick bar, so its band must go back to the list.
+    assert "reservedQuickBarHeight = showDockedWaveform ? playlistQuickBarHeight : 0.0f" in budget
+    assert "mainWorkH - fixedOverhead - reservedQuickBarHeight;" in budget
+    # Blank gaps close before the waveform (and its transport) is given up.
+    assert "(fitsNormally || fitsWithWaveform(normalResultsH - resultsSpacingSaving))" in budget
+    assert "tightResultsSpacing = showDockedWaveform ? !fitsNormally : harken::results::NeedsTightSpacing(" in budget
     assert "MinimumDockBandSpace(" in budget and "playlistQuickBarHeight - minimumBands" in budget
     assert "CanFitDockedWaveform(" in budget
-    assert "roomWithWaveform, dockedWaveformFloor, requiredResultsH > 0.0f ? minContentHeight : 0.0f" in budget
+    assert "CanFitDockedWaveform(roomWithWaveform, dockedWaveformFloor," in budget
+    assert "resultsH > 0.0f ? std::max(resultsH, baseContentHeight) : 0.0f" in budget
     assert "showDockedWaveform ? dockedWaveformFloor : 0.0f" in budget
     assert "measuringWithBands = minimumBands > 0.0f && requiredResultsH <= 0.0f" in budget
-    assert "!measuringWithBands && harken::results::CanFitDockedWaveform(" in budget
+    assert "!layoutVeryShortHeight && !measuringWithBands;" in budget
     assert "std::max(minContentHeight, bandAvailableHeight - minimumBands) : minContentHeight" in budget
     assert "bandCenterWidth, bandCenterFloor);" in budget
     assert "harken::results::LimitWaveformForRow(" in budget
     assert "GetFloat(resultsHeightId)" in budget
     assert "std::min(desiredWaveformH, maxWaveformH)" in budget
+    # A table that starts below the clip edge never opens; it still has to ask for room.
+    estimate = between(main, "ImRect resultsFeedbackBounds{};", "const ImGuiTable* const resultsTable")
+    before = main[:main.index("ImRect resultsFeedbackBounds{};")][-1500:]
+    assert "ImGui::GetCursorScreenPos().y - s_centerPanelMin.y + rowMetrics.rowHeight" in before
+    assert "BeginTransientScrollbarTable(resultsTableName" in estimate
+    assert main.count("measuredResultsHeight = savedResultsSpacing + harken::results::HeightForFirstRow(") == 2
     table = between(main, "const float librarySwitchBodyTop =", "// F-034 Relink:")
     assert "harken::results::HeightForFirstRow(" in table
     assert "librarySwitchBodyTop - s_centerPanelMin.y" in table
