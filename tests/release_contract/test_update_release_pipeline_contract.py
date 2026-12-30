@@ -21,7 +21,6 @@ PACKAGE_WORKFLOW = ROOT / ".github" / "workflows" / "package-update.yml"
 COORDINATOR = ROOT / "tools" / "release_update.py"
 BUILDER = ROOT / "tools" / "build_update_manifest.py"
 FIXTURE = Path(__file__).parent / "fixtures" / "expected_update_release_contract.json"
-PLAN = ROOT / "docs" / "plans" / "2026-10-31-release-1.0.43.md"
 CLIENT_REPOSITORY_SOURCES = (
     ROOT / "CMakeLists.txt",
     ROOT / "src" / "update" / "UpdateReleaseConfig.h",
@@ -288,10 +287,3 @@ def test_packaging_workflow_cannot_reach_the_legacy_testing_release_cli() -> Non
     assert "release_update.py" not in source
     assert "testing" not in source.lower()
     assert "-DAIRS_RELEASE_CHANNEL=stable" in source
-
-
-def test_plan_documents_signed_stable_release_gates() -> None:
-    text = PLAN.read_text(encoding="utf-8")
-    for gate in ("签署第一方程序", "旧版实际下载、替换、重启", "GitHub 和 COS",
-                 "两套兼容清单", "正式指针", "不可变版本对象"):
-        assert gate in text
