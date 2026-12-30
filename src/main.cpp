@@ -6165,8 +6165,28 @@ void RenderFolderTreeExplorerToolbar(
         ImGui::GetStyleColorVec4(ImGuiCol_ChildBg),
         ImGui::GetStyleColorVec4(ImGuiCol_FrameBg),
         ImGui::GetStyleColorVec4(ImGuiCol_Text));
-    const auto search = harken::toolbar::DrawSearchField(
-        searchId, searchHint, searchBuf, searchBufSize, searchWidth, palette);
+    harken::toolbar::SearchFieldResult search;
+    if (searchWidth <= harken::toolbar::kSearchTextOffset + harken::toolbar::kSearchClearWidth) {
+        // The standard field reserves more space for its icons than is available here.
+        const float paddingY = (harken::toolbar::SearchFieldHeight() - ImGui::GetFontSize()) * 0.5f;
+        ImGui::PushID(searchId);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, paddingY));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, harken::toolbar::SearchFieldHeight() * 0.5f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, palette.searchFill);
+        ImGui::PushStyleColor(ImGuiCol_Text, palette.text);
+        ImGui::PushStyleColor(ImGuiCol_TextDisabled, palette.hint);
+        ImGui::SetNextItemWidth(searchWidth);
+        const bool escapeFromInput = ImGui::GetActiveID() == ImGui::GetID("##in") &&
+                                     ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        ImGui::InputTextWithHint("##in", searchHint, searchBuf, searchBufSize);
+        search.focused = ImGui::IsItemFocused() || ImGui::IsItemActive() || escapeFromInput;
+        ImGui::PopStyleColor(3);
+        ImGui::PopStyleVar(2);
+        ImGui::PopID();
+    } else {
+        search = harken::toolbar::DrawSearchField(
+            searchId, searchHint, searchBuf, searchBufSize, searchWidth, palette);
+    }
 #if ARIS_PREVIEW_ISOLATION
     if (qaState) {
         const ImVec2 origin = ImGui::GetMainViewport()->Pos;
@@ -6197,7 +6217,9 @@ void RenderFolderTreeExplorerToolbar(
     if (HoveredForHelp()) {
         HarkenSearch::SetTooltip("%s", L(Nav_ReloadTree));
     }
-    ImGui::SameLine(0, kButtonGap);
+    if (visibleWidth >= 2.0f * aura::folder_tree::controls::kButtonSize + kButtonGap) {
+        ImGui::SameLine(0, kButtonGap);
+    }
     if (aura::folder_tree::controls::DrawButton(locateId, ICON_LC_FOLDER_OPEN, canLocate,
                                                glyphColor, hoverFill)) {
         onLocate();

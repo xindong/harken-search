@@ -1327,6 +1327,17 @@ def test_clip_controls_in_real_imgui_frames(tmp_path):
     def emit(name, body):
         (tmp_path / f"{name}.inc").write_text(body, encoding="utf-8")
 
+    folder_toolbar = between(source, "void RenderFolderTreeExplorerToolbar(", "// Flat folder-search results")
+    for marker, probe in (
+        ("    const auto palette =", "    const int searchVertices = ImGui::GetWindowDrawList()->VtxBuffer.Size;"),
+        ("#if ARIS_PREVIEW_ISOLATION", "    SidebarItem(0, searchVertices);"),
+        ("    if (HoveredForHelp())", "    SidebarItem(1);"),
+        ("    if (ImGui::IsItemHovered(", "    SidebarItem(2);"),
+    ):
+        assert folder_toolbar.count(marker) == 1
+        folder_toolbar = folder_toolbar.replace(marker, probe + "\n" + marker)
+    emit("folder_toolbar", folder_toolbar)
+
     progress_ui = read(ROOT / "src" / "LibraryTaskProgressUi.cpp")
     emit("helpers", between(progress_ui, "void ScanDialogNextAction(float width) {", "\n}") + "\n}\n" +
          between(source, "static const char* GetAIModelSizeLabel(", "\n}") + "\n}\n")

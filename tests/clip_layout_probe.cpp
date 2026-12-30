@@ -1,12 +1,20 @@
 // Headless, built by test_clip_controls_in_real_imgui_frames. Generated includes
 // come from main.cpp. Measure ImGui items, not a second implementation of layout.
+#include "FolderTreeControls.h"
 #include "Localization.h"
+#include "ThemeModuleColors.h"
+#include "ui/ToolbarSearchControls.h"
+#include <functional>
 #include "SearchCommands.h"
 #include "ui/ActionButtonStyle.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "helpers.inc"
+
+// The probe links the actual widgets, with inert theme/tooltip callbacks.
+ThemeColorScheme& ThemeColors::current() { static ThemeColorScheme theme{}; return theme; }
+ThemeModuleColors ResolveThemeModuleColors(const ThemeColorScheme&) { return {}; }
 
 namespace {
 int width, zoom;
@@ -141,6 +149,70 @@ bool BeginTransientScrollbarPopup(const char* id, ImGuiWindowFlags flags) {
     return true;
 }
 
+void SidebarItem(int i, int priorVertices = -1) {
+    if (i == 0)
+        Check(ImGui::GetWindowDrawList()->VtxBuffer.Size > priorVertices, "folder search did not draw");
+    Item(i == 0 ? "folder search clipped" : i == 1 ? "folder refresh clipped" : "folder locate clipped", 1);
+    Check(i == 0 || controls.back().GetWidth() == aura::folder_tree::controls::kButtonSize,
+          "folder action did not render at full size");
+}
+
+struct AppState;
+namespace HarkenSearch { void SetTooltip(const char*, ...) {} }
+#include "folder_toolbar.inc"
+
+void FolderToolbar() {
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1180, 650);
+    for (int available : {40, 45, 51, 52, 59, 64, 65, 79, 80, 120, 140, 200}) {
+        width = available;
+        const std::string windowName = "Folder###folder_" + std::to_string(available);
+        char search[32]{};
+        int refresh = 0, locate = 0;
+        aura::folder_tree::controls::RefreshMotion motion;
+        const auto draw = [&] {
+            controls.clear();
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40, 40));
+            ImGui::SetNextWindowSize(ImVec2(float(available), 260));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::Begin(windowName.c_str(), nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
+            Check(ImGui::GetCurrentWindow()->ClipRect.Max.x - ImGui::GetCursorScreenPos().x == available,
+                  "folder probe width");
+            RenderFolderTreeExplorerToolbar("folder search", "Search folders", search, sizeof(search),
+                "folder refresh", false, "folder locate", true, motion,
+                [] {}, [&] { ++refresh; }, [&] { ++locate; }, "Locate", nullptr);
+            Check(controls.size() == 3, "folder toolbar must draw all three controls");
+            ImGui::End();
+            ImGui::PopStyleVar(3);
+            ImGui::Render();
+        };
+        draw();
+        const auto click = [&](ImVec2 pos) {
+            io.AddMousePosEvent(pos.x, pos.y);
+            draw();
+            io.AddMouseButtonEvent(0, true);
+            draw();
+            io.AddMouseButtonEvent(0, false);
+            draw();
+        };
+        click(controls[1].GetCenter());
+        click(controls[2].GetCenter());
+        Check(refresh == 1 && locate == 1, "folder actions did not respond to clicks");
+        const auto rect = controls[0];
+        const ImVec2 edit(rect.Min.x + (available <= 64 ? rect.GetWidth() * 0.5f : 32.0f), rect.GetCenter().y);
+        click(edit);
+        io.AddInputCharactersUTF8("q");
+        draw();
+        Check(std::strcmp(search, "q") == 0, "folder search did not accept text");
+        ImGui::ClearActiveID();
+    }
+    std::printf("folder toolbar %d%%: 12 visible widths, input, refresh and locate\n", zoom);
+}
+
 void Commands() {
     const auto cmdMatches = SearchCommands::MatchCommandsByPrefix("");
     Check(!cmdMatches.empty(), "slash command registry");
@@ -202,6 +274,7 @@ int main() {
             WrapBoundary(true);
         }
         Commands();
+        FolderToolbar();
         ImGui::DestroyContext();
     }
 }
