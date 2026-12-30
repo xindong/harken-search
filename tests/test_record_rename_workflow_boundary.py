@@ -10,7 +10,12 @@ assert SOURCE_PATH.is_file()
 
 HEADER = HEADER_PATH.read_text(encoding="utf-8")
 SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+# The record actions live in SelectedRecordActions.cpp, split out of main.cpp.
+MAIN = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "SelectedRecordActions.cpp")
+)
+BATCH_EDIT = (ROOT / "src/BatchEditPanel.cpp").read_text(encoding="utf-8")
 MODULE_UI = (ROOT / "src/ModuleUI.cpp").read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
@@ -102,7 +107,7 @@ public_signature = (
 )
 assert MAIN.count(public_signature) == 1
 assert MODULE_UI.count("bool RenameFileOnDisk(AppState& state,") == 1
-assert MAIN.count(
+assert (MAIN + BATCH_EDIT).count(
     "RenameFileOnDisk(state, recordId, oldPath, newName)"
 ) == 1
 assert MODULE_UI.count(
@@ -110,8 +115,8 @@ assert MODULE_UI.count(
 ) == 1
 
 rename_start = MAIN.index(public_signature)
-rename_end = MAIN.index("// Batch Rename Helper Functions", rename_start)
-wrapper = MAIN[rename_start:rename_end]
+# RenameFileOnDisk is the last function of SelectedRecordActions.cpp.
+wrapper = MAIN[rename_start:]
 qualified_call = (
     "aura::records::RenameFileAndDatabase(\n"
     "        state.database, state.audioEngine, oldPath, newFileName)"

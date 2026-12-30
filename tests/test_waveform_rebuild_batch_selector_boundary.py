@@ -13,7 +13,11 @@ SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
 LIFECYCLE = (ROOT / "src/WaveformRebuildBatchLifecycle.cpp").read_text(
     encoding="utf-8"
 )
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+# The rebuild pump lives in WaveformRebuildJobs.cpp, split out of main.cpp.
+MAIN = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+)
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 
@@ -59,7 +63,7 @@ for adapter_call in (
 ):
     assert adapter_call in SOURCE, adapter_call
 
-pump = function_body(MAIN, "static void PumpWaveformRebuild(AppState& state)")
+pump = function_body(MAIN, "void PumpWaveformRebuild(AppState& state)")
 assert MAIN.count("SelectWaveformRebuildBatch(") == 0
 assert LIFECYCLE.count("SelectWaveformRebuildBatch(") == 1
 assert "DatabaseWaveformRebuildBatchSource source(state.database);" in pump

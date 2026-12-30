@@ -16,7 +16,7 @@ def shared_step(name):
 
 class MacosHostDatabaseSwitchContract(unittest.TestCase):
     def test_first_library_uses_one_selection_policy_even_for_empty_libraries(self):
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
         host = HOST.read_text(encoding="utf-8")
         windows = WINDOWS_HOST.read_text(encoding="utf-8")
         self.assertIn("_reopenLibrary = ResolveStartupDatabaseSelectionForMount(", host)
@@ -40,7 +40,8 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
         self.assertIn("RequireStartupDatabaseSetup(state);", startup)
         self.assertIn("BeginStartupDatabaseSwitch(state, state.currentDbPathUtf8)", startup)
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        recovery = main.split("void PumpDatabaseSwitchIfPending(AppState& state) {", 1)[1].split("\n}", 1)[0]
+        switch = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
+        recovery = switch.split("void PumpDatabaseSwitchIfPending(AppState& state) {", 1)[1].split("\n}", 1)[0]
         self.assertIn("restored = state.database.openReadOnly(oldPath);", recovery)
         self.assertIn("restored = state.database.open(oldPath, true);", recovery)
         self.assertRegex(recovery, r"if \(!restored\) \{\s*state\.database\.close\(\);\s*"
@@ -152,7 +153,7 @@ class MacosHostDatabaseSwitchContract(unittest.TestCase):
         removal = database.split("Database::removeFolderSubtreeFromLibraryOnWorker(", 1)[1].split("\n}", 1)[0]
         self.assertRegex(removal, r"if \(result.status == FolderSubtreeRemovalStatus::Removed\) \{\s*"
                                   r"bumpDataRevision\(\);")
-        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        main = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
         invalidate = main.index('state.titleStatistics->SetDatabase("", -1);')
         reset = main.index("state.databaseWindowTitle = {};", invalidate)
         self.assertLess(reset, main.index("g_databaseSwitchWorkerRuntime.Start(", invalidate))

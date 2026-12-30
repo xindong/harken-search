@@ -13,7 +13,11 @@ assert OPERATION_PATH.is_file(), f"missing operation source: {OPERATION_PATH}"
 HEADER = HEADER_PATH.read_text(encoding="utf-8")
 RUNTIME = RUNTIME_PATH.read_text(encoding="utf-8")
 OPERATION = OPERATION_PATH.read_text(encoding="utf-8")
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+# The deferred warmup is started from FilePlayerDatabase.cpp, split out of main.cpp.
+MAIN = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "FilePlayerDatabase.cpp")
+)
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 RULES = (ROOT / "docs/architecture/stage-4-dependency-rules.json").read_text(

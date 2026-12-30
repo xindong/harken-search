@@ -10,7 +10,11 @@ assert SOURCE_PATH.is_file()
 
 HEADER = HEADER_PATH.read_text(encoding="utf-8")
 SOURCE = SOURCE_PATH.read_text(encoding="utf-8")
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+# The record actions live in SelectedRecordActions.cpp, split out of main.cpp.
+MAIN = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "SelectedRecordActions.cpp")
+)
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 RULES = (ROOT / "docs/architecture/stage-4-dependency-rules.json").read_text(
@@ -80,8 +84,8 @@ qualified_delete = (
 assert MAIN.count(qualified_remove) == 1
 assert MAIN.count(qualified_delete) == 1
 
-main_remove_start = MAIN.index("static void RemoveRecordsFromDatabase(")
-main_delete_start = MAIN.index("static void DeleteFilesFromSystem(")
+main_remove_start = MAIN.index("void RemoveRecordsFromDatabase(")
+main_delete_start = MAIN.index("void DeleteFilesFromSystem(")
 main_rename_start = MAIN.index("// Rename file on disk", main_delete_start)
 main_remove = MAIN[main_remove_start:main_delete_start]
 main_delete = MAIN[main_delete_start:main_rename_start]

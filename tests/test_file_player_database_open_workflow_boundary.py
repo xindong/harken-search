@@ -14,6 +14,7 @@ HEADER = HEADER_PATH.read_text(encoding="utf-8")
 CORE = CORE_PATH.read_text(encoding="utf-8")
 ADAPTER = ADAPTER_PATH.read_text(encoding="utf-8")
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+FILE_PLAYER_DATABASE = (ROOT / "src/FilePlayerDatabase.cpp").read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 BEHAVIOR = (ROOT / "cmake/harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
 RULES = (ROOT / "docs/architecture/stage-4-dependency-rules.json").read_text(
@@ -57,9 +58,10 @@ for forbidden in (
 ):
     assert forbidden not in HEADER + CORE + ADAPTER
 
-mount_body = MAIN.split(
-    "static bool MountFilePlayerDatabaseForInteractiveRefresh", 1
-)[1].split("void RefreshSearchResults", 1)[0]
+# The mount is the last function of FilePlayerDatabase.cpp, split out of main.cpp.
+mount_body = FILE_PLAYER_DATABASE.split(
+    "bool MountFilePlayerDatabaseForInteractiveRefresh", 1
+)[1]
 assert "state.database.open(" not in mount_body
 assert "state.database.getLastError()" not in mount_body
 assert "OpenFilePlayerDatabaseWithFallback(" in mount_body

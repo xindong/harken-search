@@ -166,12 +166,27 @@ static void waitDiagDrain() {
 }
 
 static void checkScanDialogPrecomputeControlContract() {
-    const std::string source = readFirstExistingTextFile({
+    const std::string mainSource = readFirstExistingTextFile({
         "src/main.cpp",
         "../src/main.cpp",
         "../../src/main.cpp",
     });
-    check(!source.empty(), "main.cpp source is readable for scan dialog contract");
+    check(!mainSource.empty(), "main.cpp source is readable for scan dialog contract");
+    const std::string completionStatus = readFirstExistingTextFile({
+        "src/ScanCompletionStatus.cpp",
+        "../src/ScanCompletionStatus.cpp",
+        "../../src/ScanCompletionStatus.cpp",
+    });
+    check(!completionStatus.empty(), "ScanCompletionStatus.cpp source is readable for scan dialog contract");
+    // The scan thread and the dialogs stay in main.cpp; ready-to-work and completion state moved.
+    const std::string source = mainSource + completionStatus;
+    const std::string taskProgressUi = readFirstExistingTextFile({
+        "src/LibraryTaskProgressUi.cpp",
+        "../src/LibraryTaskProgressUi.cpp",
+        "../../src/LibraryTaskProgressUi.cpp",
+    });
+    check(!extractFunctionBody(taskProgressUi, "void ResetScanDialogResult(").empty(),
+          "LibraryTaskProgressUi.cpp source is readable for scan dialog contract");
     const std::string frameLoop = readFirstExistingTextFile({
         "src/AppFrameLoop.cpp", "../src/AppFrameLoop.cpp", "../../src/AppFrameLoop.cpp",
     });
@@ -184,7 +199,13 @@ static void checkScanDialogPrecomputeControlContract() {
     check(!scanPresentation.empty(), "scan dialog projection is readable");
     check(source.find("ImGui::Checkbox(L(Scan_PrecomputeCheckbox), &state.settings.cacheWaveformsOnScan)") == std::string::npos,
           "Scan dialog no longer lets scan-time UI change library waveform policy");
-    check(source.find("getWaveformCacheMode()") != std::string::npos,
+    // The cache-mode reads live with the rebuild code in WaveformRebuildJobs.cpp.
+    const std::string rebuildJobs = readFirstExistingTextFile({
+        "src/WaveformRebuildJobs.cpp",
+        "../src/WaveformRebuildJobs.cpp",
+        "../../src/WaveformRebuildJobs.cpp",
+    });
+    check((source + rebuildJobs).find("getWaveformCacheMode()") != std::string::npos,
           "Scan dialog reads current library waveform cache policy");
     check(source.find("const bool precomputeWaveforms = state.settings.cacheWaveformsOnScan;") != std::string::npos,
           "BDD: Native scan thread now respects the scan strategy toggle for mini waveform precompute");
@@ -192,7 +213,12 @@ static void checkScanDialogPrecomputeControlContract() {
           "BDD: Native scan no longer hardcodes scan-time mini waveform precompute");
     check(source.find("skipWaveformBackfillOnScan") == std::string::npos,
           "Scan dialog no longer exposes inverted skip-cache semantics");
-    check(source.find("cacheWaveformsOnScanSchema") != std::string::npos,
+    const std::string settingsStore = readFirstExistingTextFile({
+        "src/AppSettingsStore.cpp",
+        "../src/AppSettingsStore.cpp",
+        "../../src/AppSettingsStore.cpp",
+    });
+    check(settingsStore.find("cacheWaveformsOnScanSchema") != std::string::npos,
           "Saved scan cache settings migrate to the current positive checkbox semantics");
 
     check(source.find("ImGui::RadioButton(L(Main_FastScanMode), fastScanMode)") != std::string::npos &&
@@ -331,7 +357,7 @@ static void checkScanDialogPrecomputeControlContract() {
           "BDD: Status bar only promotes to the completed import toast after foreground completion debt fully settles");
     const std::string appState = readFirstExistingTextFile({"src/AppState.h"});
     const std::string beginScan = extractFunctionBody(appState, "void beginScanWorkflow(");
-    const std::string activity = extractFunctionBody(source, "static bool ScanActivityIndicatorVisible(");
+    const std::string activity = extractFunctionBody(completionStatus, "bool ScanActivityIndicatorVisible(");
     const size_t backgroundFlag = activity.find("if (!state.scanMiniWaveformsContinueInBackground.load(");
     const size_t queueCheck = activity.find("state.backfillQueue.snapshot()", backgroundFlag);
     check(source.find("state.beginScanWorkflow(state.settings.cacheWaveformsOnScan);") != std::string::npos &&
@@ -344,7 +370,7 @@ static void checkScanDialogPrecomputeControlContract() {
               activity.find("snapshot.pendingTableRows > 0", queueCheck) != std::string::npos &&
               source.find("if (scanIsCleanup || scanView.surface != HarkenSearch::ScanDialogSurface::Progress)\n"
                           "            DrawScanActivityIndicator(state, statusTextH);") != std::string::npos &&
-              extractFunctionBody(source, "static void ResetScanDialogResult(")
+              extractFunctionBody(taskProgressUi, "void ResetScanDialogResult(")
                       .find("scanMiniWaveformsContinueInBackground") == std::string::npos,
           "BDD: The status bar signals remaining background work after the scan result can close");
     check(source.find("const auto scanView = HarkenSearch::BuildScanDialogView({") != std::string::npos &&
@@ -392,7 +418,7 @@ static void checkScanDialogPrecomputeControlContract() {
                                           source.find("state.beginScanWorkflow("));
     const size_t scanFinished = source.find("state.isScanning = false;", scanOutcome);
     const size_t queueRefresh = source.find("state.needsDatabaseRefresh = true;", scanFinished);
-    const std::string resetResult = extractFunctionBody(source, "static void ResetScanDialogResult(");
+    const std::string resetResult = extractFunctionBody(taskProgressUi, "void ResetScanDialogResult(");
     check(scanOutcome < scanFinished && scanFinished < queueRefresh && queueRefresh < doneButtonBlock &&
               doneButtonBody.find("ResetScanDialogResult(state);") != std::string::npos &&
               resetResult.find("state.needsDatabaseRefresh = true;") <
@@ -753,9 +779,14 @@ static void checkIncrementalWaveformMenuFillsMiniOnlyContract() {
         "../../src/main.cpp",
     });
     check(!source.empty(), "main.cpp source is readable for incremental waveform menu contract");
+    const std::string control = readFirstExistingTextFile({
+        "src/WaveformRebuildControl.cpp",
+        "../src/WaveformRebuildControl.cpp",
+        "../../src/WaveformRebuildControl.cpp",
+    });
 
     const std::string startBody =
-        extractFunctionBody(source, "static void StartIncrementalWaveformRebuild(AppState& state,");
+        extractFunctionBody(control, "void StartIncrementalWaveformRebuild(AppState& state,");
     check(!startBody.empty(), "StartIncrementalWaveformRebuild body can be inspected");
     check(startBody.find("countFilesNeedingWaveformCache()") != std::string::npos,
           "BDD: Given fast scan has filled mini cache, when user clicks fill missing waveforms, then only missing mini cache is counted");
@@ -768,8 +799,14 @@ static void checkIncrementalWaveformMenuFillsMiniOnlyContract() {
     check(startBody.find("Waveform mini-only rebuild started") != std::string::npos,
           "BDD: Fill missing waveforms diagnostics use mini-only wording instead of generic incremental wording");
 
+    const std::string jobs = readFirstExistingTextFile({
+        "src/WaveformRebuildJobs.cpp",
+        "../src/WaveformRebuildJobs.cpp",
+        "../../src/WaveformRebuildJobs.cpp",
+    });
+    check(!jobs.empty(), "WaveformRebuildJobs.cpp source is readable for incremental waveform menu contract");
     const std::string pumpBody =
-        extractFunctionBody(source, "static void PumpWaveformRebuild(AppState& state)");
+        extractFunctionBody(jobs, "void PumpWaveformRebuild(AppState& state)");
     check(!pumpBody.empty(), "PumpWaveformRebuild body can be inspected");
     const std::string batchLifecycle = readFirstExistingTextFile({
         "src/WaveformRebuildBatchLifecycle.cpp",
@@ -833,17 +870,23 @@ static void checkManualWaveformRebuildClickPathContract() {
     check(!selectedWorkflow.empty(),
           "SelectedWaveformRebuildWorkflow.cpp source is readable for frame-budget contract");
 
+    const std::string jobs = readFirstExistingTextFile({
+        "src/WaveformRebuildJobs.cpp",
+        "../src/WaveformRebuildJobs.cpp",
+        "../../src/WaveformRebuildJobs.cpp",
+    });
+    check(!jobs.empty(), "WaveformRebuildJobs.cpp source is readable for manual waveform rebuild click-path contract");
     const std::string currentBody =
-        extractFunctionBody(source, "static void RebuildCurrentFileMainWaveform(AppState& state)");
+        extractFunctionBody(jobs, "void RebuildCurrentFileMainWaveform(AppState& state)");
     check(!currentBody.empty(), "RebuildCurrentFileMainWaveform body can be inspected");
     check(currentBody.find("state.audioEngine.stop()") == std::string::npos,
           "BDD: menu-bar current-file waveform rebuild must not stop playback on the UI click path");
     check(currentBody.find("g_selectedWaveformRebuildWorkflow.queueCurrentFile(") != std::string::npos &&
               selectedWorkflow.find("SubmitWaveformRebuildRequest(") != std::string::npos &&
-              source.find("g_selectedWaveformRebuildWorkflow.pump(") != std::string::npos,
+              jobs.find("g_selectedWaveformRebuildWorkflow.pump(") != std::string::npos,
           "BDD: current-file waveform rebuild queues policy-aware worker work asynchronously");
     check(selectedWorkflow.find("effects.forceLoadedItem(item)") != std::string::npos &&
-              source.find("state_.audioEngine.forceRegenerateWaveform(") != std::string::npos,
+              jobs.find("state_.audioEngine.forceRegenerateWaveform(") != std::string::npos,
           "BDD: current-file waveform rebuild refreshes the visible main waveform asynchronously");
 
     const size_t menuPos = source.find("if (ImGui::MenuItem(L(Misc_RebuildCurrentWave)))");
@@ -859,7 +902,7 @@ static void checkManualWaveformRebuildClickPathContract() {
           "BDD: menu-bar current waveform rebuild click path does not synchronously stop AudioEngine");
 
     const std::string selectedPump =
-        extractFunctionBody(source, "static void PumpSelectedWaveformRebuild(AppState& state)");
+        extractFunctionBody(jobs, "void PumpSelectedWaveformRebuild(AppState& state)");
     check(selectedWorkflow.find("constexpr std::size_t kPerFrame = 4;") != std::string::npos &&
               selectedWorkflow.find("queue_.pump(kPerFrame") != std::string::npos &&
               selectedPump.find("g_selectedWaveformRebuildWorkflow.pump(") != std::string::npos,
@@ -868,12 +911,12 @@ static void checkManualWaveformRebuildClickPathContract() {
 
 
 static void checkFullWaveformRebuildDoesNotSynchronouslyClearWholeLibraryContract() {
-    const std::string source = readFirstExistingTextFile({
-        "src/main.cpp",
-        "../src/main.cpp",
-        "../../src/main.cpp",
+    const std::string control = readFirstExistingTextFile({
+        "src/WaveformRebuildControl.cpp",
+        "../src/WaveformRebuildControl.cpp",
+        "../../src/WaveformRebuildControl.cpp",
     });
-    const std::string functionBody = extractFunctionBody(source, "static bool StartFullWaveformRebuild");
+    const std::string functionBody = extractFunctionBody(control, "bool StartFullWaveformRebuild");
     check(functionBody.find("state.database.clearWaveformCache()") == std::string::npos,
         "StartFullWaveformRebuild must not synchronously clear/compact the whole waveform cache on the UI click path");
     check(functionBody.find("countAllFilesForWaveformRebuild()") != std::string::npos,
@@ -900,12 +943,26 @@ static void checkIdleAssetBackfillContract() {
     check(appState.find("idleAssetBackfillStartedMiniTotal") != std::string::npos,
           "BDD: Idle asset backfill tracks mini totals for persistent progress feedback");
 
-    const std::string source = readFirstExistingTextFile({
+    const std::string mainSource = readFirstExistingTextFile({
         "src/main.cpp",
         "../src/main.cpp",
         "../../src/main.cpp",
     });
-    check(!source.empty(), "main.cpp source is readable for idle asset backfill contract");
+    const std::string control = readFirstExistingTextFile({
+        "src/WaveformRebuildControl.cpp",
+        "../src/WaveformRebuildControl.cpp",
+        "../../src/WaveformRebuildControl.cpp",
+    });
+    const std::string settingsStore = readFirstExistingTextFile({
+        "src/AppSettingsStore.cpp",
+        "../src/AppSettingsStore.cpp",
+        "../../src/AppSettingsStore.cpp",
+    });
+    check(!mainSource.empty() && !control.empty() && !settingsStore.empty(),
+          "main.cpp, WaveformRebuildControl.cpp and AppSettingsStore.cpp are readable for idle asset backfill contract");
+    // The idle backfill moved to WaveformRebuildControl.cpp and its settings to AppSettingsStore.cpp;
+    // its frame call stays in main.cpp.
+    const std::string source = mainSource + control + settingsStore;
     const std::string settingsCatalog = readFirstExistingTextFile({"src/SettingsCatalog.h"});
     const std::string settingsFields = readFirstExistingTextFile({"src/SettingsFields.inl"});
     check(source.find("idleAssetBackfillEnabled") != std::string::npos &&
@@ -1041,6 +1098,13 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
         "../../src/main.cpp",
     });
     check(!source.empty(), "main.cpp source is readable for folder remove-path contract");
+    // The removal worker, its confirmation and its finalizer live in FolderRemoval.cpp.
+    const std::string removalSource = readFirstExistingTextFile({
+        "src/FolderRemoval.cpp",
+        "../src/FolderRemoval.cpp",
+        "../../src/FolderRemoval.cpp",
+    });
+    check(!removalSource.empty(), "FolderRemoval.cpp source is readable for folder remove-path contract");
 
     const size_t popup = source.find("##clrcache");
     const size_t nextDialog = popup == std::string::npos
@@ -1052,12 +1116,12 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
             : source.substr(popup, nextDialog - popup);
 
     check(!clearCacheBlock.empty(), "folder remove-path confirmation block is discoverable");
-    const std::string removalWorker = extractFunctionBody(source, "static void StartFolderSubtreeRemoval(");
+    const std::string removalWorker = extractFunctionBody(removalSource, "void StartFolderSubtreeRemoval(");
     check(clearCacheBlock.find("StartFolderSubtreeRemoval(state, targetPath, g_pendingClearCacheDbGeneration);") != std::string::npos &&
               removalWorker.find("state.folderRemoval.Start(generation, path,") != std::string::npos &&
               removalWorker.find("database->removeFolderSubtreeFromLibraryOnWorker(target)") != std::string::npos,
           "BDD: Folder-tree confirmation starts background database removal for the selected subtree");
-    const std::string removalPump = extractFunctionBody(source, "void PumpFolderSubtreeRemoval(");
+    const std::string removalPump = extractFunctionBody(removalSource, "void PumpFolderSubtreeRemoval(");
     const std::string macHost = readFirstExistingTextFile({"src/platform/macos_app_host.mm"});
     const std::string windowsHost = readFirstExistingTextFile({"src/WindowsMain.cpp"});
     const std::string libraryWork = extractFunctionBody(
@@ -1075,7 +1139,7 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
           "BDD: Folder-tree remove path toast does not describe the action as waveform-only");
 
     const std::string removeDbPopupBody =
-        extractFunctionBody(source, "static void RenderRemoveFolderDbConfirmPopup");
+        extractFunctionBody(removalSource, "void RenderRemoveFolderDbConfirmPopup");
     check(!removeDbPopupBody.empty(), "folder remove-path secondary confirmation body can be inspected");
     check(removeDbPopupBody.find("StartFolderSubtreeRemoval(state, targetPath, state.pendingRemoveFolderDbGeneration);") != std::string::npos,
           "BDD: Secondary folder confirmation starts the same subtree removal worker");
@@ -1092,9 +1156,9 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
           "BDD: Secondary folder remove path entry keeps the on-disk files warning");
 
     std::string finalizerBody =
-        extractFunctionBody(source, "static void FinalizeFolderSubtreeDbRemoval");
+        extractFunctionBody(removalSource, "static void FinalizeFolderSubtreeDbRemoval");
     if (finalizerBody.empty()) {
-        finalizerBody = extractFunctionBody(source, "void FinalizeFolderSubtreeDbRemoval");
+        finalizerBody = extractFunctionBody(removalSource, "void FinalizeFolderSubtreeDbRemoval");
     }
     check(!finalizerBody.empty(), "folder removal finalizer body can be inspected");
     const size_t windowsCacheBranch = finalizerBody.find("#ifdef _WIN32\n    const std::string folderPrefix");
@@ -1108,7 +1172,7 @@ static void checkFolderTreeRemovePathClearsAllLocalUiStateContract() {
           "BDD: Mac folder removal sends committed row paths to waveform cache cleanup in the completion frame");
     check(finalizerBody.find("state.audioEngine.clearCurrentWaveformVisual()") != std::string::npos,
           "BDD: Folder removal clears the currently rendered waveform visual");
-    const std::string treeRefresh = extractFunctionBody(source, "static void RefreshFolderTreeAfterDbRemoval(");
+    const std::string treeRefresh = extractFunctionBody(removalSource, "static void RefreshFolderTreeAfterDbRemoval(");
     check(finalizerBody.find("RefreshFolderTreeAfterDbRemoval(state, canonTarget)") != std::string::npos &&
               treeRefresh.find("state.database.getFolderHierarchyFromIndex(") != std::string::npos &&
               treeRefresh.find("state.setFolderHierarchy(std::move(refreshedTree), state.currentDbPathUtf8)") != std::string::npos,
@@ -1265,7 +1329,12 @@ static void checkMeterColumnFreezeContract() {
           "BDD: Meter-column visibility gate includes LUFS, RMS, and TruePeak");
     check(source.find("state.database.clearWaveformCache()) {\n                            state.waveformCache.clear();") == std::string::npos,
           "BDD: Enabling meter columns does not clear the whole-library waveform cache");
-    check(source.find("if (!g_resultsMiniWaveColumnVisible && !g_resultsMeterColumnsVisible) return;") != std::string::npos,
+    const std::string miniWaveCache = readFirstExistingTextFile({
+        "src/MiniWaveTextureCache.cpp",
+        "../src/MiniWaveTextureCache.cpp",
+        "../../src/MiniWaveTextureCache.cpp",
+    });
+    check(miniWaveCache.find("if (!g_resultsMiniWaveColumnVisible && !g_resultsMeterColumnsVisible) return;") != std::string::npos,
           "BDD: Visible-row scheduling runs for meter columns even when the mini-wave column is hidden");
     check(source.find("const bool shouldScheduleMeters = g_resultsMeterColumnsVisible;") != std::string::npos,
           "BDD: Browser rows participate in the same bounded meter backfill scheduling");

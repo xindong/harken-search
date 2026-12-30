@@ -7,7 +7,8 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+SETTINGS_STORE = (ROOT / "src/AppSettingsStore.cpp").read_text(encoding="utf-8")
+MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8") + SETTINGS_STORE
 APP_STATE_H = (ROOT / "src/AppState.h").read_text(encoding="utf-8")
 APP_STATE_CPP = (ROOT / "src/AppState.cpp").read_text(encoding="utf-8")
 DATABASE_H = (ROOT / "src/Database.h").read_text(encoding="utf-8")
@@ -58,7 +59,8 @@ def test_view_mode_keeps_numeric_holes_and_maps_legacy_favorites() -> None:
     assert "MapLegacyViewMode" in MAIN
     assert "legacyViewMode == 2" in MAIN or "savedViewMode == 2" in MAIN
     assert "ViewMode::Database" in MAIN
-    load = MAIN[MAIN.index("tab.viewMode =") : MAIN.index("tab.viewMode =") + 400]
+    start = SETTINGS_STORE.index("tab.viewMode =")
+    load = SETTINGS_STORE[start : start + 400]
     assert "MapLegacyViewMode" in load or "legacy" in load.lower()
 
 

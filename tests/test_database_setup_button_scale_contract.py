@@ -11,6 +11,7 @@ class TestDatabaseSetupButtonScaleContract(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        cls.settings_store = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
         cls.layout = (ROOT / "src" / "ui" / "DatabaseSetupButtonLayout.h").read_text(encoding="utf-8")
         cls.action = (ROOT / "src" / "ui" / "ActionButtonStyle.h").read_text(encoding="utf-8")
         cls.widgets = (ROOT / "src" / "HarkenSearchWidgets.cpp").read_text(encoding="utf-8")
@@ -88,7 +89,7 @@ class TestDatabaseSetupButtonScaleContract(unittest.TestCase):
     def test_interface_scale_still_defaults_to_100(self) -> None:
         # 修裁字不靠改默认倍率：显式与未设置的用户都应保持 100%。
         self.assertIn("int uiScalePercent = 100;", self.app_state)
-        self.assertIn('ParseInt(kv["uiScalePercent"], 100)', self.main)
+        self.assertIn('ParseInt(kv["uiScalePercent"], 100)', self.settings_store)
 
 
 if __name__ == "__main__":

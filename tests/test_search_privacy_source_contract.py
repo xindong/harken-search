@@ -15,6 +15,7 @@ LOCALIZED = {
 class SearchPrivacySourceContractTests(unittest.TestCase):
     def test_ordinary_tabs_do_not_persist_or_restore_search_terms(self):
         main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        main += (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
 
         self.assertNotIn('kv.find(prefix + "searchBuffer")', main)
         self.assertNotIn('items.push_back({prefix + "searchBuffer"', main)

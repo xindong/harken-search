@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import json
 import re
+import runpy
 import sys
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
@@ -38,6 +39,17 @@ BASELINE_PATH = ROOT / "locale" / "aris.ui.strings.purity-baseline.json"
 COVERAGE_BASELINE = Path("tests/localization_coverage_baseline.json")
 NATIVE_SRC_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".m", ".mm"}
 LANGUAGES = ("zh", "en", "ja")
+# Names registered below for main.cpp also cover the files split out of it.
+MAIN_CPP_SPLIT_NAMES = frozenset(
+    path.rsplit("/", 1)[-1]
+    for path in runpy.run_path(str(ROOT / "tests" / "main_cpp_split_files.py"))["MAIN_CPP_SPLIT_FILES"]
+)
+
+
+def _registry_name(rel: str) -> str:
+    name = rel.split("/")[-1]
+    return "main.cpp" if name in MAIN_CPP_SPLIT_NAMES else name
+
 
 FROZEN_IDS = {
     "View_InfoPanel",
@@ -559,7 +571,7 @@ def _f6_wrapper_findings(rel: str, masked: str) -> list[dict[str, str]]:
 
 def _f6_local_site_findings(rel: str, masked: str) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
-    base = rel.split("/")[-1]
+    base = _registry_name(rel)
     for (f, fn), slots in sorted(F6_LOCAL_CALL_SITES.items()):
         if f != base:
             continue
@@ -597,7 +609,7 @@ _PAYLOAD_LIT_RE = re.compile(r'(?:u8|u|U|L|l)?"((?:[^"\\]|\\.)*)"')
 
 def _gate_ext_findings(rel: str, masked: str) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
-    base = rel.split("/")[-1]
+    base = _registry_name(rel)
     for (f, buf) in sorted(F6_SNPRINTF_DISPLAY):
         if f != base:
             continue
@@ -630,7 +642,7 @@ def _f6_registry_findings(
     tables = F6_TABLES if tables is None else tables
     vars = F6_VARS if vars is None else vars
     masked = mask_comments(text)
-    base = rel.split("/")[-1]
+    base = _registry_name(rel)
     out: list[dict[str, str]] = []
     for (f, sym) in sorted(tables):
         if f != base:
@@ -770,10 +782,7 @@ def _helper_findings(rel: str, text: str) -> list[dict[str, str]]:
                 if lit is not None and _keep_visible_literal(name, lit):
                     emit(name, m.start(), lit)
 
-    if "/" in rel:
-        base = rel.split("/")[-1]
-    else:
-        base = rel
+    base = _registry_name(rel)
     for fn in sorted({f for (ff, f) in RETURN_HELPER_FNS if ff == base}):
         m = re.search(rf"\b{fn}\s*\([^)]*\)[^{{;]*\{{", text)
         if not m:
@@ -799,7 +808,7 @@ def _helper_findings(rel: str, text: str) -> list[dict[str, str]]:
                 if _keep_visible_literal(fn, lit):
                     emit(fn, m.end() + rm.start(1) + off, lit)
 
-    base = rel.split("/")[-1] if "/" in rel else rel
+    base = _registry_name(rel)
     for (ff, fn), slot in sorted(SEARCH_INDEX_TITLE_FUNCS.items()):
         if ff != base:
             continue
@@ -1130,7 +1139,7 @@ def _win32_findings(rel: str, text: str) -> list[dict[str, str]]:
             "line": str(text.count("\n", 0, pos) + 1),
         })
 
-    base = rel.split("/")[-1]
+    base = _registry_name(rel)
     for (ff, api), slots in sorted(WIN32_CALL_SITES.items()):
         if ff != base:
             continue

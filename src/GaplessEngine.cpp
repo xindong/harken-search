@@ -18,40 +18,6 @@ void GaplessEngine::shutdown() {
     }
 }
 
-void GaplessEngine::setNextTrack(const std::string& filePath) {
-    std::lock_guard<std::mutex> lk(m_mutex);
-    m_nextPath = filePath;
-    m_nextReady.store(false);
-}
-
-void GaplessEngine::preloadNext() {
-    if (m_preloadThread.joinable()) {
-        m_preloadThread.join();
-    }
-    m_preloadThread = std::thread(&GaplessEngine::preloadWorker, this);
-}
-
-void GaplessEngine::preloadWorker() {
-    // Sleep briefly to avoid competing with the current track's decode
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    if (m_shutdown.load()) return;
-
-    std::string path;
-    {
-        std::lock_guard<std::mutex> lk(m_mutex);
-        path = m_nextPath;
-    }
-    if (path.empty()) return;
-
-    // Warm up the OS file cache by touching the path header.
-    // Full waveform prefetch is intentionally omitted here to avoid
-    // background-thread conflicts with AudioEngine's own decoder.
-    // The 500ms sleep gives the OS time to page in the file so the
-    // subsequent loadFile() call on the main thread is near-instant.
-
-    m_nextReady.store(true);
-}
-
 void GaplessEngine::play(const std::string& filePath) {
     {
         std::lock_guard<std::mutex> lk(m_mutex);

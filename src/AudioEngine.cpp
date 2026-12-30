@@ -115,12 +115,6 @@ static constexpr bool kEnableWaveformVisualStretchRepair = true;
 // fix at extract time, not by re-enabling this heuristic.
 static constexpr bool kEnableHeuristicSilenceStretch = false;
 
-static int ClampWaveformTargetPeaks(int targetPeaks) {
-    if (targetPeaks < 200) targetPeaks = 200;
-    if (targetPeaks > 50000) targetPeaks = 50000;
-    return targetPeaks;
-}
-
 static std::unordered_map<std::string, std::chrono::steady_clock::time_point> g_dirtyDetailPaths;
 static uint64_t g_dirtyDetailSweep = 0;
 static constexpr auto kDirtyDetailRetention = std::chrono::minutes(10);
@@ -3744,11 +3738,6 @@ std::string AudioEngine::getLastLoadError() {
     return s;
 }
 
-std::string AudioEngine::peekLastLoadError() const {
-    std::lock_guard<std::mutex> lock(m_lastLoadErrorMutex);
-    return m_lastLoadError.empty() ? m_lastLoadDiag : m_lastLoadError;
-}
-
 std::string AudioEngine::peekLastLoadDiag() const {
     std::lock_guard<std::mutex> lock(m_lastLoadErrorMutex);
     return m_lastLoadDiag;
@@ -3977,19 +3966,6 @@ void AudioEngine::setVolume(float volume) {
 void AudioEngine::applyEffectiveVolume() {
     float effective = std::max(0.0f, std::min(1.2f, m_volume * m_replayGain));
     if (m_sound) Platform::AudioPlayback::SetVolume(m_sound->Borrow(), effective);
-}
-
-void AudioEngine::applyReplayGain(float gainDb, float /*referenceLevel*/) {
-    if (gainDb == 0.0f) {
-        m_replayGain = 1.0f;
-    } else {
-        // Convert dB gain to linear: linear = 10^(dB/20)
-        float linear = std::pow(10.0f, gainDb / 20.0f);
-        // Clamp to reasonable range [0.01, 4.0] (avoids clipping or silence)
-        m_replayGain = std::max(0.01f, std::min(4.0f, linear));
-    }
-    // Reapply effective volume (pre-gain on top of user volume)
-    applyEffectiveVolume();
 }
 
 void AudioEngine::setPan(float pan) {
@@ -5836,10 +5812,6 @@ void AudioEngine::forceRegenerateWaveform(int targetPeaks) {
     m_waveformWorkerCv.notify_one();
 }
 
-bool AudioEngine::readAudioData(std::vector<float>& outSamples) {
-    return false;
-}
-
 bool AudioEngine::buildWaveformDetailForCache(const std::string& filePath,
                                               WaveformData& outWaveform,
                                               int targetPeaks) {
@@ -6406,28 +6378,6 @@ bool AudioEngine::generateWaveformFromOpenDecoder(
                 Platform::AudioDataSource::BorrowDataSource(decoder), buffer, frames);
             uint64_t framesRead = readResult.framesRead;
             return framesRead;
-        },
-        channels, sampleRate, declaredTotalFrames, targetPeaks, outWaveform, cancelFlag, collectPeaks);
-}
-
-bool AudioEngine::generateWaveformFromSamples(const float* interleaved,
-                                              uint64_t totalFrames,
-                                              uint32_t channels,
-                                              uint32_t sampleRate,
-                                              uint64_t declaredTotalFrames,
-                                              int targetPeaks,
-                                              WaveformData& outWaveform,
-                                              const std::atomic<bool>* cancelFlag,
-                                              bool collectPeaks) {
-    if (!interleaved || totalFrames == 0) return false;
-    const uint64_t stride = channels == 0 ? 1 : channels;
-    uint64_t cursor = 0;
-    return generateWaveformFromChunks(
-        [&](float* buffer, uint64_t frames) {
-            const uint64_t take = std::min<uint64_t>(frames, totalFrames - cursor);
-            std::copy_n(interleaved + cursor * stride, (size_t)(take * stride), buffer);
-            cursor += take;
-            return take;
         },
         channels, sampleRate, declaredTotalFrames, targetPeaks, outWaveform, cancelFlag, collectPeaks);
 }

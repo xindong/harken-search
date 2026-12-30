@@ -16,6 +16,9 @@ def test_random_shuffle_state_adapter_owns_result_projection_and_effects() -> No
     root_body = main.split("BuildAsyncSearchResultApplicationEffects()", 1)[1].split(
         "bool PumpOneAsyncSearchResult", 1
     )[0]
+    # Two groups of functions from this region were split out of main.cpp.
+    for name in ("BrowserNavigation.cpp", "PlaylistActions.cpp"):
+        root_body += (ROOT / "src" / name).read_text(encoding="utf-8")
     composition = COMPOSITION.read_text(encoding="utf-8")
     assert "RandomShufflePlaybackStateAdapter" in composition
     assert "randomShuffleAdapter.apply();" in composition

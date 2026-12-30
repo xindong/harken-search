@@ -92,44 +92,6 @@ bool FileSystemWatcher::addWatchDirectory(const std::string& directoryPath) {
 #endif
 }
 
-bool FileSystemWatcher::removeWatchDirectory(const std::string& directoryPath) {
-#ifdef _WIN32
-    std::lock_guard<std::mutex> lock(m_watchesMutex);
-
-    auto it = std::find_if(
-        m_watches.begin(),
-        m_watches.end(),
-        [&](const std::shared_ptr<WatchInfo>& w) {
-            return w && w->path == directoryPath;
-        });
-
-    if (it == m_watches.end()) {
-        return false;
-    }
-
-    std::shared_ptr<WatchInfo> watch = *it;
-    watch->removed.store(true);
-
-    // 只 cancel，不立刻 free；completion 可能晚到
-    if (watch->hDir != INVALID_HANDLE_VALUE) {
-        CancelIoEx(watch->hDir, &watch->overlapped);
-    }
-
-    m_retiredWatches.push_back(watch);
-    m_watches.erase(it);
-    return true;
-#elif defined(__APPLE__)
-    std::lock_guard<std::mutex> lock(m_macWatchesMutex);
-    auto it = std::find(m_macWatchPaths.begin(), m_macWatchPaths.end(), directoryPath);
-    if (it == m_macWatchPaths.end()) return false;
-    m_macWatchPaths.erase(it);
-    m_macWatchesChanged.notify_one();
-    return true;
-#else
-    return false;
-#endif
-}
-
 void FileSystemWatcher::setEventCallback(EventCallback callback) {
     std::lock_guard<std::mutex> lock(m_callbackMutex);
     m_callback = std::move(callback);

@@ -81,9 +81,8 @@ class MacosHostAsyncCompletionContract(unittest.TestCase):
         self.assertLess(mac.index(steps[-1]), mac.index("ImGui::Render();"))
 
     def test_metadata_leave_finishes_the_dialog_after_async_save(self):
-        source = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        prompt = source.split("void RenderInfoMetadataLeavePrompt(", 1)[1].split(
-            "void RenderFileInfoPanelTabContents(", 1)[0]
+        source = (ROOT / "src/InfoMetadataEdit.cpp").read_text(encoding="utf-8")
+        prompt = source.split("void RenderInfoMetadataLeavePrompt(", 1)[1].split("\n}\n", 1)[0]
         closing = prompt.split("if (!state.infoEditSession.awaitingChoice) {", 1)[1].split("}", 1)[0]
         self.assertLess(closing.index("ImGui::Dummy("), closing.index("ImGui::CloseCurrentPopup();"))
         cancel = source.split("static void CancelInfoMetadataLeave(", 1)[1].split("\n}", 1)[0]
@@ -182,6 +181,29 @@ class MacosHostAsyncCompletionContract(unittest.TestCase):
             r"if \(_appState\) \{ .*harken::frame::ShutdownLibraryAndAudio\(\*_appState, logShutdownStage\); .*\} else \{",
             "macOS exit must only drain library jobs when application state exists",
         )
+
+
+def test_normal_mac_startup_owns_and_registers_the_desktop_memory_budget():
+    host = MAC_HOST.read_text(encoding="utf-8")
+    startup = host.split("- (void)applicationDidFinishLaunching:", 1)[1]
+    startup = startup.split("- (void)applicationWillTerminate:", 1)[0]
+    steps = [
+        "_appState = std::make_unique<AppState>()",
+        "_desktopMemoryBudget = MemoryBudget::CreateForDesktop()",
+        "_appState->memoryBudget = _desktopMemoryBudget.get()",
+        "CoverModule::SetMemoryBudget(_appState->memoryBudget)",
+        "LoadAudioSettingsEarly",
+    ]
+    assert ordered_positions(startup, steps) == sorted(ordered_positions(startup, steps))
+    shutdown = host.split("- (void)applicationWillTerminate:", 1)[1]
+    steps = [
+        "ShutdownLibraryAndAudio",
+        "CoverModule::SetMemoryBudget(nullptr)",
+        "_appState.reset()",
+        "_desktopMemoryBudget.reset()",
+    ]
+    assert ordered_positions(shutdown, steps) == sorted(ordered_positions(shutdown, steps))
+    assert "MemoryBudget::CreateForDesktop().release()" in WINDOWS_MAIN.read_text(encoding="utf-8")
 
 
 if __name__ == "__main__":

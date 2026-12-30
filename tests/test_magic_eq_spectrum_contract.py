@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src" / "main.cpp"
+SPECTROGRAM_VIEW = ROOT / "src" / "SpectrogramView.cpp"
 
 
 class MagicEQSpectrumContractTests(unittest.TestCase):
@@ -24,12 +25,13 @@ class MagicEQSpectrumContractTests(unittest.TestCase):
         )
         cls.split_scope = render_ui[split_start:merged_start]
         cls.merged_scope = render_ui[merged_start:waveform_only]
-        overlay_start = source.index("static void DrawMagicEQSelectionOverlay(")
-        body_start = source.index("{", overlay_start) + 1
-        overlay_end = source.index("static void FormatSpectrogramFrequencyLabel(", body_start)
-        cls.overlay = source[body_start:overlay_end]
-        cls.frequency_map = source[
-            source.index("static float SpectrogramFrequencyToScreenY("):
+        view = SPECTROGRAM_VIEW.read_text(encoding="utf-8")
+        overlay_start = view.index("void DrawMagicEQSelectionOverlay(")
+        body_start = view.index("{", overlay_start) + 1
+        overlay_end = view.index("static void FormatSpectrogramFrequencyLabel(", body_start)
+        cls.overlay = view[body_start:overlay_end]
+        cls.frequency_map = view[
+            view.index("static float SpectrogramFrequencyToScreenY("):
             overlay_start
         ]
 

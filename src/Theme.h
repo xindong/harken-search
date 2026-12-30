@@ -251,7 +251,6 @@ class ThemeColors {
 public:
     // 标记方案是否被用户自定义过（编辑器修改过）
     static bool& customized();
-    static bool colorMixingEnabled();
     static void resolveDerivedColors(ThemeColorScheme& scheme);
 
     // 获取当前活动的颜色方案
@@ -284,7 +283,6 @@ public:
     // After applyToImGui from JSON/file import: ImGui sizes need ScaleAllSizes and WebView may need CSS reinjection.
     static void markPendingUiChromeResync();
     static bool hasPendingUiChromeResync();
-    static bool consumePendingUiChromeResync();
     static void discardPendingUiChromeResync();
 
     // 仅在真正的自定义主题或主题编辑器预览时回灌 current scheme
@@ -351,10 +349,6 @@ public:
     static bool saveThemeToFile(const std::string& pathUtf8, const ThemeColorScheme& scheme);
     /// 从 JSON 文件导入主题
     static bool loadThemeFromFile(const std::string& pathUtf8, ThemeColorScheme& outScheme);
-
-// 跟随系统深色/浅色模式 (F-016)
-    /// 检测 Windows 系统是否为暗色模式
-    static bool isSystemDarkMode();
 
     // 获取颜色属性名列表 (给 UI 编辑器用)
     struct ColorProperty {

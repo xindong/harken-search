@@ -362,7 +362,6 @@ struct PreflightResult {
 };
 
 SteinbergHostKind DetectSteinbergHostKind(const DawTarget& target);
-bool IsCubaseLaunchTarget(const DawTarget& target);
 bool IsNuendoLaunchTarget(const DawTarget& target);
 bool IsSteinbergDirectInsertTarget(const DawTarget& target);
 PreflightResult EvaluatePreflight(const DawTarget& target);

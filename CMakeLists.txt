@@ -910,6 +910,46 @@ if(WIN32)
     set(AURO_THREAD_ID_SOURCE src/platform/thread_id_win32.cpp)
     list(APPEND APP_SOURCES
         src/main.cpp
+        src/LibraryTaskProgressUi.cpp
+        src/WaveformRebuildControl.cpp
+        src/BatchEditPanel.cpp
+        src/SidebarFilterInputs.cpp
+        src/AudioTransferExport.cpp
+        src/AppSettingsStore.cpp
+        src/MagicEqBar.cpp
+        src/WorkspaceSplitters.cpp
+        src/TransportWidgets.cpp
+        src/MainWaveformView.cpp
+        src/LoudnessMeter.cpp
+        src/InfoMetadataEdit.cpp
+        src/WaveformRegionInteraction.cpp
+        src/AppThemeApply.cpp
+        src/SearchResultText.cpp
+        src/SpectrogramView.cpp
+        src/ScanCompletionStatus.cpp
+        src/NamingRules.cpp
+        src/LeadingSilenceSkip.cpp
+        src/BrowserFileList.cpp
+        src/ProductModePresetDial.cpp
+        src/ResultsTableColumns.cpp
+        src/MiniWaveTextureCache.cpp
+        src/CoverMetadataJobs.cpp
+        src/WaveformRebuildJobs.cpp
+        src/SelectedRecordActions.cpp
+        src/BrowserNavigation.cpp
+        src/FolderTreeRow.cpp
+        src/BrowserFolderTree.cpp
+        src/FolderRemoval.cpp
+        src/PlaylistActions.cpp
+        src/MissingRecordsCleanup.cpp
+        src/DatabaseSwitch.cpp
+        src/AppStateMemoryGc.cpp
+        src/ThesaurusStore.cpp
+        src/FilePlayerDatabase.cpp
+        src/RandomPlayback.cpp
+        src/UcsCsvImport.cpp
+        src/FolderRenameExecution.cpp
+        src/FolderTreeNode.cpp
         src/WindowsMain.cpp
         src/platform/audio_drag_card.cpp
         src/platform/suppress_drag_image_win32.cpp
@@ -939,6 +979,46 @@ elseif(APPLE)
     set(AURO_THREAD_ID_SOURCE src/platform/thread_id_std.cpp)
     list(APPEND APP_SOURCES
         src/main.cpp
+        src/LibraryTaskProgressUi.cpp
+        src/WaveformRebuildControl.cpp
+        src/BatchEditPanel.cpp
+        src/SidebarFilterInputs.cpp
+        src/AudioTransferExport.cpp
+        src/AppSettingsStore.cpp
+        src/MagicEqBar.cpp
+        src/WorkspaceSplitters.cpp
+        src/TransportWidgets.cpp
+        src/MainWaveformView.cpp
+        src/LoudnessMeter.cpp
+        src/InfoMetadataEdit.cpp
+        src/WaveformRegionInteraction.cpp
+        src/AppThemeApply.cpp
+        src/SearchResultText.cpp
+        src/SpectrogramView.cpp
+        src/ScanCompletionStatus.cpp
+        src/NamingRules.cpp
+        src/LeadingSilenceSkip.cpp
+        src/BrowserFileList.cpp
+        src/ProductModePresetDial.cpp
+        src/ResultsTableColumns.cpp
+        src/MiniWaveTextureCache.cpp
+        src/CoverMetadataJobs.cpp
+        src/WaveformRebuildJobs.cpp
+        src/SelectedRecordActions.cpp
+        src/BrowserNavigation.cpp
+        src/FolderTreeRow.cpp
+        src/BrowserFolderTree.cpp
+        src/FolderRemoval.cpp
+        src/PlaylistActions.cpp
+        src/MissingRecordsCleanup.cpp
+        src/DatabaseSwitch.cpp
+        src/AppStateMemoryGc.cpp
+        src/ThesaurusStore.cpp
+        src/FilePlayerDatabase.cpp
+        src/RandomPlayback.cpp
+        src/UcsCsvImport.cpp
+        src/FolderRenameExecution.cpp
+        src/FolderTreeNode.cpp
         src/platform/image_codec_macos.mm
         src/platform/animation_preferences_macos.mm
         src/platform/platform_macos.mm

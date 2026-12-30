@@ -2,11 +2,11 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = ROOT / "src" / "main.cpp"
+DATABASE_SWITCH = ROOT / "src" / "DatabaseSwitch.cpp"
 
 
 def test_database_switch_failure_recovery_preserves_fallback_read_only_mode() -> None:
-    source = MAIN.read_text(encoding="utf-8")
+    source = DATABASE_SWITCH.read_text(encoding="utf-8")
     recovery = source.split("void PumpDatabaseSwitchIfPending(AppState& state)", 1)[1].split("// 快速切换数据库", 1)[0]
 
     assert "const auto dataLayout = Platform::HarkenUserData::EnsureLayout();" in recovery

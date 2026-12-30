@@ -14,6 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MACOS_HOST = ROOT / "src" / "platform" / "macos_app_host.mm"
 WINDOWS_HOST = ROOT / "src" / "WindowsMain.cpp"
 MAIN = ROOT / "src" / "main.cpp"
+THEME_APPLY = ROOT / "src" / "AppThemeApply.cpp"
 UIRENDERER_H = ROOT / "src" / "UIRenderer.h"
 
 SHARED_ENTRY = "void ApplyThemeForSettings(const AppState& state, float scale) {"
@@ -80,7 +81,7 @@ class MacosHostThemeContract(unittest.TestCase):
         self.assertGreater(product_at, seed_at)
 
     def test_shared_entry_is_defined_once(self):
-        text = MAIN.read_text(encoding="utf-8")
+        text = MAIN.read_text(encoding="utf-8") + THEME_APPLY.read_text(encoding="utf-8")
         self.assertEqual(text.count(SHARED_ENTRY), 1)
         header = UIRENDERER_H.read_text(encoding="utf-8")
         self.assertIn("void ApplyThemeForSettings(const AppState& state, float scale);", header)

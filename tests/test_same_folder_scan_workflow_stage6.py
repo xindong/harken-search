@@ -5,7 +5,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_same_folder_scan_pump_delegates_bounded_drain() -> None:
-    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    main = "\n".join(
+        (ROOT / "src" / name).read_text(encoding="utf-8")
+        for name in ("main.cpp", "DatabaseSwitch.cpp")
+    )
     workflow = (ROOT / "src/SameFolderScanWorkflow.cpp").read_text(
         encoding="utf-8"
     )

@@ -28,10 +28,6 @@ inline float ButtonHeight(float scale, float frameHeight) noexcept {
     return scaled > frameHeight ? scaled : frameHeight;
 }
 
-inline ImVec2 MeasuredSize(ImVec2 textSize, float framePaddingX, float height) noexcept {
-    return ImVec2(textSize.x + framePaddingX * 2.0f, height);
-}
-
 inline ButtonRow ResolveRow(float availableWidth,
                             float spacing,
                             ImVec2 createText,

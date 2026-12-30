@@ -61,7 +61,6 @@ public:
     static bool removeAlbumArt(const std::string& audioFilePath);
     static int writeAlbumArtBatch(const std::vector<std::string>& audioPaths,
                                   const std::string& imageFilePath);
-    static int removeAlbumArtBatch(const std::vector<std::string>& audioPaths);
     static bool loadImageFile(const std::string& imagePath,
                               std::vector<uint8_t>& imageData,
                               std::string& mimeType);

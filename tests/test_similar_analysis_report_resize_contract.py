@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 window = (ROOT / "src" / "SimilarSoundsWindow.cpp").read_text(encoding="utf-8")
 app_state = (ROOT / "src" / "AppState.h").read_text(encoding="utf-8")
 main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+settings_store = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
 layout = (ROOT / "src" / "SimilarAnalysisReportLayout.h").read_text(encoding="utf-8")
 qa_host = (ROOT / "src" / "WindowsMain.cpp").read_text(encoding="utf-8")
 cmake = (ROOT / "cmake" / "harken_search_behavior_tests.cmake").read_text(encoding="utf-8")
@@ -61,10 +62,10 @@ assert "state.settings.similarAnalysisReportHeight = settled.y" in dialog
 assert "state.settingsDirty = true" in dialog
 assert "float similarAnalysisReportWidth = 1180.0f;" in app_state
 assert "float similarAnalysisReportHeight = 780.0f;" in app_state
-assert 'ParseFloat(kv["similarAnalysisReportWidth"]' in main
-assert 'ParseFloat(kv["similarAnalysisReportHeight"]' in main
-assert '{"similarAnalysisReportWidth",' in main
-assert '{"similarAnalysisReportHeight",' in main
+assert 'ParseFloat(kv["similarAnalysisReportWidth"]' in settings_store
+assert 'ParseFloat(kv["similarAnalysisReportHeight"]' in settings_store
+assert '{"similarAnalysisReportWidth",' in settings_store
+assert '{"similarAnalysisReportHeight",' in settings_store
 
 # Failure list: one row per failure, one text line tall, and the old
 # reason-line plus path-line pair must not come back.

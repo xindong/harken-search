@@ -67,7 +67,6 @@ public:
     bool batchRunning() const { return m_batchRunning.load(); }
     int  batchDone()    const { return m_batchDone.load(); }
     int  batchTotal()   const { return m_batchTotal.load(); }
-    int  batchFound()   const { return m_batchFound.load(); }
     void batchCancel()  {
         m_batchCancelFlag.store(true);
         m_batchRunning.store(false);

@@ -145,9 +145,6 @@ public:
     // S1 骨架：始终返回 false。
     bool ping(std::string& wwiseVersionOut, std::string& projectPathOut);
 
-    // 设置断线回调（可选）。
-    void setOnDisconnect(DisconnectCallback cb);
-
     // 最近一次操作的错误信息（连接失败、调用超时等）。
     std::string lastError() const;
 

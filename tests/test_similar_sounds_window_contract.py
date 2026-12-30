@@ -38,7 +38,12 @@ assert "ImGui::SetWindowSize(" not in post_begin
 assert "ImGui::SetNextWindowPos(" not in post_begin
 assert "ImGui::SetNextWindowSize(" not in post_begin
 
-main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+# The similarity index panel moved out of main.cpp with the task progress UI;
+# every whole-file rule below keeps covering both files.
+main = "\n".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in ("main.cpp", "LibraryTaskProgressUi.cpp")
+)
 app_state = (ROOT / "src" / "AppState.h").read_text(encoding="utf-8")
 production = main + "\n" + app_state
 window_header_path = ROOT / "src" / "SimilarSoundsWindow.h"
@@ -153,8 +158,10 @@ assert action_row < index_controls < index_snapshot_refresh < results_draw
 assert main.count('##SimilarPreset') == 0
 assert window.count('##SimilarPreset') == 1
 index_start = main.index("void DrawSimilarityIndexPanel(AppState& state, bool independentLayout)")
-index_end = main.index("static std::string ScanDialogLeafName", index_start)
+index_end = main.index("std::string ScanDialogLeafName", index_start)
 index_panel = main[index_start:index_end]
+progress_start = main.index("void DrawSimilarityIndexProgress(AppState& state)")
+index_progress = main[progress_start:index_start]
 for required in (
     "L(Main_IndexedProgressFmt)",
     "L(Similar_PendingCountFmt)",
@@ -170,7 +177,7 @@ for required in (
     "state.dbSwitchInProgress",
     "state.backfillDbGeneration",
 ):
-    assert required in index_panel, f"Missing migrated index behavior: {required}"
+    assert required in index_panel + index_progress, f"Missing migrated index behavior: {required}"
 assert "GetAIEngine().GetAllTasks()" not in index_panel
 # REQ-20261120-AI-PANEL-DISTILL: AI 任务计数从面板底部统计行移到「队列」页签标签，
 # 标签用 ### 固定 ID，清理已完成任务后 ImGui 不会把用户踢回其他页签。
@@ -193,7 +200,7 @@ assert "StartBatchFeatureExtraction(state, true)" in qa_start
 assert "PreviewIsolationRootUtf8()" in qa_index
 assert "state.batchFeatureCancelRequested.store(true)" in qa_index
 assert 'similar.index.start' in index_panel
-assert 'similar.index.cancel' in index_panel
+assert 'similar.index.cancel' in index_progress
 
 # Batch progress must expose the two work classes separately. The progress
 # denominator covers the selected work list, while only the saved count
@@ -215,9 +222,9 @@ assert "batchFeatureSkipped" in app_state
 assert "batchFeatureSaved" in app_state
 assert "state.batchFeatureSkipped.store(progress.skipped)" in main
 assert "state.batchFeatureSaved.store(progress.saved)" in main
-assert "state.batchFeatureSkipped.load()" in index_panel
-assert "state.batchFeatureSaved.load()" in index_panel
-assert "L(Main_SimIndexBuildingFmt)" in index_panel
+assert "state.batchFeatureSkipped.load()" in index_progress
+assert "state.batchFeatureSaved.load()" in index_progress
+assert "L(Main_SimIndexBuildingFmt)" in index_progress
 ledger = json.loads((ROOT / "locale" / "harken.ui.strings.json").read_text(encoding="utf-8"))
 progress_copy = next(item for item in ledger["entries"] if item["id"] == "Main_SimIndexBuildingFmt")
 assert progress_copy["zh"].count("%d") == 4
@@ -237,7 +244,7 @@ invalidate_body = window[window.index("void InvalidateSimilarSoundsWindow"):
 assert "similarSoundsWorkflow->Invalidate()" in invalidate_body
 assert "state.similarSoundsLocalReference.reset()" in window
 
-assert "DrawSimilarSoundsActionRow(state, workflow, snapshot)" in body
+assert "DrawSimilarSoundsActionRow(state, workflow, snapshot, compact)" in body
 assert "DrawSimilarSoundsBody(state," in window[window.index("void RenderSimilarSoundsContent"):
                                                  window.index("void RenderSimilarSoundsWindow")]
 assert "StandaloneWindowFooter" not in window
@@ -253,25 +260,20 @@ for required in (
     "workflow.RequestSearch(searchOptions, 50)",
 ):
     assert required in action_impl
-assert action_impl.index('aura::ui::Combo("##SimilarPreset"') < action_impl.index("aura::ui::Button(actionLabel, options)")
+assert "DrawSimilarSoundsOptions(state, workflow)" in body
 for required in (
     "state.similarSoundsLocalReference.reset()",
     "state.similarSoundsLocalReference ?",
 ):
     assert required in window
 
-# The action-row filename remains the original query reference while auditioning.
-current_name_start = action_impl.index("const char* currentName")
-current_name_end = action_impl.index("ImVec2 currentNameSize", current_name_start)
-current_name_init = action_impl[current_name_start:current_name_end]
-button_click_start = action_impl.index("if (aura::ui::Button(actionLabel, options))")
-pre_button = action_impl[:button_click_start]
-button_click = action_impl[button_click_start:]
-assert "similarSoundsSelectedRow" not in current_name_init
-assert "snapshot.rows[" not in current_name_init
-assert "snapshot.reference.displayName" in current_name_init
-assert "workflow.SetReference" not in pre_button
-assert "workflow.SetReference" not in button_click
+# Audition and result selection never substitute the query reference.
+reference_impl = window[window.index("static void DrawSimilarReference"):
+                        window.index("static bool DrawSimilarSoundsActionRow")]
+assert "snapshot.reference.displayName" in reference_impl
+assert "similarSoundsSelectedRow" not in reference_impl
+assert "snapshot.rows[" not in reference_impl
+assert "workflow.SetReference" not in action_impl
 
 # A partial feature-index build cannot publish provisional results as if they
 # were final. Starting a batch invalidates rows; Find remains disabled until
@@ -305,7 +307,7 @@ space_end = window.index("ImGui::PopStyleColor(3)", space_start)
 space_handler = window[space_start:space_end]
 
 for required in (
-    "Similar_CurrentAudio", "Similar_Find", "Similar_Results",
+    "Similar_CurrentAudio", "Similar_Find", "Similar_Settings",
     "Similar_ColumnFileName", "Similar_ColumnWaveform",
     "Similar_ColumnDuration", "Similar_ColumnFormat", "Similar_ColumnScore",
     "similarSoundsSelectedRow", "DrawMiniWaveform", "addPendingWaveform",
@@ -316,20 +318,24 @@ for required in (
 assert "const bool loadedThis = state.audioEngine.isLoaded()" in space_handler
 assert "if (!loadedThis)" in space_handler
 
-# Similar-result cache misses participate in the same visible-work contract as
-# central-list rows. Registration must happen before enqueueing, otherwise the
-# post-render submission pump drops the urgent request as stale.
-cache_miss = results_table[
-    results_table.index("if (cacheIt == state.waveformCache.end())"):
-    results_table.index("} else {", results_table.index("if (cacheIt == state.waveformCache.end())"))
-]
-assert "state.visibleFilePaths.insert(row.filePath)" in cache_miss
-assert cache_miss.index("state.visibleFilePaths.insert(row.filePath)") < \
-    cache_miss.index("state.addPendingWaveform(row.filePath, true)")
+# Mark the actual visible cell before either the cache-hit or miss branch.
+# The set is shared by the result pumps and count-limited eviction.
+assert "ImGui::IsRectVisible(ImVec2(waveWidth, waveHeight))" in results_table
+assert results_table.index("if (waveVisible) state.visibleFilePaths.insert(row.filePath)") < \
+    results_table.index("if (!waveVisible || cacheIt == state.waveformCache.end())")
+assert "if (waveVisible) state.addPendingWaveform(row.filePath, true)" in results_table
+assert "state.memoryBudget->updateUsage(MemoryBudget::CacheType::Waveform, row.filePath)" in results_table
+for filename in ("AppFrameLoop.cpp", "AsyncSearchRefreshMemoryStateAdapter.cpp"):
+    consumer = (ROOT / "src" / filename).read_text(encoding="utf-8")
+    assert "EvictFallbackMiniWaveform(state)" in consumer
+assert "harken::frame::StoreMiniWaveform(state, res)" in main
+assert "StoreMiniWaveform(state, result)" in (
+    ROOT / "src" / "AppFrameLoop.cpp").read_text(encoding="utf-8")
 
 # Decode completion uses the frame's cross-window visibility set. Checking
 # only central searchResults would discard successful Similar Sounds decodes.
 frame_loop = (ROOT / "src" / "AppFrameLoop.cpp").read_text(encoding="utf-8")
+assert "state.previousVisibleFilePaths.swap(state.visibleFilePaths)" in frame_loop
 visibility_start = frame_loop.index("bool isStillVisiblePageItem")
 visibility_end = frame_loop.index("const bool isLoadedFileResult", visibility_start)
 completion_visibility = frame_loop[visibility_start:visibility_end]
@@ -427,7 +433,6 @@ def test_independent_similar_layout_is_separate_from_theme_colors():
     for section in (body, results_table):
         assert "sharedPanelStyle && !independentLayout" in section
     assert "sharedPanelLayout ? ImGuiTableFlags_None : ImGuiTableFlags_BordersOuter" in results_table
-    assert "sharedPanelLayout ? ImGui::CalcTextSize" in results_table
     assert "tableBody = sharedPanelStyle ? infoSurface : theme.resultsBG" in results_table
     assert "tableHeader = sharedPanelStyle" in results_table
     assert "TransportContrast::ForSurface(theme.resultsText, stripedBody)" in results_table
@@ -436,23 +441,38 @@ def test_independent_similar_layout_is_separate_from_theme_colors():
     assert "DrawSimilarityIndexPanel(state, independentLayout)" in body
 
 
-def test_search_and_cancel_share_the_wrapping_parameter_row():
-    # All three controls participate in one width calculation. At narrow
-    # widths, the next control starts at the left of the next row.
-    assert "const float widths[] = {deepWidth, comboWidth, actionWidth};" in action_impl
-    assert "nextX + widths[index] > available" in action_impl
-    wrap = action_impl.index("++optionRow; nextX = 0;")
-    place = action_impl.index("positions[index] = ImVec2(nextX,", wrap)
-    assert wrap < place
-
-    action_slot = action_impl.index("rowX+positions[2].x,rowY+positions[2].y")
-    cancel = action_impl.index("aura::ui::ActionButton(L(Cancel)", action_slot)
-    find_or_next = action_impl.index("aura::ui::Button(actionLabel, options)", cancel)
-    assert "ImGui::SetCursorPos(" not in action_impl[action_slot:find_or_next]
+def test_action_row_wraps_search_cancel_and_disclosure():
+    assert "searching ? L(Cancel)" in action_impl
+    assert "similar::DrawHeader(available, referenceMin, control.actionSize.x, control.settingsSize.x," in action_impl
+    assert "similar::DrawSettingsDisclosure(state.similarSoundsMoreExpanded" in action_impl
+    assert "TriggerSimilarSoundsAction(state, workflow, searching)" in action_impl
+    assert "ImGui::BeginDisabled(disabled)" in action_impl
+    assert 'control.caption + "###SimilarSearchAction"' in action_impl
 
 
-if __name__ == "__main__":
-    test_search_and_cancel_share_the_wrapping_parameter_row()
+def test_default_panel_hides_details_and_preserves_results_interactions():
+    detail_section = body.split("if (state.similarSoundsMoreExpanded)", 1)[1]
+    assert 'BeginChild("##SimilarMoreContent"' in detail_section
+    assert "DrawSimilarSoundsOptions(state, workflow)" in detail_section
+    assert "DrawSimilarityIndexPanel(state, independentLayout)" in detail_section
+    assert body.index("if (indexing) DrawSimilarityIndexProgress(state)") < body.index(
+        "if (state.similarSoundsMoreExpanded)")
+    assert 'ThemeInspector::RegisterLastItem("similar.status")' in body
+    assert "similar::ResultColumnCount(showDetails)" in results_table
+    assert 'ImGui::BeginTable("##SimilarResultsTable", columnCount' in results_table
+    assert "ImGui::TableSetColumnIndex(scoreColumn)" in results_table
+    assert "const bool scrollColumns = tableAvailable.x < rowWidth" in results_table
+    assert "waveColumnHovered" in results_table
+    assert "if (showDetails) {" in results_table
+    assert "similar::ResetDisclosureOnClose(" in render
+    assert "similar::ResetDisclosureOnClose(" in window.split(
+        "void OpenSimilarSoundsWindow", 1)[1].split("void InvalidateSimilarSoundsWindow", 1)[0]
+    assert "similarSoundsMoreExpanded" not in main
+    for label in ("Similar_Settings", "Similar_ResultCountFmt", "Similar_FindShort",
+                  "Similar_NextBatchShort", "Similar_CancelShort"):
+        row = next(item for item in ledger["entries"] if item["id"] == label)
+        assert all(row[language] for language in ("zh", "en", "ja"))
+
 
 # Finder can start the app with cwd=/, so every CLAP consumer must use
 # the same application-relative path.
@@ -462,3 +482,40 @@ assert "#ifdef __APPLE__" in model_path
 assert 'Platform::GetExeDir() + "/models/clap"' in model_path
 assert main.count("GetSimilarityModelDirUtf8()") == 2
 assert window.count("GetSimilarityModelDirUtf8()") == 2
+
+
+def test_short_panel_keeps_reference_and_actions_outside_results_scroll():
+    assert "similar::NeedsCompactHeader" in body
+    assert body.index("DrawSimilarSoundsActionRow(state, workflow, snapshot, compact)") < body.index(
+        'ImGui::BeginChild("##SimilarScrollableContent"'
+    )
+    assert "ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse" in body
+    assert body.index('ImGui::BeginChild("##SimilarScrollableContent"') < body.index(
+        "DrawSimilarSoundsResultsTable(state, snapshot, windowFocused, independentLayout)"
+    )
+
+
+
+def test_settings_gear_and_headline_free_results():
+    assert "L(Similar_Results)" not in window
+    assert "L(Similar_More)" not in window and "L(Similar_Less)" not in window
+    assert "TextInk::Paint(ICON_LC_SETTINGS, ink," in action_impl
+    assert "expanded ? ButtonVariant::Selected : ButtonVariant::Quiet" in action_impl
+    assert 'RegisterLastItem("similar.settings", name)' in action_impl
+    assert "ImGui::IsItemFocused() && ImGui::GetIO().NavVisible" in action_impl
+    assert 'ImGui::SetTooltip("%s", name)' in action_impl
+    assert 'SetTooltipUngated("%s", name)' in action_impl
+    assert body.index('BeginChild("##SimilarMoreContent"') < body.index("L(Similar_ResultCountFmt)")
+    assert body.index("L(Similar_ResultCountFmt)") < body.index(
+        "DrawSimilarSoundsResultsTable(state, snapshot, windowFocused, independentLayout)"
+    )
+    assert "similar::MeasureHeaderActions(available, compact, actionLabel, shortAction)" in action_impl
+
+
+if __name__ == "__main__":
+    test_independent_similar_dock_and_float_share_one_content_viewport()
+    test_independent_similar_layout_is_separate_from_theme_colors()
+    test_action_row_wraps_search_cancel_and_disclosure()
+    test_default_panel_hides_details_and_preserves_results_interactions()
+    test_short_panel_keeps_reference_and_actions_outside_results_scroll()
+    test_settings_gear_and_headline_free_results()

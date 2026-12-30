@@ -5,6 +5,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 TRACK_VIEW = (ROOT / "src/clippackage/TrackView.cpp").read_text(encoding="utf-8")
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+SETTINGS_STORE = (ROOT / "src/AppSettingsStore.cpp").read_text(encoding="utf-8")
 
 
 def test_main_audio_lists_keep_drag_inside_app_for_track_drops():
@@ -83,8 +84,8 @@ def test_trim_hover_and_gesture_share_the_actual_clip_hit_test():
 
 
 def test_clip_package_filter_is_persisted_and_clears_with_file_type_chips():
-    assert 'kv["showClipPackage"]' in MAIN
-    assert '{"showClipPackage", state.showClipPackage ? "1" : "0"}' in MAIN
+    assert 'kv["showClipPackage"]' in SETTINGS_STORE
+    assert '{"showClipPackage", state.showClipPackage ? "1" : "0"}' in SETTINGS_STORE
     assert "state.showClipPackage = true;" in MAIN  # All / clear paths
     chip = MAIN.split("// Check file-type visibility filter.", 1)[1].split("// Check channel filter", 1)[0]
     assert "AppEnabled ? L(Filter_ClipPackages) : nullptr" in chip

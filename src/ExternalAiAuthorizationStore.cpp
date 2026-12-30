@@ -75,13 +75,6 @@ bool ValidLibraryId(const std::string& libraryId)
 
 }  // namespace
 
-const char* ExternalAiCapabilityKey(ExternalAiCapability capability)
-{
-    const auto entry = std::find_if(CapabilityKeys.begin(), CapabilityKeys.end(),
-        [capability](const CapabilityEntry& candidate) { return candidate.capability == capability; });
-    return entry == CapabilityKeys.end() ? "" : entry->key;
-}
-
 const char* ExternalAiAccessValue(ExternalAiAccess access)
 {
     switch (access) {

@@ -460,6 +460,7 @@ void TestCoverWallLocalCooldownOnlyTracksConfirmedFailuresContract() {
     const auto mainPath = root / "src" / "main.cpp";
     const auto windowsMainPath = root / "src" / "WindowsMain.cpp";
     const auto failurePolicyPath = root / "src" / "CoverWallFailureCooldownPolicy.cpp";
+    const auto completionStatusPath = root / "src" / "ScanCompletionStatus.cpp";
 
     const auto facetsAdapterPath = std::filesystem::path(__FILE__).parent_path().parent_path() /
                                    "src" / "AsyncSearchRefreshFacetsAdapter.cpp";
@@ -470,11 +471,14 @@ void TestCoverWallLocalCooldownOnlyTracksConfirmedFailuresContract() {
     std::ifstream stateAdapterInput(stateAdapterPath);
     std::ifstream windowsMainInput(windowsMainPath);
     std::ifstream failurePolicyInput(failurePolicyPath);
+    std::ifstream completionStatusInput(completionStatusPath);
     Check(mainInput.good(),
           "BDD: Given cover-wall cooldown contract validation runs, main.cpp can be opened");
+    Check(completionStatusInput.good(),
+          "BDD: Given cover-wall cooldown contract validation runs, ScanCompletionStatus.cpp can be opened");
     Check(windowsMainInput.good(),
           "BDD: Given cover-wall cooldown contract validation runs, WindowsMain.cpp can be opened");
-    if (!mainInput.good() || !windowsMainInput.good()) {
+    if (!mainInput.good() || !completionStatusInput.good() || !windowsMainInput.good()) {
         return;
     }
 
@@ -484,6 +488,8 @@ void TestCoverWallLocalCooldownOnlyTracksConfirmedFailuresContract() {
     mainBuffer << mainInput.rdbuf();
     windowsMainBuffer << windowsMainInput.rdbuf();
     failurePolicyBuffer << failurePolicyInput.rdbuf();
+    // The first-screen cover pump lives in ScanCompletionStatus.cpp, the visible cells in main.cpp.
+    mainBuffer << completionStatusInput.rdbuf();
     const std::string mainSource = mainBuffer.str();
     const std::string windowsMainSource = windowsMainBuffer.str();
     const std::string failurePolicySource = failurePolicyBuffer.str();
@@ -537,10 +543,13 @@ void TestCoverWallRejectsNonCoverKeysAndWaveformTextureReuseContract() {
     const std::string sanitizeBody = ExtractFunctionBody(
         cachedKeyBuilderSource, "void SanitizeCoverWallItemsForCache(std::vector<CoverModule::CoverItem>& items)");
     const std::string collisionCullBody = textureMirrorPolicySource;
+    const std::string miniWaveCacheSource = ReadTextFile(root / "src" / "MiniWaveTextureCache.cpp");
+    Check(!miniWaveCacheSource.empty(),
+          "BDD: Given cover-only wall contract validation runs, MiniWaveTextureCache.cpp can be opened");
     const std::string deleteMiniTextureBody = ExtractFunctionBody(
-        mainSource, "static void DeleteMiniWaveTexture(GLuint& textureId)");
+        miniWaveCacheSource, "void DeleteMiniWaveTexture(GLuint& textureId)");
     const std::string ensureMiniBody = ExtractFunctionBody(
-        mainSource, "static bool EnsureMiniWaveTextureLoaded");
+        miniWaveCacheSource, "bool EnsureMiniWaveTextureLoaded");
     const std::string renderBody = ExtractFunctionBody(
         mainSource, "void RenderFileInfoPanelTabContents(");
 
@@ -569,10 +578,10 @@ void TestCoverWallRejectsNonCoverKeysAndWaveformTextureReuseContract() {
           ensureMiniBody.find("MarkCoverWallTextureMirrorsStaleFromNonCoverTexture();\n    }\n    glBindTexture") == std::string::npos,
           "BDD: Loading a missing mini-wave texture does not invalidate the whole cover wall");
     const size_t miniResultTextureDelete =
-        mainSource.find("DeleteMiniWaveTexture(texIt->second.textureId);");
+        miniWaveCacheSource.find("DeleteMiniWaveTexture(texIt->second.textureId);");
     Check(miniResultTextureDelete != std::string::npos &&
-          mainSource.find("CullTextureMirrorsMatchingNonCoverTexture(",
-                          miniResultTextureDelete) != std::string::npos,
+          (miniWaveCacheSource + mainSource).find("CullTextureMirrorsMatchingNonCoverTexture(",
+                                                  miniResultTextureDelete) != std::string::npos,
           "BDD: Replacing a mini-wave texture after clicking a file culls only matching cover mirrors, not the whole cover wall epoch");
     Check(appStateSource.find("uint64_t nonCoverTextureEpoch = 0;") != std::string::npos,
           "BDD: Cover wall texture mirrors carry a non-cover texture epoch guard");
@@ -605,6 +614,11 @@ void TestTabCoverFilterStateDoesNotLeakAcrossTabsContract() {
     appStateBuffer << appStateInput.rdbuf();
     appStateImplBuffer << appStateImplInput.rdbuf();
     mainBuffer << mainInput.rdbuf();
+    // Tab persistence lives in AppSettingsStore.cpp.
+    std::ifstream settingsInput(
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "AppSettingsStore.cpp",
+        std::ios::binary);
+    mainBuffer << settingsInput.rdbuf();
     const std::string appStateSource = appStateBuffer.str();
     const std::string appStateImplSource = appStateImplBuffer.str();
     const std::string mainSource = mainBuffer.str();
@@ -1077,7 +1091,7 @@ void TestCoverWallTextureMirrorRejectsNonCoverTextureReuseContract() {
           "BDD: Tab activation runs global cache GC before restoring cover-wall texture mirrors, so restored mirrors never point at post-GC stale cover textures");
 
     const std::string spectrogramUploadBody = ExtractFunctionBody(
-        mainSource, "static void UploadSpectrogramTexture(GLuint& texId, int& outWidth, int& outHeight,");
+        mainSource, "void UploadSpectrogramTexture(GLuint& texId, int& outWidth, int& outHeight,");
     Check(spectrogramUploadBody.find("CullTextureMirrorsMatchingNonCoverTexture(") != std::string::npos,
           "BDD: Creating a spectrogram texture culls only matching cover-wall mirrors instead of refreshing the whole wall");
 }
@@ -1405,17 +1419,21 @@ void TestCoverWallResetEntrypointsSeparateDatabaseInvalidationContract() {
           showAllBody.find("ForceCoverWallReload(state);") == std::string::npos,
           "BDD: Show All / clear filters refreshes the displayed wall without database-content invalidation");
 
-    const size_t folderClick = source.find("state.uiState.pendingFolderPath = folder.path;");
-    const size_t folderForce = source.find("ForceCoverWallReload(state);", folderClick);
-    const size_t folderDisplay = source.find(
+    // The folder tree node lives in FolderTreeNode.cpp, split out of main.cpp.
+    const std::string treeNodeSource = ReadTextFile(root / "src" / "FolderTreeNode.cpp");
+    const size_t folderClick = treeNodeSource.find("state.uiState.pendingFolderPath = folder.path;");
+    const size_t folderForce = treeNodeSource.find("ForceCoverWallReload(state);", folderClick);
+    const size_t folderDisplay = treeNodeSource.find(
         "aura::cover_wall::RequestDisplayRefresh(state);", folderClick);
     Check(folderClick != std::string::npos &&
           folderDisplay != std::string::npos &&
           (folderForce == std::string::npos || folderDisplay < folderForce),
           "BDD: Folder filter click uses display refresh instead of resetting the full-library cover wall");
 
-    Check(source.find("FinalizeFolderSubtreeDbRemoval") != std::string::npos &&
-          source.find("ForceCoverWallReload(state);", source.find("FinalizeFolderSubtreeDbRemoval")) != std::string::npos,
+    // Folder removal lives in FolderRemoval.cpp, split out of main.cpp.
+    const std::string removalSource = ReadTextFile(root / "src" / "FolderRemoval.cpp");
+    Check(removalSource.find("FinalizeFolderSubtreeDbRemoval") != std::string::npos &&
+          removalSource.find("ForceCoverWallReload(state);", removalSource.find("FinalizeFolderSubtreeDbRemoval")) != std::string::npos,
           "BDD: Removing records from the database still invalidates the cover wall as database content changed");
     const size_t rebuildButton = settingsMaintenanceSource.find("aura::ui::ActionButton(L(Set_RebuildCoverIndex)");
     const size_t rebuildForce = settingsMaintenanceSource.find("ForceCoverWallReload(state);", rebuildButton);
@@ -1425,11 +1443,14 @@ void TestCoverWallResetEntrypointsSeparateDatabaseInvalidationContract() {
           rebuildStart != std::string::npos &&
           rebuildForce < rebuildStart,
           "BDD: Explicit cover index rebuild remains a database-content invalidation path");
-    const size_t rebuildDone = source.find("if (state.coverRebuildBatch.empty()) {");
+    // The cover rebuild lives in CoverMetadataJobs.cpp, split out of main.cpp.
+    const std::string rebuildSource =
+        ReadTextFile(std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "CoverMetadataJobs.cpp") + source;
+    const size_t rebuildDone = rebuildSource.find("if (state.coverRebuildBatch.empty()) {");
     Check(rebuildDone != std::string::npos &&
-          source.find("state.currentCoverFacets.clear();", rebuildDone) != std::string::npos &&
-          source.find("state.currentPathFacets.clear();", rebuildDone) != std::string::npos &&
-          source.find("RefreshSearchResults(state, true);", rebuildDone) != std::string::npos,
+          rebuildSource.find("state.currentCoverFacets.clear();", rebuildDone) != std::string::npos &&
+          rebuildSource.find("state.currentPathFacets.clear();", rebuildDone) != std::string::npos &&
+          rebuildSource.find("RefreshSearchResults(state, true);", rebuildDone) != std::string::npos,
           "BDD: Cover rebuild completion clears stale facet truth and performs a full refresh so the wall cannot stay empty on old pagination state");
 }
 
@@ -1910,8 +1931,11 @@ void TestFilteredCoverWallRetirementNarrowsLegacySearchFallbackContract() {
           databaseHeaderSource.find("getFileIdsForCoverTileMembership") != std::string::npos &&
           databaseHeaderSource.find("not display truth or texture recovery") != std::string::npos,
           "BDD: DB cover-key compatibility bridge names are retired while replacement tile membership remains explicit");
+    // Dropping artwork on a playlist lives in PlaylistActions.cpp, split out of main.cpp.
+    const std::string playlistActionsSource = ReadTextFile(mainPath.parent_path() / "PlaylistActions.cpp");
     Check(source.find("getFileIdsForCoverPlaylistCompatibilityBridge") == std::string::npos &&
-          source.find("getFileIdsForCoverTileMembership(tileIdentityKey)") != std::string::npos &&
+          playlistActionsSource.find("getFileIdsForCoverPlaylistCompatibilityBridge") == std::string::npos &&
+          playlistActionsSource.find("getFileIdsForCoverTileMembership(tileIdentityKey)") != std::string::npos &&
           coverModuleSource.find("getFilePathsForCoverCompatibilityBridge(") == std::string::npos,
           "BDD: Production artwork drag/drop uses replacement tile membership; embedded recovery no longer uses file-path bridge");
     const std::string tileMembershipBody =
@@ -2515,10 +2539,10 @@ void TestGlobalCoverWallCacheStoresOnlyCompletePagedWallContract() {
 }
 
 void TestStartupSettlePausesListMiniWaveSchedulingContract() {
-    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "main.cpp";
+    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "MiniWaveTextureCache.cpp";
     std::ifstream input(sourcePath);
     Check(input.good(),
-          "BDD: Given startup mini-wave scheduling contract validation runs, main.cpp can be opened");
+          "BDD: Given startup mini-wave scheduling contract validation runs, MiniWaveTextureCache.cpp can be opened");
     if (!input.good()) {
         return;
     }
@@ -2527,7 +2551,7 @@ void TestStartupSettlePausesListMiniWaveSchedulingContract() {
     buffer << input.rdbuf();
     const std::string source = buffer.str();
     const std::string scheduleBody = ExtractFunctionBody(
-        source, "static void ScheduleMiniWaveformRequestsForRange(AppState& state, int displayStart, int displayEnd)");
+        source, "void ScheduleMiniWaveformRequestsForRange(AppState& state, int displayStart, int displayEnd)");
 
     Check(!scheduleBody.empty(),
           "BDD: Mini-wave visible-range scheduling helper is inspectable");
@@ -3067,17 +3091,17 @@ void TestFrameSpikeDiagnosticsPreservePreviousFramePhaseContract() {
 }
 
 void TestPlaybackThrottlesMainThreadMiniAndCoverUploadsContract() {
-    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "main.cpp";
+    const auto sourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "MiniWaveTextureCache.cpp";
     std::ifstream input(sourcePath);
     Check(input.good(),
-          "BDD: Given playback upload throttling contract validation runs, main.cpp can be opened");
+          "BDD: Given playback upload throttling contract validation runs, MiniWaveTextureCache.cpp can be opened");
     if (!input.good()) return;
 
     std::ostringstream buffer;
     buffer << input.rdbuf();
     const std::string source = buffer.str();
     const std::string miniUploadBody = ExtractFunctionBody(
-        source, "static void ProcessPendingMiniWaveTextures(AppState& state)");
+        source, "void ProcessPendingMiniWaveTextures(AppState& state)");
     const auto coverPrimePath =
         std::filesystem::path(__FILE__).parent_path().parent_path() /
         "src" / "AsyncSearchCoverPrimingRuntimeAdapter.cpp";
@@ -3124,13 +3148,13 @@ void TestPlaybackAndIdleTakeoverStatePolicy() {
           "BDD: A stopped pool may be started to drain queued idle work");
 
     const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
-    std::ifstream mainInput(root / "src" / "main.cpp");
+    std::ifstream controlInput(root / "src" / "WaveformRebuildControl.cpp");
     std::ifstream stateInput(root / "src" / "AppState.h");
-    std::ostringstream mainBuffer;
+    std::ostringstream controlBuffer;
     std::ostringstream stateBuffer;
-    mainBuffer << mainInput.rdbuf();
+    controlBuffer << controlInput.rdbuf();
     stateBuffer << stateInput.rdbuf();
-    const std::string source = mainBuffer.str();
+    const std::string source = controlBuffer.str();
     const std::string appState = stateBuffer.str();
     const std::string stopBody = ExtractFunctionBody(
         source, "static void StopIdleAssetBackfill(AppState& state, bool completed, bool interrupted)");
@@ -3146,9 +3170,13 @@ void TestIdleAssetBackfillForegroundSurfaceIsProgressOnlyContract() {
     Check(input.good(),
           "BDD: Given idle backfill surface validation runs, main.cpp can be opened");
     if (!input.good()) return;
+    // The idle backfill lives in WaveformRebuildControl.cpp; it must stay headless there too.
+    std::ifstream controlInput(sourcePath.parent_path() / "WaveformRebuildControl.cpp");
+    Check(controlInput.good(),
+          "BDD: Given idle backfill surface validation runs, WaveformRebuildControl.cpp can be opened");
 
     std::ostringstream buffer;
-    buffer << input.rdbuf();
+    buffer << input.rdbuf() << controlInput.rdbuf();
     const std::string source = buffer.str();
     const std::string foregroundBody = ExtractFunctionBody(
         source, "static void RenderForegroundMaintenanceToasts(AppState& state)");
@@ -3668,11 +3696,18 @@ void TestNaturalFilenameSortUsesSharedComparatorContract() {
     const auto utilsSourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "Utils.cpp";
     const auto dbSourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "Database.cpp";
     const auto mainSourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "main.cpp";
+    const auto browserListPath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "BrowserFileList.cpp";
 
     std::ifstream utilsHeaderInput(utilsHeaderPath, std::ios::binary);
     std::ifstream utilsSourceInput(utilsSourcePath, std::ios::binary);
     std::ifstream dbInput(dbSourcePath, std::ios::binary);
     std::ifstream mainInput(mainSourcePath, std::ios::binary);
+    std::ifstream browserListInput(browserListPath, std::ios::binary);
+    std::ifstream resultsColumnsInput(browserListPath.parent_path() / "ResultsTableColumns.cpp", std::ios::binary);
+    Check(browserListInput.good(),
+          "BDD: Given natural filename sort contract validation runs, BrowserFileList.cpp can be opened");
+    Check(resultsColumnsInput.good(),
+          "BDD: Given natural filename sort contract validation runs, ResultsTableColumns.cpp can be opened");
 
     std::stringstream utilsHeaderBuffer;
     std::stringstream utilsSourceBuffer;
@@ -3682,6 +3717,9 @@ void TestNaturalFilenameSortUsesSharedComparatorContract() {
     utilsSourceBuffer << utilsSourceInput.rdbuf();
     dbBuffer << dbInput.rdbuf();
     mainBuffer << mainInput.rdbuf();
+    // The browser entry comparator lives in BrowserFileList.cpp, the results sort in ResultsTableColumns.cpp.
+    mainBuffer << browserListInput.rdbuf();
+    mainBuffer << resultsColumnsInput.rdbuf();
 
     const std::string utilsHeader = utilsHeaderBuffer.str();
     const std::string utilsSource = utilsSourceBuffer.str();

@@ -135,14 +135,6 @@ inline const LoudnessStandard kLoudnessStandards[] = {
 };
 inline constexpr int kLoudnessStandardCount = sizeof(kLoudnessStandards) / sizeof(kLoudnessStandards[0]);
 
-/// 检查文件响度是否符合指定标准（容差 ±1 LUFS）
-inline bool IsLoudnessCompliant(float integratedLUFS, float truePeakDBTP,
-                                 const LoudnessStandard& std, float toleranceLUFS = 1.0f) {
-    return (integratedLUFS >= std.targetLUFS - toleranceLUFS) &&
-           (integratedLUFS <= std.targetLUFS + toleranceLUFS) &&
-           (truePeakDBTP <= std.maxTruePeakDBTP);
-}
-
 // Region loop restart should happen only near the tail of the current region.
 // We keep a small slack window so frame-quantized cursor updates still wrap reliably.
 inline bool ShouldRestartLoopedRegionFrames(uint64_t cursorFrame, uint64_t inFrame, uint64_t outFrame) {
@@ -345,8 +337,6 @@ public:
     void cancelPendingAutoplay();
     /// 解码失败时返回并清除错误信息，供状态栏/提示用；未失败则返回空
     std::string getLastLoadError();
-    /// 只读，不清除——给 GM Debug panel 用
-    std::string peekLastLoadError() const;
     std::string peekLastLoadDiag() const;
     void unload();
     void discardLoadedFileForDatabaseBoundary();
@@ -356,14 +346,9 @@ public:
     void pause();
     void stop();
     void setVolume(float volume);  // 0.0 - 1.0
-    // Apply ReplayGain before playback. gainDb = track or album gain in dB.
-    // referenceLevel is reserved for future LUFS-fallback integration (F-018).
-    // A zero gain disables ReplayGain adjustment.
-    void applyReplayGain(float gainDb, float referenceLevel = -18.0f);
     void setPan(float pan);        // -1.0 (left) to 1.0 (right)
     float getRequestedPan() const { return m_forceMono ? m_panStereo : m_pan; }
     void setTransportEffectVisibility(const TransportEffectVisibility& visibility);
-    TransportEffectVisibility getTransportEffectVisibility() const { return m_transportEffectVisibility; }
     void setCenterSense(float k);  // -1 (tighten) to 0 (original) to +1 (widen), stereo field
     float getCenterSense() const { return m_centerSense; }
     void setMagicEQ(const MagicEQSettings& settings);
@@ -379,7 +364,6 @@ public:
     int getChannelSolo() const { return m_channelSolo; }
     void setPitch(float semitones);  // Pitch shift in semitones (-12 to +12)
     void setPitchMode(PitchMode mode);  // Switch between Semitone and FreqShift modes
-    PitchMode getPitchMode() const { return m_pitchMode; }
     void setFreqShift(float hz);    // Frequency shift in Hz (±5000, FreqShift mode)
     float getFreqShift() const { return m_freqShiftHz; }
     bool setReverse(bool reverse);   // Enable/disable reverse playback
@@ -389,9 +373,7 @@ public:
     // Click protection (fade in/out on play/seek/stop/pause)
     // When enabled, engine will apply a short fade around transitions to reduce clicks/pops.
     void setFadeInOutEnabled(bool enabled);
-    bool isFadeInOutEnabled() const { return m_fadeEnabled.load(); }
     void setFadeInOutMs(int ms);  // 0-60 recommended
-    int getFadeInOutMs() const { return m_seekFadeMs.load(); }
 
     // Region selection (in/out points)
     void setInPoint(float normalizedPos);   // 0.0 - 1.0
@@ -410,7 +392,6 @@ public:
     // pass keeps playing to its natural end but must never wrap again. Does not
     // pause/stop or seek, so the sound just finishes the pass it is in.
     void stopLoopKeepCurrentPass();
-    bool isUserLoopEnabled() const { return m_userLoopEnabled; }
 
     // Export selected region to a new file.
     // regionFadeInNorm / regionFadeOutNorm: fractions of exported region length [0..1], from UI ClampRegionFades.
@@ -506,17 +487,6 @@ public:
         WaveformData& outWaveform,
         const std::atomic<bool>* cancelFlag,
         bool collectPeaks = true);
-    // generateWaveformFromOpenDecoder over samples that are already decoded:
-    // the same arithmetic, so the same file gives the same meters either way.
-    static bool generateWaveformFromSamples(const float* interleaved,
-                                            uint64_t totalFrames,
-                                            uint32_t channels,
-                                            uint32_t sampleRate,
-                                            uint64_t declaredTotalFrames,
-                                            int targetPeaks,
-                                            WaveformData& outWaveform,
-                                            const std::atomic<bool>* cancelFlag,
-                                            bool collectPeaks = true);
     // Main-view detail plus the list meters (true RMS, loudness) from a single
     // decode of the file; the meters are measured on a helper thread while the
     // file is still being read (no second reader, same samples, same order).
@@ -583,7 +553,6 @@ private:
     void enforceMagicEQAvailabilityLocked(); // m_mutex held; publish a visible bypass on unsupported files.
     void applyEffectiveVolume();   // Set playback sound volume to m_volume * m_replayGain
     void resetState(bool clearVisualWaveform = true);
-    bool readAudioData(std::vector<float>& outSamples);
     bool loadReversedAudio();  // Load audio data in reverse for reverse playback
     bool reloadWithReverseState();  // Reload file with current reverse state
     void ensureWaveformWorkerStarted();

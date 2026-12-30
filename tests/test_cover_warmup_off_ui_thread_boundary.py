@@ -3,7 +3,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ASYNC_WORKER = ROOT / "src/AsyncWorker.cpp"
 DATABASE = ROOT / "src/Database.cpp"
-MAIN = ROOT / "src/main.cpp"
+FILE_PLAYER_DATABASE = ROOT / "src/FilePlayerDatabase.cpp"
 
 
 def _between(text: str, start: str, end: str) -> str:
@@ -27,7 +27,7 @@ def test_search_worker_start_does_not_warm_cover_indexes() -> None:
 
 
 def test_file_player_mount_does_not_warm_cover_indexes_on_ui_thread() -> None:
-    body = MAIN.read_text(encoding="utf-8")
+    body = FILE_PLAYER_DATABASE.read_text(encoding="utf-8")
     block = _between(
         body,
         "if (fullPreheat) {",

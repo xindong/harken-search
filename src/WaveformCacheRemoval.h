@@ -7,6 +7,19 @@
 
 namespace aura::waveform {
 
+// Keep the count limit while preferring entries not drawn by the last UI pass.
+// If every cached entry is visible, still make room rather than growing the cache.
+template <typename State>
+void EvictFallbackMiniWaveform(State& state) {
+    auto& cache = state.waveformCache;
+    if (cache.empty()) return;
+    const auto victim = std::find_if(cache.begin(), cache.end(), [&](const auto& entry) {
+        return state.visibleFilePaths.count(entry.first) == 0 &&
+               state.previousVisibleFilePaths.count(entry.first) == 0;
+    });
+    cache.erase(victim == cache.end() ? cache.begin() : victim);
+}
+
 // Sweep each cache once when a folder removal completes.
 template <typename State, typename Textures, typename MatchesPath, typename ReleaseTexture>
 void ClearWaveformUiCachesMatching(State& state, Textures& textures,

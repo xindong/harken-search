@@ -149,9 +149,6 @@ public:
     // 获取所有文件夹策略名称列表
     static std::vector<std::pair<FolderNamingStrategy, std::string>> getFolderStrategyList();
     
-    // 获取策略的显示名称
-    static std::string getFolderStrategyName(FolderNamingStrategy strategy);
-    
 // Format Choices
     
     // 获取采样率选项
@@ -159,9 +156,6 @@ public:
     
     // 获取位深度选项
     static std::vector<std::pair<std::string, int>> getBitDepthChoices();
-    
-    // 获取 MP3 比特率选项
-    static std::vector<std::pair<std::string, int>> getBitRateChoices();
     
     // 获取文件类型选项
     static std::vector<std::pair<std::string, TransferFileType>> getFileTypeChoices();
@@ -188,17 +182,6 @@ public:
     static int getMinFilenameLimit() { return 8; }
     static int getMaxFilenameLimit() { return 255; }
     
-// Transfer Validation
-    
-    // 验证传输参数
-    static bool validatePrefs(const TransferPrefs& prefs, std::string& errorMessage);
-    
-    // 检查文件格式兼容性 (如 FLAC 只支持 16/24 bit)
-    static bool checkFormatCompatibility(TransferFileType fileType,
-                                          uint32_t sampleRate,
-                                          int bitDepth,
-                                          std::string& errorMessage);
-    
 // Default Prefs
 
     static TransferPrefs getDefaultPrefs();
@@ -215,15 +198,6 @@ public:
         std::vector<std::string> missingFields;  // List of fields lost in transfer
         std::vector<std::string> warnings;       // Non-critical issues
     };
-
-    // Validate metadata integrity after file transfer/transcode.
-    // Compares source and destination file metadata.
-    // srcSampleRate/dstSampleRate: for BWF timecode recalculation (0 = same rate)
-    static MetadataValidationResult validateMetadataAfterTransfer(
-        const std::string& srcPath,
-        const std::string& dstPath,
-        uint32_t srcSampleRate = 0,
-        uint32_t dstSampleRate = 0);
 
 private:
     // 清理字段值中的路径非法字符

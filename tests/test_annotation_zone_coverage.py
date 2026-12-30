@@ -2,13 +2,26 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# UI drawing that used to live in main.cpp.
+MOVED_UI = "".join(
+    (ROOT / "src" / name).read_text(encoding="utf-8")
+    for name in (
+        "LibraryTaskProgressUi.cpp",
+        "MagicEqBar.cpp",
+        "WorkspaceSplitters.cpp",
+        "MainWaveformView.cpp",
+        "InfoMetadataEdit.cpp",
+        "SidebarFilterInputs.cpp",
+        "FolderTreeNode.cpp",
+    )
+)
 
 
 def test_native_ui_regions_collect_for_bridge_without_visual_inspector():
     main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
 
-    assert "if (ThemeInspector::IsActive())" not in main
-    assert main.count("if (ThemeInspector::IsCollecting())") >= 11
+    assert "if (ThemeInspector::IsActive())" not in main + MOVED_UI
+    assert (main + MOVED_UI).count("if (ThemeInspector::IsCollecting())") >= 11
     for key in (
         "menuBarBG",
         "searchButtonBG",
@@ -65,7 +78,7 @@ def test_transport_and_waveform_controls_publish_granular_annotation_zones():
         "splitter.waveform",
         "sidebar.filter",
     ):
-        assert f'"{key}"' in main
+        assert f'"{key}"' in main + MOVED_UI
 
     assert '"file.row.browser."' in main
     assert '"file.row.database."' in main

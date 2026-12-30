@@ -4,6 +4,7 @@ import json
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+SETTINGS_STORE = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
 APP_STATE = (ROOT / "src" / "AppState.h").read_text(encoding="utf-8")
 LOCALIZED = {
     entry["id"]: entry
@@ -29,15 +30,15 @@ IN_SCOPE_MARKERS = (
 
 def test_preference_defaults_off_and_persists_with_existing_settings():
     assert "bool pausePlaybackOnDragStart = false;" in APP_STATE
-    assert 'kv["pausePlaybackOnDragStart"]' in MAIN
-    assert '{"pausePlaybackOnDragStart"' in MAIN or (
-        'items.push_back({"pausePlaybackOnDragStart"' in MAIN
+    assert 'kv["pausePlaybackOnDragStart"]' in SETTINGS_STORE
+    assert '{"pausePlaybackOnDragStart"' in SETTINGS_STORE or (
+        'items.push_back({"pausePlaybackOnDragStart"' in SETTINGS_STORE
     )
     assert "Set_PauseOnDrag" in LOCALIZED
     assert 'u8"pauseDrag",Page::Interaction' in SETTINGS_CATALOG
     assert 'LStr::Set_PauseOnDrag' in SETTINGS_CATALOG
     assert 'if(id=="pauseDrag")ImGui::Checkbox("##value",&draft.pausePlaybackOnDragStart)' in SETTINGS_FIELDS
-    assert "state.settings.pausePlaybackOnDragStart" in MAIN
+    assert "state.settings.pausePlaybackOnDragStart" in SETTINGS_STORE
     assert LOCALIZED["Set_PauseOnDrag"]["zh"] == "拖拽时自动暂停正在播放的音频"
     assert LOCALIZED["Set_PauseOnDrag"]["en"] == "Pause audio when a drag starts"
 

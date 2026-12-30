@@ -4,7 +4,9 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+# Settings load/save lives in AppSettingsStore.cpp; TrySaveAppSettings and SaveAppSettings end that file.
+SETTINGS_STORE = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
+MAIN = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8") + SETTINGS_STORE
 AI_ENGINE = (ROOT / "src" / "AIEngine.cpp").read_text(encoding="utf-8")
 AI_ENGINE_H = (ROOT / "src" / "AIEngine.h").read_text(encoding="utf-8")
 DISCLOSURE = (ROOT / "AI_FEATURE_DISCLOSURE.md").read_text(encoding="utf-8")
@@ -62,7 +64,11 @@ def test_cover_generation_must_not_post_to_siliconflow():
         "std::vector<int> AIEngine::BatchTranscribe",
     )
     assert "SendHttpPost" not in generate
-    execute_cover = AI_ENGINE.split("case AITaskType::CoverGeneration", 1)[1].split("break;", 1)[0]
+    execute_cover = _load_block(
+        AI_ENGINE,
+        "case AITaskType::CoverGeneration: {",
+        "task.progress = 1.0f;",
+    )
     assert "SendHttpPost" not in execute_cover
     assert "images/generations" not in execute_cover
 
@@ -95,7 +101,7 @@ def test_cover_menu_does_not_open_ai_generation():
 
 
 def test_startup_load_always_clears_stored_siliconflow_key():
-    load = _load_block(MAIN, "void LoadAppSettings", "// F-034: Populate")
+    load = _load_block(SETTINGS_STORE, "void LoadAppSettings", "// F-034: Populate")
     assert "DeleteSiliconFlowApiKey()" in load
     assert "state.settings.siliconFlowApiKey.clear()" in load
     assert "RemoveKeyValueFileEntry(g_appSettingsPathUtf8, \"siliconFlowApiKey\")" in load
@@ -106,7 +112,8 @@ def test_startup_load_always_clears_stored_siliconflow_key():
 
 
 def test_settings_save_never_stores_a_new_siliconflow_key():
-    save = _load_block(MAIN, "bool TrySaveAppSettings", "void MarkSettingsDirty")
+    save = SETTINGS_STORE[SETTINGS_STORE.index("bool TrySaveAppSettings"):]
+    assert "void SaveAppSettings(" in save
     assert "StoreSiliconFlowApiKey" not in save
     assert 'items.push_back({"siliconFlowApiKey", state.settings.siliconFlowApiKey})' not in save
     assert 'items.push_back({"siliconFlowApiKey", previousKeyIt->second})' not in save

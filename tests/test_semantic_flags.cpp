@@ -85,12 +85,14 @@ int main() {
 #ifdef AURA_SOURCE_DIR
     const char* ae  = AURA_SOURCE_DIR "/src/AudioEngine.cpp";
     const char* mc  = AURA_SOURCE_DIR "/src/main.cpp";
+    const char* sh  = AURA_SOURCE_DIR "/src/AppSettingsStore.h";
     const char* wm  = AURA_SOURCE_DIR "/src/WindowsMain.cpp";
     const char* db  = AURA_SOURCE_DIR "/src/Database.cpp";
     const char* weh = AURA_SOURCE_DIR "/src/WaveformExtractor.h";
 #else
     const char* ae  = "src/AudioEngine.cpp";
     const char* mc  = "src/main.cpp";
+    const char* sh  = "src/AppSettingsStore.h";
     const char* wm  = "src/WindowsMain.cpp";
     const char* db  = "src/Database.cpp";
     const char* weh = "src/WaveformExtractor.h";
@@ -128,10 +130,10 @@ int main() {
           "SEMANTIC: kAotWaveformCacheOnly must be false — "
           "enabling disables JIT waveform generation for uncached files");
 
-    // ── main.cpp flags ──
-    std::printf("\n--- main.cpp flags ---\n");
+    // ── AppSettingsStore.h flags ──
+    std::printf("\n--- AppSettingsStore.h flags ---\n");
 
-    CHECK(verifyFlag(mc, "kEnableLufsUiAndDetection", "true"),
+    CHECK(verifyFlag(sh, "kEnableLufsUiAndDetection", "true"),
           "SEMANTIC: kEnableLufsUiAndDetection must be true — "
           "disabling removes LUFS column and loudness meter from UI");
 

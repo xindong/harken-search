@@ -10,6 +10,7 @@
 #include "BackgroundIoPolicy.h"
 #include "Database.h"
 #include "FileReadGuard.h"
+#include "WaveformCacheRemoval.h"
 #include "WaveformRebuildRuntimeState.h"
 
 #include <atomic>
@@ -386,6 +387,36 @@ void testFullRebuildRetainsOnlyItsOwnFailureDetails() {
 }
 #endif
 
+void testFallbackCacheKeepsVisibleMinisWhenFull() {
+    AppState state;
+    auto& cache = state.waveformCache;
+    const std::string similar = "aaa-similar.wav";
+    const std::string mainRow = "aab-list.wav";
+    state.previousVisibleFilePaths.insert(similar); // Floating table draws after the early drain.
+    state.visibleFilePaths.insert(mainRow);
+    cache.emplace(similar, WaveformData{});
+    cache.emplace(mainRow, WaveformData{});
+    for (int i = 2; i < AppState::MAX_WAVEFORM_CACHE_SIZE; ++i)
+        cache.emplace("old-" + std::to_string(i), WaveformData{});
+
+    for (int frame = 0; frame < 20; ++frame) {
+        aura::waveform::EvictFallbackMiniWaveform(state);
+        cache.emplace("new-" + std::to_string(frame), WaveformData{});
+        if (cache.size() != AppState::MAX_WAVEFORM_CACHE_SIZE ||
+            cache.count(similar) == 0 || cache.count(mainRow) == 0) {
+            check(false, "visible similar and main-list waves stay cached at capacity");
+            return;
+        }
+    }
+    check(true, "visible similar and main-list waves stay cached through 20 insertions");
+
+    cache.clear();
+    aura::waveform::EvictFallbackMiniWaveform(state);
+    cache.emplace(similar, WaveformData{});
+    aura::waveform::EvictFallbackMiniWaveform(state);
+    check(cache.empty(), "fallback remains bounded when no non-visible entry exists");
+}
+
 // BUG-20261224-SHORT-CLIP-EXIT-HANG：0.05 秒素材解码出的采样数少于主波形请求的格数。
 // 请求必须算作已完成，否则波形线程一直重解码并查库，关闭时撞上已关掉的数据库而退不出去。
 void testShortClipDetailRequestCompletes() {
@@ -413,6 +444,7 @@ void testShortClipDetailRequestCompletes() {
 }  // namespace
 
 int main() {
+    testFallbackCacheKeepsVisibleMinisWhenFull();
     testShortClipDetailRequestCompletes();
     testRebuildKeepsStoredMinisVisible();
     testStuckFileDoesNotHideStoredMinis();

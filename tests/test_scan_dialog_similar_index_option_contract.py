@@ -64,8 +64,9 @@ def test_post_scan_similarity_index_waits_instead_of_dropping_busy_or_switch() -
     ]
     assert "ShouldConsumePendingPostScanSimilarityIndex" in consume
     assert "pendingPostScanSimilarityIndex.store(false, std::memory_order_release)" in consume
-    switch = MAIN[
-        MAIN.index("static bool SwitchDatabase(") : MAIN.index(
+    database_switch = (ROOT / "src/DatabaseSwitch.cpp").read_text(encoding="utf-8")
+    switch = database_switch[
+        database_switch.index("bool SwitchDatabase(") : database_switch.index(
             "state.backfillQueue.onDbClosing(state.backfillDbGeneration);"
         )
     ]
