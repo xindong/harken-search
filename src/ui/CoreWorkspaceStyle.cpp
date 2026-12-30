@@ -7,6 +7,21 @@
 
 namespace aura::ui::workspace {
 
+StatusBarLayout MeasureStatusBar(ImFont* regular, ImFont* mono, bool roseCedar) {
+    // LegacySize is unscaled. Ask ImGui for the same rounded sizes it uses
+    // while drawing the labels and counts, including interface and monitor DPI.
+    const auto lineHeight = [](ImFont* font) {
+        ImGui::PushFont(font);
+        const float h = ImGui::GetTextLineHeight();
+        ImGui::PopFont();
+        return h;
+    };
+    const float line = (std::max)(lineHeight(regular), lineHeight(mono));
+    const float height = std::ceil((std::max)(roseCedar ? 36.0f : 28.0f,
+                                              line + (roseCedar ? 14.0f : 10.0f)));
+    return {height, line, std::floor((height - line) * 0.5f)};
+}
+
 namespace {
 
 float SurfaceLuma(const ImVec4& color) noexcept {
