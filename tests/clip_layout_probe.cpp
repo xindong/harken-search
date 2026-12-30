@@ -186,19 +186,24 @@ struct AppState;
 namespace HarkenSearch { void SetTooltip(const char*, ...) {} }
 #include "folder_toolbar.inc"
 
-void FolderToolbar() {
+void FolderToolbar(bool browser) {
     auto& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(1180, 650);
     std::vector<int> widths;
     for (int available = 40; available <= 80; ++available)
         widths.push_back(available);
     widths.insert(widths.end(), {120, 140, 200});
+    const char* searchId = browser ? "##BrowserFolderSearch" : "##FolderSearch";
+    const char* refreshId = browser ? "##BrowserSidebarRefreshBtn" : "##SidebarRefreshBtn";
+    const char* locateId = browser ? "##BrowserLocateCurrentFolderBtn" : "##LocateBtn";
     float minEditorWidth = 200.0f;
     for (int available : widths) {
         width = available;
-        const std::string windowName = "Folder###folder_" + std::to_string(available);
+        const std::string windowName = std::string("Folder###") + searchId + "_" + std::to_string(available);
         char search[32]{};
-        int refresh = 0, locate = 0;
+        int refresh = 0, locate = 0, escapes = 0;
+        bool clearedBeforeCallback = false;
+        ImVec2 otherControl;
         aura::folder_tree::controls::RefreshMotion motion;
         const auto draw = [&] {
             controls.clear();
@@ -212,16 +217,24 @@ void FolderToolbar() {
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
             Check(ImGui::GetCurrentWindow()->ClipRect.Max.x - ImGui::GetCursorScreenPos().x == available,
                   "folder probe width");
-            ImGui::PushID("folder search");
+            ImGui::PushID(searchId);
             observedInputId = ImGui::GetID("##in");
             ImGui::PopID();
             ImGui::GetCurrentContext()->TestEngineHookItems = true;
             visibleEditorWidth = 0.0f;
-            RenderFolderTreeExplorerToolbar("folder search", "Search folders", search, sizeof(search),
-                "folder refresh", false, "folder locate", true, motion,
-                [] {}, [&] { ++refresh; }, [&] { ++locate; }, "Locate", nullptr);
+            RenderFolderTreeExplorerToolbar(searchId, "Search folders", search, sizeof(search),
+                refreshId, false, locateId, true, motion,
+                [&] {
+                    ++escapes;
+                    clearedBeforeCallback = search[0] == '\0';
+                    // The browser also clears its buffer in the callback; the database does not.
+                    if (browser) search[0] = '\0';
+                }, [&] { ++refresh; }, [&] { ++locate; }, "Locate", nullptr);
             ImGui::GetCurrentContext()->TestEngineHookItems = false;
             Check(controls.size() == 3, "folder toolbar must draw all three controls");
+            ImGui::Button("Other", ImVec2(float(available), 24));
+            const auto otherMin = ImGui::GetItemRectMin();
+            otherControl = ImVec2(otherMin.x + available * 0.5f, otherMin.y + 12);
             ImGui::End();
             ImGui::PopStyleVar(3);
             ImGui::Render();
@@ -253,10 +266,33 @@ void FolderToolbar() {
             minEditorWidth = ImMin(minEditorWidth, visibleEditorWidth);
         }
         Check(std::strcmp(search, "q") == 0, "folder search did not accept text");
+        if (available < 80) {
+            const auto escape = [&](int expectedCalls) {
+                io.AddKeyEvent(ImGuiKey_Escape, true);
+                draw();
+                Check(search[0] == '\0' && clearedBeforeCallback, "compact folder editor must clear on Escape");
+                draw();
+                io.AddKeyEvent(ImGuiKey_Escape, false);
+                draw();
+                Check(escapes == expectedCalls, "folder Escape callback must run once per press");
+            };
+            click(otherControl);
+            Check(ImGui::GetActiveID() != observedInputId && std::strcmp(search, "q") == 0,
+                  "folder editor must keep its query when focus leaves");
+            click(edit);
+            Check(ImGui::GetActiveID() == observedInputId, "folder editor must regain focus");
+            escape(1);
+
+            click(edit);
+            io.AddInputCharactersUTF8("q");
+            draw();
+            Check(std::strcmp(search, "q") == 0, "folder editor must accept new input after Escape");
+            escape(2);
+        }
         ImGui::ClearActiveID();
     }
-    std::printf("folder toolbar %d%%: %zu visible widths, compact editor minimum %.1f points, input, refresh and locate\n",
-                zoom, widths.size(), minEditorWidth);
+    std::printf("%s folder toolbar %d%%: %zu widths, compact editor minimum %.1f points, Escape direct and after refocus\n",
+                browser ? "browser" : "database", zoom, widths.size(), minEditorWidth);
 }
 
 void Commands() {
@@ -320,7 +356,8 @@ int main() {
             WrapBoundary(true);
         }
         Commands();
-        FolderToolbar();
+        FolderToolbar(false);
+        FolderToolbar(true);
         ImGui::DestroyContext();
     }
 }

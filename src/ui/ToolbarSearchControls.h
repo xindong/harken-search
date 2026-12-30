@@ -89,6 +89,7 @@ struct SearchFieldOptions {
     bool requestFocus = false;
     float minHeight = 0.0f;
     SearchModeLabel modeLabel = SearchModeLabel::None;
+    bool compact = false;  // Use the same editor without the magnifier or clear icon.
 };
 
 inline SearchFieldResult DrawSearchField(const char* label, const char* placeholder, char* buffer,
@@ -100,16 +101,20 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
         return result;
     }
     const float modeSlotWidth = options.modeLabel == SearchModeLabel::None ? 0.0f : SearchModeLabelSlotWidth();
-    if (width <= kSearchTextOffset + kSearchClearWidth + modeSlotWidth)
+    constexpr float compactPadding = 4.0f;
+    const float clearWidth = options.compact ? compactPadding : kSearchClearWidth;
+    const float minLeftInset = options.compact ? compactPadding : kSearchTextOffset;
+    if (width <= minLeftInset + clearWidth + modeSlotWidth)
         return result;
 
     const float height = std::max(SearchFieldHeight(), options.minHeight);
     const float radius = height * 0.5f;
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const ImVec2 end(start.x + width, start.y + height);
-    const float textInset = !options.allowPrecise && width < 160.0f ? 28.0f : kSearchTextOffset;
+    const float textInset = options.compact ? compactPadding
+        : (!options.allowPrecise && width < 160.0f ? 28.0f : kSearchTextOffset);
     const ImVec2 textStart(start.x + textInset, start.y);
-    const ImVec2 clearStart(end.x - kSearchClearWidth, start.y);
+    const ImVec2 clearStart(end.x - clearWidth, start.y);
     const float editorRight = clearStart.x - modeSlotWidth;
     const float centerY = start.y + radius;
     auto* draw = ImGui::GetWindowDrawList();
@@ -124,8 +129,8 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
     ImGui::BeginGroup();
     ImGui::Dummy(ImVec2(width, height));
     const ImGuiID inputId = ImGui::GetID("##in");
-    const ImGuiID lensId = ImGui::GetID("##SearchExecute");
-    const ImGuiID clearId = ImGui::GetID("##SearchClear");
+    const ImGuiID lensId = options.compact ? 0 : ImGui::GetID("##SearchExecute");
+    const ImGuiID clearId = options.compact ? 0 : ImGui::GetID("##SearchClear");
     const auto iconPressed = [&](const ImRect& bounds, ImGuiID id, bool& hovered) {
         hovered = ImGui::ItemHoverable(bounds, inputId, context.CurrentItemFlags
             | ImGuiItemFlags_AllowDuplicateId | ImGuiItemFlags_NoNavDisableMouseHover);
@@ -138,7 +143,7 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
     bool lensHovered = false;
     bool lensPressed = false;
     bool clearHovered = false;
-    if (enabled) {
+    if (enabled && !options.compact) {
         lensPressed = iconPressed(ImRect(start, ImVec2(textStart.x, end.y)), lensId, lensHovered);
         result.preciseToggled = options.allowPrecise && lensPressed;
         result.preciseHovered = options.allowPrecise && lensHovered;
@@ -159,7 +164,7 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
     const bool mouseClicked = io.MouseClicked[ImGuiMouseButton_Left];
     const bool mouseDown = io.MouseDown[ImGuiMouseButton_Left];
     const ImGuiID mouseOwner = ImGui::GetKeyOwner(ImGuiKey_MouseLeft);
-    const bool iconOwnsMouse = mouseOwner == clearId || mouseOwner == lensId;
+    const bool iconOwnsMouse = !options.compact && (mouseOwner == clearId || mouseOwner == lensId);
     if (iconOwnsMouse) {
         io.MouseClicked[ImGuiMouseButton_Left] = false;
         io.MouseDown[ImGuiMouseButton_Left] = false;
@@ -177,7 +182,7 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
     ImGui::PushStyleColor(ImGuiCol_TextDisabled, palette.hint);
     ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, palette.selection);
     ImGui::PushStyleColor(ImGuiCol_InputTextCursor, palette.text);
-    const float inputRight = modeSlotWidth == 0.0f && !options.allowPrecise && !hideHint && buffer[0] == '\0'
+    const float inputRight = !options.compact && modeSlotWidth == 0.0f && !options.allowPrecise && !hideHint && buffer[0] == '\0'
         ? end.x - 10.0f : editorRight;
     const bool escapePressed = context.ActiveId == inputId && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
     result.submitted = ImGui::InputTextEx("##in", hideHint ? "" : placeholder, buffer, static_cast<int>(capacity),
@@ -219,6 +224,9 @@ inline SearchFieldResult DrawSearchField(const char* label, const char* placehol
                 ImGui::GetColorU32(palette.hint), labelText, nullptr, 0.0f, &clip);
     }
     }
+    if (options.compact)
+        return result;
+
     const auto iconSurface = [&](ImVec2 center, ImGuiID id, bool hovered) {
         if (hovered) {
             const ImVec4 fill = (mouseOwner == id) ? palette.iconActive : palette.iconHover;

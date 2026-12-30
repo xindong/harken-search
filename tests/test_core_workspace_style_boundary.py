@@ -726,7 +726,9 @@ def test_folder_tree_search_preserves_refresh_and_locate_action_width():
     assert "wrapActions = visibleWidth < 80.0f + searchReserve" in toolbar
     assert "wrapActions ? visibleWidth : visibleWidth - searchReserve" in toolbar
     assert "if (!wrapActions) ImGui::SameLine(0, kButtonGap);" in toolbar
-    assert "searchBufSize, searchWidth, palette);" in toolbar
+    assert "searchOptions.compact = searchWidth < 80.0f;" in toolbar
+    assert "searchBufSize, searchWidth, palette, searchOptions);" in toolbar
+    assert "InputTextWithHint" not in toolbar
     assert "search.cleared" in toolbar and "onSearchEscape();" in toolbar
     assert "DrawButton(refreshId, ICON_LC_REFRESH, true," in toolbar
     assert "DrawButton(locateId, ICON_LC_FOLDER_OPEN, canLocate," in toolbar
