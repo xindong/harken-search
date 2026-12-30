@@ -490,18 +490,31 @@ def test_standalone_status_bar_anchors_to_the_full_dock_column_bottom():
 def test_docked_results_budget_uses_the_real_table_and_the_splitter_limit():
     main = read(MAIN_CPP)
     budget = between(main, "const ImGuiID resultsHeightId =", "const float waveBandHeight =")
-    assert "minContentHeight = std::max(requiredResultsH," in budget
+    assert "minContentHeight = std::max(requiredResultsH, baseContentHeight);" in budget
+    # A hidden waveform also hides the quick bar, so its band must go back to the list.
+    assert "reservedQuickBarHeight = showDockedWaveform ? playlistQuickBarHeight : 0.0f" in budget
+    assert "mainWorkH - fixedOverhead - reservedQuickBarHeight;" in budget
+    # Blank gaps close before the waveform (and its transport) is given up.
+    assert "(fitsNormally || fitsWithWaveform(normalResultsH - resultsSpacingSaving))" in budget
+    assert "tightResultsSpacing = showDockedWaveform ? !fitsNormally : harken::results::NeedsTightSpacing(" in budget
     assert "MinimumDockBandSpace(" in budget and "playlistQuickBarHeight - minimumBands" in budget
     assert "CanFitDockedWaveform(" in budget
-    assert "roomWithWaveform, dockedWaveformFloor, requiredResultsH > 0.0f ? minContentHeight : 0.0f" in budget
+    assert "CanFitDockedWaveform(roomWithWaveform, dockedWaveformFloor," in budget
+    assert "resultsH > 0.0f ? std::max(resultsH, baseContentHeight) : 0.0f" in budget
     assert "showDockedWaveform ? dockedWaveformFloor : 0.0f" in budget
     assert "measuringWithBands = minimumBands > 0.0f && requiredResultsH <= 0.0f" in budget
-    assert "!measuringWithBands && harken::results::CanFitDockedWaveform(" in budget
+    assert "!layoutVeryShortHeight && !measuringWithBands;" in budget
     assert "std::max(minContentHeight, bandAvailableHeight - minimumBands) : minContentHeight" in budget
     assert "bandCenterWidth, bandCenterFloor);" in budget
     assert "harken::results::LimitWaveformForRow(" in budget
     assert "GetFloat(resultsHeightId)" in budget
     assert "std::min(desiredWaveformH, maxWaveformH)" in budget
+    # A table that starts below the clip edge never opens; it still has to ask for room.
+    estimate = between(main, "ImRect resultsFeedbackBounds{};", "const ImGuiTable* const resultsTable")
+    before = main[:main.index("ImRect resultsFeedbackBounds{};")][-1500:]
+    assert "ImGui::GetCursorScreenPos().y - s_centerPanelMin.y + rowMetrics.rowHeight" in before
+    assert "BeginTransientScrollbarTable(resultsTableName" in estimate
+    assert main.count("measuredResultsHeight = savedResultsSpacing + harken::results::HeightForFirstRow(") == 2
     table = between(main, "const float librarySwitchBodyTop =", "// F-034 Relink:")
     assert "harken::results::HeightForFirstRow(" in table
     assert "librarySwitchBodyTop - s_centerPanelMin.y" in table
@@ -722,8 +735,13 @@ def test_folder_tree_search_preserves_refresh_and_locate_action_width():
     sources = between(folder_tree, "ExplorerSource BrowserExplorerSource", "void RenderRelatedPathsExplorerPane")
 
     assert "2.0f * (kButtonGap + aura::folder_tree::controls::kButtonSize) + 2.0f" in toolbar
-    assert "ImGui::GetContentRegionAvail().x - searchReserve" in toolbar
-    assert "searchBufSize, searchWidth, palette);" in toolbar
+    assert "ImGui::GetCurrentWindow()->ClipRect.Max.x - ImGui::GetCursorScreenPos().x" in toolbar
+    assert "wrapActions = visibleWidth < 80.0f + searchReserve" in toolbar
+    assert "wrapActions ? visibleWidth : visibleWidth - searchReserve" in toolbar
+    assert "if (!wrapActions) ImGui::SameLine(0, kButtonGap);" in toolbar
+    assert "searchOptions.compact = searchWidth < 80.0f;" in toolbar
+    assert "searchBufSize, searchWidth, palette, searchOptions);" in toolbar
+    assert "InputTextWithHint" not in toolbar
     assert "search.cleared" in toolbar and "onSearchEscape();" in toolbar
     assert "DrawButton(refreshId, ICON_LC_REFRESH, true," in toolbar
     assert "DrawButton(locateId, ICON_LC_FOLDER_OPEN, canLocate," in toolbar
@@ -1258,8 +1276,10 @@ def test_pitch_mode_toggle_reserves_its_full_bottom_tail():
         "// Waveform display with region selection",
     )
 
-    assert "const float pitchModeTopOffset = 22.0f;" in pitch_column
-    assert "const float pitchModeHeight = 14.0f;" in pitch_column
+    assert "const float pitchModeTopOffset = pitchModeHeight + 8.0f;" in pitch_column
+    assert "const float pitchModeHeight = std::max(14.0f, waveFooterTextHeight);" in pitch_column
+    assert "2.0f * unitWidth + 12.0f, readoutWidth + 8.0f" in pitch_column
+    assert "pwHeight + pitchModeTopOffset - 2.0f" in pitch_column
     assert (
         "const float pitchColumnTailHeight = pitchModeTopOffset + pitchModeHeight;"
         in pitch_column
@@ -1272,3 +1292,127 @@ def test_pitch_mode_toggle_reserves_its_full_bottom_tail():
     assert "float pwHeight = pitchWheelHeight;" in pitch_column
     assert "const float segY = pwY + pwHeight + pitchModeTopOffset;" in pitch_column
     assert "const float segH = pitchModeHeight;" in pitch_column
+
+
+def test_album_grid_keeps_the_artist_inside_each_card():
+    main = MAIN_CPP.read_text(encoding="utf-8")
+    title = main.index("ImGui::TextUnformatted(titleText_);")
+    artist = main.index("ImGui::TextUnformatted(alb_.albumArtist.empty()", title)
+    assert "ImGui::SetCursorPosX(cx_);" in main[title:artist]
+    assert "ImGui::PopClipRect();" not in main[title:artist]
+    header = main[main.index("const char* sortLabels[]"):title]
+    assert "aura::ui::FitAlbumGrid(" in header
+    for field in ("headerHeight", "sortWidth", "infoHeight"):
+        assert f"albumLayout.{field}" in header
+
+
+def test_ai_model_actions_wrap_instead_of_disappearing():
+    model = between(read(MAIN_CPP), 'const char* modelNames[] = { "tiny"', 'Platform::OpenInFileManager(modelDir);')
+    assert "FittedActionButtonSize(L(AI_ModelDirLink))" in model
+    assert "ScanDialogNextAction(modelComboWidth);" in model
+    assert model.index("ScanDialogNextAction(actionWidth);") < model.index("ActionButton(modelButtonLabel)")
+    assert model.index("ScanDialogNextAction(linkWidth);") < model.index("SmallActionButton(L(AI_ModelDirLink)")
+    assert "remainingWidth < linkWidth" not in model
+
+
+def test_shortcuts_allow_a_separate_hint_and_wrapped_restore_action():
+    editor = between(read(MAIN_CPP), "// Shortcuts dialog", "// Table of shortcuts")
+    assert 'TextWrapped("%s", L(Main_ShortcutsHint))' in editor
+    assert "for (const char* name : presetNames)" in editor
+    assert "comboWidth + labelWidth + gap + restoreWidth" in editor
+    assert "actionX >= ImGui::GetItemRectMax().x + gap" in editor
+    assert "ScanDialogNextAction(restoreWidth);" in editor
+
+
+def test_slash_commands_take_precedence_over_the_search_tooltip():
+    source = read(MAIN_CPP)
+    search = between(source, "const float kHistoryButtonWidth", "const float searchAndHistoryRightX")
+    assert '!ImGui::IsPopupOpen(kCmdMenuPopupId) && HarkenSearch::BeginTooltip()' in search
+    popup = between(source, "// CMD_MENU popup", "// Render suggestion popup")
+    assert "BeginTransientScrollbarPopup(kCmdMenuPopupId, flags)" in popup
+    assert "commandWidth(cmd->description)" in popup and "commandWidth(cmd->syntaxHint)" in popup
+    assert "std::max(22.0f, ImGui::GetTextLineHeight() + 4.0f)" in popup
+    assert "acceptCommandBySelected();" in popup
+
+
+def test_clip_controls_in_real_imgui_frames(tmp_path):
+    """Build the actual main.cpp layout statements without launching the application.
+
+    The three rows live inside a single large UI function. Keep the sizing, wrapping,
+    placement and popup guards verbatim. Stop at click handlers so this test cannot
+    download a model, change a preset or open a folder.
+    """
+    import subprocess
+    import sys
+
+    source = read(MAIN_CPP)
+    model = between(source, 'const char* modelNames[] = { "tiny"', 'Platform::OpenInFileManager(modelDir);')
+    editor = between(source, "// Shortcuts dialog", "// Table of shortcuts")
+    search = between(source, "const float kHistoryButtonWidth", "const float searchAndHistoryRightX")
+    popup = between(source, "// CMD_MENU popup", "// Render suggestion popup")
+
+    def emit(name, body):
+        (tmp_path / f"{name}.inc").write_text(body, encoding="utf-8")
+
+    folder_toolbar = between(source, "void RenderFolderTreeExplorerToolbar(", "// Flat folder-search results")
+    for marker, probe in (
+        ("    const auto palette =", "    const int searchVertices = ImGui::GetWindowDrawList()->VtxBuffer.Size;"),
+        ("#if ARIS_PREVIEW_ISOLATION", "    SidebarItem(0, searchVertices);"),
+        ("    if (HoveredForHelp())", "    SidebarItem(1);"),
+        ("    if (ImGui::IsItemHovered(", "    SidebarItem(2);"),
+    ):
+        assert folder_toolbar.count(marker) == 1
+        folder_toolbar = folder_toolbar.replace(marker, probe + "\n" + marker)
+    emit("folder_toolbar", folder_toolbar)
+
+    browser_search_node = between(
+        read(FOLDER_TREE_CPP), "static void RenderBrowserSystemFolderSearchNode(",
+        "static void RenderBrowserSystemFolderSearchTree(")
+    emit("browser_search_reveal", between(
+        browser_search_node, "ImGui::ScrollToItem(", ";") + ";\n")
+
+    progress_ui = read(ROOT / "src" / "LibraryTaskProgressUi.cpp")
+    emit("helpers", between(progress_ui, "void ScanDialogNextAction(float width) {", "\n}") + "\n}\n" +
+         between(source, "static const char* GetAIModelSizeLabel(", "\n}") + "\n}\n")
+    emit("model", between(model, "ImGui::AlignTextToFramePadding();", "const bool downloading =") +
+         'Item("model title");\n' +
+         between(model, "const char* status =", "const float linkWidth =") +
+         'Item("model status");\n' +
+         between(model, "const float linkWidth =", "if (ImGui::Combo(") +
+         between(model, 'ImGui::Combo("##AIModelSelect"', ") {") + ";\nImGui::EndDisabled();\n")
+    emit("download", between(model, "char modelButtonLabel[", "if (aura::ui::ActionButton("))
+    emit("directory", between(model, "ScanDialogNextAction(linkWidth);", "if (aura::ui::SmallActionButton("))
+    emit("shortcut_size", between(editor, "const float shortcutWidth =", "BeginTransientScrollbarWindow("))
+    emit("shortcut_hint", between(editor, "ImGui::TextWrapped(", "// F-027:"))
+    emit("shortcut_row", between(editor, "static int currentPreset =", "if (ImGui::Combo(") +
+         between(editor, "ImGui::Combo(L(Main_PresetSchemeCombo)", ") {") + ";\n")
+    emit("restore", between(editor, "ScanDialogNextAction(restoreWidth);", "if (aura::ui::ActionButton("))
+    emit("help", between(search, "if (HoveredForHelp())", "ImGui::PushTextWrapPos(") + "return true; }}\n")
+    # Intercept each text draw at the position chosen by the popup, before clipping.
+    emit("popup", between(popup, "ImGuiWindowFlags flags =", "ImGui::EndPopup();")
+         .replace("dl->AddText(", "CheckColumn(dl, ") +
+         "ImGui::EndPopup(); }\n" + between(popup, "ImGui::PopStyleColor(2);", "} else if (ImGui::IsPopupOpen"))
+
+    subprocess.run([sys.executable, ROOT / "tools/generate_localization.py",
+                    "--ledger", ROOT / "locale/harken.ui.strings.json",
+                    "--generate", "--output-dir", tmp_path], check=True)
+    (tmp_path / "CMakeLists.txt").write_text("""
+cmake_minimum_required(VERSION 3.16)
+project(ClipLayout LANGUAGES CXX)
+set(imgui "${root}/thirdparty/imgui")
+add_executable(layout "${root}/tests/clip_layout_probe.cpp"
+    "${root}/src/Localization.cpp" "${root}/src/SearchCommands.cpp"
+    "${imgui}/imgui.cpp" "${imgui}/imgui_draw.cpp" "${imgui}/imgui_widgets.cpp" "${imgui}/imgui_tables.cpp")
+target_compile_features(layout PRIVATE cxx_std_17)
+target_compile_definitions(layout PRIVATE IMGUI_ENABLE_TEST_ENGINE)
+target_include_directories(layout PRIVATE . "${root}/src" "${imgui}")
+if(MSVC)
+    target_compile_options(layout PRIVATE /utf-8)
+endif()
+enable_testing()
+add_test(NAME clip_layout COMMAND layout WORKING_DIRECTORY "${root}")
+""", encoding="utf-8")
+    subprocess.run(["cmake", "-S", ".", "-B", "build", f"-Droot:PATH={ROOT}"], cwd=tmp_path, check=True)
+    subprocess.run(["cmake", "--build", "build", "--config", "Debug", "--parallel", "4"],
+                   cwd=tmp_path, check=True)
+    subprocess.run(["ctest", "-C", "Debug", "-V", "--no-tests=error"], cwd=tmp_path / "build", check=True)

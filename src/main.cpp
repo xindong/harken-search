@@ -135,6 +135,7 @@
 #include "ui/ActionButtonStyle.h"
 #include "ui/TextInk.h"
 #include "ui/DatabaseSetupButtonLayout.h"
+#include "ui/AlbumGridLayout.h"
 #include "ui/EmptyStateVisualAudit.h"
 #include "ui/TransportBlendSlider.h"
 #include "HarkenSearchThemeManager.h"   // 次世代视觉管理器
@@ -6156,13 +6157,19 @@ void RenderFolderTreeExplorerToolbar(
     constexpr float searchReserve = 2.0f * (kButtonGap + aura::folder_tree::controls::kButtonSize) + 2.0f;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 3.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 2.0f));
-    const float searchWidth = std::max(80.0f, ImGui::GetContentRegionAvail().x - searchReserve);
+    // A scrollable pane can report more content width than its visible section.
+    const float visibleWidth = std::min(ImGui::GetContentRegionAvail().x,
+        ImGui::GetCurrentWindow()->ClipRect.Max.x - ImGui::GetCursorScreenPos().x);
+    const bool wrapActions = visibleWidth < 80.0f + searchReserve;
+    const float searchWidth = wrapActions ? visibleWidth : visibleWidth - searchReserve;
     const auto palette = harken::toolbar::ResolveSearchPalette(ThemeColors::current(),
         ImGui::GetStyleColorVec4(ImGuiCol_ChildBg),
         ImGui::GetStyleColorVec4(ImGuiCol_FrameBg),
         ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    harken::toolbar::SearchFieldOptions searchOptions{};
+    searchOptions.compact = searchWidth < 80.0f;
     const auto search = harken::toolbar::DrawSearchField(
-        searchId, searchHint, searchBuf, searchBufSize, searchWidth, palette);
+        searchId, searchHint, searchBuf, searchBufSize, searchWidth, palette, searchOptions);
 #if ARIS_PREVIEW_ISOLATION
     if (qaState) {
         const ImVec2 origin = ImGui::GetMainViewport()->Pos;
@@ -6176,7 +6183,8 @@ void RenderFolderTreeExplorerToolbar(
 #endif
     if (search.cleared) {
         onSearchEscape();
-    } else if (search.focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    } else if (searchOptions.compact ? search.escaped
+                                     : (search.focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
         onSearchEscape();
         ImGui::ClearActiveID();
     }
@@ -6185,7 +6193,7 @@ void RenderFolderTreeExplorerToolbar(
     const ImVec4 glyphColor = modules.filterBrowser.treeText;
     ImVec4 hoverFill = modules.filterBrowser.treeSelection;
     hoverFill.w = 0.26f;
-    ImGui::SameLine(0, kButtonGap);
+    if (!wrapActions) ImGui::SameLine(0, kButtonGap);
     if (aura::folder_tree::controls::DrawButton(refreshId, ICON_LC_REFRESH, true,
                                                glyphColor, hoverFill, &refreshMotion, refreshBusy)) {
         onRefresh();
@@ -6193,7 +6201,9 @@ void RenderFolderTreeExplorerToolbar(
     if (HoveredForHelp()) {
         HarkenSearch::SetTooltip("%s", L(Nav_ReloadTree));
     }
-    ImGui::SameLine(0, kButtonGap);
+    if (visibleWidth >= 2.0f * aura::folder_tree::controls::kButtonSize + kButtonGap) {
+        ImGui::SameLine(0, kButtonGap);
+    }
     if (aura::folder_tree::controls::DrawButton(locateId, ICON_LC_FOLDER_OPEN, canLocate,
                                                glyphColor, hoverFill)) {
         onLocate();
@@ -14516,22 +14526,30 @@ void RenderUI(AppState& state) {
 
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(aiInfoColor, L(Main_WhisperModelFmt), state.aiModelName.c_str());
-            ImGui::SameLine();
-            if (state.aiModelDownloading.load()) {
-                ImGui::TextColored(aiWarnColor, "%s", L(Main_DownloadingText));
-            } else if (selectedModelLoaded) {
-                ImGui::TextColored(aiOkColor, "%s", L(Main_AsrReady));
-            } else if (selectedModelExists) {
-                ImGui::TextColored(aiInfoColor, "%s", L(Main_AsrLocalDownloaded));
-            } else {
-                ImGui::TextColored(aiWarnColor, "%s", L(Main_AsrNeedsDownload));
-            }
-            ImGui::SameLine();
+            const bool downloading = state.aiModelDownloading.load();
+            const char* status = downloading ? L(Main_DownloadingText) : selectedModelLoaded ? L(Main_AsrReady)
+                : selectedModelExists ? L(Main_AsrLocalDownloaded) : L(Main_AsrNeedsDownload);
+            ScanDialogNextAction(ImGui::CalcTextSize(status).x);
+            ImGui::TextColored(downloading ? aiWarnColor : selectedModelLoaded ? aiOkColor
+                : selectedModelExists ? aiInfoColor : aiWarnColor, "%s", status);
 
-            ImGui::BeginDisabled(state.aiModelDownloading.load());
-            // 模型行固定单行：下拉宽度吃掉剩余空间，给后面的主操作和「模型目录」留位置。
-            const float modelRowWidth = ImGui::GetContentRegionAvail().x;
-            const float modelComboWidth = std::clamp(modelRowWidth - 300.0f, 110.0f, 190.0f);
+            // Keep the compact row when it fits. Never omit the directory action.
+            const float linkWidth = aura::ui::FittedActionButtonSize(L(AI_ModelDirLink)).x;
+            // Retain the original right inset at normal size. At high zoom the
+            // button padding can exceed it, so align to the actual button width.
+            const float linkInset = std::max(ImGui::CalcTextSize(L(AI_ModelDirLink)).x + 14.0f,
+                linkWidth - 2.0f);
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            const float rowWidth = ImGui::GetContentRegionAvail().x;
+            const float remaining = ImGui::GetCursorScreenPos().x + rowWidth - ImGui::GetItemRectMax().x - gap;
+            const float compactWidth = std::clamp(remaining - 300.0f, 110.0f, 190.0f);
+            const float actionWidth = aura::ui::FittedActionButtonSize(
+                selectedModelExists ? L(AI_LoadLocal) : L(AI_DownloadLoad)).x;
+            const float modelComboWidth = compactWidth + actionWidth + linkWidth + 2 * gap <= remaining
+                ? compactWidth : std::min(rowWidth,
+                    aura::ui::FittedActionButtonSize(modelItems[modelIdx]).x + ImGui::GetFrameHeight());
+            ScanDialogNextAction(modelComboWidth);
+            ImGui::BeginDisabled(downloading);
             ImGui::SetNextItemWidth(modelComboWidth);
             if (ImGui::Combo("##AIModelSelect", &modelIdx, modelItems, IM_ARRAYSIZE(modelItems))) {
                 state.aiModelName = modelNames[modelIdx];
@@ -14542,10 +14560,10 @@ void RenderUI(AppState& state) {
             ImGui::EndDisabled();
 
             if (!state.aiEngineInitialized.load()) {
-                ImGui::SameLine();
+                ScanDialogNextAction(ImGui::CalcTextSize(L(AI_EngineNotInit)).x);
                 ImGui::TextColored(aiErrColor, "%s", L(AI_EngineNotInit));
             } else if (state.aiModelDownloading.load()) {
-                ImGui::SameLine();
+                ScanDialogNextAction(48.0f);
                 const float downloadProgress = state.aiModelDownloadProgress.load();
                 char pctBuf[16];
                 snprintf(pctBuf, sizeof(pctBuf), u8"%.0f%%", downloadProgress * 100.0f);
@@ -14563,7 +14581,7 @@ void RenderUI(AppState& state) {
                 char modelButtonLabel[128];
                 snprintf(modelButtonLabel, sizeof(modelButtonLabel), "%s",
                     selectedModelExists ? L(AI_LoadLocal) : L(AI_DownloadLoad));
-                ImGui::SameLine();
+                ScanDialogNextAction(actionWidth);
                 if (aura::ui::ActionButton(modelButtonLabel)) {
                     state.aiModelDownloading.store(true);
                     state.aiModelDownloadProgress.store(0.0f);
@@ -14597,20 +14615,11 @@ void RenderUI(AppState& state) {
                 }
             }
 
-            // 行尾低频入口：模型目录
-            ImGui::SameLine();
-            {
-                const float linkWidth = ImGui::CalcTextSize(L(AI_ModelDirLink)).x + 14.0f;
-                const float remainingWidth = ImGui::GetContentRegionAvail().x;
-                if (remainingWidth < linkWidth) {
-                    // 面板被拖窄时宁可不画，也不把入口压在裁剪区里。
-                } else {
-                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + remainingWidth - linkWidth);
-                    if (aura::ui::SmallActionButton(L(AI_ModelDirLink), aura::ui::ButtonVariant::Quiet)) {
-                        const std::string modelDir = GetDefaultModelDir();
-                        Platform::OpenInFileManager(modelDir);
-                    }
-                }
+            ScanDialogNextAction(linkWidth);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - linkInset));
+            if (aura::ui::SmallActionButton(L(AI_ModelDirLink), aura::ui::ButtonVariant::Quiet)) {
+                const std::string modelDir = GetDefaultModelDir();
+                Platform::OpenInFileManager(modelDir);
             }
 
             ImGui::Separator();
@@ -14942,12 +14951,9 @@ void RenderUI(AppState& state) {
         StartFilePlayerDeferredDbWarmup(state);
     }
 
+#ifdef _WIN32
     // F-034: one-time prompt to set Aris as default audio player (shown once after warmup)
     if (!state.settings.defaultPlayerPrompted &&
-#ifdef __APPLE__
-        // Keep the first-library choice on top until its asynchronous open completes.
-        !state.startupNeedsDatabaseSetup && !ImGui::IsPopupOpen(L(Dlg_NewDB)) &&
-#endif
         !state.filePlayerFastPathActive &&
         state.warmupFramesRemaining == 0 &&
         !IsRegisteredAsDefault()) {
@@ -14972,6 +14978,7 @@ void RenderUI(AppState& state) {
         }
         aura::ui::EndAlertDialog();
     }
+#endif
 
     // Scan folder dialog
     // A queued shortcut or menu request must not open a second modal ahead of setup.
@@ -18177,25 +18184,38 @@ void RenderUI(AppState& state) {
         recordingShortcutIndex = -1;  // Reset recording state
     }
     if (s_shortcutsWindowOpen) {
-        ImGui::SetNextWindowSize(ImVec2(540, 520), ImGuiCond_FirstUseEver);
+        // Leave the description column usable at large font sizes, including saved windows.
+        const float shortcutWidth = std::clamp(ImGui::GetFontSize() * 30.0f, 540.0f,
+            std::max(540.0f, ImGui::GetMainViewport()->WorkSize.x - 80.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(shortcutWidth, 0), ImVec2(FLT_MAX, FLT_MAX));
+        ImGui::SetNextWindowSize(ImVec2(shortcutWidth, 520), ImGuiCond_FirstUseEver);
         BeginTransientScrollbarWindow(L(Shortcut_Title), &s_shortcutsWindowOpen, ImGuiWindowFlags_NoCollapse); {
         // ESC 关闭（录制快捷键时跳过，由下方录制逻辑处理）
         if (recordingShortcutIndex < 0 && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
             s_shortcutsWindowOpen = false;
         }
-        ImGui::Text(L(Main_ShortcutsHint));
+        ImGui::TextWrapped("%s", L(Main_ShortcutsHint));
 
         // F-027: Preset scheme selector
         {
             static int currentPreset = 0; // 0=ProTools
             const char* presetNames[] = { L(ShortcutPreset_ProTools), L(ShortcutPreset_ClassicLibrary), L(ShortcutPreset_Minimal) };
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x - 280);
-            ImGui::SetNextItemWidth(140);
+            float comboWidth = 140.0f;
+            for (const char* name : presetNames)
+                comboWidth = std::max(comboWidth, aura::ui::FittedActionButtonSize(name).x + ImGui::GetFrameHeight());
+            const float labelWidth = ImGui::CalcTextSize(L(Main_PresetSchemeCombo)).x + ImGui::GetStyle().ItemInnerSpacing.x;
+            const float restoreWidth = aura::ui::FittedActionButtonSize(L(Main_RestorePresetBtn)).x;
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            const float actionsWidth = comboWidth + labelWidth + gap + restoreWidth;
+            const float actionX = ImGui::GetContentRegionAvail().x - std::max(280.0f, actionsWidth);
+            if (ImGui::GetWindowPos().x + actionX >= ImGui::GetItemRectMax().x + gap)
+                ImGui::SameLine(actionX);
+            ImGui::SetNextItemWidth(comboWidth);
             if (ImGui::Combo(L(Main_PresetSchemeCombo), &currentPreset, presetNames, 3)) {
                 ApplyShortcutPreset((ShortcutPreset)currentPreset);
                 SaveAppSettings(state);
             }
-            ImGui::SameLine();
+            ScanDialogNextAction(restoreWidth);
             if (aura::ui::ActionButton(L(Main_RestorePresetBtn))) {
                 ApplyShortcutPreset(ShortcutPreset::ProTools);
                 currentPreset = 0;
@@ -18348,7 +18368,7 @@ void RenderUI(AppState& state) {
         };
 
         ImGui::Checkbox(L(Main_ShortcutEditMode), &shortcutsEditable);
-        ImGui::SameLine();
+        ScanDialogNextAction(ImGui::CalcTextSize(L(Main_ShortcutViewOnlyHint)).x);
         ImGui::TextDisabled(L(Main_ShortcutViewOnlyHint));
         ImGui::Spacing();
 
@@ -20240,6 +20260,7 @@ void RenderUI(AppState& state) {
         ImGui::SameLine(0, 15);
 
         ImVec2 searchRectMin(0.0f, 0.0f), searchRectMax(0.0f, 0.0f);
+        const char* kCmdMenuPopupId = "##SearchCmdMenuPopup";
         bool searchFocused = false;
         bool forceApply = false;
         bool inputReturn = false;
@@ -20295,7 +20316,7 @@ void RenderUI(AppState& state) {
             }
 
             if (HoveredForHelp()) {
-                if (HarkenSearch::BeginTooltip()) {
+                if (!ImGui::IsPopupOpen(kCmdMenuPopupId) && HarkenSearch::BeginTooltip()) {
                 ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40.0f);
 
                 // 段 1 — 基础
@@ -21184,14 +21205,27 @@ void RenderUI(AppState& state) {
         }
 
 // CMD_MENU popup
-        const char* kCmdMenuPopupId = "##SearchCmdMenuPopup";
         bool showCmdMenu = inCmdMenu && !cmdMatches.empty();  // reuse per-frame cached result
 
         if (showCmdMenu) {
             ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                                      ImGuiWindowFlags_NoFocusOnAppearing;
-            ImGui::SetNextWindowPos(ImVec2(searchRectMin.x, searchRectMax.y + 2.0f));
+            float nameW = 120.0f, descW = 120.0f, hintW = 110.0f;
+            const auto commandWidth = [](std::string_view text) {
+                return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
+            };
+            const float slashWidth = ImGui::CalcTextSize("/").x;
+            for (const auto* cmd : cmdMatches) {
+                nameW = std::max(nameW, slashWidth + commandWidth(cmd->name) + 12.0f);
+                descW = std::max(descW, commandWidth(cmd->description) + 12.0f);
+                hintW = std::max(hintW, commandWidth(cmd->syntaxHint) + 8.0f);
+            }
+            const float rowH = std::max(22.0f, ImGui::GetTextLineHeight() + 4.0f);
+            const ImGuiViewport* view = ImGui::GetWindowViewport();
+            const float rightmost = view->WorkPos.x + view->WorkSize.x - nameW - descW - hintW - 8.0f;
+            const float menuX = std::clamp(searchRectMin.x, view->WorkPos.x, std::max(view->WorkPos.x, rightmost));
+            ImGui::SetNextWindowPos(ImVec2(menuX, searchRectMax.y + 2.0f));
             ImGui::SetNextWindowBgAlpha(0.95f);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 4));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
@@ -21203,10 +21237,6 @@ void RenderUI(AppState& state) {
 
             if (BeginTransientScrollbarPopup(kCmdMenuPopupId, flags)) {
                 const auto& matches = cmdMatches;  // reuse per-frame cached result
-                float nameW  = 120.0f;
-                float descW  = 120.0f;
-                float hintW  = 110.0f;
-                float rowH   = 22.0f;
                 for (int i = 0; i < (int)matches.size(); ++i) {
                     const auto* cmd = matches[i];
                     bool selected = (i == state.searchSuggestSelected);
@@ -21389,24 +21419,20 @@ void RenderUI(AppState& state) {
     // MAIN CONTENT AREA (with resizable panels)
 
     const float workspaceHeaderHeight = toolbarBottomY - viewport->WorkPos.y;
-    const ImFont* layoutStatusFont = GetUIFontRegular();
-    const ImFont* layoutStatusMonoFont = GetUIFontMono();
-    const float layoutFontScale = std::max(0.75f, ImGui::GetIO().FontGlobalScale);
-    const float layoutStatusTextH = std::ceil(std::max(
-        layoutStatusFont ? layoutStatusFont->LegacySize * layoutFontScale : ImGui::GetTextLineHeight(),
-        layoutStatusMonoFont ? layoutStatusMonoFont->LegacySize * layoutFontScale : ImGui::GetTextLineHeight()));
-    float statusBarHeight = std::ceil(std::max(
-        kIsRoseCedarTheme ? 36.0f : 28.0f,
-        layoutStatusTextH + (kIsRoseCedarTheme ? 14.0f : 10.0f)));
     // Budget the fixed bands before sharing height between Results and Waveform.
     // Keep this in lock-step with the actual widgets rendered below. The old
     // magic +25 was too small at high DPI / startup transitions, so the status
     // bar could be pushed into the parent clip rect and appear cut off.
     // The table renders after this budget. Read its last measured height from
     // the workspace, never from a floating copy or the saved splitter setting.
+    constexpr float kResultsPathTopMargin = 5.0f;
     const ImGuiID resultsHeightId = ImGui::GetID("##ResultsHeightForOneRow");
     const bool hasDatabaseRows = state.viewMode == ViewMode::Database && state.totalFileCount > 0;
-    const float requiredResultsH = hasDatabaseRows ? ImGui::GetStateStorage()->GetFloat(resultsHeightId) : 0.0f;
+    // The stored height always describes the normal header, so tightening the
+    // blank gaps around the path row cannot change this budget next frame.
+    const float normalResultsH = hasDatabaseRows ? ImGui::GetStateStorage()->GetFloat(resultsHeightId) : 0.0f;
+    const float resultsSpacingSaving = kResultsPathTopMargin + 2.0f * ImGui::GetStyle().ItemSpacing.y;
+    float requiredResultsH = normalResultsH;
     const float minWaveformH = workspacePx(96.0f);
     const float playlistQuickBarHeight = state.settings.showPlaylistQuickBar ? workspacePx(36.0f) : 0.0f;
     const float waveShellPad = aura::ui::workspace::kCoreWorkspaceMetrics.space4;
@@ -21415,8 +21441,7 @@ void RenderUI(AppState& state) {
     const float bandCenterWidth = std::max(1.0f, mainWorkW -
         (leftDockSlotRequired ? leftDockColumnWidth + splitterWidth : 0.0f) -
         (rightDockSlotRequired ? rightDockColumnWidth + splitterWidth : 0.0f));
-    const float minContentHeight = std::max(requiredResultsH,
-        layoutVeryShortHeight ? 240.0f : (layoutShortHeight ? 220.0f : 200.0f));
+    const float baseContentHeight = layoutVeryShortHeight ? 240.0f : (layoutShortHeight ? 220.0f : 200.0f);
     const float dockedWaveformFloor = std::max(layoutShortHeight ? 96.0f : 150.0f,
         requiredResultsH > 0.0f ? minWaveformH : 0.0f);
     const float minimumBands = hasDatabaseRows ? aura::ui::dock::MinimumDockBandSpace(
@@ -21428,9 +21453,19 @@ void RenderUI(AppState& state) {
     // and a complete row fit. Ignore transient startup offsets for this choice.
     const float roomWithWaveform = mainWorkH - workspaceHeaderHeight - playlistQuickBarHeight - minimumBands
         - dockedGap - kDockedBottomReserve;
-    const bool showDockedWaveform = state.panelWaveform.visible && !state.panelWaveform.floating &&
-        !layoutVeryShortHeight && !measuringWithBands && harken::results::CanFitDockedWaveform(
-            roomWithWaveform, dockedWaveformFloor, requiredResultsH > 0.0f ? minContentHeight : 0.0f);
+    const bool wantsDockedWaveform = state.panelWaveform.visible && !state.panelWaveform.floating &&
+        !layoutVeryShortHeight && !measuringWithBands;
+    const auto fitsWithWaveform = [&](float resultsH) {
+        return harken::results::CanFitDockedWaveform(roomWithWaveform, dockedWaveformFloor,
+            resultsH > 0.0f ? std::max(resultsH, baseContentHeight) : 0.0f);
+    };
+    // Close blank gaps before giving up the waveform and its transport controls.
+    const bool fitsNormally = fitsWithWaveform(normalResultsH);
+    const bool showDockedWaveform = wantsDockedWaveform &&
+        (fitsNormally || fitsWithWaveform(normalResultsH - resultsSpacingSaving));
+    // The quick bar is drawn inside the docked waveform. Without that panel its
+    // band is empty space the results list needs at high scale.
+    const float reservedQuickBarHeight = showDockedWaveform ? playlistQuickBarHeight : 0.0f;
     const float waveformPanelGapReserve = showDockedWaveform ? dockedGap : 0.0f;
     const float bottomLayoutReserve = showDockedWaveform ? kDockedBottomReserve : 13.0f;
     const float startupListOffsetReserve = 15.0f * (1.0f - t);
@@ -21439,16 +21474,26 @@ void RenderUI(AppState& state) {
     const auto libraryTaskRows = BuildLibraryTaskRows(state, scanView, scanIsCleanup, scanOriginalVisible);
     // 任务进度改为右下角浮层，不再在底栏预留一行高度。
     const float reservedTaskRowsHeight = 0.0f;
+    const auto statusLayout = showDockedWaveform
+        ? aura::ui::workspace::StatusBarLayout{}
+        : aura::ui::workspace::MeasureStatusBar(GetUIFontRegular(), GetUIFontMono(), kIsRoseCedarTheme);
+    const float statusBarHeight = statusLayout.height;
     const float reservedStatusBarHeight = (showDockedWaveform ? 0.0f : statusBarHeight) +
         reservedTaskRowsHeight;
+    const float normalStatusBottomReserve = std::max(2.0f, ImGui::GetStyle().FramePadding.y + 1.0f);
+    bool tightResultsSpacing = showDockedWaveform ? !fitsNormally : harken::results::NeedsTightSpacing(
+        mainWorkH - workspaceHeaderHeight - reservedStatusBarHeight - normalStatusBottomReserve
+            - bottomLayoutReserve - minimumBands, normalResultsH);
+    if (tightResultsSpacing) requiredResultsH = std::max(1.0f, normalResultsH - resultsSpacingSaving);
+    const float minContentHeight = std::max(requiredResultsH, baseContentHeight);
     const float statusBottomLayoutReserve =
-        showDockedWaveform ? 0.0f : std::max(2.0f, ImGui::GetStyle().FramePadding.y + 1.0f);
+        showDockedWaveform || tightResultsSpacing ? 0.0f : normalStatusBottomReserve;
     const float baseOverhead = workspaceHeaderHeight + reservedStatusBarHeight +
         waveformPanelGapReserve + statusBottomLayoutReserve + startupListOffsetReserve +
         startupWaveformOffsetReserve + bottomLayoutReserve;
     const float minimumWaveform = showDockedWaveform ? dockedWaveformFloor : 0.0f;
     // A transient startup offset must not permanently float a docked panel.
-    const float bandAvailableHeight = mainWorkH - baseOverhead - playlistQuickBarHeight - minimumWaveform
+    const float bandAvailableHeight = mainWorkH - baseOverhead - reservedQuickBarHeight - minimumWaveform
         + (hasDatabaseRows ? startupListOffsetReserve + startupWaveformOffsetReserve : 0.0f);
     const float bandCenterFloor = measuringWithBands
         ? std::max(minContentHeight, bandAvailableHeight - minimumBands) : minContentHeight;
@@ -21483,12 +21528,13 @@ void RenderUI(AppState& state) {
     const float topDockReserve = topDockBandHeight > 0.0f ? topDockBandHeight + dockBandSplitter : 0.0f;
     const float bottomDockReserve = bottomDockBandHeight > 0.0f ? bottomDockBandHeight + dockBandSplitter : 0.0f;
     float fixedOverhead = baseOverhead + topDockReserve + bottomDockReserve;
-    const float sharedHeight = mainWorkH - fixedOverhead - playlistQuickBarHeight;
+    const float sharedHeight = mainWorkH - fixedOverhead - reservedQuickBarHeight;
     const float normalWaveformLimit = std::max(workspacePx(layoutShortHeight ? 96.0f : 150.0f),
         sharedHeight - minContentHeight);
     const float maxWaveformH = harken::results::LimitWaveformForRow(
         normalWaveformLimit, minWaveformH, sharedHeight, requiredResultsH);
     float measuredResultsHeight = 0.0f;
+    float savedResultsSpacing = 0.0f;
     float waveformPanelHeight = 0.0f;
     if (showDockedWaveform) {
         const float desiredWaveformH = layoutShortHeight
@@ -21496,8 +21542,8 @@ void RenderUI(AppState& state) {
             : workspacePx(state.panelWaveform.dockedHeight);
         waveformPanelHeight = std::min(desiredWaveformH, maxWaveformH);
     }
-    const float waveBandHeight = waveformPanelHeight + playlistQuickBarHeight;
-    float totalFixedHeight = fixedOverhead + waveformPanelHeight + playlistQuickBarHeight;
+    const float waveBandHeight = waveformPanelHeight + reservedQuickBarHeight;
+    float totalFixedHeight = fixedOverhead + waveformPanelHeight + reservedQuickBarHeight;
     float availHeight = mainWorkH - totalFixedHeight;
 
     // Ensure minimum sizes to prevent layout from breaking on small windows
@@ -23040,18 +23086,40 @@ void RenderUI(AppState& state) {
                             state.albumGrid.needsReload = false;
                         }
 
-                        // Stats row (fixed height child)
+                        const char* sortLabels[] = {"A-Z", "Z-A", "Year", "Tracks"};
+                        aura::ui::AlbumGridLayout albumLayout;
+                        // Album counts and sorting actions
                         {
                             int albumCount = (int)state.albumGrid.albums.size();
                             int trackTotal = 0;
                             for (auto& a : state.albumGrid.albums) trackTotal += a.trackCount;
 
                             ImGui::PushStyleColor(ImGuiCol_ChildBg, kCurrentModules.results.background);
-                            BeginTransientScrollbarChild("##AlbumStats", ImVec2(0.f, 48.f), false);
+#ifdef __APPLE__
+                            const auto& style = ImGui::GetStyle();
+                            float buttonText = 0.f;
+                            for (auto label : sortLabels) buttonText += ImGui::CalcTextSize(label).x;
+                            const float countWidth = ImGui::CalcTextSize(std::to_string(albumCount).c_str()).x;
+                            const float trackWidth = ImGui::CalcTextSize(std::to_string(trackTotal).c_str()).x;
+                            ImGui::SetWindowFontScale(0.75f);
+                            const float statsWidth = style.ItemSpacing.x + 12.f +
+                                std::max(countWidth, ImGui::CalcTextSize("ALBUMS").x) +
+                                std::max(trackWidth, ImGui::CalcTextSize("TRACKS").x);
+                            const float sortWidth = ImGui::CalcTextSize(L(Main_SortHeaderLabel)).x;
+                            const float smallLine = ImGui::GetTextLineHeight();
+                            ImGui::SetWindowFontScale(1.f);
+                            albumLayout = aura::ui::FitAlbumGrid(ImGui::GetContentRegionAvail().x,
+                                statsWidth, sortWidth, buttonText, ImGui::GetTextLineHeight(), smallLine,
+                                style.ItemSpacing.x, style.ItemSpacing.y, style.CellPadding.y,
+                                style.FramePadding.x, style.FramePadding.y);
+#endif
+                            const bool stacked = albumLayout.stacked;
+                            BeginTransientScrollbarChild("##AlbumStats", ImVec2(0.f, albumLayout.headerHeight), false);
 
                             auto StatBlock = [&](const char* num, const char* label) {
                                 ImGui::BeginGroup();
                                 ImGui::TextUnformatted(num);
+                                if (stacked) ImGui::SameLine(0.f, 4.f);
                                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
                                 ImGui::SetWindowFontScale(0.75f);
                                 ImGui::TextUnformatted(label);
@@ -23061,12 +23129,13 @@ void RenderUI(AppState& state) {
                             };
 
                             char statBuf[32];
-                            if (BeginTransientScrollbarTable("##AlbumStatsTable", 2,
+                            if (BeginTransientScrollbarTable("##AlbumStatsTable", stacked ? 1 : 2,
                                                   ImGuiTableFlags_SizingStretchProp |
                                                   ImGuiTableFlags_NoPadOuterX |
                                                   ImGuiTableFlags_NoPadInnerX)) {
                                 ImGui::TableSetupColumn("##AlbumStatsLeft", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-                                ImGui::TableSetupColumn("##AlbumStatsRight", ImGuiTableColumnFlags_WidthFixed, 220.0f);
+                                if (!stacked)
+                                    ImGui::TableSetupColumn("##AlbumStatsRight", ImGuiTableColumnFlags_WidthFixed, albumLayout.sortWidth);
                                 ImGui::TableNextRow();
 
                                 ImGui::TableSetColumnIndex(0);
@@ -23080,19 +23149,24 @@ void RenderUI(AppState& state) {
                                 StatBlock(statBuf, "TRACKS");
                                 ImGui::Unindent(12.0f);
 
-                                ImGui::TableSetColumnIndex(1);
-                                ImGui::Dummy(ImVec2(0.0f, 5.0f));
-                                ImGui::SameLine();
+                                if (stacked) {
+                                    ImGui::SameLine(0.f, 12.f);
+                                } else {
+                                    ImGui::TableSetColumnIndex(1);
+                                    ImGui::Dummy(ImVec2(0.0f, 5.0f));
+                                    ImGui::SameLine();
+                                }
                                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.4f,0.4f,0.45f,1.f));
                                 ImGui::SetWindowFontScale(0.75f);
                                 ImGui::TextUnformatted(L(Main_SortHeaderLabel));
                                 ImGui::SetWindowFontScale(1.0f);
                                 ImGui::PopStyleColor();
-                                ImGui::SameLine(0.f, 6.f);
-
-                                const char* sortLabels[] = {
-                                    "A-Z", "Z-A", "Year", "Tracks"
-                                };
+                                if (stacked) {
+                                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                        ImVec2(albumLayout.buttonPadX, albumLayout.buttonPadY));
+                                } else {
+                                    ImGui::SameLine(0.f, 6.f);
+                                }
                                 for (int si = 0; si < 4; si++) {
                                     bool isActive = (state.albumGrid.sortMode == si);
                                     if (isActive) ImGui::PushStyleColor(ImGuiCol_Button,
@@ -23104,8 +23178,9 @@ void RenderUI(AppState& state) {
                                         }
                                     }
                                     if (isActive) ImGui::PopStyleColor();
-                                    if (si < 3) ImGui::SameLine(0.f, 4.f);
+                                    if (si < 3) ImGui::SameLine(0.f, albumLayout.buttonGap);
                                 }
+                                if (stacked) ImGui::PopStyleVar();
 
                                 ImGui::EndTable();
                             }
@@ -23117,7 +23192,7 @@ void RenderUI(AppState& state) {
 // Cover grid with manual row clipping
                         const float CARD_MIN_W = 140.f;
                         const float CARD_GAP   = 14.f;
-                        const float INFO_H     = 58.f;
+                        const float INFO_H     = albumLayout.infoHeight;
                         const float GRID_PAD_X = 14.f;  // left & right inset
                         const float GRID_PAD_Y = 10.f;  // top inset
 
@@ -23274,6 +23349,10 @@ void RenderUI(AppState& state) {
                                     const char* titleText_ = alb_.album.empty()
                                         ? alb_.albumArtist.c_str() : alb_.album.c_str();
                                     ImGui::TextUnformatted(titleText_);
+#ifdef __APPLE__
+                                    // Text advances to the child margin, outside this card's clip rect.
+                                    ImGui::SetCursorPosX(cx_);
+#endif
                                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f,0.45f,0.5f,1.f));
                                     ImGui::TextUnformatted(alb_.albumArtist.empty()
                                         ? "Various Artists" : alb_.albumArtist.c_str());
@@ -23282,7 +23361,7 @@ void RenderUI(AppState& state) {
                                 }
 
                                 // Meta pills — pin to bottom of info area
-                                ImGui::SetCursorPos(ImVec2(cx_, cy_ + cardW_ + INFO_H - 18.f));
+                                ImGui::SetCursorPos(ImVec2(cx_, cy_ + cardW_ + INFO_H - albumLayout.badgeOffset));
                                 ImGui::SetWindowFontScale(0.78f);
                                 ImGui::PushStyleColor(ImGuiCol_Button,
                                     ImVec4(0.118f,0.118f,0.165f,1.f));
@@ -23740,7 +23819,12 @@ void RenderUI(AppState& state) {
         // F-033: When the 专辑 album grid tab is active it fills all available space,
         // so skip the folder-filter bar + file table to avoid them rendering below the visible area.
         if (!albumTabActive) {
-        ImGui::Dummy(ImVec2(0.0f, 5.0f)); // top margin: gap between tab bar and status row
+        savedResultsSpacing = 0.0f;
+        if (tightResultsSpacing) {
+            savedResultsSpacing = resultsSpacingSaving;
+        } else {
+            ImGui::Dummy(ImVec2(0.0f, kResultsPathTopMargin)); // gap between tab bar and status row
+        }
         const ImVec4 kInfoLabel = kIsRoseCedarTheme ? uiWithAlpha(uiMix(kThemeAccentText, COLOR_SELECTED, 0.18f), 0.96f)
                                                     : ImVec4(0.66f, 0.78f, 0.96f, 0.92f);
         const ImVec4 kInfoLink = kIsRoseCedarTheme ? uiWithAlpha(uiMix(kThemeAccentText, COLOR_ACCENT, 0.22f), 0.98f)
@@ -24186,6 +24270,8 @@ void RenderUI(AppState& state) {
         }
         }
         ImGui::Separator();
+        if (tightResultsSpacing)
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
 
         if (state.viewMode == ViewMode::Database &&
             state.filterQueryState == FilterQueryState::Error &&
@@ -25153,6 +25239,14 @@ void RenderUI(AppState& state) {
             ImGui::Dummy(ImVec2(availW, lineH));
             if (listFont) ImGui::PopFont();
         };
+        if (state.viewMode == ViewMode::Database && state.totalFileCount > 0) {
+            // A table below the panel's clip edge is never drawn, so it cannot
+            // report its header. Reserve from where it would start (the header
+            // is no taller than a row); the real measurement replaces this.
+            measuredResultsHeight = savedResultsSpacing + harken::results::HeightForFirstRow(
+                ImGui::GetCursorScreenPos().y - s_centerPanelMin.y + rowMetrics.rowHeight, rowMetrics.rowHeight,
+                ImGui::GetStyle().ScrollbarSize, kDockShellVerticalInset, kResultsPerimeterWidth);
+        }
         // UX #109 follow-up (TASK-20261028-NO-EMPTY-SURFACE): the standalone
         // empty-results surface was removed at the user's request, so the
         // results table keeps its full height even with zero rows.
@@ -25447,7 +25541,7 @@ void RenderUI(AppState& state) {
             if (!browserFileTable) DrawResultsColumnSelector(ImGui::GetCurrentTable(), legacyColumnCount);
             const float librarySwitchBodyTop = ImGui::GetCurrentTable()->RowPosY2;
             if (state.viewMode == ViewMode::Database && !emptyLibraryFileTable) {
-                measuredResultsHeight = harken::results::HeightForFirstRow(
+                measuredResultsHeight = savedResultsSpacing + harken::results::HeightForFirstRow(
                     librarySwitchBodyTop - s_centerPanelMin.y, rowMetrics.rowHeight,
                     ImGui::GetCurrentWindow()->ScrollbarSizes.y, kDockShellVerticalInset, kResultsPerimeterWidth);
             }
@@ -28604,6 +28698,7 @@ void RenderUI(AppState& state) {
     renderResultsSurface(centerWidth, availHeight - 2.0f * kDockShellVerticalInset);
     // Only the home surface shares this splitter. Floating copies render later.
     ImGui::GetStateStorage()->SetFloat(resultsHeightId, measuredResultsHeight);
+    tightResultsSpacing = false;
 
     // Right Column - File Info with title bar
     const auto* rightTabGroup = anchoredTabGroup("info");
@@ -30928,7 +31023,18 @@ void RenderUI(AppState& state) {
         #undef TB_CENTER_Y
 
 // PITCH WHEEL (left side of waveform, Premium MIDI style)
-        float pitchWheelWidth = 52.0f;  // Wider for more comfortable interaction
+        const float unitWidth = std::max(ImGui::CalcTextSize("ST").x, ImGui::CalcTextSize("Hz").x);
+        // Reserve a stable width for the full range, even while dragging across zero.
+        // AUDITION_BOUNDARY_INTENT: pitch-frequency-mode
+        const bool freqShiftMode =
+            auditionSnapshot.pitchMode == aris::frontend::AuditionPitchMode::FrequencyShift;
+        char widestReadout[32];
+        if (freqShiftMode)
+            snprintf(widestReadout, sizeof(widestReadout), "%+.0fHz", auditionSnapshot.frequencyShiftMaximum);
+        else
+            snprintf(widestReadout, sizeof(widestReadout), "%+.1f", auditionSnapshot.pitchMaximum);
+        const float readoutWidth = ImGui::CalcTextSize(widestReadout).x;
+        const float pitchWheelWidth = std::max({52.0f, 2.0f * unitWidth + 12.0f, readoutWidth + 8.0f});
         float pitchWheelPadding = 6.0f; // Reduced padding to reclaim vertical space
         const float pitchColumnInsetX = 2.0f;
         const float pitchColumnWidth = pitchWheelWidth + pitchWheelPadding * 2.0f;
@@ -30958,8 +31064,8 @@ void RenderUI(AppState& state) {
         };
         const float waveFooterTextHeight = std::ceil(ImGui::GetTextLineHeight());
         float waveFileNameBarHeight = std::max(26.0f, waveFooterTextHeight + 8.0f); // 跟随字体/DPI，避免底部状态文字被裁切
-        const float pitchModeTopOffset = 22.0f;
-        const float pitchModeHeight = 14.0f;
+        const float pitchModeHeight = std::max(14.0f, waveFooterTextHeight);
+        const float pitchModeTopOffset = pitchModeHeight + 8.0f;
         const float pitchColumnTailHeight = pitchModeTopOffset + pitchModeHeight;
         const float waveFooterGap = 1.0f;
         const float waveFooterEdge = 2.0f;
@@ -31020,9 +31126,6 @@ void RenderUI(AppState& state) {
             float pwY = pitchWheelPos.y;
 
             // Get current pitch / freq-shift value
-            // AUDITION_BOUNDARY_INTENT: pitch-frequency-mode
-            const bool freqShiftMode =
-                auditionSnapshot.pitchMode == aris::frontend::AuditionPitchMode::FrequencyShift;
             float pitch = freqShiftMode ? 0.0f : auditionSnapshot.pitchControlValue;
             float pitchRange = auditionSnapshot.pitchMaximum;
             float freqShiftHz = freqShiftMode
@@ -31295,7 +31398,7 @@ void RenderUI(AppState& state) {
             // Text background
             pwDl->AddRectFilled(
                 ImVec2(pwX + 2, pwY + pwHeight + 4),
-                ImVec2(pwX + pitchWheelWidth - 2, pwY + pwHeight + 18),
+                ImVec2(pwX + pitchWheelWidth - 2, pwY + pwHeight + 4 + pitchModeHeight),
                 pitchValueBg, 2.0f);
             pwDl->AddText(ImVec2(pwX + (pitchWheelWidth - textSize.x) / 2, pwY + pwHeight + 5), textCol, pitchText);
 
@@ -31328,7 +31431,7 @@ void RenderUI(AppState& state) {
 
 // INTERACTION
             ImGui::SetCursorScreenPos(pitchWheelPos);
-            ImGui::InvisibleButton("##PitchWheel", ImVec2(pitchWheelWidth, pwHeight + 20));
+            ImGui::InvisibleButton("##PitchWheel", ImVec2(pitchWheelWidth, pwHeight + pitchModeTopOffset - 2.0f));
             ThemeInspector::RegisterLastItem(
                 "waveform.pitch", "Pitch", "src/main.cpp:52391");
             bool pwHovered = ImGui::IsItemHovered();
@@ -35111,17 +35214,8 @@ void RenderUI(AppState& state) {
                 statusDl->AddLine(ImVec2(sbMin.x, sbMin.y + 0.5f), ImVec2(sbMax.x, sbMin.y + 0.5f), sbTopLine, 1.0f);
             }
         }
-        const ImFont* statusMonoFont = GetUIFontMono();
-        const float statusRegularTextH = ImGui::GetTextLineHeight();
-        const float statusMonoTextH = statusMonoFont ? statusMonoFont->LegacySize : statusRegularTextH;
-        const float statusTextH = std::max(statusRegularTextH, statusMonoTextH);
-        const float statusTopPad = kIsRoseCedarTheme ? 5.0f : 3.0f;
-        const float statusBottomSafePad = kIsRoseCedarTheme ? 6.0f : 4.0f;
-        const float statusTextYMax = std::max(statusTopPad, statusBarHeight - statusTextH - statusBottomSafePad);
-        const float statusTextY = std::floor(std::clamp((statusBarHeight - statusTextH) * 0.5f,
-                                                        statusTopPad,
-                                                        statusTextYMax));
-        ImGui::SetCursorPos(ImVec2(mergeWaveformAndStatusShell ? 14.0f : 10.0f, statusTextY));
+        ImGui::SetCursorPos(ImVec2(mergeWaveformAndStatusShell ? 14.0f : 10.0f, statusLayout.textY));
+        const float statusTextH = statusLayout.lineHeight;
         const bool statusBarScanningNow = bottomStatusScanningNow;
         if (scanIsCleanup || scanView.surface != HarkenSearch::ScanDialogSurface::Progress)
             DrawScanActivityIndicator(state, statusTextH);

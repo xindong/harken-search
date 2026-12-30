@@ -26,6 +26,11 @@ target_include_directories(TestDiagnosticOverlayLayout PRIVATE src)
 target_compile_features(TestDiagnosticOverlayLayout PRIVATE cxx_std_17)
 add_test(NAME DiagnosticOverlayLayout COMMAND TestDiagnosticOverlayLayout)
 
+add_executable(TestAlbumGridLayout EXCLUDE_FROM_ALL tests/test_album_grid_layout.cpp)
+target_include_directories(TestAlbumGridLayout PRIVATE src)
+target_compile_features(TestAlbumGridLayout PRIVATE cxx_std_17)
+add_test(NAME AlbumGridLayout COMMAND TestAlbumGridLayout)
+
 add_executable(TestTransportEffectVisibility EXCLUDE_FROM_ALL tests/test_transport_effect_visibility.cpp)
 target_include_directories(TestTransportEffectVisibility PRIVATE src)
 target_compile_features(TestTransportEffectVisibility PRIVATE cxx_std_17)

@@ -105,7 +105,9 @@ inline const std::vector<Entry>& Catalog() {
         {u8"dragDelay",Page::Interaction,6,LStr::Set_DragDelay,u8"拖拽 隐藏 延迟"},
         {u8"pauseDrag",Page::Interaction,6,LStr::Set_PauseOnDrag,u8"拖拽 暂停 试听"},
         {u8"treePath",Page::Interaction,6,LStr::Set_FolderTreePathMode,u8"文件夹 路径 领航 绝对"},
+#ifdef _WIN32
         {u8"shell",Page::Interaction,6,LStr::Set_ShellIntegration,u8"默认 播放器 Windows 关联"},
+#endif
         {u8"username",Page::Personal,0,LStr::Set_Username,u8"用户 名称"},
         {u8"avatar",Page::Personal,0,LStr::SetUX_Avatar,u8"头像 图片 裁切"},
         {u8"exportPath",Page::Personal,0,LStr::Set_DefaultExportPath,u8"导出 输出 路径 文件夹"},

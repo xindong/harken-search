@@ -308,7 +308,7 @@ static void RenderBrowserSystemFolderNode(AppState& state,
     }
     if (!g_browserSystemFolderTreeScrollTarget.empty() &&
         g_browserSystemFolderTreeScrollTarget == canonicalFolder) {
-        ImGui::ScrollToItem();
+        ImGui::ScrollToItem(ImGuiScrollFlags_NoScrollParent);
         g_browserSystemFolderTreeScrollTarget.clear();
         locate.MarkScrolled(canonicalFolder, now);
     }
@@ -377,7 +377,8 @@ static void RenderBrowserSystemFolderSearchNode(AppState& state,
 
     if (!g_browserSystemFolderTreeScrollTarget.empty() &&
         g_browserSystemFolderTreeScrollTarget == canonicalFolder) {
-        ImGui::ScrollToItem();
+        // Revealing a search hit must not pan the sidebar that holds the editor.
+        ImGui::ScrollToItem(ImGuiScrollFlags_NoScrollParent);
         g_browserSystemFolderTreeScrollTarget.clear();
     }
     if (ImGui::IsItemClicked() && !node.path.empty()) {
