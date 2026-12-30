@@ -45,7 +45,8 @@ def test_browser_auto_scroll_does_not_start_a_flash():
     navigation = section("void LocateBrowserSystemFolderPath(",
                          "static void RenderBrowserSystemFolderContextMenu(", BROWSER_TREE)
     assert "MarkScrolled(canonicalFolder" in normal
-    assert "ImGui::ScrollToItem()" in search
+    assert "ImGui::ScrollToItem(ImGuiScrollFlags_NoScrollParent)" in search
+    assert "ImGui::ScrollToItem(ImGuiScrollFlags_NoScrollParent)" in normal
     assert "MarkScrolled(" not in search
     assert ".Request(" not in navigation
 
