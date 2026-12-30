@@ -1,0 +1,207 @@
+// Headless, built by test_clip_controls_in_real_imgui_frames. Generated includes
+// come from main.cpp. Measure ImGui items, not a second implementation of layout.
+#include "Localization.h"
+#include "SearchCommands.h"
+#include "ui/ActionButtonStyle.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include "helpers.inc"
+
+namespace {
+int width, zoom;
+void Check(bool ok, const char* label) {
+    if (!ok) {
+        std::fprintf(stderr, "FAIL %s (language=%d scale=%d width=%d)\n",
+                     label, int(g_currentLanguage), zoom, width);
+        std::exit(1);
+    }
+}
+
+std::vector<ImRect> controls;
+void Item(const char* label, float minWidth = 0) {
+    const ImRect rect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+    Check(rect.GetWidth() >= minWidth && rect.GetHeight() > 0 &&
+          ImGui::GetCurrentWindow()->ClipRect.Contains(rect), label);
+    for (const auto& previous : controls)
+        Check(!rect.Overlaps(previous), label);
+    controls.push_back(rect);
+}
+
+void Button(const char* label, bool small = false) {
+    if (small) aura::ui::TextInk::SmallButton(label);
+    else aura::ui::ActionButtonStyle::Draw(label, {});
+    Item(label, aura::ui::FittedActionButtonSize(label).x);
+    Check(controls.back().GetHeight() >= ImGui::CalcTextSize(label, nullptr, true).y, label);
+}
+
+void Model() {
+    struct { std::string aiModelName = "base"; } state;
+    const bool downloading = false, selectedModelExists = false, selectedModelLoaded = false;
+    const ImVec4 aiInfoColor(1,1,1,1), aiOkColor = aiInfoColor, aiWarnColor = aiInfoColor;
+    const char* modelItems[] = {GetAIModelSizeLabel(state.aiModelName)};
+    int modelIdx = 0;
+    #include "model.inc"
+    Item("model", ImGui::GetFrameHeight());
+    #include "download.inc"
+    Button(modelButtonLabel);
+    #include "directory.inc"
+    Button(L(AI_ModelDirLink), true);
+}
+
+void Shortcuts() {
+    #include "shortcut_hint.inc"
+    Item("shortcut hint");
+    {
+        #include "shortcut_row.inc"
+        for (const char* name : presetNames)
+            Check(comboWidth >= aura::ui::FittedActionButtonSize(name).x + ImGui::GetFrameHeight(),
+                  "preset preview text under arrow");
+        Item("preset + label", comboWidth + labelWidth);
+        #include "restore.inc"
+        Button(L(Main_RestorePresetBtn));
+    }
+}
+
+bool DrawRow(int requested, bool shortcuts) {
+    width = requested;
+    controls.clear();
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(15, 20));
+    if (shortcuts) {
+        #include "shortcut_size.inc"
+    }
+    ImGui::SetNextWindowSize(ImVec2(float(width), 520));
+    ImGui::Begin(shortcuts ? "Keys" : "AI");
+    Check(ImGui::GetFontBaked()->FindGlyphNoFallback(0x952e) &&
+          ImGui::GetFontBaked()->FindGlyphNoFallback(0x30ad), "Chinese and Japanese glyphs");
+    if (shortcuts) Shortcuts(); else Model();
+    ImGui::End();
+    ImGui::Render();
+    return controls.front().Max.y > controls.back().Min.y;
+}
+
+// Find the actual one-point transition. No threshold computed from the formula under test.
+void WrapBoundary(bool shortcuts) {
+    int narrow = shortcuts ? 540 : 560, wide = 2480;
+    const bool compact = DrawRow(narrow, shortcuts);
+    if (zoom == 200 && !shortcuts) Check(!compact, "high zoom must wrap model actions");
+    if (shortcuts && g_currentLanguage == AppLanguage::Chinese && zoom == 100)
+        Check(!compact, "Chinese hint must not share a crowded default row");
+    Check(DrawRow(wide, shortcuts), "wide row should stay compact");
+    if (compact) {
+        // The normal model dialog can already fit all controls. Narrow it to
+        // find its first wrap, without bypassing the shortcuts minimum size.
+        wide = narrow;
+        narrow = 350;
+        Check(!DrawRow(narrow, shortcuts), "expected a wrapped row before the boundary");
+    }
+    while (wide - narrow > 1) {
+        const int middle = (wide + narrow) / 2;
+        if (DrawRow(middle, shortcuts)) wide = middle; else narrow = middle;
+    }
+    Check(!DrawRow(narrow, shortcuts) && DrawRow(wide, shortcuts), "one-point wrap boundary");
+    std::printf("%s %d%% lang=%d wraps at %d, fits at %d\n",
+                shortcuts ? "keys" : "model", zoom, int(g_currentLanguage), narrow, wide);
+}
+
+// Always request help, so the production popup guard is the only thing
+// preventing the tooltip from drawing on top of the command list.
+bool HoveredForHelp() { return true; }
+namespace HarkenSearch { bool BeginTooltip() { return true; } }
+bool ShowHelp(const char* kCmdMenuPopupId) {
+    #include "help.inc"
+    return false;
+}
+
+int columns;
+bool measured;
+float previousRight;
+ImRect popup;
+void CheckColumn(ImDrawList* dl, ImVec2 pos, ImU32 color, const char* value) {
+    dl->AddText(pos, color, value);
+    if (!measured) return;
+    const auto ink = aura::ui::TextInk::Measure(value, value + std::strlen(value));
+    const ImRect text(pos.x + ink.minX, pos.y + ink.minY, pos.x + ink.maxX, pos.y + ink.maxY);
+    const ImRect row(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+    Check(ink.visible && row.Contains(text) && ImGui::GetCurrentWindow()->ClipRect.Contains(text), value);
+    if (columns % 3) Check(text.Min.x >= previousRight, value);
+    previousRight = text.Max.x;
+    ++columns;
+}
+
+bool BeginTransientScrollbarPopup(const char* id, ImGuiWindowFlags flags) {
+    if (!ImGui::BeginPopup(id, flags)) return false;
+    if (measured) {
+        const auto* v = ImGui::GetWindowViewport();
+        popup = ImGui::GetCurrentWindow()->Rect();
+        Check(ImRect(v->WorkPos.x, v->WorkPos.y, v->WorkPos.x + v->WorkSize.x,
+                     v->WorkPos.y + v->WorkSize.y).Contains(popup), "popup off screen");
+    }
+    return true;
+}
+
+void Commands() {
+    const auto cmdMatches = SearchCommands::MatchCommandsByPrefix("");
+    Check(!cmdMatches.empty(), "slash command registry");
+    const char* kCmdMenuPopupId = "##SearchCmdMenuPopup";
+    ImVec2 searchRectMin(200, 40), searchRectMax(850, 95);
+    const ImVec4 COLOR_ACCENT(1,1,1,1);
+    auto uiMix = [](ImVec4 a, ImVec4 b, float t) { return ImLerp(a,b,t); };
+    auto acceptCommandBySelected = [] {};
+    struct { int searchSuggestSelected = 0; bool searchSuggestUserSelected = false; } state;
+    // Auto-fit, then anchor at a normal position, exactly at the right
+    // boundary, one point beyond it, and near the edge of the minimum window.
+    for (int frame = 0; frame < 5; ++frame) {
+        width = frame == 4 ? 880 : 1180;
+        ImGui::GetIO().DisplaySize = ImVec2(float(width), 560);
+        if (frame == 2) searchRectMin.x = width - popup.GetWidth();
+        if (frame == 3) searchRectMin.x += 1;
+        if (frame == 4) searchRectMin.x = width - 180.0f;
+        ImGui::NewFrame();
+        ImGui::Begin("Search");
+        measured = frame > 0;
+        state.searchSuggestSelected = frame == 2 ? 1 : 0;
+        Check(ShowHelp(kCmdMenuPopupId) == !measured, "syntax help visibility");
+        columns = 0;
+        #include "popup.inc"
+        if (measured) {
+            Check(columns == int(cmdMatches.size()) * 3, "missing command column");
+            Check(popup.Min.x == std::min(searchRectMin.x, width - popup.GetWidth()), "popup anchor");
+            std::printf("slash %d%% viewport=%d anchor=%.0f popup=%.0f..%.0f columns=%d\n",
+                        zoom, width, searchRectMin.x, popup.Min.x, popup.Max.x, columns);
+        }
+        ImGui::End();
+        ImGui::Render();
+    }
+}
+} // namespace
+
+int main() {
+    for (int scale : {100, 125, 150, 175, 200}) {
+        zoom = scale;
+        ImGui::CreateContext();
+        auto& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(2560, 760);
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.Fonts->AddFontFromFileTTF("assets/fonts/Inter.ttf", 14);
+        ImFontConfig config;
+        config.MergeMode = true;
+        // Exercise full-em CJK advances even on hosts with narrower font metrics.
+        config.GlyphMinAdvanceX = 14.0f;
+        io.Fonts->AddFontFromFileTTF("assets/fonts/SourceHanSansSC-Regular.otf", 14, &config);
+        auto& style = ImGui::GetStyle();
+        style.FramePadding = ImVec2(8, 5);
+        style.ItemSpacing = ImVec2(8, 6);
+        style.ScaleAllSizes(scale / 100.0f);
+        style.FontScaleMain = scale / 100.0f;
+        for (auto lang : {AppLanguage::English, AppLanguage::Chinese, AppLanguage::Japanese}) {
+            g_currentLanguage = lang;
+            WrapBoundary(false);
+            WrapBoundary(true);
+        }
+        Commands();
+        ImGui::DestroyContext();
+    }
+}
