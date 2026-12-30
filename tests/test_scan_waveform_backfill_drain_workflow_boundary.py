@@ -39,8 +39,11 @@ def test_backfill_drain_files_and_registration_exist():
 
 
 def test_backfill_drain_owns_the_complete_state_machine():
-    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-    pump = function_body(main, "static void PumpScanWaveformBackfillQueue(AppState& state)")
+    main = "\n".join(
+        (ROOT / "src" / name).read_text(encoding="utf-8")
+        for name in ("main.cpp", "WaveformRebuildJobs.cpp")
+    )
+    pump = function_body(main, "void PumpScanWaveformBackfillQueue(AppState& state)")
 
     assert pump.index("if (!state.database.isOpen()) return") < pump.index(
         "if (state.waveformRebuildActive) return"

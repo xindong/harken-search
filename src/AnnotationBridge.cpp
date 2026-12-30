@@ -94,11 +94,6 @@ void Publisher::Stop() {
     hasPendingSnapshot_ = false;
 }
 
-bool Publisher::IsRunning() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return running_ && !stopRequested_;
-}
-
 void Publisher::Run() {
     auto nextPublishAt = std::chrono::steady_clock::time_point::min();
     std::unique_lock<std::mutex> lock(mutex_);

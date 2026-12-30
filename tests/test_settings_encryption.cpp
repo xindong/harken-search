@@ -47,7 +47,10 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::ifstream mainSource(mainPath, std::ios::binary);
-        const std::string mainText((std::istreambuf_iterator<char>(mainSource)), std::istreambuf_iterator<char>());
+        std::ifstream storeSource(mainPath.parent_path() / "AppSettingsStore.cpp", std::ios::binary);
+        const std::string mainText =
+            std::string((std::istreambuf_iterator<char>(mainSource)), std::istreambuf_iterator<char>()) +
+            std::string((std::istreambuf_iterator<char>(storeSource)), std::istreambuf_iterator<char>());
         Check(mainText.find("##SiliconFlowApiKey") == std::string::npos &&
                   mainText.find("g_siliconFlowDialogKeyBuf") == std::string::npos,
               "settings page no longer renders a SiliconFlow API key input");
@@ -157,7 +160,10 @@ int main(int argc, char** argv) {
 
     const auto mainPath = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "main.cpp";
     std::ifstream mainSource(mainPath, std::ios::binary);
-    const std::string mainText((std::istreambuf_iterator<char>(mainSource)), std::istreambuf_iterator<char>());
+    std::ifstream storeSource(mainPath.parent_path() / "AppSettingsStore.cpp", std::ios::binary);
+    const std::string mainText =
+        std::string((std::istreambuf_iterator<char>(mainSource)), std::istreambuf_iterator<char>()) +
+        std::string((std::istreambuf_iterator<char>(storeSource)), std::istreambuf_iterator<char>());
     Check(mainText.find("##SiliconFlowApiKey") == std::string::npos &&
               mainText.find("g_siliconFlowDialogKeyBuf") == std::string::npos,
           "settings page no longer renders a SiliconFlow API key input");

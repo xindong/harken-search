@@ -12,7 +12,6 @@ enum class AppTheme;
 // clears editor-owned draft/undo state synchronously. Neither function
 // transfers AppState ownership or retains transient caller references.
 void RenderThemeEditor(AppState& state);
-void ResetThemeEditorSession();
 bool ImportThemeFromSettings(AppState& state, std::string& result);
 
 struct ThemeEditorSavedAppearance {

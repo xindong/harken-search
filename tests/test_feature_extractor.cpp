@@ -115,6 +115,10 @@ void TestBatchExtractionUsesIndependentCancellationSignal() {
     const fs::path repoRoot = fs::path(__FILE__).parent_path().parent_path();
     const std::string appState = ReadTextFile(repoRoot / "src" / "AppState.h");
     const std::string mainSource = ReadTextFile(repoRoot / "src" / "main.cpp");
+    const std::string taskProgressUi =
+        ReadTextFile(repoRoot / "src" / "LibraryTaskProgressUi.cpp");
+    const std::string databaseSwitch =
+        ReadTextFile(repoRoot / "src" / "DatabaseSwitch.cpp");
     const std::string switchRuntime =
         ReadTextFile(repoRoot / "src" / "DatabaseSwitchWorkerRuntime.cpp");
     const std::string switchOperation =
@@ -133,8 +137,11 @@ void TestBatchExtractionUsesIndependentCancellationSignal() {
         surfaceStart == std::string::npos || surfaceEnd == std::string::npos
             ? std::string()
             : mainSource.substr(surfaceStart, surfaceEnd - surfaceStart);
-    // The migrated index panel follows the shared batch entry, before RenderUI.
-    const std::string& surface = helper;
+    Check(!helper.empty() && !taskProgressUi.empty(),
+          "batch entry and its progress UI sources are readable");
+    // The shared batch entry stays in main.cpp; its index panel and progress
+    // surfaces live in LibraryTaskProgressUi.cpp.
+    const std::string surface = helper + taskProgressUi;
 
     Check(appState.find("batchFeatureCancelRequested") != std::string::npos,
           "AppState has a cancellation signal separate from busy state");
@@ -177,9 +184,9 @@ void TestBatchExtractionUsesIndependentCancellationSignal() {
     Check(windowsHeader.find("void WaitForDatabaseSwitchThread();") !=
               std::string::npos,
           "WindowsMain exposes the database-switch join barrier");
-    Check(mainSource.find("void WaitForDatabaseSwitchThread()") !=
+    Check(databaseSwitch.find("void WaitForDatabaseSwitchThread()") !=
               std::string::npos,
-          "main.cpp owns the database-switch join barrier implementation");
+          "DatabaseSwitch.cpp owns the database-switch join barrier implementation");
 
     const size_t shutdownCancel = frameLoop.find(
         "state.batchFeatureCancelRequested.store(true)");
@@ -206,14 +213,14 @@ void TestBatchExtractionUsesIndependentCancellationSignal() {
     Check(dbJoinCount == 1,
           "database-switch thread has exactly one join owner");
 
-    const size_t switchStart = mainSource.find(
-        "static bool SwitchDatabase(AppState& state,");
-    const size_t switchEnd = mainSource.find(
+    const size_t switchStart = databaseSwitch.find(
+        "bool SwitchDatabase(AppState& state,");
+    const size_t switchEnd = databaseSwitch.find(
         "bool BeginSwitchDatabase", switchStart);
     const std::string switchSource =
         switchStart == std::string::npos || switchEnd == std::string::npos
             ? std::string()
-            : mainSource.substr(switchStart, switchEnd - switchStart);
+            : databaseSwitch.substr(switchStart, switchEnd - switchStart);
     const size_t switchCancel = switchSource.find(
         "state.batchFeatureCancelRequested.store(true)");
     const size_t dbWorkerStart = switchSource.find(

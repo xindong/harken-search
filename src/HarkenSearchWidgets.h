@@ -174,7 +174,6 @@ void NotifySettingsSearchLabeledItem(const char* label,
                                      SettingsSearchLabelKind kind = SettingsSearchLabelKind::Text,
                                      const ImVec2* textOrigin = nullptr);
 void DrawSettingsSearchableLabel(const char* label);
-bool TakeSettingsSearchHitLayout(ImVec2* outMin, ImVec2* outMax);
 
 // Themed tooltip with arbitrary content. `body` renders inside the tooltip.
 void TooltipRich(const std::function<void()>& body);
@@ -219,7 +218,6 @@ void CloseStandaloneWindow(StandaloneWindowState* state);
 bool BeginStandaloneWindow(const char* title, const char* stableId,
                            StandaloneWindowState* state,
                            const StandaloneWindowOptions& options = {});
-float StandaloneCaptionHeight();
 // Title, drag strip, and the minimize / maximize / close buttons shared by
 // standalone windows. The caller applies the returned action.
 StandaloneWindowAction DrawStandaloneCaptionStrip(const char* title, bool maximized,

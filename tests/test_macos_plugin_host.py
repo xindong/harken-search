@@ -20,7 +20,7 @@ def test_host_lifecycle():
 def test_all_plugin_items_are_accounted_for():
     items = json.loads(source("docs/platform/platform-parity-ledger.json"))["items"]
     entries = [item for item in items if item.get("card") == "REQ-20261227-MAC-PLUGIN-HOST"]
-    assert len(entries) == 19
+    assert len(entries) == 18
     assert all(item["status"] == "aligned" and item["mac"] for item in entries)
     assert not any(item.get("card") == "REQ-20261217-PLUGIN-HOST" for item in items)
 
@@ -31,7 +31,8 @@ def test_plugin_management_and_drop_routes():
     adapter = source("src/platform/macos_app_host.mm")
     assert "PluginHasSettings(plugin)" in dialog and '#include "SettingsPluginsPage.inl"' in dialog
     assert "StartPlugins(state);" in main and "RunPlugins(state)" in main
-    assert main.count("NotePluginPlace(HK_DROP_PLAYER,") == 2
+    # The second, unused waveform renderer was removed, so only one place is left.
+    assert main.count("NotePluginPlace(HK_DROP_PLAYER,") == 1
     assert "NotePluginList(state, librarySwitchBounds)" in main
     assert "NotePluginPlaylist(pl.id)" in main
     assert "NotePluginPlaylist(chip.id)" in source("src/PlaylistQuickBar.cpp")

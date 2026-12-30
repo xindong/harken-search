@@ -707,11 +707,6 @@ static void DrawEditorLayer(ThemeEditorLayer layer) {
 
 // Public API
 
-void ResetThemeEditorSession() {
-    g_ed = ThemeEditorState{};
-    std::snprintf(g_ed.themeName, sizeof(g_ed.themeName), "My Theme");
-}
-
 #if AURA_BUILD_DIAGNOSTICS && ARIS_PREVIEW_ISOLATION
 bool ThemeScheduleEditorQaSetColor(const std::string& key, const ImVec4& value) {
     if (!g_ed.wasOpen || g_ed.schedulePeriod < 0 || !g_appState || !g_appState->showThemeEditor) return false;

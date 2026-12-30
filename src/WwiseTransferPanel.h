@@ -47,9 +47,5 @@ struct WwiseTransferProgress {
 };
 WwiseTransferProgress GetWwiseTransferProgress();
 
-// Closes the panel and disconnects the embedded WAAPI client. Called from
-// app shutdown so the socket is torn down cleanly.
-void ShutdownWwiseTransferPanel();
-
 } // namespace wwise
 }

@@ -4,6 +4,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+NAVIGATION = (ROOT / "src/BrowserNavigation.cpp").read_text(encoding="utf-8")
+TASK_UI = (ROOT / "src/LibraryTaskProgressUi.cpp").read_text(encoding="utf-8")
 WINDOWS_MAIN = (ROOT / "src/WindowsMain.cpp").read_text(encoding="utf-8")
 # Frame steps both hosts call, moved out of WinMain (src/AppFrameLoop.h).
 FRAME_LOOP = (ROOT / "src/AppFrameLoop.cpp").read_text(encoding="utf-8")
@@ -14,7 +16,7 @@ CMake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 PRESENTATION = (ROOT / "src/ScanDialogPresentation.h").read_text(encoding="utf-8")
 SCAN = MAIN.split("// Scan folder dialog", 1)[1].split("// New playlist dialog", 1)[0]
 RESULT = SCAN.split("if (BeginTransientScrollbarPopupModal(scanResultPopup", 1)[1]
-RESET = MAIN.split("static void ResetScanDialogResult", 1)[1].split("static void PlaceScanDialogInMainViewport", 1)[0]
+RESET = TASK_UI.split("void ResetScanDialogResult", 1)[1].split("\n}\n", 1)[0]
 LOCALIZED = {
     entry["id"]: entry
     for entry in json.loads(
@@ -30,7 +32,7 @@ class ScanQuickStartContract(unittest.TestCase):
         self.assertIn("QueueBrowserFolderScan(state, folderTarget)", MAIN)
         self.assertNotIn("PrepareQuickScanDialogForPath(state, folder.path, true)", MAIN)
         self.assertNotIn("PrepareQuickScanDialogForPath(state, folderPath, true)", MAIN)
-        self.assertIn("PrepareQuickScanDialogForPath(state, folderPath);", MAIN)
+        self.assertIn("PrepareQuickScanDialogForPath(state, folderPath);", NAVIGATION)
 
     def test_quick_start_closes_modal_and_starts_once(self):
         self.assertIn("bool scanDialogAutoStart = false", APP)

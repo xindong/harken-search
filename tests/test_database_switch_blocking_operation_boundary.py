@@ -5,7 +5,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HEADER = ROOT / "src" / "DatabaseSwitchBlockingOperation.h"
 SOURCE = ROOT / "src" / "DatabaseSwitchBlockingOperation.cpp"
 ADAPTER = ROOT / "src" / "DatabaseSwitchBlockingOperationAdapter.cpp"
-MAIN = ROOT / "src" / "main.cpp"
+# The switch worker is started from DatabaseSwitch.cpp, split out of main.cpp.
+SWITCH = ROOT / "src" / "DatabaseSwitch.cpp"
 
 
 def require(text: str, needle: str, source: str) -> None:
@@ -24,7 +25,7 @@ def main() -> None:
     header = HEADER.read_text(encoding="utf-8")
     source = SOURCE.read_text(encoding="utf-8")
     adapter = ADAPTER.read_text(encoding="utf-8")
-    root = MAIN.read_text(encoding="utf-8")
+    root = SWITCH.read_text(encoding="utf-8")
     cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     behavior = (ROOT / "cmake" / "harken_search_behavior_tests.cmake").read_text(
         encoding="utf-8"
@@ -142,7 +143,7 @@ def main() -> None:
     worker_region = root.split("g_databaseSwitchWorkerRuntime.Start(", 1)[1].split(
         "return true;", 1
     )[0]
-    require(root, '#include "DatabaseSwitchBlockingOperation.h"', MAIN.name)
+    require(root, '#include "DatabaseSwitchBlockingOperation.h"', SWITCH.name)
     require(worker_region, "RunBlockingDatabaseSwitchOperation(", "root worker region")
     for old_owner in (
         "batchFeatureThread.join()",

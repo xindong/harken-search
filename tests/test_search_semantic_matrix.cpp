@@ -353,9 +353,9 @@ int main() {
     }
 
     {
-        const std::string source = readRepoFile("src/main.cpp");
+        const std::string source = readRepoFile("src/SearchResultText.cpp");
         expect(!source.empty(),
-               "matrix/explainability-whitespace: main.cpp source is readable");
+               "matrix/explainability-whitespace: SearchResultText.cpp source is readable");
         const std::string inlineHighlightBlock = extractSourceSlice(
             source,
             "static void RenderInlineHighlightedText",

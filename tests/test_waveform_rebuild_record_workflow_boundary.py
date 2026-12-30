@@ -5,7 +5,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = ROOT / "src" / "WaveformRebuildRecordWorkflow.h"
 SOURCE = ROOT / "src" / "WaveformRebuildRecordWorkflow.cpp"
-MAIN = ROOT / "src" / "main.cpp"
+JOBS = ROOT / "src" / "WaveformRebuildJobs.cpp"
 
 
 def _read_required(path: Path, label: str) -> str:
@@ -14,10 +14,10 @@ def _read_required(path: Path, label: str) -> str:
 
 
 def _pump_body() -> str:
-    main = MAIN.read_text(encoding="utf-8")
+    jobs = JOBS.read_text(encoding="utf-8")
     match = re.search(
-        r"static void PumpWaveformRebuild\(AppState& state\)\s*\{(.*?)\n\}",
-        main,
+        r"void PumpWaveformRebuild\(AppState& state\)\s*\{(.*?)\n\}",
+        jobs,
         re.S,
     )
     assert match, "PumpWaveformRebuild body missing"

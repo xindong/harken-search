@@ -24,7 +24,7 @@ def main() -> int:
     out = args.build_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
     header = (ROOT / 'src/AppState.h').read_text(encoding='utf-8')
-    source = (ROOT / 'src/main.cpp').read_text(encoding='utf-8')
+    source = (ROOT / 'src/AppSettingsStore.cpp').read_text(encoding='utf-8')
     enum = re.search(r'enum class DockSide\s*\{.*?\};', header, re.S).group()
     panel = re.search(r'struct PanelState\s*\{.*?\n\};', header, re.S).group()
     members = between(header, '// Panel states\n', '    std::vector<ModulePanelInstanceState> modulePanels;')

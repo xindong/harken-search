@@ -5,6 +5,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HEADER = ROOT / "src" / "SameFolderScanRuntime.h"
 SOURCE = ROOT / "src" / "SameFolderScanRuntime.cpp"
 MAIN = ROOT / "src" / "main.cpp"
+SWITCH = ROOT / "src" / "DatabaseSwitch.cpp"
 CMAKE = ROOT / "CMakeLists.txt"
 BEHAVIOR_CMAKE = ROOT / "cmake" / "harken_search_behavior_tests.cmake"
 RULES = ROOT / "docs" / "architecture" / "stage-4-dependency-rules.json"
@@ -29,7 +30,8 @@ def main() -> None:
     switch_adapter = (
         ROOT / "src" / "DatabaseSwitchBlockingOperationAdapter.cpp"
     ).read_text(encoding="utf-8")
-    root = MAIN.read_text(encoding="utf-8")
+    # The scanner now belongs to the library switch in DatabaseSwitch.cpp, split out of main.cpp.
+    root = "\n".join(path.read_text(encoding="utf-8") for path in (MAIN, SWITCH))
     cmake = CMAKE.read_text(encoding="utf-8")
     behavior_cmake = BEHAVIOR_CMAKE.read_text(encoding="utf-8")
     rules = RULES.read_text(encoding="utf-8")

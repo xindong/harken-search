@@ -9,10 +9,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class SettingsLicenseKeyContractTests(unittest.TestCase):
     def test_settings_save_does_not_serialize_retired_license_key(self):
-        source = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
-        start = source.index("bool TrySaveAppSettings(")
-        end = source.index("void MarkSettingsDirty(", start)
-        save = source[start:end]
+        # TrySaveAppSettings and SaveAppSettings are the last functions of the file.
+        source = (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8")
+        save = source[source.index("bool TrySaveAppSettings("):]
+        self.assertIn("void SaveAppSettings(", save)
         self.assertNotIn("state.licenseState.licenseKey", save)
         self.assertNotIn('"licenseKey"', save)
 

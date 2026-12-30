@@ -29,7 +29,8 @@ def test_unindexed_browser_metadata_is_async_shared_and_stateful():
     database_h = read("src/Database.h")
     database = read("src/Database.cpp")
     app_state = read("src/AppState.h")
-    main = read("src/main.cpp")
+    # The loading placeholder of the browser rows lives in BrowserFileList.cpp.
+    main = read("src/main.cpp") + read("src/BrowserFileList.cpp")
 
     assert "readAudioRecordMetadataSnapshot" in database_h
     assert database.count("ApplyAudioMetadataToRecord(record, metadata)") >= 2

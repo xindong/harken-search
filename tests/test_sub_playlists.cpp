@@ -548,9 +548,11 @@ static void test_top_nav_playlist_library_contract() {
            "top navigation includes playlist library button");
     EXPECT(source.find("LoadPlaylistLibraryFiltered(state);") != std::string::npos,
            "playlist library navigation activates the all-playlists view");
-    EXPECT(source.find("state.viewMode = ViewMode::PlaylistLibrary;") != std::string::npos,
+    // Playlist loading lives in PlaylistActions.cpp, split out of main.cpp.
+    const std::string playlistActions = readRepoFile("src/PlaylistActions.cpp");
+    EXPECT(playlistActions.find("state.viewMode = ViewMode::PlaylistLibrary;") != std::string::npos,
            "playlist library helper sets the dedicated view mode");
-    EXPECT(source.find("if (state.viewMode == ViewMode::PlaylistLibrary) RefreshSearchResults(state, true)") == std::string::npos,
+    EXPECT((source + playlistActions).find("if (state.viewMode == ViewMode::PlaylistLibrary) RefreshSearchResults(state, true)") == std::string::npos,
            "add-to-playlist flows do not force-switch into playlist library");
 }
 

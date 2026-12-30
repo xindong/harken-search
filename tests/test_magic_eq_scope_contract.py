@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 AUDIO_ENGINE = ROOT / "src" / "AudioEngine.cpp"
 BEHAVIOR = ROOT / "docs" / "behavior" / "modules" / "audioengine.md"
-MAIN = ROOT / "src" / "main.cpp"
+TRANSFER = ROOT / "src" / "AudioTransferExport.cpp"
 
 
 def source_region(source: str, start: str, end: str) -> str:
@@ -23,9 +23,8 @@ class MagicEqScopeContractTests(unittest.TestCase):
         self.assertNotIn("MagicEQ", adjustment_summary)
 
     def test_only_existing_daw_transfer_path_selects_magic_eq_rendering(self):
-        main = MAIN.read_text(encoding="utf-8")
         processing = source_region(
-            main,
+            TRANSFER.read_text(encoding="utf-8"),
             "static bool TransferHasProcessing(const AudioEngine::TransferProcessingSnapshot& snapshot)",
             "static bool TransferHasRegion(",
         )

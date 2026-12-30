@@ -40,7 +40,7 @@ class SettingsTransportGroupCardLayerTests(unittest.TestCase):
         self.assertIn("std::min(520.f,maxH)", sizing)
         self.assertRegex(sizing, r"#else[\s\S]*savedW<=860 && savedH<=560[\s\S]*#endif")
         loader = _between(
-            (ROOT / "src" / "main.cpp").read_text(encoding="utf-8"),
+            (ROOT / "src" / "AppSettingsStore.cpp").read_text(encoding="utf-8"),
             "constexpr float settingsDialogMinWidth", "state.settings.waveformPanelHeight = ParseFloat",
         )
         self.assertIn("AppSettings::kMacSettingsDialogMinWidth", loader)

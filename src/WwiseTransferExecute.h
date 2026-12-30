@@ -51,12 +51,6 @@ const char* toString(ItemStatus);
 
 using ImportedObjectPathMap = std::map<std::string, std::string>;
 
-// Parse ak.wwise.core.audio.import result objects back to Originals-relative
-// WAV paths. Keys are normalized to lowercase backslash paths.
-bool parseAudioImportResultPaths(const std::string& resultJson,
-                                 ImportedObjectPathMap& out,
-                                 std::string* errorOut = nullptr);
-
 struct ItemReport {
     std::string sourceWav;
     std::string targetObjectPath; // Expanded Wwise path, as handed to WAAPI.

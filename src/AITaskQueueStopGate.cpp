@@ -100,11 +100,6 @@ void AITaskQueueStopGate::SetStopPathHook(StopPathHook hook) {
     stopPathHook_ = std::move(hook);
 }
 
-void AITaskQueueStopGate::NotifyWaitersForTesting() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    condition_.notify_all();
-}
-
 void AITaskQueueStopGate::ForceStopAndNotifyForTesting() {
     std::lock_guard<std::mutex> lock(mutex_);
     stopRequested_.store(true);

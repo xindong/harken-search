@@ -25,8 +25,6 @@ constexpr std::array<ExternalAiCapability, ExternalAiCapabilityCount> ExternalAi
     ExternalAiCapability::EditPlaylist,
 } };
 
-// Stable document key of one capability, e.g. "searchAudio".
-const char* ExternalAiCapabilityKey(ExternalAiCapability capability);
 const char* ExternalAiAccessValue(ExternalAiAccess access);
 
 // Editable form of the per-library authorization document. The saved document

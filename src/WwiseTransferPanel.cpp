@@ -868,19 +868,6 @@ int objectTypeIndex(WwiseObjectType t) {
     }
     return 0;
 }
-WwiseObjectType objectTypeFromIndex(int i) {
-    switch (i) {
-        case 0: return WwiseObjectType::WorkUnit;
-        case 1: return WwiseObjectType::VirtualFolder;
-        case 2: return WwiseObjectType::ActorMixer;
-        case 3: return WwiseObjectType::RandomContainer;
-        case 4: return WwiseObjectType::SequenceContainer;
-        case 5: return WwiseObjectType::SwitchContainer;
-        case 6: return WwiseObjectType::BlendContainer;
-        case 7: return WwiseObjectType::SoundSFX;
-    }
-    return WwiseObjectType::VirtualFolder;
-}
 int parentObjectTypeIndex(WwiseObjectType t) {
     switch (t) {
         case WwiseObjectType::WorkUnit:          return 0;
@@ -2302,15 +2289,6 @@ WwiseTransferProgress GetWwiseTransferProgress() {
     snap.failed = g_async.transferFailed.load();
     snap.failedCount = g_async.transferFailedCount.load();
     return snap;
-}
-
-void ShutdownWwiseTransferPanel() {
-    // 先等后台传输结束，避免退出时线程还在用 clientPtr / 写全局状态。
-    if (g_async.transferThread.joinable()) g_async.transferThread.join();
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (g_ps.client) g_ps.client->disconnect();
-    g_ps.client.reset();
-    g_ps.visible = false;
 }
 
 } // namespace wwise

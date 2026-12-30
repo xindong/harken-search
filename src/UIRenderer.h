@@ -31,6 +31,7 @@ PlaybackAction GetPlaybackAction(
     bool isDoubleClick);
 
 std::string FormatTime(float seconds, bool showMs = true);
+std::string FormatDurationMsCompact(int64_t ms);
 float GetSmoothedPlaybackPosition(AppState& state);
 
 // @stage7-contract
@@ -61,7 +62,19 @@ enum class MacReaperClipDropInstall { Installed, ReaperRunning, Failed };
 MacReaperClipDropInstall InstallMacReaperClipDrop();
 #endif
 
+// 在弹窗内部调用：没在输入文字时，按 Esc 关闭当前弹窗。实现在 main.cpp
+bool EscClosePopup();
+
+// 在软件内开始拖动时调用：设置里开了“拖动时暂停”就暂停播放，一次拖动只暂停一次。实现在 main.cpp
+void MaybePausePlaybackOnInScopeDragStart();
+
 // File Operations (implemented in main.cpp)
+
+// Rename file on disk and update database
+bool RenameFileOnDisk(AppState& state,
+                      int64_t recordId,
+                      const std::string& oldPath,
+                      const std::string& newFileName);
 
 // Sort search results
 void SortResults(std::vector<AudioRecord>& results, SortColumn column, bool ascending);
@@ -93,10 +106,6 @@ void DrawMainWaveform(const WaveformData& waveform, float playbackPos, float wid
 // Reset waveform/spectrogram zoom
 void ResetWaveformZoom(AppState& state);
 
-// Hybrid mode: render main waveform/spectrogram/interaction in a dedicated bottom region
-// (WebUI keeps list/filter/inspector/transport; waveform uses original ImGui logic)
-void RenderHybridWaveformDock(AppState& state, float x, float y, float width, float height);
-
 // Panel System (implemented in main.cpp)
 
 // Draw a vertical splitter for resizing panels
@@ -106,9 +115,6 @@ bool VerticalSplitter(const char* id, float* panelWidth, float minWidth, float m
 bool HorizontalSplitter(const char* id, float* panelHeight, float minHeight, float maxHeight, float width);
 
 // Pitch Control (implemented in main.cpp)
-
-// Draw a horizontal metal scroll wheel for pitch control
-bool PitchKnob(const char* label, float* value, float minVal, float maxVal, float defaultVal);
 
 // Theme (implemented in main.cpp)
 

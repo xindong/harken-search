@@ -7,10 +7,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "src" / "main.cpp"
+SPLITTERS = ROOT / "src" / "WorkspaceSplitters.cpp"
 
 
 def _read() -> str:
-    return MAIN.read_text(encoding="utf-8")
+    return MAIN.read_text(encoding="utf-8") + SPLITTERS.read_text(encoding="utf-8")
 
 
 class WaveformSplitterContract(unittest.TestCase):

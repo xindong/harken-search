@@ -1105,19 +1105,6 @@ private:
         return std::filesystem::path(buffer).u8string();
     }
 
-    static std::optional<std::string> KnownFolderChild(
-        const KNOWNFOLDERID& folder,
-        const std::filesystem::path& child) {
-        PWSTR path = nullptr;
-        if (SHGetKnownFolderPath(folder, 0, nullptr, &path) != S_OK ||
-            path == nullptr) return {};
-        std::filesystem::path value(path);
-        CoTaskMemFree(path);
-        value /= child;
-        if (!value.is_absolute()) return {};
-        return value.lexically_normal().u8string();
-    }
-
     static std::string NormalizeProtectedRoot(const std::string_view value) {
         std::string normalized;
         normalized.reserve(value.size());
@@ -2156,20 +2143,6 @@ private:
             parent, name, GENERIC_READ | DELETE | FILE_READ_ATTRIBUTES,
             kFileOpen, kFileNonDirectoryFile, FILE_ATTRIBUTE_NORMAL);
         if (!opened.ok() || !IsNonReparseRegularFileHandle(opened.handle.get())) {
-            return std::nullopt;
-        }
-        return std::move(opened.handle);
-    }
-
-    static std::optional<ScopedNativeHandle> OpenExistingCleanupDirectoryChild(
-        HANDLE parent, const std::wstring& name) {
-        const ACCESS_MASK access =
-            DELETE | FILE_LIST_DIRECTORY | FILE_TRAVERSE |
-            FILE_READ_ATTRIBUTES | READ_CONTROL;
-        NativeOpenResult opened = OpenRelativeNative(
-            parent, name, access, kFileOpen, kFileDirectoryFile,
-            FILE_ATTRIBUTE_DIRECTORY);
-        if (!opened.ok() || !IsNonReparseDirectoryHandle(opened.handle.get())) {
             return std::nullopt;
         }
         return std::move(opened.handle);

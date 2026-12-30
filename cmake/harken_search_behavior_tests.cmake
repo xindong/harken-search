@@ -7188,6 +7188,15 @@ set_tests_properties(TestCoreWorkspaceStyleBoundary PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 aura_set_test_labels(TestCoreWorkspaceStyleBoundary core)
+add_test(
+    NAME TestMainCppSplitGuards
+    COMMAND ${Python3_EXECUTABLE} -m pytest -q
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_main_cpp_split_guards.py
+)
+set_tests_properties(TestMainCppSplitGuards PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+aura_set_test_labels(TestMainCppSplitGuards core)
 
 add_executable(TestAuditionFrontendController EXCLUDE_FROM_ALL
     tests/test_audition_frontend_controller.cpp

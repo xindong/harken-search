@@ -126,5 +126,3 @@ struct LedgerText {
 // 翻译完整性校验 (F-021)
 /// 返回指定语言中缺失翻译（空字符串）的 LStr ID 数量
 int CheckTranslationCompleteness(AppLanguage lang);
-/// 返回总字符串 ID 数
-int GetTotalStringCount();

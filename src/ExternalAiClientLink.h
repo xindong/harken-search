@@ -39,8 +39,6 @@ struct ExternalAiLinkStatus {
     bool revoked = false;
 };
 
-const char* ExternalAiClientKey(ExternalAiClient client);
-
 // Connector command line shared by the client entry and the copy fallback.
 std::string ExternalAiClientCommandLine(const ExternalAiLinkTarget& target);
 

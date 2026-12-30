@@ -3,6 +3,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+BROWSER_TREE = (ROOT / "src/BrowserFolderTree.cpp").read_text(encoding="utf-8")
+TREE_NODE = (ROOT / "src/FolderTreeNode.cpp").read_text(encoding="utf-8")
 RAIL = (ROOT / "src/SidebarActivityBar.cpp").read_text(encoding="utf-8")
 
 
@@ -40,7 +42,8 @@ def test_short_filter_rail_leaves_all_sections_and_the_menu_reachable():
 
 
 def test_folder_expansion_storage_does_not_depend_on_the_host_window():
-    node = section(MAIN, "static void RenderFolderTreeNode", "// Helper: apply all active filters")
+    # The renderer is the last function of FolderTreeNode.cpp.
+    node = TREE_NODE.split("void RenderFolderTreeNode", 1)[1]
     tree = section(MAIN, "// Section 1: 文件夹树", "// Section 4: 标签云")
     assert "ImGui::SetNextItemStorageID(ImHashStr(folder.path.c_str(), 0, expansionSeed))" in node
     assert "true, locate, expansionSeed)" in node
@@ -49,10 +52,11 @@ def test_folder_expansion_storage_does_not_depend_on_the_host_window():
 
 
 def test_browser_tree_and_search_keep_independent_expansion_across_hosts():
-    browser_node = section(MAIN, "static void RenderBrowserSystemFolderNode", "static void RenderBrowserSystemFolderTree")
-    search_node = section(MAIN, "static void RenderBrowserSystemFolderSearchNode", "static void RenderBrowserSystemFolderSearchTree")
-    browser_panel = section(MAIN, "static void RenderBrowserFolderTreeSidebarPanel", "static void RefreshFolderTreeAfterDbRemoval")
-    list_body = section(MAIN, "static void RenderFolderTreeExplorerList", "static void RenderExplorerShell")
+    browser_node = section(BROWSER_TREE, "static void RenderBrowserSystemFolderNode", "static void RenderBrowserSystemFolderTree")
+    search_node = section(BROWSER_TREE, "static void RenderBrowserSystemFolderSearchNode", "static void RenderBrowserSystemFolderSearchTree")
+    # The panel is the last function of BrowserFolderTree.cpp.
+    browser_panel = BROWSER_TREE.split("void RenderBrowserFolderTreeSidebarPanel", 1)[1]
+    list_body = section(BROWSER_TREE, "void RenderFolderTreeExplorerList", "void RenderExplorerShell")
     assert 'SetNextItemStorageID(ImHashStr(canonicalFolder.c_str(), 0, ImHashStr("SidebarBrowserFolders")))' in browser_node
     assert 'SetNextItemStorageID(ImHashStr(canonicalFolder.c_str(), 0, ImHashStr("SidebarBrowserSearchResults")))' in search_node
     assert "static ImGuiStorage browserExpansion;" in browser_panel

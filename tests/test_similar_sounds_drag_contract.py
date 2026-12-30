@@ -24,7 +24,7 @@ def test_drag_uses_existing_processing_and_error_handling():
     signature = "void StartAudioFileDrag(AppState& state, const std::string& filePath)"
     assert signature in header and signature in main, "missing renderer transfer entry point"
     helper = main[main.index(signature):]
-    helper = helper[:helper.index("\nstatic std::vector<std::string> BuildBrowserTransferSourcePaths")]
+    helper = helper[:helper.index("\n// Process detection: check if a DAW is already running")]
     assert "BuildTransferPayloadForPaths(" in helper
     assert "{filePath}" in helper
     assert "state.uiState.regionFadeInNorm" in helper
