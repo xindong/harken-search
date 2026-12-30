@@ -352,10 +352,10 @@ def main() -> int:
     check(
         "g_browserSystemFolderTreeScrollTarget = HarkenSearch::CanonicalFolderPath(g_browserSystemFolderSearchResults.front().path)"
         in source
-        and "ImGui::ScrollToItem();" in search_node
+        and "ImGui::ScrollToItem(ImGuiScrollFlags_NoScrollParent);" in search_node
         and "g_browserSystemFolderTreeScrollTarget.clear();" in search_node
         and "g_browserSystemFolderTreeExpandSearchHitsOnce = false;" in render_search_tree,
-        "Browser search tree scrolls to first hit and then returns expand control to the user",
+        "Browser search tree reveals its first hit without scrolling its parent and returns expand control to the user",
     )
     check(
         "BeginBrowserPathAudition(state, entry, state.settings.autoplayOnSelect)" in source
