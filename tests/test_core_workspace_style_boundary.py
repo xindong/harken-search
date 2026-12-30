@@ -1371,6 +1371,7 @@ add_executable(layout "${root}/tests/clip_layout_probe.cpp"
     "${root}/src/Localization.cpp" "${root}/src/SearchCommands.cpp"
     "${imgui}/imgui.cpp" "${imgui}/imgui_draw.cpp" "${imgui}/imgui_widgets.cpp" "${imgui}/imgui_tables.cpp")
 target_compile_features(layout PRIVATE cxx_std_17)
+target_compile_definitions(layout PRIVATE IMGUI_ENABLE_TEST_ENGINE)
 target_include_directories(layout PRIVATE . "${root}/src" "${imgui}")
 if(MSVC)
     target_compile_options(layout PRIVATE /utf-8)

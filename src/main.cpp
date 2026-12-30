@@ -6166,12 +6166,14 @@ void RenderFolderTreeExplorerToolbar(
         ImGui::GetStyleColorVec4(ImGuiCol_FrameBg),
         ImGui::GetStyleColorVec4(ImGuiCol_Text));
     harken::toolbar::SearchFieldResult search;
-    if (searchWidth <= harken::toolbar::kSearchTextOffset + harken::toolbar::kSearchClearWidth) {
-        // The standard field reserves more space for its icons than is available here.
+    if (searchWidth < 80.0f) {
+        // Keep at least 24 points for text when the standard field would reserve 56 for its icons.
         const float paddingY = (harken::toolbar::SearchFieldHeight() - ImGui::GetFontSize()) * 0.5f;
+        const float radius = harken::toolbar::SearchFieldHeight() * 0.5f;
         ImGui::PushID(searchId);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, paddingY));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, harken::toolbar::SearchFieldHeight() * 0.5f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, radius);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_FrameBg, palette.searchFill);
         ImGui::PushStyleColor(ImGuiCol_Text, palette.text);
         ImGui::PushStyleColor(ImGuiCol_TextDisabled, palette.hint);
@@ -6179,9 +6181,13 @@ void RenderFolderTreeExplorerToolbar(
         const bool escapeFromInput = ImGui::GetActiveID() == ImGui::GetID("##in") &&
                                      ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         ImGui::InputTextWithHint("##in", searchHint, searchBuf, searchBufSize);
+        if (palette.frame.w > 0.001f) {
+            ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                ImGui::GetColorU32(palette.frame), radius, 0, 1.0f);
+        }
         search.focused = ImGui::IsItemFocused() || ImGui::IsItemActive() || escapeFromInput;
         ImGui::PopStyleColor(3);
-        ImGui::PopStyleVar(2);
+        ImGui::PopStyleVar(3);
         ImGui::PopID();
     } else {
         search = harken::toolbar::DrawSearchField(

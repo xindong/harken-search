@@ -17,6 +17,23 @@ ThemeColorScheme& ThemeColors::current() { static ThemeColorScheme theme{}; retu
 ThemeModuleColors ResolveThemeModuleColors(const ThemeColorScheme&) { return {}; }
 
 namespace {
+ImGuiID observedInputId;
+float visibleEditorWidth;
+}
+
+// Measure the input item itself, not the outer search field or its icons.
+void ImGuiTestEngineHook_ItemAdd(ImGuiContext* ctx, ImGuiID id, const ImRect& bb, const ImGuiLastItemData*) {
+    if (id != observedInputId || ctx->ActiveId != id)
+        return;
+    const auto& clip = ctx->CurrentWindow->ClipRect;
+    const float padding = ctx->Style.FramePadding.x;
+    visibleEditorWidth = ImMin(bb.Max.x - padding, clip.Max.x) - ImMax(bb.Min.x + padding, clip.Min.x);
+}
+void ImGuiTestEngineHook_ItemInfo(ImGuiContext*, ImGuiID, const char*, ImGuiItemStatusFlags) {}
+void ImGuiTestEngineHook_Log(ImGuiContext*, const char*, ...) {}
+const char* ImGuiTestEngine_FindItemDebugLabel(ImGuiContext*, ImGuiID) { return nullptr; }
+
+namespace {
 int width, zoom;
 void Check(bool ok, const char* label) {
     if (!ok) {
@@ -150,8 +167,16 @@ bool BeginTransientScrollbarPopup(const char* id, ImGuiWindowFlags flags) {
 }
 
 void SidebarItem(int i, int priorVertices = -1) {
-    if (i == 0)
-        Check(ImGui::GetWindowDrawList()->VtxBuffer.Size > priorVertices, "folder search did not draw");
+    if (i == 0) {
+        const auto& vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+        Check(vertices.Size > priorVertices, "folder search did not draw");
+        const ImU32 outline = ImGui::GetColorU32(ThemeColors::current().searchFieldOutline);
+        bool hasOutline = false;
+        for (int v = priorVertices; v < vertices.Size; ++v)
+            hasOutline |= vertices[v].col == outline;
+        Check(hasOutline == (ThemeColors::current().searchFieldOutline.w > 0.001f),
+              "folder search outline must follow the theme");
+    }
     Item(i == 0 ? "folder search clipped" : i == 1 ? "folder refresh clipped" : "folder locate clipped", 1);
     Check(i == 0 || controls.back().GetWidth() == aura::folder_tree::controls::kButtonSize,
           "folder action did not render at full size");
@@ -164,7 +189,12 @@ namespace HarkenSearch { void SetTooltip(const char*, ...) {} }
 void FolderToolbar() {
     auto& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(1180, 650);
-    for (int available : {40, 45, 51, 52, 59, 64, 65, 79, 80, 120, 140, 200}) {
+    std::vector<int> widths;
+    for (int available = 40; available <= 80; ++available)
+        widths.push_back(available);
+    widths.insert(widths.end(), {120, 140, 200});
+    float minEditorWidth = 200.0f;
+    for (int available : widths) {
         width = available;
         const std::string windowName = "Folder###folder_" + std::to_string(available);
         char search[32]{};
@@ -182,14 +212,23 @@ void FolderToolbar() {
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
             Check(ImGui::GetCurrentWindow()->ClipRect.Max.x - ImGui::GetCursorScreenPos().x == available,
                   "folder probe width");
+            ImGui::PushID("folder search");
+            observedInputId = ImGui::GetID("##in");
+            ImGui::PopID();
+            ImGui::GetCurrentContext()->TestEngineHookItems = true;
+            visibleEditorWidth = 0.0f;
             RenderFolderTreeExplorerToolbar("folder search", "Search folders", search, sizeof(search),
                 "folder refresh", false, "folder locate", true, motion,
                 [] {}, [&] { ++refresh; }, [&] { ++locate; }, "Locate", nullptr);
+            ImGui::GetCurrentContext()->TestEngineHookItems = false;
             Check(controls.size() == 3, "folder toolbar must draw all three controls");
             ImGui::End();
             ImGui::PopStyleVar(3);
             ImGui::Render();
         };
+        ThemeColors::current().searchFieldOutline = ImVec4(1, 0, 1, 0);
+        draw();
+        ThemeColors::current().searchFieldOutline.w = 1.0f;
         draw();
         const auto click = [&](ImVec2 pos) {
             io.AddMousePosEvent(pos.x, pos.y);
@@ -203,14 +242,21 @@ void FolderToolbar() {
         click(controls[2].GetCenter());
         Check(refresh == 1 && locate == 1, "folder actions did not respond to clicks");
         const auto rect = controls[0];
-        const ImVec2 edit(rect.Min.x + (available <= 64 ? rect.GetWidth() * 0.5f : 32.0f), rect.GetCenter().y);
+        const ImVec2 edit(rect.Min.x + (available < 80 ? rect.GetWidth() * 0.5f : 32.0f), rect.GetCenter().y);
         click(edit);
         io.AddInputCharactersUTF8("q");
         draw();
+        if (available < 80) {
+            if (visibleEditorWidth < 24.0f)
+                std::fprintf(stderr, "visible folder editor: %.1f points (minimum 24)\n", visibleEditorWidth);
+            Check(visibleEditorWidth >= 24.0f, "folder search editor is narrower than 24 points");
+            minEditorWidth = ImMin(minEditorWidth, visibleEditorWidth);
+        }
         Check(std::strcmp(search, "q") == 0, "folder search did not accept text");
         ImGui::ClearActiveID();
     }
-    std::printf("folder toolbar %d%%: 12 visible widths, input, refresh and locate\n", zoom);
+    std::printf("folder toolbar %d%%: %zu visible widths, compact editor minimum %.1f points, input, refresh and locate\n",
+                zoom, widths.size(), minEditorWidth);
 }
 
 void Commands() {
