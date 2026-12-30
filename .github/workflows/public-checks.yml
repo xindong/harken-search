@@ -87,6 +87,9 @@ jobs:
         run: python tools/platform_parity_check.py --summary
       - name: Test the Windows/macOS parity check
         run: python -m pytest -q tests/test_platform_parity_check.py
+      # About a minute of real Git work: kept out of the fast check that every card waits for before QA.
+      - name: Test the card closeout on Windows
+        run: python -m pytest -q tests/test_card_closeout.py
       - name: Configure a clean Windows build
         run: cmake -S . -B build/public -G "Visual Studio 17 2022" -A x64
       - name: Build product and delivery/input regression tests
@@ -170,6 +173,8 @@ jobs:
         run: python tools/platform_parity_check.py --summary
       - name: Test the Windows/macOS parity check
         run: python -m pytest -q tests/test_platform_parity_check.py
+      - name: Test the pre-QA gate and card closeout on macOS
+        run: python -m pytest -q tests/test_pre_qa_gate.py tests/test_card_closeout.py
       - name: Verify Apple Silicon runner
         run: test "$(uname -m)" = arm64
       - name: Configure a clean macOS build
