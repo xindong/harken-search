@@ -22,6 +22,11 @@ COMPARE = {
     "<=": lambda count, limit: count <= limit,
     "<": lambda count, limit: count < limit,
 }
+# test_core_workspace_style_boundary.py cuts these parts out of main.cpp before it collects the pushes.
+NOT_DIRECT_PUSHES = (
+    ("const auto pushDockToolBodyStyle", "constexpr float kDockShellVerticalInset"),
+    ("const auto pushDockedToolAppearance", "const auto popDockedToolAppearance"),
+)
 
 
 @lru_cache(maxsize=None)
@@ -46,11 +51,14 @@ def spans(name, term):
             text = text.lower()
         else:
             raise AssertionError(f"unknown step {step}")
-    skipped = {item["line"] for item in ALLOWED if item["file"] == name and item["check"] == needle(term)}
-    if skipped:
-        text = "\n".join("" if line.strip() in skipped else line for line in text.split("\n"))
-    pattern = needle(term) if "regex" in term else re.escape(needle(term))
+    allowed = [item["line"] for item in ALLOWED if item["file"] == name and item["check"] == needle(term)]
     lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if line.strip() in allowed:
+            allowed.remove(line.strip())  # one entry lets one line through, a repeated line counts
+            lines[index] = ""
+    text = "\n".join(lines)
+    pattern = needle(term) if "regex" in term else re.escape(needle(term))
     found = []
     for match in re.finditer(pattern, text, flags=term.get("flags", 0)):
         number = text.count("\n", 0, match.start()) + 1
@@ -112,15 +120,28 @@ def test_counts_include_the_split_files():
 
 def test_named_style_pushes_have_matching_pops():
     wrong = []
+    main = direct = read("src/main.cpp")
+    for start, end in NOT_DIRECT_PUSHES:
+        first = main.index(start)
+        direct = direct.replace(main[first : main.index(end, first)], "")
     for check in CHECKS:
         if check["kind"] != "balance":
             continue
+        every_push = re.findall(needle(check), direct, flags=check.get("flags", 0))
         for name in MAIN_CPP_SPLIT_FILES:
             opened = re.findall(needle(check), read(name), flags=check.get("flags", 0))
+            every_push += opened
             for variable in sorted(set(opened)):
                 closed = read(name).count(check["close"].format(variable))
                 if closed != opened.count(variable):
                     wrong.append(f"{name}: {variable} opened {opened.count(variable)}, closed {closed}, see {origin(check)}")
+        assert every_push, f"no push found any more, see {origin(check)}"
+        # A split file can also pop what main.cpp pushed, so main.cpp and all split files have to add up.
+        for variable in sorted(set(every_push)):
+            pops = {name: read(name).count(check["close"].format(variable)) for name in ("src/main.cpp", *MAIN_CPP_SPLIT_FILES)}
+            if sum(pops.values()) != every_push.count(variable):
+                where = ", ".join(f"{name} {count}" for name, count in pops.items() if count)
+                wrong.append(f"{variable} opened {every_push.count(variable)}, closed {sum(pops.values())} ({where}), see {origin(check)}")
     assert not wrong, "\n" + "\n".join(wrong)
 
 
@@ -130,4 +151,4 @@ def test_allowed_lines_are_still_needed():
         assert item["reason"].strip(), item
         assert item["check"] in known, f"no such check any more: {item}"
         lines = [line.strip() for line in read(item["file"]).split("\n")]
-        assert item["line"] in lines, f"the line is gone, drop the entry: {item}"
+        assert lines.count(item["line"]) == 1, f"expected exactly once, found {lines.count(item['line'])}: {item}"
